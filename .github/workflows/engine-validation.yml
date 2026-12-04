@@ -1,0 +1,66 @@
+name: VEYRA Engine validation
+
+on:
+  push:
+    branches: [main, "work/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository-preflight:
+    name: Repository preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm governance files exist
+        run: |
+          test -s README.md
+          test -s CONTRIBUTING.md
+          test -s SECURITY.md
+          test -s docs/LOCKED05_GOVERNANCE.md
+          test -s docs/EVIDENCE_AND_QUALIFICATION.md
+          test -s docs/EXECUTION_ROADMAP.md
+          test -s docs/REPOSITORY_IMPORT.md
+      - name: Explain source import gate
+        run: |
+          if test -s Veyra_Headless_Automator_R500.cjs; then
+            echo "R500 Engine source is present; engine-validation job should run."
+          else
+            echo "::notice::R500 source is not yet imported. Engine tests are intentionally not reported as passed."
+          fi
+
+  engine-validation:
+    name: R500 syntax and retained suites
+    if: ${{ hashFiles('Veyra_Headless_Automator_R500.cjs') != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require frozen audit fixtures
+        run: |
+          test -s Veyra_Headless_Automator_R500.cjs
+          test -s FROZEN_PARENT_REPLAY/Veyra_Headless_Automator_R461.cjs
+          test -s FROZEN_PARENT_REPLAY/run_r496_source_capture_admission.cjs
+          test -s FROZEN_PARENT_REPLAY/run_r497_har_request_response_linker.cjs
+      - name: Syntax check
+        run: node --check Veyra_Headless_Automator_R500.cjs
+      - name: R500 fast suite
+        run: node Veyra_Headless_Automator_R500.cjs --test fast
+      - name: R500 slow suite
+        run: node Veyra_Headless_Automator_R500.cjs --test slow --shard 1/1
+      - name: Frozen R496/R497 self-tests
+        run: |
+          node FROZEN_PARENT_REPLAY/run_r496_source_capture_admission.cjs --self-test
+          node FROZEN_PARENT_REPLAY/run_r497_har_request_response_linker.cjs --self-test
+
