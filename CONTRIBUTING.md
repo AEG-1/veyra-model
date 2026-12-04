@@ -2,7 +2,7 @@
 
 ## Authority
 
-The operative product requirements are defined by the user-locked **VEYRA LOCKED-05** plan (plan SHA-256 `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`). This repository must not silently amend, reinterpret, or relax that plan. A change to thresholds, metric definitions, evidence tiers, sample sizes, sequencing, or release authority requires a separately versioned, explicitly user-directed amendment.
+The active working requirements are defined by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, unlocked). The original LOCKED-05 source is preserved unchanged for provenance. Changes to Annex A thresholds, evidence tiers, population definitions or release controls must be explicit and made before confirmatory evaluation; never change thresholds after observing results.
 
 The currently pinned cumulative baseline is R500. The exact Engine source and complete reproducibility bundle still need to be imported and hash-verified into this repository before it is considered a runnable source checkout.
 

@@ -1,6 +1,6 @@
 # Evidence and qualification contract
 
-This document summarizes the LOCKED-05 evidence model. The locked plan and Annex A remain normative.
+This document summarizes the evidence model retained in the unlocked [Operating Plan 06](../PLAN.md). Annex A V2 remains the binding final-engine quality standard.
 
 ## Evidence tiers
 

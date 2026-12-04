@@ -1,17 +1,17 @@
 # VEYRA — Headless Automator
 
-Production-first, deterministic-first headless decision Engine. The authoritative execution, evidence, qualification, and release rules are defined by the user-locked LOCKED-05 plan.
+Production-first, deterministic-first headless decision Engine. The active working requirements are defined by the unlocked `PLAN.md` (VEYRA Operating Plan 06). The original LOCKED-05 source is preserved unchanged for historical provenance.
 
 ## Authority and baseline
 
-- **Active plan:** `VEYRA-LOCKED-05`, revision 2026-12-02; state: LOCKED.
-- **Plan SHA-256:** `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
+- **Active plan:** `VEYRA-OPERATING-PLAN-06`; state: UNLOCKED — ACTIVE WORKING DOCUMENT.
+- **Original LOCKED-05 source SHA-256:** `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
 - **Current cumulative Engine baseline:** R500, integration patch `R500_WPR_V2_TIE_SAFE_ADAPTIVE_ECE`.
 - **R500 Engine SHA-256:** `7fb359c817af4e2d1d55a70ea15afd96f71d577f8f0888fdbecf88a896842da0`.
 - **R500 package ZIP SHA-256:** `04ee0b199113d0d1dd80e3634f6c6eafc8c71b748ffdd678d8feeebf50aceeb2`.
 - **Immediate frozen parent:** R461; SHA-256 `b9f44aece81240d35e2c02379a3d0fd9cf149ab444e10c26390b7e7e2cd7f04a`.
 
-The complete LOCKED-05 plan and R500 package are the required source artifacts for repository import. Hashes above are identity pins, not a claim that those files have already been committed to this repository.
+The active `PLAN.md` is the current working authority. The original LOCKED-05 source is retained unchanged for historical provenance. Engine and policy identities are maintained in release manifests, not hard-coded in the plan.
 
 ## Product contract
 
@@ -51,3 +51,10 @@ See `docs/` for architecture, governance, evidence policy, and the repository im
 - [Continuation audit R478–R507](docs/CONTINUATION_AUDIT_2026-12-04.md).
 
 The exact R500 executable/frozen parent imports remain tracked in [Issue #1](https://github.com/AEG-1/veyra-model/issues/1). The Tier 0 provider and root-generation gates remain open in [Issue #5](https://github.com/AEG-1/veyra-model/issues/5). No model fit or production activation is authorized by the current diagnostic receipts.
+
+
+## Active plan
+
+- [Unlocked VEYRA Operating Plan 06](PLAN.md)
+- [Plan cleanup change log](docs/PLAN_CLEANUP_CHANGELOG.md)
+- [LOCKED-05 historical provenance](docs/archive/LOCKED05_PROVENANCE.md)

@@ -22,7 +22,7 @@ The current complete handoff is the R500 package produced from the supplied audi
 
 ## Required import sequence
 
-1. Import the exact full LOCKED-05 plan as an immutable source document. Verify its SHA-256 before commit; do not rewrite or summarize it as the normative plan.
+1. Preserve the exact original LOCKED-05 source as historical provenance; use repository-root `PLAN.md` (Operating Plan 06, unlocked) as the active working plan. Verify its SHA-256 before commit; do not rewrite or summarize it as the normative plan.
 2. Import the R500 active Engine source exactly and verify byte count and SHA-256.
 3. Import the R500 replay receipts and replay scripts.
 4. Import the exact R496/R497 tools and the R461 frozen-parent fixture required to reproduce their pinned self-tests. Keep the R461 fixture clearly under audit-only/frozen-parent scope; it is not a second active Engine.
