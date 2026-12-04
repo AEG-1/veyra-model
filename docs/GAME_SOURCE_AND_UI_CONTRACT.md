@@ -64,6 +64,11 @@ Do not treat `viewer.can_act`, `match.auto_play`, spectator state, visible butto
 
 The browser page can use local button/target affordances to guide interaction. Capture those affordances when reconstructing the user-facing flow, but keep them distinct from the Engine's complete rule-derived action domain.
 
+Two additional source-level constraints are important for a faithful headless derivation:
+
+- Do **not** require a separate exhaustive server legal-action dump or action-set hash parity as a precondition. The recorded client derives candidate requests from the authenticated current actor's server-returned `me.skills`, the complete roster and canonical Engine rules; the successful server response or source-linked committed event is the acceptance authority.
+- Missing, duplicate or malformed browser formation/page-layout metadata must not block skill binding, target generation or request eligibility. The recorded client contract explicitly treats page-layout targets as presentation-only (`pageLayoutTargetsOnly: false`) and does not use browser button state to define legality (`browserButtonStateUsedForLegality: false`). Complete server roster data, not displayed cards or slots, drives target enumeration.
+
 ## 5. UI control and presentation fields
 
 Preserve these fields with their original response context when present:
