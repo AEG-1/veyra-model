@@ -1,37 +1,38 @@
-# Repository import checklist
+# Minimal repository import checklist
 
-## Connected repository
+## Active authority
 
 - Repository: [AEG-1/veyra-model](https://github.com/AEG-1/veyra-model)
 - Default branch: `main`
-- Foundation branch: `work/r500-foundation`
-- The repository was empty when connected. The foundation branch contains its initial governance/documentation scaffold.
+- Active requirements: root [`PLAN.md`](../PLAN.md), VEYRA Operating Plan 06 (unlocked).
+- This repository currently contains documentation and source contracts; it is not yet a runnable Engine checkout.
 
-## Pinned local handoff
+## One cumulative Engine baseline
 
-The current complete handoff is the R500 package produced from the supplied audit bundle:
+The pinned import target is the exact R500 cumulative Engine handoff:
 
-- Package: `LOCKED05_R500_WPR_V2_ADAPTIVE_ECE_PACKAGE.zip`
-- ZIP SHA-256: `04ee0b199113d0d1dd80e3634f6c6eafc8c71b748ffdd678d8feeebf50aceeb2`
+- Package ZIP SHA-256: `04ee0b199113d0d1dd80e3634f6c6eafc8c71b748ffdd678d8feeebf50aceeb2`
 - Active Engine: `Veyra_Headless_Automator_R500.cjs`
-- Active Engine size: 12,676,071 bytes
-- Active Engine SHA-256: `7fb359c817af4e2d1d55a70ea15afd96f71d577f8f0888fdbecf88a896842da0`
-- Locked plan: `VEYRA_LOCKED-05_PLAN.md`
-- Locked plan SHA-256: `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`
-- Exact frozen R461 audit parent SHA-256: `b9f44aece81240d35e2c02379a3d0fd9cf149ab444e10c26390b7e7e2cd7f04a`
+- Engine size: 12,676,071 bytes
+- Engine SHA-256: `7fb359c817af4e2d1d55a70ea15afd96f71d577f8f0888fdbecf88a896842da0`
 
-## Required import sequence
+The R500 package was produced under LOCKED-05, whose source SHA-256 is `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`. That hash is retained for provenance; LOCKED-05 is not another active plan and should not be copied into the repository as a second working document.
 
-1. Preserve the exact original LOCKED-05 source as historical provenance; use repository-root `PLAN.md` (Operating Plan 06, unlocked) as the active working plan. Verify its SHA-256 before commit; do not rewrite or summarize it as the normative plan.
-2. Import the R500 active Engine source exactly and verify byte count and SHA-256.
-3. Import the R500 replay receipts and replay scripts.
-4. Import the exact R496/R497 tools and the R461 frozen-parent fixture required to reproduce their pinned self-tests. Keep the R461 fixture clearly under audit-only/frozen-parent scope; it is not a second active Engine.
-5. Import the metric contract, source-capture admission rules, HAR-linker requirements, R473 root expansion specification, manifest templates, runbook, package manifest and SHA-256 inventory.
-6. Verify package checksums and rerun the prescribed replay from the imported repository checkout.
-7. Record the first source-backed repository commit and a provenance note that identifies the source package hash and exact file hashes.
+## Import only what is needed to reproduce the current baseline
 
-## Current limitation
+1. Import the exact R500 cumulative Engine and verify byte count and SHA-256.
+2. Import the R500 replay receipts, package manifest, checksum inventory and run script needed to reproduce the recorded fast/slow tests.
+3. Import the minimum R496/R497 source-admission and HAR-linker scripts, templates and self-test receipts needed to reproduce the source-capture contract.
+4. Retain the exact R461 parent only as a frozen audit/replay fixture because the R496/R497 self-tests depend on it. Its SHA-256 is `b9f44aece81240d35e2c02379a3d0fd9cf149ab444e10c26390b7e7e2cd7f04a`. Label it audit-only; it is not a second active Engine.
+5. Retain the R473 Tier 0 root-coverage specification and V2 metric/qualification contract only where the current R500 tests or next root-provider work depend on them.
+6. Re-run the prescribed checks from the repository checkout and verify the exact hashes.
 
-The active GitHub connection supports repository text-file operations but did not provide a direct binary/artifact streaming path from the local workspace. Therefore the 12.7 MB Engine and complete ZIP are **not yet in GitHub**. The hash pins above identify the exact source handoff; they do not claim remote contents have been imported. Until the import checklist is complete, this repository is a governance/documentation foundation, not a runnable Engine checkout.
+Do not import R460 or other intermediate Engine snapshots, predecessor-report collections, R507/R508/R509 run diaries, duplicate plans or raw capture archives. Keep only the exact frozen parent fixture needed for reproducibility and the active R500 baseline.
 
-Do not create a placeholder Engine, alter the pinned hash, split the cumulative Engine into fake modules, or describe this bootstrap as a completed code import.
+## Source and credential handling
+
+The [Game API and UI source contract](GAME_SOURCE_AND_UI_CONTRACT.md) records known endpoint/field semantics and their evidence limits. Keep real raw HAR files, cookies, authorization headers and private captures local. Publish only sanitized request metadata, approved response evidence, manifests and integrity receipts.
+
+## Acceptance state
+
+The R500 Engine is not yet committed to GitHub. Until the exact source, minimum required fixtures and manifests are imported and tests pass from this checkout, do not describe the repository as runnable or the Engine as independently reproduced here. Current source-intake status remains zero captures, zero validated identity snapshots, zero linked cursor matches and zero Tier 0 roots. Production submission and activation remain hard-locked.
