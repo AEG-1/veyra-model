@@ -4,7 +4,7 @@
 
 - Repository: [AEG-1/veyra-model](https://github.com/AEG-1/veyra-model)
 - Default branch: `main`
-- Active requirements: root [`PLAN.md`](../PLAN.md), VEYRA Operating Plan 06 (unlocked).
+- Active requirements: root [`PLAN.md`](../PLAN.md), VEYRA Operating Plan 06 (locked).
 - This repository currently contains documentation and source contracts; it is not yet a runnable Engine checkout.
 
 ## One cumulative Engine baseline
