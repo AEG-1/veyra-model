@@ -22,11 +22,11 @@ jobs:
       engine_present: ${{ steps.detect.outputs.engine_present }}
     steps:
       - uses: actions/checkout@v4
-      - name: Detect imported Engine
+      - name: Detect imported R501 Engine
         id: detect
         shell: bash
         run: |
-          if test -s Veyra_Headless_Automator_R500.cjs; then
+          if test -s Veyra_Headless_Automator_R501.cjs; then
             echo "engine_present=true" >> "$GITHUB_OUTPUT"
           else
             echo "engine_present=false" >> "$GITHUB_OUTPUT"
@@ -43,14 +43,14 @@ jobs:
           test -s docs/REPOSITORY_IMPORT.md
       - name: Explain source import gate
         run: |
-          if test -s Veyra_Headless_Automator_R500.cjs; then
-            echo "R500 Engine source is present; engine-validation job should run."
+          if test -s Veyra_Headless_Automator_R501.cjs; then
+            echo "R501 cumulative Engine source is present; R501 validation should run."
           else
-            echo "::notice::R500 source is not yet imported. Engine tests are intentionally not reported as passed."
+            echo "::notice::R501 source is not yet imported. Engine tests are intentionally not reported as passed."
           fi
 
   engine-validation:
-    name: R500 syntax and retained suites
+    name: R501 syntax and retained suites
     needs: repository-preflight
     if: ${{ needs.repository-preflight.outputs.engine_present == 'true' }}
     runs-on: ubuntu-latest
@@ -62,16 +62,16 @@ jobs:
           node-version: 22
       - name: Require frozen audit fixtures
         run: |
-          test -s Veyra_Headless_Automator_R500.cjs
+          test -s Veyra_Headless_Automator_R501.cjs
           test -s FROZEN_PARENT_REPLAY/Veyra_Headless_Automator_R461.cjs
           test -s FROZEN_PARENT_REPLAY/run_r496_source_capture_admission.cjs
           test -s FROZEN_PARENT_REPLAY/run_r497_har_request_response_linker.cjs
       - name: Syntax check
-        run: node --check Veyra_Headless_Automator_R500.cjs
-      - name: R500 fast suite
-        run: node Veyra_Headless_Automator_R500.cjs --test fast
-      - name: R500 slow suite
-        run: node Veyra_Headless_Automator_R500.cjs --test slow --shard 1/1
+        run: node --check Veyra_Headless_Automator_R501.cjs
+      - name: R501 fast suite
+        run: node Veyra_Headless_Automator_R501.cjs --test fast
+      - name: R501 slow suite
+        run: node Veyra_Headless_Automator_R501.cjs --test slow --shard 1/1
       - name: Frozen R496/R497 self-tests
         run: |
           node FROZEN_PARENT_REPLAY/run_r496_source_capture_admission.cjs --self-test

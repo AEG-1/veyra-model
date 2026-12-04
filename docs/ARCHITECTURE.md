@@ -1,10 +1,10 @@
 # VEYRA architecture boundaries
 
-**Status:** repository architecture map derived from the unlocked [Operating Plan 06](../PLAN.md); not a claim that the current monolithic Engine has already been split into these modules.
+**Status:** architecture map under the locked [Operating Plan 06](../PLAN.md); logical boundaries within one cumulative Engine, not a claim that the monolith has already been physically split into modules.
 
 ## Product shape
 
-VEYRA is one cumulative, deterministic-first headless decision Engine. The active baseline pinned for repository import is R500. Keep runtime behavior integrated; use the boundaries below to reason about responsibilities and contracts, not to create parallel deployable Engines.
+VEYRA is one deterministic-first, headless decision Engine. The current locally verified cumulative successor is R501 (immediate parent R500). Keep runtime behavior integrated; use the boundaries below to reason about responsibilities and contracts, not to create parallel deployable Engines.
 
 ## Logical responsibilities
 

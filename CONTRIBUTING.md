@@ -4,7 +4,7 @@
 
 The active requirements are defined only by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, LOCKED). Do not change its thresholds, evidence tiers, population definitions, acceptance criteria or release controls unless the user explicitly authorizes an unlock or controlled successor plan. Any authorized change must precede confirmatory evaluation; never change thresholds after observing results.
 
-The pinned cumulative baseline is R500. The exact Engine source and minimum reproducibility fixtures still need to be imported and hash-verified before this repository is considered a runnable source checkout.
+The current cumulative Engine handoff is R501, built directly on the verified R500 parent. The exact R501 source/package and minimum reproducibility fixtures still need to be imported and hash-verified in GitHub before the repository is considered a runnable source checkout.
 
 ## Non-negotiable engineering rules
 
