@@ -1,6 +1,6 @@
 # VEYRA architecture boundaries
 
-**Status:** repository architecture map derived from LOCKED-05; not a claim that the current monolithic Engine has already been split into these modules.
+**Status:** repository architecture map derived from the unlocked [Operating Plan 06](../PLAN.md); not a claim that the current monolithic Engine has already been split into these modules.
 
 ## Product shape
 
