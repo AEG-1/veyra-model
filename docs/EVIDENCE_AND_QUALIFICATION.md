@@ -34,4 +34,4 @@ For game-client/API evidence and the boundary between canonical mechanics and UI
 
 ## Current qualification boundary
 
-The R500 handoff includes synthetic software-test receipts, but the current repository does not yet contain the runnable Engine source. The pinned intake status reports zero raw captures, zero validated identity snapshots, zero cursor-linked source matches and zero admitted Tier 0 roots. No final WPR/Strategic Move qualification or Gate Q/P/D/E pass is established by those receipts.
+The current local cumulative handoff is R501, built on the exact R500 parent. Local R501 syntax, fast and slow suites pass, including the six offline self-play provider regressions in both modes. These tests validate only the exercised test fixtures: the R501 provider has admitted zero Tier 0 roots, and the Tier 0 source-intake record remains empty. No final WPR/Strategic Move qualification or Gate Q/P/D/E pass is established. The R501 source has not yet been imported into GitHub. Production submission and activation remain hard-locked.
