@@ -42,3 +42,12 @@ Gate Q / Annex A V2 is the binding absolute final-engine quality standard. Gate 
 The R500 baseline is being imported into this initially empty repository without changing the locked plan or relaxing any evidence/release gate. Until the exact Engine source and reproducibility bundle are committed and hash-verified here, the downloadable R500 package remains the complete baseline handoff; this repository is not yet a complete runnable source checkout.
 
 See `docs/` for architecture, governance, evidence policy, and the repository import checklist. `CONTRIBUTING.md` defines the required change and validation workflow.
+
+## Latest LOCKED-05 execution
+
+- [R508 paired terminal-panel audit](docs/R508_PAIRED_PANEL_AUDIT.md) — six-cell Tier 1 smoke; not a qualified panel.
+- [R509 action/resource matrix audit](docs/R509_ACTION_RESOURCE_MATRIX_AUDIT.md) — 48-profile diagnostic inventory; not source-verified.
+- [R509 machine-readable summary](tools/action-matrix/R509_GITHUB_SUMMARY.json) and verification script.
+- [Continuation audit R478–R507](docs/CONTINUATION_AUDIT_2026-12-04.md).
+
+The exact R500 executable/frozen parent imports remain tracked in [Issue #1](https://github.com/AEG-1/veyra-model/issues/1). The Tier 0 provider and root-generation gates remain open in [Issue #5](https://github.com/AEG-1/veyra-model/issues/5). No model fit or production activation is authorized by the current diagnostic receipts.
