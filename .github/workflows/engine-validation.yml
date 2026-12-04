@@ -40,6 +40,11 @@ jobs:
           test -s docs/EVIDENCE_AND_QUALIFICATION.md
           test -s docs/EXECUTION_ROADMAP.md
           test -s docs/REPOSITORY_IMPORT.md
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify committed R509 action/resource matrix summary
+        run: python tools/action-matrix/verify_r509_summary.py
       - name: Explain source import gate
         run: |
           if test -s Veyra_Headless_Automator_R500.cjs; then
