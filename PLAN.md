@@ -1,14 +1,15 @@
-# VEYRA — OPERATING PLAN 06 (UNLOCKED)
+# VEYRA — OPERATING PLAN 06 (LOCKED)
 
 **Plan ID:** `VEYRA-OPERATING-PLAN-06`  
-**State:** **UNLOCKED — ACTIVE WORKING DOCUMENT**  
+**State:** **LOCKED — USER-DIRECTED ACTIVE BASELINE**
+**Lock date:** 2026-12-04  
 **Revision date:** 2026-12-04  
 **Derived from:** `VEYRA-HEADLESS-AUTOMATOR-LOCKED-05` (user-supplied source dated 2026-12-02)  
 **Source SHA-256:** `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`  
 **Qualification standard retained:** `VEYRA-FINAL-ENGINE-END-STATE-v2.0` (Annex A below)  
 **Purpose:** preserve VEYRA's durable product fundamentals while removing stale revision pins, completed implementation sequencing, duplicated rules, and low-level historical details from the active plan.
 
-> This is an unlocked working revision. It may be refined as the product and evidence evolve. The original LOCKED-05 file is preserved unchanged as historical source. This document does not claim that any gate has passed or authorize production action submission.
+> This is the locked execution baseline adopted at the user's direction. Its objectives, execution sequence, evidence tiers, population definitions, acceptance criteria, Annex A V2 thresholds and release-safety controls are fixed. The original LOCKED-05 file is preserved unchanged as historical source. This lock does not claim that any gate has passed or authorize production action submission.
 
 ---
 
@@ -139,7 +140,7 @@ The order below replaces the old R453–R464 revision-number schedule. It descri
 
 ### Phase 0 — establish the canonical source baseline
 
-- Keep the original LOCKED-05 document unchanged as historical source; use this unlocked revision as the active working plan once adopted.
+- Keep the original LOCKED-05 document unchanged as historical source; use this locked Plan 06 as the sole active requirements baseline for execution.
 - Import the exact active cumulative Engine, its runnable dependencies, tests and required manifests into the canonical repository.
 - Verify the Engine, plan, tools and package identities by byte count and cryptographic hash. Distinguish the active cumulative Engine from frozen diagnostic/audit parents; an audit fixture must never be mistaken for the active product.
 - Maintain one canonical source branch and a reviewable pull-request workflow. Protect the release branch once the required CI checks are real and stable.
@@ -483,12 +484,14 @@ Record the plan SHA-256 in the ZIP archive comment and handoff message; provide 
 
 ## 11. Change control
 
-This plan is intentionally **unlocked**. Its objectives and execution sequence may be revised as implementation, source evidence and product priorities evolve. The original LOCKED-05 file remains unchanged as historical provenance.
+Plan 06 is **LOCKED** at the user's direction as the active execution baseline. Its objectives, dependency sequence, evidence tiers, population definitions, acceptance criteria, numerical Annex A V2 thresholds, packaging contract and release-safety controls are fixed for execution. Routine implementation findings, test failures, schedule pressure or convenience do not authorize changes to this plan.
 
-The following are durable fundamentals and must not be weakened by accidental cleanup: one cumulative Engine; canonical rule authority; complete legal-action domains; explicit evidence tiers; no invented mechanics; no human optimal-action labels; Strategic Move/WPR separation; independent holdouts; production-first readiness before read-only source verification; source verification remains read-only; and Gate E remains the only activation authority.
+The following durable fundamentals must not be weakened: one cumulative Engine; canonical rule authority; complete legal-action domains; explicit evidence tiers; no invented mechanics; no historical human optimal-action labels; Strategic Move/WPR separation; independent holdouts; production readiness before read-only source verification; source verification remains read-only; and Gate E remains the only activation authority.
 
-Any proposed change to a numerical Annex A threshold, sample floor, confidence level, evidence tier, population definition or release-safety control must be explicit, dated and made **before** the affected confirmatory evaluation begins. Never change thresholds after observing that evaluation's results. Preserve old receipts with their original definitions; do not retroactively reclassify them.
+Only the user may explicitly authorize an unlock or a controlled successor plan. Do not silently revise Plan 06. Any authorized proposal to change a numerical Annex A threshold, sample floor, confidence level, evidence tier, population definition or release-safety control must be documented before the affected confirmatory evaluation begins. Never change thresholds after observing that evaluation's results. Preserve old receipts with their original definitions; do not retroactively reclassify them.
+
+The plan lock is not a gate pass. It does not establish Engine integration, provider completeness, Tier 0 evidence, model training or qualification, production readiness, source verification or activation. Continue the work in Section 6 in dependency order, and update implementation files, reproducibility manifests, issues and evidence bundles without altering the locked requirements.
 
 ---
 
-**End of VEYRA Operating Plan 06 — Unlocked Working Revision**
+**End of VEYRA Operating Plan 06 — Locked Execution Baseline**

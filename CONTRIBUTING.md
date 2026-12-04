@@ -2,7 +2,7 @@
 
 ## Authority
 
-The active working requirements are defined only by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, unlocked). Annex A V2 thresholds, evidence tiers, population definitions and release controls may be changed only through an explicit amendment made before confirmatory evaluation; never change thresholds after observing results.
+The active requirements are defined only by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, LOCKED). Do not change its thresholds, evidence tiers, population definitions, acceptance criteria or release controls unless the user explicitly authorizes an unlock or controlled successor plan. Any authorized change must precede confirmatory evaluation; never change thresholds after observing results.
 
 The pinned cumulative baseline is R500. The exact Engine source and minimum reproducibility fixtures still need to be imported and hash-verified before this repository is considered a runnable source checkout.
 
