@@ -18,8 +18,19 @@ jobs:
   repository-preflight:
     name: Repository preflight
     runs-on: ubuntu-latest
+    outputs:
+      engine_present: ${{ steps.detect.outputs.engine_present }}
     steps:
       - uses: actions/checkout@v4
+      - name: Detect imported Engine
+        id: detect
+        shell: bash
+        run: |
+          if test -s Veyra_Headless_Automator_R500.cjs; then
+            echo "engine_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "engine_present=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Confirm governance files exist
         run: |
           test -s README.md
@@ -39,7 +50,8 @@ jobs:
 
   engine-validation:
     name: R500 syntax and retained suites
-    if: ${{ hashFiles('Veyra_Headless_Automator_R500.cjs') != '' }}
+    needs: repository-preflight
+    if: ${{ needs.repository-preflight.outputs.engine_present == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
