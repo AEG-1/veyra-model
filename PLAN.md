@@ -216,6 +216,7 @@ Gate P means deployable and operationally ready; it does not authorize live acti
 - Treat source fields as field-aware evidence. Admit consistent valid fields/ranges and quarantine only the affected claim or interval where evidence is missing or contradictory.
 - Do not use captured human choices as optimal-action labels or fit the synthetic Strategic Move policy from the dataset.
 - A successful server response or server-committed event is the acceptance authority for an action; presentation flags and spectator UI state are not action-legality or controller-attribution oracles.
+- Do not require a separate exhaustive server-side legal-action dump or action-set hash parity for source verification. Derive the candidate request from the controlled actor's authoritative inventory plus canonical Engine rules; verify the accepted action from the server response/committed event. Never infer private teammate or opponent inventories from the controlled actor's inventory.
 - Complete source-backed Strategic Move Elo (Gate B Stage 2) using only admitted source scenarios after source admission/replay succeeds. Gate D cannot close until this dependent evaluation is complete. Report only the populations supported by the admitted source.
 
 ### Phase 8 — final activation decision (Gate E)
