@@ -4,9 +4,9 @@ VEYRA is one deterministic-first headless game decision Engine. **The locked [Op
 
 ## Execution priority
 
-**Plan 06 Section 6 is the work queue. Phase 0 is complete; Phase 1 is active.** Use [current work status](work/STATUS.md) for the exact next implementation task. Supporting documents explain contracts; they do not create a competing priority queue.
+**Current design focus: Plan 06 Sections 4–5 — Product Architecture and Gate Map.** Use [current work status](work/STATUS.md) for the active design deliverable. Gate B Stage 1 (synthetic tournament) and Gate B Stage 2 (source-backed Strategic Move Elo) are marked **[SKIPPED — DEFERRED RESEARCH]** for now. They are deferred, not passed or waived; their acceptance criteria and dependencies remain in force.
 
-Phase 1 is offline, canonical/rule-derived synthetic work. **Do not wait for live captures or open the pinned dataset.** Use fixed rules, complete known synthetic decision-time state, native reducers and schedulers. Classify each row as `complete`, `conditional`, `synthetic-assumption-only` or `unresolved`; quarantine only affected rows/envelopes and continue independent work. The detailed live API/HAR source contract is deferred reference material for the later Gate D/source-verification stage, after Gate P.
+Section 6 Phases 1 and 2 remain defined and unchanged; they are not the stages marked skipped. When execution resumes, Phase 1 remains offline and canonical/rule-derived: use fixed rules, complete known decision-time state, native reducers and schedulers. Do not wait for live captures or open the pinned dataset. The detailed live API/HAR source contract remains deferred to Gate D after Gate P.
 
 ## Start here
 
