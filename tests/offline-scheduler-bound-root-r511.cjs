@@ -124,3 +124,163 @@ assert.notEqual(
 );
 
 console.log('scheduler-bound root receipt tests passed; cycle snapshot, phase and full actor state are decision-bound; admission remains disabled');
+
+
+// R546 / Issue #5: actor Stun knownness must survive root hashing and the
+// native seven-gate availability path. R188 is an exact solo Judgment
+// Bash/Oath exception, so it isolates the Stun gate without inventing a
+// class-resource mapping or widening the skill's 1v1 scope.
+const knownnessProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const knownnessReceiptFactory = knownnessProvider.decisionRootReceiptFactory;
+const knownnessManifestFactory = knownnessProvider.actorLoadoutManifestFactory;
+const knownnessScenarioId = 'issue-5-stun-knownness-canaries';
+const knownnessClusterId = 'issue-5-stun-knownness-root-state';
+const knownnessSeed = 20261206;
+const knownnessActorId = 'knownness-paladin';
+const knownnessTargetId = 'knownness-target';
+
+function makeKnownnessRoster(stunCase) {
+  const actor = {
+    id: knownnessActorId,
+    side: 'ally',
+    class: 'Paladin',
+    position: 1,
+    alive: true,
+    hp: 100,
+    maxHP: 100,
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    advancedResourceName: 'Oath',
+    resource: 0,
+    resourceMax: 100
+  };
+  if (stunCase.present) actor.stunTurns = stunCase.value;
+  const target = {
+    id: knownnessTargetId,
+    side: 'enemy',
+    class: 'Warrior',
+    position: 1,
+    alive: true,
+    hp: 100,
+    maxHP: 100,
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    advancedResourceName: 'Rage',
+    resource: 25,
+    resourceMax: 100,
+    stunTurns: 0
+  };
+  return [actor, target];
+}
+
+function makeKnownnessReceipt(stunCase) {
+  const roster = makeKnownnessRoster(stunCase);
+  const manifests = roster.map(unit => knownnessManifestFactory({
+    actorId: unit.id,
+    className: unit.class,
+    side: unit.side,
+    mode: '1v1',
+    scenarioId: knownnessScenarioId,
+    initialStateCluster: knownnessClusterId,
+    seed: knownnessSeed,
+    skillNames: unit.id === knownnessActorId ? ['Judgment Bash'] : ['Slash'],
+    assumption: 'Tier 1 synthetic Issue #5 knownness canary; actor identity and Oath value are explicit scenario inputs'
+  }));
+  const receipt = knownnessReceiptFactory({
+    roster,
+    mode: '1v1',
+    sideOrder: ['ally', 'enemy'],
+    actorId: knownnessActorId,
+    phase: 'action_decision',
+    scenarioId: knownnessScenarioId,
+    initialStateCluster: knownnessClusterId,
+    seed: knownnessSeed,
+    offlineActorLoadoutManifests: manifests,
+    initialCycleEligibleActorIds: roster.map(unit => unit.id)
+  });
+  return { roster, receipt };
+}
+
+const stunCases = [
+  { label: 'absent', present: false, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'explicit-null', present: true, value: null, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'explicit-zero', present: true, value: 0, expectedGate: 'satisfied', disposition: 'legal_candidates' },
+  { label: 'boolean-false', present: true, value: false, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'numeric-string-zero', present: true, value: '0', expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'unparsable-string', present: true, value: 'not-an-integer', expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'negative-integer', present: true, value: -1, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'fractional-number', present: true, value: 0.5, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'array', present: true, value: [], expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'object', present: true, value: {}, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'positive-integer', present: true, value: 1, expectedGate: 'blocked', disposition: 'excluded' }
+];
+
+const knownnessRows = stunCases.map(stunCase => {
+  const { roster, receipt } = makeKnownnessReceipt(stunCase);
+  const disposition = receipt.skillDispositionReport.find(row => row.skillName === 'Judgment Bash');
+  assert.ok(disposition, stunCase.label + ' must retain an explicit skill disposition');
+  assert.equal(receipt.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+  assert.equal(receipt.rootAdmissionEnabled, false);
+  assert.equal(receipt.tier0Eligible, false);
+  assert.equal(receipt.siblingEnumeration.allLegalSiblingsProven, false);
+  assert.equal(receipt.rootIdentity.actorId, knownnessActorId);
+  assert.equal(receipt.rootIdentity.actorSide, 'ally');
+  assert.equal(receipt.rootIdentity.mode, '1v1');
+  assert.equal(receipt.inventory.actorLoadoutAuthenticated, false);
+  assert.equal(receipt.inventory.tier0Eligible, false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(roster[0], 'stunTurns'),
+    stunCase.present,
+    stunCase.label + ' raw own-property presence'
+  );
+  assert.equal(
+    disposition.status,
+    stunCase.disposition,
+    stunCase.label + ' must retain its expected skill disposition'
+  );
+  if (stunCase.expectedGate === 'satisfied') {
+    assert.equal(disposition.legalActionCount, 1);
+    const action = receipt.legalActions.find(row => row.skill.name === 'Judgment Bash');
+    assert.ok(action, 'explicit zero Stun should permit the exact R188 solo action');
+    assert.equal(action.legalityEvidence.availabilityGates.statusRestrictions.status, 'satisfied');
+    assert.equal(action.legalityEvidence.availabilityGates.resourceReadiness.status, 'not_applicable');
+  } else if (stunCase.expectedGate === 'blocked') {
+    assert.equal(disposition.reasonCode, 'availability_gate_blocked');
+    assert.equal(disposition.evidence.gates.statusRestrictions.status, 'blocked');
+    assert.equal(disposition.legalActionCount, 0);
+    assert.equal(receipt.legalActions.some(row => row.skill.name === 'Judgment Bash'), false);
+  } else {
+    assert.equal(disposition.reasonCode, 'unknown_availability_gate');
+    assert.ok(disposition.unresolvedGates.includes('statusRestrictions'));
+    assert.equal(disposition.evidence.gates.statusRestrictions.status, 'unknown');
+    assert.equal(disposition.legalActionCount, 0);
+    assert.equal(receipt.legalActions.some(row => row.skill.name === 'Judgment Bash'), false);
+  }
+  return {
+    label: stunCase.label,
+    decisionStateSha256: receipt.rootIdentity.decisionStateSha256,
+    rosterSha256: receipt.fullRosterStateSha256,
+    status: disposition.status,
+    gate: stunCase.expectedGate
+  };
+});
+assert.equal(new Set(knownnessRows.map(row => row.decisionStateSha256)).size, stunCases.length,
+  'absent, null, zero, false, malformed and positive Stun inputs must remain decision-state-distinct');
+assert.equal(new Set(knownnessRows.map(row => row.rosterSha256)).size, stunCases.length,
+  'each raw Stun representation must remain distinct in the full roster digest');
+assert.equal(
+  knownnessRows.find(row => row.label === 'explicit-zero').status,
+  'legal_candidates'
+);
+assert.equal(
+  knownnessRows.find(row => row.label === 'positive-integer').status,
+  'excluded'
+);
+assert.throws(() => makeKnownnessReceipt({
+  label: 'non-finite-number', present: true, value: Number.NaN
+}), error => error.code === 'STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
+'non-finite/parse-failure numeric state must be rejected before root admission or candidate generation');
+
+console.log('Issue #5 R546 knownness canaries passed: 11 actor Stun representations retain distinct decision/roster digests; only explicit zero satisfies; positive integer blocks; absent/null/false/string/malformed remain unknown; non-finite input fails closed; Tier 1 only');
