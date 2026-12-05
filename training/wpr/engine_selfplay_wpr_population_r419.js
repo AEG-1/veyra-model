@@ -974,8 +974,12 @@
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
-      }      Learning.validateWprModel(frozenModel);
-      if (!isRecord(frozenModel) || frozenModel.modelSha256 !== artifactHashes.wpr
+      }      if (!isRecord(frozenModel)) {
+        fail('V2 frozen WPR model artifact is required for holdout prediction replay',
+          'WPR_V2_FROZEN_MODEL_IDENTITY_MISMATCH');
+      }
+      Learning.validateWprModel(frozenModel);
+      if (frozenModel.modelSha256 !== artifactHashes.wpr
           || !Array.isArray(frozenModel.featureNames)
           || Learning.digest(frozenModel.featureNames) !== artifactHashes.featureSchema) {
         fail('V2 frozen WPR model identity or feature schema hash does not match the cell artifact manifest',
@@ -1220,7 +1224,7 @@
       for (const definition of definitions) {
         if (!isRecord(definition) || typeof definition.stratumId !== 'string'
             || !predeclaredStrataIds.includes(definition.stratumId) || definitionsById.has(definition.stratumId)
-            || !isRecord(definition.equals) || Object.keys(definition.equals).length === 0) {
+            || !isRecord(definition.equals) || Object.keys(definition.equals).length !== 1) {
           fail('V2 subgroup definition must have a unique predeclared ID and nonempty equals filter',
             'WPR_V2_SUBGROUP_DEFINITION_INVALID');
         }
@@ -1249,6 +1253,67 @@
           stratumId: definition.stratumId,
           equals: Object.freeze({ ...definition.equals })
         }));
+      }
+
+      // Derive the required strata from the values actually present in the
+      // final holdout. The caller cannot omit an inconvenient class, roster,
+      // alive-count, controller-composition or supported-state slice by
+      // declaring a shorter pre-fit manifest.
+      const requiredFilterDigests = new Set();
+      const dimensions = ['classId','rosterSize','aliveCount','controllerCounts','supportedState'];
+      for (const row of finalHoldoutRows) {
+        if (!isRecord(row.subgroupDimensions) || row.subgroupDimensions.classId !== row.classId) {
+          fail('V2 final-holdout row must bind classId into its integrity-protected subgroupDimensions',
+            'WPR_V2_SUBGROUP_DIMENSION_MISSING');
+        }
+        for (const [dimension, value] of Object.entries(row.subgroupDimensions)) {
+          if (!allowedDimensions.has(dimension) || value === undefined || value === null) {
+            fail(`V2 final-holdout row has unsupported or empty subgroup dimension ${dimension}`,
+              'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+          }
+          if (dimension === 'rosterSize' && (!Number.isSafeInteger(value) || value < 2)) {
+            fail('V2 final-holdout rosterSize must be an integer of at least two',
+              'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+          }
+          if ((dimension === 'aliveCount' || dimension === 'controllerCounts') && !isRecord(value)) {
+            fail(`V2 final-holdout ${dimension} must be a structured count record`,
+              'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+          }
+          if (dimension === 'supportedState' && !(typeof value === 'string' || isRecord(value))) {
+            fail('V2 final-holdout supportedState must be a string or structured state value',
+              'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+          }
+        }
+      }
+      for (const dimension of dimensions) {
+        const present = finalHoldoutRows.map(row => Object.hasOwn(row.subgroupDimensions, dimension));
+        if (dimension === 'classId' && present.some(value => !value)) {
+          fail('V2 final holdout is missing required class subgroup identity', 'WPR_V2_SUBGROUP_DIMENSION_MISSING');
+        }
+        if (present.some(Boolean) && present.some(value => !value)) {
+          fail(`V2 final holdout has incomplete subgroup dimension ${dimension} coverage`,
+            'WPR_V2_SUBGROUP_DIMENSION_MISSINGNESS');
+        }
+        if (!present.some(Boolean)) continue;
+        const uniqueValues = new Map();
+        for (const row of finalHoldoutRows) {
+          const value = row.subgroupDimensions[dimension];
+          uniqueValues.set(canonicalSha(value), value);
+        }
+        for (const [valueSha, value] of uniqueValues) {
+          const filter = { [dimension]: value };
+          const filterSha = canonicalSha(filter);
+          requiredFilterDigests.add(filterSha);
+          if (![...definitionsById.values()].some(definition => canonicalSha(definition.equals) === filterSha)) {
+            fail(`V2 subgroup manifest omitted observed ${dimension} stratum ${valueSha}`,
+              'WPR_V2_SUBGROUP_COVERAGE_INCOMPLETE');
+          }
+        }
+      }
+      if (definitionsById.size !== requiredFilterDigests.size
+          || [...definitionsById.values()].some(definition => !requiredFilterDigests.has(canonicalSha(definition.equals)))) {
+        fail('V2 subgroup manifest contains duplicate, post-hoc or non-observed stratum filters',
+          'WPR_V2_SUBGROUP_COVERAGE_INVALID');
       }
       const sortedIds = [...predeclaredStrataIds].sort();
       if (!sameArray([...definitionsById.keys()].sort(), sortedIds)) {
