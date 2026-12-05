@@ -18,7 +18,7 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2081727,
+    "sourceBytes": 2081722,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed"
@@ -42,8 +42,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1667502,
-      "sha256": "059bec837bd41c8c913cf0c8773c78c5b3bc4c472a883704e920b80c4552f3ef",
+      "bytes": 1667497,
+      "sha256": "388cfe92eaf61cd0a29462b9d0bea2645dbcc34ad63a424bd66b409e95733bd1",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -107,7 +107,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Complete the source/rule-derived matrix classifications and continue independent sibling reconstruction only for exact documented skill/resource/mode pairs. Heal remains quarantined until full pre_poison multiplier derivation and target/rider completeness are independently proven; caller-supplied multiplier/evidence is insufficient. Generic support and Aegis remain quarantined. The R521 fixtures span all 12 supported classes but are Tier 1 synthetic assumptions and do not infer class/resource mappings. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Finish the R522 independently recomputed 174-row matrix audit and maintain exact classifications 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved. Then continue only where canonical target/effect/availability rules support independent legal-sibling reconstruction; keep Heal/generic support/Aegis quarantined. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_merged_main",
@@ -242,6 +242,20 @@
       "postMergeMainValidationRunId": 47487842325,
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-r182-classes-r521.cjs"
+    },
+    "r522MatrixRowAudit": {
+      "branch": "work/r522-matrix-row-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/offline-action-domain-matrix-r509.cjs",
+      "independentlyRebuildsAll174Rows": true,
+      "correctedUltimateFieldLookup": "skill.ult",
+      "expectedClassificationCounts": {
+        "complete": 0,
+        "conditional": 6,
+        "syntheticAssumptionOnly": 90,
+        "unresolved": 78
+      }
     }
   },
   "phase1InventoryEvidence": {
@@ -284,7 +298,38 @@
       "evidenceTier": "TIER1_DIAGNOSTIC_ONLY",
       "qualificationEligible": false,
       "sha256": "90816cfdea75152f3dcc3a9cdeaac381d07a06dc7d92af14df2a587594841fb8",
-      "validationRunId": 47476845834
+      "validationRunId": 47476845834,
+      "rowClassificationAudit": {
+        "status": "independently_reconstructed_in_R522_regression",
+        "testPath": "tests/offline-action-domain-matrix-r509.cjs",
+        "modeScope": {
+          "totalRows": 174,
+          "rowsPerMode": 87
+        },
+        "rowCounts": {
+          "complete": 0,
+          "conditional": 6,
+          "syntheticAssumptionOnly": 90,
+          "unresolved": 78
+        },
+        "conditionalRows": "only Cleric/Saint/Inquisitor Revive across both modes",
+        "unresolvedHealRows": 6,
+        "sourceInputs": [
+          "data/skill_book.json",
+          "R182",
+          "R187",
+          "R188",
+          "R189",
+          "R190"
+        ],
+        "exactResourceAndModeScopesRebuilt": true,
+        "targetAndModeRestrictionsRebuilt": true,
+        "membershipProvenanceRebuilt": true,
+        "classResourceInference": false,
+        "actorLoadoutAuthenticated": false,
+        "qualificationEligible": false,
+        "validationPending": true
+      }
     },
     "actorInventory": {
       "provider": "R510 explicit actor-bound synthetic loadout manifests",
