@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r522_exhaustive_matrix_row_audit_validated_merged_main",
+  "status": "phase1_r523_r187_sanctified_breach_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -88,7 +88,8 @@
     "fiveVFiveSiblingAudit": "passed in PR #23 final-head run 47481684688 and post-merge main run 47481746740",
     "reviveSiblingAudit": "passed exact, missing-sibling and shield-overlap cases in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "healAuditBoundary": "passed caller-supplied-multiplier quarantine canary in PR-head run 47482852244 and post-merge main run 47482911118",
-    "matrixRowAudit": "passed: all 174 rows independently reconstructed; 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved"
+    "matrixRowAudit": "passed: all 174 rows independently reconstructed; 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved",
+    "sanctifiedBreachR187": "passed: two exact 5v5 Grace/Zeal roots, 10 recipient checks; wrong resource, active party-AP stacking and four-living-recipient canaries quarantined"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -108,10 +109,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R523 adds bounded R187 Sanctified Breach 5v5 support audit. Continue Phase 1 only where canonical target/effect/availability rules support independent reconstruction; keep Heal, generic support outside R187 and Aegis quarantined. Preserve matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960 and Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Inspect Aegis Intervention's R448 recipient-set enumeration, shield-ledger checks and R447 envelope for a bounded independently auditable target/effect domain. Require complete explicit shield, protection and recipient state; add fail-closed missing/extra/duplicate recipient-set and shield-layer canaries. Heal, generic support outside exact R187 Sanctified Breach and incomplete Aegis rows remain quarantined. Matrix counts stay 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_row_audit_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -119,16 +120,16 @@
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
     "mergedMainCommit": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
-    "sourceIntegrityCI": "74/74 passed in R522 PR-head run 47488683856 and post-merge main run 47488730236",
-    "threeDeterministicBuilds": "passed in R522 PR-head run 47488683856 and post-merge main run 47488730236",
-    "generatedOutputHashChecks": "passed in R522 PR-head run 47488683856 and post-merge main run 47488730236",
-    "modularSmokeAndEquivalenceTests": "passed in R522 PR-head run 47488683856 and post-merge main run 47488730236, including independent reconstruction of all 174 R509 matrix rows, R516/R519/R520/R521 cohorts, R517 Revive and R518 Heal quarantine",
+    "sourceIntegrityCI": "74/74 passed in R523 PR-head run 47489141782 and post-merge main run 47489199049",
+    "threeDeterministicBuilds": "passed in R523 PR-head run 47489141782 and post-merge main run 47489199049",
+    "generatedOutputHashChecks": "passed in R523 PR-head run 47489141782 and post-merge main run 47489199049",
+    "modularSmokeAndEquivalenceTests": "passed in R523 PR-head run 47489141782 and post-merge main run 47489199049, including all prior R516/R519/R520/R521, R517 Revive, R518 Heal boundary, R522 matrix and R523 Sanctified Breach tests",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
     "activationAuthorized": false,
     "verificationPullRequest": 17,
-    "postMergeWorkflowRunId": 47488730236,
+    "postMergeWorkflowRunId": 47489199049,
     "phase1PullRequest": {
       "number": 18,
       "url": "https://github.com/AEG-1/veyra-model/pull/18",
@@ -171,8 +172,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "b1c0d1c6252c85a96d69abc3e89d8dee18f95cde",
-    "latestPostMergeWorkflowRunId": 47488730236,
+    "latestMergedMainCommit": "a5daa70ddc57326baa23f12920840264977bdfa8",
+    "latestPostMergeWorkflowRunId": 47489199049,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -262,20 +263,18 @@
     },
     "r523SanctifiedBreachAudit": {
       "branch": "work/r523-sanctified-breach-r187-audit",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "pullRequest": 33,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/33",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "a5daa70ddc57326baa23f12920840264977bdfa8",
+      "featureBranchValidationRunId": 47489141782,
+      "prHeadValidationRunId": 47489141782,
+      "postMergeMainValidationRunId": 47489199049,
+      "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-sanctified-breach-r523.cjs",
-      "rootCount": 5,
-      "exactSupportRoots": 2,
-      "exactReturnedSupportCandidates": 2,
-      "exactRecipientChecks": 10,
-      "quarantinedNegativeCases": [
-        "wrong_resource",
-        "party_armor_pen_active",
-        "only_four_living_party_recipients"
-      ],
-      "scope": "R187 5v5 only, explicit Grace/Zeal and zero/100 resource start",
-      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
+      "validationPending": false,
+      "pullRequestPending": false
     }
   },
   "phase1InventoryEvidence": {
@@ -1096,7 +1095,12 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "prHeadValidationRunId": 47489141782,
+      "postMergeValidationRunId": 47489199049,
+      "pullRequest": 33,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/33",
+      "mergeCommitSha": "a5daa70ddc57326baa23f12920840264977bdfa8"
     }
   }
 }
