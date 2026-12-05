@@ -477,6 +477,7 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
     foldCount: 1,
     trainingClusters: clusters,
     calibrationCount: outcomes.length,
+    calibrationInitialStateHashes: [...new Set(rollouts.map(row => row.initialStateSha256.toLowerCase()))].sort(),
     calibrationRowsSha256: Learning.digest(rollouts),
     calibrationOutcomesSha256: Learning.digest(outcomes)
   };
@@ -1350,6 +1351,11 @@ function validateWprCalibrationArtifact(calibration) {
   const heldoutProvenanceValid = calibration?.kind?.startsWith('cluster_heldout_')
     && Array.isArray(calibration.trainingClusters) && calibration.trainingClusters.length >= 10
     && new Set(calibration.trainingClusters).size === calibration.trainingClusters.length
+    && Array.isArray(calibration.calibrationInitialStateHashes)
+    && calibration.calibrationInitialStateHashes.length > 0
+    && calibration.calibrationInitialStateHashes.every(value => /^[a-f0-9]{64}$/i.test(value))
+    && new Set(calibration.calibrationInitialStateHashes).size === calibration.calibrationInitialStateHashes.length
+    && calibration.calibrationInitialStateHashes.every((value, index, values) => index === 0 || values[index - 1] < value)
     && Number.isInteger(calibration.calibrationCount) && calibration.calibrationCount >= 20
     && /^[a-f0-9]{64}$/i.test(calibration.calibrationRowsSha256 || '')
     && /^[a-f0-9]{64}$/i.test(calibration.calibrationOutcomesSha256 || '');
