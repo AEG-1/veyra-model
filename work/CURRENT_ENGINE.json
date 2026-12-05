@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r538_deadeye_release_r182_focus_scaling_audit_pending",
+  "status": "phase1_r538_deadeye_release_r182_focus_scaling_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -102,7 +102,8 @@
     "purifyingFlameR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Zeal target candidates; Grace and 1v1 quarantined; ×1.40 damage multiplier follows separate defender buff state; living-target cleanse clears burnDamagePenaltyActive and burnActionPending but preserves burnTurns; no-burn reports removed false; feature run 47536035554, PR-head run 47536134646, post-merge main run 47536234961",
     "meteorSigilR182DelayedQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one ×3 explosion, 100 queues two without consuming full Arcane Charge; next-owner-turn-start target-only resolver uses current caster stats and drains/skips dead or missing targets; feature run 47536667623, PR-head run 47536816814, post-merge main run 47536912664",
     "blackSkyVolleyR182RainQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; immediate rain is 10% pre-crit target lane; per-target two-owner-start queue; poisoned multiplier read at cast/tick time; recast refreshes queue; native owner-start integration and fail-closed overlap/dead/missing target checks; feature run 47541772904, PR-head run 47541906117, post-merge main run 47541993742",
-    "poisonBloomR182": "passed: four Tier 1 synthetic roots, 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; connected Poison Bloom applies at least three turns to all five living enemies; shorter counters rise to three, longer counters are preserved; allies and dead enemies excluded; feature run 47542282715, PR-head run 47542395652 and post-merge main run 47542511717"
+    "poisonBloomR182": "passed: four Tier 1 synthetic roots, 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; connected Poison Bloom applies at least three turns to all five living enemies; shorter counters rise to three, longer counters are preserved; allies and dead enemies excluded; feature run 47542282715, PR-head run 47542395652 and post-merge main run 47542511717",
+    "deadeyeReleaseR182FocusScaling": "passed: four Tier 1 synthetic 5v5 roots, 15 exact Focus candidates; Oath and 1v1 quarantined; R182 pair before=0→after=25; separate direct Engine probes verify focusScaling adds current Focus/100 to critical-damage multiplier at 0/25/50/75/100, without changing crit probability; feature run 47542928924, PR-head run 47543041887, post-merge main run 47543145682"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -122,21 +123,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R538 tests exact R182 Archer/Focus 5v5 Deadeye Release candidates and the source-defined focusScaling contribution to critical-damage multiplier. Keep R182 legal candidates at before=0 / after=25; use separate direct Engine formula-only probes at 0/25/50/75/100 Focus, explicitly not a readiness claim for nonzero meter. Assert crit probability remains its own lane. Tier 1 synthetic only; Oath and 1v1 quarantined. Preserve matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R539 should inspect the remaining exact R182 pairs and choose a skill with a bounded Engine formula. Skullsplitter/Rage is a candidate because the canonical rider catalog specifies fullBarMultiplier 1.4; test the exact 5v5 sibling domain and full-resource multiplier only if the engine application site confirms it. Keep full-meter transition and all non-R182 scope distinctions separate. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_r522_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_r536_r537_r538_deadeye_release_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_r522_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_r536_r537_r538_deadeye_release_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "e9306fb323e9996ccac8519c336bf784f105d9ec",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R537 PR-head run 47542395652 and post-merge main run 47542511717",
-    "threeDeterministicBuilds": "passed in R537 PR-head run 47542395652 and post-merge main run 47542511717",
-    "generatedOutputHashChecks": "passed in R537 PR-head run 47542395652 and post-merge main run 47542511717",
-    "modularSmokeAndEquivalenceTests": "passed in R537 PR-head run 47542395652 and post-merge main run 47542511717, including Poison Bloom 5v5 sibling, all-living-enemy poison duration/reapplication, ally/dead-enemy exclusion and all previous Phase 1 audits",
+    "mergedMainCommit": "837454830e982160ed1e9ca38396f5b1a236fa22",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R538 PR-head run 47543041887 and post-merge main run 47543145682",
+    "threeDeterministicBuilds": "passed in R538 PR-head run 47543041887 and post-merge main run 47543145682",
+    "generatedOutputHashChecks": "passed in R538 PR-head run 47543041887 and post-merge main run 47543145682",
+    "modularSmokeAndEquivalenceTests": "passed in R538 PR-head run 47543041887 and post-merge main run 47543145682, including Deadeye Release 5v5 sibling enumeration and direct focusScaling critical-multiplier probes, plus all previous Phase 1 regressions",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -185,8 +186,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "e9306fb323e9996ccac8519c336bf784f105d9ec",
-    "latestPostMergeWorkflowRunId": 47542511717,
+    "latestMergedMainCommit": "837454830e982160ed1e9ca38396f5b1a236fa22",
+    "latestPostMergeWorkflowRunId": 47543145682,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -821,8 +822,8 @@
     "r538DeadeyeReleaseAudit": {
       "branch": "work/r538-deadeye-release-r182-focus-scaling-audit",
       "testPath": "tests/independent-sibling-audit-deadeye-release-r182-r538.cjs",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "validationPending": false,
+      "pullRequestPending": false,
       "rootCount": 4,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
@@ -850,7 +851,13 @@
       "critChanceSeparate": true,
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "pullRequest": 50,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/50",
+      "featureBranchValidationRunId": 47542928924,
+      "prHeadValidationRunId": 47543041887,
+      "postMergeValidationRunId": 47543145682,
+      "mergeCommitSha": "837454830e982160ed1e9ca38396f5b1a236fa22"
     }
   },
   "phase1InventoryEvidence": {
@@ -2616,7 +2623,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 50,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/50",
+      "featureBranchValidationRunId": 47542928924,
+      "prHeadValidationRunId": 47543041887,
+      "postMergeValidationRunId": 47543145682,
+      "mergeCommitSha": "837454830e982160ed1e9ca38396f5b1a236fa22"
     }
   }
 }
