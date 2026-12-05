@@ -107,7 +107,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Complete the source/rule-derived matrix classifications and continue independent sibling reconstruction only for exact documented skill/resource/mode pairs. Heal remains quarantined until full pre_poison multiplier derivation and target/rider completeness are independently proven; caller-supplied multiplier/evidence is insufficient. Generic support and Aegis remain quarantined. The R521 fixtures span all 12 supported classes but are Tier 1 synthetic assumptions and do not infer class/resource mappings. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue Phase 1 by expanding independently validated action domains only where exact rule, target, availability and effect contracts are complete. R522 now independently reconstructs every R509 matrix row and locks classification counts at 0 complete, 6 conditional, 90 synthetic-assumption-only and 78 unresolved. Heal, generic support and Aegis remain quarantined until their full target/rider domains and, for Heal, the pre_poison multiplier are independently derived. Keep unsupported 1v1 resource pairs unresolved. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_merged_main",
@@ -242,6 +242,13 @@
       "postMergeMainValidationRunId": 47487842325,
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-r182-classes-r521.cjs"
+    },
+    "r522ExhaustiveMatrixRowAudit": {
+      "branch": "work/r522-exhaustive-matrix-row-audit",
+      "testPath": "tests/offline-action-domain-matrix-r509.cjs",
+      "validationPending": true,
+      "mergePending": true,
+      "sourceBehaviorChanged": false
     }
   },
   "phase1InventoryEvidence": {
@@ -284,7 +291,44 @@
       "evidenceTier": "TIER1_DIAGNOSTIC_ONLY",
       "qualificationEligible": false,
       "sha256": "90816cfdea75152f3dcc3a9cdeaac381d07a06dc7d92af14df2a587594841fb8",
-      "validationRunId": 47476845834
+      "validationRunId": 47476845834,
+      "classificationCounts": {
+        "complete": 0,
+        "conditional": 6,
+        "syntheticAssumptionOnly": 90,
+        "unresolved": 78
+      },
+      "rowClassificationAudit": {
+        "status": "independently_reconstructed_and_locked_by_R522_regression",
+        "testPath": "tests/offline-action-domain-matrix-r509.cjs",
+        "sourceInputs": [
+          "data/skill_book.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research182.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research187.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research188.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research190.json",
+          "data/nonultimate_no_advanced_resource_readiness_rules_research189.json"
+        ],
+        "totalRows": 174,
+        "rowsPerMode": 87,
+        "counts": {
+          "complete": 0,
+          "conditional": 6,
+          "syntheticAssumptionOnly": 90,
+          "unresolved": 78
+        },
+        "conditionalRows": "Cleric/Saint/Inquisitor Revive memberships across 1v1 and 5v5; membership evidence does not authenticate current actor inventory",
+        "unresolvedRows": {
+          "withoutModeScopedResourcePair": 72,
+          "heal": 6,
+          "sanctifiedBreachOneVOne": 3,
+          "totalUniqueRows": 78
+        },
+        "classResourceInference": false,
+        "actorLoadoutAuthenticated": false,
+        "qualificationEligible": false,
+        "validationPending": true
+      }
     },
     "actorInventory": {
       "provider": "R510 explicit actor-bound synthetic loadout manifests",
