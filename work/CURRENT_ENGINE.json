@@ -18,7 +18,7 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2081727,
+    "sourceBytes": 2081722,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed"
@@ -42,8 +42,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1667502,
-      "sha256": "059bec837bd41c8c913cf0c8773c78c5b3bc4c472a883704e920b80c4552f3ef",
+      "bytes": 1667497,
+      "sha256": "388cfe92eaf61cd0a29462b9d0bea2645dbcc34ad63a424bd66b409e95733bd1",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -79,15 +79,16 @@
     "originalR508Syntax": "passed",
     "originalR508Fast": "107/107",
     "originalR508Slow": "76/76",
-    "moduleIntegrity": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
-    "headlessSmoke": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
+    "moduleIntegrity": "74/74 passed in R522 final-head run pending post-sync verification",
+    "headlessSmoke": "pending R522 final-head CI after ultimate readiness field correction",
     "browserDecisionSmoke": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "modelInferenceEquivalence": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "uiSafetySmoke": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "productionUserscriptEmitted": false,
     "fiveVFiveSiblingAudit": "passed in PR #23 final-head run 47481684688 and post-merge main run 47481746740",
     "reviveSiblingAudit": "passed exact, missing-sibling and shield-overlap cases in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
-    "healAuditBoundary": "passed caller-supplied-multiplier quarantine canary in PR-head run 47482852244 and post-merge main run 47482911118"
+    "healAuditBoundary": "passed caller-supplied-multiplier quarantine canary in PR-head run 47482852244 and post-merge main run 47482911118",
+    "matrixRowAudit": "pending R522 final-head CI; source-derived 174-row classifications locked at 0/6/90/78"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -107,7 +108,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Phase 1 by expanding independently validated action domains only where exact rule, target, availability and effect contracts are complete. R522 now independently reconstructs every R509 matrix row and locks classification counts at 0 complete, 6 conditional, 90 synthetic-assumption-only and 78 unresolved. Heal, generic support and Aegis remain quarantined until their full target/rider domains and, for Heal, the pre_poison multiplier are independently derived. Keep unsupported 1v1 resource pairs unresolved. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R522 fixes the matrix builder's ultimate-readiness field mismatch and independently audits every class × mode row. Preserve counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved. After R522 merges, continue Phase 1 only on exact rule-derived target/availability/effect domains; keep Heal, generic support and Aegis quarantined until independently complete. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_merged_main",
@@ -248,7 +249,10 @@
       "testPath": "tests/offline-action-domain-matrix-r509.cjs",
       "validationPending": true,
       "mergePending": true,
-      "sourceBehaviorChanged": false
+      "sourceBehaviorChanged": true,
+      "sourceChange": "Use canonical skill_book.json field skill.ult for ultimate readiness. The prior skill.ultimate lookup left 16 ultimate rows with unresolved resource readiness even though the separate ultimateReadiness gate owns their full-meter check.",
+      "prHeadValidationRunId": null,
+      "postMergeValidationRunId": null
     }
   },
   "phase1InventoryEvidence": {
