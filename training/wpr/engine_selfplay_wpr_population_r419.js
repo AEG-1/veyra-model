@@ -664,7 +664,7 @@
       bootstrapReplicates: 20000, confidenceLevel: 0.99, epsilonMax: 1e-6,
       point: Object.freeze({
         eceFixed20: 0.0030, eceFixed50: 0.0040, eceAdaptive20: 0.0035, eceAdaptive50: 0.0050,
-        maxAbsCalibrationGap50: 0.010, brier: 0.015, brierSkillScore: 0.94,
+        maxAbsCalibrationGapAnyPreregisteredBin: 0.010, brier: 0.015, brierSkillScore: 0.94,
         logLoss: 0.075, logLossSkillScore: 0.90, rocAuc: 0.990,
         averagePrecisionSkill: 0.97, calibrationSlopeMin: 0.99,
         calibrationSlopeMax: 1.01, absCalibrationIntercept: 0.010
@@ -807,7 +807,24 @@
       const prevalence = s50.prevalence;
       const prevalenceLogLoss = prevalence > 0 && prevalence < 1
         ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence)) : null;
-      const reportableGapBins50 = s50.reliabilityBins.filter(bin => bin.count >= 1000);
+      const reliabilitySets = {
+        fixed20: s20.reliabilityBins,
+        fixed50: s50.reliabilityBins,
+        adaptive20: adaptive20.reliabilityBins,
+        adaptive50: adaptive50.reliabilityBins
+      };
+      const calibrationGapBinCounts = Object.fromEntries(Object.entries(reliabilitySets)
+        .map(([name, bins]) => [name, bins.filter(bin => bin.count >= 1000).length]));
+      const reportableGapBins = Object.entries(reliabilitySets).flatMap(([binning, bins]) =>
+        bins.filter(bin => bin.count >= 1000).map(bin => ({
+          binning, bin: bin.bin, count: bin.count,
+          meanPrediction: bin.meanPrediction, observedRate: bin.observedRate,
+          absoluteGap: Math.abs(bin.meanPrediction - bin.observedRate)
+        })));
+      const maxAbsCalibrationGapAnyPreregisteredBin = reportableGapBins.length
+        ? reportableGapBins.reduce((maximum, bin) => Math.max(maximum, bin.absoluteGap), 0)
+        : null;
+      const reportableGapBins50 = reliabilitySets.fixed50.filter(bin => bin.count >= 1000);
       const maxAbsCalibrationGap50 = reportableGapBins50.length
         ? reportableGapBins50.reduce((maximum, bin) => Math.max(maximum, Math.abs(bin.meanPrediction - bin.observedRate)), 0)
         : null;
@@ -815,7 +832,10 @@
         count: s50.count, positives: s50.positives, negatives: s50.negatives, prevalence,
         eceFixed20: s20.ece, eceFixed50: s50.ece,
         eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
-        maxAbsCalibrationGap50: maxAbsCalibrationGap50,
+        maxAbsCalibrationGapAnyPreregisteredBin,
+        calibrationGapBinCounts: Object.freeze(calibrationGapBinCounts),
+        calibrationGapBinCountAnyPreregisteredBin: reportableGapBins.length,
+        maxAbsCalibrationGap50,
         calibrationGapBinCount50: reportableGapBins50.length,
         brier: s50.brier, brierBaseline: s50.prevalenceBaselineBrier,
         brierSkillScore: s50.brierSkillScore,
@@ -1227,8 +1247,8 @@
       if (!calibratedMetrics.calibrationFitConverged || !rawMetrics.calibrationFitConverged) {
         fail('V2 raw or calibrated logistic calibration diagnostic did not converge', 'WPR_V2_CALIBRATION_DIAGNOSTIC_INCOMPLETE');
       }
-      if (!Number.isFinite(calibratedMetrics.maxAbsCalibrationGap50)) {
-        fail('V2 final holdout has no preregistered 50-bin calibration gap with at least 1,000 outcomes', 'WPR_V2_CALIBRATION_GAP_BIN_UNAVAILABLE');
+      if (!Number.isFinite(calibratedMetrics.maxAbsCalibrationGapAnyPreregisteredBin)) {
+        fail('V2 final holdout has no preregistered reliability bin with at least 1,000 outcomes', 'WPR_V2_CALIBRATION_GAP_BIN_UNAVAILABLE');
       }
       if (calibratedMetrics.adaptive20Binning?.effectiveBinCount !== 20
           || calibratedMetrics.adaptive50Binning?.effectiveBinCount !== 50) {
@@ -1684,7 +1704,8 @@
         && summary.probabilityAudit.clippedPredictionCount <= sample.outcomeCount;
       let rawCalibratedMetricsBindingPass = completeSummary(rawMetrics)
         && completeSummary(calibratedMetrics)
-        && Number.isFinite(calibratedMetrics.maxAbsCalibrationGap50)
+        && Number.isFinite(calibratedMetrics.maxAbsCalibrationGapAnyPreregisteredBin)
+        && Number.isFinite(rawMetrics.maxAbsCalibrationGapAnyPreregisteredBin)
         && rawMetrics.count === sample.outcomeCount
         && calibratedMetrics.count === sample.outcomeCount
         && rawMetrics.positives === sample.positiveOutcomes
@@ -1883,8 +1904,8 @@
         const pointTests = own.filter(test => test.key !== 'sampleEvidence');
         const evidencePass = sampleEvidenceByCell.get(`${cell.populationId}:${cell.matchMode}`) === true;
         const metrics = cell.calibratedMetrics || {};
-        const calibrationGapPointPass = Number.isFinite(metrics.maxAbsCalibrationGap50)
-          && metrics.maxAbsCalibrationGap50 <= pointLimits.maxAbsCalibrationGap50;
+        const calibrationGapPointPass = Number.isFinite(metrics.maxAbsCalibrationGapAnyPreregisteredBin)
+          && metrics.maxAbsCalibrationGapAnyPreregisteredBin <= pointLimits.maxAbsCalibrationGapAnyPreregisteredBin;
         const pointPass = pointTests.length === 13 && evidencePass && calibrationGapPointPass
           && pointTests.every(test => test.pointPass);
         const confidencePass = pointTests.length === 13 && evidencePass && pointTests.every(test =>
