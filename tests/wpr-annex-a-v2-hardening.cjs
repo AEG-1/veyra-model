@@ -128,7 +128,7 @@ const model = {
   assert.deepEqual(calibration.calibrationInitialStateClusters,
     [...new Set(calibrationRollouts.map(row => row.initialStateCluster))].sort());
   assert.deepEqual(calibrationFitInput, calibrationRollouts,
-    'cross-fitting must receive calibration-only rows, not model-training rows');
+    'held-out calibration fitting must receive calibration-only rows, not model-training rows');
   assert.equal(calibration.modelTrainingInitialStateClusters.length, 10);
   assert.equal(calibration.calibrationInitialStateClusters.length, 10);
   assert.equal(gate.bindWprModelToPopulation({
@@ -201,7 +201,7 @@ const artifactHashes = {
   calibration: 'd'.repeat(64)
 };
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
-const modelTrainingClusters = ['training-root-0'];
+const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
 const calibrationArtifact = {
   kind: 'cluster_heldout_platt',
@@ -222,7 +222,7 @@ function makeCalibrationBinding() {
     trainingRowsSha256: 'e'.repeat(64),
     featureNamesSha256: artifactHashes.featureSchema,
     populationContractSha256: artifactHashes.populationContract,
-    modelTrainingInitialStateClusters: modelTrainingClusters,
+    modelTrainingInitialStateClusters: evidenceTrainingClusters,
     modelTrainingInitialStateHashes: modelTrainingInitialStateHashes,
     calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
@@ -245,7 +245,7 @@ const evaluationManifest = {
 };
 function makeSplitManifest(rows) {
   const core = {
-    trainingClusters: modelTrainingClusters,
+    trainingClusters: evidenceTrainingClusters,
     modelSelectionClusters: ['selection-root-0'],
     calibrationClusters: calibrationRootClusters,
     finalTestClusters: [...new Set(rows.map(row => row.cluster))].sort()
