@@ -1,0 +1,105 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+const provider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const clusterFactory = provider.rootClusterReceiptFactory;
+const manifestFactory = provider.actorLoadoutManifestFactory;
+assert.equal(typeof clusterFactory, 'function');
+
+const identity = { scenarioId: 'cluster-scenario-512', initialStateCluster: 'cluster-512-a' };
+function makeRoster({ allyHp = 100, enemyShield = 0, allyPosition = 1, enemyPosition = 1 } = {}) {
+  return [
+    {
+      id: 'ally-1', side: 'ally', class: 'Mage', position: allyPosition,
+      alive: true, hp: allyHp, maxHP: 100, shield: 0, tokens: 50, tokensMax: 100,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Arcane Charge', stunTurns: 0
+    },
+    {
+      id: 'enemy-1', side: 'enemy', class: 'Warrior', position: enemyPosition,
+      alive: true, hp: 100, maxHP: 100, shield: enemyShield, tokens: 50, tokensMax: 100,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Rage', stunTurns: 0
+    }
+  ];
+}
+function makeManifests(seed, { mageSkills = ['Slash'], warriorSkills = ['Slash', 'Ironclad Strike'] } = {}) {
+  return [
+    manifestFactory({
+      actorId: 'ally-1', className: 'Mage', side: 'ally', mode: '1v1',
+      ...identity, seed, skillNames: mageSkills,
+      assumption: 'Tier 1 synthetic cluster assumption for the Mage actor loadout'
+    }),
+    manifestFactory({
+      actorId: 'enemy-1', className: 'Warrior', side: 'enemy', mode: '1v1',
+      ...identity, seed, skillNames: warriorSkills,
+      assumption: 'Tier 1 synthetic cluster assumption for the Warrior actor loadout'
+    })
+  ];
+}
+
+const specs = [
+  {
+    seed: 1001, actorId: 'ally-1', phase: 'action_decision',
+    roster: makeRoster(),
+    sideOrder: ['ally', 'enemy'],
+    initialCycleEligibleActorIds: ['ally-1', 'enemy-1'],
+    offlineActorLoadoutManifests: makeManifests(1001)
+  },
+  {
+    seed: 1002, actorId: 'enemy-1', phase: 'action_decision',
+    roster: makeRoster({ allyHp: 75, enemyShield: 10, allyPosition: 1, enemyPosition: 1 }),
+    sideOrder: ['enemy', 'ally'],
+    initialCycleEligibleActorIds: ['ally-1', 'enemy-1'],
+    offlineActorLoadoutManifests: makeManifests(1002, { warriorSkills: ['Slash'] })
+  }
+];
+const cluster = clusterFactory({
+  scenarioId: identity.scenarioId,
+  initialStateCluster: identity.initialStateCluster,
+  mode: '1v1',
+  rootSpecs: specs
+});
+
+assert.equal(cluster.schema, 'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
+assert.equal(cluster.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(cluster.qualificationEligible, false);
+assert.equal(cluster.rootAdmissionEnabled, false);
+assert.equal(cluster.tier0Eligible, false);
+assert.equal(cluster.summary.rootCount, 2);
+assert.equal(cluster.summary.distinctSeedCount, 2);
+assert.equal(cluster.summary.distinctDecisionStateCount, 2);
+assert.equal(cluster.summary.allLegalSiblingsProven, false);
+assert.deepEqual(cluster.summary.variedAxes.sort(), [
+  'actorIds', 'actorSides', 'candidateActions', 'hitPoints',
+  'initiativeOrders', 'positions', 'shields', 'skillInventories', 'targetSets'
+].sort());
+assert.equal(cluster.independence.status, 'distinct_seed_and_decision_state_signatures_verified');
+assert.equal(cluster.independence.statisticalIndependenceClaimed, false);
+assert.match(cluster.clusterReceiptSha256, /^[a-f0-9]{64}$/);
+assert.equal(cluster.roots.every(row => row.receipt.evidenceTier === 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'), true);
+assert.equal(cluster.roots.every(row => row.allLegalSiblingsProven === false), true);
+assert.notEqual(cluster.roots[0].decisionStateSha256, cluster.roots[1].decisionStateSha256);
+
+assert.throws(() => clusterFactory({
+  scenarioId: identity.scenarioId,
+  initialStateCluster: identity.initialStateCluster,
+  mode: '1v1',
+  rootSpecs: [specs[0], { ...specs[0], seed: 1003, offlineActorLoadoutManifests: makeManifests(1003) }]
+}), /seed-only or duplicate decision states/);
+
+assert.throws(() => clusterFactory({
+  scenarioId: identity.scenarioId,
+  initialStateCluster: identity.initialStateCluster,
+  mode: '1v1',
+  rootSpecs: [specs[0]]
+}), /at least two explicit decision-root/);
+
+assert.throws(() => clusterFactory({
+  scenarioId: identity.scenarioId,
+  initialStateCluster: identity.initialStateCluster,
+  mode: '1v1',
+  rootSpecs: [specs[0], { ...specs[1], seed: 1001, offlineActorLoadoutManifests: makeManifests(1001) }]
+}), /seeds must be unique/);
+
+console.log('synthetic root cluster tests passed; unique seeds and non-seed decision state are required; no statistical/Tier 0 claim');
