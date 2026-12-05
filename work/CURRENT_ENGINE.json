@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_offline_scheduler_bound_synthetic_root_clusters_active",
+  "status": "phase1_r514_scoped_ordinary_attack_sibling_audit_merged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -18,9 +18,9 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2058002,
+    "sourceBytes": 2077386,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "integrityChecks": "74/74 passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -42,8 +42,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1643777,
-      "sha256": "9563080e79f7036e94f5351b3bd04289e3e658abe355c44e27966e10644ffbde",
+      "bytes": 1663161,
+      "sha256": "edc603952e65c60ee9eaa621cd1e14baa4a4b7cafa9e991a56438501d908d90f",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -79,11 +79,11 @@
     "originalR508Syntax": "passed",
     "originalR508Fast": "107/107",
     "originalR508Slow": "76/76",
-    "moduleIntegrity": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
-    "headlessSmoke": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
-    "browserDecisionSmoke": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
-    "modelInferenceEquivalence": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
-    "uiSafetySmoke": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "moduleIntegrity": "passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
+    "headlessSmoke": "passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
+    "browserDecisionSmoke": "passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
+    "modelInferenceEquivalence": "passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
+    "uiSafetySmoke": "passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
     "productionUserscriptEmitted": false
   },
   "qualification": {
@@ -104,21 +104,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Implement independent legal-sibling audit: reproduce decision binding, actor inventory, availability gates and scheduler identity; independently compare each expected action/target/recipient sibling against returned candidates and record both omissions and extras. Expand explicit roots across 5v5 and all native-supported state axes. Feature-boundary canaries now pass. No capture prerequisite; pinned dataset stays closed until Gate D. Complete domains 0/960; Tier 0 roots 0.",
+  "nextWorkItem": "Broaden R514 independent ordinary-attack sibling audits across 5v5 and additional exact R182/R190 skill/resource/mode pairs, then add separate target/rider reconstructions for Heal, Revive, support and Aegis only where fixed native rules fully determine complete candidate sets. Expand explicit roots over supported state/action axes. Preserve quarantine. Complete domains 0/960; Tier 0 roots 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_and_feature_boundary_canaries_merged_main",
+    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_and_r514_sibling_audit_merged_main",
     "registeredModules": 74,
-    "registeredSourceBytes": 2058002,
+    "registeredSourceBytes": 2077386,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
-    "sourceIntegrityCI": "passed on PR head; post-merge main revalidation in progress",
-    "threeDeterministicBuilds": "passed on PR head; post-merge main revalidation in progress",
-    "generatedOutputHashChecks": "passed on PR head; post-merge main revalidation in progress",
-    "modularSmokeAndEquivalenceTests": "passed on PR head including matrix, manifest, scheduler, root-cluster, provenance and feature-boundary canaries; post-merge main revalidation in progress",
+    "mergedMainCommit": "bd1ab8ab656b6e94656c710f33bd34692a50457b",
+    "sourceIntegrityCI": "passed in PR #20 final-head run 47480080482",
+    "threeDeterministicBuilds": "passed in PR #20 final-head run 47480080482",
+    "generatedOutputHashChecks": "passed in PR #20 final-head run 47480080482",
+    "modularSmokeAndEquivalenceTests": "passed in PR #20 final-head run 47480080482 including matrix, actor manifest, scheduler root, cluster, feature boundary and R514 strict callback/multiplicity canaries",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -135,7 +135,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "integrityChecks": "74/74 passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -144,6 +144,15 @@
       "mergeCommitSha": "990f3c1bca3e1959af91f3b67f16351b193a8bd1",
       "latestPassingValidationRunId": 47478437984,
       "postMergeValidationRunId": 47478520743
+    },
+    "phase1SiblingAuditPullRequest": {
+      "number": 20,
+      "url": "https://github.com/AEG-1/veyra-model/pull/20",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "bd1ab8ab656b6e94656c710f33bd34692a50457b",
+      "latestPassingValidationRunId": 47480080482,
+      "postMergeValidationRunId": 47480219524
     }
   },
   "phase1InventoryEvidence": {
@@ -267,11 +276,60 @@
       "validationRunId": 47477764650
     },
     "exhaustiveLegalSiblingAudit": {
-      "implemented": false,
-      "perSkillQuarantineRegressionTested": true,
-      "testCase": "R188 Judgment Bash/Oath legal sibling retained; unresolved 1v1 Slash sibling quarantined",
-      "allLegalSiblingsProven": false,
-      "nextImplementation": "Independent root-by-root sibling reconstruction and returned/omitted/extra candidate comparison; no same-provider replay presented as an independent completeness proof"
+      "implemented": true,
+      "schema": "veyra.r514.independent_legal_sibling_audit.v1",
+      "scope": "supported ordinary attack skills with independently reconstructed living non-vacant enemy targets, exact skill/resource/mode readiness and fresh canonical action envelope re-evaluation",
+      "actorInventoryAndRootIdentityReverified": true,
+      "nativeDecisionBindingFieldsEchoedExactly": [
+        "decisionKey",
+        "decisionStateSha256",
+        "invocation",
+        "providerId",
+        "providerConfigSha256",
+        "callbackKind",
+        "callbackInvocation",
+        "requestSha256"
+      ],
+      "fullEnvelopeRequestSha256Recomputed": true,
+      "callbackEchoMismatchQuarantined": true,
+      "candidateMultiplicityAware": true,
+      "detects": [
+        "missing",
+        "extra",
+        "duplicate",
+        "unverified"
+      ],
+      "quarantinesDomains": [
+        "Heal",
+        "Revive",
+        "support",
+        "Aegis",
+        "unsupported_resource_mode_pairs",
+        "incomplete_effect_or_transition_inputs"
+      ],
+      "testedFixture": {
+        "mode": "1v1",
+        "actorClass": "Paladin",
+        "auditedSkill": "Judgment Bash",
+        "resource": "Oath",
+        "readinessEvidence": "R188",
+        "returnedEnemyTargetCount": 1,
+        "siblingExact": true,
+        "unresolvedSkill": "Slash",
+        "unresolvedReason": "exact_skill_resource_mode_pair_not_established",
+        "canaries": [
+          "missing",
+          "extra",
+          "duplicate",
+          "quarantined_action",
+          "tampered_callback_echo"
+        ],
+        "allLegalSiblingsProven": false
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "validationRunId": 47480080482
     },
     "completeDomains": 0,
     "tier0RootsAdmitted": 0,
