@@ -377,11 +377,11 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
 }
 
 const OFFLINE_SELFPLAY_CONFIG_R500 = Object.freeze({
-  schema: 'veyra.r504.offline_selfplay_native_inventory_provider_config.v1',
+  schema: 'veyra.r510.offline_selfplay_native_inventory_provider_config.v1',
   providerId: OFFLINE_SELFPLAY_PROVIDER_ID_R500,
-  engineLineage: 'R500 cumulative Engine plus R501 offline inventory, R502 canonical attack/Revive targets, R503 canonical Aegis recipient sets, and R504 R187/R443 Sanctified Breach support-envelope regression validation',
+  engineLineage: 'R500 cumulative Engine plus R501 offline inventory, R502 canonical attack/Revive targets, R503 canonical Aegis recipient sets, R504 R187/R443 Sanctified Breach support-envelope regression validation, and R510 actor-bound synthetic loadout manifests',
   activePlanId: 'VEYRA-OPERATING-PLAN-06',
-  inventoryRule: 'complete enumeration of the embedded skill_book.json reference class kit only; 3 of 87 class/skill memberships are capture-audited (Cleric/Saint/Inquisitor Revive), 84 remain reference-only; not an authenticated actor loadout and not Tier 0 eligible',
+  inventoryRule: 'default complete enumeration of embedded skill_book.json reference class kits remains unauthenticated and Tier 1 only; explicit context.offlineActorLoadoutManifests may instead bind one synthetic skill subset per roster actor to class, side, 1v1/5v5 mode, scenario, cluster, seed and the full Engine decision digest; neither path authenticates a live actor loadout or qualifies Tier 0',
   inventoryEvidenceScope: OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500,
   resourceRule: 'no class-to-resource inference; exact native R182/R187/R188/R189/R190 pairs only; missing identity is unknown',
   targetingRule: 'canonical atk maps to enemy; revive maps to ally_dead; Aegis uses exact R448 recipient sets; Sanctified Breach count-only targetCount and five-recipient set are enforced by native R443 envelope under exact R187 5v5 Grace/Zeal resource-zero scope; Heal self-versus-ally remains descriptor-dependent and manifest-gated; no browser layout/button-derived targets',
@@ -451,9 +451,160 @@ function validateOfflineSelfPlayTargetTypeManifestR500(manifest) {
   const payload = { schema: manifest.schema, evidenceTier: manifest.evidenceTier, skills: manifest.skills };
   return hashOfflineSelfPlayValueR500(payload) === manifest.sha256;
 }
+const OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_SCHEMA_R510 =
+  'veyra.r510.offline_actor_loadout_manifest.v1';
+const OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_FIELDS_R510 = Object.freeze([
+  'schema', 'evidenceTier', 'actorId', 'className', 'side', 'mode',
+  'scenarioId', 'initialStateCluster', 'seed', 'skillNames', 'assumption',
+  'actorLoadoutAuthenticated', 'tier0Eligible', 'classKitSha256', 'sha256'
+]);
+
+function offlineSelfPlayModeLabelR510(rawMode) {
+  const normalized = offlineSelfPlayModeR500(rawMode);
+  return normalized === 'solo' ? '1v1' : '5v5';
+}
+
+function createVeyraOfflineSelfPlayActorLoadoutManifestR510({
+  actorId, className, side, mode, scenarioId, initialStateCluster, seed,
+  skillNames, assumption
+} = {}) {
+  const normalizedActorId = String(actorId ?? '').trim();
+  const normalizedMode = offlineSelfPlayModeLabelR510(mode);
+  if (!normalizedActorId) throw new TypeError('synthetic actor loadout manifest requires actorId');
+  if (typeof className !== 'string' || !offlineSelfPlaySkillBookR500.kits?.[className]) {
+    throw new TypeError('synthetic actor loadout manifest requires an exact canonical class kit');
+  }
+  if (!['ally', 'enemy'].includes(String(side))) {
+    throw new TypeError('synthetic actor loadout manifest side must be ally or enemy');
+  }
+  if (typeof scenarioId !== 'string' || !scenarioId.trim()
+      || typeof initialStateCluster !== 'string' || !initialStateCluster.trim()) {
+    throw new TypeError('synthetic actor loadout manifest requires scenarioId and initialStateCluster');
+  }
+  if (!['string', 'number'].includes(typeof seed)
+      || (typeof seed === 'number' && !Number.isFinite(seed))
+      || (typeof seed === 'string' && !seed.trim())) {
+    throw new TypeError('synthetic actor loadout manifest requires a finite numeric or nonempty string seed');
+  }
+  if (!Array.isArray(skillNames) || skillNames.length === 0
+      || skillNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(skillNames).size !== skillNames.length) {
+    throw new TypeError('synthetic actor loadout manifest skillNames must be a nonempty unique skill-name array');
+  }
+  const canonicalKit = offlineSelfPlaySkillBookR500.kits[className];
+  const outsideKit = skillNames.filter(name => !canonicalKit.includes(name));
+  if (outsideKit.length) {
+    throw new TypeError(`synthetic actor loadout manifest includes skills outside ${className} canonical kit: ${outsideKit.join(', ')}`);
+  }
+  if (typeof assumption !== 'string' || !assumption.trim()) {
+    throw new TypeError('synthetic actor loadout manifest requires an explicit assumption statement');
+  }
+  const payload = {
+    schema: OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_SCHEMA_R510,
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    actorId: normalizedActorId,
+    className,
+    side: String(side),
+    mode: normalizedMode,
+    scenarioId: scenarioId.trim(),
+    initialStateCluster: initialStateCluster.trim(),
+    seed,
+    skillNames: skillNames.slice(),
+    assumption: assumption.trim(),
+    actorLoadoutAuthenticated: false,
+    tier0Eligible: false,
+    classKitSha256: hashOfflineSelfPlayValueR500({
+      className, canonicalSkillNames: canonicalKit.slice()
+    })
+  };
+  return Object.freeze({ ...payload, sha256: hashOfflineSelfPlayValueR500(payload) });
+}
+
+function validateVeyraOfflineSelfPlayActorLoadoutManifestR510(manifest, {
+  actor, mode
+} = {}) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
+      || !actor || typeof actor !== 'object' || Array.isArray(actor)) return false;
+  const fields = Object.keys(manifest).sort();
+  const expectedFields = OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_FIELDS_R510.slice().sort();
+  if (JSON.stringify(fields) !== JSON.stringify(expectedFields)) return false;
+  if (manifest.schema !== OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_SCHEMA_R510
+      || manifest.evidenceTier !== 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'
+      || manifest.actorLoadoutAuthenticated !== false || manifest.tier0Eligible !== false
+      || manifest.actorId !== String(actor.id)
+      || manifest.className !== actor.class || manifest.side !== String(actor.side)
+      || manifest.mode !== offlineSelfPlayModeLabelR510(mode)
+      || typeof manifest.scenarioId !== 'string' || !manifest.scenarioId.trim()
+      || typeof manifest.initialStateCluster !== 'string' || !manifest.initialStateCluster.trim()
+      || !['string', 'number'].includes(typeof manifest.seed)
+      || (typeof manifest.seed === 'number' && !Number.isFinite(manifest.seed))
+      || (typeof manifest.seed === 'string' && !manifest.seed.trim())
+      || typeof manifest.assumption !== 'string' || !manifest.assumption.trim()
+      || !Array.isArray(manifest.skillNames) || manifest.skillNames.length === 0
+      || manifest.skillNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(manifest.skillNames).size !== manifest.skillNames.length
+      || !/^[a-f0-9]{64}$/i.test(manifest.classKitSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(manifest.sha256 || '')) return false;
+  const kit = offlineSelfPlaySkillBookR500.kits?.[actor.class];
+  if (!Array.isArray(kit) || manifest.skillNames.some(name => !kit.includes(name))) return false;
+  const classKitSha256 = hashOfflineSelfPlayValueR500({
+    className: actor.class, canonicalSkillNames: kit.slice()
+  });
+  if (classKitSha256 !== manifest.classKitSha256) return false;
+  const payload = {};
+  for (const key of OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_FIELDS_R510) {
+    if (key !== 'sha256') payload[key] = manifest[key];
+  }
+  return hashOfflineSelfPlayValueR500(payload) === manifest.sha256;
+}
+
+/**
+ * If an explicit synthetic manifest set is supplied, it must provide exactly
+ * one valid, actor/class/side/mode-bound manifest for every roster member.
+ * Every manifest must share one scenario, root cluster and seed. This entire
+ * collection is inside the Engine's decision context and is therefore covered
+ * by decisionStateSha256. Omission retains the older reference-kit diagnostic
+ * path, which is also Tier 1 and unauthenticated.
+ */
+function resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(context, roster, mode) {
+  if (!Object.prototype.hasOwnProperty.call(context, 'offlineActorLoadoutManifests')) return null;
+  const manifests = context.offlineActorLoadoutManifests;
+  if (!Array.isArray(manifests) || manifests.length !== roster.length) {
+    throw new TypeError('offlineActorLoadoutManifests must contain exactly one manifest for every roster actor');
+  }
+  const rosterById = new Map(roster.map(unit => [String(unit?.id), unit]));
+  const manifestsByActorId = new Map();
+  let sharedRoot = null;
+  for (const manifest of manifests) {
+    const actorId = String(manifest?.actorId ?? '');
+    const actor = rosterById.get(actorId);
+    if (!actor || manifestsByActorId.has(actorId)) {
+      throw new TypeError('offlineActorLoadoutManifests contains a missing, duplicate or non-roster actor identity');
+    }
+    if (!validateVeyraOfflineSelfPlayActorLoadoutManifestR510(manifest, { actor, mode })) {
+      throw new TypeError(`offline actor loadout manifest is invalid or out of scope for actor ${actorId}`);
+    }
+    const rootIdentity = {
+      scenarioId: manifest.scenarioId,
+      initialStateCluster: manifest.initialStateCluster,
+      seed: manifest.seed
+    };
+    if (sharedRoot == null) sharedRoot = rootIdentity;
+    else if (JSON.stringify(sharedRoot) !== JSON.stringify(rootIdentity)) {
+      throw new TypeError('offlineActorLoadoutManifests must share one scenarioId, initialStateCluster and seed');
+    }
+    manifestsByActorId.set(actorId, manifest);
+  }
+  if (manifestsByActorId.size !== roster.length
+      || roster.some(unit => !manifestsByActorId.has(String(unit.id)))) {
+    throw new TypeError('offlineActorLoadoutManifests does not cover every unique roster actor exactly once');
+  }
+  return manifestsByActorId;
+}
+
 function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAvailabilityPolicy = 'exclude_skill' } = {}) {
   const skillBook = offlineSelfPlaySkillBookR500;
-  const inventoryProvider = ({ roster, actor, actorId, decisionKey, decisionStateSha256 }) => {
+  const inventoryProvider = ({ roster, actor, actorId, context = {}, decisionKey, decisionStateSha256 }) => {
     if (!Array.isArray(roster) || !actor || String(actor.id) !== String(actorId)) {
       throw new TypeError('offline inventory requires the exact actor from a complete native roster');
     }
@@ -473,10 +624,18 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
         || kit.some(name => offlineSelfPlaySkillRulesR500.getSkill(name)?.name !== name)) {
       throw new TypeError(`embedded reference class kit is incomplete or invalid for ${String(actor.class)}`);
     }
+    const manifestsByActorId = resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(
+      context, roster, offlineSelfPlayModeLabelR510(context.mode)
+    );
+    const actorManifest = manifestsByActorId?.get(String(actorId)) || null;
+    const selectedSkillNames = actorManifest ? actorManifest.skillNames.slice() : kit.slice();
+    const inventoryEvidence = actorManifest
+      ? `R510 explicit actor-bound synthetic loadout manifest; evidenceTier=TIER1_SYNTHETIC_ASSUMPTION_ONLY; actorId=${actorManifest.actorId}; class=${actorManifest.className}; side=${actorManifest.side}; mode=${actorManifest.mode}; scenarioId=${actorManifest.scenarioId}; initialStateCluster=${actorManifest.initialStateCluster}; seed=${actorManifest.seed}; manifestSha256=${actorManifest.sha256}; classKitSha256=${actorManifest.classKitSha256}; assumption=${actorManifest.assumption}; actorLoadoutAuthenticated=false; tier0Eligible=false`
+      : `R500 data/skill_book.json reference class kit ${actor.class}; complete=true means complete enumeration of this embedded reference list only, not an authenticated actor loadout; capture-audited memberships=3/87 (Cleric/Saint/Inquisitor Revive), reference-only memberships=84/87; tier0Eligible=false`;
     return {
       complete: true,
-      evidence: `R500 data/skill_book.json reference class kit ${actor.class}; complete=true means complete enumeration of this embedded reference list only, not an authenticated actor loadout; capture-audited memberships=3/87 (Cleric/Saint/Inquisitor Revive), reference-only memberships=84/87; tier0Eligible=false; decisionKey=${decisionKey}; decisionStateSha256=${decisionStateSha256}; providerConfigSha256=${OFFLINE_SELFPLAY_CONFIG_SHA256_R500}`,
-      skillNames: kit.slice()
+      evidence: `${inventoryEvidence}; decisionKey=${decisionKey}; decisionStateSha256=${decisionStateSha256}; providerConfigSha256=${OFFLINE_SELFPLAY_CONFIG_SHA256_R500}`,
+      skillNames: selectedSkillNames
     };
   };
   const availabilityProvider = ({ roster, actor, skill, context = {} }) => {
@@ -662,6 +821,8 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
     providerConfig: { value: OFFLINE_SELFPLAY_CONFIG_R500, enumerable: true },
     inventoryEvidenceScope: { value: OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500, enumerable: true },
     targetTypeManifestFactory: { value: createVeyraOfflineSelfPlayTargetTypeManifestR501, enumerable: true },
+    actorLoadoutManifestFactory: { value: createVeyraOfflineSelfPlayActorLoadoutManifestR510, enumerable: true },
+    actorLoadoutManifestValidator: { value: validateVeyraOfflineSelfPlayActorLoadoutManifestR510, enumerable: true },
     nativeProvider: { value: native, enumerable: false },
     rootAdmission: { value: Object.freeze({ tier0RootsAdmitted: 0, rootAdmissionEnabled: false,
       status: 'PROVIDER_ONLY_ROOT_RECEIPTS_AND_TERMINAL_OUTCOMES_NOT_ESTABLISHED' }), enumerable: true }
