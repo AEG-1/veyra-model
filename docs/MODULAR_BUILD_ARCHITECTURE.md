@@ -20,7 +20,7 @@ R508's original 12,785,202-byte CommonJS bundle contains a 6.43 MB R455 training
 |---|---:|---|---|
 | `veyra-engine-kernel-r508.cjs` | 345,887 bytes | Node CommonJS | Mechanics only |
 | `veyra-player-decision-kernel-r508.js` | 907,353 bytes | Browser IIFE, no Node built-ins | Selected action/target providers plus compact R455 selector/model |
-| `veyra-headless-runtime-r508.cjs` | 1,599,572 bytes | Node CommonJS | Full research/headless integration, includes offline self-play tooling |
+| `veyra-headless-runtime-r508.cjs` | 1,601,839 bytes | Node CommonJS | Full research/headless integration, includes offline self-play tooling |
 
 The browser decision bundle is 92.9% smaller than the monolith and excludes the full Gate A training receipt, WPR receipt and training pipeline. Its gzip transfer copy is 197,589 bytes. This is a decision library, not a complete userscript.
 
@@ -34,6 +34,6 @@ The browser decision bundle is 92.9% smaller than the monolith and excludes the 
 
 ## Verification and status
 
-The local modular package has 74 hash-pinned source/data modules. Original R508 tests pass 107/107 fast and 76/76 slow. Browser decision smoke, inference equivalence, headless smoke and UI safety tests pass. The production build remains blocked by Gate Q/P/D/E, zero Tier 0 roots and the missing browser host adapter.
+The modular source is merged on `main`; post-merge GitHub Actions passed 74/74 source hashes, all three deterministic builds, generated output hashes, headless/browser/inference/UI smoke and the inventory-provenance guard. The original monolith's 107/107 fast and 76/76 slow results remain local-only and are not claimed as GitHub replay. The production build remains blocked by the Plan 06 qualification/release sequence and missing reviewed browser host adapter. **That does not block Phase 1 offline synthetic work.**
 
 R455 remains a frozen synthetic research policy; its source-domain authentication and production eligibility flags are false. R457's WPR receipt is synthetic-only and says no real-match/production qualification. Current complete canonical action domains: 0/960; Tier 0 roots admitted: 0.

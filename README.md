@@ -2,6 +2,12 @@
 
 VEYRA is one deterministic-first headless game decision Engine. **The locked [Operating Plan 06](PLAN.md) is the sole requirements and qualification authority.**
 
+## Execution priority
+
+**Plan 06 Section 6 is the work queue. Phase 0 is complete; Phase 1 is active.** Use [current work status](work/STATUS.md) for the exact next implementation task. Supporting documents explain contracts; they do not create a competing priority queue.
+
+Phase 1 is offline, canonical/rule-derived synthetic work. **Do not wait for live captures or open the pinned dataset.** Use fixed rules, complete known synthetic decision-time state, native reducers and schedulers. Classify each row as `complete`, `conditional`, `synthetic-assumption-only` or `unresolved`; quarantine only affected rows/envelopes and continue independent work. The detailed live API/HAR source contract is deferred reference material for the later Gate D/source-verification stage, after Gate P.
+
 ## Start here
 
 - [Operating Plan 06](PLAN.md)

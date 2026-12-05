@@ -4,7 +4,17 @@
 
 The active requirements are defined only by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, LOCKED). Do not change its thresholds, evidence tiers, population definitions, acceptance criteria or release controls unless the user explicitly authorizes an unlock or controlled successor plan. Any authorized change must precede confirmatory evaluation; never change thresholds after observing results.
 
-R508 is the current locally verified cumulative Engine candidate. Its 74-module source layout is being imported with exact file hashes and build/test metadata. The repository is not independently reproduced until the GitHub source-integrity, build and smoke checks pass. Do not create or maintain parallel cumulative Engines.
+R508 is the current cumulative Engine candidate. Its 74-module source tree is merged on `main`; GitHub Actions has passed source integrity, all three deterministic builds, generated-output hashes and the modular smoke/equivalence suite, including the Phase 1 inventory-provenance guard. Do not create or maintain parallel cumulative Engines.
+
+## Execution priority and conflict resolution
+
+1. Root `PLAN.md`, especially Section 6, is the sole authority for phase order, requirements and acceptance.
+2. `work/STATUS.md` records the current active deliverable and next implementation step. `work/CURRENT_ENGINE.json` is its machine-readable identity/status companion.
+3. Other documents are scoped references, not independent backlogs. An issue/comment or a source-contract document must not override the Plan or current status. When they conflict, correct the reference/issue; do not silently change the Plan.
+
+**Current order: Phase 0 is complete; Phase 1 is active.** Plan 06 §2.10 explicitly says synthetic work does not wait for captures. Continue offline rule-derived work using fixed canonical rules, complete known synthetic state and native reducers/schedulers. Label incomplete rows as `conditional`, `synthetic-assumption-only` or `unresolved` and continue independent classes, modes, actions and roots. Never promote reference data or a synthetic assumption to Tier 0.
+
+The client API/HAR/source contract is deferred reference material for later adapter hardening and Gate D. Do not make live captures, authentic live-player identity, or opening the pinned dataset a prerequisite for Phase 1. Plan 06 places Gate D after Gate P and explicitly says not to open the pinned dataset before Gate D.
 
 ## Non-negotiable engineering rules
 
@@ -40,7 +50,7 @@ R508 is the current locally verified cumulative Engine candidate. Its 74-module 
 
 ## Sensitive data and generated artifacts
 
-Never commit raw HAR files, browser profiles, session cookies, authorization headers, personal access tokens or unredacted response captures. HAR files can contain active credentials. Use the approved local source-admission workflow and commit only sanitized manifests, derived evidence permitted by Plan 06, and integrity receipts. Do not commit generated training datasets, checkpoints or model artifacts unless their storage and retention have been explicitly approved.
+Never commit raw HAR files, browser profiles, session cookies, authorization headers, personal access tokens or unredacted response captures. HAR files can contain active credentials. Use the approved local source-admission workflow only at the Plan 06 stage that authorizes it (Gate D follows Gate P); commit only sanitized manifests, derived evidence permitted by Plan 06, and integrity receipts. This security rule does not block Phase 1 offline synthetic work. Do not commit generated training datasets, checkpoints or model artifacts unless their storage and retention have been explicitly approved.
 
 ## Pull request checklist
 
