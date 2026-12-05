@@ -68,13 +68,13 @@ function makeRoster(config, variant) {
     };
   });
 }
-function makeManifests(roster, config, seed) {
+function makeManifests(roster, config, seed, rootIdentity = identity) {
   return roster.map(unit => manifestFactory({
     actorId: unit.id,
     className: unit.class,
     side: unit.side,
     mode: '5v5',
-    ...identity,
+    ...rootIdentity,
     seed,
     skillNames: unit.id === config.actorId ? [SKILL] : ['Judgment Bash'],
     assumption: 'Tier 1 synthetic R552 actor-bound inventory; class membership and resource are declared scenario inputs, not authenticated loadout evidence'
@@ -200,7 +200,7 @@ const wrongRoster = makeRoster({
 }, 4);
 const wrongManifests = makeManifests(wrongRoster, {
   actorId: 'ally-1', resourceName: 'Oath', resource: 0
-}, wrongResourceIdentity.seed);
+}, wrongResourceIdentity.seed, wrongResourceIdentity);
 const wrongReceipt = provider.decisionRootReceiptFactory({
   roster: wrongRoster,
   mode: '5v5',
