@@ -138,7 +138,9 @@ and a one-key \`equals\` object, for example
 are sorted by \`stratumId\`; the manifest digest is computed with
 \`subgroupManifestSha256V2(core)\`. The evaluator derives the observed strata
 from the actual holdout and rejects omitted, invented, merged, or misassigned
-strata. Each subgroup's rows must be exact members of the final holdout by
+strata. For each stratum, the submitted observation-ID set must equal the full
+set of final-holdout rows matching its predeclared filter (not a subset); omission
+or addition fails closed. Each subgroup row must also match the final holdout by
 observation ID, row digest, outcome, cluster, and predictions.
 
 Strata below 5,000 outcomes or 500 independent roots are descriptive only and
