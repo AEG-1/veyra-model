@@ -77,11 +77,8 @@ assert.equal(missingAudit.candidateComparison.status, 'mismatch');
 
 const extraReceipt = structuredClone(receipt);
 extraReceipt.legalActions.push({
-  actorId: 'ally-paladin',
-  skill: { name: 'Judgment Bash' },
-  targetId: 'ghost-target',
-  targetIds: [],
-  targetCount: null
+  ...structuredClone(receipt.legalActions[0]),
+  targetId: 'ghost-target'
 });
 const extraAudit = provider.legalSiblingAuditFactory({
   receipt: extraReceipt, roster, mode: '1v1', offlineActorLoadoutManifests: manifests
@@ -89,6 +86,26 @@ const extraAudit = provider.legalSiblingAuditFactory({
 assert.equal(extraAudit.summary.extraCandidateCount, 1);
 assert.equal(extraAudit.summary.missingCandidateCount, 0);
 assert.equal(extraAudit.candidateComparison.status, 'mismatch');
+
+const rawEnvelopeProvider = api.createVeyraCurrentViewerActionEnvelopeProviderR447();
+const tamperedBindingAudit = api.auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
+  receipt, roster, mode: '1v1', offlineActorLoadoutManifests: manifests,
+  actionEnvelopeProvider: args => {
+    const result = rawEnvelopeProvider(args);
+    return {
+      ...result,
+      decisionBinding: {
+        ...result.decisionBinding,
+        decisionStateSha256: 'f'.repeat(64)
+      }
+    };
+  }
+});
+assert.equal(tamperedBindingAudit.summary.independentlyCompleteSkillCount, 0);
+assert.equal(
+  tamperedBindingAudit.perSkill.find(row => row.skillName === 'Judgment Bash').reason,
+  'canonical_action_envelope_decision_binding_echo_mismatch'
+);
 
 const duplicateReceipt = structuredClone(receipt);
 duplicateReceipt.legalActions.push(structuredClone(receipt.legalActions[0]));
