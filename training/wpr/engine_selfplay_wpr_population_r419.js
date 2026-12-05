@@ -974,7 +974,8 @@
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
-      }      if (!isRecord(frozenModel)) {
+      }
+      if (!isRecord(frozenModel)) {
         fail('V2 frozen WPR model artifact is required for holdout prediction replay',
           'WPR_V2_FROZEN_MODEL_IDENTITY_MISMATCH');
       }
