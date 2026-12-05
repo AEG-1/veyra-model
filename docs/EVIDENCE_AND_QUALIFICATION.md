@@ -32,7 +32,7 @@ Use the [Engine architecture and source contract](ENGINE_AND_SOURCE_CONTRACT.md)
 
 ## Current boundary
 
-As recorded in [current work status](../work/STATUS.md), R507 is locally syntax/fast/slow verified but not imported into this GitHub checkout. The 960-profile resource matrix and scheduler/root experiments are Tier 1 diagnostics; the provider declares zero complete candidate domains and zero admitted Tier 0 roots. No terminal labels/splits or model fit from these diagnostics exist. Training, calibration, promotion and all qualification gates remain unclaimed. Production submission and activation remain hard-locked.
+As recorded in [current work status](../work/STATUS.md), R508 is locally syntax/fast/slow verified and its 74-module source is being imported on a review branch; independent GitHub replay remains pending. The 960-profile resource matrix and scheduler/root experiments are Tier 1 diagnostics; complete candidate domains remain 0/960 and Tier 0 roots admitted remain zero. No terminal labels/splits or model fit from these diagnostics exist. Training, calibration, promotion and all qualification gates remain unclaimed. Production submission and activation remain hard-locked.
 
 ## Provenance
 

@@ -1,0 +1,1220 @@
+
+  /**
+   * R419 population-bound WPR domain and calibration gate.
+   * This module deliberately sits beside the R408 WPR learner rather than
+   * changing its model math or weakening its source/root validation.
+   */
+  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline) {
+    if (!Learning || typeof Learning.validateWprModel !== 'function'
+        || typeof Learning.validateRollout !== 'function'
+        || typeof Learning.evaluateWpr !== 'function'
+        || typeof Learning.digest !== 'function'
+        || typeof Learning.predictWpr !== 'function'
+        || typeof Pipeline?.validateWprCalibrationArtifact !== 'function') {
+      throw new TypeError('R419 requires the canonical engine self-play WPR learner');
+    }
+  
+    const SCHEMA = 'veyra.wpr.population_domain.r419.v1';
+    const BINDING_SCHEMA = 'veyra.wpr.population_bound_model.r419.v1';
+    const POPULATIONS = Object.freeze([
+      'engine_vs_defense_ai',
+      'engine_plus_game_ai_teammates_vs_defense_ai',
+      'engine_vs_engine'
+    ]);
+    const CONTROLLERS = Object.freeze(['engine', 'gameAi', 'player']);
+    const METRICS = Object.freeze(['logLoss', 'brier', 'brierSkillScore', 'auc', 'averagePrecision', 'ece', 'adaptiveEce', 'balancedAccuracy', 'accuracy', 'prevalence', 'majorityClassBaselineAccuracy', 'calibrationIntercept', 'calibrationSlope']);
+  
+    function fail(message, code = 'WPR_POPULATION_CONTRACT_INVALID') {
+      const error = new Error(message);
+      error.code = code;
+      throw error;
+    }
+    function isRecord(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+    function canonical(value) {
+      if (Array.isArray(value)) return value.map(canonical);
+      if (!isRecord(value)) return value;
+      const out = {};
+      for (const key of Object.keys(value).sort()) out[key] = canonical(value[key]);
+      return out;
+    }
+    function canonicalSha(value) { return Learning.digest(canonical(value)); }
+    function nonempty(value, label) {
+      if (typeof value !== 'string' || !value.trim()) fail(`${label} must be a nonempty string`);
+      return value;
+    }
+    function count(value, label) {
+      if (!Number.isInteger(value) || value < 0) fail(`${label} must be a nonnegative integer`);
+      return value;
+    }
+    function sha(value, label) {
+      if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) fail(`${label} must be a SHA-256 digest`);
+      return value.toLowerCase();
+    }
+    function normalizeSideCounts(side, label) {
+      if (!isRecord(side)) fail(`${label} controller counts are required`);
+      return {
+        engine: count(side.engine, `${label}.engine`),
+        gameAi: count(side.gameAi, `${label}.gameAi`),
+        player: count(side.player, `${label}.player`)
+      };
+    }
+    function sumSide(side) { return side.engine + side.gameAi + side.player; }
+  
+    function validatePopulationDomain(contract) {
+      if (!isRecord(contract) || contract.schema !== SCHEMA) fail(`population domain schema must be ${SCHEMA}`);
+      const populationId = nonempty(contract.populationId, 'populationId');
+      if (!POPULATIONS.includes(populationId)) fail(`unsupported engine WPR population: ${populationId}`);
+      const matchMode = contract.matchMode;
+      if (!['1v1', '5v5'].includes(matchMode)) fail('matchMode must be 1v1 or 5v5');
+      if (contract.sourceKind !== 'engine_simulator') fail('engine self-play WPR must declare engine_simulator sourceKind');
+      if (contract.labelSource !== 'engine_terminal_outcome') fail('WPR labels must be engine terminal outcomes');
+      if (contract.seedProtocol !== 'deterministic_no_luck') fail('current canonical WPR learner requires deterministic_no_luck rollouts');
+  
+      const policyId = nonempty(contract.policyId, 'policyId');
+      const policyVersion = nonempty(contract.policyVersion, 'policyVersion');
+      const policyConfigSha256 = sha(contract.policyConfigSha256, 'policyConfigSha256');
+      const simulatorVersion = nonempty(contract.simulatorVersion, 'simulatorVersion');
+      const opponentPolicyId = nonempty(contract.opponentPolicyId, 'opponentPolicyId');
+      const opponentPolicyVersion = nonempty(contract.opponentPolicyVersion, 'opponentPolicyVersion');
+      const opponentPolicyConfigSha256 = sha(contract.opponentPolicyConfigSha256, 'opponentPolicyConfigSha256');
+      const teammatePolicyId = contract.teammatePolicyId == null ? null : nonempty(contract.teammatePolicyId, 'teammatePolicyId');
+      const teammatePolicyVersion = contract.teammatePolicyVersion == null ? null : nonempty(contract.teammatePolicyVersion, 'teammatePolicyVersion');
+      const teammatePolicyConfigSha256 = contract.teammatePolicyConfigSha256 == null ? null : sha(contract.teammatePolicyConfigSha256, 'teammatePolicyConfigSha256');
+      if ((teammatePolicyId === null) !== (teammatePolicyVersion === null)
+          || (teammatePolicyId === null) !== (teammatePolicyConfigSha256 === null)) {
+        fail('teammatePolicyId, teammatePolicyVersion and teammatePolicyConfigSha256 must be supplied together');
+      }
+      if (opponentPolicyId === policyId && populationId !== 'engine_vs_engine') {
+        fail('candidate and opponent policy IDs must differ outside Engine-vs-Engine mirrors');
+      }
+      if (!isRecord(contract.controllerCounts)) fail('controllerCounts must contain ally and enemy counts');
+      const controllerCounts = {
+        ally: normalizeSideCounts(contract.controllerCounts.ally, 'ally'),
+        enemy: normalizeSideCounts(contract.controllerCounts.enemy, 'enemy')
+      };
+      const expectedSlots = matchMode === '1v1' ? 1 : 5;
+      if (sumSide(controllerCounts.ally) !== expectedSlots || sumSide(controllerCounts.enemy) !== expectedSlots) {
+        fail(`${matchMode} requires exactly ${expectedSlots} controlled roster slots on each side`);
+      }
+      if (!isRecord(contract.startingAliveCounts)) fail('startingAliveCounts is required to distinguish partial-alive and full-roster WPR domains');
+      const startingAliveCounts = {
+        ally: count(contract.startingAliveCounts.ally, 'startingAliveCounts.ally'),
+        enemy: count(contract.startingAliveCounts.enemy, 'startingAliveCounts.enemy')
+      };
+      if (startingAliveCounts.ally < 1 || startingAliveCounts.enemy < 1
+          || startingAliveCounts.ally > expectedSlots || startingAliveCounts.enemy > expectedSlots) {
+        fail(`startingAliveCounts must be between 1 and ${expectedSlots} for ${matchMode}`);
+      }
+  
+      const a = controllerCounts.ally, e = controllerCounts.enemy;
+      if (populationId === 'engine_vs_defense_ai') {
+        const expectedEngineActors = matchMode === '1v1' ? 1 : 5;
+        if (a.engine !== expectedEngineActors || a.gameAi !== 0 || a.player !== 0
+            || e.engine !== 0 || e.gameAi !== expectedSlots || e.player !== 0 || teammatePolicyId !== null) {
+          fail(`engine_vs_defense_ai ${matchMode} must be an all-Engine ally roster (${expectedEngineActors}) versus ${expectedSlots} game-managed defenders`);
+        }
+      } else if (populationId === 'engine_plus_game_ai_teammates_vs_defense_ai') {
+        const expectedGameAiTeammates = expectedSlots - 1;
+        if (a.engine !== 1 || a.gameAi !== expectedGameAiTeammates || a.player !== 0
+            || e.engine !== 0 || e.gameAi !== expectedSlots || e.player !== 0 || !teammatePolicyId) {
+          fail(`hybrid ${matchMode} must be one Engine actor + ${expectedGameAiTeammates} game-AI teammates versus ${expectedSlots} game-AI defenders; the teammate policy identity remains bound when a 1v1 roster has no teammate slots`);
+        }
+      } else if (populationId === 'engine_vs_engine') {
+        if (a.engine < 1 || e.engine < 1 || a.gameAi || a.player || e.gameAi || e.player || teammatePolicyId !== null) {
+          fail('engine_vs_engine must contain Engine-controlled actors on both sides and no player/game-AI actors');
+        }
+      }
+  
+      const normalized = {
+        schema: SCHEMA,
+        populationId,
+        matchMode,
+        sourceKind: 'engine_simulator',
+        labelSource: 'engine_terminal_outcome',
+        seedProtocol: 'deterministic_no_luck',
+        policyId,
+        policyVersion,
+        policyConfigSha256,
+        simulatorVersion,
+        opponentPolicyId,
+        opponentPolicyVersion,
+        opponentPolicyConfigSha256,
+        teammatePolicyId,
+        teammatePolicyVersion,
+        teammatePolicyConfigSha256,
+        controllerCounts,
+        startingAliveCounts
+      };
+      return Object.freeze({ contract: Object.freeze(normalized), sha256: canonicalSha(normalized) });
+    }
+  
+    function validateRowsForDomain(rows, verifiedDomain, label) {
+      if (!Array.isArray(rows) || rows.length === 0) fail(`${label} rollouts are required`);
+      const domain = verifiedDomain.contract;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        Learning.validateRollout(row);
+        if (!isRecord(row.controllerCounts) || !isRecord(row.startingAliveCounts)
+            || row.populationContractSha256 !== verifiedDomain.sha256
+            || row.populationId !== domain.populationId
+            || row.matchMode !== domain.matchMode
+            || canonicalSha(row.controllerCounts) !== canonicalSha(domain.controllerCounts)
+            || canonicalSha(row.startingAliveCounts) !== canonicalSha(domain.startingAliveCounts)) {
+          fail(`${label} rollout ${i} does not match the bound controller population / roster contract`, 'WPR_POPULATION_MISMATCH');
+        }
+        if (row.policyId !== domain.policyId || row.policyVersion !== domain.policyVersion
+            || row.policyConfigSha256 !== domain.policyConfigSha256 || row.simulatorVersion !== domain.simulatorVersion) {
+          fail(`${label} rollout ${i} does not match the policy/simulator identity in the population contract`, 'WPR_POLICY_DOMAIN_MISMATCH');
+        }
+      }
+      return true;
+    }
+  
+    function sortedUnique(values) { return [...new Set(values)].sort(); }
+    function sameArray(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]); }
+  
+    const CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v1';
+  
+    function fitWprPopulationCalibration({ model, trainingRollouts, domainContract, method, trainingOptions = {} } = {}) {
+      Learning.validateWprModel(model);
+      const domain = validatePopulationDomain(domainContract);
+      if (model.policyId !== domain.contract.policyId || model.policyVersion !== domain.contract.policyVersion
+          || model.policyConfigSha256 !== domain.contract.policyConfigSha256 || model.simulatorVersion !== domain.contract.simulatorVersion) {
+        fail('WPR model identity does not match the population contract', 'WPR_POLICY_DOMAIN_MISMATCH');
+      }
+      validateRowsForDomain(trainingRollouts, domain, 'calibration training');
+      if (Learning.digest(trainingRollouts) !== model.trainingRowsSha256) {
+        fail('calibration rows do not reproduce the exact WPR model training digest', 'WPR_TRAINING_ROWS_DIGEST_MISMATCH');
+      }
+      const calibration = Pipeline.fitCrossFittedWprCalibration({
+        rollouts: trainingRollouts,
+        featureNames: model.featureNames,
+        policy: { id: model.policyId, version: model.policyVersion, configSha256: model.policyConfigSha256 },
+        method: method || (domain.contract.matchMode === '5v5' ? 'isotonic' : 'platt'),
+        trainingOptions
+      });
+      Pipeline.validateWprCalibrationArtifact(calibration);
+      const trainingClusters = sortedUnique(trainingRollouts.map(row => row.initialStateCluster));
+      if (!sameArray(sortedUnique(calibration.trainingClusters || []), trainingClusters)) {
+        fail('cross-fitted calibration did not use every exact model training cluster', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+      }
+      const core = {
+        schema: CALIBRATION_BINDING_SCHEMA,
+        modelSha256: model.modelSha256,
+        trainingRowsSha256: model.trainingRowsSha256,
+        featureNamesSha256: Learning.digest(model.featureNames),
+        populationContractSha256: domain.sha256,
+        trainingInitialStateClusters: trainingClusters,
+        calibrationSha256: calibration.calibrationSha256
+      };
+      return Object.freeze({ ...core, calibration: Object.freeze({ ...calibration }), bindingSha256: canonicalSha(core) });
+    }
+  
+    function verifyCalibrationBinding(binding, model, domain) {
+      if (binding == null) return null;
+      if (!isRecord(binding) || binding.schema !== CALIBRATION_BINDING_SCHEMA) {
+        fail('WPR calibration must be created by fitWprPopulationCalibration', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+      }
+      Pipeline.validateWprCalibrationArtifact(binding.calibration);
+      const trainingClusters = sortedUnique(model.trainingInitialStateClusters);
+      const core = {
+        schema: CALIBRATION_BINDING_SCHEMA,
+        modelSha256: binding.modelSha256,
+        trainingRowsSha256: binding.trainingRowsSha256,
+        featureNamesSha256: binding.featureNamesSha256,
+        populationContractSha256: binding.populationContractSha256,
+        trainingInitialStateClusters: binding.trainingInitialStateClusters,
+        calibrationSha256: binding.calibrationSha256
+      };
+      if (binding.modelSha256 !== model.modelSha256
+          || binding.trainingRowsSha256 !== model.trainingRowsSha256
+          || binding.featureNamesSha256 !== Learning.digest(model.featureNames)
+          || binding.populationContractSha256 !== domain.sha256
+          || !sameArray(binding.trainingInitialStateClusters, trainingClusters)
+          || binding.calibrationSha256 !== binding.calibration.calibrationSha256
+          || !sameArray(sortedUnique(binding.calibration.trainingClusters || []), trainingClusters)
+          || canonicalSha(core) !== binding.bindingSha256) {
+        fail('WPR calibration binding does not match the exact model, population and training roots', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+      }
+      return binding.calibration;
+    }
+  
+    function bindWprModelToPopulation({ model, trainingRollouts, domainContract, calibration = null } = {}) {
+      Learning.validateWprModel(model);
+      const domain = validatePopulationDomain(domainContract);
+      if (model.policyId !== domain.contract.policyId || model.policyVersion !== domain.contract.policyVersion
+          || model.policyConfigSha256 !== domain.contract.policyConfigSha256 || model.simulatorVersion !== domain.contract.simulatorVersion) {
+        fail('WPR model identity does not match the population contract', 'WPR_POLICY_DOMAIN_MISMATCH');
+      }
+      validateRowsForDomain(trainingRollouts, domain, 'training');
+      if (Learning.digest(trainingRollouts) !== model.trainingRowsSha256) {
+        fail('training rows do not reproduce the exact WPR model training digest', 'WPR_TRAINING_ROWS_DIGEST_MISMATCH');
+      }
+      const trainingClusters = sortedUnique(trainingRollouts.map(row => row.initialStateCluster));
+      const trainingRoots = sortedUnique(trainingRollouts.map(row => row.initialStateSha256.toLowerCase()));
+      if (!sameArray(trainingClusters, sortedUnique(model.trainingInitialStateClusters))
+          || !sameArray(trainingRoots, sortedUnique(model.trainingInitialStateHashes.map(value => value.toLowerCase())))) {
+        fail('training roots/clusters do not reproduce the WPR model provenance', 'WPR_TRAINING_PROVENANCE_MISMATCH');
+      }
+      const boundCalibration = calibration == null ? null : Object.freeze({ ...calibration });
+      if (boundCalibration) {
+        const verifiedCalibration = verifyCalibrationBinding(boundCalibration, model, domain);
+        if (verifiedCalibration.outOfFoldCount < 20 || verifiedCalibration.foldCount < 2) {
+          fail('WPR calibration requires at least 20 out-of-fold outcomes and two cross-fit folds', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+        }
+      }
+      const bindingCore = {
+        schema: BINDING_SCHEMA,
+        modelSha256: model.modelSha256,
+        trainingRowsSha256: model.trainingRowsSha256,
+        populationContract: domain.contract,
+        populationContractSha256: domain.sha256,
+        trainingInitialStateClusters: trainingClusters,
+        trainingInitialStateHashes: trainingRoots,
+        calibrationBindingSha256: boundCalibration?.bindingSha256 || null
+      };
+      return Object.freeze({ ...bindingCore, bindingSha256: canonicalSha(bindingCore), model: Object.freeze({ ...model }), calibrationBinding: boundCalibration });
+    }
+  
+    function sigmoid(z) {
+      if (z >= 0) { const exp = Math.exp(-z); return 1 / (1 + exp); }
+      const exp = Math.exp(z); return exp / (1 + exp);
+    }
+    function clampProbability(p) { return Math.min(1 - 1e-15, Math.max(1e-15, p)); }
+    function logit(p) { const x = clampProbability(p); return Math.log(x / (1 - x)); }
+    function percentile(values, q) {
+      if (!values.length) return null;
+      const sorted = values.slice().sort((a, b) => a - b);
+      const position = (sorted.length - 1) * q;
+      const lower = Math.floor(position), fraction = position - lower;
+      return sorted[lower] + (sorted[Math.min(lower + 1, sorted.length - 1)] - sorted[lower]) * fraction;
+    }
+    function mean(values) { return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null; }
+  
+    function rankAuc(rows, positives, negatives) {
+      if (!positives || !negatives) return null;
+      const sorted = rows.slice().sort((a, b) => a.p - b.p);
+      let rank = 1, positiveRankSum = 0;
+      for (let i = 0; i < sorted.length;) {
+        let j = i + 1;
+        while (j < sorted.length && sorted[j].p === sorted[i].p) j++;
+        const averageRank = (rank + rank + (j - i) - 1) / 2;
+        for (let k = i; k < j; k++) if (sorted[k].y === 1) positiveRankSum += averageRank;
+        rank += j - i;
+        i = j;
+      }
+      return (positiveRankSum - positives * (positives + 1) / 2) / (positives * negatives);
+    }
+  
+    function averagePrecision(rows, positives) {
+      if (!positives) return null;
+      const sorted = rows.slice().sort((a, b) => b.p - a.p);
+      let seenPositive = 0, seenTotal = 0, ap = 0;
+      for (let i = 0; i < sorted.length;) {
+        let j = i + 1;
+        while (j < sorted.length && sorted[j].p === sorted[i].p) j++;
+        let groupPositive = 0;
+        for (let k = i; k < j; k++) if (sorted[k].y === 1) groupPositive++;
+        seenPositive += groupPositive;
+        seenTotal += j - i;
+        if (groupPositive) ap += (groupPositive / positives) * (seenPositive / seenTotal);
+        i = j;
+      }
+      return ap;
+    }
+  
+    function calibrationSlopeIntercept(rows) {
+      if (!rows.length || new Set(rows.map(row => row.y)).size !== 2) return { intercept: null, slope: null, converged: false };
+      const xs = rows.map(row => logit(row.p));
+      let minX = Infinity, maxX = -Infinity;
+      for (const x of xs) { if (x < minX) minX = x; if (x > maxX) maxX = x; }
+      if (maxX - minX < 1e-12) return { intercept: null, slope: null, converged: false };
+      const prevalence = rows.reduce((sum, row) => sum + row.y, 0) / rows.length;
+      let b0 = logit(prevalence), b1 = 0, converged = false;
+      for (let iteration = 0; iteration < 80; iteration++) {
+        let g0 = 0, g1 = 0, h00 = 1e-8, h01 = 0, h11 = 1e-8;
+        for (let i = 0; i < rows.length; i++) {
+          const p = sigmoid(b0 + b1 * xs[i]);
+          const residual = rows[i].y - p;
+          const weight = Math.max(1e-12, p * (1 - p));
+          g0 += residual; g1 += residual * xs[i];
+          h00 += weight; h01 += weight * xs[i]; h11 += weight * xs[i] * xs[i];
+        }
+        const determinant = h00 * h11 - h01 * h01;
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-18) break;
+        const d0 = (h11 * g0 - h01 * g1) / determinant;
+        const d1 = (h00 * g1 - h01 * g0) / determinant;
+        if (!Number.isFinite(d0) || !Number.isFinite(d1)) break;
+        b0 += d0; b1 += d1;
+        if (Math.max(Math.abs(d0), Math.abs(d1)) < 1e-8) { converged = true; break; }
+        b0 = Math.max(-30, Math.min(30, b0));
+        b1 = Math.max(-30, Math.min(30, b1));
+      }
+      return { intercept: Number.isFinite(b0) ? b0 : null, slope: Number.isFinite(b1) ? b1 : null, converged };
+    }
+  
+    function wilson(successes, total) {
+      if (!total) return null;
+      const z = 1.959963984540054, p = successes / total, z2 = z * z;
+      const denominator = 1 + z2 / total;
+      const center = (p + z2 / (2 * total)) / denominator;
+      const margin = z * Math.sqrt((p * (1 - p) / total) + z2 / (4 * total * total)) / denominator;
+      return { lower: Math.max(0, center - margin), upper: Math.min(1, center + margin) };
+    }
+  
+    function summarizeRows(inputRows, bins = 10) {
+      if (!inputRows.length) return null;
+      const rows = inputRows.map(row => ({ y: row.y, p: clampProbability(row.p) }));
+      const n = rows.length;
+      const positives = rows.reduce((sum, row) => sum + row.y, 0);
+      const negatives = n - positives;
+      const prevalence = positives / n;
+      const brier = mean(rows.map(row => (row.y - row.p) ** 2));
+      const baselineBrier = prevalence * (1 - prevalence);
+      const logLoss = mean(rows.map(row => -(row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p))));
+      const predicted = rows.map(row => row.p >= 0.5 ? 1 : 0);
+      const accuracy = rows.reduce((sum, row, i) => sum + (predicted[i] === row.y ? 1 : 0), 0) / n;
+      const truePositive = rows.reduce((sum, row, i) => sum + (row.y === 1 && predicted[i] === 1 ? 1 : 0), 0);
+      const trueNegative = rows.reduce((sum, row, i) => sum + (row.y === 0 && predicted[i] === 0 ? 1 : 0), 0);
+      const sensitivity = positives ? truePositive / positives : null;
+      const specificity = negatives ? trueNegative / negatives : null;
+      const balancedAccuracy = sensitivity == null || specificity == null ? null : (sensitivity + specificity) / 2;
+      const eceBins = Array.from({ length: bins }, (_, index) => ({ bin: index, count: 0, confidenceSum: 0, positiveCount: 0 }));
+      for (const row of rows) {
+        const index = Math.min(bins - 1, Math.floor(row.p * bins));
+        const bin = eceBins[index]; bin.count++; bin.confidenceSum += row.p; bin.positiveCount += row.y;
+      }
+      let ece = 0;
+      const reliability = eceBins.map(bin => {
+        if (!bin.count) return { bin: bin.bin, count: 0, meanPrediction: null, observedRate: null, observedWilson95: null };
+        const meanPrediction = bin.confidenceSum / bin.count;
+        const observedRate = bin.positiveCount / bin.count;
+        ece += bin.count / n * Math.abs(meanPrediction - observedRate);
+        return { bin: bin.bin, count: bin.count, meanPrediction, observedRate, observedWilson95: wilson(bin.positiveCount, bin.count) };
+      });
+      const sorted = rows.slice().sort((a, b) => a.p - b.p);
+      let adaptiveEce = 0;
+      const adaptiveBins = [];
+      for (let index = 0; index < bins; index++) {
+        const start = Math.floor(index * n / bins), end = Math.floor((index + 1) * n / bins);
+        if (end <= start) continue;
+        const part = sorted.slice(start, end);
+        const confidence = mean(part.map(row => row.p));
+        const observed = mean(part.map(row => row.y));
+        adaptiveEce += part.length / n * Math.abs(confidence - observed);
+        adaptiveBins.push({ bin: index, count: part.length, meanPrediction: confidence, observedRate: observed });
+      }
+      const calibration = calibrationSlopeIntercept(rows);
+      return {
+        count: n,
+        positives,
+        negatives,
+        prevalence,
+        majorityClassBaselineAccuracy: Math.max(prevalence, 1 - prevalence),
+        logLoss,
+        brier,
+        prevalenceBaselineBrier: baselineBrier,
+        brierSkillScore: baselineBrier > 0 ? 1 - brier / baselineBrier : null,
+        accuracy,
+        sensitivity,
+        specificity,
+        balancedAccuracy,
+        auc: rankAuc(rows, positives, negatives),
+        averagePrecision: averagePrecision(rows, positives),
+        prAucAveragePrecision: averagePrecision(rows, positives),
+        ece,
+        adaptiveEce,
+        calibrationIntercept: calibration.intercept,
+        calibrationSlope: calibration.slope,
+        calibrationFitConverged: calibration.converged,
+        reliabilityBins: reliability,
+        adaptiveReliabilityBins: adaptiveBins
+      };
+    }
+  
+    function makeRng(seedText) {
+      const hex = Learning.digest(String(seedText)).slice(0, 8);
+      let state = parseInt(hex, 16) >>> 0;
+      return function random() {
+        state = (state + 0x6D2B79F5) >>> 0;
+        let t = state;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+  
+    function clusterBootstrap(rows, replicates, seed, bins) {
+      if (!Number.isInteger(replicates) || replicates < 0 || replicates > 2000) fail('bootstrapReplicates must be an integer from 0 through 2000');
+      const byCluster = new Map();
+      for (const row of rows) {
+        if (!byCluster.has(row.cluster)) byCluster.set(row.cluster, []);
+        byCluster.get(row.cluster).push(row);
+      }
+      const clusters = [...byCluster.keys()].sort();
+      if (replicates === 0 || clusters.length < 2) return { method: 'cluster_bootstrap_percentile', replicatesRequested: replicates, replicatesCompleted: 0, independentClusters: clusters.length, confidenceLevel: 0.95, intervals: {} };
+      const random = makeRng(seed);
+      const samples = Object.fromEntries(METRICS.map(name => [name, []]));
+      let completed = 0;
+      for (let rep = 0; rep < replicates; rep++) {
+        const sampledRows = [];
+        for (let draw = 0; draw < clusters.length; draw++) {
+          const selected = clusters[Math.floor(random() * clusters.length)];
+          sampledRows.push(...byCluster.get(selected));
+        }
+        const metric = summarizeRows(sampledRows, bins);
+        if (!metric) continue;
+        for (const name of METRICS) if (Number.isFinite(metric[name])) samples[name].push(metric[name]);
+        completed++;
+      }
+      const intervals = {};
+      for (const name of METRICS) {
+        intervals[name] = samples[name].length >= Math.max(20, Math.floor(replicates * 0.5))
+          ? { lower: percentile(samples[name], 0.025), upper: percentile(samples[name], 0.975), validReplicates: samples[name].length }
+          : null;
+      }
+      return { method: 'cluster_bootstrap_percentile', replicatesRequested: replicates, replicatesCompleted: completed, independentClusters: clusters.length, confidenceLevel: 0.95, intervals };
+    }
+  
+    function applyCalibration(rawProbability, calibration) {
+      const x = logit(rawProbability);
+      if (calibration.kind === 'cluster_cross_fitted_identity_fallback') return rawProbability;
+      if (calibration.kind === 'cluster_cross_fitted_platt') {
+        return sigmoid(calibration.coefficients.intercept + calibration.coefficients.slope * x);
+      }
+      if (calibration.kind === 'cluster_cross_fitted_isotonic') {
+        const knots = calibration.knots;
+        if (!Array.isArray(knots) || knots.length < 2) fail('isotonic calibration knots are missing', 'SELFPLAY_WPR_CALIBRATION_INVALID');
+        if (x <= knots[0].x) return knots[0].p;
+        if (x >= knots[knots.length - 1].x) return knots[knots.length - 1].p;
+        let right = 1;
+        while (right < knots.length && knots[right].x < x) right++;
+        const left = knots[right - 1], upper = knots[right];
+        const span = upper.x - left.x;
+        const fraction = span > 0 ? (x - left.x) / span : 0;
+        return Math.min(1 - 1e-6, Math.max(1e-6, left.p + fraction * (upper.p - left.p)));
+      }
+      fail('unsupported WPR calibration kind', 'SELFPLAY_WPR_CALIBRATION_INVALID');
+    }
+  
+    function verifyBinding(boundModel) {
+      if (!isRecord(boundModel) || boundModel.schema !== BINDING_SCHEMA) fail('a population-bound WPR model is required', 'WPR_POPULATION_BINDING_MISSING');
+      Learning.validateWprModel(boundModel.model);
+      const domain = validatePopulationDomain(boundModel.populationContract);
+      if (domain.sha256 !== boundModel.populationContractSha256) fail('population domain digest mismatch', 'WPR_POPULATION_BINDING_DIGEST_MISMATCH');
+      const verifiedCalibration = verifyCalibrationBinding(boundModel.calibrationBinding, boundModel.model, domain);
+      const core = {
+        schema: BINDING_SCHEMA,
+        modelSha256: boundModel.modelSha256,
+        trainingRowsSha256: boundModel.trainingRowsSha256,
+        populationContract: domain.contract,
+        populationContractSha256: domain.sha256,
+        trainingInitialStateClusters: boundModel.trainingInitialStateClusters,
+        trainingInitialStateHashes: boundModel.trainingInitialStateHashes,
+        calibrationBindingSha256: boundModel.calibrationBinding?.bindingSha256 || null
+      };
+      if (boundModel.modelSha256 !== boundModel.model.modelSha256
+          || boundModel.trainingRowsSha256 !== boundModel.model.trainingRowsSha256
+          || !sameArray(boundModel.trainingInitialStateClusters, sortedUnique(boundModel.model.trainingInitialStateClusters))
+          || !sameArray(boundModel.trainingInitialStateHashes, sortedUnique(boundModel.model.trainingInitialStateHashes.map(value => value.toLowerCase())))
+          || canonicalSha(core) !== boundModel.bindingSha256) {
+        fail('population-bound WPR envelope integrity check failed', 'WPR_POPULATION_BINDING_DIGEST_MISMATCH');
+      }
+      return { domain, calibration: verifiedCalibration };
+    }
+  
+    function evaluateWprPopulation({ boundModel, rollouts, domainContract, bootstrapReplicates = 200,
+      bootstrapSeed = 'veyra-r419-cluster-bootstrap-v1', eceBins = 10, maximumEce = 0.10,
+      minimumIndependentClusters = 10, minimumEvaluationOutcomes = 100, minimumClusterBootstrapReplicates = 200 } = {}) {
+      const verifiedBinding = verifyBinding(boundModel);
+      const boundDomain = verifiedBinding.domain;
+      const calibration = verifiedBinding.calibration;
+      const requestedDomain = validatePopulationDomain(domainContract || boundModel.populationContract);
+      if (requestedDomain.sha256 !== boundDomain.sha256) fail('evaluation population differs from the population the WPR model was bound to', 'WPR_POPULATION_MISMATCH');
+      if (!Number.isInteger(eceBins) || eceBins < 2 || eceBins > 50) fail('eceBins must be an integer from 2 through 50');
+      if (!(Number.isFinite(maximumEce) && maximumEce > 0 && maximumEce < 1)) fail('maximumEce must be in (0,1)');
+      if (!Number.isInteger(minimumIndependentClusters) || minimumIndependentClusters < 2) fail('minimumIndependentClusters must be an integer >= 2');
+      if (!Number.isInteger(minimumEvaluationOutcomes) || minimumEvaluationOutcomes < 100) fail('minimumEvaluationOutcomes must be an integer >= 100');
+      if (!Number.isInteger(minimumClusterBootstrapReplicates) || minimumClusterBootstrapReplicates < 200 || minimumClusterBootstrapReplicates > 2000) fail('minimumClusterBootstrapReplicates must be an integer from 200 through 2000');
+      validateRowsForDomain(rollouts, boundDomain, 'evaluation');
+      const rawEvaluation = Learning.evaluateWpr({ model: boundModel.model, rollouts });
+      const rawBinaryRows = rollouts.filter(row => row.outcome !== 'draw').map(row => ({
+        y: row.outcome === 'ally' ? 1 : 0,
+        p: Learning.predictWpr(boundModel.model, row.features),
+        cluster: row.initialStateCluster
+      }));
+      if (!rawBinaryRows.length) fail('population WPR evaluation has no binary terminal outcomes');
+      const calibratedBinaryRows = calibration ? rawBinaryRows.map(row => ({ ...row, p: applyCalibration(row.p, calibration) })) : rawBinaryRows;
+      const rawMetrics = summarizeRows(rawBinaryRows, eceBins);
+      const metrics = summarizeRows(calibratedBinaryRows, eceBins);
+      const bootstrap = clusterBootstrap(calibratedBinaryRows, bootstrapReplicates,
+        `${bootstrapSeed}:${boundDomain.sha256}:${boundModel.model.modelSha256}`, eceBins);
+      const clusterCount = new Set(calibratedBinaryRows.map(row => row.cluster)).size;
+      if (calibration && calibratedBinaryRows.some(row => calibration.trainingClusters.includes(row.cluster))) {
+        fail('WPR calibration training clusters overlap evaluation clusters', 'SELFPLAY_EVALUATION_LEAKAGE');
+      }
+      const twoClassOutcomes = metrics.positives > 0 && metrics.negatives > 0;
+      const enoughIndependentClusters = clusterCount >= minimumIndependentClusters;
+      const enoughEvaluationOutcomes = metrics.count >= minimumEvaluationOutcomes;
+      const enoughBootstrapReplicates = bootstrap.replicatesCompleted >= minimumClusterBootstrapReplicates;
+      const pointCalibrationPass = calibration !== null && metrics.ece <= maximumEce;
+      const calibrationUpper = bootstrap.intervals.ece?.upper ?? null;
+      const confidenceCalibrationPass = calibrationUpper !== null && calibrationUpper <= maximumEce;
+      const discriminationPass = metrics.auc !== null && metrics.auc > 0.5 && metrics.averagePrecision !== null && metrics.averagePrecision > metrics.prevalence + 1e-12;
+      const probabilitySkillPass = metrics.brierSkillScore !== null && metrics.brierSkillScore > 0;
+      const aucLower = bootstrap.intervals.auc?.lower ?? null;
+      const brierSkillLower = bootstrap.intervals.brierSkillScore?.lower ?? null;
+      const confidenceDiscriminationPass = aucLower !== null && aucLower > 0.5;
+      const confidenceProbabilitySkillPass = brierSkillLower !== null && brierSkillLower > 0;
+      const pointEstimateWprPass = twoClassOutcomes && enoughIndependentClusters && enoughEvaluationOutcomes && pointCalibrationPass && discriminationPass && probabilitySkillPass;
+      const populationQualified = pointEstimateWprPass && enoughBootstrapReplicates && confidenceCalibrationPass && confidenceDiscriminationPass && confidenceProbabilitySkillPass;
+      return Object.freeze({
+        schema: 'veyra.wpr.population_evaluation.r419.v1',
+        status: populationQualified ? 'population_wpr_qualified' : 'population_wpr_not_qualified',
+        population: boundDomain.contract.populationId,
+        matchMode: boundDomain.contract.matchMode,
+        populationContractSha256: boundDomain.sha256,
+        modelSha256: boundModel.model.modelSha256,
+        policyId: boundModel.model.policyId,
+        policyVersion: boundModel.model.policyVersion,
+        simulatorVersion: boundModel.model.simulatorVersion,
+        sourceAuthentication: 'not_established_by_this_metric_gate',
+        realMatchQualification: false,
+        productionSubmissionQualified: false,
+        rawR408Metrics: rawEvaluation,
+        rawMetrics,
+        calibratedMetrics: calibration ? metrics : null,
+        calibration: calibration ? { kind: calibration.kind, calibrationSha256: calibration.calibrationSha256, trainingClusterCount: calibration.trainingClusters.length, outOfFoldCount: calibration.outOfFoldCount } : null,
+        metrics,
+        clusterBootstrap: bootstrap,
+        thresholds: { maximumEce, minimumEvaluationOutcomes, minimumIndependentClusters, minimumClusterBootstrapReplicates, eceBins },
+        gates: {
+          exactPopulationDomainMatch: true,
+          validatedCrossFittedCalibrationPresent: calibration !== null,
+          policyAndSimulatorIdentityMatch: true,
+          trainingEvaluationRootSeparation: true,
+          bothTerminalOutcomesPresent: twoClassOutcomes,
+          minimumEvaluationOutcomesMet: enoughEvaluationOutcomes,
+          minimumIndependentClustersMet: enoughIndependentClusters,
+          minimumClusterBootstrapReplicatesMet: enoughBootstrapReplicates,
+          pointEstimateWprPass,
+          pointEceAtOrBelowThreshold: pointCalibrationPass,
+          confidenceUpperEceAtOrBelowThreshold: confidenceCalibrationPass,
+          discriminationAboveChance: discriminationPass,
+          positiveBrierSkill: probabilitySkillPass,
+          populationWprQualified: populationQualified,
+          confidenceSupportedWprQualified: populationQualified
+        }
+      });
+    }
+  
+    // LOCKED-05 Annex A V2 final-state evaluator. This is additive: the legacy
+    // R419 Gate C evaluator and its historical thresholds remain unchanged.
+    const V2_WPR_THRESHOLDS = Object.freeze({
+      minOutcomes: 200000, minClusters: 20000, minPositive: 10000, minNegative: 10000,
+      minPerClassOutcomes: 5000, minPerClassClusters: 500,
+      bootstrapReplicates: 20000, confidenceLevel: 0.99, epsilonMax: 1e-6,
+      point: Object.freeze({
+        eceFixed20: 0.0030, eceFixed50: 0.0040, eceAdaptive20: 0.0035, eceAdaptive50: 0.0050,
+        maxAbsCalibrationGap50: 0.010, brier: 0.015, brierSkillScore: 0.94,
+        logLoss: 0.075, logLossSkillScore: 0.90, rocAuc: 0.990,
+        averagePrecisionSkill: 0.97, calibrationSlopeMin: 0.99,
+        calibrationSlopeMax: 1.01, absCalibrationIntercept: 0.010
+      }),
+      confidence: Object.freeze({
+        eceFixed20: 0.0040, eceFixed50: 0.0050, eceAdaptive20: 0.0045,
+        eceAdaptive50: 0.0060, brier: 0.017, brierSkillScore: 0.92,
+        logLoss: 0.085, logLossSkillScore: 0.88, rocAuc: 0.985,
+        averagePrecisionSkill: 0.95, calibrationSlopeMin: 0.985,
+        calibrationSlopeMax: 1.015, absCalibrationIntercept: 0.012
+      })
+    });
+    const V2_WPR_METRIC_KEYS = Object.freeze([
+      'eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50','maxAbsCalibrationGap50',
+      'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
+      'averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
+    ]);
+    const isV2Sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
+
+    function validateV2WprRows(inputRows, epsilon = 1e-6) {
+      if (!Array.isArray(inputRows) || !inputRows.length) fail('V2 WPR rows are required', 'WPR_V2_ROWS_REQUIRED');
+      if (!(Number.isFinite(epsilon) && epsilon > 0 && epsilon <= V2_WPR_THRESHOLDS.epsilonMax)) {
+        fail('V2 probability clipping epsilon must be >0 and <=1e-6', 'WPR_V2_CLIP_EPSILON_INVALID');
+      }
+      return inputRows.map((row, index) => {
+        if (!isRecord(row) || ![0,1].includes(row.y) || !Number.isFinite(row.p) || row.p < 0 || row.p > 1) {
+          fail(`V2 WPR row ${index} must have binary y and finite p in [0,1]`, 'WPR_V2_ROW_INVALID');
+        }
+        if (typeof row.cluster !== 'string' || !row.cluster.trim()) {
+          fail(`V2 WPR row ${index} requires an independent root-cluster identity`, 'WPR_V2_CLUSTER_MISSING');
+        }
+        return { ...row, p: Math.min(1 - epsilon, Math.max(epsilon, row.p)), cluster: row.cluster };
+      });
+    }
+
+    // V2 adaptive ECE uses indivisible prediction-tie groups. The legacy R419
+    // summarizeRows implementation is intentionally left untouched. Splitting
+    // equal predictions across quantile bins makes ECE depend on input row order;
+    // this implementation chooses cumulative-count cut points nearest the
+    // equal-frequency targets while never separating an exact probability tie.
+    function summarizeAdaptiveTieSafeBinsV2(inputRows, requestedBins) {
+      if (!Array.isArray(inputRows) || !inputRows.length
+          || !Number.isSafeInteger(requestedBins) || requestedBins < 2) {
+        fail('V2 adaptive ECE requires rows and at least two requested bins', 'WPR_V2_ADAPTIVE_BINS_INVALID');
+      }
+      const sorted = inputRows.slice().sort((a, b) => a.p - b.p);
+      const groups = [];
+      for (const row of sorted) {
+        const prior = groups[groups.length - 1];
+        if (prior && prior.probability === row.p) {
+          prior.count++;
+          prior.positiveCount += row.y;
+        } else {
+          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
+        }
+      }
+      const totalCount = sorted.length;
+      const binCount = Math.min(requestedBins, groups.length);
+      const prefixCounts = new Array(groups.length + 1).fill(0);
+      for (let index = 0; index < groups.length; index++) {
+        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
+      }
+      const reliabilityBins = [];
+      let adaptiveEce = 0;
+      let firstGroup = 0;
+      for (let binIndex = 0; binIndex < binCount; binIndex++) {
+        const remainingBins = binCount - binIndex - 1;
+        let endGroup;
+        if (remainingBins === 0) {
+          endGroup = groups.length;
+        } else {
+          const minimumEnd = firstGroup + 1;
+          const maximumEnd = groups.length - remainingBins;
+          const targetCount = totalCount * (binIndex + 1) / binCount;
+          let low = minimumEnd, high = maximumEnd;
+          while (low < high) {
+            const middle = Math.floor((low + high) / 2);
+            if (prefixCounts[middle] < targetCount) low = middle + 1;
+            else high = middle;
+          }
+          const candidates = [...new Set([
+            Math.max(minimumEnd, Math.min(maximumEnd, low - 1)),
+            Math.max(minimumEnd, Math.min(maximumEnd, low))
+          ])];
+          endGroup = candidates.reduce((best, candidate) => {
+            const candidateGap = Math.abs(prefixCounts[candidate] - targetCount);
+            const bestGap = Math.abs(prefixCounts[best] - targetCount);
+            return candidateGap < bestGap || (candidateGap === bestGap && candidate < best) ? candidate : best;
+          }, candidates[0]);
+        }
+        const first = groups[firstGroup];
+        const last = groups[endGroup - 1];
+        const count = prefixCounts[endGroup] - prefixCounts[firstGroup];
+        let positiveCount = 0;
+        let predictionSum = 0;
+        for (let groupIndex = firstGroup; groupIndex < endGroup; groupIndex++) {
+          const group = groups[groupIndex];
+          positiveCount += group.positiveCount;
+          predictionSum += group.probability * group.count;
+        }
+        const meanPrediction = predictionSum / count;
+        const observedRate = positiveCount / count;
+        adaptiveEce += count / totalCount * Math.abs(meanPrediction - observedRate);
+        reliabilityBins.push(Object.freeze({
+          bin: binIndex, count, meanPrediction, observedRate,
+          firstPrediction: first.probability, lastPrediction: last.probability,
+          uniquePredictionGroups: endGroup - firstGroup,
+          tiesPreserved: true
+        }));
+        firstGroup = endGroup;
+      }
+      return Object.freeze({
+        ece: adaptiveEce,
+        reliabilityBins: Object.freeze(reliabilityBins),
+        binning: Object.freeze({
+          algorithm: 'equal_frequency_indivisible_probability_ties_v1',
+          requestedBins, effectiveBinCount: binCount,
+          uniqueProbabilityCount: groups.length,
+          tiesPreserved: true,
+          cutRule: 'nearest_cumulative_row_count_to_equal_frequency_target; lower_cut_wins_exact_tie'
+        })
+      });
+    }
+
+    function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
+      const rows = validateV2WprRows(inputRows, epsilon);
+      const s20 = summarizeRows(rows, 20);
+      const s50 = summarizeRows(rows, 50);
+      const adaptive20 = summarizeAdaptiveTieSafeBinsV2(rows, 20);
+      const adaptive50 = summarizeAdaptiveTieSafeBinsV2(rows, 50);
+      const prevalence = s50.prevalence;
+      const prevalenceLogLoss = prevalence > 0 && prevalence < 1
+        ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence)) : null;
+      const reportableGapBins50 = s50.reliabilityBins.filter(bin => bin.count >= 1000);
+      const maxAbsCalibrationGap50 = reportableGapBins50.length
+        ? reportableGapBins50.reduce((maximum, bin) => Math.max(maximum, Math.abs(bin.meanPrediction - bin.observedRate)), 0)
+        : null;
+      const metric = {
+        count: s50.count, positives: s50.positives, negatives: s50.negatives, prevalence,
+        eceFixed20: s20.ece, eceFixed50: s50.ece,
+        eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
+        maxAbsCalibrationGap50: maxAbsCalibrationGap50,
+        calibrationGapBinCount50: reportableGapBins50.length,
+        brier: s50.brier, brierBaseline: s50.prevalenceBaselineBrier,
+        brierSkillScore: s50.brierSkillScore,
+        logLoss: s50.logLoss, logLossBaseline: prevalenceLogLoss,
+        logLossSkillScore: prevalenceLogLoss > 0 ? 1 - s50.logLoss / prevalenceLogLoss : null,
+        rocAuc: s50.auc,
+        averagePrecision: s50.averagePrecision,
+        averagePrecisionSkill: prevalence < 1 ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
+        calibrationSlope: s50.calibrationSlope,
+        calibrationIntercept: s50.calibrationIntercept,
+        absCalibrationIntercept: Number.isFinite(s50.calibrationIntercept) ? Math.abs(s50.calibrationIntercept) : null,
+        calibrationFitConverged: s50.calibrationFitConverged,
+        fixed20Reliability: s20.reliabilityBins,
+        fixed50Reliability: s50.reliabilityBins,
+        adaptive20Reliability: adaptive20.reliabilityBins,
+        adaptive50Reliability: adaptive50.reliabilityBins,
+        adaptive20Binning: adaptive20.binning,
+        adaptive50Binning: adaptive50.binning
+      };
+      for (const key of V2_WPR_METRIC_KEYS) {
+        if (key === 'maxAbsCalibrationGap50' && metric[key] === null) continue;
+        if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
+      }
+      return Object.freeze(metric);
+    }
+
+    function clusterBootstrapWprV2(inputRows, { replicates = 20000, seed = 'veyra-locked05-wpr-v2-bootstrap', epsilon = 1e-6 } = {}) {
+      const rows = validateV2WprRows(inputRows, epsilon);
+      if (!Number.isInteger(replicates) || replicates < 1 || replicates > 20000) {
+        fail('V2 bootstrap replicates must be an integer from 1 through 20000 per bounded batch', 'WPR_V2_BOOTSTRAP_REPLICATES_INVALID');
+      }
+      const byCluster = new Map();
+      for (const row of rows) {
+        if (!byCluster.has(row.cluster)) byCluster.set(row.cluster, []);
+        byCluster.get(row.cluster).push(row);
+      }
+      const clusters = [...byCluster.keys()].sort();
+      if (clusters.length < 2) fail('V2 cluster bootstrap requires at least two independent root clusters', 'WPR_V2_BOOTSTRAP_CLUSTERS_INSUFFICIENT');
+      const random = makeRng(seed);
+      const samples = Object.fromEntries(V2_WPR_METRIC_KEYS.map(key => [key, []]));
+      let validReplicates = 0, invalidReplicates = 0;
+      for (let rep = 0; rep < replicates; rep++) {
+        const sampledRows = [];
+        for (let draw = 0; draw < clusters.length; draw++) {
+          const selected = clusters[Math.floor(random() * clusters.length)];
+          sampledRows.push(...byCluster.get(selected));
+        }
+        try {
+          const summary = summarizeWprMetricsV2(sampledRows, { epsilon });
+          if (summary.positives === 0 || summary.negatives === 0) { invalidReplicates++; continue; }
+          for (const key of V2_WPR_METRIC_KEYS) {
+            if (Number.isFinite(summary[key])) samples[key].push(summary[key]);
+          }
+          validReplicates++;
+        } catch (_) { invalidReplicates++; }
+      }
+      const requiredValid = Math.ceil(replicates * 0.995);
+      const intervals = {};
+      for (const key of V2_WPR_METRIC_KEYS) {
+        intervals[key] = samples[key].length >= requiredValid
+          ? { lower99: percentile(samples[key], 0.01), upper99: percentile(samples[key], 0.99), validReplicates: samples[key].length }
+          : null;
+      }
+      return Object.freeze({
+        method: 'root_cluster_bootstrap_percentile_v2', seed, replicatesRequested: replicates,
+        validReplicates, invalidReplicates, independentRootClusters: clusters.length,
+        validReplicateRate: validReplicates / replicates, minimumValidReplicates: requiredValid,
+        oneSidedConfidenceLevel: 0.99, intervals: Object.freeze(intervals),
+        samples: Object.freeze(Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, Object.freeze(values)])))
+      });
+    }
+
+    function validateFinalSplitManifestV2(splitManifest, observedFinalClusters) {
+      if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
+      if (!Array.isArray(observedFinalClusters) || !observedFinalClusters.length
+          || observedFinalClusters.some(value => typeof value !== 'string' || !value.trim())) {
+        fail('V2 observed final-test clusters must be a nonempty list of IDs', 'WPR_V2_FINAL_TEST_CLUSTERS_INVALID');
+      }
+      const names = ['trainingClusters','modelSelectionClusters','calibrationClusters','finalTestClusters'];
+      const sets = {};
+      for (const name of names) {
+        const values = splitManifest[name];
+        if (!Array.isArray(values) || !values.length || values.some(value => typeof value !== 'string' || !value.trim())
+            || new Set(values).size !== values.length) {
+          fail(`V2 split manifest ${name} must be a nonempty array of unique cluster IDs`, 'WPR_V2_SPLIT_MANIFEST_INVALID');
+        }
+        sets[name] = new Set(values);
+      }
+      for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
+        for (const value of sets[names[i]]) if (sets[names[j]].has(value)) {
+          fail(`V2 root-cluster leakage between ${names[i]} and ${names[j]}`, 'WPR_V2_SPLIT_LEAKAGE');
+        }
+      }
+      const observed = [...new Set(observedFinalClusters)].sort();
+      if (observed.length !== observedFinalClusters.length) fail('V2 final-test rows contain duplicated cluster identities in the observed cluster list', 'WPR_V2_FINAL_TEST_CLUSTERS_DUPLICATED');
+      const declared = [...sets.finalTestClusters].sort();
+      if (!sameArray(observed, declared)) fail('V2 final-test manifest does not exactly match the observed holdout clusters', 'WPR_V2_FINAL_TEST_MANIFEST_MISMATCH');
+      const core = Object.fromEntries(names.map(name => [name, [...sets[name]].sort()]));
+      const expectedSha = canonicalSha(core);
+      if (splitManifest.sha256 !== expectedSha) fail('V2 split manifest SHA-256 mismatch', 'WPR_V2_SPLIT_MANIFEST_DIGEST_MISMATCH');
+      return Object.freeze({ ...core, sha256: expectedSha });
+    }
+    function finalSplitManifestSha256V2(core) {
+      if (!isRecord(core)) fail('V2 split manifest core must be an object', 'WPR_V2_SPLIT_MANIFEST_INVALID');
+      return canonicalSha(core);
+    }
+
+    const V2_REQUIRED_CLASS_IDS = Object.freeze([
+      'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
+      'Mage','Magic Knight','Paladin','Saint','Warrior'
+    ]);
+    const V2_REQUIRED_ARTIFACT_HASHES = Object.freeze([
+      'engine','policy','wpr','featureSchema','simulator','opponentPolicy',
+      'populationContract','configuration','dataManifest'
+    ]);
+    function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest,
+      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, evaluationManifest } = {}) {
+      const requiredPopulationIds = new Set([
+        'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
+      ]);
+      if (!requiredPopulationIds.has(populationId) || !['1v1','5v5'].includes(matchMode)) {
+        fail('V2 WPR cell has an unsupported population or mode', 'WPR_V2_POPULATION_CELL_INVALID');
+      }
+      if (!Array.isArray(supportedClassIds) || supportedClassIds.length !== 12
+          || new Set(supportedClassIds).size !== 12 || V2_REQUIRED_CLASS_IDS.some(id => !supportedClassIds.includes(id))) {
+        fail('V2 WPR cell must declare the complete 12-class supported roster', 'WPR_V2_CLASS_MATRIX_INCOMPLETE');
+      }
+      const validatedRows = validateV2WprRows(rows).map((row, index) => {
+        const original = rows[index];
+        if (typeof original.classId !== 'string' || !supportedClassIds.includes(original.classId)
+            || !Number.isFinite(original.rawP) || original.rawP < 0 || original.rawP > 1) {
+          fail(`V2 WPR row ${index} requires a supported classId and raw probability in [0,1]`, 'WPR_V2_RAW_OR_CLASS_DATA_MISSING');
+        }
+        return { ...row, classId: original.classId, rawP: Math.min(1 - 1e-6, Math.max(1e-6, original.rawP)) };
+      });
+      const clusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
+      const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
+      const negatives = validatedRows.length - positives;
+      if (validatedRows.length < V2_WPR_THRESHOLDS.minOutcomes
+          || clusters.length < V2_WPR_THRESHOLDS.minClusters
+          || positives < V2_WPR_THRESHOLDS.minPositive || negatives < V2_WPR_THRESHOLDS.minNegative) {
+        fail('V2 WPR cell misses the total outcome, root-cluster, or binary-class sample floor', 'WPR_V2_SAMPLE_FLOOR_NOT_MET');
+      }
+      const classEvidence = supportedClassIds.map(classId => {
+        const classRows = rows.filter(row => row.classId === classId);
+        const classClusters = new Set(classRows.map(row => row.cluster));
+        return { classId, outcomes: classRows.length, rootClusters: classClusters.size,
+          pass: classRows.length >= V2_WPR_THRESHOLDS.minPerClassOutcomes
+            && classClusters.size >= V2_WPR_THRESHOLDS.minPerClassClusters };
+      });
+      if (classEvidence.some(row => !row.pass)) fail('V2 WPR cell misses at least one per-class outcome or root-cluster floor', 'WPR_V2_CLASS_SAMPLE_FLOOR_NOT_MET');
+      const split = validateFinalSplitManifestV2(splitManifest, clusters);
+      for (const key of V2_REQUIRED_ARTIFACT_HASHES) {
+        if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
+          fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
+        }
+      }
+      const requiredManifestFlags = {
+        finalTestNaturalPrevalence: true,
+        finalTestReweighted: false,
+        calibrationTouchedFinalTest: false,
+        postHocBinSelection: false,
+        rootDuplicateInflation: false,
+        rawAndCalibratedMetricsBothRequired: true
+      };
+      for (const [key, expected] of Object.entries(requiredManifestFlags)) {
+        if (evaluationManifest?.[key] !== expected) fail(`V2 evaluation manifest flag ${key} must equal ${expected}`, 'WPR_V2_EVALUATION_MANIFEST_INVALID');
+      }
+      return Object.freeze({ populationId, matchMode, outcomeCount: validatedRows.length,
+        positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: clusters.length,
+        classEvidence: Object.freeze(classEvidence), splitManifest: split,
+        artifactHashes: Object.freeze({ ...artifactHashes }),
+        evaluationManifest: Object.freeze({ ...requiredManifestFlags }), rows: validatedRows });
+    }
+
+    function evaluateWprCellV2(input, { bootstrapReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates,
+      bootstrapSeed = 'veyra-locked05-wpr-v2-final-holdout' } = {}) {
+      const evidence = validateWprCellEvidenceV2(input);
+      const subgroupEvidence = evaluateWprSubgroupsV2({ predeclaredStrataIds: input.predeclaredStrataIds,
+        subgroups: input.subgroups, subgroupManifest: input.subgroupManifest,
+        finalHoldoutSplitSha256: evidence.splitManifest.sha256 });
+      if (!subgroupEvidence.qualified) fail('V2 WPR subgroup robustness requirements are not met', 'WPR_V2_SUBGROUP_QUALIFICATION_FAILED');
+      if (bootstrapReplicates !== V2_WPR_THRESHOLDS.bootstrapReplicates) {
+        fail('V2 final WPR evaluation requires exactly 20,000 cluster-bootstrap replicates', 'WPR_V2_BOOTSTRAP_COUNT_NOT_FINAL');
+      }
+      const calibratedMetrics = summarizeWprMetricsV2(evidence.rows);
+      const rawMetrics = summarizeWprMetricsV2(evidence.rows.map(row => ({ y: row.y, p: row.rawP, cluster: row.cluster })));
+      if (!calibratedMetrics.calibrationFitConverged || !rawMetrics.calibrationFitConverged) {
+        fail('V2 raw or calibrated logistic calibration diagnostic did not converge', 'WPR_V2_CALIBRATION_DIAGNOSTIC_INCOMPLETE');
+      }
+      if (!Number.isFinite(calibratedMetrics.maxAbsCalibrationGap50)) {
+        fail('V2 final holdout has no preregistered 50-bin calibration gap with at least 1,000 outcomes', 'WPR_V2_CALIBRATION_GAP_BIN_UNAVAILABLE');
+      }
+      if (calibratedMetrics.adaptive20Binning?.effectiveBinCount !== 20
+          || calibratedMetrics.adaptive50Binning?.effectiveBinCount !== 50) {
+        fail('V2 final holdout must support all 20/50 adaptive equal-frequency bins without splitting equal predictions',
+          'WPR_V2_ADAPTIVE_BIN_COUNT_INSUFFICIENT');
+      }
+      const bootstrap = clusterBootstrapWprV2(evidence.rows, { replicates: bootstrapReplicates, seed: bootstrapSeed });
+      const bootstrapComplete = bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
+        && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
+        && V2_WPR_METRIC_KEYS.every(key => bootstrap.intervals[key]
+          && Number.isFinite(bootstrap.intervals[key].lower99) && Number.isFinite(bootstrap.intervals[key].upper99));
+      if (!bootstrapComplete) fail('V2 WPR bootstrap did not produce all required finite confidence bounds', 'WPR_V2_BOOTSTRAP_INCOMPLETE');
+      return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
+        matchMode: evidence.matchMode, sampleEvidence: Object.freeze({ status: 'valid', outcomeCount: evidence.outcomeCount,
+          positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
+          rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
+          splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes }),
+        rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence,
+        qualification: Object.freeze({ sourceAuthenticated: false, liveMatchQualified: false,
+          wprQualified: false, finalEngineQualified: false, productionSubmissionQualified: false }) });
+    }
+
+    function subgroupManifestSha256V2(core) {
+      if (!isRecord(core)) fail('V2 subgroup manifest core must be an object', 'WPR_V2_SUBGROUP_MANIFEST_INVALID');
+      return canonicalSha(core);
+    }
+
+    function evaluateWprSubgroupsV2({ predeclaredStrataIds, subgroups, subgroupManifest,
+      finalHoldoutSplitSha256 } = {}) {
+      if (!Array.isArray(predeclaredStrataIds) || !predeclaredStrataIds.length
+          || predeclaredStrataIds.some(id => typeof id !== 'string' || !id.trim())
+          || new Set(predeclaredStrataIds).size !== predeclaredStrataIds.length) {
+        fail('V2 subgroup IDs must be predeclared, nonempty and unique', 'WPR_V2_SUBGROUP_IDS_INVALID');
+      }
+      if (!Array.isArray(subgroups) || subgroups.length !== predeclaredStrataIds.length) {
+        fail('V2 subgroup results must cover every predeclared stratum exactly once', 'WPR_V2_SUBGROUP_COVERAGE_INCOMPLETE');
+      }
+      const ids = subgroups.map(group => group?.stratumId);
+      if (new Set(ids).size !== ids.length || ids.some(id => !predeclaredStrataIds.includes(id))) {
+        fail('V2 subgroup results contain duplicates or post-hoc strata', 'WPR_V2_SUBGROUP_COVERAGE_INVALID');
+      }
+      const sortedIds = [...predeclaredStrataIds].sort();
+      const core = { predeclaredStrataIds: sortedIds, finalHoldoutSplitSha256,
+        predeclaredBeforeFinalHoldout: true, allApplicableStrataEnumerated: true, noPostHocMerging: true };
+      if (!isV2Sha256(finalHoldoutSplitSha256) || subgroupManifest?.predeclaredBeforeFinalHoldout !== true
+          || subgroupManifest?.allApplicableStrataEnumerated !== true || subgroupManifest?.noPostHocMerging !== true
+          || subgroupManifest?.sha256 !== canonicalSha(core)) {
+        fail('V2 subgroup manifest is not bound to the predeclared strata and final holdout split', 'WPR_V2_SUBGROUP_MANIFEST_DIGEST_MISMATCH');
+      }
+      const results = subgroups.map(group => {
+        if (!Array.isArray(group.rows) || !group.rows.length) fail(`V2 subgroup ${group.stratumId} has no rows`, 'WPR_V2_SUBGROUP_ROWS_MISSING');
+        const rowIds = group.rows.map(row => row?.observationId);
+        if (rowIds.some(id => typeof id !== 'string' || !id.trim()) || new Set(rowIds).size !== rowIds.length) {
+          fail(`V2 subgroup ${group.stratumId} requires unique immutable observation IDs`, 'WPR_V2_SUBGROUP_ROW_ID_INVALID');
+        }
+        for (const row of group.rows) {
+          if (!Number.isFinite(row.rawP) || row.rawP < 0 || row.rawP > 1) {
+            fail(`V2 subgroup ${group.stratumId} requires raw pre-calibration probabilities`, 'WPR_V2_SUBGROUP_RAW_PROBABILITY_MISSING');
+          }
+        }
+        const rows = validateV2WprRows(group.rows);
+        const rootClusters = new Set(rows.map(row => row.cluster)).size;
+        const positives = rows.reduce((sum, row) => sum + row.y, 0);
+        const negatives = rows.length - positives;
+        const metrics = summarizeWprMetricsV2(rows);
+        const rawMetrics = summarizeWprMetricsV2(rows.map((row,index) => ({
+          y: row.y, p: group.rows[index].rawP, cluster: row.cluster
+        })));
+        const eligible = rows.length >= 5000 && rootClusters >= 500;
+        if (!eligible) return Object.freeze({ stratumId: group.stratumId, status: 'descriptive_only',
+          eligible: false, qualified: null, outcomeCount: rows.length, rootClusterCount: rootClusters,
+          positives, negatives, prevalence: metrics.prevalence, metrics, rawMetrics, bootstrap: null,
+          reason: 'stratum is below the 5,000-outcome or 500-root-cluster qualification floor' });
+        const aucApplicable = positives >= 500 && negatives >= 500;
+        const bootstrap = clusterBootstrapWprV2(rows, { replicates: V2_WPR_THRESHOLDS.bootstrapReplicates,
+          seed: `veyra-locked05-wpr-v2-subgroup-${group.stratumId}` });
+        const bootstrapComplete = bootstrap.validReplicates >= bootstrap.minimumValidReplicates
+          && ['eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'].every(key =>
+            bootstrap.intervals[key] && Number.isFinite(bootstrap.intervals[key].lower99)
+              && Number.isFinite(bootstrap.intervals[key].upper99));
+        const pointPass = metrics.calibrationFitConverged && rawMetrics.calibrationFitConverged
+          && metrics.eceFixed20 <= 0.010
+          && metrics.brierSkillScore >= 0.85
+          && metrics.logLossSkillScore >= 0.80
+          && (!aucApplicable || metrics.rocAuc >= 0.970)
+          && Number.isFinite(metrics.calibrationSlope)
+          && metrics.calibrationSlope >= 0.90 && metrics.calibrationSlope <= 1.10;
+        // Subgroup intervals are mandatory evidence and are published, while
+        // qualification floors remain the explicit preregistered point limits.
+        const confidencePass = bootstrapComplete;
+        return Object.freeze({ stratumId: group.stratumId, status: pointPass && confidencePass ? 'qualified' : 'failed',
+          eligible: true, qualified: pointPass && confidencePass, pointPass, confidencePass, bootstrapComplete,
+          outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
+          prevalence: metrics.prevalence, aucApplicable, metrics, rawMetrics, bootstrap });
+      });
+      const eligibleGroups = results.filter(group => group.eligible);
+      return Object.freeze({ schema: 'veyra.wpr.v2.subgroup_evaluation.v1', status: 'complete',
+        qualified: eligibleGroups.length > 0 && eligibleGroups.every(group => group.qualified === true),
+        predeclaredStrataIds: Object.freeze(sortedIds), eligibleStrataCount: eligibleGroups.length,
+        descriptiveOnlyStrataCount: results.length - eligibleGroups.length,
+        finalHoldoutSplitSha256, manifestSha256: subgroupManifest.sha256, strata: Object.freeze(results) });
+    }
+
+    function empiricalTailP(samples, point, threshold, direction) {
+      if (!Array.isArray(samples) || samples.length < 200 || !Number.isFinite(point) || !Number.isFinite(threshold)) return 1;
+      const errorLimit = threshold - point;
+      let count = 0;
+      for (const value of samples) {
+        const error = value - point;
+        if (direction === 'upper' ? error >= errorLimit : error <= errorLimit) count++;
+      }
+      return (count + 1) / (samples.length + 1);
+    }
+
+    function holmAdjustedPValuesV2(tests) {
+      const sorted = tests.slice().sort((a,b) => a.pValue - b.pValue || a.id.localeCompare(b.id));
+      const adjusted = new Map();
+      let running = 0;
+      for (let index = 0; index < sorted.length; index++) {
+        const value = Math.min(1, (sorted.length - index) * sorted[index].pValue);
+        running = Math.max(running, value);
+        adjusted.set(sorted[index].id, running);
+      }
+      return adjusted;
+    }
+
+    function qualifyWprMatrixV2(cellResults) {
+      const requiredCells = new Set([
+        'engine_vs_defense_ai:1v1','engine_vs_defense_ai:5v5',
+        'engine_plus_game_ai_teammates_vs_defense_ai:1v1','engine_plus_game_ai_teammates_vs_defense_ai:5v5',
+        'engine_vs_engine:1v1','engine_vs_engine:5v5'
+      ]);
+      if (!Array.isArray(cellResults) || cellResults.length !== 6) {
+        return Object.freeze({ schema: 'veyra.wpr.v2.matrix_qualification.v1', status: 'not_qualified', qualified: false, reason: 'exactly six population cells are required' });
+      }
+      const ids = cellResults.map(row => `${row.populationId}:${row.matchMode}`);
+      if (new Set(ids).size !== 6 || ids.some(id => !requiredCells.has(id))) {
+        return Object.freeze({ schema: 'veyra.wpr.v2.matrix_qualification.v1', status: 'not_qualified', qualified: false, reason: 'population matrix is incomplete or duplicated' });
+      }
+      const tests = [];
+      const sampleEvidenceByCell = new Map();
+      const pointLimits = V2_WPR_THRESHOLDS.point;
+      const confidenceLimits = V2_WPR_THRESHOLDS.confidence;
+      const add = (cell, key, direction, pointThreshold, confidenceThreshold, suffix = '') => {
+        const id = `${cell.populationId}:${cell.matchMode}:${key}${suffix}`;
+        const metrics = cell.metrics || cell.calibratedMetrics;
+        const samples = cell.bootstrap?.samples?.[key];
+        const interval = cell.bootstrap?.intervals?.[key];
+        const enoughBootstrap = cell.bootstrap?.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
+          && cell.bootstrap?.validReplicates >= cell.bootstrap?.minimumValidReplicates
+          && Array.isArray(samples) && samples.length >= cell.bootstrap.minimumValidReplicates;
+        if (!metrics || !Number.isFinite(metrics[key]) || !enoughBootstrap || !interval
+            || !Number.isFinite(interval.lower99) || !Number.isFinite(interval.upper99)) {
+          tests.push({ id, key, pointPass: false, confidenceBoundPass: false, pValue: 1, reason: 'missing metric, sample floor, 20,000-replicate bootstrap or finite 99% bound' });
+          return;
+        }
+        const value = metrics[key];
+        const pointPass = direction === 'upper' ? value <= pointThreshold : value >= pointThreshold;
+        const pointEstimateForTail = value;
+        const pValue = empiricalTailP(samples, pointEstimateForTail, confidenceThreshold, direction);
+        const confidenceBoundPass = direction === 'upper'
+          ? interval.upper99 <= confidenceThreshold
+          : interval.lower99 >= confidenceThreshold;
+        tests.push({ id, key, direction, value, pointThreshold, confidenceThreshold,
+          pointPass, confidenceBoundPass, pValue });
+      };
+      for (const cell of cellResults) {
+        const sampleEvidenceValid = cell.sampleEvidence?.status === 'valid'
+          && cell.sampleEvidence.outcomeCount >= V2_WPR_THRESHOLDS.minOutcomes
+          && cell.sampleEvidence.rootClusterCount >= V2_WPR_THRESHOLDS.minClusters
+          && cell.sampleEvidence.positiveOutcomes >= V2_WPR_THRESHOLDS.minPositive
+          && cell.sampleEvidence.negativeOutcomes >= V2_WPR_THRESHOLDS.minNegative
+          && Array.isArray(cell.sampleEvidence.classEvidence) && cell.sampleEvidence.classEvidence.length === 12
+          && cell.sampleEvidence.classEvidence.every(row => row.pass === true)
+          && cell.subgroupEvidence?.status === 'complete'
+          && cell.subgroupEvidence?.qualified === true;
+        sampleEvidenceByCell.set(`${cell.populationId}:${cell.matchMode}`, sampleEvidenceValid);
+        for (const key of ['eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50','brier','logLoss','absCalibrationIntercept']) {
+          add(cell, key, 'upper', pointLimits[key], confidenceLimits[key]);
+        }
+        add(cell, 'maxAbsCalibrationGap50', 'upper', pointLimits.maxAbsCalibrationGap50, pointLimits.maxAbsCalibrationGap50);
+        for (const key of ['brierSkillScore','logLossSkillScore','rocAuc','averagePrecisionSkill']) {
+          add(cell, key, 'lower', pointLimits[key], confidenceLimits[key]);
+        }
+        add(cell, 'calibrationSlope', 'lower', pointLimits.calibrationSlopeMin, confidenceLimits.calibrationSlopeMin, ':lower');
+        add(cell, 'calibrationSlope', 'upper', pointLimits.calibrationSlopeMax, confidenceLimits.calibrationSlopeMax, ':upper');
+      }
+      const adjusted = holmAdjustedPValuesV2(tests);
+      const evaluatedTests = tests.map(test => ({ ...test, holmAdjustedPValue: adjusted.get(test.id),
+        adjusted99Pass: adjusted.get(test.id) <= 0.01 }));
+      const cellPasses = cellResults.map(cell => {
+        const own = evaluatedTests.filter(test => test.id.startsWith(`${cell.populationId}:${cell.matchMode}:`));
+        const pointTests = own.filter(test => test.key !== 'sampleEvidence');
+        const evidencePass = sampleEvidenceByCell.get(`${cell.populationId}:${cell.matchMode}`) === true;
+        const pointPass = pointTests.length === 14 && evidencePass && pointTests.every(test => test.pointPass);
+        const confidencePass = pointTests.length === 14 && evidencePass && pointTests.every(test =>
+          test.confidenceBoundPass && test.adjusted99Pass);
+        return { populationId: cell.populationId, matchMode: cell.matchMode, sampleEvidencePass: evidencePass,
+          pointPass, confidencePass, qualified: pointPass && confidencePass };
+      });
+      return Object.freeze({
+        schema: 'veyra.wpr.v2.matrix_qualification.v1',
+        status: cellPasses.every(cell => cell.qualified) ? 'qualified' : 'not_qualified',
+        qualified: cellPasses.every(cell => cell.qualified),
+        multiplicity: { method: 'holm_step_down', familySize: tests.length, alpha: 0.01,
+          appliedAcrossAllSixCellsAndPrimaryMetricFamilies: true },
+        cells: Object.freeze(cellPasses), tests: Object.freeze(evaluatedTests)
+      });
+    }
+
+    function createWprPopulationEvaluator({ boundModel, featureProvider, id } = {}) {
+      const verifiedBinding = verifyBinding(boundModel);
+      const domain = verifiedBinding.domain;
+      const calibration = verifiedBinding.calibration;
+      if (!calibration) fail('population-bound runtime WPR requires a bound cross-fitted calibration artifact', 'WPR_CALIBRATION_MISSING');
+      if (typeof featureProvider !== 'function') fail('featureProvider is required for a population-bound WPR evaluator');
+      const evaluatorId = id || `r419-${domain.contract.populationId}-${boundModel.model.policyVersion}`;
+      nonempty(evaluatorId, 'evaluator id');
+      return Object.freeze({
+        type: 'population_bound_observable_win_probability',
+        id: evaluatorId,
+        populationId: domain.contract.populationId,
+        matchMode: domain.contract.matchMode,
+        populationContractSha256: domain.sha256,
+        modelSha256: boundModel.model.modelSha256,
+        evaluate(observation, context = {}) {
+          if (!isRecord(context.controllerCounts) || !isRecord(context.startingAliveCounts)
+              || context.populationContractSha256 !== domain.sha256
+              || context.matchMode !== domain.contract.matchMode
+              || canonicalSha(context.controllerCounts) !== canonicalSha(domain.contract.controllerCounts)
+              || canonicalSha(context.startingAliveCounts) !== canonicalSha(domain.contract.startingAliveCounts)) {
+            fail('runtime observation is outside this WPR model population domain', 'WPR_RUNTIME_POPULATION_MISMATCH');
+          }
+          const features = featureProvider(observation, context);
+          const probability = applyCalibration(Learning.predictWpr(boundModel.model, features), calibration);
+          return Object.freeze({ probability, populationId: domain.contract.populationId,
+            populationContractSha256: domain.sha256, modelSha256: boundModel.model.modelSha256,
+            qualification: 'population_bound_probability; source_match_qualification_remains_separate' });
+        }
+      });
+    }
+  
+    return Object.freeze({
+      SCHEMA,
+      BINDING_SCHEMA,
+      POPULATIONS,
+      validatePopulationDomain,
+      populationContractSha256: contract => validatePopulationDomain(contract).sha256,
+      fitWprPopulationCalibration,
+      bindWprModelToPopulation,
+      evaluateWprPopulation,
+      createWprPopulationEvaluator,
+      v2Thresholds: V2_WPR_THRESHOLDS,
+      summarizeWprMetricsV2,
+      clusterBootstrapWprV2,
+      validateFinalSplitManifestV2,
+      finalSplitManifestSha256V2,
+      validateWprCellEvidenceV2,
+      subgroupManifestSha256V2,
+      evaluateWprSubgroupsV2,
+      evaluateWprCellV2,
+      holmAdjustedPValuesV2,
+      qualifyWprMatrixV2
+    });
+  };
+    module.exports = createWprPopulationGate(__require("training/pipeline/engine_selfplay_learning.js"), __require("training/pipeline/engine_learning_pipeline.js"));
+  

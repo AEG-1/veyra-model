@@ -1,0 +1,138 @@
+{
+  "schema": "veyra.r508.modular_build_receipt.v1",
+  "sourceEngine": {
+    "version": "R508",
+    "bytes": 12785202,
+    "sha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+    "parent": {
+      "version": "R507",
+      "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759"
+    },
+    "patchSha256": "60ac79b14fd9be02cf9abbb62c4e047c62c4f21877bcb941d9e4118f6f5d2991"
+  },
+  "plan": {
+    "id": "VEYRA-OPERATING-PLAN-06",
+    "locked": true,
+    "bytes": 43079,
+    "sha256": "611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96"
+  },
+  "modularSource": {
+    "moduleCount": 74,
+    "sourceBytes": 2013797,
+    "moduleRegistrySha256": "1c1a811256d202eb191dd782750a1215a66e4490cdbca6e156ea60cf1ae40c7c",
+    "sourceChecksumsSha256": "5e43775af41bcb26325c34e2ba0384f50a292e2e0bd04fba625c2a64b0f7e93f",
+    "sourceIntegrityChecks": "74/74 passed"
+  },
+  "artifacts": {
+    "compactModel": {
+      "path": "training/models/r455/model.json",
+      "bytes": 7102,
+      "sha256": "d20f86408e7ab13ac4831bab8702cba027d14168f4cef7f7c3e8c366dd5bc5d4",
+      "modelSha256": "ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9",
+      "features": 66,
+      "status": "trained_and_frozen_synthetic_research_policy",
+      "qualification": {
+        "movePolicyFrozen": true,
+        "independentPolicySeedCohorts": true,
+        "independentRootClusterHoldout": true,
+        "syntheticOnly": true,
+        "historicalActionsAsLabels": false,
+        "historicalWinnersAsLabels": false,
+        "sourceDomainAuthenticated": false,
+        "fullRulesetAndServerLegalityAuthenticated": false,
+        "strategicMoveEloEligible": false,
+        "winProbabilityEligible": false,
+        "realMatchEvaluationEligible": false,
+        "productionSubmissionEligible": false,
+        "gateA": "synthetic_move_policy_frozen; broader Gate A qualification remains unproven until the complete supported decision-domain and simulator evidence is independently qualified"
+      }
+    },
+    "trainingReceipt": {
+      "path": "training/receipts/R455_GATE_A_TRAINING.json",
+      "bytes": 6427491,
+      "sha256": "51598a34702e33fa08cbd36b4d0a56ced4942dce413aa19c61584ea711e6d30a",
+      "status": "trained_and_frozen_synthetic_research_policy",
+      "syntheticOnly": true,
+      "sourceDomainAuthenticated": false,
+      "productionSubmissionEligible": false
+    },
+    "wprReceipt": {
+      "path": "qualification/receipts/R457_WPR_QUALIFICATION.json",
+      "bytes": 2896762,
+      "sha256": "ab47d4305d2b4a421563b5acfe0732c7d8eab2ceca102ab7721e77c12922c314",
+      "status": "gate_c_population_matrix_qualified",
+      "syntheticOnly": true,
+      "realMatchQualification": false,
+      "productionSubmissionQualified": false
+    }
+  },
+  "outputs": {
+    "dist/veyra-engine-kernel-r508.cjs": {
+      "bytes": 345887,
+      "sha256": "3daa9fe2d63b083c74cc1f0cc2fc911dc5adbf42ff466099faf4fa19fd39587b",
+      "gzipBytes": 69099
+    },
+    "dist/veyra-player-decision-kernel-r508.js": {
+      "bytes": 907353,
+      "sha256": "d4da9b5130fca853ed9f67c7d445d986770c6f039f0272a7bba1b5b700d74674",
+      "gzipBytes": 197992
+    },
+    "dist/veyra-headless-runtime-r508.cjs": {
+      "bytes": 1599572,
+      "sha256": "a1def1102d64531b6ac7450c70e7039f30236573dad14bd4f10e2295aaae62e8",
+      "gzipBytes": 348181
+    }
+  },
+  "browserDecisionBundleChecks": {
+    "noNodeRequire": true,
+    "noFullTrainingReceipt": true,
+    "noWprReceipt": true,
+    "noTrainingPipeline": true,
+    "browserVmSmoke": "passed",
+    "modelInferenceEquivalence": "passed",
+    "stopControlUiTest": "passed"
+  },
+  "localEngineValidation": {
+    "syntax": "passed",
+    "fastChecks": 107,
+    "fastStatus": "passed_r508_current_viewer_r182_transition_scope_checks",
+    "slowChecks": 76,
+    "slowStatus": "passed_r508_current_viewer_r182_transition_scope_checks",
+    "allPassed": true,
+    "productionSubmissionEnabled": false,
+    "activationAuthorized": false
+  },
+  "modularValidation": {
+    "headlessSmoke": "passed",
+    "browserDecisionSmoke": "passed",
+    "modelInferenceEquivalence": "passed",
+    "uiPanelSafetySmoke": "passed"
+  },
+  "releaseDisposition": {
+    "userscriptEmitted": false,
+    "buildReleaseExitCode": 2,
+    "blockedBy": [
+      "gateQ",
+      "gateP",
+      "gateD",
+      "gateE",
+      "tier0RootsAdmitted",
+      "releaseAuthorization",
+      "browserHostAdapter"
+    ],
+    "tier0RootsAdmitted": 0,
+    "completeCandidateDomains": 0,
+    "trainingAuthorized": false,
+    "calibrationAuthorized": false,
+    "promotionAuthorized": false,
+    "productionSubmissionEnabled": false,
+    "activationAuthorized": false
+  },
+  "caveats": [
+    "Browser decision kernel is a portable decision library, not a complete player userscript.",
+    "A verified browser/page host adapter and full game-state/action transport are not part of the browser decision target.",
+    "The visual UI component is separate and only a status panel; it is not a verified reproduction of the game UI.",
+    "The R455 model is a frozen synthetic research policy, not a source-authenticated production model.",
+    "Training and WPR receipts are audit evidence; neither is embedded into the decision bundle."
+  ]
+}

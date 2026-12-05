@@ -1,0 +1,674 @@
+
+'use strict';
+
+// Veyra decision-time information projection for partial-observation search.
+// This module deliberately does not estimate hidden builds or use stale
+// player-profile data. Current legal actions and explicitly supplied actor-known
+// skills are the only skill knowledge included for the acting unit.
+
+const PUBLIC_UNIT_FIELDS = Object.freeze([
+  'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'tokens', 'tokensMax', 'resource',
+  'resourceMax', 'damageDealt', 'poisonTurns', 'bleedStacks', 'bleedTurns',
+  'burnTurns', 'stunTurns', 'tauntTurnsRemaining', 'debuffCount', 'effects', 'frostfireEffects'
+]);
+
+const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
+  'attackCore', 'attackEquipment', 'petAttackContribution', 'petAttackRaw',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
+  'critChance', 'critMultiplier', 'retaliationCritChance',
+  'retaliationCritMultiplier', 'evadeChance', 'backStabPenetration',
+  'outgoingMultiplier', 'damageTakenMultiplier'
+]);
+
+const PUBLIC_EVENT_FIELDS = Object.freeze([
+  'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
+  'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
+  'result', 'amount', 'damage', 'heal', 'effectName', 'stacks', 'turns'
+]);
+
+const FORBIDDEN_FIELD_TOKENS = new Set([
+  'id', 'playerid', 'userid', 'username', 'displayname', 'name', 'level', 'rank',
+  'profile', 'elo', 'rating', 'skillinventory', 'skills', 'loadout', 'build',
+  'equipment', 'gear', 'pet', 'pets', 'inventory', 'signature', 'history'
+]);
+
+function fieldTokens(field) {
+  return String(field)
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function isForbiddenField(field) {
+  const compact = String(field).replace(/[^a-z0-9]/gi, '').toLowerCase();
+  // These are explicit current-match stat channels or deliberately visible skill
+  // labels; they are not static equipment/pet inventories or a player feature.
+  const allowed = new Set([
+    'actorknownskills', 'skillname', 'skill', 'attackcore', 'attackequipment',
+    'petattackcontribution', 'petattackraw', 'defensecore', 'defenseequipment',
+    'petdefensecontribution', 'petdefenseraw', 'critchance', 'critmultiplier',
+    'retaliationcritchance', 'retaliationcritmultiplier', 'evadechance',
+    'backstabpenetration', 'outgoingmultiplier', 'damagetakenmultiplier'
+  ]);
+  if (allowed.has(compact)) return false;
+  return fieldTokens(field).some(token => FORBIDDEN_FIELD_TOKENS.has(token))
+    || ['playerid', 'actorid', 'targetid', 'userid'].includes(compact);
+}
+
+function isRecord(value) {
+  return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function assertAllowedFieldList(fields, defaults, label) {
+  if (fields == null) return defaults.slice();
+  if (!Array.isArray(fields) || fields.some(field => typeof field !== 'string' || !field.trim())) {
+    throw new TypeError(`${label} must be an array of nonempty field names`);
+  }
+  const normalized = [...new Set(fields)];
+  const forbidden = normalized.filter(isForbiddenField);
+  if (forbidden.length) {
+    const error = new TypeError(`${label} contains forbidden identity/profile/build fields: ${forbidden.join(', ')}`);
+    error.code = 'STRATEGIC_OBSERVATION_FORBIDDEN_FIELD';
+    error.forbiddenFields = forbidden;
+    throw error;
+  }
+  return normalized;
+}
+
+function safeScalar(value) {
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return undefined;
+}
+
+function unitSlot(unit, index, roster = null) {
+  const explicit = Number.isInteger(unit.position) ? unit.position
+    : Number.isInteger(unit.slot) ? unit.slot : null;
+  // Structural positions are side-local. A global array index made an
+  // interleaved roster produce opponent:3 while the scheduler/value layer
+  // referred to that same combatant as opponent:1.
+  const side = String(unit.side);
+  const precedingOnSide = explicit == null && Array.isArray(roster)
+    ? roster.slice(0, index).filter(row => String(row.side) === side).length
+    : 0;
+  const position = explicit == null ? precedingOnSide + 1 : explicit;
+  return `${side}:${position}`;
+}
+
+function makeUnitRefs(roster) {
+  const refs = new Map();
+  const seenStructuralRefs = new Set();
+  roster.forEach((unit, index) => {
+    if (!unit || unit.id == null || unit.side == null) throw new TypeError(`roster[${index}] requires id and side for structural references`);
+    const id = String(unit.id);
+    if (refs.has(id)) throw new RangeError(`duplicate roster unit id: ${id}`);
+    const ref = unitSlot(unit, index, roster);
+    if (seenStructuralRefs.has(ref)) throw new RangeError(`duplicate structural roster position: ${ref}`);
+    seenStructuralRefs.add(ref);
+    refs.set(id, ref);
+  });
+  return refs;
+}
+
+function projectEffects(effects) {
+  if (!Array.isArray(effects)) return [];
+  return effects.map(effect => {
+    if (typeof effect === 'string') return effect;
+    if (!isRecord(effect)) return null;
+    const projected = {};
+    const kind = safeScalar(effect.kind ?? effect.name ?? effect.key);
+    const stacks = safeScalar(effect.stacks);
+    const turns = safeScalar(effect.turns ?? effect.turnsLeft ?? effect.remainingTurns);
+    if (kind !== undefined) projected.kind = kind;
+    if (stacks !== undefined) projected.stacks = stacks;
+    if (turns !== undefined) projected.turns = turns;
+    return Object.keys(projected).length ? projected : null;
+  }).filter(Boolean);
+}
+
+function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, refs) {
+  const output = {
+    ref: refs.get(String(unit.id)),
+    side: String(unit.side),
+    public: {}
+  };
+  for (const field of publicFields) {
+    if (!Object.hasOwn(unit, field)) continue;
+    if (field === 'effects') {
+      output.public.effects = projectEffects(unit.effects);
+      continue;
+    }
+    if (field === 'frostfireEffects') {
+      output.public.frostfireRemaining = Array.isArray(unit.frostfireEffects)
+        ? unit.frostfireEffects.reduce((sum, row) => sum + (Number.isFinite(row?.remainingDamage) ? Math.max(0, row.remainingDamage) : 0), 0)
+        : 0;
+      continue;
+    }
+    const value = safeScalar(unit[field]);
+    if (value !== undefined) output.public[field] = value;
+  }
+  if (String(unit.id) === String(actorId)) {
+    output.actorPrivate = {};
+    for (const field of actorPrivateFields) {
+      const value = safeScalar(unit[field]);
+      if (value !== undefined) output.actorPrivate[field] = value;
+    }
+  }
+  return output;
+}
+
+function projectActorKnownSkills(skills) {
+  if (skills == null) return [];
+  if (!Array.isArray(skills)) throw new TypeError('actorKnownSkills must be an array when supplied');
+  return skills.map((skill, index) => {
+    if (typeof skill === 'string') return { index, name: skill };
+    if (!isRecord(skill)) {
+      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+    }
+    const name = typeof skill.name === 'string' ? skill.name : skill.skillName;
+    if (typeof name !== 'string' || !name.trim()) {
+      throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
+    }
+    const projected = { index, skillName: name };
+    for (const field of ['available', 'cooldownRemaining', 'chargesRemaining', 'tokenCost', 'resourceCost', 'mode']) {
+      const value = safeScalar(skill[field]);
+      if (value !== undefined) projected[field] = value;
+    }
+    return projected;
+  });
+}
+
+function targetRef(targetId, refs) {
+  if (targetId == null) return null;
+  return refs.get(String(targetId)) ?? null;
+}
+
+function projectLegalActions(actions, refs, actorSide = 'self') {
+  if (!Array.isArray(actions)) throw new TypeError('legalActions must be an array');
+  return actions.map((action, index) => {
+    const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
+    const projected = {
+      handle: `candidate:${index}`,
+      skill: typeof skillName === 'string' ? skillName : null,
+      kind: safeScalar(action.kind ?? action.type ?? action.skill?.kind) ?? 'attack',
+      target: targetRef(action.targetId ?? action.target?.id, refs)
+    };
+    for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
+      const value = safeScalar(action[field] ?? action.skill?.[field]);
+      if (value !== undefined) projected[field] = value;
+    }
+    if (Array.isArray(action.targetIds)) {
+      projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);
+    }
+    // Aegis alternatives can share the same enemy target while protecting
+    // different one- or two-ally sets. Expose those choices as side-local
+    // structural refs so an actor policy can distinguish the actual legal
+    // alternatives without receiving participant IDs or hidden roster data.
+    if (skillName === 'Aegis Intervention') {
+      const recipientIds = action.riderOutcomes?.aegisProtection?.recipientIds;
+      if (!Array.isArray(recipientIds) || recipientIds.length < 1 || recipientIds.length > 2
+          || recipientIds.some(id => id == null || !String(id).trim())
+          || new Set(recipientIds.map(String)).size !== recipientIds.length) {
+        const error = new TypeError('Aegis Intervention actor-observable candidate requires one or two unique explicit recipient IDs');
+        error.code = 'STRATEGIC_OBSERVATION_AEGIS_RECIPIENTS_INVALID';
+        throw error;
+      }
+      const recipientRefs = recipientIds.map(id => targetRef(String(id), refs));
+      const actorSidePrefix = `${String(actorSide)}:`;
+      if (recipientRefs.some(ref => ref == null || !ref.startsWith(actorSidePrefix))) {
+        const error = new TypeError('Aegis Intervention actor-observable recipients must map to the actor side structural slots');
+        error.code = 'STRATEGIC_OBSERVATION_AEGIS_RECIPIENTS_UNMAPPED';
+        throw error;
+      }
+      projected.aegisRecipientRefs = recipientRefs;
+    } else if (action.riderOutcomes?.aegisProtection != null) {
+      const error = new TypeError('Aegis protection recipient metadata is only valid on Aegis Intervention candidates');
+      error.code = 'STRATEGIC_OBSERVATION_AEGIS_SKILL_MISMATCH';
+      throw error;
+    }
+    return projected;
+  });
+}
+
+function projectPublicEvent(event, refs) {
+  if (!isRecord(event)) return null;
+  const projected = {};
+  for (const field of PUBLIC_EVENT_FIELDS) {
+    if (!Object.hasOwn(event, field)) continue;
+    const value = safeScalar(event[field]);
+    if (value !== undefined) projected[field] = value;
+  }
+  const actor = targetRef(event.actorId, refs);
+  const target = targetRef(event.targetId, refs);
+  if (actor) projected.actorRef = actor;
+  if (target) projected.targetRef = target;
+  if (typeof event.skill === 'string') projected.skillName ??= event.skill;
+  else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+  if (typeof event.effect === 'string') projected.effectName ??= event.effect;
+  if (Object.keys(projected).length === 0) return null;
+  return projected;
+}
+
+function projectSchedulerState(schedulerState, refs) {
+  if (schedulerState == null) return null;
+  if (!isRecord(schedulerState) || schedulerState.schema !== 'veyra.turn-cycle.v1') {
+    throw new TypeError('schedulerState must be an exact R351 cycle-frozen scheduler snapshot');
+  }
+  if (!Array.isArray(schedulerState.order) || schedulerState.order.length !== refs.size
+      || !Array.isArray(schedulerState.eligibleActorIds)
+      || !Number.isInteger(schedulerState.currentIndex)
+      || schedulerState.currentIndex < 0 || schedulerState.currentIndex >= schedulerState.order.length
+      || !Number.isInteger(schedulerState.cycleNumber) || schedulerState.cycleNumber < 0) {
+    throw new TypeError('schedulerState has an incomplete cycle order, cursor, eligibility set, or cycle number');
+  }
+  const order = schedulerState.order.map(id => targetRef(id, refs));
+  if (order.some(ref => !ref) || new Set(order).size !== order.length || order.length !== refs.size
+      || [...refs.values()].some(ref => !order.includes(ref))) {
+    throw new RangeError('schedulerState order must cover every structural combatant exactly once');
+  }
+  const eligibleIds = schedulerState.eligibleActorIds.map(String);
+  if (new Set(eligibleIds).size !== eligibleIds.length
+      || eligibleIds.some(id => !schedulerState.order.some(orderId => String(orderId) === id))) {
+    throw new RangeError('schedulerState eligibleActorIds must be a unique subset of its exact initiative order');
+  }
+  const pending = schedulerState.pendingTurnGrant ?? null;
+  let currentActorId;
+  let pendingTurnGrant = null;
+  if (pending == null) {
+    currentActorId = String(schedulerState.order[schedulerState.currentIndex]);
+    if (String(schedulerState.currentActorId) !== currentActorId) {
+      throw new RangeError('schedulerState currentActorId does not match its cursor');
+    }
+  } else {
+    if (!isRecord(pending) || pending.kind !== 'revive_immediate'
+        || pending.actorId == null || pending.resumeAfterActorId == null
+        || typeof pending.cycleEligibleBeforeGrant !== 'boolean') {
+      throw new TypeError('schedulerState pendingTurnGrant is not a supported Revive immediate-turn grant');
+    }
+    currentActorId = String(pending.actorId);
+    if (String(schedulerState.currentActorId) !== currentActorId
+        || String(pending.resumeAfterActorId) !== String(schedulerState.order[schedulerState.currentIndex])) {
+      throw new RangeError('schedulerState pending Revive grant conflicts with its frozen-cycle cursor');
+    }
+    if (!pending.cycleEligibleBeforeGrant || eligibleIds.includes(currentActorId)) {
+      throw new RangeError('schedulerState pending Revive grant has inconsistent pre-grant eligibility');
+    }
+    pendingTurnGrant = {
+      kind: 'revive_immediate',
+      actorRef: targetRef(currentActorId, refs),
+      resumeAfterActorRef: targetRef(pending.resumeAfterActorId, refs),
+      cycleEligibleBeforeGrant: true
+    };
+  }
+  const currentActorRef = targetRef(currentActorId, refs);
+  if (!currentActorRef) throw new RangeError('schedulerState current actor is not in the combat roster');
+  return {
+    schema: 'veyra_cycle_frozen_scheduler_observation_v1',
+    orderRefs: order,
+    currentIndex: schedulerState.currentIndex,
+    currentActorRef,
+    cycleNumber: schedulerState.cycleNumber,
+    eligibleActorRefs: schedulerState.order.filter(id => eligibleIds.includes(String(id))).map(id => targetRef(id, refs)),
+    pendingTurnGrant
+  };
+}
+
+function projectTurnObservation(turnObservation, refs) {
+  const turn = isRecord(turnObservation) ? turnObservation : {};
+  const events = Array.isArray(turn.events)
+    ? turn.events.map(event => projectPublicEvent(event, refs)).filter(Boolean)
+    : [];
+  const skippedActorRefs = Array.isArray(turn.skippedActorIds)
+    ? turn.skippedActorIds.map(id => targetRef(id, refs)).filter(Boolean)
+    : [];
+  const projected = { events, skippedActorRefs };
+  if (turn.schedulerState != null) projected.scheduler = projectSchedulerState(turn.schedulerState, refs);
+  return projected;
+}
+
+function projectVeyraDecisionObservation({
+  roster,
+  actorId,
+  legalActions = [],
+  turnObservation = null,
+  publicHistory = [],
+  actorKnownSkills = [],
+  schedulerState = null,
+  publicUnitFields = null,
+  actorPrivateFields = null
+} = {}) {
+  if (!Array.isArray(roster) || roster.length < 2) throw new TypeError('roster must contain at least two combatants');
+  if (actorId == null || !roster.some(unit => String(unit.id) === String(actorId))) {
+    throw new RangeError('actorId must identify a combatant in roster');
+  }
+  if (!Array.isArray(publicHistory)) throw new TypeError('publicHistory must be an array');
+  const safePublicFields = assertAllowedFieldList(publicUnitFields, PUBLIC_UNIT_FIELDS, 'publicUnitFields');
+  const safeActorFields = assertAllowedFieldList(actorPrivateFields, ACTOR_PRIVATE_STAT_FIELDS, 'actorPrivateFields');
+  const refs = makeUnitRefs(roster);
+  const actorIndex = roster.findIndex(unit => String(unit.id) === String(actorId));
+  const actor = roster[actorIndex];
+  return {
+    schema: 'veyra_decision_observation_v1',
+    perspective: {
+      actorRef: refs.get(String(actor.id)),
+      side: String(actor.side)
+    },
+    units: roster.map((unit, index) => projectUnit(unit, index, actorId, safePublicFields, safeActorFields, refs)),
+    actorKnownSkills: projectActorKnownSkills(actorKnownSkills),
+    legalActions: projectLegalActions(legalActions, refs, String(actor.side)),
+    publicHistory: publicHistory.map(event => projectPublicEvent(event, refs)).filter(Boolean),
+    turn: projectTurnObservation({ ...(isRecord(turnObservation) ? turnObservation : {}), schedulerState }, refs)
+  };
+}
+
+function deepFreezeSelectorInput(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreezeSelectorInput(child);
+  }
+  return value;
+}
+
+// The selector boundary is shared by counterfactual training and the live
+// decision path. Native identities/action metadata are replaced by structural
+// refs/handles before any learned feature callback is invoked.
+function buildActorObservableSelectorInput({ roster, actorId, legalActions, perspectiveSide, ply, schedulerState = null }) {
+  if (!Array.isArray(roster) || !Array.isArray(legalActions)) throw new TypeError('roster and legalActions arrays are required');
+  const sideCounts = new Map();
+  const idMap = new Map();
+  const safeRoster = roster.map((unit, index) => {
+    const side = String(unit.side) === String(perspectiveSide) ? 'self' : 'opponent';
+    const preceding = sideCounts.get(side) || 0;
+    const explicitPosition = Number.isInteger(unit.position) ? unit.position
+      : Number.isInteger(unit.slot) ? unit.slot : null;
+    sideCounts.set(side, preceding + 1);
+    const safeId = `r266_unit_${index}`;
+    idMap.set(String(unit.id), safeId);
+    return { ...structuredClone(unit), id: safeId, side,
+      position: explicitPosition == null ? preceding + 1 : explicitPosition };
+  });
+  const safeActorId = idMap.get(String(actorId));
+  if (!safeActorId) throw new RangeError('actor-observable selector could not map the active actor');
+  const safeActions = legalActions.map(action => {
+    const safe = structuredClone(action);
+    safe.actorId = idMap.get(String(action.actorId ?? actorId));
+    if (safe.actorId == null) throw new RangeError('actor-observable legal action has an unmapped actor');
+    if (action.targetId != null) {
+      safe.targetId = idMap.get(String(action.targetId));
+      if (safe.targetId == null) throw new RangeError('actor-observable legal action has an unmapped target');
+    }
+    if (Array.isArray(action.targetIds)) safe.targetIds = action.targetIds.map(id => {
+      const mapped = idMap.get(String(id));
+      if (mapped == null) throw new RangeError('actor-observable legal action has an unmapped target list entry');
+      return mapped;
+    });
+    if (action.riderOutcomes?.aegisProtection?.recipientIds != null) {
+      const recipientIds = action.riderOutcomes.aegisProtection.recipientIds;
+      if (!Array.isArray(recipientIds)) throw new TypeError('Aegis candidate recipientIds must be an array');
+      safe.riderOutcomes = {
+        ...structuredClone(action.riderOutcomes),
+        aegisProtection: {
+          ...structuredClone(action.riderOutcomes.aegisProtection),
+          recipientIds: recipientIds.map(id => {
+            const mapped = idMap.get(String(id));
+            if (mapped == null) throw new RangeError('actor-observable Aegis recipient contains an unmapped combatant');
+            return mapped;
+          })
+        }
+      };
+    }
+    if (action.target && typeof action.target === 'object' && action.target.id != null) {
+      const mapped = idMap.get(String(action.target.id));
+      if (mapped == null) throw new RangeError('actor-observable legal action has an unmapped target object');
+      safe.target = { ...safe.target, id: mapped };
+    }
+    return safe;
+  });
+  const safeSchedulerState = schedulerState == null ? null : (() => {
+    const mapId = (id, label) => {
+      const mapped = idMap.get(String(id));
+      if (mapped == null) throw new RangeError(`schedulerState ${label} references an unknown combatant`);
+      return mapped;
+    };
+    const projected = {
+      ...structuredClone(schedulerState),
+      order: schedulerState.order.map(id => mapId(id, 'order')),
+      currentActorId: mapId(schedulerState.currentActorId, 'currentActorId'),
+      eligibleActorIds: schedulerState.eligibleActorIds.map(id => mapId(id, 'eligibleActorIds'))
+    };
+    if (schedulerState.pendingTurnGrant != null) {
+      projected.pendingTurnGrant = {
+        ...structuredClone(schedulerState.pendingTurnGrant),
+        actorId: mapId(schedulerState.pendingTurnGrant.actorId, 'pendingTurnGrant.actorId'),
+        resumeAfterActorId: mapId(schedulerState.pendingTurnGrant.resumeAfterActorId, 'pendingTurnGrant.resumeAfterActorId')
+      };
+    }
+    return projected;
+  })();
+  const observation = projectVeyraDecisionObservation({
+    roster: safeRoster, actorId: safeActorId, legalActions: safeActions, actorKnownSkills: [],
+    schedulerState: safeSchedulerState
+  });
+  return deepFreezeSelectorInput({
+    schema: 'r266_actor_observable_selector_input_v1',
+    ply: Number.isInteger(ply) ? ply : 0,
+    observation,
+    candidates: observation.legalActions
+  });
+}
+
+function createVeyraObservationKeyProvider({
+  actorKnownSkillsProvider = null,
+  publicHistoryProvider = null,
+  publicUnitFields = null,
+  actorPrivateFields = null
+} = {}) {
+  if (actorKnownSkillsProvider != null && typeof actorKnownSkillsProvider !== 'function') {
+    throw new TypeError('actorKnownSkillsProvider must be a function');
+  }
+  if (publicHistoryProvider != null && typeof publicHistoryProvider !== 'function') {
+    throw new TypeError('publicHistoryProvider must be a function');
+  }
+  return context => {
+    const actorIndex = context.roster.findIndex(unit => String(unit.id) === String(context.actorId));
+    if (actorIndex < 0) throw new RangeError('observation context actor is missing from roster');
+    const actorUnit = context.roster[actorIndex];
+    // The optional skill/history callbacks receive only the acting unit's
+    // projected runtime-known skill channel, structural action handles and
+    // sanitized public history. They never receive the complete roster or
+    // native participant/action IDs.
+    const actorRuntimeView = {
+      side: actorUnit.side,
+      position: Number.isInteger(actorUnit.position) ? actorUnit.position
+        : Number.isInteger(actorUnit.slot) ? actorUnit.slot
+          : context.roster.slice(0, actorIndex).filter(unit => String(unit.side) === String(actorUnit.side)).length + 1,
+      class: actorUnit.class,
+      runtimeKnownSkills: projectActorKnownSkills(actorUnit.runtimeKnownSkills)
+    };
+    const refs = makeUnitRefs(context.roster);
+    const callbackContext = {
+      actor: actorRuntimeView,
+      actorRef: refs.get(String(actorUnit.id)),
+      // Callbacks receive the same structural candidate view as policies;
+      // native action IDs and participant IDs never cross this boundary.
+      legalActions: projectLegalActions(context.legalActions, refs, String(actorUnit.side)),
+      publicHistoryKey: context.publicHistoryKey,
+      turnObservation: projectTurnObservation(context.turnObservation, refs)
+    };
+    return projectVeyraDecisionObservation({
+      roster: context.roster,
+      actorId: context.actorId,
+      legalActions: context.legalActions,
+      turnObservation: context.turnObservation,
+      publicHistory: publicHistoryProvider ? publicHistoryProvider(callbackContext) : [],
+      actorKnownSkills: actorKnownSkillsProvider ? actorKnownSkillsProvider(callbackContext) : actorRuntimeView.runtimeKnownSkills,
+      publicUnitFields,
+      actorPrivateFields
+    });
+  };
+}
+
+function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', domainManifest } = {}) {
+  if (!Array.isArray(roster) || ![2, 10].includes(roster.length)) {
+    throw new TypeError('R368 hidden-state contract audit requires an exact 1v1 or 5v5 roster');
+  }
+  if (!['ally', 'enemy'].includes(perspectiveSide)) throw new TypeError('perspectiveSide must be ally or enemy');
+  if (!domainManifest || typeof domainManifest !== 'object' || Array.isArray(domainManifest)
+      || !Array.isArray(domainManifest.dimensions)) {
+    throw new TypeError('domainManifest.dimensions is required');
+  }
+  const ids = new Set();
+  const sideCounts = { ally: 0, enemy: 0 };
+  for (const [index, unit] of roster.entries()) {
+    if (!unit || typeof unit !== 'object' || unit.id == null || !['ally', 'enemy'].includes(String(unit.side))) {
+      throw new TypeError(`roster[${index}] requires a unique id and ally/enemy side`);
+    }
+    const id = String(unit.id);
+    if (!id.trim() || ids.has(id)) throw new TypeError(`roster contains an empty or duplicate unit id ${id}`);
+    ids.add(id);
+    sideCounts[String(unit.side)] += 1;
+  }
+  if (sideCounts.ally !== sideCounts.enemy || ![1, 5].includes(sideCounts.ally)) {
+    throw new RangeError('R368 accepts exactly one or five units on each side');
+  }
+  const opponentUnits = roster.filter(unit => String(unit.side) !== perspectiveSide);
+  const actorPrivateFields = ACTOR_PRIVATE_STAT_FIELDS;
+  const publicFields = PUBLIC_UNIT_FIELDS;
+  if (!Array.isArray(actorPrivateFields) || !actorPrivateFields.length
+      || !Array.isArray(publicFields)) {
+    throw new Error('R368 could not obtain the engine observation field contract');
+  }
+  const requiredPaths = opponentUnits.flatMap(unit => actorPrivateFields.map(field => `${String(unit.id)}.${field}`));
+  const requiredSet = new Set(requiredPaths);
+  const seen = new Map();
+  const invalidDimensions = [];
+  for (const [index, dimension] of domainManifest.dimensions.entries()) {
+    if (!dimension || typeof dimension !== 'object' || typeof dimension.unitId !== 'string'
+        || typeof dimension.field !== 'string') {
+      invalidDimensions.push({ index, reason: 'dimension_requires_unitId_and_field' });
+      continue;
+    }
+    const path = `${dimension.unitId}.${dimension.field}`;
+    seen.set(path, (seen.get(path) || 0) + 1);
+    if (!Array.isArray(dimension.values) || !dimension.values.length
+        || dimension.values.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+      invalidDimensions.push({ index, path, reason: 'finite_numeric_values_required_by_R367_enumerator' });
+    }
+  }
+  const declaredPaths = [...seen.keys()].sort();
+  const missingPaths = requiredPaths.filter(path => !seen.has(path)).sort();
+  const coveredPaths = requiredPaths.filter(path => seen.has(path)).sort();
+  const duplicatePaths = [...seen.entries()].filter(([, count]) => count > 1)
+    .map(([path, count]) => ({ path, count })).sort((a, b) => a.path.localeCompare(b.path));
+  const unexpectedPaths = declaredPaths.filter(path => !requiredSet.has(path)).sort();
+  const actorUnitIds = roster.filter(unit => String(unit.side) === perspectiveSide).map(unit => String(unit.id));
+  const publicFieldNames = new Set(publicFields);
+  const declaredPublicOrActorPaths = unexpectedPaths.filter(path => {
+    const dot = path.indexOf('.');
+    const unitId = path.slice(0, dot);
+    const field = path.slice(dot + 1);
+    return actorUnitIds.includes(unitId) || publicFieldNames.has(field);
+  });
+  const requiredPrivateStatFieldCount = requiredPaths.length;
+  const coveredPrivateStatFieldCount = coveredPaths.length;
+  const profileSchemaComplete = missingPaths.length === 0 && duplicatePaths.length === 0
+    && invalidDimensions.length === 0 && unexpectedPaths.length === 0
+    && declaredPublicOrActorPaths.length === 0;
+  const numericValueDomainGaps = [
+    {
+      id: 'numeric_field_ranges_and_correlations',
+      status: 'not_authenticated',
+      reason: 'declaring a field name and a few synthetic numeric values does not establish legal lower/upper bounds, discreteness, build-specific ranges, cross-field constraints, or server-side correlations'
+    }
+  ];
+  const nonNumericOrNonProfileGaps = [
+    {
+      id: 'opponent_private_skill_inventory',
+      status: 'not_represented',
+      reason: 'R347 explicitly excludes skill inventories from nativeCombatant profiles; opponent inventories need a separate actor-information-set model'
+    },
+    {
+      id: 'active_skill_cooldowns_and_charges',
+      status: 'not_authenticated',
+      reason: 'the same-response viewer bridge covers selected visible clocks but not complete per-skill cooldown/charge authority for every roster member'
+    },
+    {
+      id: 'source_owned_effect_and_shield_provenance',
+      status: 'not_authenticated',
+      reason: 'aggregate public shield/effect display is not a complete source-owned layer, grant, owner, and expiry contract for all units'
+    },
+    {
+      id: 'hidden_scheduler_and_event_state',
+      status: 'not_authenticated',
+      reason: 'complete actor-relative event history does not by itself prove all server scheduler queues and future hidden state are represented'
+    },
+    {
+      id: 'authenticated_native_profile_provider',
+      status: 'not_authenticated',
+      reason: 'R347 provider identity and sourceRef are caller supplied and are not independently authenticated'
+    },
+    {
+      id: 'server_authoritative_legal_action_parity',
+      status: 'not_authenticated',
+      reason: 'R244 client candidates and seven caller-provided gate callbacks are not proof of backend-accepted legal-action completeness'
+    }
+  ];
+  return {
+    schema: 'veyra.hidden_state_domain_contract_audit.r368.v1',
+    scope: 'engine_observation_private_profile_schema_only',
+    perspectiveSide,
+    mode: sideCounts.ally === 1 ? '1v1' : '5v5',
+    schemaSource: 'strategicObservation.ACTOR_PRIVATE_STAT_FIELDS',
+    schemaSourceAuthentication: 'candidate_code_contract_not_game_source_authenticated',
+    requiredPrivateStatFieldCount,
+    declaredDimensionCount: domainManifest.dimensions.length,
+    coveredPrivateStatFieldCount,
+    missingPrivateStatFieldCount: missingPaths.length,
+    privateStatFieldCoverageFraction: requiredPrivateStatFieldCount
+      ? coveredPrivateStatFieldCount / requiredPrivateStatFieldCount : 0,
+    privateProfileSchemaCoverageComplete: profileSchemaComplete,
+    duplicateDimensionPathCount: duplicatePaths.length,
+    invalidDimensionCount: invalidDimensions.length,
+    unexpectedDimensionPathCount: unexpectedPaths.length,
+    actorOrPublicDimensionPathCount: declaredPublicOrActorPaths.length,
+    missingPaths,
+    duplicatePaths,
+    unexpectedPaths,
+    actorOrPublicPaths: declaredPublicOrActorPaths,
+    invalidDimensions,
+    nonNumericOrNonProfileGaps,
+    numericValueDomainGaps,
+    finiteDomainEnumeratorCapacity: {
+      maximumDeclaredDimensions: 12,
+      maximumCompletions: 4096,
+      binaryCompletionsNeededForAllOpponentPrivateFields: sideCounts.ally === 1 ? 65536 : '1208925819614629174706176',
+      fullPrivateProfileFitsCurrentEnumerator: false,
+      reason: 'R367 finite-domain enumerator caps manifests at 12 dimensions and 4096 total completions; 16 1v1 opponent fields and 80 5v5 opponent-field slots exceed both limits'
+    },
+    allKnownGapFamiliesResolved: false,
+    finiteDomainCombinationsEnumerated: false,
+    sourceDomainAuthenticated: false,
+    fullGameHiddenStateSpaceAuthenticated: false,
+    liveHiddenStateCoverageAuthenticated: false,
+    sourceBackedTrainingQualified: false,
+    sourceBackedStrategicMoveEloQualified: false,
+    realMatchEvaluationQualified: false,
+    productionSubmissionQualified: false,
+    interpretation: profileSchemaComplete
+      ? 'all actor-private numeric profile fields are declared, but the wider hidden-state and source domains remain unqualified'
+      : 'the declared domain does not exactly cover the engine-declared actor-private numeric profile schema; no full hidden-state coverage claim is admissible'
+  };
+}
+
+module.exports = {
+  PUBLIC_UNIT_FIELDS,
+  ACTOR_PRIVATE_STAT_FIELDS,
+  PUBLIC_EVENT_FIELDS,
+  projectVeyraDecisionObservation,
+  projectSchedulerState,
+  buildActorObservableSelectorInput,
+  createVeyraObservationKeyProvider,
+  auditHiddenProfileDomainContract
+};
+

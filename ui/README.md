@@ -1,7 +1,7 @@
 # VEYRA UI layer
 
-The UI component is maintained separately from the Engine and training system. The local modular package currently supplies a small status panel and CSS only; it is not a verified recreation of the game's original visual interface.
+The UI is a separate presentation component under `ui/src/`. It mounts against an injected client interface and must not derive legal actions from visible cards or buttons. The current source provides a small status/control panel and stylesheet; it is not a verified recreation of the game's original visual interface.
 
-Start and Tick remain disabled unless the injected client explicitly reports both production submission and activation authorization. Stop remains available when the client exposes it. The UI must never derive legal actions from visible buttons or cards.
+Start and Tick remain disabled unless the injected client explicitly reports both production submission and activation authorization. Stop remains available when the client exposes it. The panel does not implement the game-page host adapter or action transport.
 
-A future player userscript can compile the browser decision library with a reviewed page/host adapter and this UI component after browser integration and Plan 06 release conditions pass. The code itself has not yet been imported into this GitHub repository.
+A final userscript remains blocked until browser integration, all applicable Plan 06 release conditions and explicit authorization pass. This UI module alone does not authorize a release.

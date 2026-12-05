@@ -9,24 +9,23 @@ VEYRA is one deterministic-first headless game decision Engine. **The locked [Op
 - [Modular build architecture](docs/MODULAR_BUILD_ARCHITECTURE.md)
 - [Evidence and qualification](docs/EVIDENCE_AND_QUALIFICATION.md)
 - [Current work status](work/STATUS.md)
-- [Current Engine and modular build manifest](work/CURRENT_ENGINE.json)
+- [Current Engine manifest](work/CURRENT_ENGINE.json)
 
-## Current cumulative candidate
+## Current candidate
 
-The latest locally verified cumulative source is **R508**: 12,785,202 bytes, SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`. Original R508 tests pass 107/107 fast and 76/76 slow.
+R508 is the latest locally verified cumulative Engine: 12,785,202 bytes, SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`. Its original fast and slow suites passed 107/107 and 76/76 locally.
 
-The same source is now organized into modules, with training and full qualification receipts outside the browser decision output. The generated browser decision kernel is **907,353 bytes uncompressed** (197,589 bytes gzip), 41 modules, browser-compatible and free of Node built-ins. It contains selected native action/target providers plus the frozen R455 research policy. It is not yet a complete player userscript: the page/host adapter, verified browser request transport and full UI integration remain outstanding.
+The maintained source is organized as 74 checksum-pinned modules across `src/`, `runtime/`, `training/`, `research/`, `data/` and `ui/`. The compact R455 model is separated from training code; full R455/R457 audit receipts and generated build outputs stay outside the source tree. The browser decision kernel is a 907,353-byte library, **not** a finished userscript.
 
-**Repository state:** R508 monolith and modular source files are not yet imported into this GitHub checkout. The local packages and exact hashes are recorded in `work/CURRENT_ENGINE.json`. Issue #1 tracks source import.
+This branch imports the modular source into canonical repository paths and adds CI checks for source integrity, builds and smoke tests. Do not treat the checkout as independently reproduced until those checks pass. The original 12.8 MB monolith is not committed as a competing Engine snapshot.
 
-## Repository invariants
+## Permanent boundaries
 
-- One cumulative Engine; no competing active Engines.
-- Canonical rules, native state, reducers, providers and schedulers define mechanics and legal actions.
-- Complete action domains derive from complete decision-time state. Unknown stays distinct from zero, false, null and empty.
-- Tier 0, Tier 1 and Tier 2 remain separate.
+- One cumulative Engine; canonical rules/state/reducers/providers/schedulers determine mechanics.
+- Complete action domains derive from complete decision-time state. Unknown is never silently replaced by zero, false, null or empty.
+- Tier 0, Tier 1 and Tier 2 evidence remain separate.
 - Strategic Move selects actions; WPR predicts outcomes.
-- Training/qualification receipts and UI source remain separate from the decision bundle.
-- Production submission and activation stay hard-locked until explicit Plan 06 authorization.
+- Research modules remain only while required by a registered dependency, test or active engineering issue; see [contribution and artifact-lifecycle rules](CONTRIBUTING.md).
+- Production submission and activation remain hard-locked until explicit Plan 06 authorization.
 
-The `work/` directory remains intentionally small: one status page and one machine manifest.
+The `work/` directory stays intentionally small: one status page and one machine-readable current Engine manifest.

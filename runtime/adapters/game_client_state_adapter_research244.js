@@ -1,0 +1,504 @@
+
+'use strict';
+
+/**
+ * Read-only adapter for the battle-state contract consumed by the supplied
+ * Solo PvP Match client. This maps client-visible state, not server-authenticated
+ * legal actions. It deliberately does not manufacture class stats, cooldowns,
+ * charges, seven-gate outcomes, or opponent-private skill inventories.
+ */
+
+const SIDES = new Set(['ally', 'enemy']);
+const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function objectAt(value, path) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail('GAME_CLIENT_STATE_OBJECT_MISSING', `${path} must be an object`, { path });
+  }
+  return value;
+}
+
+function nonEmpty(value, path) {
+  if (value == null || String(value).trim() === '') {
+    fail('GAME_CLIENT_STATE_FIELD_MISSING', `${path} must be a nonempty value`, { path });
+  }
+  return String(value);
+}
+
+function finiteNumber(value, path, { integer = false, min = -Infinity } = {}) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || (integer && !Number.isInteger(n)) || n < min) {
+    fail('GAME_CLIENT_STATE_NUMBER_INVALID', `${path} must be a finite ${integer ? 'integer' : 'number'} >= ${min}`, {
+      path, value
+    });
+  }
+  return n;
+}
+
+function asClientNumber(value, fallback, path, integer = false) {
+  // Mirrors the client-side `Number(value || 0)` / `parseInt(value || '0')`
+  // presentation and button-disable behavior, while recording fallbacks.
+  const usedFallback = value == null || value === '' || value === false;
+  const raw = usedFallback ? fallback : value;
+  const parsed = integer ? Number.parseInt(String(raw), 10) : Number(raw);
+  if (!Number.isFinite(parsed)) {
+    fail('GAME_CLIENT_SKILL_NUMBER_INVALID', `${path} is not numerically usable by the client`, { path, value });
+  }
+  return { value: parsed, fallbackApplied: usedFallback };
+}
+
+function normalizeSkill(skill, index) {
+  objectAt(skill, `me.skills[${index}]`);
+  const id = String(skill.id || '0');
+  const name = nonEmpty(skill.name, `me.skills[${index}].name`);
+  const targetType = String(skill.target || 'enemy'); // matches refreshSkillPanels/createSkillButton
+  const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
+  const resourceCost = asClientNumber(skill.resource_cost, 0, `me.skills[${index}].resource_cost`);
+  const requiresFullResource = Number(skill.requires_full_resource || 0) > 0;
+  const advancedSkillId = Number(skill.advanced_skill_id || 0);
+  const advanced = id.startsWith('adv:') || advancedSkillId > 0;
+  const panel = targetType === 'enemy' || targetType === 'self' ? 'skillsGrid'
+    : targetType === 'ally_alive' ? 'healGrid'
+      : targetType === 'ally_dead' ? 'reviveGrid' : 'not_rendered_by_known_client_panel';
+  return {
+    id,
+    name,
+    targetType,
+    panel,
+    tokenCost: tokenCost.value,
+    tokenCostFallbackApplied: tokenCost.fallbackApplied,
+    resourceCost: resourceCost.value,
+    resourceCostFallbackApplied: resourceCost.fallbackApplied,
+    requiresFullResource,
+    advancedSkillId: Number.isFinite(advancedSkillId) ? advancedSkillId : 0,
+    isAdvanced: advanced,
+    // Preserve the server-returned current-actor descriptor metadata exactly;
+    // action target/envelope legality is derived separately from canonical rules.
+    descriptorMetadata: __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js").normalizeDescriptorMetadata(skill, index),
+    // These descriptors come from the server state response for the controlled
+    // actor. They authoritatively identify that actor's current skill inventory;
+    // the action endpoint remains the final request-acceptance authority.
+    sourceFieldsPresent: {
+      id: Object.prototype.hasOwnProperty.call(skill, 'id'),
+      name: Object.prototype.hasOwnProperty.call(skill, 'name'),
+      target: Object.prototype.hasOwnProperty.call(skill, 'target'),
+      cost: Object.prototype.hasOwnProperty.call(skill, 'cost'),
+      resource_cost: Object.prototype.hasOwnProperty.call(skill, 'resource_cost'),
+      requires_full_resource: Object.prototype.hasOwnProperty.call(skill, 'requires_full_resource'),
+      advanced_skill_id: Object.prototype.hasOwnProperty.call(skill, 'advanced_skill_id')
+    }
+  };
+}
+
+function normalizeClientUnitMap(rawMap, side) {
+  objectAt(rawMap, `teams.${side}.players_by_num`);
+  return Object.entries(rawMap).map(([slot, raw]) => {
+    objectAt(raw, `teams.${side}.players_by_num.${slot}`);
+    const key = nonEmpty(raw.key, `teams.${side}.players_by_num.${slot}.key`);
+    if (!Object.prototype.hasOwnProperty.call(raw, 'alive')) {
+      fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING', `unit ${key} requires an alive field consumed by the client`, { side, slot });
+    }
+    return {
+      key,
+      slot: String(slot),
+      side,
+      // Match the page's JavaScript truthiness checks rather than assuming the
+      // backend serializes PHP booleans instead of 0/1 numeric flags.
+      alive: Boolean(raw.alive),
+      aliveSourceType: typeof raw.alive,
+      username: raw.username == null ? null : String(raw.username),
+      role: raw.role == null ? null : String(raw.role),
+      hp: raw.hp == null ? null : finiteNumber(raw.hp, `${side}.${slot}.hp`, { min: 0 }),
+      hpMax: raw.hp_max == null ? null : finiteNumber(raw.hp_max, `${side}.${slot}.hp_max`, { min: 0 }),
+      // Some captured/current state responses expose an aggregate shield value.
+      // Preserve it as display evidence only; it is not the source-owned layer ledger.
+      shield: raw.shield == null ? null : finiteNumber(raw.shield, `${side}.${slot}.shield`, { min: 0 }),
+      shieldObservationScope: raw.shield == null
+        ? 'not_present_in_current_roster_payload'
+        : 'current_aggregate_value_not_source_owned_shield_layer_ledger',
+      tokens: raw.tokens == null ? null : finiteNumber(raw.tokens, `${side}.${slot}.tokens`, { min: 0 }),
+      advancedClassName: raw.advanced_class_name == null ? null : String(raw.advanced_class_name),
+      advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
+      advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
+      advancedResourceMax: raw.advanced_resource_max == null ? null : finiteNumber(raw.advanced_resource_max, `${side}.${slot}.advanced_resource_max`, { min: 0 }),
+      effects: Array.isArray(raw.effects) ? raw.effects.map((effect, i) => {
+        objectAt(effect, `${side}.${slot}.effects[${i}]`);
+        return {
+          key: effect.key == null ? null : String(effect.key),
+          kind: effect.kind == null ? null : String(effect.kind),
+          label: effect.label == null ? null : String(effect.label),
+          turns: effect.turns == null ? null : finiteNumber(effect.turns, `${side}.${slot}.effects[${i}].turns`, { min: 0 }),
+          value: effect.value == null ? null : String(effect.value)
+        };
+      }) : null
+    };
+  });
+}
+
+
+/**
+ * Retains the page's formation layout for UI diagnostics only. Native target
+ * enumeration uses the complete same-response roster and canonical rules.
+ */
+function normalizeFormationLayout(rawLayout, side) {
+  if (!Array.isArray(rawLayout)) {
+    fail('GAME_CLIENT_FORMATION_LAYOUT_MISSING', `${side} layout must be supplied from the page's ${side.toUpperCase()}_LAYOUT constant`);
+  }
+  const slots = rawLayout.filter(Boolean).map((slot, index) => {
+    const n = finiteNumber(slot, `${side}Layout[${index}]`, { integer: true, min: 1 });
+    return String(n);
+  });
+  if (new Set(slots).size !== slots.length) {
+    fail('GAME_CLIENT_FORMATION_LAYOUT_DUPLICATE_SLOT', `${side} layout contains duplicate visible slots`, { side, slots });
+  }
+  return slots;
+}
+
+function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle } = {}) {
+  objectAt(payload, 'battleState');
+  if (payload.ok !== true) {
+    fail('GAME_CLIENT_STATE_NOT_OK', 'battle-state payload must have ok:true', { ok: payload.ok });
+  }
+  const match = objectAt(payload.match, 'match');
+  const me = objectAt(payload.me, 'me');
+  const turn = objectAt(payload.turn, 'turn');
+  const viewer = payload.viewer && typeof payload.viewer === 'object' && !Array.isArray(payload.viewer) ? payload.viewer : {};
+  const teams = objectAt(payload.teams, 'teams');
+  if (!SIDES.has(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
+  if (pageUserId === undefined || pageUserId === null) {
+    fail('GAME_CLIENT_PAGE_USER_ID_REQUIRED', 'pageUserId must be supplied from the page-injected USER_ID constant; the client compares turn.user_id with strict equality');
+  }
+  // Formation layout and page mode flags are optional UI diagnostics. Even a
+  // malformed supplied layout must not block runtime skill binding or target
+  // enumeration, which use the complete server-returned teams roster.
+  const normalizeOptionalLayoutDiagnostic = (value, side) => {
+    if (!Array.isArray(value)) return { slots: [], error: null };
+    try { return { slots: normalizeFormationLayout(value, side), error: null }; }
+    catch (error) { return { slots: [], error: String(error?.code || error?.message || error) }; }
+  };
+  const allyLayoutDiagnostic = normalizeOptionalLayoutDiagnostic(allyLayout, 'ally');
+  const enemyLayoutDiagnostic = normalizeOptionalLayoutDiagnostic(enemyLayout, 'enemy');
+  const visibleSlots = { ally: allyLayoutDiagnostic.slots, enemy: enemyLayoutDiagnostic.slots };
+  const formationLayoutAvailable = Array.isArray(allyLayout) && Array.isArray(enemyLayout)
+    && allyLayoutDiagnostic.error === null && enemyLayoutDiagnostic.error === null;
+  const formationLayoutErrors = { ally: allyLayoutDiagnostic.error, enemy: enemyLayoutDiagnostic.error };
+  const pageModeDiagnosticAvailable = typeof isSoloBattle === 'boolean';
+  for (const [parent, field, code, path] of [
+    [match, 'ended', 'GAME_CLIENT_MATCH_END_STATE_MISSING', 'match.ended'],
+    [me, 'in_match', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.in_match'],
+    [me, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(parent, field)) {
+      fail(code, `${path} must be present because the frontend consumes it`);
+    }
+  }
+  if (!Array.isArray(me.skills)) fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
+  const meUserId = nonEmpty(me.user_id, 'me.user_id');
+  const turnUserId = nonEmpty(turn.user_id, 'turn.user_id');
+  const turnSide = nonEmpty(turn.side, 'turn.side');
+  const turnKey = nonEmpty(turn.key, 'turn.key');
+  if (!SIDES.has(turnSide)) fail('GAME_CLIENT_TURN_SIDE_INVALID', 'turn.side must be ally or enemy', { turnSide });
+
+  const allyRaw = objectAt(teams.ally, 'teams.ally');
+  const enemyRaw = objectAt(teams.enemy, 'teams.enemy');
+  const ally = normalizeClientUnitMap(allyRaw.players_by_num, 'ally');
+  const enemy = normalizeClientUnitMap(enemyRaw.players_by_num, 'enemy');
+  const skillInventory = me.skills.map(normalizeSkill);
+  const ids = skillInventory.map(skill => skill.id);
+  if (new Set(ids).size !== ids.length) {
+    fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
+  }
+
+  const matchEnded = Boolean(match.ended);
+  const isPartyMatch = ally.length > 1 || enemy.length > 1;
+  const partyLeaderValue = viewer.is_party_leader;
+  const isPartyLeader = partyLeaderValue === true || partyLeaderValue === 1
+    || partyLeaderValue === '1' || partyLeaderValue === 'true' ? true
+    : partyLeaderValue === false || partyLeaderValue === 0
+      || partyLeaderValue === '0' || partyLeaderValue === 'false' ? false : null;
+  const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
+    : isPartyLeader === true ? 'verified_match_leader'
+      : isPartyLeader === false ? 'not_match_leader' : 'match_leader_status_unavailable';
+  const partyLeaderEligible = !isPartyMatch || isPartyLeader === true;
+  // The source page uses `turn.user_id === USER_ID`, not a string-normalized
+  // comparison. Preserve the page-injected USER_ID type exactly.
+  const isViewerTurn = Boolean(me.in_match)
+    && turn.user_id === pageUserId
+    && turnSide === myBattleSide
+    && !matchEnded;
+  const autoPlayEnabled = Boolean(match.auto_play);
+  // Request eligibility is current account/turn/life plus match leadership in
+  // team modes. viewer.can_act and match.auto_play remain diagnostics only.
+  const canSubmitServerRequest = isViewerTurn && Boolean(me.alive) && partyLeaderEligible;
+  // Kept only as a diagnostic of the page's visible-control flag.
+  const canUseTurn = Boolean(viewer.can_act) && isViewerTurn && Boolean(me.alive);
+  const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
+  const unitsBySide = { ally, enemy };
+  const visibleSlotSets = {
+    ally: new Set(visibleSlots.ally),
+    enemy: new Set(visibleSlots.enemy)
+  };
+  // The frontend renders only layout slots. Roster entries outside the page's
+  // layout constants are not clickable and therefore cannot be target choices.
+  const visibleUnitsBySide = {
+    ally: ally.filter(unit => visibleSlotSets.ally.has(unit.slot)),
+    enemy: enemy.filter(unit => visibleSlotSets.enemy.has(unit.slot))
+  };
+  // Rule target pools are always the full state-response roster. Visible cards
+  // remain a separate display diagnostic and cannot subtract legal targets.
+  const ruleUnitsBySide = { ally, enemy };
+  // openSkills() auto-selects the first living enemy from the full roster in
+  // solo mode when no card has been selected. That fallback can target a roster
+  // entry outside ENEMY_LAYOUT, so record it separately from clickable cards.
+  const soloAutoSelectedEnemy = isSoloBattle === true
+    ? unitsBySide[opponentSide].find(unit => unit.alive && unit.key)
+    : null;
+  const currentTurnUnit = unitsBySide[myBattleSide].find(unit => unit.key === turnKey) || null;
+  if (isViewerTurn && !currentTurnUnit) {
+    fail('GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER', 'turn.key must identify a unit in the viewer side players_by_num roster', {
+      turnKey, myBattleSide
+    });
+  }
+  if (isViewerTurn && currentTurnUnit && currentTurnUnit.alive !== Boolean(me.alive)) {
+    fail('GAME_CLIENT_ACTOR_ALIVE_MISMATCH', 'me.alive must agree with the current turn unit alive state', {
+      meAlive: me.alive, unitAlive: currentTurnUnit.alive, turnKey
+    });
+  }
+  const targetPools = skillInventory.map(skill => {
+    let ruleKeys = [];
+    let visibleKeys = [];
+    if (skill.targetType === 'enemy') {
+      ruleKeys = ruleUnitsBySide[opponentSide].filter(unit => unit.alive).map(unit => unit.key);
+      visibleKeys = visibleUnitsBySide[opponentSide].filter(unit => unit.alive).map(unit => unit.key);
+    } else if (skill.targetType === 'ally_alive') {
+      ruleKeys = ruleUnitsBySide[myBattleSide].filter(unit => unit.alive).map(unit => unit.key);
+      visibleKeys = visibleUnitsBySide[myBattleSide].filter(unit => unit.alive).map(unit => unit.key);
+    } else if (skill.targetType === 'ally_dead') {
+      ruleKeys = ruleUnitsBySide[myBattleSide].filter(unit => !unit.alive).map(unit => unit.key);
+      visibleKeys = visibleUnitsBySide[myBattleSide].filter(unit => !unit.alive).map(unit => unit.key);
+    }
+    // The native request path uses ruleDerivedTargetKeys. The visible-card
+    // subset is retained solely to explain the client's rendered affordances.
+    return {
+      skillId: skill.id,
+      skillName: skill.name,
+      targetType: skill.targetType,
+      ruleDerivedTargetKeys: ruleKeys,
+      clientSelectableTargetKeys: visibleKeys,
+      soloAutoSelectedDefaultTargetKey: skill.targetType === 'enemy' && soloAutoSelectedEnemy
+        ? soloAutoSelectedEnemy.key : null,
+      clientActionCandidateTargetKeys: ruleKeys
+    };
+  });
+
+  // Reproduce only the client-side button-disable checks visible in the page.
+  // These are candidate affordances, not server-authoritative legality.
+  const uiTokens = Number(me.tokens || 0);
+  const uiAdvancedResource = Number(me.advanced_resource || 0);
+  const uiAdvancedResourceMax = Math.max(1, Number(me.advanced_resource_max || 100));
+  const clientActionCandidates = [];
+  for (const skill of skillInventory) {
+    if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(skill.targetType)) continue;
+    const isAttackPanel = skill.panel === 'skillsGrid';
+    const actionBaseReasons = [];
+    if (!canUseTurn) actionBaseReasons.push('client_turn_permission_blocked');
+    if (autoPlayEnabled) actionBaseReasons.push('client_auto_play_blocks_manual_action');
+    if (uiTokens < skill.tokenCost) actionBaseReasons.push('client_token_balance_below_skill_cost');
+    if (isAttackPanel) {
+      const gateResourceCost = asClientNumber(
+        // The frontend stores this in data-resource-cost and later uses parseInt.
+        skill.sourceFieldsPresent.resource_cost ? skill.resourceCost : 0,
+        0, `me.skills.${skill.id}.resource_cost_for_button`, true
+      ).value;
+      if (skill.requiresFullResource && uiAdvancedResource < uiAdvancedResourceMax) {
+        actionBaseReasons.push('client_requires_full_advanced_resource');
+      }
+      if (gateResourceCost > uiAdvancedResource) actionBaseReasons.push('client_advanced_resource_below_skill_cost');
+    }
+    const pool = targetPools.find(row => row.skillId === skill.id)?.clientActionCandidateTargetKeys || [];
+    const targetRows = skill.targetType === 'self' ? [''] : pool;
+    if (targetRows.length === 0) actionBaseReasons.push('client_target_pool_empty');
+    for (const targetKey of targetRows) {
+      clientActionCandidates.push({
+        skillId: skill.id,
+        skillName: skill.name,
+        targetType: skill.targetType,
+        targetKey,
+        targetSelectionRequired: skill.targetType !== 'self',
+        targetSelectionPath: skill.targetType === 'self' ? 'self-empty-target'
+          : 'rule-derived-full-roster-target; visible-card-affordance-is-diagnostic-only',
+        clientButtonEnabledAfterTargetSelection: actionBaseReasons.length === 0,
+        clientDisableReasons: actionBaseReasons.slice(),
+        evidenceScope: 'frontend optimistic checks only; not server legality'
+      });
+    }
+  }
+
+  return {
+    sourceContract: {
+      stateEndpoint: 'pvp_battle_state.php',
+      actionEndpoint: 'pvp_battle_action.php',
+      actionSubmission: {
+        method: 'POST',
+        contentType: 'application/x-www-form-urlencoded; charset=UTF-8',
+        actionName: 'use_skill',
+        fields: ['match_id', 'since_log_id', 'action', 'skill_id', 'target_key', 'request_id', 'expected_turn', 'csrf_token'],
+        responseAcceptedWhen: 'HTTP response ok and JSON data.ok === true and data.match is present'
+      },
+      statePolling: { method: 'GET', queryFields: ['match_id', 'since_log_id', 'fresh'], responseFieldsConsumed: ['ok', 'match', 'viewer', 'me', 'turn', 'teams', 'last_log_id', 'new_logs'] },
+      sourceKind: 'server-returned pvp_battle_state.php state contract for the controlled actor',
+      serverLegality: 'current actor me.skills inventory is server-returned; canonical Engine rules derive action targets/envelopes; pvp_battle_action.php response is final request acceptance',
+      targetPools: 'complete current teams roster partitioned by canonical skill target rules; browser layout/button fields are diagnostics only'
+    },
+    match: {
+      turnNo: match.turn_no == null ? null : finiteNumber(match.turn_no, 'match.turn_no', { integer: true, min: 0 }),
+      ended: matchEnded,
+      winnerSide: match.winner_side == null ? null : String(match.winner_side),
+      autoPlayEnabled
+    },
+    viewer: {
+      canAct: Boolean(viewer.can_act),
+      isSpectator: viewer.is_spectator == null ? null : Boolean(viewer.is_spectator),
+      canToggleAuto: viewer.can_toggle_auto == null ? null : Boolean(viewer.can_toggle_auto),
+      isPartyLeader
+    },
+    me: {
+      userId: meUserId,
+      inMatch: Boolean(me.in_match),
+      alive: Boolean(me.alive),
+      tokens: me.tokens == null ? null : finiteNumber(me.tokens, 'me.tokens', { min: 0 }),
+      advancedResource: me.advanced_resource == null ? null : finiteNumber(me.advanced_resource, 'me.advanced_resource', { min: 0 }),
+      advancedResourceMax: me.advanced_resource_max == null ? null : finiteNumber(me.advanced_resource_max, 'me.advanced_resource_max', { min: 0 }),
+      advancedResourceName: me.advanced_resource_name == null ? null : String(me.advanced_resource_name),
+      skills: skillInventory
+    },
+    turn: { userId: turnUserId, side: turnSide, key: turnKey },
+    teams: { ally, enemy },
+    formationSlots: visibleSlots,
+    formationLayoutAvailable,
+    formationLayoutErrors,
+    pageModeDiagnosticAvailable,
+    visibleUnitsBySide,
+    ruleUnitsBySide,
+    soloAutoSelectedEnemyTargetKey: soloAutoSelectedEnemy ? soloAutoSelectedEnemy.key : null,
+    decision: {
+      myBattleSide,
+      opponentSide,
+      isViewerTurn,
+      pageUserId: String(pageUserId),
+      pageUserIdType: typeof pageUserId,
+      turnUserIdType: typeof turn.user_id,
+      userIdStrictlyMatches: turn.user_id === pageUserId,
+      canUseTurn,
+      isPartyMatch,
+      isPartyLeader,
+      partyLeadershipStatus,
+      partyLeaderEligible,
+      canSubmitServerRequest,
+      requestBlockReason: isPartyMatch && isPartyLeader === false ? 'not_match_leader'
+        : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable' : null,
+      requestBlockMessage: isPartyMatch && isPartyLeader === false
+        ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
+        : isPartyMatch && isPartyLeader !== true
+          ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.' : null,
+      // Diagnostic only; page-control and autoplay flags never gate requests.
+      canSubmitManualAction: canUseTurn && !autoPlayEnabled && partyLeaderEligible,
+      // Match the page's own optimistic checks; these do not replace server validation.
+      clientActionChecks: {
+        turnPermission: canUseTurn,
+        autoPlayDisabled: !autoPlayEnabled,
+        tokenBalance: me.tokens == null ? null : finiteNumber(me.tokens, 'me.tokens', { min: 0 })
+      }
+    },
+    ruleDerivedTargetPools: targetPools,
+    clientSelectableTargetPools: targetPools,
+    clientActionCandidates,
+    stream: {
+      lastLogId: payload.last_log_id == null ? null : finiteNumber(payload.last_log_id, 'last_log_id', { integer: true, min: 0 }),
+      newLogsCount: Array.isArray(payload.new_logs) ? payload.new_logs.length : null
+    }
+  };
+}
+
+/**
+ * Makes the exact state payload part of the R233/R243 decision context and
+ * requires explicit actor/account/page-USER_ID/battle-key mappings. Page
+ * formation layouts are optional display diagnostics; the complete server
+ * teams roster is used for rule-derived target enumeration. The page exposes
+ * `me.skills` only for the current viewer; private opponent skill inventories
+ * and future branch inventories are not available from this endpoint.
+ */
+function createGameClientRuntimeSkillInventoryProvider({
+  stateContextKey = 'gameClientState',
+  actorIdContextKey = 'gameClientActorId',
+  actorUserIdContextKey = 'gameClientActorUserId',
+  actorBattleKeyContextKey = 'gameClientActorBattleKey',
+  sideContextKey = 'gameClientBattleSide',
+  pageUserIdContextKey = 'gameClientPageUserId',
+  allyLayoutContextKey = 'gameClientAllyLayout',
+  enemyLayoutContextKey = 'gameClientEnemyLayout',
+  isSoloBattleContextKey = 'gameClientIsSoloBattle'
+} = {}) {
+  for (const [name, key] of Object.entries({ stateContextKey, actorIdContextKey, actorUserIdContextKey, actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey, allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey })) {
+    if (typeof key !== 'string' || !key.trim()) throw new TypeError(`${name} must be a nonempty context key`);
+  }
+  return function gameClientRuntimeSkillInventoryProvider({ actorId, context = {} }) {
+    const payload = context[stateContextKey];
+    const side = context[sideContextKey];
+    const pageUserId = context[pageUserIdContextKey];
+    const allyLayout = context[allyLayoutContextKey];
+    const enemyLayout = context[enemyLayoutContextKey];
+    const isSoloBattle = context[isSoloBattleContextKey];
+    const mappedActorId = context[actorIdContextKey];
+    const mappedUserId = context[actorUserIdContextKey];
+    const mappedBattleKey = context[actorBattleKeyContextKey];
+    if (String(mappedActorId ?? '') !== String(actorId)) {
+      fail('GAME_CLIENT_ACTOR_MAPPING_MISMATCH', 'explicit client actor ID mapping does not match native actorId', {
+        nativeActorId: String(actorId), mappedActorId: mappedActorId == null ? null : String(mappedActorId)
+      });
+    }
+    const normalized = normalizeGameClientBattleState(payload, { myBattleSide: side, pageUserId, allyLayout, enemyLayout, isSoloBattle });
+    if (String(pageUserId) !== normalized.me.userId) {
+      fail('GAME_CLIENT_PAGE_USER_ID_MISMATCH', 'page-injected USER_ID and me.user_id must identify the same account even though turn.user_id comparison preserves strict JavaScript types', {
+        pageUserId: String(pageUserId), meUserId: normalized.me.userId
+      });
+    }
+    const skillNames = normalized.me.skills.map(skill => skill.name);
+    if (new Set(skillNames).size !== skillNames.length) {
+      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS', 'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
+    }
+    if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true) {
+      fail('GAME_CLIENT_VIEWER_NOT_CURRENT_ALIVE_ACTOR', 'server-returned me.skills can only be bound to the living current account turn owner', {
+        decision: normalized.decision, alive: normalized.me.alive
+      });
+    }
+    if (String(mappedUserId ?? '') !== normalized.me.userId) {
+      fail('GAME_CLIENT_USER_MAPPING_MISMATCH', 'explicit client account-user mapping does not match me.user_id', {
+        mappedUserId: mappedUserId == null ? null : String(mappedUserId), meUserId: normalized.me.userId
+      });
+    }
+    if (String(mappedBattleKey ?? '') !== normalized.turn.key) {
+      fail('GAME_CLIENT_BATTLE_KEY_MAPPING_MISMATCH', 'explicit client battle-key mapping does not match turn.key', {
+        mappedBattleKey: mappedBattleKey == null ? null : String(mappedBattleKey), turnKey: normalized.turn.key
+      });
+    }
+    return {
+      complete: true,
+      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; authoritative current-actor skill IDs/descriptors, combined with canonical Engine rules for action construction; pvp_battle_action.php response confirms request acceptance',
+      skillNames
+    };
+  };
+}
+
+module.exports = {
+  normalizeGameClientBattleState,
+  createGameClientRuntimeSkillInventoryProvider
+};
+
