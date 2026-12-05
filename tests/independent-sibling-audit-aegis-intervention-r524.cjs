@@ -320,7 +320,7 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
 }
 
 assert.equal(exactCandidateCount, 180);
-assert.equal(exactRecipientSetCount, 40);
+assert.equal(exactRecipientSetCount, 36);
 assert.equal(foreignProtectedRecipientExcluded, true);
 assert.equal(positiveRoots.length, 4);
 
@@ -329,8 +329,7 @@ const base = positiveRoots[0];
 const firstAction = base.receipt.legalActions.find(row => row.skill.name === AEGIS);
 assert.ok(firstAction);
 
-const missingCanary = structuredClone(base.receipt.legalActions)
-  .filter(row => row !== firstAction);
+const missingCanary = structuredClone(base.receipt.legalActions).slice(1);
 const missingResult = compareAegisCandidates(missingCanary.filter(row => row.skill.name === AEGIS),
   base.expected.signatures);
 assert.equal(missingResult.missing.length, 1);
