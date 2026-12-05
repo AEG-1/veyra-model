@@ -209,7 +209,7 @@
       });
       Pipeline.validateWprCalibrationArtifact(calibration);
       if (!sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)) {
-        fail('cross-fitted calibration did not use every exact calibration-only root cluster', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+        fail('held-out calibration did not use every exact calibration-only root cluster', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
       }
       const core = {
         schema: CALIBRATION_BINDING_SCHEMA,
@@ -919,7 +919,7 @@
     ]);
     const V2_REQUIRED_ARTIFACT_HASHES = Object.freeze([
       'engine','policy','wpr','featureSchema','simulator','opponentPolicy',
-      'populationContract','configuration','dataManifest'
+      'populationContract','configuration','dataManifest','calibration'
     ]);
     function finalHoldoutRowSha256V2(row) {
       if (!isRecord(row)) fail('V2 final holdout row must be an object', 'WPR_V2_ROW_PROVENANCE_INVALID');
@@ -928,7 +928,7 @@
     }
 
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest,
-      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, evaluationManifest } = {}) {
+      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest } = {}) {
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
       ]);
@@ -943,7 +943,49 @@
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
+      }      const calibrationArtifact = calibrationBinding?.calibration;
+      const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
+      const modelTrainingHashes = calibrationBinding?.modelTrainingInitialStateHashes;
+      const calibrationClusters = sortedUnique(calibrationBinding?.calibrationInitialStateClusters || []);
+      const calibrationCore = {
+        schema: CALIBRATION_BINDING_SCHEMA,
+        modelSha256: calibrationBinding?.modelSha256,
+        trainingRowsSha256: calibrationBinding?.trainingRowsSha256,
+        featureNamesSha256: calibrationBinding?.featureNamesSha256,
+        populationContractSha256: calibrationBinding?.populationContractSha256,
+        modelTrainingInitialStateClusters: calibrationBinding?.modelTrainingInitialStateClusters,
+        modelTrainingInitialStateHashes: calibrationBinding?.modelTrainingInitialStateHashes,
+        calibrationRowsSha256: calibrationBinding?.calibrationRowsSha256,
+        calibrationInitialStateClusters: calibrationBinding?.calibrationInitialStateClusters,
+        calibrationSha256: calibrationBinding?.calibrationSha256
+      };
+      if (!isRecord(calibrationBinding) || calibrationBinding.schema !== CALIBRATION_BINDING_SCHEMA
+          || !isRecord(calibrationArtifact)
+          || !isV2Sha256(calibrationBinding.trainingRowsSha256)
+          || !isV2Sha256(calibrationBinding.featureNamesSha256)
+          || !isV2Sha256(calibrationBinding.calibrationRowsSha256)
+          || !Array.isArray(calibrationBinding.modelTrainingInitialStateClusters)
+          || modelTrainingClusters.length !== calibrationBinding.modelTrainingInitialStateClusters.length
+          || !Array.isArray(modelTrainingHashes) || !modelTrainingHashes.length
+          || modelTrainingHashes.some(value => !isV2Sha256(value))
+          || !Array.isArray(calibrationBinding.calibrationInitialStateClusters)
+          || calibrationClusters.length < 10
+          || calibrationClusters.length !== calibrationBinding.calibrationInitialStateClusters.length
+          || calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster))
+          || !sameArray(modelTrainingClusters, sortedUnique(splitManifest?.trainingClusters || []))
+          || !sameArray(calibrationClusters, sortedUnique(splitManifest?.calibrationClusters || []))
+          || !sameArray(calibrationClusters, sortedUnique(calibrationArtifact.trainingClusters || []))
+          || calibrationBinding.modelSha256 !== artifactHashes.wpr
+          || calibrationBinding.populationContractSha256 !== artifactHashes.populationContract
+          || calibrationBinding.calibrationRowsSha256 !== calibrationArtifact.calibrationRowsSha256
+          || calibrationBinding.calibrationSha256 !== calibrationArtifact.calibrationSha256
+          || calibrationBinding.calibrationSha256 !== artifactHashes.calibration
+          || !Number.isInteger(calibrationArtifact.calibrationCount) || calibrationArtifact.calibrationCount < 20
+          || canonicalSha(calibrationCore) !== calibrationBinding.bindingSha256) {
+        fail('V2 cell calibration artifact, frozen WPR model and disjoint split manifest do not agree',
+          'WPR_V2_CALIBRATION_BINDING_MISMATCH');
       }
+      Pipeline.validateWprCalibrationArtifact(calibrationArtifact);
       if (!Array.isArray(rows) || !rows.length) fail('V2 final holdout rows are required', 'WPR_V2_ROWS_REQUIRED');
       const observationIds = new Set();
       const terminalOutcomeHashes = new Set();
@@ -1015,6 +1057,7 @@
         positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: clusters.length,
         classEvidence: Object.freeze(classEvidence), splitManifest: split,
         artifactHashes: Object.freeze({ ...artifactHashes }),
+        calibrationBindingSha256: calibrationBinding.bindingSha256,
         evaluationManifest: Object.freeze({ ...requiredManifestFlags }), rows: validatedRows });
     }
 
