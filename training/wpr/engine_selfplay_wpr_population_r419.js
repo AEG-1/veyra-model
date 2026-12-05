@@ -958,7 +958,7 @@
       return canonicalSha(core);
     }
 
-    function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest,
+    function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, frozenModel,
       supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest } = {}) {
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
@@ -974,6 +974,12 @@
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
+      }      Learning.validateWprModel(frozenModel);
+      if (!isRecord(frozenModel) || frozenModel.modelSha256 !== artifactHashes.wpr
+          || !Array.isArray(frozenModel.featureNames)
+          || Learning.digest(frozenModel.featureNames) !== artifactHashes.featureSchema) {
+        fail('V2 frozen WPR model identity or feature schema hash does not match the cell artifact manifest',
+          'WPR_V2_FROZEN_MODEL_IDENTITY_MISMATCH');
       }
       const calibrationArtifact = calibrationBinding?.calibration;
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
@@ -1060,6 +1066,23 @@
         if (!isV2Sha256(original.rowSha256) || finalHoldoutRowSha256V2(original) !== original.rowSha256) {
           fail(`V2 final holdout row ${index} integrity digest is missing or mismatched`, 'WPR_V2_ROW_DIGEST_MISMATCH');
         }
+        if (!isRecord(original.features) || Learning.digest(original.features) !== original.featureVectorSha256) {
+          fail(`V2 final holdout row ${index} feature vector does not match its frozen feature digest`,
+            'WPR_V2_FEATURE_VECTOR_DIGEST_MISMATCH');
+        }
+        const modelRawProbability = Learning.predictWpr(frozenModel, original.features);
+        if (!Number.isFinite(modelRawProbability) || modelRawProbability < 0 || modelRawProbability > 1
+            || Math.abs(modelRawProbability - original.rawP) > 1e-12) {
+          fail(`V2 final holdout row ${index} raw probability does not reproduce from the frozen WPR model`,
+            'WPR_V2_RAW_PREDICTION_MISMATCH');
+        }
+        const expectedCalibratedProbability = applyCalibration(modelRawProbability, calibrationArtifact);
+        const recordedCalibratedProbability = Number.isFinite(original.unclippedP) ? original.unclippedP : original.p;
+        if (!Number.isFinite(expectedCalibratedProbability)
+            || Math.abs(expectedCalibratedProbability - recordedCalibratedProbability) > 1e-12) {
+          fail(`V2 final holdout row ${index} calibrated probability does not reproduce from the bound calibrator`,
+            'WPR_V2_CALIBRATED_PREDICTION_MISMATCH');
+        }
         return { ...row, observationId: original.observationId, populationId, matchMode,
           classId: original.classId, rawP: original.rawP,
           rawProbabilityWasClipped: original.rawP < 1e-6 || original.rawP > 1 - 1e-6,
@@ -1145,6 +1168,8 @@
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze({ status: 'valid', outcomeCount: evidence.outcomeCount,
           positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
           rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
+          frozenModelSha256: evidence.artifactHashes.wpr,
+          featureSchemaSha256: evidence.artifactHashes.featureSchema,
           splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
           calibrationBindingSha256: evidence.calibrationBindingSha256,
           observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
