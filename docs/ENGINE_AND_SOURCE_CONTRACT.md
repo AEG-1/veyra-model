@@ -1,6 +1,6 @@
 # VEYRA Engine architecture and deferred Gate D source contract
 
-**Authority:** root [Operating Plan 06](../PLAN.md), SHA-256 `6db94ffce472abb3c5d96bb64e8a3973eb98def89b4e48772067b8ab7781b521`, is the sole requirements and qualification authority. **Scheduling: deferred reference, not the current active deliverable.** This page records client/API and source-provenance contracts for later adapter hardening and Gate D. The current design focus is Product Architecture and Gate Map (Plan 06 §§4–5). Section 6 implementation phases remain defined; when resumed, Phase 1 continues to use fixed canonical rules and complete known synthetic state. Plan 06 §2.10 keeps synthetic execution independent of captures; the pinned dataset is not opened until Gate D, which follows Gate P.
+**Authority:** root [Operating Plan 06](../PLAN.md), SHA-256 `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`, is the sole requirements and qualification authority. **Scheduling: deferred reference, not the current active deliverable.** This page records client/API and source-provenance contracts for later adapter hardening and Gate D. The current design focus is Product Architecture and Gate Map (Plan 06 §§4–5). Tier 0 evidence generation/admission and Tier 1/2 research are temporarily deferred as [SKIPPED — DEFERRED RESEARCH]; definitions and gate requirements remain unchanged. Section 6 implementation phases remain defined; when resumed, Phase 1 continues to use fixed canonical rules and complete known synthetic state. Plan 06 §2.10 keeps synthetic execution independent of captures; the pinned dataset is not opened until Gate D, which follows Gate P.
 
 ## Product and logical architecture
 
@@ -70,5 +70,5 @@ The preserved UI contract is interaction semantics: represented actor, turn owne
 ## Provenance
 
 - Original LOCKED-05 source plan SHA-256: `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
-- Operating Plan 06 SHA-256: `6db94ffce472abb3c5d96bb64e8a3973eb98def89b4e48772067b8ab7781b521`.
+- Operating Plan 06 SHA-256: `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`.
 - Game endpoint/API semantics and R496/R497 intake behavior are derived from the supplied source-contract records. The intake self-tests are synthetic; the recorded intake contains zero raw HAR/JSON captures, zero manifest-backed identity snapshots and zero cursor-linked source matches. Those are Gate D/source-verification inputs, not a Phase 1 blocker. Tier 0 roots are currently zero because complete action-domain/root acceptance has not yet been completed; absence of live captures is not the reason to pause offline work.
