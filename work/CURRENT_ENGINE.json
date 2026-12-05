@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r533_arcane_sacrifice_r182_self_buff_audit_pending",
+  "status": "phase1_r533_arcane_sacrifice_r182_self_buff_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -97,7 +97,8 @@
     "elementalDominionR182SourceRiders": "passed: 4 distinct Tier 1 synthetic roots, 15 exact Arcane Charge 5v5 candidates; Focus and 1v1 quarantined; connected casts apply target outgoing_damage ×0.85 and source_damage_taken ×1.20 bound to the Grand Mage applier for two caster actions; evaded cast applies neither rider but retains +25 resource transition; feature run 47532972385, PR-head run 47533065899, and post-merge main run 47533157599 (main head 19f31cd6e5fad7beca61e5118570c75419c552c4)",
     "bloodPactR182": "passed in post-merge main run 47533157599: two Paladin/Oath 5v5 roots reproduce 10 exact enemy-target siblings; Grace wrong-resource root quarantined; caster-owned 1.10 exchange_damage modifier persists through owner-turn advancement and expires after two caster applier actions; Tier 1 only",
     "spellbreakerCutR182": "passed: R182 Magic Knight/Runic Energy exact 5v5 pair remains quarantined without targetMetadata.spellbreakerCut boolean+evidence; wrong resource and 1v1 emit no candidates; direct Engine applies only caller-supplied +50% outcome and rejects missing/empty/wrong-class/wrong-skill outcomes; trigger eligibility remains unknown; feature run 47534207348, PR-head run 47534319885, post-merge main run 47534448231",
-    "manaCollapseR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected shielded target 50% floor-removed pre-hit strip and 1.35 damage multiplier; no-shield control no strip/multiplier; evaded and shield-piercing positive-shield paths throw dedicated unresolved errors atomically; feature run 47535035786, PR-head run 47535150946, post-merge main run 47535242763"
+    "manaCollapseR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected shielded target 50% floor-removed pre-hit strip and 1.35 damage multiplier; no-shield control no strip/multiplier; evaded and shield-piercing positive-shield paths throw dedicated unresolved errors atomically; feature run 47535035786, PR-head run 47535150946, post-merge main run 47535242763",
+    "arcaneSacrificeR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected cast applies source/applier-bound outgoing_damage ×1.16 and defense_core ×0.5 for one caster action; opposing action preserves, caster action expires; Burn penalty precedence over outgoing boost independently verified; feature run 47535566634, PR-head run 47535657685, post-merge main run 47535720643"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -117,21 +118,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R533 audits the exact R182 Arcane Sacrifice/Arcane Charge 5v5 scope, self-owned outgoing_damage ×1.16 and defense_core ×0.5 effects for one caster action, opponent-action non-expiry, caster-action expiry, and Burn penalty precedence. Tier 1 synthetic only; Focus and 1v1 quarantined. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue offline Phase 1 with an untested exact R182/R187 pair where the Engine implements a bounded, source-backed combat effect or provider boundary that can be tested independently. Keep uncertain trigger/resource/mode variants quarantined. Preserve R522 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), complete domains 0/960, Tier 0 roots 0; no fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "01cbec83d682a8876ebec87262c9bba398ff2a75",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R532 PR-head run 47535150946 and post-merge main run 47535242763",
-    "threeDeterministicBuilds": "passed in R532 PR-head run 47535150946 and post-merge main run 47535242763",
-    "generatedOutputHashChecks": "passed in R532 PR-head run 47535150946 and post-merge main run 47535242763",
-    "modularSmokeAndEquivalenceTests": "passed in R532 PR-head run 47535150946 and post-merge main run 47535242763, including Mana Collapse candidate reconstruction, pre-hit shield strip, no-shield control and atomic evasion/pierce rejection",
+    "mergedMainCommit": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R533 PR-head run 47535657685 and post-merge main run 47535720643",
+    "threeDeterministicBuilds": "passed in R533 PR-head run 47535657685 and post-merge main run 47535720643",
+    "generatedOutputHashChecks": "passed in R533 PR-head run 47535657685 and post-merge main run 47535720643",
+    "modularSmokeAndEquivalenceTests": "passed in R533 PR-head run 47535657685 and post-merge main run 47535720643, including R533 15-sibling candidate reconstruction, self-buff applier clock and Burn precedence",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -180,8 +181,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "01cbec83d682a8876ebec87262c9bba398ff2a75",
-    "latestPostMergeWorkflowRunId": 47535242763,
+    "latestMergedMainCommit": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898",
+    "latestPostMergeWorkflowRunId": 47535720643,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -603,18 +604,24 @@
     },
     "r533ArcaneSacrificeAudit": {
       "branch": "work/r533-arcane-sacrifice-r182-self-buff-audit",
+      "validationPending": false,
+      "pullRequestPending": false,
+      "pullRequest": 44,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/44",
       "testPath": "tests/independent-sibling-audit-arcane-sacrifice-r182-r533.cjs",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
       "exactPair": {
         "skill": "Arcane Sacrifice",
         "resource": "Arcane Charge",
         "recordedFiveV5Pairs": 1,
-        "uniqueMatches": 1
+        "uniqueMatches": 1,
+        "tokenCost": 3,
+        "transition": "gain25_consumeAtMax_false"
       },
-      "rootCount": 4,
-      "exactPositiveRoots": 3,
-      "exactCandidateCount": 15,
       "wrongResource": "Focus",
       "oneVOneTested": true,
       "effects": [
@@ -622,19 +629,30 @@
           "key": "outgoing_damage",
           "multiplier": 1.16,
           "source": "Arcane Sacrifice",
+          "applierIdentityBound": true,
           "applierActions": 1
         },
         {
           "key": "defense_core",
           "multiplier": 0.5,
           "source": "Arcane Sacrifice",
+          "applierIdentityBound": true,
           "applierActions": 1
         }
       ],
-      "burnPenaltyPrecedenceTested": true,
+      "burnPenaltyPrecedence": {
+        "outgoingDamageModifier": 0.9,
+        "defenseCoreModifier": 0.5
+      },
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "featureBranchValidationRunId": 47535566634,
+      "prHeadValidationRunId": 47535657685,
+      "postMergeValidationRunId": 47535720643,
+      "mergeCommitSha": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898"
     }
   },
   "phase1InventoryEvidence": {
@@ -2106,7 +2124,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 44,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/44",
+      "featureBranchValidationRunId": 47535566634,
+      "prHeadValidationRunId": 47535657685,
+      "postMergeValidationRunId": 47535720643,
+      "mergeCommitSha": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898"
     }
   }
 }
