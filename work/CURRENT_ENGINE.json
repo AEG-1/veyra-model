@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r525_divine_barrier_r182_candidate_and_layer_audit_validated_merged_main",
+  "status": "phase1_r526_radiant_guard_r182_candidate_and_effect_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -111,10 +111,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R526 tests Radiant Guard's exact R182/R447 5v5 Oath candidate/envelope, fixed 30% self reduction for one owner action, and optional connected-hit/survival-gated 12% self shield as separate outcomes. Continue to any remaining fully source-backed skill/rule domains without merging optional riders into base envelopes. Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts remain 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Inspect Taunt under its exact R182 Oath/Rage 5v5 pair. Reconstruct target domain and validate the caster-owned aura clock against scheduler/owner-action sequencing, including two-owner-action duration, fresh-cast guard and skip-next-owner-end behavior. Quarantine unsupported target/mode inputs. Preserve 174 matrix classifications 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -122,16 +122,16 @@
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
     "mergedMainCommit": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
-    "sourceIntegrityCI": "74/74 passed in R525 PR-head run 47490197174 and post-merge main run 47490283926",
-    "threeDeterministicBuilds": "passed in R525 PR-head run 47490197174 and post-merge main run 47490283926",
-    "generatedOutputHashChecks": "passed in R525 PR-head run 47490197174 and post-merge main run 47490283926",
-    "modularSmokeAndEquivalenceTests": "passed in R525 PR-head run 47490197174 and post-merge main run 47490283926, including 15 exact Divine Barrier candidates, explicit shield readiness, atomicity and recipient-turn expiry plus all prior Phase 1 cohorts",
+    "sourceIntegrityCI": "74/74 passed in R526 PR-head run 47490943938 and post-merge main run 47491023355",
+    "threeDeterministicBuilds": "passed in R526 PR-head run 47490943938 and post-merge main run 47491023355",
+    "generatedOutputHashChecks": "passed in R526 PR-head run 47490943938 and post-merge main run 47491023355",
+    "modularSmokeAndEquivalenceTests": "passed in R526 PR-head run 47490943938 and post-merge main run 47491023355, including 15 exact Radiant Guard candidates, fixed reduction lifetime, optional shield connected/survival outcome and evasion/wrong-recipient canaries plus all prior cohorts",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
     "activationAuthorized": false,
     "verificationPullRequest": 17,
-    "postMergeWorkflowRunId": 47490283926,
+    "postMergeWorkflowRunId": 47491023355,
     "phase1PullRequest": {
       "number": 18,
       "url": "https://github.com/AEG-1/veyra-model/pull/18",
@@ -174,8 +174,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "aef89c9b8c6a1593133c6c90f1b330d9844317cf",
-    "latestPostMergeWorkflowRunId": 47490283926,
+    "latestMergedMainCommit": "6cba8ac5f79d82431f18bf113e03e2929cfbc27c",
+    "latestPostMergeWorkflowRunId": 47491023355,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -309,33 +309,17 @@
     },
     "r526RadiantGuardAudit": {
       "branch": "work/r526-radiant-guard-r182-audit",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "pullRequest": 37,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/37",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "6cba8ac5f79d82431f18bf113e03e2929cfbc27c",
+      "prHeadValidationRunId": 47490943938,
+      "postMergeValidationRunId": 47491023355,
+      "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-radiant-guard-r526.cjs",
-      "rootCount": 4,
-      "exactPositiveRoots": 3,
-      "exactCandidateCount": 15,
-      "wrongResourceRoot": 1,
-      "oneVOneNegativeScopeTested": true,
-      "fixedReduction": {
-        "reductionPct": 30,
-        "recipient": "acting Paladin",
-        "ownerActions": 1
-      },
-      "optionalShield": {
-        "rate": 0.12,
-        "amountBasis": "recipient maxHP",
-        "connectedNonEvadedHitRequired": true,
-        "surviveRetaliationRequired": true,
-        "expiryClock": "recipient_owner_turn_start"
-      },
-      "negativeCanaries": [
-        "wrong_resource",
-        "one_v_one_mode",
-        "evaded_optional_shield",
-        "wrong_reduction_recipient"
-      ],
-      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
+      "validationPending": false,
+      "pullRequestPending": false
     }
   },
   "phase1InventoryEvidence": {
@@ -1381,7 +1365,12 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "prHeadValidationRunId": 47490943938,
+      "postMergeValidationRunId": 47491023355,
+      "pullRequest": 37,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/37",
+      "mergeCommitSha": "6cba8ac5f79d82431f18bf113e03e2929cfbc27c"
     }
   }
 }
