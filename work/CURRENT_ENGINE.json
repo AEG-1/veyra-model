@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r543_r544_mechanics_and_r512_root_integrity_validated_merged_main",
+  "status": "phase1_r545_judgment_seal_merged_r546_strict_root_hp_validation_in_progress",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,21 +127,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue offline Phase 1 Issue #5: finish the Engine-owned actor-inventory/availability provider for arbitrary synthetic actors, bind complete known decision-time state and native scheduler context to each root, and prove feature-boundary canaries for unknown/private/future fields. Independently close exact rows of the 174-row class×mode×skill×resource matrix using canonical/rule-derived evidence only. Current baseline remains 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots. R543, R544 Venom Rend and R512 nested root-receipt immutability are merged and fully validated; receipt integrity does not change evidence tier. Keep Heal/Aegis trigger unknowns quarantined and production submission/activation disabled.",
+  "nextWorkItem": "Finish R546 strict R511 root actor HP validation on work/r546-strict-root-hp-validation. Source/test edits and pinned source identities are committed; verify source integrity, builds, generated bundle hashes, full smoke/equivalence and fail-closed CI, then PR-head and post-merge. In parallel, continue Issue #5: complete arbitrary-actor Engine-owned inventory/availability, bind full decision-time state and native scheduler context, and prove private/unknown/future feature boundaries. Close exact rows of the 174-row class×mode×skill×resource matrix using canonical evidence only. Current baseline remains 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots. R543/R544/R545 and R512 receipt immutability are merged; their synthetic/integrity evidence does not qualify roots/models. Keep Heal/Aegis unknowns and production action lock.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_validated_merged_main_r544_venom_rend_validated_merged_main_r512_root_cluster_receipt_immutability_validated_merged_main",
+    "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "c2d209b2bf04a32654c4b3fb2cb99f4b44835c98",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R512 root-cluster receipt immutability post-merge main run 47548561923",
-    "threeDeterministicBuilds": "passed in R512 root-cluster receipt immutability post-merge main run 47548561923",
-    "generatedOutputHashChecks": "passed in R512 root-cluster receipt immutability post-merge main run 47548561923",
-    "modularSmokeAndEquivalenceTests": "passed in R512 feature run 47548386780, PR-head run 47548482067 and post-merge main run 47548561923; nested frozen-receipt mutation tests included",
+    "mergedMainCommit": "1e08cf5cd74bbcb9a4bd912a34c379cf7e6e7d70",
+    "sourceIntegrityCI": "R545 PR-head validation #47548730813 passed; post-merge main #47549021526 in progress",
+    "threeDeterministicBuilds": "R545 PR-head validation #47548730813 passed; post-merge main #47549021526 in progress",
+    "generatedOutputHashChecks": "R545 PR-head validation #47548730813 passed; post-merge main #47549021526 in progress",
+    "modularSmokeAndEquivalenceTests": "R545 feature #47548694428 and PR-head #47548730813 passed; post-merge main #47549021526 in progress",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -158,7 +158,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 registered source/data identities passed in R512 root-cluster receipt immutability post-merge main run 47548561923",
+    "integrityChecks": "R545 PR-head 74/74 identity verification passed; post-merge main run pending",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -190,8 +190,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "c2d209b2bf04a32654c4b3fb2cb99f4b44835c98",
-    "latestPostMergeWorkflowRunId": 47548561923,
+    "latestMergedMainCommit": "1e08cf5cd74bbcb9a4bd912a34c379cf7e6e7d70",
+    "latestPostMergeWorkflowRunId": 47549021526,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -1022,7 +1022,8 @@
       "prHeadValidationRunId": 47546947508,
       "postMergeValidationRunId": 47547057551,
       "mergeCommitSha": "8b99c8e58a6dd697bede8e69a094025dd85f2f30"
-    }
+    },
+    "latestPostMergeValidationStatus": "in_progress"
   },
   "phase1InventoryEvidence": {
     "source": "data/skill_book.json",
@@ -1052,34 +1053,41 @@
     "acceptance": "independent audit reproduces root identity, inventory, scheduler context, every legal sibling and root-cluster independence; unknown/private/future-field canaries pass",
     "parallelWorkstreams": [
       {
+        "id": "r546-strict-root-hp-validation",
+        "status": "active_validation",
+        "branch": "work/r546-strict-root-hp-validation",
+        "next": "finish full deterministic CI and PR-head validation",
+        "guard": "strict HP state typing only; no Tier 0/root admission change"
+      },
+      {
         "id": "offline-actor-inventory-provider",
         "status": "next",
         "issue": 5,
-        "next": "inspect and complete R501 Engine-owned arbitrary-actor inventory/availability; connect R510 manifests, R511 native scheduler binding and R513 feature-boundary canaries",
-        "guard": "never generalize current-viewer inventory to teammates/opponents; unknown/private/future fields remain excluded; no live captures or pinned dataset"
+        "next": "complete Engine-owned arbitrary-actor inventory/availability with canonical evidence, R510 manifests, R511 scheduler roots, R513 feature-boundary canaries",
+        "guard": "viewer-only me.skills is not teammate/opponent inventory; no class-resource inference; unknown/private/future data stays quarantined"
       },
       {
         "id": "action-domain-matrix",
         "status": "parallel",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains; 0 Tier 0 roots",
-        "next": "classify exact rows only from canonical/rule-derived sources and keep reference-only/synthetic assumptions Tier 1"
+        "next": "close exact rows supported by canonical/rule-derived evidence"
       },
       {
         "id": "root-cluster-independence",
         "status": "parallel",
-        "baseline": "24 all-class/mode Tier 1 synthetic roots; nested content-addressed receipt now recursively immutable; no authenticated loadouts or statistical independence claim",
-        "next": "source canonical actor inventories, complete decision-time state, native scheduler identity and cluster ancestry/independence evidence before root admission"
+        "baseline": "24 all-class/mode Tier 1 synthetic roots; nested receipts now recursively immutable; distinct seeds/state signatures are structural checks only, not statistical independence",
+        "next": "source canonical actor inventory, complete decision-time state, scheduler binding, cluster ancestry and independence evidence before admission"
       },
       {
         "id": "heal-aegis-trigger-boundaries",
         "status": "blocked_on_missing_evidence",
-        "next": "keep Heal multiplier/recipient map and Aegis activation/redirection/trigger unknowns quarantined until independently derivable"
+        "next": "keep Heal multiplier/recipient map and Aegis activation/redirection/trigger unknowns quarantined"
       },
       {
         "id": "release-governance",
         "status": "administrative_follow_up",
         "issue": 3,
-        "next": "maintainer to set required main-branch PR and CI protection; production submission/activation stay disabled; Gate D follows Gate P"
+        "next": "maintainer to configure main branch protection; production submission/activation remain disabled; Gate D follows Gate P"
       }
     ]
   },
@@ -3228,6 +3236,71 @@
       "tier0EligibilityChanged": false,
       "rootAdmissionChanged": false,
       "statisticalIndependenceProven": false
+    },
+    "r182JudgmentSealAuditR545": {
+      "schema": "veyra.r545.judgment_seal_r182_5v5_sibling_audit.v1",
+      "status": "merged_main_post_merge_validation_pending",
+      "branch": "work/r545-judgment-seal-r182-audit",
+      "pullRequest": 59,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/59",
+      "featureBranchValidationRunId": 47548694428,
+      "prHeadValidationRunId": 47548730813,
+      "postMergeValidationRunId": 47549021526,
+      "mergeCommitSha": "1e08cf5cd74bbcb9a4bd912a34c379cf7e6e7d70",
+      "exactPair": {
+        "skill": "Judgment Seal",
+        "resourceNames": [
+          "Grace",
+          "Zeal"
+        ],
+        "mode": "5v5",
+        "recordedPairs": 29,
+        "uniqueMatches": 27,
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 3
+      },
+      "positiveTier1RootCount": 3,
+      "exactCandidateCount": 15,
+      "negativeCases": [
+        "wrong_resource_Oath",
+        "unsupported_mode_1v1"
+      ],
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "classToResourceMappingInferred": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
+    },
+    "r511StrictActorHpValidationR546": {
+      "schema": "veyra.r546.r511_strict_actor_hp_type_validation.v1",
+      "status": "in_progress_validation_pending",
+      "branch": "work/r546-strict-root-hp-validation",
+      "sourcePath": "src/entry/headless_automator_entry.js",
+      "testPath": "tests/offline-scheduler-bound-root-r511.cjs",
+      "change": "R511 root actor admission requires explicit finite positive numeric hp; no Number() coercion",
+      "testCases": [
+        "numeric strings",
+        "hex numeric string",
+        "boolean true/false",
+        "NaN",
+        "positive/negative Infinity",
+        "undefined",
+        "null",
+        "zero",
+        "negative",
+        "positive fraction"
+      ],
+      "sourceIdentitySha256": "6eaf7819ce6c00179ca2f950f094edfc53cc2d251188c5c0aba61f08b8a437bd",
+      "sourceBytes": 145290,
+      "registryAndSourceChecksumsUpdated": true,
+      "featureValidationRunId": 47548961322,
+      "validationPending": true,
+      "tier0EligibilityChanged": false,
+      "rootAdmissionChanged": false,
+      "next": "verify source integrity/build/output hashes/smoke/fail-closed; update deterministic dist checksum only from actual output; PR and post-merge checks"
     }
   }
 }
