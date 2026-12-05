@@ -67,16 +67,26 @@ if (requestedRows < 2000 || requestedClusters < 100 || replicates < 3) {
   throw new Error('profile requires at least 2,000 rows, 100 clusters and 3 replicates');
 }
 
+function unitInterval(index, salt) {
+  let value = (index + salt) >>> 0;
+  value ^= value >>> 16;
+  value = Math.imul(value, 0x7feb352d);
+  value ^= value >>> 15;
+  value = Math.imul(value, 0x846ca68b);
+  value ^= value >>> 16;
+  return (value >>> 0) / 4294967296;
+}
+
 function makeRows(rowCount, clusterCount) {
   const perCluster = rowCount / clusterCount;
   const rows = new Array(rowCount);
   for (let index = 0; index < rowCount; index++) {
-    const localIndex = index % perCluster;
-    const y = localIndex % 2;
-    const jitter = ((index * 48271) % 2147483647) / 2147483647;
-    // Overlapping class-conditional ranges avoid perfect separation while
-    // preserving a useful probability ranking and both classes in every root.
-    const p = y === 1 ? 0.35 + jitter * 0.40 : 0.25 + jitter * 0.40;
+    // Independent deterministic streams give non-degenerate, approximately
+    // calibrated outcomes instead of the accidental near-perfect separation
+    // produced by a shared alternating label/jitter sequence.
+    const p = 0.10 + unitInterval(index, 0x9e3779b9) * 0.80;
+    const outcomeDraw = unitInterval(index, 0x85ebca6b);
+    const y = outcomeDraw < p ? 1 : 0;
     rows[index] = {
       y,
       p,
