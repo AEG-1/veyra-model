@@ -1,0 +1,167 @@
+# WPR Annex A v2 evidence contract
+
+This document describes the offline evidence expected by
+\`engine_selfplay_wpr_population_r419.js\`. It does not authorize training,
+calibration runs on qualification populations, candidate promotion, any Plan 06
+gate, production submission, or activation. The thresholds and gates remain
+defined only by \`PLAN.md\` Plan 06 / Annex A v2.
+
+## Required six-cell matrix
+
+Produce six independent cell evaluations. Do not pool or reweight rows across
+cells:
+
+| Population ID | Match mode |
+| --- | --- |
+| \`engine_vs_defense_ai\` | \`1v1\`, \`5v5\` |
+| \`engine_plus_game_ai_teammates_vs_defense_ai\` | \`1v1\`, \`5v5\` |
+| \`engine_vs_engine\` | \`1v1\`, \`5v5\` |
+
+Every cell is evaluated against its own natural-prevalence final holdout. The
+model, opponent, Engine, simulator, configuration, and data identities must be
+frozen and reported by SHA-256.
+
+## Disjoint root partitions
+
+The split manifest has exactly four nonempty, unique root-cluster lists:
+
+- \`trainingClusters\`: roots used to fit the WPR model.
+- \`modelSelectionClusters\`: roots used for model selection.
+- \`calibrationClusters\`: roots used to fit the calibrator against predictions
+  from the already-frozen WPR model.
+- \`finalTestClusters\`: untouched roots used for final metrics.
+
+No root cluster may occur in more than one partition. The final-test list must
+exactly equal the set of clusters observed in the final rows. Hash the sorted
+manifest core with \`finalSplitManifestSha256V2(core)\` and include the result as
+\`sha256\`.
+
+Use \`fitWprPopulationCalibration({ model, trainingRollouts,
+calibrationRollouts, domainContract })\` for the separate-root binding. The
+calibration rollouts must match the frozen model's policy and simulator identity,
+and neither their cluster IDs nor initial-state hashes may overlap model-training
+roots. The fitted artifact records the held-out calibration rows digest and
+calibration-only root IDs. Do not use the final holdout for calibration fitting.
+
+## Cell row shape
+
+Each final-holdout row must contain the following source evidence:
+
+| Field | Required meaning |
+| --- | --- |
+| \`observationId\` | Unique immutable observation identifier within the cell |
+| \`populationId\`, \`matchMode\` | Exact cell identity |
+| \`y\` | Decisive binary label: 1 for ally win, 0 for enemy win |
+| \`rawP\` | Raw probability replayed from the frozen WPR model |
+| \`p\` | Calibrated, pre-clipping probability replayed from the bound calibrator |
+| \`unclippedP\` | Optional explicit copy of the calibrated pre-clipping probability |
+| \`cluster\` | Independent initial-state root-cluster ID |
+| \`rootSha256\` | SHA-256 of the initial-state root identity |
+| \`features\` | Exact frozen-schema feature vector used for prediction |
+| \`featureVectorSha256\` | SHA-256 digest of \`features\` |
+| \`classId\` | One of the twelve supported classes |
+| \`terminalOutcome\` | Outcome record with \`decisive: true\`, \`result: ally\` or \`enemy\`, and immutable outcome identity |
+| \`terminalOutcomeSha256\` | SHA-256 digest of \`terminalOutcome\` |
+| \`subgroupDimensions\` | Class, roster size, alive counts, controller counts, supported state |
+| \`artifactHashes\` | Cell artifact identities, matching the cell-level values below |
+| \`rowSha256\` | Integrity digest from \`finalHoldoutRowSha256V2(row)\` |
+
+The validator recomputes the feature digest, raw prediction from the frozen
+model, calibrated prediction from the bound calibration artifact, terminal
+label digest, and row digest. A supplied hash is not accepted as a substitute
+for replay. Duplicate observation IDs, duplicate terminal-outcome hashes,
+root-hash/cluster aliasing, row weights, sample weights, class weights, and
+importance weights are rejected.
+
+Draws and non-decisive outcomes are not binary holdout rows. Record their counts
+separately in the originating evaluation/report; do not silently convert them
+to wins or losses or include them in the decisive-outcome denominator.
+
+### Cell artifact hashes
+
+The \`artifactHashes\` object must include valid SHA-256 values for all of:
+
+\`engine\`, \`policy\`, \`wpr\`, \`featureSchema\`, \`simulator\`,
+\`opponentPolicy\`, \`populationContract\`, \`configuration\`,
+\`dataManifest\`, and \`calibration\`.
+
+The \`wpr\` hash must equal the frozen model's \`modelSha256\`; the
+\`featureSchema\` hash must equal the digest of the frozen model's ordered
+\`featureNames\`; \`populationContract\` must match the population-domain
+contract; and \`calibration\` must equal the bound held-out calibration artifact
+digest. Every row-level artifact hash map must match the cell-level map.
+
+The following minimums are checked per cell: 200,000 decisive final outcomes,
+20,000 independent root clusters, at least 10,000 outcomes of each class, and
+at least 5,000 outcomes across at least 500 independent roots for every one of
+the twelve supported classes. These are admission floors, not evidence that a
+cell passes the metric thresholds.
+
+## Evaluation manifest
+
+Pass these exact declarations in \`evaluationManifest\`:
+
+\`\`\`js
+{
+  finalTestNaturalPrevalence: true,
+  finalTestReweighted: false,
+  calibrationTouchedFinalTest: false,
+  postHocBinSelection: false,
+  rawAndCalibratedMetricsBothRequired: true,
+  bootstrapMissingClassMethod:
+    'reject_and_redraw_whole_root_clusters_until_both_classes'
+}
+\`\`\`
+
+The final bootstrap is a deterministic, whole-root-cluster resample with
+20,000 accepted replicates. A draw that lacks either outcome class is rejected
+and redrawn as a whole-root sample. A replicate with nonconvergent calibration
+diagnostics or an undefined metric fails the interval computation rather than
+being silently discarded. The bootstrap output records its seed, attempted
+draws, class-deficient redraws, accepted replicates, and intervals.
+
+## Required subgroup strata
+
+Every holdout row must bind all five dimensions in its integrity-protected
+\`subgroupDimensions\` object:
+
+- \`classId\`: one of the twelve supported classes.
+- \`rosterSize\`: positive integer; one-player rosters are valid for 1v1.
+- \`aliveCount\`: nonempty tree of nonnegative integer counts.
+- \`controllerCounts\`: nonempty tree of nonnegative integer counts.
+- \`supportedState\`: string or structured state value.
+
+The subgroup manifest predeclares one equality-filter stratum for every
+observed value in each dimension. Each definition has a unique \`stratumId\`
+and a one-key \`equals\` object, for example
+\`{ stratumId: 'roster-one', equals: { rosterSize: 1 } }\`. Definitions and IDs
+are sorted by \`stratumId\`; the manifest digest is computed with
+\`subgroupManifestSha256V2(core)\`. The evaluator derives the observed strata
+from the actual holdout and rejects omitted, invented, merged, or misassigned
+strata. Each subgroup's rows must be exact members of the final holdout by
+observation ID, row digest, outcome, cluster, and predictions.
+
+Strata below 5,000 outcomes or 500 independent roots are descriptive only and
+do not enter subgroup qualification. Descriptive output still reports raw and
+calibrated statistics where computable. Eligible strata report metrics,
+intervals, prevalence, counts, and missingness. Subgroup membership and
+missingness are not inferred from a caller-supplied stratum label alone.
+
+## Reading the output
+
+\`evaluateWprCellV2(input)\` returns the raw and calibrated point metrics,
+reliability tables, probability clipping audit, split/artifact receipt,
+subgroup results, and bootstrap intervals. It deliberately does not set
+\`wprQualified\` true at the individual-cell layer.
+
+Pass the six cell results to \`qualifyWprMatrixV2(cellResults)\`. The matrix
+gate verifies the six-cell structure and shared Engine, policy, feature-schema,
+and simulator identities; checks the point estimates and the 99% one-sided
+bootstrap bounds; and applies Holm step-down adjustment at family-wise alpha
+0.01 across the six cells and primary metric families. The maximum absolute
+50-bin calibration gap is a point-estimate gate only, as specified by Annex A;
+it is not part of the bootstrap confidence-bound family.
+
+A qualified evaluator result is still only offline WPR evidence. Source
+authentication, Strategic Move qualification, Gate Q, Gate P, Gate D, and
+Gate E remain separate Plan 06 requirements.
