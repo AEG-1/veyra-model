@@ -49,6 +49,7 @@ const audit = provider.legalSiblingAuditFactory({
 });
 assert.equal(audit.schema, 'veyra.r514.independent_legal_sibling_audit.v1');
 assert.equal(audit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+console.log('R514 PER-SKILL DEBUG', JSON.stringify(audit.perSkill));
 assert.equal(audit.summary.independentlyCompleteSkillCount, 1);
 assert.equal(audit.summary.quarantinedSkillCount, 1);
 assert.deepEqual(audit.independentlyCompleteSkills, ['Judgment Bash']);
