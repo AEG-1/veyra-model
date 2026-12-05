@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r531_spellbreaker_cut_r182_event_outcome_boundary_pending",
+  "status": "phase1_r531_spellbreaker_cut_r182_event_outcome_boundary_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -95,7 +95,8 @@
     "tauntR182OwnerClockAudit": "passed: 3 positive 5v5 Oath/Rage roots, 15 candidates; Grace/1v1 quarantine; connected-action caster aura fresh-cast and owner-turn expiry; evaded and malformed-state canaries",
     "rampageHowlR182R421": "passed: 4 distinct Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; 0/75/100 Rage variants; separate 1/2 owner-action effects; evaded full Rage consumes meter without riders; PR-head run 47532262611 and post-merge main run 47532401087",
     "elementalDominionR182SourceRiders": "passed: 4 distinct Tier 1 synthetic roots, 15 exact Arcane Charge 5v5 candidates; Focus and 1v1 quarantined; connected casts apply target outgoing_damage ×0.85 and source_damage_taken ×1.20 bound to the Grand Mage applier for two caster actions; evaded cast applies neither rider but retains +25 resource transition; feature run 47532972385, PR-head run 47533065899, and post-merge main run 47533157599 (main head 19f31cd6e5fad7beca61e5118570c75419c552c4)",
-    "bloodPactR182": "passed in post-merge main run 47533157599: two Paladin/Oath 5v5 roots reproduce 10 exact enemy-target siblings; Grace wrong-resource root quarantined; caster-owned 1.10 exchange_damage modifier persists through owner-turn advancement and expires after two caster applier actions; Tier 1 only"
+    "bloodPactR182": "passed in post-merge main run 47533157599: two Paladin/Oath 5v5 roots reproduce 10 exact enemy-target siblings; Grace wrong-resource root quarantined; caster-owned 1.10 exchange_damage modifier persists through owner-turn advancement and expires after two caster applier actions; Tier 1 only",
+    "spellbreakerCutR182": "passed: R182 Magic Knight/Runic Energy exact 5v5 pair remains quarantined without targetMetadata.spellbreakerCut boolean+evidence; wrong resource and 1v1 emit no candidates; direct Engine applies only caller-supplied +50% outcome and rejects missing/empty/wrong-class/wrong-skill outcomes; trigger eligibility remains unknown; feature run 47534207348, PR-head run 47534319885, post-merge main run 47534448231"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -115,21 +116,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R531 tests the exact R182 Magic Knight/Runic Energy Spellbreaker Cut 5v5 scope as a fail-closed event-time outcome boundary. Missing trigger evidence remains quarantined; direct Engine resolution only accepts an explicit boolean plus evidence and does not infer whether buff removal occurred. Preserve Tier 1 synthetic evidence only and do not claim trigger eligibility or legal candidate completeness. Matrix remains 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue offline Phase 1 with a remaining exact R182/R187 pair whose provider candidate boundary or explicitly sourced Engine lifecycle can be tested without inferring missing trigger conditions. Keep all uncertain modes/resources quarantined; do not promote matrix rows or global completeness. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "d1354763f266059184c1e7a9d5e707a2e95b62d2",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R529 PR-head run 47533065899 and subsequent main run 47533157599 (main head 19f31cd6e5fad7beca61e5118570c75419c552c4)",
-    "threeDeterministicBuilds": "passed in R529 PR-head run 47533065899 and subsequent main run 47533157599",
-    "generatedOutputHashChecks": "passed in R529 PR-head run 47533065899 and subsequent main run 47533157599",
-    "modularSmokeAndEquivalenceTests": "passed in R529 PR-head run 47533065899 and subsequent main run 47533157599, including R529 Elemental Dominion and R530 Blood Pact regressions",
+    "mergedMainCommit": "90a3f363f898a2c06b816bddb5a7005e886c312f",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R531 PR-head run 47534319885 and post-merge main run 47534448231",
+    "threeDeterministicBuilds": "passed in R531 PR-head run 47534319885 and post-merge main run 47534448231",
+    "generatedOutputHashChecks": "passed in R531 PR-head run 47534319885 and post-merge main run 47534448231",
+    "modularSmokeAndEquivalenceTests": "passed in R531 PR-head run 47534319885 and post-merge main run 47534448231, including R531 provider quarantine and direct Engine outcome-schema regression",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -178,8 +179,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "d1354763f266059184c1e7a9d5e707a2e95b62d2",
-    "latestPostMergeWorkflowRunId": 47533157599,
+    "latestMergedMainCommit": "90a3f363f898a2c06b816bddb5a7005e886c312f",
+    "latestPostMergeWorkflowRunId": 47534448231,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -487,29 +488,69 @@
     },
     "r531SpellbreakerCutAudit": {
       "branch": "work/r531-spellbreaker-cut-r182-event-outcome-audit",
+      "validationPending": false,
+      "pullRequestPending": false,
+      "pullRequest": 42,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/42",
       "testPath": "tests/independent-sibling-audit-spellbreaker-cut-r182-r531.cjs",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
       "exactResourcePairScope": {
         "skill": "Spellbreaker Cut",
         "className": "Magic Knight",
         "resource": "Runic Energy",
-        "fiveVFiveActionPairs": 10,
+        "fiveV5ActionPairs": 10,
         "uniqueMatches": 10
       },
       "candidateDisposition": "quarantined_without_event_time_spellbreakerCut_outcome",
-      "explicitOutcomeCanaries": [
-        "bonusApplied_true_applies_1.5",
-        "bonusApplied_false_applies_1.0",
-        "missing_or_empty_evidence_rejected",
-        "wrong_class_rejected",
-        "wrong_skill_rejected"
+      "requiredTargetMetadata": {
+        "spellbreakerCut": {
+          "bonusApplied": "boolean",
+          "evidence": "nonempty string"
+        }
+      },
+      "wrongResourceRoot": {
+        "resource": "Focus",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true
+      },
+      "explicitEngineOutcome": {
+        "true": {
+          "bonusApplied": true,
+          "bonusWhenBuffRemoved": 0.5,
+          "skillRiderMultiplier": 1.5
+        },
+        "false": {
+          "bonusApplied": false,
+          "skillRiderMultiplier": 1
+        },
+        "evidenceRequired": true,
+        "triggerEligibilityInferred": false
+      },
+      "invalidOutcomeCanaries": [
+        "missing",
+        "empty_evidence",
+        "wrong_class",
+        "wrong_skill"
       ],
       "triggerStatus": "unknown_trigger_eligibility",
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
-    }
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "featureBranchValidationRunId": 47534207348,
+      "prHeadValidationRunId": 47534319885,
+      "postMergeValidationRunId": 47534448231,
+      "mergeCommitSha": "90a3f363f898a2c06b816bddb5a7005e886c312f"
+    },
+    "latestCodeValidationMainHead": "90a3f363f898a2c06b816bddb5a7005e886c312f"
   },
   "phase1InventoryEvidence": {
     "source": "data/skill_book.json",
@@ -1852,7 +1893,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 42,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/42",
+      "featureBranchValidationRunId": 47534207348,
+      "prHeadValidationRunId": 47534319885,
+      "postMergeValidationRunId": 47534448231,
+      "mergeCommitSha": "90a3f363f898a2c06b816bddb5a7005e886c312f"
     }
   }
 }
