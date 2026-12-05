@@ -1182,13 +1182,60 @@
       if (new Set(ids).size !== ids.length || ids.some(id => !predeclaredStrataIds.includes(id))) {
         fail('V2 subgroup results contain duplicates or post-hoc strata', 'WPR_V2_SUBGROUP_COVERAGE_INVALID');
       }
+      const allowedDimensions = new Set(['classId','rosterSize','aliveCount','controllerCounts','supportedState']);
+      const definitions = subgroupManifest?.strataDefinitions;
+      if (!Array.isArray(definitions) || definitions.length !== predeclaredStrataIds.length) {
+        fail('V2 subgroup manifest must freeze an equality definition for every predeclared stratum',
+          'WPR_V2_SUBGROUP_DEFINITIONS_MISSING');
+      }
+      const definitionsById = new Map();
+      for (const definition of definitions) {
+        if (!isRecord(definition) || typeof definition.stratumId !== 'string'
+            || !predeclaredStrataIds.includes(definition.stratumId) || definitionsById.has(definition.stratumId)
+            || !isRecord(definition.equals) || Object.keys(definition.equals).length === 0) {
+          fail('V2 subgroup definition must have a unique predeclared ID and nonempty equals filter',
+            'WPR_V2_SUBGROUP_DEFINITION_INVALID');
+        }
+        for (const [dimension, value] of Object.entries(definition.equals)) {
+          if (!allowedDimensions.has(dimension) || value === undefined || value === null) {
+            fail(`V2 subgroup definition ${definition.stratumId} has an unsupported or empty dimension ${dimension}`,
+              'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+          }
+        }
+        if (Object.hasOwn(definition.equals, 'classId')
+            && (typeof definition.equals.classId !== 'string' || !V2_REQUIRED_CLASS_IDS.includes(definition.equals.classId))) {
+          fail('V2 subgroup classId filter must be one of the twelve supported classes',
+            'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+        }
+        if (Object.hasOwn(definition.equals, 'rosterSize')
+            && (!Number.isSafeInteger(definition.equals.rosterSize) || definition.equals.rosterSize < 2)) {
+          fail('V2 subgroup rosterSize filter must be an integer of at least two',
+            'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+        }
+        if (Object.hasOwn(definition.equals, 'supportedState')
+            && !(typeof definition.equals.supportedState === 'string' || isRecord(definition.equals.supportedState))) {
+          fail('V2 subgroup supportedState filter must be a string or a structured state value',
+            'WPR_V2_SUBGROUP_DIMENSION_INVALID');
+        }
+        definitionsById.set(definition.stratumId, Object.freeze({
+          stratumId: definition.stratumId,
+          equals: Object.freeze({ ...definition.equals })
+        }));
+      }
       const sortedIds = [...predeclaredStrataIds].sort();
-      const core = { predeclaredStrataIds: sortedIds, finalHoldoutSplitSha256,
+      if (!sameArray([...definitionsById.keys()].sort(), sortedIds)) {
+        fail('V2 subgroup manifest definitions do not cover the exact predeclared strata set',
+          'WPR_V2_SUBGROUP_COVERAGE_INCOMPLETE');
+      }
+      const sortedDefinitions = sortedIds.map(id => definitionsById.get(id));
+      const core = { predeclaredStrataIds: sortedIds, strataDefinitions: sortedDefinitions,
+        finalHoldoutSplitSha256,
         predeclaredBeforeFinalHoldout: true, allApplicableStrataEnumerated: true, noPostHocMerging: true };
       if (!isV2Sha256(finalHoldoutSplitSha256) || subgroupManifest?.predeclaredBeforeFinalHoldout !== true
           || subgroupManifest?.allApplicableStrataEnumerated !== true || subgroupManifest?.noPostHocMerging !== true
           || subgroupManifest?.sha256 !== canonicalSha(core)) {
-        fail('V2 subgroup manifest is not bound to the predeclared strata and final holdout split', 'WPR_V2_SUBGROUP_MANIFEST_DIGEST_MISMATCH');
+        fail('V2 subgroup manifest is not bound to the predeclared equality filters and final holdout split',
+          'WPR_V2_SUBGROUP_MANIFEST_DIGEST_MISMATCH');
       }
       const results = subgroups.map(group => {
         if (!Array.isArray(group.rows) || !group.rows.length) fail(`V2 subgroup ${group.stratumId} has no rows`, 'WPR_V2_SUBGROUP_ROWS_MISSING');
@@ -1196,6 +1243,7 @@
         if (rowIds.some(id => typeof id !== 'string' || !id.trim()) || new Set(rowIds).size !== rowIds.length) {
           fail(`V2 subgroup ${group.stratumId} requires unique immutable observation IDs`, 'WPR_V2_SUBGROUP_ROW_ID_INVALID');
         }
+        const definition = definitionsById.get(group.stratumId);
         for (const row of group.rows) {
           const holdoutRow = finalRowsById.get(row.observationId);
           if (!holdoutRow || !isV2Sha256(row.rowSha256) || row.rowSha256 !== holdoutRow.rowSha256
@@ -1204,6 +1252,13 @@
               || row.classId !== holdoutRow.classId) {
             fail(`V2 subgroup ${group.stratumId} contains a row outside or altered from the final holdout`,
               'WPR_V2_SUBGROUP_HOLDOUT_MISMATCH');
+          }
+          if (!isRecord(row.subgroupDimensions) || row.subgroupDimensions.classId !== row.classId
+              || Object.entries(definition.equals).some(([dimension, expected]) =>
+                !Object.hasOwn(row.subgroupDimensions, dimension)
+                  || canonicalSha(row.subgroupDimensions[dimension]) !== canonicalSha(expected))) {
+            fail(`V2 subgroup ${group.stratumId} row does not match its predeclared dimension filter`,
+              'WPR_V2_SUBGROUP_STRATUM_MEMBERSHIP_MISMATCH');
           }
         }
         const rows = validateV2WprRows(group.rows);
@@ -1242,7 +1297,9 @@
       const eligibleGroups = results.filter(group => group.eligible);
       return Object.freeze({ schema: 'veyra.wpr.v2.subgroup_evaluation.v1', status: 'complete',
         qualified: eligibleGroups.length > 0 && eligibleGroups.every(group => group.qualified === true),
-        predeclaredStrataIds: Object.freeze(sortedIds), eligibleStrataCount: eligibleGroups.length,
+        predeclaredStrataIds: Object.freeze(sortedIds),
+        strataDefinitions: Object.freeze(sortedDefinitions),
+        eligibleStrataCount: eligibleGroups.length,
         descriptiveOnlyStrataCount: results.length - eligibleGroups.length,
         finalHoldoutSplitSha256, manifestSha256: subgroupManifest.sha256, strata: Object.freeze(results) });
     }
