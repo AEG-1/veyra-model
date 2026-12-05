@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r560_validated_pr73_draft_open_unmerged",
+  "status": "phase1_r561_validated_pr74_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by resolving source-backed Aegis post-Revive protector-link behavior only if an independent captured/native rule exists, and inspect Mirror Aegis counter trigger/activation inputs without integrating its helper absent trigger evidence. R559 validates active protector-owned link clocks and 50/50 damage-share behavior only after an explicit recipient outcome; R560 preserves dormant-dead-protector uncertainty and atomically rejects missing/multiple protector states. Activation/recipient selection and post-Revive reactivation remain unresolved. Heal's six rows also remain unresolved. Maintain 174-row matrix 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; 0 Tier 0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by investigating only source-backed mode/target gaps. R561 pins the three Sanctified Breach 1v1 class rows as fail-closed: R187 has only 5v5 five-recipient party_armor_penetration support evidence; no solo action is inferred. R559/R560 pin Aegis protector link lifecycle but leave activation trigger, recipient selection and post-Revive reactivation unresolved. R558 leaves all six Heal rows unresolved. Next inspect whether independent evidence can resolve 1v1 Revive expiry/recipient-turn handling or Mirror Aegis trigger/activation; preserve conditional/unresolved classifications if evidence is insufficient. Matrix baseline remains 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; 0 Tier 0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Preserve arbitrary actor target provenance. Aegis requires caller-owned event-time recipient IDs; R559/560 test the bounded link lifecycle only. Do not use current-viewer me.skills or synthetic caller assertions to infer activation/recipient selection.",
+        "next": "Preserve arbitrary actor provenance; don't generalize viewer-only current-skill descriptors to any support recipient sets. R561 confirms no R187 Sanctified Breach 1v1 permission. Search for source-backed Revive expiry/recipient-turn evidence only.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Keep 174 rows 0/6/90/78. Heal six unresolved rows remain untouched. Aegis target candidates/lifecycle remain Tier1; trigger, recipient selection and post-Revive protector-link reactivation lack source evidence. Inspect Mirror Aegis trigger/activation before considering runtime integration."
+        "next": "Maintain matrix 0/6/90/78. All six Heal rows and the three Sanctified Breach 1v1 rows remain unresolved; 5v5 R187 remains separate. Revive six rows remain conditional on exact HP/shield, recipient-turn and expiry semantics; inspect whether canonical evidence exists."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3807,7 +3807,7 @@
     },
     "r560DormantAegisLinkBoundary": {
       "schema": "veyra.r560.dormant_aegis_link_boundary.v1",
-      "status": "validated_code_head_pr73_draft_pending_latest_head_ci",
+      "status": "validated_descendant_ci_pr73_ready_open_unmerged",
       "branch": "work/phase1-r560-dormant-aegis-link",
       "testPath": "tests/phase1-r560-dormant-aegis-link-boundary.cjs",
       "scenarios": {
@@ -3840,6 +3840,70 @@
         "sourceHashes": "74/74 passed",
         "deterministicBuilds": "all targets passed",
         "smokeEquivalence": "passed including R558-R560 and retained suites",
+        "releaseBuildFailClosed": "passed",
+        "legacyMonolith": "skipped_not_committed"
+      },
+      "pullRequest": 73,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/73",
+      "reviewStatus": "ready_for_review",
+      "latestValidatedCommitSha": "0a78345e62edcb23436bf993ae11134db082cc9a",
+      "latestValidatedRunId": 47558638039,
+      "latestValidatedRunNumber": 897,
+      "latestValidatedConclusion": "success"
+    },
+    "r561SanctifiedBreach1v1Quarantine": {
+      "schema": "veyra.r561.sanctified_breach_1v1_mode_quarantine.v1",
+      "status": "validated_code_head_pr74_draft_pending_latest_head_ci",
+      "branch": "work/phase1-r561-sanctified-breach-solo-quarantine",
+      "testPath": "tests/phase1-r561-sanctified-breach-1v1-quarantine.cjs",
+      "skill": "Sanctified Breach",
+      "mode": "1v1",
+      "rootCount": 3,
+      "fixtures": [
+        {
+          "className": "Cleric",
+          "resourceName": "Grace",
+          "actorSide": "ally"
+        },
+        {
+          "className": "Inquisitor",
+          "resourceName": "Zeal",
+          "actorSide": "enemy"
+        },
+        {
+          "className": "Saint",
+          "resourceName": "Grace",
+          "actorSide": "ally"
+        }
+      ],
+      "emittedSoloSupportCandidates": 0,
+      "r187Scope": {
+        "fiveV5ActionPairs": 3,
+        "fiveV5Matches": 3,
+        "resourceNames": [
+          "Grace",
+          "Zeal"
+        ],
+        "actionKind": "support",
+        "effect": "party_armor_penetration",
+        "targetCount": 5,
+        "otherModePairsExcluded": 2
+      },
+      "fiveV5PositiveControl": "tests/independent-sibling-audit-sanctified-breach-r523.cjs",
+      "threeSanctifiedBreach1v1RowsRemainUnresolved": true,
+      "globalAbsenceClaimed": false,
+      "actorLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "codeHeadSha": "a305415eba74870465077baad4b6dbb5a95e828c",
+      "validation": {
+        "runId": 47558899206,
+        "runNumber": 901,
+        "conclusion": "success",
+        "sourceHashes": "74/74 passed",
+        "deterministicBuilds": "all targets passed",
+        "smokeEquivalence": "passed including R561 and retained suites",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
       }
