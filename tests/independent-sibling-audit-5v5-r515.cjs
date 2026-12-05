@@ -11,8 +11,8 @@ assert.equal(typeof clusterFactory, 'function');
 assert.equal(typeof auditFactory, 'function');
 
 const identity = {
-  scenarioId: 'r515-5v5-sibling-audit',
-  initialStateCluster: 'r515-5v5-exact-resource-pairs'
+  scenarioId: 'r516-expanded-5v5-sibling-audit',
+  initialStateCluster: 'r516-expanded-5v5-exact-resource-pairs'
 };
 const actorIds = [
   ...Array.from({ length: 5 }, (_, i) => `ally-${i + 1}`),
@@ -58,7 +58,7 @@ function makeManifests(roster, seed, actorId, actorSkillNames) {
       ...identity,
       seed,
       skillNames,
-      assumption: 'Tier 1 synthetic R515 actor-bound test loadout; not an authenticated game loadout'
+      assumption: 'Tier 1 synthetic R516 actor-bound test loadout; not an authenticated game loadout'
     });
   });
 }
@@ -86,11 +86,23 @@ const configurations = [
     exactPairs: [
       { skill: 'Back Stab', resource: 'Focus', source: 'R182' },
       { skill: 'Power Slash', resource: 'Focus', source: 'R182' }
+    ] },
+  { actorId: 'ally-3', actorClass: 'Berserker', actorResourceName: 'Rage', actorResource: 25,
+    skillNames: ['Skullsplitter', 'Power Slash'],
+    exactPairs: [
+      { skill: 'Skullsplitter', resource: 'Rage', source: 'R182' },
+      { skill: 'Power Slash', resource: 'Rage', source: 'R182' }
+    ] },
+  { actorId: 'ally-4', actorClass: 'Mage', actorResourceName: 'Arcane Charge', actorResource: 25,
+    skillNames: ['Fireball', 'Power Slash'],
+    exactPairs: [
+      { skill: 'Fireball', resource: 'Arcane Charge', source: 'R182' },
+      { skill: 'Power Slash', resource: 'Arcane Charge', source: 'R182' }
     ] }
 ];
 
 const rootSpecs = configurations.map((config, index) => {
-  const seed = 51501 + index;
+  const seed = 51601 + index;
   const roster = makeRoster({ ...config, variant: index });
   return {
     seed,
@@ -114,9 +126,9 @@ assert.equal(cluster.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
 assert.equal(cluster.qualificationEligible, false);
 assert.equal(cluster.rootAdmissionEnabled, false);
 assert.equal(cluster.tier0Eligible, false);
-assert.equal(cluster.summary.rootCount, 6);
-assert.equal(cluster.summary.distinctSeedCount, 6);
-assert.equal(cluster.summary.distinctDecisionStateCount, 6);
+assert.equal(cluster.summary.rootCount, 8);
+assert.equal(cluster.summary.distinctSeedCount, 8);
+assert.equal(cluster.summary.distinctDecisionStateCount, 8);
 assert.equal(cluster.summary.allLegalSiblingsProven, false);
 assert.equal(cluster.variationReport.actorIds.varied, true);
 assert.equal(cluster.variationReport.advancedResources.varied, true);
@@ -165,7 +177,7 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
     totalExactSiblings += row.expected.length;
   }
 }
-assert.equal(totalExactSiblings, 60);
+assert.equal(totalExactSiblings, 80);
 assert.deepEqual(
   configurations.slice(0, 4).map(row => row.actorResource),
   [25, 50, 75, 100]
@@ -179,6 +191,20 @@ assert.deepEqual(
   [
     ['Back Stab', 'Focus', 'R182'],
     ['Power Slash', 'Focus', 'R182']
+  ]
+);
+assert.deepEqual(
+  configurations[6].exactPairs.map(row => [row.skill, row.resource, row.source]),
+  [
+    ['Skullsplitter', 'Rage', 'R182'],
+    ['Power Slash', 'Rage', 'R182']
+  ]
+);
+assert.deepEqual(
+  configurations[7].exactPairs.map(row => [row.skill, row.resource, row.source]),
+  [
+    ['Fireball', 'Arcane Charge', 'R182'],
+    ['Power Slash', 'Arcane Charge', 'R182']
   ]
 );
 
@@ -200,4 +226,4 @@ assert.equal(omittedAudit.summary.unverifiedCandidateCount, 0);
 assert.equal(omittedAudit.candidateComparison.status, 'mismatch');
 assert.equal(omittedAudit.summary.allLegalSiblingsProven, false);
 
-console.log('R515 5v5 sibling audit passed: six distinct roots, 60 exact siblings, and the missing-sibling canary detected the omitted candidate; Tier 1 only');
+console.log('R516 5v5 sibling audit passed: eight distinct roots across four classes, 80 exact siblings, and the missing-sibling canary detected the omitted candidate; Tier 1 only');
