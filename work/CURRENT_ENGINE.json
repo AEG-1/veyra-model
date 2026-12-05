@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 in dependency order. PR #62 WPR Annex A v2 evaluator hardening is open/draft with branch-push run #47557551265 and PR-head run #47557555992 passing the tooling suite; request independent review, keep Annex A thresholds unchanged, and do not train/score/qualify until the plan's data and gate prerequisites are satisfied. In parallel, PR #63 strict finite-positive HP and Stun-knownness root checks has passing PR-head run #47554187984; continue the stacked #64–68 root/sibling audits in order. Keep arbitrary-actor inventory, scheduler context and every legal sibling evidence-bound; Tier 1 synthetic work is not Tier 0 qualification. Matrix baseline remains 174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots. Do not open pinned data before Gate P/Gate D; no live submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 in dependency order. PR #62 WPR Annex A v2 evaluator hardening is open/draft with branch-push run #47557987588 and PR-head run #47557992412 passing the tooling suite; request independent review, keep Annex A thresholds unchanged, and do not train/score/qualify until the plan's data and gate prerequisites are satisfied. In parallel, PR #63 strict finite-positive HP and Stun-knownness root checks has passing PR-head run #47554187984; continue the stacked #64–68 root/sibling audits in order. Keep arbitrary-actor inventory, scheduler context and every legal sibling evidence-bound; Tier 1 synthetic work is not Tier 0 qualification. Matrix baseline remains 174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots. Do not open pinned data before Gate P/Gate D; no live submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1057,7 +1057,7 @@
         "id": "wpr-annex-a-v2",
         "status": "pr_open_ci_passed_draft_review_pending",
         "branch": "work/wpr-annex-a-v2-hardening",
-        "next": "PR-head run #47557555992 passed; obtain independent review of v3 calibration root-hash binding and four-way split-root disjointness; keep model training/qualification blocked until Plan 06 prerequisites and every Annex A v2 point/confidence gate are met",
+        "next": "After syncing current main, PR-head run #47557992412 passed; obtain independent review of v3 calibration root-hash binding and four-way split-root disjointness; keep model training/qualification blocked until Plan 06 prerequisites and every Annex A v2 point/confidence gate are met",
         "guard": "Plan Annex A v2 immutable; no train/calibrate/qualify or post-hoc threshold changes"
       },
       {
@@ -3345,16 +3345,15 @@
       "testPath": "tests/wpr-annex-a-v2-hardening.cjs",
       "testRegistered": true,
       "changedSourcePinsUpdated": true,
-      "latestFeatureOrPrRun": 47557555992,
+      "latestFeatureOrPrRun": 47557992412,
       "latestRunConclusion": "success",
       "validationPassed": true,
       "qualificationClaimed": false,
       "next": "request independent review of the v3 calibration-root binding and four-way split-root disjointness; keep this evaluator-only PR separate from model training/qualification; continue the Plan 06 Phase 1 gates",
-      "headSha": "0f2b3af0481948bf01f6dc38481d1e59c7883b71",
-      "pushValidationRunId": 47557551265,
-      "pushValidationRunNumber": 866,
-      "prHeadValidationRunId": 47557555992,
-      "prHeadValidationRunNumber": 867,
+      "pushValidationRunId": 47557987588,
+      "pushValidationRunNumber": 876,
+      "prHeadValidationRunId": 47557992412,
+      "prHeadValidationRunNumber": 877,
       "toolingValidationPassed": true,
       "calibrationBindingSchema": "veyra.wpr.population_calibration_binding.r419.v3",
       "splitRootHashPartitions": [
@@ -3362,7 +3361,9 @@
         "model_selection",
         "calibration",
         "final_test"
-      ]
+      ],
+      "sourceChangeCommitSha": "0f2b3af0481948bf01f6dc38481d1e59c7883b71",
+      "lastValidatedHeadSha": "e337bdca3d446037ee0a17ee4ea873a9862d5dcb"
     },
     "r511StrictHpValidationR549": {
       "status": "pr_open_pr_head_ci_passed_review_pending",
