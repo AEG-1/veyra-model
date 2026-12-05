@@ -1057,7 +1057,7 @@
         "id": "wpr-annex-a-v2",
         "status": "pr_open_ci_passed_draft_review_pending",
         "branch": "work/wpr-annex-a-v2-hardening",
-        "next": "After syncing current main, PR-head run #47557992412 passed; obtain independent review of v3 calibration root-hash binding and four-way split-root disjointness; keep model training/qualification blocked until Plan 06 prerequisites and every Annex A v2 point/confidence gate are met",
+        "next": "After workspace sync, PR-head run #47558156026 passed; obtain independent review of v3 calibration root-hash binding and four-way split-root disjointness; keep model training/qualification blocked until Plan 06 prerequisites and every Annex A v2 point/confidence gate are met",
         "guard": "Plan Annex A v2 immutable; no train/calibrate/qualify or post-hoc threshold changes"
       },
       {
@@ -3345,15 +3345,15 @@
       "testPath": "tests/wpr-annex-a-v2-hardening.cjs",
       "testRegistered": true,
       "changedSourcePinsUpdated": true,
-      "latestFeatureOrPrRun": 47557992412,
+      "latestFeatureOrPrRun": 47558156026,
       "latestRunConclusion": "success",
       "validationPassed": true,
       "qualificationClaimed": false,
       "next": "request independent review of the v3 calibration-root binding and four-way split-root disjointness; keep this evaluator-only PR separate from model training/qualification; continue the Plan 06 Phase 1 gates",
       "pushValidationRunId": 47557987588,
       "pushValidationRunNumber": 876,
-      "prHeadValidationRunId": 47557992412,
-      "prHeadValidationRunNumber": 877,
+      "prHeadValidationRunId": 47558156026,
+      "prHeadValidationRunNumber": 883,
       "toolingValidationPassed": true,
       "calibrationBindingSchema": "veyra.wpr.population_calibration_binding.r419.v3",
       "splitRootHashPartitions": [
@@ -3363,7 +3363,7 @@
         "final_test"
       ],
       "sourceChangeCommitSha": "0f2b3af0481948bf01f6dc38481d1e59c7883b71",
-      "lastValidatedHeadSha": "e337bdca3d446037ee0a17ee4ea873a9862d5dcb"
+      "lastValidatedHeadSha": "21e1e6292251f5bebbf648d32f38fa5e14d94561"
     },
     "r511StrictHpValidationR549": {
       "status": "pr_open_pr_head_ci_passed_review_pending",
