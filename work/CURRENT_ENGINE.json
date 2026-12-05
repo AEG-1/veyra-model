@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r536_black_sky_volley_r182_rain_queue_audit_validated_merged_main",
+  "status": "phase1_r537_poison_bloom_r182_all_enemy_poison_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -121,10 +121,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R537 should audit the next exact, not-yet-tested R182 pair only where the Engine and skill-rider source define a bounded independent behavior. A suitable next candidate is Poison Bloom/Focus: independently reconstruct the 5v5 action siblings and verify its three-turn all-living-enemy Poison application/reapplication without inferring unresolved poison damage or evasion semantics. Tier 1 synthetic only. Preserve matrix baseline 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R537 tests the exact R182 Archer/Focus 5v5 Poison Bloom envelope, 15 exact target siblings, three-turn all-living-enemy Poison application, reapplication that raises shorter counters to 3 but preserves longer counters, and ally/dead-enemy exclusion. Do not infer unresolved Poison damage or evasion semantics. Tier 1 synthetic only; Oath and 1v1 quarantined. Preserve R522 matrix baseline 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting/qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_r522_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_r536_r537_poison_bloom_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -779,6 +779,37 @@
       "prHeadValidationRunId": 47541906117,
       "postMergeValidationRunId": 47541993742,
       "mergeCommitSha": "e2a64f016eec5845c8e00e096927e1c5a3b7b47e"
+    },
+    "r537PoisonBloomAudit": {
+      "branch": "work/r537-poison-bloom-r182-all-enemy-poison-audit",
+      "testPath": "tests/independent-sibling-audit-poison-bloom-r182-r537.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Poison Bloom",
+        "className": "Archer",
+        "resource": "Focus",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 12
+      },
+      "wrongResource": "Oath",
+      "oneVOneTested": true,
+      "poison": {
+        "turns": 3,
+        "recipientScope": "all living enemies",
+        "reapplication": "max(existingTurns,3)",
+        "alliesExcluded": true,
+        "deadEnemiesExcluded": true
+      },
+      "poisonDamageFormulaProven": false,
+      "evasionSemanticsProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -2441,6 +2472,54 @@
       "prHeadValidationRunId": 47541906117,
       "postMergeValidationRunId": 47541993742,
       "mergeCommitSha": "e2a64f016eec5845c8e00e096927e1c5a3b7b47e"
+    },
+    "r182PoisonBloomAuditR537": {
+      "schema": "veyra.r537.poison_bloom_r182_all_enemy_poison_audit.v1",
+      "testPath": "tests/independent-sibling-audit-poison-bloom-r182-r537.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Poison Bloom",
+        "className": "Archer",
+        "resource": "Focus",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 12,
+        "transition": "R182 +25 post-action gain"
+      },
+      "wrongResourceRoot": {
+        "resource": "Oath",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "poison": {
+        "allLivingEnemies": true,
+        "durationTurns": 3,
+        "application": "max(existingTurns,3)",
+        "reapplication": "refresh to at least 3; preserve longer counter",
+        "allySideExcluded": true,
+        "deadTargetsExcluded": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true,
+      "poisonDamageFormulaProven": false,
+      "evasionSemanticsProven": false
     }
   }
 }
