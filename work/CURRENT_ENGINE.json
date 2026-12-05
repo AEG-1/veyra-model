@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r541_fireball_r182_splash_audit_validated_merged_main",
+  "status": "phase1_r542_mirror_aegis_r182_counter_primitive_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -126,10 +126,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R542 should audit the exact R182 Magic Knight/Runic Energy 5v5 Mirror Aegis action candidates and the standalone `mirrorAegisCounter` amount primitive. Verify 15 candidate siblings from three positive synthetic roots, wrong-resource/1v1 quarantine, explicit counter formula inputs and half-up rounding. The current attack Engine does not call `mirrorAegisCounter`; do not claim skill activation, trigger probability, automatic target selection, or an integrated counter lifecycle. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R542 audits the exact R182 Magic Knight/Runic Energy 5v5 Mirror Aegis action candidates and the standalone mirrorAegisCounter amount primitive. Verify 15 candidate siblings from three positive synthetic roots, wrong-resource/1v1 quarantine, explicit counter formula inputs and half-up rounding. The current attack Engine does not call mirrorAegisCounter; do not claim skill activation, trigger probability, automatic target selection, or an integrated counter lifecycle. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -983,6 +983,38 @@
       "prHeadValidationRunId": 47546318305,
       "postMergeValidationRunId": 47546427930,
       "mergeCommitSha": "de11c2823f545faf07a1989dff95504269792a88"
+    },
+    "r542MirrorAegisAudit": {
+      "branch": "work/r542-mirror-aegis-r182-counter-primitive-audit",
+      "testPath": "tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Mirror Aegis",
+        "className": "Magic Knight",
+        "resource": "Runic Energy",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 10
+      },
+      "wrongResource": "Arcane Charge",
+      "oneVOneTested": true,
+      "counterPrimitive": {
+        "name": "mirrorAegisCounter",
+        "defaultCounterMultiplier": 10,
+        "defaultGlobalMultiplier": 0.5,
+        "halfUp": true
+      },
+      "engineIntegration": false,
+      "activationProven": false,
+      "triggerRateProven": false,
+      "targetSelectionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -2951,6 +2983,66 @@
       "prHeadValidationRunId": 47546318305,
       "postMergeValidationRunId": 47546427930,
       "mergeCommitSha": "de11c2823f545faf07a1989dff95504269792a88"
+    },
+    "r182MirrorAegisAuditR542": {
+      "schema": "veyra.r542.mirror_aegis_r182_counter_primitive_audit.v1",
+      "testPath": "tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Mirror Aegis",
+        "className": "Magic Knight",
+        "resource": "Runic Energy",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 10,
+        "transition": "R182 +25 post-action gain"
+      },
+      "wrongResourceRoot": {
+        "resource": "Arcane Charge",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "counterPrimitive": {
+        "name": "mirrorAegisCounter",
+        "source": "src/core/effects.js",
+        "formula": "roundHalfUp(balancedDamageBase × counterMultiplier × outgoingMultiplier × targetDamageTakenMultiplier × globalDamageMultiplier)",
+        "defaults": {
+          "counterMultiplier": 10,
+          "outgoingMultiplier": 1,
+          "targetDamageTakenMultiplier": 1,
+          "globalDamageMultiplier": 0.5
+        },
+        "halfUpProbe": {
+          "unrounded": 5.5,
+          "rounded": 6
+        },
+        "scaledProbe": {
+          "input": 1320
+        }
+      },
+      "engineIntegration": false,
+      "activationProven": false,
+      "triggerRateProven": false,
+      "targetSelectionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
