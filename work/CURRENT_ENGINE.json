@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r523_r187_sanctified_breach_audit_validated_merged_main",
+  "status": "phase1_r524_aegis_candidate_envelope_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -89,7 +89,8 @@
     "reviveSiblingAudit": "passed exact, missing-sibling and shield-overlap cases in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "healAuditBoundary": "passed caller-supplied-multiplier quarantine canary in PR-head run 47482852244 and post-merge main run 47482911118",
     "matrixRowAudit": "passed: all 174 rows independently reconstructed; 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved",
-    "sanctifiedBreachR187": "passed: two exact 5v5 Grace/Zeal roots, 10 recipient checks; wrong resource, active party-AP stacking and four-living-recipient canaries quarantined"
+    "sanctifiedBreachR187": "passed: two exact 5v5 Grace/Zeal roots, 10 recipient checks; wrong resource, active party-AP stacking and four-living-recipient canaries quarantined",
+    "aegisR448R182CandidateAudit": "passed: four exact Paladin/Oath roots, 180 target/recipient-set candidate combinations, wrong-resource/missing/extra/duplicate/malformed-link canaries; effect activation and shield redirects explicitly not proven"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -109,10 +110,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R524 independently audits bounded R448/R182 Aegis 5v5 candidate/envelope combinations only. Next inspect effect activation's attack-resolution/Paladin-survival dependency and keep actual protection activation plus future shield-redirection shield-layer interactions conditional absent an independently resolved exchange. Preserve matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; Heal and generic support remain quarantined; complete domains remain 0/960; Tier0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Inspect the exact R182/R447 Divine Barrier 5v5 Grace action envelope: independently reconstruct living same-side recipient set, mode/roster gate, exact resource/token/turn contract and pre-existing shield-layer preconditions. Audit candidates/envelopes only if fully supported; shield application remains conditional until attack outcome and shield-layer interaction are proven. Heal and generic support outside R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_candidates_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -120,16 +121,16 @@
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
     "mergedMainCommit": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
-    "sourceIntegrityCI": "74/74 passed in R523 PR-head run 47489141782 and post-merge main run 47489199049",
-    "threeDeterministicBuilds": "passed in R523 PR-head run 47489141782 and post-merge main run 47489199049",
-    "generatedOutputHashChecks": "passed in R523 PR-head run 47489141782 and post-merge main run 47489199049",
-    "modularSmokeAndEquivalenceTests": "passed in R523 PR-head run 47489141782 and post-merge main run 47489199049, including all prior R516/R519/R520/R521, R517 Revive, R518 Heal boundary, R522 matrix and R523 Sanctified Breach tests",
+    "sourceIntegrityCI": "74/74 passed in R524 PR-head run 47489716066 and post-merge main run 47489771602",
+    "threeDeterministicBuilds": "passed in R524 PR-head run 47489716066 and post-merge main run 47489771602",
+    "generatedOutputHashChecks": "passed in R524 PR-head run 47489716066 and post-merge main run 47489771602",
+    "modularSmokeAndEquivalenceTests": "passed in R524 PR-head run 47489716066 and post-merge main run 47489771602, including 180 Aegis candidate/envelope combinations and all preceding R516/R519/R520/R521/R517/R518/R522/R523 tests",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
     "activationAuthorized": false,
     "verificationPullRequest": 17,
-    "postMergeWorkflowRunId": 47489199049,
+    "postMergeWorkflowRunId": 47489771602,
     "phase1PullRequest": {
       "number": 18,
       "url": "https://github.com/AEG-1/veyra-model/pull/18",
@@ -172,8 +173,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "35b8a8a6daef36aa147b3cf470f9ab4932a7fd89",
-    "latestPostMergeWorkflowRunId": 47489443010,
+    "latestMergedMainCommit": "2cd5149f912cc6534c1eb345499de90cede9a249",
+    "latestPostMergeWorkflowRunId": 47489771602,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -278,29 +279,17 @@
     },
     "r524AegisCandidateAudit": {
       "branch": "work/r524-aegis-intervention-r448-audit",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "pullRequest": 35,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/35",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "2cd5149f912cc6534c1eb345499de90cede9a249",
+      "prHeadValidationRunId": 47489716066,
+      "postMergeValidationRunId": 47489771602,
+      "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-aegis-intervention-r524.cjs",
-      "rootCount": 5,
-      "exactPositiveRoots": 4,
-      "expectedCandidateCounts": [
-        50,
-        50,
-        30,
-        50
-      ],
-      "exactCandidateCount": 180,
-      "wrongResourceRoots": 1,
-      "canaries": [
-        "missing_recipient_candidate",
-        "extra_recipient_candidate",
-        "duplicate_recipient_candidate",
-        "malformed_aegis_link"
-      ],
-      "scope": "R448 recipient enumeration plus R447 envelope and R182 5v5 Oath/0-to-25 resource scope; Paladin actor",
-      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
-      "effectActivationProven": false,
-      "shieldRedirectProven": false
+      "validationPending": false,
+      "pullRequestPending": false
     }
   },
   "phase1InventoryEvidence": {
@@ -1219,7 +1208,12 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "prHeadValidationRunId": 47489716066,
+      "postMergeValidationRunId": 47489771602,
+      "pullRequest": 35,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/35",
+      "mergeCommitSha": "2cd5149f912cc6534c1eb345499de90cede9a249"
     }
   }
 }
