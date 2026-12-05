@@ -109,7 +109,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Inspect Aegis Intervention's R448 recipient-set enumeration, shield-ledger checks and R447 envelope for a bounded independently auditable target/effect domain. Require complete explicit shield, protection and recipient state; add fail-closed missing/extra/duplicate recipient-set and shield-layer canaries. Heal, generic support outside exact R187 Sanctified Breach and incomplete Aegis rows remain quarantined. Matrix counts stay 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R524 active-actor Stun positive/malformed/missing-state boundaries are merged and validated in the existing R521 test. Inspect Aegis Intervention's R448 recipient-set enumeration, shield-ledger checks and R447 envelope for a bounded independently auditable target/effect domain. Require complete explicit shield, protection and recipient state; add fail-closed missing/extra/duplicate recipient-set and shield-layer canaries. Heal, generic support outside exact R187 Sanctified Breach and incomplete Aegis rows remain quarantined. Matrix counts stay 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_merged_main",
@@ -172,8 +172,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "a5daa70ddc57326baa23f12920840264977bdfa8",
-    "latestPostMergeWorkflowRunId": 47489199049,
+    "latestMergedMainCommit": "35b8a8a6daef36aa147b3cf470f9ab4932a7fd89",
+    "latestPostMergeWorkflowRunId": 47489443010,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -1101,6 +1101,47 @@
       "pullRequest": 33,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/33",
       "mergeCommitSha": "a5daa70ddc57326baa23f12920840264977bdfa8"
+    },
+    "activeActorStunBoundaryR524": {
+      "schema": "veyra.r524.active_actor_stun_decision_boundary.v1",
+      "testPath": "tests/independent-sibling-audit-r182-classes-r521.cjs",
+      "fixture": "R521 Cleric/Grace exact R182 5v5 root; same two declared attack skills; existing registered smoke test path",
+      "canaries": [
+        {
+          "case": "positive_active_actor_stun",
+          "expected": "root_rejected_before_legal_action_generation",
+          "errorCode": "STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED"
+        },
+        {
+          "case": "malformed_active_actor_stun",
+          "expected": "fail_closed",
+          "errorCode": "STRATEGY_STUN_STATE_INVALID"
+        },
+        {
+          "case": "missing_active_actor_stun",
+          "expected": "unknown_status_gate_no_candidates_independent_per_skill_quarantine",
+          "reasonCode": "unknown_availability_gate"
+        }
+      ],
+      "missingStateAuditReason": "actor_stun_turn_state_unknown",
+      "actorLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "statisticalIndependenceClaimed": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "pullRequest": 34,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/34",
+      "branch": "work/r524-active-actor-stun-boundary",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "35b8a8a6daef36aa147b3cf470f9ab4932a7fd89",
+      "pushValidationRunId": 47489352902,
+      "prHeadValidationRunId": 47489356229,
+      "postMergeValidationRunId": 47489443010,
+      "validationConclusion": "success",
+      "validationPending": false,
+      "mergePending": false
     }
   }
 }
