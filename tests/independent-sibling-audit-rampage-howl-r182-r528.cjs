@@ -96,7 +96,7 @@ const rng=seed=>new api.triggers.RandomStream(seed);
 const fullTransition={gain:25,max:100,consumeAtMax:true,gainOnlyIfAlive:true};
 function execute(resource,seed,evaded=false){
  const actor=fighter({id:'berserker',side:'ally',className:'Berserker',resource});
- const target=fighter({id:'defender',side:'enemy',className:'Paladin',attack:100,evadeChance:evaded?1:0});
+ const target=fighter({id:'defender',side:'enemy',className:evaded?null:'Paladin',attack:100,evadeChance:evaded?1:0});
  const result=api.engine.resolveAttack({attacker:actor,defender:target,skill:{name:SKILL},eventKey:'r528-'+resource+'-'+seed,rng:rng(seed),
   resourceTransition:fullTransition,riderOutcomes:{},procConfig:[],combatants:[actor,target]});
  return {actor,target,result};
