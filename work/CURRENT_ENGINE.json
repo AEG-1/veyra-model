@@ -105,7 +105,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue expanding the bounded 5v5 ordinary-attack audit across additional exact R182 pairs/classes where canonical rules and envelopes support complete reconstruction. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules fully determine the full candidate set. Expand root clusters across supported status/effect and action-composition axes. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue broadening the bounded 5v5 ordinary-attack audit across remaining exact R182 skill/resource pairs and classes where canonical rules and envelopes fully determine candidates. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules determine exhaustive sets. Expand root clusters across supported status/effect and action-composition axes. Complete domains 0/960; Tier 0 roots 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_matrix_provider_scheduler_roots_feature_boundaries_r514_and_r516_5v5_sibling_audits_merged_main",
@@ -189,6 +189,13 @@
       "mergeCommitSha": "55f7ec90b64b75e509ad0ca5d70573f560371808",
       "latestPassingValidationRunId": 47481684688,
       "postMergeValidationRunId": 47481746740
+    },
+    "r517R182PairAudit": {
+      "branch": "work/r516-r182-pair-audits-rebased",
+      "validationPending": true,
+      "mergePending": true,
+      "testPath": "tests/independent-sibling-audit-r182-pairs-r517.cjs",
+      "supplementalToMergedR516": true
     }
   },
   "phase1InventoryEvidence": {
@@ -533,6 +540,65 @@
       "pullRequest": 23,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/23",
       "mergeCommitSha": "55f7ec90b64b75e509ad0ca5d70573f560371808"
+    },
+    "r182FiveVFivePairAuditSupplement": {
+      "schema": "veyra.r517.r182_5v5_pair_scope_audit.v1",
+      "testPath": "tests/independent-sibling-audit-r182-pairs-r517.cjs",
+      "mode": "5v5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "completePairs": [
+        {
+          "className": "Berserker",
+          "skill": "Skullsplitter",
+          "resource": "Rage",
+          "evidence": "R182"
+        },
+        {
+          "className": "Berserker",
+          "skill": "Power Slash",
+          "resource": "Rage",
+          "evidence": "R182"
+        },
+        {
+          "className": "Warrior",
+          "skill": "Ironclad Strike",
+          "resource": "Rage",
+          "evidence": "R182"
+        },
+        {
+          "className": "Warrior",
+          "skill": "Warrior Aura",
+          "resource": "Rage",
+          "evidence": "R182"
+        }
+      ],
+      "negativeScopeCase": {
+        "className": "Berserker",
+        "skill": "Skullsplitter",
+        "suppliedResource": "Oath",
+        "requiredResource": "Rage",
+        "quarantined": true,
+        "reason": "exact_skill_resource_mode_pair_not_established",
+        "independentSiblingRetained": {
+          "skill": "Power Slash",
+          "resource": "Oath",
+          "evidence": "R182"
+        }
+      },
+      "exactReturnedSiblings": 25,
+      "completeExpectedSiblings": 25,
+      "quarantinedSkillCount": 1,
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
