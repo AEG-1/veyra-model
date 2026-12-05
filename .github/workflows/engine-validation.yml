@@ -125,6 +125,8 @@ jobs:
           node --check dist/veyra-headless-runtime-r508.cjs
       - name: Run module smoke and equivalence tests
         run: npm run test:smoke
+      - name: Profile Annex A v2 WPR bootstrap scale
+        run: npm run benchmark:wpr:v2 -- --rows=20000 --clusters=2000 --replicates=10
       - name: Confirm release build remains fail-closed
         shell: bash
         run: |
