@@ -18,9 +18,9 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2016064,
+    "sourceBytes": 2039219,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed on merged main after provenance guard",
+    "integrityChecks": "74/74 passed in PR #18 validation run 47476845834; not yet merged",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -31,10 +31,8 @@
     },
     "browserDecisionKernel": {
       "path": "dist/veyra-player-decision-kernel-r508.js",
-      "bytes": 907353,
-      "sha256": "d4da9b5130fca853ed9f67c7d445d986770c6f039f0272a7bba1b5b700d74674",
-      "gzipBytes": 197589,
-      "gzipSha256": "b135455c4c5e1c85c7427cb07fed6218ed69a9275c8e09c9d7bab7fc94fe045b",
+      "bytes": 907314,
+      "sha256": "ebf47c0ed329d4edb2d9c4ea1ba7371c28187cf9db82b6ec288a6c220d2cb63d",
       "format": "browser_iife",
       "nodeBuiltins": false,
       "trainingPipelineIncluded": false,
@@ -44,8 +42,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1601839,
-      "sha256": "9f594a821576e17ccaf6829ad247ed1290df20107ebb38bd19d8f5266147ec00",
+      "bytes": 1624994,
+      "sha256": "28e0d3a2c34d0fb891294da32dbdcdecb7174faff9360b5d22a5976995c6d61b",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -81,11 +79,11 @@
     "originalR508Syntax": "passed",
     "originalR508Fast": "107/107",
     "originalR508Slow": "76/76",
-    "moduleIntegrity": "74/74",
-    "headlessSmoke": "passed",
-    "browserDecisionSmoke": "passed",
-    "modelInferenceEquivalence": "passed",
-    "uiSafetySmoke": "passed",
+    "moduleIntegrity": "74/74 passed in PR #18 CI",
+    "headlessSmoke": "passed in PR #18 CI",
+    "browserDecisionSmoke": "passed in PR #18 CI",
+    "modelInferenceEquivalence": "passed in PR #18 CI",
+    "uiSafetySmoke": "passed in PR #18 CI",
     "productionUserscriptEmitted": false
   },
   "qualification": {
@@ -106,17 +104,17 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 offline: finish the 12-class × 1v1/5v5 action/resource/availability matrix by row classification; complete arbitrary-actor inventory/availability; bind native scheduler/initiative/phase and full decision state; generate independent root clusters and prove every legal sibling. Do not wait for captures or open the pinned dataset before Gate D.",
+  "nextWorkItem": "Continue Plan 06 Phase 1: bind each decision root to native interleaved scheduler order/cursor/cycle eligibility/phase and full known decision-time state; then generate independent root clusters/seeds and audit every legal sibling. No capture prerequisite; pinned dataset remains closed until Gate D.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_inventory_provenance_guard_merged_and_ci_verified",
+    "state": "phase1_matrix_and_actor_loadout_manifests_validated_in_open_pr18",
     "registeredModules": 74,
     "registeredSourceBytes": 2016064,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "9d9c2c309f1d0cb3976995ff253a5e880cc5e468",
+    "mergedMainCommit": "0851de85f0500fd23fca52794d6a46b4156f74cb",
     "sourceIntegrityCI": "passed",
     "threeDeterministicBuilds": "passed",
     "generatedOutputHashChecks": "passed",
@@ -125,8 +123,16 @@
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
     "activationAuthorized": false,
-    "verificationPullRequest": 16,
-    "postMergeWorkflowRunId": 47474632155
+    "verificationPullRequest": 17,
+    "postMergeWorkflowRunId": 47475336357,
+    "phase1PullRequest": {
+      "number": 18,
+      "url": "https://github.com/AEG-1/veyra-model/pull/18",
+      "branch": "work/r509-phase1-action-domain-matrix",
+      "state": "open",
+      "latestPassingValidationRunId": 47476845834,
+      "merged": false
+    }
   },
   "phase1InventoryEvidence": {
     "source": "data/skill_book.json",
@@ -154,5 +160,58 @@
     ],
     "policy": "quarantine only exact incomplete rows/envelopes and continue independent work; never promote reference or Tier 1 assumptions to Tier 0",
     "acceptance": "independent audit reproduces root identity, inventory, scheduler context, every legal sibling and root-cluster independence; unknown/private/future-field canaries pass"
+  },
+  "phase1Progress": {
+    "actionDomainMatrix": {
+      "schema": "veyra.phase1.class_mode_action_availability_matrix.r509.v1",
+      "classes": 12,
+      "classSkillMemberships": 87,
+      "modes": [
+        "1v1",
+        "5v5"
+      ],
+      "rows": 174,
+      "evidenceTier": "TIER1_DIAGNOSTIC_ONLY",
+      "qualificationEligible": false,
+      "sha256": "90816cfdea75152f3dcc3a9cdeaac381d07a06dc7d92af14df2a587594841fb8",
+      "validationRunId": 47476845834
+    },
+    "actorInventory": {
+      "provider": "R510 explicit actor-bound synthetic loadout manifests",
+      "completeRosterManifestSetRequired": true,
+      "boundFields": [
+        "actorId",
+        "className",
+        "side",
+        "mode",
+        "scenarioId",
+        "initialStateCluster",
+        "seed",
+        "skillNames",
+        "classKitSha256"
+      ],
+      "manifestSetIncludedInDecisionStateDigest": true,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutAuthenticated": false,
+      "tier0Eligible": false,
+      "referenceKitFallbackClearlyLabelled": true,
+      "validationRunId": 47476845834
+    },
+    "strictCallbackBinding": {
+      "digest": "Engine sha256Hex",
+      "decisionBindingEchoRequired": true,
+      "validationRunId": 47476845834
+    },
+    "schedulerBoundRoots": {
+      "implemented": false
+    },
+    "independentRootClusters": {
+      "implemented": false
+    },
+    "exhaustiveLegalSiblingAudit": {
+      "implemented": false
+    },
+    "completeDomains": 0,
+    "tier0RootsAdmitted": 0
   }
 }
