@@ -12,7 +12,8 @@
     "build:kernel": "node scripts/build-headless-runtime.js kernel",
     "test:browser": "node tests/browser-decision-kernel-smoke.cjs",
     "test:inference": "node tests/model-inference-equivalence.cjs",
-    "test:ui": "node tests/ui-panel-smoke.cjs"
+    "test:ui": "node tests/ui-panel-smoke.cjs",
+    "benchmark:wpr:v2": "node scripts/benchmark-wpr-v2-scale.cjs"
   },
   "engines": {
     "node": ">=18"
