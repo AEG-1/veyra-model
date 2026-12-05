@@ -154,6 +154,8 @@ const model = {
   assert.equal(summary.probabilityAudit.clippedPredictionCount, 2);
   assert.equal(summary.probabilityAudit.minimumUnclippedPrediction, 0);
   assert.equal(summary.probabilityAudit.maximumUnclippedPrediction, 1);
+  assert.equal(summary.calibrationFitConverged, true,
+    'the metric fixture must exercise a converged calibration slope/intercept fit');
 
   // Independent reference calculations for the principal WPR scoring rules.
   const epsilon = 1e-6;
@@ -208,6 +210,17 @@ const model = {
   assert.equal(a.eceAdaptive20, b.eceAdaptive20, 'adaptive ECE must not depend on row ordering');
   assert.deepEqual(a.adaptive20Binning, b.adaptive20Binning);
   assert.equal(a.adaptive20Binning.tiesPreserved, true);
+  const tieGroups = new Map();
+  for (const row of tied) {
+    const group = tieGroups.get(row.p) || { count: 0, positives: 0 };
+    group.count++;
+    group.positives += row.y;
+    tieGroups.set(row.p, group);
+  }
+  const referenceAdaptive = [...tieGroups].reduce((sum, [probability, group]) =>
+    sum + group.count / tied.length * Math.abs(probability - group.positives / group.count), 0);
+  assert.ok(Math.abs(a.eceAdaptive20 - referenceAdaptive) < 1e-12);
+  assert.ok(Math.abs(a.eceAdaptive50 - referenceAdaptive) < 1e-12);
 }
 
 {
@@ -235,6 +248,29 @@ const model = {
   assert.equal(first.invalidReplicates, 0);
   assert.equal(first.minimumValidReplicates, 24);
   assert.ok(first.attemptedReplicates >= 24);
+}
+
+
+{
+  const rows = [];
+  for (let bin = 0; bin < 50; bin++) {
+    const p = (bin + 0.5) / 50;
+    const positives = Math.round(p * 1000);
+    for (let index = 0; index < 1000; index++) {
+      rows.push({
+        y: index < positives ? 1 : 0,
+        p,
+        cluster: 'gap-root-' + bin + '-' + Math.floor(index / 10)
+      });
+    }
+  }
+  const summary = gate.summarizeWprMetricsV2(rows);
+  assert.equal(summary.count, 50000);
+  assert.equal(summary.calibrationGapBinCount50, 50);
+  assert.ok(Number.isFinite(summary.maxAbsCalibrationGap50));
+  assert.ok(summary.maxAbsCalibrationGap50 <= 0.001,
+    '50-bin maximum gap must be computed only across bins with at least 1,000 observations');
+  assert.equal(summary.adaptive50Binning.effectiveBinCount, 50);
 }
 
 const artifactHashes = {
