@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r555_validated_pr68_open_unmerged",
+  "status": "phase1_r556_validated_pr69_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by reconciling the 174-row action-domain matrix with the now-expanded R182/R188/R190 Tier 1 sibling receipts, identifying still-uncovered exact skill/resource/mode rows and their full target/state constraints. Prioritize any pair whose source evidence is strong but independent sibling proof is missing; keep class/resource mappings, actor inventories and unknown gates explicitly Tier 1 or unresolved unless independently sourced. PRs #63–#68 remain stacked and unmerged; latest PR #68 head passed run #846. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by extending explicit actor-bound root/provider receipts across the remaining supported class × mode × action domains, with particular focus on unresolved Heal/support targets, event-time outcome inputs, and any native scheduler/availability gaps. Reconcile the 174-row matrix only from canonical/rule-derived evidence; keep all R182/R188/R189/R190 Tier 1 receipts, class/resource assumptions, and actor inventory provenance explicitly bounded. R556 verified three separately identified root clusters, six distinct decision-state receipts and 30 exact Warrior Aura/Rage 5v5 siblings, but does not claim statistical independence. PRs #63–#69 remain stacked, open and unmerged; R555 latest head passed #848 and R556 code head passed #851; PR #69 exact metadata-updated head validation pending. Matrix remains 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Reconcile actor-bound root/sibling receipts with the full 174-row matrix and identify remaining exact skill/resource/mode pairs or action kinds lacking independent proof; preserve unknown and Tier 1 status.",
+        "next": "Extend explicit actor-bound root receipts across unresolved Heal/support target domains and event-time inputs; continue separate ancestry cohorts without statistical-independence claims.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Reconcile all R182/R188/R189/R190 pair coverage to the 174-row ledger; do not promote rows from kit membership or Tier 1 synthetic receipts alone."
+        "next": "Preserve the 174-row 0/6/90/78 baseline. Reconcile remaining unresolved Heal/support target/effect requirements and exact actor-state availability gates; do not promote Tier 1 resource pairs or reference kit membership."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -1227,7 +1227,19 @@
       "statisticalIndependenceClaimed": false,
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
-      "validationRunId": 47477764650
+      "validationRunId": 47477764650,
+      "separatelyIdentifiedRootClusters": 3,
+      "decisionReceipts": 6,
+      "independentSiblingAuditReceipts": 6,
+      "exactWarriorAuraRageSiblingMatches": 30,
+      "separateScenarioIdentities": true,
+      "separateInitialStateClusterIdentities": true,
+      "distinctDecisionStateSignaturesAcrossReceipts": true,
+      "testPath": "tests/phase1-r556-separated-root-cluster-receipts.cjs",
+      "pullRequest": 69,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/69",
+      "codeHeadSha": "3010a8f083921291c7213ef78a4d14f367fd396d",
+      "codeHeadValidationRunId": 47556885154
     },
     "exhaustiveLegalSiblingAudit": {
       "implemented": true,
@@ -3546,6 +3558,45 @@
       "domainCompletenessClaimed": false,
       "rootAdmissionEnabled": false,
       "validationRunId": 47555310334
+    },
+    "r556SeparatedRootClusterReceipts": {
+      "schema": "veyra.r556.separated_root_cluster_receipts.v1",
+      "status": "validated_code_head_pr_open_draft",
+      "pullRequest": 69,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/69",
+      "branch": "work/phase1-r556-separate-root-cluster-receipts",
+      "testPath": "tests/phase1-r556-separated-root-cluster-receipts.cjs",
+      "mode": "5v5",
+      "skill": "Warrior Aura",
+      "resource": "Rage",
+      "clusters": 3,
+      "rootsPerCluster": 2,
+      "decisionReceipts": 6,
+      "actorBoundTier1ManifestsPerRoot": 10,
+      "distinctSeeds": 6,
+      "distinctDecisionStateDigests": 6,
+      "exactSiblingMatches": 30,
+      "livingEnemyTargetsPerRoot": 5,
+      "missingExtraDuplicateUnverified": 0,
+      "separateInitialStateClusterIdentities": true,
+      "statisticalIndependenceClaimed": false,
+      "classResourceMappingInferred": false,
+      "actorLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "domainCompletenessClaimed": false,
+      "codeHeadSha": "3010a8f083921291c7213ef78a4d14f367fd396d",
+      "validation": {
+        "runId": 47556885154,
+        "runNumber": 851,
+        "conclusion": "success",
+        "sourceHashes": "74/74 passed",
+        "deterministicBuilds": "all targets passed",
+        "smokeEquivalence": "passed including R556",
+        "releaseBuildFailClosed": "passed",
+        "legacyMonolith": "skipped_not_committed"
+      }
     }
   }
 }
