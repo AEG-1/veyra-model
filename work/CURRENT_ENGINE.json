@@ -110,7 +110,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Inspect the exact R182/R447 Divine Barrier 5v5 Grace action envelope: independently reconstruct living same-side recipient set, mode/roster gate, exact resource/token/turn contract and pre-existing shield-layer preconditions. Audit candidates/envelopes only if fully supported; shield application remains conditional until attack outcome and shield-layer interaction are proven. Heal and generic support outside R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R525 audits Divine Barrier R182 5v5 Grace action/envelope candidates plus shield grant readiness/atomicity and recipient-relative expiry under explicit synthetic inputs only. Continue to other exact source/rule envelopes only if target/effect/availability can be independently reconstructed. Actual shield activation remains conditional on resolved attack and Saint survival; no simulated outcome or shield absorption is claimed. Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier0 roots 0. No fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_candidates_merged_main",
@@ -290,6 +290,31 @@
       "testPath": "tests/independent-sibling-audit-aegis-intervention-r524.cjs",
       "validationPending": false,
       "pullRequestPending": false
+    },
+    "r525DivineBarrierAudit": {
+      "branch": "work/r525-divine-barrier-r182-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-divine-barrier-r525.cjs",
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactActionCandidates": 15,
+      "wrongResourceRoot": 1,
+      "oneVOneNegativeScopeTested": true,
+      "shieldGrantReadinessCanaries": [
+        "missing_divineBarrierLayer",
+        "preexisting_aggregate_shield"
+      ],
+      "batchAtomicityTested": true,
+      "syntheticShieldGrantInput": 15,
+      "syntheticShieldGrantAmount": 3,
+      "recipientExpiryClocks": {
+        "self": 1,
+        "teammate": 2
+      },
+      "actualCombatOutcomeProven": false,
+      "actualShieldAbsorptionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
     }
   },
   "phase1InventoryEvidence": {
@@ -1214,6 +1239,62 @@
       "pullRequest": 35,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/35",
       "mergeCommitSha": "2cd5149f912cc6534c1eb345499de90cede9a249"
+    },
+    "r182DivineBarrierAuditR525": {
+      "schema": "veyra.r525.divine_barrier_r182_candidate_and_layer_audit.v1",
+      "testPath": "tests/independent-sibling-audit-divine-barrier-r525.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactActionCandidates": 15,
+      "candidatesPerPositiveRoot": 5,
+      "recipientsPerAction": 5,
+      "exactPair": {
+        "skill": "Divine Barrier",
+        "className": "Saint",
+        "resource": "Grace",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 12,
+        "turnBonus": 1,
+        "source": "R182/R447"
+      },
+      "wrongResourceRoot": {
+        "resource": "Oath",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5 scope only"
+      },
+      "explicitShieldStateRequired": true,
+      "preexistingShieldBlocked": true,
+      "batchGrantAtomicity": true,
+      "syntheticEffectPrimitive": {
+        "targetDamageDealt": 15,
+        "rate": 0.2,
+        "shieldAdded": 3,
+        "actualAttackSimulated": false
+      },
+      "recipientExpiry": {
+        "casterOwnerTurns": 1,
+        "teammateOwnerTurns": 2,
+        "clock": "recipient_owner_turn_start"
+      },
+      "actualCombatOutcomeProven": false,
+      "actualActivationProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
