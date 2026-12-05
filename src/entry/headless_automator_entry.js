@@ -658,6 +658,18 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
       modeRestrictions: 'R188/R190 Judgment Bash scope uses exact 1v1/5v5 roster counts and Oath pair',
       skillSpecificRestrictions: 'R441 canonical skill/rider catalog has no additional generic activation predicate'
     };
+    const stunTurnsPresent = Object.prototype.hasOwnProperty.call(actor || {}, 'stunTurns');
+    const stunTurns = actor?.stunTurns;
+    const stunStatusRestriction = !stunTurnsPresent
+      ? UNKNOWN(skillEvidence.statusRestrictions, 'actor.stunTurns is missing; missing is not zero')
+      : stunTurns === null
+        ? UNKNOWN(skillEvidence.statusRestrictions, 'actor.stunTurns is explicitly null; null is not zero')
+        : typeof stunTurns !== 'number' || !Number.isFinite(stunTurns)
+            || !Number.isSafeInteger(stunTurns) || stunTurns < 0
+          ? UNKNOWN(skillEvidence.statusRestrictions, 'actor.stunTurns is malformed; an explicit finite nonnegative integer is required')
+          : stunTurns === 0
+            ? SAT(skillEvidence.statusRestrictions)
+            : BLOCKED(skillEvidence.statusRestrictions, `actor has ${stunTurns} pending Stun charge(s)`);
     const gates = {
       cooldown: NA(skillEvidence.cooldown),
       charges: NA(skillEvidence.charges),
@@ -665,11 +677,7 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
       resourceReadiness: skill.ultimate
         ? NA('Native action catalog enforces full-meter ultimate readiness; provider does not duplicate it')
         : UNKNOWN(skillEvidence.resourceReadiness, `resource readiness for ${skill.name} requires an exact native skill/resource pair; missing identity is unknown`),
-      statusRestrictions: Number.isSafeInteger(actor?.stunTurns) && actor.stunTurns === 0
-        ? SAT(skillEvidence.statusRestrictions)
-        : Number.isSafeInteger(actor?.stunTurns) && actor.stunTurns > 0
-          ? BLOCKED(skillEvidence.statusRestrictions, `actor has ${actor.stunTurns} pending Stun charge(s)`)
-          : UNKNOWN(skillEvidence.statusRestrictions, 'actor.stunTurns must be an explicit integer; missing is not zero'),
+      statusRestrictions: stunStatusRestriction,
       modeRestrictions: skill.name !== 'Judgment Bash'
         ? NA(skillEvidence.modeRestrictions)
         : offlineSelfPlayValidRosterModeR500(roster, mode) && counts
@@ -888,8 +896,9 @@ function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
   const actorRows = roster.filter(unit => String(unit?.id ?? '') === normalizedActorId);
   if (actorRows.length !== 1) throw new TypeError('scheduler-bound root actor must occur exactly once in the complete roster');
   const actor = actorRows[0];
-  if (actor.slotVacant === true || actor.alive !== true || !(Number(actor.hp) > 0)) {
-    throw new TypeError('scheduler-bound root actor must be a living, non-vacant combatant');
+  if (actor.slotVacant === true || actor.alive !== true
+      || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp) || actor.hp <= 0) {
+    throw new TypeError('scheduler-bound root actor must have explicit finite positive numeric HP and be living/non-vacant');
   }
   if (typeof phase !== 'string' || !phase.trim()) {
     throw new TypeError('scheduler-bound root receipt requires an explicit decision phase');
