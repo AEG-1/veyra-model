@@ -82,7 +82,7 @@ assert.equal(cluster.rootAdmissionEnabled, false);
 assert.equal(cluster.tier0Eligible, false);
 assert.equal(cluster.summary.allLegalSiblingsProven, false);
 assert.equal(cluster.variationReport.actorIds.varied, true);
-assert.equal(cluster.variationReport.actorClasses.varied, true);
+assert.equal(cluster.variationReport.skillInventories.varied, true);
 assert.equal(cluster.variationReport.advancedResources.varied, true);
 assert.equal(cluster.variationReport.actorSides.varied, true);
 
