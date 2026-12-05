@@ -78,8 +78,8 @@
       "gzipBytes": 197992
     },
     "dist/veyra-headless-runtime-r508.cjs": {
-      "bytes": 1599572,
-      "sha256": "a1def1102d64531b6ac7450c70e7039f30236573dad14bd4f10e2295aaae62e8",
+      "bytes": 1667497,
+      "sha256": "388cfe92eaf61cd0a29462b9d0bea2645dbcc34ad63a424bd66b409e95733bd1",
       "gzipBytes": 348181
     }
   },

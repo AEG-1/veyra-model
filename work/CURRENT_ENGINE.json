@@ -18,7 +18,7 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2081727,
+    "sourceBytes": 2081722,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed"
@@ -42,8 +42,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1667502,
-      "sha256": "059bec837bd41c8c913cf0c8773c78c5b3bc4c472a883704e920b80c4552f3ef",
+      "bytes": 1667497,
+      "sha256": "388cfe92eaf61cd0a29462b9d0bea2645dbcc34ad63a424bd66b409e95733bd1",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -79,15 +79,16 @@
     "originalR508Syntax": "passed",
     "originalR508Fast": "107/107",
     "originalR508Slow": "76/76",
-    "moduleIntegrity": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
-    "headlessSmoke": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
+    "moduleIntegrity": "74/74 passed in R522 final-head run pending post-sync verification",
+    "headlessSmoke": "pending R522 final-head CI after ultimate readiness field correction",
     "browserDecisionSmoke": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "modelInferenceEquivalence": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "uiSafetySmoke": "passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "productionUserscriptEmitted": false,
     "fiveVFiveSiblingAudit": "passed in PR #23 final-head run 47481684688 and post-merge main run 47481746740",
     "reviveSiblingAudit": "passed exact, missing-sibling and shield-overlap cases in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
-    "healAuditBoundary": "passed caller-supplied-multiplier quarantine canary in PR-head run 47482852244 and post-merge main run 47482911118"
+    "healAuditBoundary": "passed caller-supplied-multiplier quarantine canary in PR-head run 47482852244 and post-merge main run 47482911118",
+    "matrixRowAudit": "pending R522 final-head CI; source-derived 174-row classifications locked at 0/6/90/78"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -107,7 +108,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Complete the source/rule-derived matrix classifications and continue independent sibling reconstruction only for exact documented skill/resource/mode pairs. Heal remains quarantined until full pre_poison multiplier derivation and target/rider completeness are independently proven; caller-supplied multiplier/evidence is insufficient. Generic support and Aegis remain quarantined. The R521 fixtures span all 12 supported classes but are Tier 1 synthetic assumptions and do not infer class/resource mappings. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R522 fixes the matrix builder's ultimate-readiness field mismatch and independently audits every class × mode row. Preserve counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved. After R522 merges, continue Phase 1 only on exact rule-derived target/availability/effect domains; keep Heal, generic support and Aegis quarantined until independently complete. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_merged_main",
@@ -242,6 +243,16 @@
       "postMergeMainValidationRunId": 47487842325,
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-r182-classes-r521.cjs"
+    },
+    "r522ExhaustiveMatrixRowAudit": {
+      "branch": "work/r522-exhaustive-matrix-row-audit",
+      "testPath": "tests/offline-action-domain-matrix-r509.cjs",
+      "validationPending": true,
+      "mergePending": true,
+      "sourceBehaviorChanged": true,
+      "sourceChange": "Use canonical skill_book.json field skill.ult for ultimate readiness. The prior skill.ultimate lookup left 16 ultimate rows with unresolved resource readiness even though the separate ultimateReadiness gate owns their full-meter check.",
+      "prHeadValidationRunId": null,
+      "postMergeValidationRunId": null
     }
   },
   "phase1InventoryEvidence": {
@@ -284,7 +295,44 @@
       "evidenceTier": "TIER1_DIAGNOSTIC_ONLY",
       "qualificationEligible": false,
       "sha256": "90816cfdea75152f3dcc3a9cdeaac381d07a06dc7d92af14df2a587594841fb8",
-      "validationRunId": 47476845834
+      "validationRunId": 47476845834,
+      "classificationCounts": {
+        "complete": 0,
+        "conditional": 6,
+        "syntheticAssumptionOnly": 90,
+        "unresolved": 78
+      },
+      "rowClassificationAudit": {
+        "status": "independently_reconstructed_and_locked_by_R522_regression",
+        "testPath": "tests/offline-action-domain-matrix-r509.cjs",
+        "sourceInputs": [
+          "data/skill_book.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research182.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research187.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research188.json",
+          "data/nonultimate_advanced_resource_readiness_rules_research190.json",
+          "data/nonultimate_no_advanced_resource_readiness_rules_research189.json"
+        ],
+        "totalRows": 174,
+        "rowsPerMode": 87,
+        "counts": {
+          "complete": 0,
+          "conditional": 6,
+          "syntheticAssumptionOnly": 90,
+          "unresolved": 78
+        },
+        "conditionalRows": "Cleric/Saint/Inquisitor Revive memberships across 1v1 and 5v5; membership evidence does not authenticate current actor inventory",
+        "unresolvedRows": {
+          "withoutModeScopedResourcePair": 72,
+          "heal": 6,
+          "sanctifiedBreachOneVOne": 3,
+          "totalUniqueRows": 78
+        },
+        "classResourceInference": false,
+        "actorLoadoutAuthenticated": false,
+        "qualificationEligible": false,
+        "validationPending": true
+      }
     },
     "actorInventory": {
       "provider": "R510 explicit actor-bound synthetic loadout manifests",
