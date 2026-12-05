@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r529_elemental_dominion_r182_source_rider_audit_validated_merged_main_r530_blood_pact_validated",
+  "status": "phase1_r531_spellbreaker_cut_r182_event_outcome_boundary_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -115,10 +115,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue offline Phase 1 by selecting the next untested, exact R182/R187 source-backed skill/resource pair with an independently checkable candidate domain or Engine effect lifecycle. Do not broaden skill/resource or mode scope. Preserve the R522 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), complete domains 0/960, Tier 0 roots 0; no model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R531 tests the exact R182 Magic Knight/Runic Energy Spellbreaker Cut 5v5 scope as a fail-closed event-time outcome boundary. Missing trigger evidence remains quarantined; direct Engine resolution only accepts an explicit boolean plus evidence and does not infer whether buff removal occurred. Preserve Tier 1 synthetic evidence only and do not claim trigger eligibility or legal candidate completeness. Matrix remains 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_merged_main_r530_blood_pact_validated",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -484,6 +484,31 @@
       "rootAdmissionEnabled": false,
       "validatedInMainWorkflowRunId": 47533157599,
       "mergeOrPullRequest": "none_recorded"
+    },
+    "r531SpellbreakerCutAudit": {
+      "branch": "work/r531-spellbreaker-cut-r182-event-outcome-audit",
+      "testPath": "tests/independent-sibling-audit-spellbreaker-cut-r182-r531.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "exactResourcePairScope": {
+        "skill": "Spellbreaker Cut",
+        "className": "Magic Knight",
+        "resource": "Runic Energy",
+        "fiveVFiveActionPairs": 10,
+        "uniqueMatches": 10
+      },
+      "candidateDisposition": "quarantined_without_event_time_spellbreakerCut_outcome",
+      "explicitOutcomeCanaries": [
+        "bonusApplied_true_applies_1.5",
+        "bonusApplied_false_applies_1.0",
+        "missing_or_empty_evidence_rejected",
+        "wrong_class_rejected",
+        "wrong_skill_rejected"
+      ],
+      "triggerStatus": "unknown_trigger_eligibility",
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -1769,6 +1794,65 @@
       "allLegalSiblingsProven": false,
       "validationPending": false,
       "validatedInMainWorkflowRunId": 47533157599
+    },
+    "r182SpellbreakerCutOutcomeBoundaryR531": {
+      "schema": "veyra.r531.spellbreaker_cut_r182_event_outcome_boundary.v1",
+      "testPath": "tests/independent-sibling-audit-spellbreaker-cut-r182-r531.cjs",
+      "mode": "5v5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "exactResourcePairScope": {
+        "skill": "Spellbreaker Cut",
+        "className": "Magic Knight",
+        "resource": "Runic Energy",
+        "fiveV5ActionPairs": 10,
+        "uniqueMatches": 10
+      },
+      "candidateDisposition": "quarantined_without_event_time_spellbreakerCut_outcome",
+      "requiredTargetMetadata": {
+        "spellbreakerCut": {
+          "bonusApplied": "boolean",
+          "evidence": "nonempty string"
+        }
+      },
+      "wrongResourceRoot": {
+        "resource": "Focus",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "explicitEngineOutcome": {
+        "true": {
+          "bonusApplied": true,
+          "bonusWhenBuffRemoved": 0.5,
+          "skillRiderMultiplier": 1.5
+        },
+        "false": {
+          "bonusApplied": false,
+          "skillRiderMultiplier": 1
+        },
+        "evidenceRequired": true,
+        "triggerEligibilityInferred": false
+      },
+      "invalidOutcomeCanaries": [
+        "missing",
+        "empty_evidence",
+        "wrong_class",
+        "wrong_skill"
+      ],
+      "triggerStatus": "unknown_trigger_eligibility",
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
