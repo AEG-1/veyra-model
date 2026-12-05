@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r543_killer_instinct_r182_audit_pr_open",
+  "status": "phase1_r543_killer_instinct_r182_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,21 +127,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R543 is active on work/r543-killer-instinct-r182-audit. Validate the new smoke-registered R182 Killer Instinct test: exact 5v5 Focus / Speed Energy pairs (20 recorded, 18 unique), three positive Tier 1 synthetic roots / 15 target siblings, wrong-resource and 1v1 quarantine, and direct attack-engine probes for +1 critical-damage multiplier and poisoned-target additional +0.5 with critical chance held fixed. Do not infer class-to-resource mapping, authenticated loadouts, trigger probability, Tier 0 completeness or qualification. Parallel: close exact action-domain matrix rows from canonical evidence; strengthen canonical actor provenance, scheduler binding, root ancestry/independence and feature-boundary evidence; keep Heal/Aegis/unknown triggers quarantined. See STATUS.md.",
+  "nextWorkItem": "R544 Venom Rend R182 audit: exact 5v5 Speed Energy scope (2 recorded pairs / 2 unique matches; zero→25; 8 token cost), three Tier 1 synthetic roots and independent living-enemy candidate sibling enumeration, wrong-resource / 1v1 quarantine, plus direct Engine formula probes for 3% target max HP unpoisoned and 6% when poisoned, confirming noBarBonus prevents the full-bar class bonus. Keep all claims confined to this small pair sample and Tier 1. In parallel, pursue canonical 174-row matrix evidence and root/provider actor provenance; leave Heal/Aegis trigger unknowns quarantined.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_in_progress",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_validated_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "8b99c8e58a6dd697bede8e69a094025dd85f2f30",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R542 post-merge main run 47547057551",
-    "threeDeterministicBuilds": "passed in R542 post-merge main run 47547057551",
-    "generatedOutputHashChecks": "passed in R542 post-merge main run 47547057551",
-    "modularSmokeAndEquivalenceTests": "passed in R542 feature run 47546805593, PR-head run 47546947508 and post-merge main run 47547057551, including the Mirror Aegis candidate and counter amount regression",
+    "mergedMainCommit": "bcda20c114c7782b728062e29cfcc3e92be345c7",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R543 post-merge main run 47547702223",
+    "threeDeterministicBuilds": "passed in R543 post-merge main run 47547702223",
+    "generatedOutputHashChecks": "passed in R543 post-merge main run 47547702223",
+    "modularSmokeAndEquivalenceTests": "passed in R543 feature run 47547526803, PR-head run 47547628674 and post-merge main run 47547702223, including Killer Instinct target sibling and critical-damage probes",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -158,7 +158,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 registered source/data identities passed in R542 post-merge main run 47547057551",
+    "integrityChecks": "74/74 registered source/data identities passed in R543 post-merge main run 47547702223",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -190,8 +190,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "8b99c8e58a6dd697bede8e69a094025dd85f2f30",
-    "latestPostMergeWorkflowRunId": 47547057551,
+    "latestMergedMainCommit": "bcda20c114c7782b728062e29cfcc3e92be345c7",
+    "latestPostMergeWorkflowRunId": 47547702223,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -1052,11 +1052,11 @@
     "acceptance": "independent audit reproduces root identity, inventory, scheduler context, every legal sibling and root-cluster independence; unknown/private/future-field canaries pass",
     "parallelWorkstreams": [
       {
-        "id": "r543-skill-rider-audits",
+        "id": "r544-skill-rider-audits",
         "status": "next",
-        "next": "Killer Instinct R182 5v5 pairs",
-        "scope": "Focus and Speed Energy; 20 recorded pairs / 18 unique matches; zero→25",
-        "guard": "Tier 1 actor/loadout manifests only; no class-to-resource inference; test crit damage separately from crit probability"
+        "next": "Venom Rend R182 5v5 Speed Energy pairs",
+        "scope": "2 recorded pairs / 2 unique matches; zero→25; 8-token cost",
+        "guard": "Tier 1 only; no class-to-resource inference; verify 3%/6% target-max-HP formula and noBarBonus boundary without generalizing the small source sample"
       },
       {
         "id": "action-domain-matrix",
@@ -3090,7 +3090,7 @@
     },
     "r182KillerInstinctAuditR543": {
       "schema": "veyra.r543.killer_instinct_r182_critical_damage_audit.v1",
-      "status": "in_progress_validation_pending",
+      "status": "validated_merged_main",
       "branch": "work/r543-killer-instinct-r182-audit",
       "testPath": "tests/independent-sibling-audit-killer-instinct-r182-r543.cjs",
       "mode": "5v5",
@@ -3140,10 +3140,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true,
+      "validationPending": false,
       "pullRequest": 56,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/56",
-      "featureBranchValidationRunId": 47547526803
+      "featureBranchValidationRunId": 47547526803,
+      "prHeadValidationRunId": 47547628674,
+      "postMergeValidationRunId": 47547702223,
+      "mergeCommitSha": "bcda20c114c7782b728062e29cfcc3e92be345c7"
     }
   }
 }
