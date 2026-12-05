@@ -703,12 +703,69 @@ function makeEvidenceRow(index, overrides = {}) {
 }
 
 {
-  const point = gate.v2Thresholds.point;
-  const confidence = gate.v2Thresholds.confidence;
   const upperKeys = ['eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50',
     'brier','logLoss','absCalibrationIntercept'];
   const lowerKeys = ['brierSkillScore','logLossSkillScore','rocAuc','averagePrecisionSkill'];
   const testKeys = [...upperKeys, ...lowerKeys, 'calibrationSlope'];
+  const classIds = [
+    'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
+    'Mage','Magic Knight','Paladin','Saint','Warrior'
+  ];
+
+  const predictionAudit = [];
+  const classAccumulator = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
+  for (let bin = 0; bin < 50; bin++) {
+    const probability = bin < 25 ? (bin + 1) / 4000 : 1 - (50 - bin) / 4000;
+    const positivesInBin = Math.round(probability * 4000);
+    for (let clusterInBin = 0; clusterInBin < 400; clusterInBin++) {
+      const clusterIndex = bin * 400 + clusterInBin;
+      const cluster = 'fixture-root-cluster-' + clusterIndex;
+      const rootSha256 = digest({ cluster });
+      const classId = classIds[clusterIndex % classIds.length];
+      const classCount = classAccumulator.get(classId);
+      classCount.clusters.add(cluster);
+      for (let rowInCluster = 0; rowInCluster < 10; rowInCluster++) {
+        const rowInBin = clusterInBin * 10 + rowInCluster;
+        const y = rowInBin < positivesInBin ? 1 : 0;
+        const observationId = 'fixture-observation-' + predictionAudit.length;
+        const terminalOutcomeSha256 = digest({ observationId, y, decisive: true });
+        predictionAudit.push({
+          observationId, classId, y, cluster, rootSha256, terminalOutcomeSha256,
+          rawUnclippedProbability: probability,
+          calibratedUnclippedProbability: probability,
+          calibratedEvaluatedProbability: probability,
+          rawProbabilityWasClipped: false,
+          calibratedProbabilityWasClipped: false,
+          rowSha256: digest({ observationId, classId, y, cluster, rootSha256 })
+        });
+        classCount.outcomes++;
+      }
+    }
+  }
+  assert.equal(predictionAudit.length, 200000);
+  const classEvidence = classIds.map(classId => {
+    const value = classAccumulator.get(classId);
+    return {
+      classId, outcomes: value.outcomes, rootClusters: value.clusters.size,
+      pass: value.outcomes >= 5000 && value.clusters.size >= 500
+    };
+  });
+  const rawMetrics = gate.summarizeWprMetricsV2(predictionAudit.map(row => ({
+    y: row.y, p: row.rawUnclippedProbability, cluster: row.cluster
+  })));
+  const calibratedMetrics = gate.summarizeWprMetricsV2(predictionAudit.map(row => ({
+    y: row.y, p: row.calibratedEvaluatedProbability,
+    unclippedP: row.calibratedUnclippedProbability,
+    probabilityWasClipped: row.calibratedProbabilityWasClipped,
+    cluster: row.cluster
+  })));
+  assert.equal(rawMetrics.calibrationFitConverged, true);
+  assert.equal(calibratedMetrics.calibrationFitConverged, true);
+
+  const artifactHashes = {
+    engine: digest('matrix-engine'), policy: digest('matrix-policy'),
+    featureSchema: digest('matrix-feature-schema'), simulator: digest('matrix-simulator')
+  };
   const cells = [];
   const populationIds = [
     'engine_vs_defense_ai',
@@ -716,37 +773,44 @@ function makeEvidenceRow(index, overrides = {}) {
     'engine_vs_engine'
   ];
   for (const populationId of populationIds) for (const matchMode of ['1v1','5v5']) {
-    const metrics = { maxAbsCalibrationGap50: point.maxAbsCalibrationGap50 };
-    const intervals = {};
-    const samples = {};
-    for (const key of upperKeys) {
-      metrics[key] = point[key] - 0.001;
-      intervals[key] = { lower99: metrics[key], upper99: metrics[key], validReplicates: 20000 };
+    const intervals = {}, samples = {};
+    for (const key of testKeys) {
+      const value = calibratedMetrics[key];
+      samples[key] = Array(20000).fill(value);
+      intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
-    for (const key of lowerKeys) {
-      metrics[key] = point[key] + 0.001;
-      intervals[key] = { lower99: metrics[key], upper99: metrics[key], validReplicates: 20000 };
-    }
-    metrics.calibrationSlope = 1;
-    intervals.calibrationSlope = { lower99: 1, upper99: 1, validReplicates: 20000 };
-    for (const key of testKeys) samples[key] = Array(20000).fill(metrics[key]);
-    cells.push({
-      populationId, matchMode, metrics,
-      sampleEvidence: {
-        status: 'valid', outcomeCount: 200000, rootClusterCount: 20000,
-        positiveOutcomes: 100000, negativeOutcomes: 100000,
-        classEvidence: Array.from({ length: 12 }, (_, index) => ({
-          classId: 'class-' + index, pass: true
-        })),
-        artifactHashes: {
-          ...artifactHashes,
-          wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
-          opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
-          populationContract: digest({ populationId, matchMode, artifact: 'population' }),
-          configuration: digest({ populationId, matchMode, artifact: 'config' }),
-          dataManifest: digest({ populationId, matchMode, artifact: 'data' })
-        }
+    const sampleEvidence = {
+      status: 'valid',
+      outcomeCount: predictionAudit.length,
+      rootClusterCount: 20000,
+      positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
+      negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
+      classEvidence,
+      artifactHashes: {
+        ...artifactHashes,
+        wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+        opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
+        populationContract: digest({ populationId, matchMode, artifact: 'population' }),
+        configuration: digest({ populationId, matchMode, artifact: 'config' }),
+        dataManifest: digest({ populationId, matchMode, artifact: 'data' })
       },
+      frozenModelSha256: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+      featureSchemaSha256: artifactHashes.featureSchema,
+      splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
+      calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
+      observationIdsSha256: digest(predictionAudit.map(row => row.observationId)),
+      rowDigestsSha256: digest(predictionAudit.map(row => row.rowSha256)),
+      terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
+      rawMetricsSha256: digest(rawMetrics),
+      calibratedMetricsSha256: digest(calibratedMetrics),
+      predictionAuditSha256: digest(predictionAudit),
+      classEvidenceSha256: digest(classEvidence)
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
+    cells.push({
+      populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
+      predictionAudit, sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap: {
         method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
@@ -762,10 +826,64 @@ function makeEvidenceRow(index, overrides = {}) {
   const matrix = gate.qualifyWprMatrixV2(cells);
   assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
   assert.equal(matrix.tests.length, 78);
-  assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
+  assert.equal(matrix.cells.every(cell => cell.classEvidencePass), true);
+  assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
   assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
+  assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
   assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGap50'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
+
+  const classFloorAttack = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const audit = cell.predictionAudit.map(row => row.classId === 'Archer'
+      ? { ...row, classId: 'Assassin' } : row);
+    const counts = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
+    for (const row of audit) {
+      const target = counts.get(row.classId);
+      target.outcomes++;
+      target.clusters.add(row.cluster);
+    }
+    const replacementClassEvidence = classIds.map(classId => {
+      const value = counts.get(classId);
+      return { classId, outcomes: value.outcomes, rootClusters: value.clusters.size,
+        pass: value.outcomes >= 5000 && value.clusters.size >= 500 };
+    });
+    const sample = {
+      ...cell.sampleEvidence,
+      classEvidence: replacementClassEvidence,
+      predictionAuditSha256: digest(audit),
+      classEvidenceSha256: digest(replacementClassEvidence)
+    };
+    sample.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample);
+    return { ...cell, predictionAudit: audit, sampleEvidence: sample };
+  });
+  const classFloorMatrix = gate.qualifyWprMatrixV2(classFloorAttack);
+  assert.equal(classFloorMatrix.qualified, false,
+    'class floors must be derived from row-level prediction evidence, not caller pass flags');
+  assert.equal(classFloorMatrix.cells[0].classEvidencePass, false);
+
+  const tamperedRawMetrics = cells.map((cell, index) => index === 0 ? ({
+    ...cell, rawMetrics: { ...cell.rawMetrics, brier: cell.rawMetrics.brier + 0.01 }
+  }) : cell);
+  const rawMetricMatrix = gate.qualifyWprMatrixV2(tamperedRawMetrics);
+  assert.equal(rawMetricMatrix.qualified, false,
+    'raw pre-calibration metrics must reproduce from the bound holdout audit');
+  assert.equal(rawMetricMatrix.cells[0].rawCalibratedMetricsBindingPass, false);
+
+  const missingRawMetrics = cells.map((cell, index) => index === 0 ? ({
+    ...cell, rawMetrics: undefined
+  }) : cell);
+  const missingRawMatrix = gate.qualifyWprMatrixV2(missingRawMetrics);
+  assert.equal(missingRawMatrix.qualified, false,
+    'a calibrated-only metric object cannot pass Annex A raw-and-calibrated reporting');
+
+  const metricsAliasMismatch = cells.map((cell, index) => index === 0 ? ({
+    ...cell, metrics: { ...cell.calibratedMetrics, brier: cell.calibratedMetrics.brier + 0.01 }
+  }) : cell);
+  const aliasMatrix = gate.qualifyWprMatrixV2(metricsAliasMismatch);
+  assert.equal(aliasMatrix.qualified, false,
+    'the legacy metrics alias must equal the final calibrated metric object');
 
   const underReplicated = cells.map(cell => ({
     ...cell,
@@ -797,7 +915,6 @@ function makeEvidenceRow(index, overrides = {}) {
     'reported confidence intervals must reproduce from their complete bootstrap samples');
   assert.equal(mismatchedIntervalMatrix.cells[0].bootstrapReceiptPass, false);
 }
-
 
 {
   const realLearningStub = {
