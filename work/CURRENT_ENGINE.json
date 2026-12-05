@@ -106,7 +106,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue expanding bounded 5v5 ordinary-attack coverage across additional exact R182 pairs/classes where complete reconstruction is supported. Then independently derive Heal target eligibility and the complete pre-poison heal multiplier/envelope; quarantine incomplete poison/effect, target or gate inputs. Generic support and Aegis recipient combinations remain quarantined until complete. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue expanding bounded 5v5 ordinary-attack coverage across exact R182 pairs/classes. Heal remains quarantined until the entire pre_poison composite multiplier is independently derived from explicit canonical state/rule components and the full target/rider domain is reconstructed; caller-supplied numeric multiplier plus evidence string is not proof. Generic support/Aegis remain quarantined. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_matrix_provider_scheduler_roots_feature_boundaries_r514_r516_ordinary_attack_and_r517_revive_audits_merged_main",
@@ -605,6 +605,40 @@
       "pullRequest": 25,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/25",
       "mergeCommitSha": "f8628d0c585ea6c376afde5861ff217f5530fcb1"
+    },
+    "healSiblingAudit": {
+      "status": "quarantined_incomplete_pre_poison_multiplier_and_target_domain",
+      "reducer": "src/core/effects.js:applySkillHeal",
+      "nativeEnvelope": "src/actions/current_viewer_action_envelope_provider_r445.js:buildHealEnvelope",
+      "currentRequirement": "positive finite healMultiplier + healMultiplierComplete:true + healMultiplierStage:'pre_poison' + nonempty caller-supplied healMultiplierEvidence",
+      "independentDerivation": "not implemented; current game-client state adapter does not expose a complete component breakdown and native resolver leaves calculation caller-owned",
+      "targetBoundary": "Heal target type remains target-manifest-gated as self or ally_alive; current decision-root receipt path has no independent canonical Heal target map",
+      "postMultiplierRecipientState": [
+        "poisonTurns or poisoned",
+        "miracleThreadHealCut"
+      ],
+      "fixedMechanics": {
+        "baseRate": 0.05,
+        "tokenCost": 5,
+        "resourceTransition": null,
+        "poisonReduction": 0.5,
+        "miracleThreadReduction": 0.5
+      },
+      "boundaryTestPath": "tests/independent-sibling-audit-r514.cjs",
+      "boundaryCanary": {
+        "callerMultiplier": 1.3,
+        "callerMarkedComplete": true,
+        "callerEvidenceSupplied": true,
+        "plausibleCandidateInjected": true,
+        "remainsQuarantined": true,
+        "candidateCountedUnverified": 1,
+        "candidateCountedMissing": 0,
+        "candidateCountedExtra": 0
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false
     }
   }
 }
