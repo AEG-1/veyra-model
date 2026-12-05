@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r559_validated_pr72_draft_open_unmerged",
+  "status": "phase1_r560_validated_pr73_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by independently sourcing only the remaining support-action activation/recipient-selection inputs and effect timing rules. R558 preserved Heal knownness and target quarantine; all six Heal rows remain unresolved. R559 now exercises the source-defined Aegis protection link lifecycle after an explicit caller-owned recipient outcome: applier-owned one-action links, damage split while active, expiry after the protector's next action, and fail-closed missing/cross-side outcomes. It still does not prove activation trigger probability or recipient-selection policy. Next prioritize finding source-backed trigger/recipient evidence or explicitly retaining the unresolved boundary; also inspect Mirror Aegis's unintegrated counter helper. Do not repeat settled candidate audits. Keep matrix 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved, 0/960 complete domains and 0 Tier 0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by resolving source-backed Aegis post-Revive protector-link behavior only if an independent captured/native rule exists, and inspect Mirror Aegis counter trigger/activation inputs without integrating its helper absent trigger evidence. R559 validates active protector-owned link clocks and 50/50 damage-share behavior only after an explicit recipient outcome; R560 preserves dormant-dead-protector uncertainty and atomically rejects missing/multiple protector states. Activation/recipient selection and post-Revive reactivation remain unresolved. Heal's six rows also remain unresolved. Maintain 174-row matrix 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; 0 Tier 0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Keep target/recipient outcome inputs distinct from current-viewer descriptors. R559 only accepts explicit caller-owned Aegis recipient IDs and validates the lifecycle; it does not infer recipient selection or trigger. Seek independent source-backed inputs before extending arbitrary-actor support.",
+        "next": "Preserve arbitrary actor target provenance. Aegis requires caller-owned event-time recipient IDs; R559/560 test the bounded link lifecycle only. Do not use current-viewer me.skills or synthetic caller assertions to infer activation/recipient selection.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Maintain exact 174-row 0/6/90/78 baseline. Heal remains unresolved in all six rows; Aegis candidate/recipient sets and lifecycle are bounded Tier 1 only pending activation-trigger and selection evidence. Review Mirror Aegis integration gap next."
+        "next": "Keep 174 rows 0/6/90/78. Heal six unresolved rows remain untouched. Aegis target candidates/lifecycle remain Tier1; trigger, recipient selection and post-Revive protector-link reactivation lack source evidence. Inspect Mirror Aegis trigger/activation before considering runtime integration."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3742,7 +3742,7 @@
     },
     "r559AegisProtectionLifecycle": {
       "schema": "veyra.r559.aegis_protection_link_lifecycle.v1",
-      "status": "validated_code_head_pr72_draft_pending_latest_head_ci",
+      "status": "validated_exact_pr72_head_ci_review_ready",
       "branch": "work/phase1-r559-aegis-link-lifecycle",
       "testPath": "tests/phase1-r559-aegis-protection-lifecycle.cjs",
       "skill": "Aegis Intervention",
@@ -3794,6 +3794,52 @@
         "sourceHashes": "74/74 passed",
         "deterministicBuilds": "all targets passed",
         "smokeEquivalence": "passed including R558/R559 and retained suites",
+        "releaseBuildFailClosed": "passed",
+        "legacyMonolith": "skipped_not_committed"
+      },
+      "pullRequest": 72,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/72",
+      "reviewStatus": "ready_for_review",
+      "latestValidatedCommitSha": "304be0542d4fcc690302e04341348e1681ba1f71",
+      "latestValidatedRunId": 47558404584,
+      "latestValidatedRunNumber": 892,
+      "latestValidatedConclusion": "success"
+    },
+    "r560DormantAegisLinkBoundary": {
+      "schema": "veyra.r560.dormant_aegis_link_boundary.v1",
+      "status": "validated_code_head_pr73_draft_pending_latest_head_ci",
+      "branch": "work/phase1-r560-dormant-aegis-link",
+      "testPath": "tests/phase1-r560-dormant-aegis-link-boundary.cjs",
+      "scenarios": {
+        "knownDeadProtector": {
+          "redirected": false,
+          "recipientHitResolvesNormally": true,
+          "linkRetained": true,
+          "lifecycleUncertainty": "aegis_dead_protector_link_lifecycle_unresolved"
+        },
+        "missingProtector": {
+          "throws": "STRATEGY_AEGIS_PROTECTOR_MISSING",
+          "atomicNoMutation": true
+        },
+        "multipleActiveProtectors": {
+          "throws": "STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED",
+          "atomicNoMutation": true
+        }
+      },
+      "postReviveReactivationKnown": false,
+      "triggerEligibilityKnown": false,
+      "recipientSelectionPolicyKnown": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "codeHeadSha": "0e66588b46d826aacdb900d7ae67bf7ed5b2a0dc",
+      "validation": {
+        "runId": 47558489526,
+        "runNumber": 895,
+        "conclusion": "success",
+        "sourceHashes": "74/74 passed",
+        "deterministicBuilds": "all targets passed",
+        "smokeEquivalence": "passed including R558-R560 and retained suites",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
       }
