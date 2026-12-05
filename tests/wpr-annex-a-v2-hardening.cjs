@@ -1,0 +1,331 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  }
+  return value;
+}
+function digest(value) {
+  return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+}
+
+let calibrationFitInput = null;
+const Learning = {
+  digest,
+  validateWprModel() {},
+  validateRollout() {},
+  evaluateWpr() { return {}; },
+  predictWpr() { return 0.5; }
+};
+const Pipeline = {
+  validateWprCalibrationArtifact() {},
+  fitCrossFittedWprCalibration({ rollouts }) {
+    calibrationFitInput = rollouts;
+    const trainingClusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
+    return {
+      kind: 'cluster_cross_fitted_platt',
+      foldCount: 2,
+      outOfFoldCount: rollouts.length,
+      trainingClusters,
+      calibrationSha256: 'e'.repeat(64)
+    };
+  }
+};
+const source = fs.readFileSync(path.join(__dirname, '../training/wpr/engine_selfplay_wpr_population_r419.js'), 'utf8');
+const moduleObject = { exports: {} };
+new Function('__require', 'module', 'exports', source)(
+  name => {
+    if (name === 'training/pipeline/engine_selfplay_learning.js') return Learning;
+    if (name === 'training/pipeline/engine_learning_pipeline.js') return Pipeline;
+    throw new Error('Unexpected WPR test dependency: ' + name);
+  },
+  moduleObject,
+  moduleObject.exports
+);
+const gate = moduleObject.exports;
+
+const configHash = 'a'.repeat(64);
+const opponentHash = 'b'.repeat(64);
+const domainContract = {
+  schema: 'veyra.wpr.population_domain.r419.v1',
+  populationId: 'engine_vs_defense_ai',
+  matchMode: '1v1',
+  sourceKind: 'engine_simulator',
+  labelSource: 'engine_terminal_outcome',
+  seedProtocol: 'deterministic_no_luck',
+  policyId: 'engine-policy',
+  policyVersion: 'r1',
+  policyConfigSha256: configHash,
+  simulatorVersion: 'sim-r1',
+  opponentPolicyId: 'defense-ai',
+  opponentPolicyVersion: 'r1',
+  opponentPolicyConfigSha256: opponentHash,
+  teammatePolicyId: null,
+  teammatePolicyVersion: null,
+  teammatePolicyConfigSha256: null,
+  controllerCounts: {
+    ally: { engine: 1, gameAi: 0, player: 0 },
+    enemy: { engine: 0, gameAi: 1, player: 0 }
+  },
+  startingAliveCounts: { ally: 1, enemy: 1 }
+};
+const domain = gate.validatePopulationDomain(domainContract);
+function makeRollouts(prefix) {
+  return Array.from({ length: 20 }, (_, index) => {
+    const clusterIndex = Math.floor(index / 2);
+    const cluster = prefix + '-root-' + clusterIndex;
+    return {
+      initialStateCluster: cluster,
+      initialStateSha256: digest({ prefix, clusterIndex }),
+      populationContractSha256: domain.sha256,
+      populationId: domainContract.populationId,
+      matchMode: domainContract.matchMode,
+      controllerCounts: domainContract.controllerCounts,
+      startingAliveCounts: domainContract.startingAliveCounts,
+      policyId: domainContract.policyId,
+      policyVersion: domainContract.policyVersion,
+      policyConfigSha256: domainContract.policyConfigSha256,
+      simulatorVersion: domainContract.simulatorVersion,
+      outcome: index % 2 ? 'enemy' : 'ally',
+      features: { f: index / 20 }
+    };
+  });
+}
+const trainingRollouts = makeRollouts('training');
+const calibrationRollouts = makeRollouts('calibration');
+const modelTrainingClusters = [...new Set(trainingRollouts.map(row => row.initialStateCluster))].sort();
+const modelTrainingHashes = [...new Set(trainingRollouts.map(row => row.initialStateSha256))].sort();
+const model = {
+  modelSha256: 'c'.repeat(64),
+  trainingRowsSha256: digest(trainingRollouts),
+  trainingInitialStateClusters: modelTrainingClusters,
+  trainingInitialStateHashes: modelTrainingHashes,
+  featureNames: ['f'],
+  policyId: domainContract.policyId,
+  policyVersion: domainContract.policyVersion,
+  policyConfigSha256: domainContract.policyConfigSha256,
+  simulatorVersion: domainContract.simulatorVersion
+};
+
+{
+  const calibration = gate.fitWprPopulationCalibration({
+    model, trainingRollouts, calibrationRollouts, domainContract
+  });
+  assert.equal(calibration.calibrationRowsSha256, digest(calibrationRollouts));
+  assert.deepEqual(calibration.calibrationInitialStateClusters,
+    [...new Set(calibrationRollouts.map(row => row.initialStateCluster))].sort());
+  assert.deepEqual(calibrationFitInput, calibrationRollouts,
+    'cross-fitting must receive calibration-only rows, not model-training rows');
+  assert.equal(calibration.modelTrainingInitialStateClusters.length, 10);
+  assert.equal(calibration.calibrationInitialStateClusters.length, 10);
+  assert.equal(gate.bindWprModelToPopulation({
+    model, trainingRollouts, domainContract, calibration
+  }).calibrationBindingSha256, calibration.bindingSha256);
+
+  const overlappingCalibration = calibrationRollouts.map((row, index) => index === 0
+    ? { ...row, initialStateCluster: trainingRollouts[0].initialStateCluster }
+    : row);
+  assert.throws(() => gate.fitWprPopulationCalibration({
+    model, trainingRollouts, calibrationRollouts: overlappingCalibration, domainContract
+  }), error => error.code === 'WPR_CALIBRATION_CLUSTER_OVERLAP');
+}
+
+{
+  const rows = Array.from({ length: 80 }, (_, index) => ({
+    y: index % 3 === 0 ? 1 : 0,
+    p: index === 0 ? 0 : index === 79 ? 1 : 0.12 + (index % 60) / 85,
+    cluster: 'cluster-' + Math.floor(index / 4)
+  }));
+  const summary = gate.summarizeWprMetricsV2(rows);
+  assert.equal(summary.probabilityAudit.unclippedPredictionCount, 80);
+  assert.equal(summary.probabilityAudit.clippedPredictionCount, 2);
+  assert.equal(summary.probabilityAudit.minimumUnclippedPrediction, 0);
+  assert.equal(summary.probabilityAudit.maximumUnclippedPrediction, 1);
+  const tied = rows.map((row, index) => ({ ...row, p: [0.2, 0.4, 0.6, 0.8][index % 4] }));
+  const a = gate.summarizeWprMetricsV2(tied);
+  const b = gate.summarizeWprMetricsV2(tied.slice().reverse());
+  assert.equal(a.eceAdaptive20, b.eceAdaptive20, 'adaptive ECE must not depend on row ordering');
+  assert.deepEqual(a.adaptive20Binning, b.adaptive20Binning);
+  assert.equal(a.adaptive20Binning.tiesPreserved, true);
+}
+
+{
+  const rows = Array.from({ length: 400 }, (_, index) => {
+    const p = 0.08 + (index % 80) / 100;
+    const pseudoRandom = ((index * 37) % 101) / 101;
+    return {
+      y: pseudoRandom < p ? 1 : 0,
+      p,
+      cluster: 'root-' + Math.floor(index / 20)
+    };
+  });
+  const first = gate.clusterBootstrapWprV2(rows, { replicates: 24, seed: 'test-seed' });
+  const second = gate.clusterBootstrapWprV2(rows, { replicates: 24, seed: 'test-seed' });
+  assert.deepEqual(first.intervals, second.intervals, 'cluster bootstrap must be deterministic for a frozen seed');
+  assert.equal(first.replicatesRequested, 24);
+  assert.equal(first.independentRootClusters, 20);
+  const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
+  const rejected = gate.clusterBootstrapWprV2(nonConvergent, { replicates: 8, seed: 'nonconvergent-seed' });
+  assert.equal(rejected.validReplicates, 0,
+    'bootstrap replicates with non-converged calibration diagnostics must not be counted as valid');
+}
+
+const artifactHashes = {
+  engine: '1'.repeat(64),
+  policy: '2'.repeat(64),
+  wpr: '3'.repeat(64),
+  featureSchema: '4'.repeat(64),
+  simulator: '5'.repeat(64),
+  opponentPolicy: '6'.repeat(64),
+  populationContract: '7'.repeat(64),
+  configuration: '8'.repeat(64),
+  dataManifest: '9'.repeat(64)
+};
+function makeEvidenceRow(index, overrides = {}) {
+  const row = {
+    observationId: 'observation-' + index,
+    populationId: 'engine_vs_defense_ai',
+    matchMode: '1v1',
+    y: index % 2,
+    p: 0.2 + (index % 6) / 10,
+    rawP: 0.15 + (index % 7) / 10,
+    cluster: 'root-' + index,
+    classId: gate.v2Thresholds ? 'Archer' : 'Archer',
+    rootSha256: digest({ root: index }),
+    featureVectorSha256: digest({ features: index }),
+    terminalOutcomeSha256: digest({ outcome: index }),
+    artifactHashes: { ...artifactHashes },
+    ...overrides
+  };
+  row.rowSha256 = gate.finalHoldoutRowSha256V2(row);
+  return row;
+}
+{
+  const duplicateObservationRows = [
+    makeEvidenceRow(1),
+    makeEvidenceRow(2, { observationId: 'observation-1' })
+  ];
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: duplicateObservationRows, artifactHashes
+  }), error => error.code === 'WPR_V2_OBSERVATION_ID_INVALID');
+
+  const duplicateOutcomeRows = [
+    makeEvidenceRow(3),
+    makeEvidenceRow(4, { terminalOutcomeSha256: digest({ outcome: 3 }) })
+  ];
+  duplicateOutcomeRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(duplicateOutcomeRows[1]);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: duplicateOutcomeRows, artifactHashes
+  }), error => error.code === 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
+
+  const tampered = makeEvidenceRow(5);
+  tampered.p = 0.99;
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [tampered], artifactHashes
+  }), error => error.code === 'WPR_V2_ROW_DIGEST_MISMATCH');
+}
+
+{
+  const finalRows = Array.from({ length: 4 }, (_, index) => makeEvidenceRow(20 + index));
+  const splitSha = 'a'.repeat(64);
+  const subgroupCore = {
+    predeclaredStrataIds: ['all'],
+    finalHoldoutSplitSha256: splitSha,
+    predeclaredBeforeFinalHoldout: true,
+    allApplicableStrataEnumerated: true,
+    noPostHocMerging: true
+  };
+  const subgroupManifest = { ...subgroupCore, sha256: digest(subgroupCore) };
+  const normalizedFinalRows = finalRows.map(row => ({ ...row, unclippedP: row.p }));
+  const subgroup = gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: ['all'],
+    subgroups: [{ stratumId: 'all', rows: finalRows }],
+    subgroupManifest,
+    finalHoldoutRows: normalizedFinalRows,
+    finalHoldoutSplitSha256: splitSha
+  });
+  assert.equal(subgroup.status, 'complete');
+  assert.equal(subgroup.strata[0].status, 'descriptive_only');
+  const altered = finalRows.map(row => ({ ...row }));
+  altered[0].p = 0.99;
+  assert.throws(() => gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: ['all'],
+    subgroups: [{ stratumId: 'all', rows: altered }],
+    subgroupManifest,
+    finalHoldoutRows: normalizedFinalRows,
+    finalHoldoutSplitSha256: splitSha
+  }), error => error.code === 'WPR_V2_SUBGROUP_HOLDOUT_MISMATCH');
+}
+
+{
+  const point = gate.v2Thresholds.point;
+  const confidence = gate.v2Thresholds.confidence;
+  const upperKeys = ['eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50',
+    'brier','logLoss','absCalibrationIntercept'];
+  const lowerKeys = ['brierSkillScore','logLossSkillScore','rocAuc','averagePrecisionSkill'];
+  const testKeys = [...upperKeys, ...lowerKeys, 'calibrationSlope'];
+  const cells = [];
+  const populationIds = [
+    'engine_vs_defense_ai',
+    'engine_plus_game_ai_teammates_vs_defense_ai',
+    'engine_vs_engine'
+  ];
+  for (const populationId of populationIds) for (const matchMode of ['1v1','5v5']) {
+    const metrics = { maxAbsCalibrationGap50: point.maxAbsCalibrationGap50 };
+    const intervals = {};
+    const samples = {};
+    for (const key of upperKeys) {
+      metrics[key] = point[key] - 0.001;
+      intervals[key] = { lower99: metrics[key] - 0.0001, upper99: confidence[key] - 0.0001 };
+    }
+    for (const key of lowerKeys) {
+      metrics[key] = point[key] + 0.001;
+      intervals[key] = { lower99: confidence[key] + 0.0001, upper99: metrics[key] + 0.0001 };
+    }
+    metrics.calibrationSlope = 1;
+    intervals.calibrationSlope = { lower99: confidence.calibrationSlopeMin + 0.0001,
+      upper99: confidence.calibrationSlopeMax - 0.0001 };
+    for (const key of testKeys) samples[key] = Array(20000).fill(metrics[key]);
+    cells.push({
+      populationId, matchMode, metrics,
+      sampleEvidence: {
+        status: 'valid', outcomeCount: 200000, rootClusterCount: 20000,
+        positiveOutcomes: 100000, negativeOutcomes: 100000,
+        classEvidence: Array.from({ length: 12 }, (_, index) => ({
+          classId: 'class-' + index, pass: true
+        })),
+        artifactHashes: {
+          ...artifactHashes,
+          wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+          opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
+          populationContract: digest({ populationId, matchMode, artifact: 'population' }),
+          configuration: digest({ populationId, matchMode, artifact: 'config' }),
+          dataManifest: digest({ populationId, matchMode, artifact: 'data' })
+        }
+      },
+      subgroupEvidence: { status: 'complete', qualified: true },
+      bootstrap: {
+        replicatesRequested: 20000, validReplicates: 20000, minimumValidReplicates: 19900,
+        intervals, samples
+      }
+    });
+  }
+  const matrix = gate.qualifyWprMatrixV2(cells);
+  assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
+  assert.equal(matrix.tests.length, 78);
+  assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
+  assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGap50'), false,
+    'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
+}
+
+console.log('WPR Annex A v2 hardening tests passed');
