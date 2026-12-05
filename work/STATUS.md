@@ -24,6 +24,9 @@ R507 is the latest locally verified cumulative Engine. R506 is its immediate par
 - The four new mode/resource-scope checks pass in both suites.
 - R507 limits the normalized R182/R187 resource-readiness waiver to explicit team/5v5 mode and exactly five combatants on each of two sides. A 1v1 skill/resource pair remains `resourceReadiness: unknown` and that skill is quarantined.
 - The +25/100 R182 resource transition still emits for the exact 5v5 Slash/Rage case.
+- Expanded R182/R187 scope audit: all 54 exact skill/resource pairs were exercised in both modes. All 54 1v1 cases retained `resourceReadiness: unknown`; 52 eligible 5v5 candidates exposed `not_applicable`; Blessed Recovery and Spellbreaker Cut stayed independently event-time quarantined. Pair-scope checks 108/108.
+- Roster-shape canaries: 8/8, including 4v4, 4v6, 9-unit, third-side, missing-side and mismatched-mode controls. Exact five-per-side `team` alias accepted.
+- Clean-extraction audit package replay passed its 10/10 checksum inventory, R507 syntax, fast 99/99 and slow 68/68 suites.
 - R188/R190 Judgment Bash remains unchanged: solo Oath=0 and team Oath=25/50/75/100.
 - Raw R182/R187 primary capture payloads were not supplied; this change uses the normalized scope summaries embedded in the Engine and is not a fresh raw-capture replay.
 - Frozen R455 model identity and 66-feature schema remain unchanged.
