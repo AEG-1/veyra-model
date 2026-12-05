@@ -1243,6 +1243,11 @@
       if (!bootstrapComplete) fail('V2 WPR bootstrap did not produce all required finite confidence bounds', 'WPR_V2_BOOTSTRAP_INCOMPLETE');
       const predictionAudit = Object.freeze(evidence.rows.map(row => Object.freeze({
         observationId: row.observationId,
+        classId: row.classId,
+        y: row.y,
+        cluster: row.cluster,
+        rootSha256: row.rootSha256,
+        terminalOutcomeSha256: row.terminalOutcomeSha256,
         rawUnclippedProbability: row.rawP,
         calibratedUnclippedProbability: row.unclippedP,
         calibratedEvaluatedProbability: row.p,
@@ -1250,17 +1255,26 @@
         calibratedProbabilityWasClipped: row.probabilityWasClipped,
         rowSha256: row.rowSha256
       })));
+      const sampleEvidence = {
+        status: 'valid', outcomeCount: evidence.outcomeCount,
+        positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
+        rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
+        frozenModelSha256: evidence.artifactHashes.wpr,
+        featureSchemaSha256: evidence.artifactHashes.featureSchema,
+        splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
+        calibrationBindingSha256: evidence.calibrationBindingSha256,
+        observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
+        rowDigestsSha256: canonicalSha(evidence.rows.map(row => row.rowSha256)),
+        terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)),
+        rawMetricsSha256: canonicalSha(rawMetrics),
+        calibratedMetricsSha256: canonicalSha(calibratedMetrics),
+        predictionAuditSha256: canonicalSha(predictionAudit),
+        classEvidenceSha256: canonicalSha(evidence.classEvidence)
+      };
+      sampleEvidence.metricEvidenceBindingSha256 =
+        metricEvidenceBindingSha256V2(evidence.populationId, evidence.matchMode, sampleEvidence);
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
-        matchMode: evidence.matchMode, sampleEvidence: Object.freeze({ status: 'valid', outcomeCount: evidence.outcomeCount,
-          positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
-          rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
-          frozenModelSha256: evidence.artifactHashes.wpr,
-          featureSchemaSha256: evidence.artifactHashes.featureSchema,
-          splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
-          calibrationBindingSha256: evidence.calibrationBindingSha256,
-          observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
-          rowDigestsSha256: canonicalSha(evidence.rows.map(row => row.rowSha256)),
-          terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)) }),
+        matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
         qualification: Object.freeze({ sourceAuthenticated: false, liveMatchQualified: false,
           wprQualified: false, finalEngineQualified: false, productionSubmissionQualified: false }) });
@@ -1616,6 +1630,173 @@
       return true;
     }
 
+    function metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence) {
+      return canonicalSha({
+        schema: 'veyra.wpr.v2.matrix_cell_evidence_binding.v1',
+        populationId, matchMode,
+        artifactHashes: sampleEvidence?.artifactHashes,
+        outcomeCount: sampleEvidence?.outcomeCount,
+        positiveOutcomes: sampleEvidence?.positiveOutcomes,
+        negativeOutcomes: sampleEvidence?.negativeOutcomes,
+        rootClusterCount: sampleEvidence?.rootClusterCount,
+        observationIdsSha256: sampleEvidence?.observationIdsSha256,
+        rowDigestsSha256: sampleEvidence?.rowDigestsSha256,
+        terminalOutcomeDigestsSha256: sampleEvidence?.terminalOutcomeDigestsSha256,
+        splitManifestSha256: sampleEvidence?.splitManifestSha256,
+        calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
+        classEvidenceSha256: sampleEvidence?.classEvidenceSha256,
+        predictionAuditSha256: sampleEvidence?.predictionAuditSha256,
+        rawMetricsSha256: sampleEvidence?.rawMetricsSha256,
+        calibratedMetricsSha256: sampleEvidence?.calibratedMetricsSha256
+      });
+    }
+
+    function verifyWprMatrixCellEvidenceV2(cell) {
+      const sample = cell?.sampleEvidence;
+      const audit = cell?.predictionAudit;
+      const rawMetrics = cell?.rawMetrics;
+      const calibratedMetrics = cell?.calibratedMetrics;
+      if (!isRecord(sample) || sample.status !== 'valid' || !Array.isArray(audit)
+          || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
+          || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
+          || canonicalSha(cell.metrics) !== canonicalSha(calibratedMetrics)
+          || canonicalSha(rawMetrics) !== sample.rawMetricsSha256
+          || canonicalSha(calibratedMetrics) !== sample.calibratedMetricsSha256
+          || canonicalSha(audit) !== sample.predictionAuditSha256
+          || canonicalSha(sample.classEvidence) !== sample.classEvidenceSha256
+          || metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample)
+            !== sample.metricEvidenceBindingSha256) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
+      const completeSummary = summary => V2_WPR_METRIC_KEYS.every(key => Number.isFinite(summary[key]))
+        && Number.isFinite(summary.count) && Number.isFinite(summary.positives)
+        && Number.isFinite(summary.negatives) && Number.isFinite(summary.prevalence)
+        && Number.isFinite(summary.calibrationIntercept)
+        && summary.calibrationFitConverged === true
+        && isRecord(summary.probabilityAudit)
+        && Number.isFinite(summary.probabilityAudit.epsilon)
+        && summary.probabilityAudit.epsilon > 0
+        && summary.probabilityAudit.epsilon <= V2_WPR_THRESHOLDS.epsilonMax
+        && summary.probabilityAudit.unclippedPredictionCount === sample.outcomeCount
+        && Number.isSafeInteger(summary.probabilityAudit.clippedPredictionCount)
+        && summary.probabilityAudit.clippedPredictionCount >= 0
+        && summary.probabilityAudit.clippedPredictionCount <= sample.outcomeCount;
+      let rawCalibratedMetricsBindingPass = completeSummary(rawMetrics)
+        && completeSummary(calibratedMetrics)
+        && Number.isFinite(calibratedMetrics.maxAbsCalibrationGap50)
+        && rawMetrics.count === sample.outcomeCount
+        && calibratedMetrics.count === sample.outcomeCount
+        && rawMetrics.positives === sample.positiveOutcomes
+        && calibratedMetrics.positives === sample.positiveOutcomes
+        && rawMetrics.negatives === sample.negativeOutcomes
+        && calibratedMetrics.negatives === sample.negativeOutcomes
+        && Math.abs(rawMetrics.prevalence - calibratedMetrics.prevalence) <= 1e-12
+        && rawMetrics.probabilityAudit.epsilon === calibratedMetrics.probabilityAudit.epsilon;
+      if (rawCalibratedMetricsBindingPass) {
+        try {
+          const epsilon = rawMetrics.probabilityAudit.epsilon;
+          const reproducedRawMetrics = summarizeWprMetricsV2(audit.map(row => ({
+            y: row.y, p: row.rawUnclippedProbability, cluster: row.cluster
+          })), { epsilon });
+          const reproducedCalibratedMetrics = summarizeWprMetricsV2(audit.map(row => ({
+            y: row.y,
+            p: row.calibratedEvaluatedProbability,
+            unclippedP: row.calibratedUnclippedProbability,
+            probabilityWasClipped: row.calibratedProbabilityWasClipped,
+            cluster: row.cluster
+          })), { epsilon });
+          rawCalibratedMetricsBindingPass = canonicalSha(reproducedRawMetrics) === canonicalSha(rawMetrics)
+            && canonicalSha(reproducedCalibratedMetrics) === canonicalSha(calibratedMetrics);
+        } catch (error) {
+          rawCalibratedMetricsBindingPass = false;
+        }
+      }
+
+      const classCounts = new Map(V2_REQUIRED_CLASS_IDS.map(classId => [classId, {
+        outcomes: 0, clusters: new Set()
+      }]));
+      const observationIds = new Set();
+      const rowDigests = [];
+      const terminalDigests = [];
+      const allClusters = new Set();
+      const rootToCluster = new Map();
+      let positives = 0;
+      let negatives = 0;
+      let auditValid = true;
+      for (const row of audit) {
+        if (!isRecord(row) || typeof row.observationId !== 'string' || !row.observationId.trim()
+            || observationIds.has(row.observationId) || !classCounts.has(row.classId)
+            || ![0,1].includes(row.y) || typeof row.cluster !== 'string' || !row.cluster.trim()
+            || !isV2Sha256(row.rootSha256) || !isV2Sha256(row.rowSha256)
+            || !isV2Sha256(row.terminalOutcomeSha256)
+            || !Number.isFinite(row.rawUnclippedProbability) || row.rawUnclippedProbability < 0
+            || row.rawUnclippedProbability > 1
+            || !Number.isFinite(row.calibratedUnclippedProbability) || row.calibratedUnclippedProbability < 0
+            || row.calibratedUnclippedProbability > 1
+            || !Number.isFinite(row.calibratedEvaluatedProbability)
+            || row.calibratedEvaluatedProbability < 0 || row.calibratedEvaluatedProbability > 1) {
+          auditValid = false;
+          break;
+        }
+        const epsilon = rawMetrics.probabilityAudit?.epsilon;
+        const expectedCalibrated = Math.min(1 - epsilon, Math.max(epsilon, row.calibratedUnclippedProbability));
+        if (!Number.isFinite(epsilon) || Math.abs(expectedCalibrated - row.calibratedEvaluatedProbability) > 1e-12) {
+          auditValid = false;
+          break;
+        }
+        observationIds.add(row.observationId);
+        rowDigests.push(row.rowSha256);
+        terminalDigests.push(row.terminalOutcomeSha256);
+        allClusters.add(row.cluster);
+        const priorCluster = rootToCluster.get(row.rootSha256);
+        if (priorCluster && priorCluster !== row.cluster) {
+          auditValid = false;
+          break;
+        }
+        rootToCluster.set(row.rootSha256, row.cluster);
+        const classCount = classCounts.get(row.classId);
+        classCount.outcomes++;
+        classCount.clusters.add(row.cluster);
+        if (row.y === 1) positives++;
+        else negatives++;
+      }
+      if (!auditValid || observationIds.size !== sample.outcomeCount
+          || positives !== sample.positiveOutcomes || negatives !== sample.negativeOutcomes
+          || allClusters.size !== sample.rootClusterCount
+          || canonicalSha(audit.map(row => row.observationId)) !== sample.observationIdsSha256
+          || canonicalSha(rowDigests) !== sample.rowDigestsSha256
+          || canonicalSha(terminalDigests) !== sample.terminalOutcomeDigestsSha256) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass };
+      }
+
+      const expectedClassEvidence = V2_REQUIRED_CLASS_IDS.map(classId => {
+        const value = classCounts.get(classId);
+        return {
+          classId,
+          outcomes: value.outcomes,
+          rootClusters: value.clusters.size,
+          pass: value.outcomes >= V2_WPR_THRESHOLDS.minPerClassOutcomes
+            && value.clusters.size >= V2_WPR_THRESHOLDS.minPerClassClusters
+        };
+      });
+      const actualClassEvidence = Array.isArray(sample.classEvidence)
+        ? sample.classEvidence.slice().sort((a,b) => String(a?.classId).localeCompare(String(b?.classId)))
+        : [];
+      const sortedExpectedClassEvidence = expectedClassEvidence.slice()
+        .sort((a,b) => a.classId.localeCompare(b.classId));
+      const classEvidencePass = actualClassEvidence.length === V2_REQUIRED_CLASS_IDS.length
+        && canonicalSha(actualClassEvidence) === canonicalSha(sortedExpectedClassEvidence)
+        && expectedClassEvidence.every(row => row.pass === true)
+        && expectedClassEvidence.reduce((sum,row) => sum + row.outcomes, 0) === sample.outcomeCount;
+
+      return {
+        valid: rawCalibratedMetricsBindingPass && classEvidencePass,
+        classEvidencePass,
+        rawCalibratedMetricsBindingPass
+      };
+    }
+
     function qualifyWprMatrixV2(cellResults) {
       const requiredCells = new Set([
         'engine_vs_defense_ai:1v1','engine_vs_defense_ai:5v5',
@@ -1632,6 +1813,7 @@
       const tests = [];
       const sampleEvidenceByCell = new Map();
       const bootstrapReceiptByCell = new Map();
+      const matrixEvidenceByCell = new Map();
       const sharedArtifactKeys = ['engine','policy','featureSchema','simulator'];
       const firstArtifacts = cellResults[0]?.sampleEvidence?.artifactHashes;
       if (!isRecord(firstArtifacts) || sharedArtifactKeys.some(key => !isV2Sha256(firstArtifacts[key]))
@@ -1644,7 +1826,7 @@
       const confidenceLimits = V2_WPR_THRESHOLDS.confidence;
       const add = (cell, key, direction, pointThreshold, confidenceThreshold, suffix = '') => {
         const id = `${cell.populationId}:${cell.matchMode}:${key}${suffix}`;
-        const metrics = cell.metrics || cell.calibratedMetrics;
+        const metrics = cell.calibratedMetrics;
         const samples = cell.bootstrap?.samples?.[key];
         const interval = cell.bootstrap?.intervals?.[key];
         const bootstrapReceiptValid = bootstrapReceiptByCell.get(cell.populationId + ':' + cell.matchMode) === true;
@@ -1671,16 +1853,16 @@
         const cellKey = cell.populationId + ':' + cell.matchMode;
         bootstrapReceiptByCell.set(cellKey,
           verifyWprBootstrapReceiptV2(cell.bootstrap, cell.sampleEvidence?.rootClusterCount));
-        const sampleEvidenceValid = cell.sampleEvidence?.status === 'valid'
+        const matrixEvidence = verifyWprMatrixCellEvidenceV2(cell);
+        matrixEvidenceByCell.set(cellKey, matrixEvidence);
+        const sampleEvidenceValid = matrixEvidence.valid
           && cell.sampleEvidence.outcomeCount >= V2_WPR_THRESHOLDS.minOutcomes
           && cell.sampleEvidence.rootClusterCount >= V2_WPR_THRESHOLDS.minClusters
           && cell.sampleEvidence.positiveOutcomes >= V2_WPR_THRESHOLDS.minPositive
           && cell.sampleEvidence.negativeOutcomes >= V2_WPR_THRESHOLDS.minNegative
-          && Array.isArray(cell.sampleEvidence.classEvidence) && cell.sampleEvidence.classEvidence.length === 12
-          && cell.sampleEvidence.classEvidence.every(row => row.pass === true)
           && cell.subgroupEvidence?.status === 'complete'
           && cell.subgroupEvidence?.qualified === true;
-        sampleEvidenceByCell.set(`${cell.populationId}:${cell.matchMode}`, sampleEvidenceValid);
+        sampleEvidenceByCell.set(cellKey, sampleEvidenceValid);
         for (const key of ['eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50','brier','logLoss','absCalibrationIntercept']) {
           add(cell, key, 'upper', pointLimits[key], confidenceLimits[key]);
         }
@@ -1700,7 +1882,7 @@
         const own = evaluatedTests.filter(test => test.id.startsWith(`${cell.populationId}:${cell.matchMode}:`));
         const pointTests = own.filter(test => test.key !== 'sampleEvidence');
         const evidencePass = sampleEvidenceByCell.get(`${cell.populationId}:${cell.matchMode}`) === true;
-        const metrics = cell.metrics || cell.calibratedMetrics || {};
+        const metrics = cell.calibratedMetrics || {};
         const calibrationGapPointPass = Number.isFinite(metrics.maxAbsCalibrationGap50)
           && metrics.maxAbsCalibrationGap50 <= pointLimits.maxAbsCalibrationGap50;
         const pointPass = pointTests.length === 13 && evidencePass && calibrationGapPointPass
@@ -1708,7 +1890,11 @@
         const confidencePass = pointTests.length === 13 && evidencePass && pointTests.every(test =>
           test.confidenceBoundPass && test.adjusted99Pass);
         const bootstrapReceiptPass = bootstrapReceiptByCell.get(cell.populationId + ':' + cell.matchMode) === true;
+        const matrixEvidence = matrixEvidenceByCell.get(cell.populationId + ':' + cell.matchMode)
+          || { classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
         return { populationId: cell.populationId, matchMode: cell.matchMode, sampleEvidencePass: evidencePass,
+          classEvidencePass: matrixEvidence.classEvidencePass,
+          rawCalibratedMetricsBindingPass: matrixEvidence.rawCalibratedMetricsBindingPass,
           bootstrapReceiptPass, calibrationGapPointPass, pointPass, confidencePass,
           qualified: pointPass && confidencePass };
       });
@@ -1774,6 +1960,7 @@
       subgroupManifestSha256V2,
       evaluateWprSubgroupsV2,
       evaluateWprCellV2,
+      metricEvidenceBindingSha256V2,
       holmAdjustedPValuesV2,
       qualifyWprMatrixV2
     });
