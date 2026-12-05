@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r527_taunt_r182_owner_clock_audit_validated_merged_main",
+  "status": "phase1_r528_rampage_howl_r182_full_rage_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -92,7 +92,8 @@
     "sanctifiedBreachR187": "passed: two exact 5v5 Grace/Zeal roots, 10 recipient checks; wrong resource, active party-AP stacking and four-living-recipient canaries quarantined",
     "aegisR448R182CandidateAudit": "passed: four exact Paladin/Oath roots, 180 target/recipient-set candidate combinations, wrong-resource/missing/extra/duplicate/malformed-link canaries; effect activation and shield redirects explicitly not proven",
     "divineBarrierR182": "passed: three exact 5v5 Grace roots, 15 candidates; Oath/1v1 quarantine; explicit source-layer checks; atomic grant and synthetic 20% effect primitive; actual attack outcome/activation not claimed",
-    "tauntR182OwnerClockAudit": "passed: 3 positive 5v5 Oath/Rage roots, 15 candidates; Grace/1v1 quarantine; connected-action caster aura fresh-cast and owner-turn expiry; evaded and malformed-state canaries"
+    "tauntR182OwnerClockAudit": "passed: 3 positive 5v5 Oath/Rage roots, 15 candidates; Grace/1v1 quarantine; connected-action caster aura fresh-cast and owner-turn expiry; evaded and malformed-state canaries",
+    "rampageHowlR182R421": "passed: 4 distinct Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; 0/75/100 Rage variants; separate 1/2 owner-action effects; evaded full Rage consumes meter without riders; PR-head run 47532262611 and post-merge main run 47532401087"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -115,18 +116,18 @@
   "nextWorkItem": "R528 tests Rampage Howl's exact R182 Rage 5v5 action scope and R421 full-Rage empowered form at 0/75/100 meter, including separate 20%/1-action and 40%/2-action Rampage Howl caster-aura variants. No HP-cost or forced target-redirection claim. Continue only exact source-backed candidate/effect domains; Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
-    "sourceIntegrityCI": "74/74 passed in R527 PR-head run 47491352048 and post-merge main run 47491425004",
-    "threeDeterministicBuilds": "passed in R527 PR-head run 47491352048 and post-merge main run 47491425004",
-    "generatedOutputHashChecks": "passed in R527 PR-head run 47491352048 and post-merge main run 47491425004",
-    "modularSmokeAndEquivalenceTests": "passed in R527 PR-head run 47491352048 and post-merge main run 47491425004, including 15 Taunt candidates, caster aura lifecycle, evaded action and malformed clock canaries plus all previous Phase 1 regressions",
+    "mergedMainCommit": "159b0545791bc549e411e88630ebc31dba5bdbc6",
+    "sourceIntegrityCI": "74/74 registered source/data hashes passed in R528 PR-head run 47532262611 and post-merge main run 47532401087",
+    "threeDeterministicBuilds": "passed in R528 PR-head run 47532262611 and post-merge main run 47532401087",
+    "generatedOutputHashChecks": "passed in R528 PR-head run 47532262611 and post-merge main run 47532401087",
+    "modularSmokeAndEquivalenceTests": "passed in R528 PR-head run 47532262611 and post-merge main run 47532401087, including the Rampage Howl 5v5 candidate/resource/aura/evasion audit and all prior Phase 1 regressions",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -175,8 +176,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "6c0daaa344ea2fa4feca550bf754ee69cc28a0b7",
-    "latestPostMergeWorkflowRunId": 47491425004,
+    "latestMergedMainCommit": "159b0545791bc549e411e88630ebc31dba5bdbc6",
+    "latestPostMergeWorkflowRunId": 47532401087,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -339,10 +340,14 @@
     },
     "r528RampageHowlAudit": {
       "branch": "work/r528-rampage-howl-r182-full-rage-audit",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "validationPending": false,
+      "pullRequestPending": false,
+      "pullRequest": 39,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/39",
       "testPath": "tests/independent-sibling-audit-rampage-howl-r182-r528.cjs",
       "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
       "meterVariants": [
@@ -380,7 +385,14 @@
       "opposingOwnerTurnPreservesAura": true,
       "forcedTargetRedirectionProven": false,
       "hpCostProven": false,
-      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "prHeadValidationRunId": 47532262611,
+      "postMergeValidationRunId": 47532401087,
+      "mergeCommitSha": "159b0545791bc549e411e88630ebc31dba5bdbc6"
     }
   },
   "phase1InventoryEvidence": {
@@ -1550,7 +1562,12 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "prHeadValidationRunId": 47532262611,
+      "postMergeValidationRunId": 47532401087,
+      "pullRequest": 39,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/39",
+      "mergeCommitSha": "159b0545791bc549e411e88630ebc31dba5bdbc6"
     }
   }
 }
