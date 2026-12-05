@@ -109,7 +109,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R524 active-actor Stun positive/malformed/missing-state boundaries are merged and validated in the existing R521 test. Inspect Aegis Intervention's R448 recipient-set enumeration, shield-ledger checks and R447 envelope for a bounded independently auditable target/effect domain. Require complete explicit shield, protection and recipient state; add fail-closed missing/extra/duplicate recipient-set and shield-layer canaries. Heal, generic support outside exact R187 Sanctified Breach and incomplete Aegis rows remain quarantined. Matrix counts stay 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R524 independently audits bounded R448/R182 Aegis 5v5 candidate/envelope combinations only. Next inspect effect activation's attack-resolution/Paladin-survival dependency and keep actual protection activation plus future shield-redirection shield-layer interactions conditional absent an independently resolved exchange. Preserve matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; Heal and generic support remain quarantined; complete domains remain 0/960; Tier0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_merged_main",
@@ -275,6 +275,32 @@
       "testPath": "tests/independent-sibling-audit-sanctified-breach-r523.cjs",
       "validationPending": false,
       "pullRequestPending": false
+    },
+    "r524AegisCandidateAudit": {
+      "branch": "work/r524-aegis-intervention-r448-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-aegis-intervention-r524.cjs",
+      "rootCount": 5,
+      "exactPositiveRoots": 4,
+      "expectedCandidateCounts": [
+        50,
+        50,
+        30,
+        50
+      ],
+      "exactCandidateCount": 180,
+      "wrongResourceRoots": 1,
+      "canaries": [
+        "missing_recipient_candidate",
+        "extra_recipient_candidate",
+        "duplicate_recipient_candidate",
+        "malformed_aegis_link"
+      ],
+      "scope": "R448 recipient enumeration plus R447 envelope and R182 5v5 Oath/0-to-25 resource scope; Paladin actor",
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "effectActivationProven": false,
+      "shieldRedirectProven": false
     }
   },
   "phase1InventoryEvidence": {
@@ -1142,6 +1168,58 @@
       "validationConclusion": "success",
       "validationPending": false,
       "mergePending": false
+    },
+    "r448AegisCandidateAuditR524": {
+      "schema": "veyra.r524.r448_aegis_candidate_domain_audit.v1",
+      "testPath": "tests/independent-sibling-audit-aegis-intervention-r524.cjs",
+      "mode": "5v5",
+      "rootCount": 5,
+      "distinctSeeds": 5,
+      "distinctDecisionStates": 5,
+      "exactPositiveRoots": 4,
+      "exactCandidateCounts": [
+        50,
+        50,
+        30,
+        50
+      ],
+      "exactCandidateTotal": 180,
+      "wrongResourceRoots": 1,
+      "exactPair": {
+        "skill": "Aegis Intervention",
+        "className": "Paladin",
+        "resource": "Oath",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "source": "R182"
+      },
+      "candidateDomain": "every living enemy target crossed with every eligible one- or two-living-same-side-recipient set from R448",
+      "sameProtectorRefresh": {
+        "tested": true,
+        "recipientRemainsEligible": true
+      },
+      "foreignProtector": {
+        "tested": true,
+        "recipientExcluded": true
+      },
+      "negativeCanaries": [
+        "missing",
+        "extra",
+        "duplicate",
+        "malformed_aegis_link",
+        "wrong_resource"
+      ],
+      "effectActivationProven": false,
+      "effectActivationBoundary": "actual protection links apply only after resolved attack exchange and only if Paladin survives retaliation",
+      "shieldRedirectProven": false,
+      "shieldRedirectBoundary": "future Aegis damage-share resolution needs explicit protector/recipient HP and aggregate shield state; not simulated by candidate/envelope enumeration",
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
