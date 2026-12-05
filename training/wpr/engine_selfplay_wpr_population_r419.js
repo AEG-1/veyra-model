@@ -714,28 +714,8 @@
     // equal predictions across quantile bins makes ECE depend on input row order;
     // this implementation chooses cumulative-count cut points nearest the
     // equal-frequency targets while never separating an exact probability tie.
-    function summarizeAdaptiveTieSafeBinsV2(inputRows, requestedBins) {
-      if (!Array.isArray(inputRows) || !inputRows.length
-          || !Number.isSafeInteger(requestedBins) || requestedBins < 2) {
-        fail('V2 adaptive ECE requires rows and at least two requested bins', 'WPR_V2_ADAPTIVE_BINS_INVALID');
-      }
-      const sorted = inputRows.slice().sort((a, b) => a.p - b.p);
-      const groups = [];
-      for (const row of sorted) {
-        const prior = groups[groups.length - 1];
-        if (prior && prior.probability === row.p) {
-          prior.count++;
-          prior.positiveCount += row.y;
-        } else {
-          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
-        }
-      }
-      const totalCount = sorted.length;
+    function summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, totalCount, requestedBins) {
       const binCount = Math.min(requestedBins, groups.length);
-      const prefixCounts = new Array(groups.length + 1).fill(0);
-      for (let index = 0; index < groups.length; index++) {
-        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
-      }
       const reliabilityBins = [];
       let adaptiveEce = 0;
       let firstGroup = 0;
@@ -798,36 +778,140 @@
       });
     }
 
+    function summarizeAdaptiveTieSafeBinsV2(inputRows, requestedBins) {
+      if (!Array.isArray(inputRows) || !inputRows.length
+          || !Number.isSafeInteger(requestedBins) || requestedBins < 2) {
+        fail('V2 adaptive ECE requires rows and at least two requested bins', 'WPR_V2_ADAPTIVE_BINS_INVALID');
+      }
+      const sorted = inputRows.slice().sort((a, b) => a.p - b.p);
+      const groups = [];
+      for (const row of sorted) {
+        const prior = groups[groups.length - 1];
+        if (prior && prior.probability === row.p) {
+          prior.count++;
+          prior.positiveCount += row.y;
+        } else {
+          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
+        }
+      }
+      const prefixCounts = new Array(groups.length + 1).fill(0);
+      for (let index = 0; index < groups.length; index++) {
+        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
+      }
+      return summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, sorted.length, requestedBins);
+    }
+
     function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
       const rows = validateV2WprRows(inputRows, epsilon);
-      const s20 = summarizeRows(rows, 20);
-      const s50 = summarizeRows(rows, 50);
-      const adaptive20 = summarizeAdaptiveTieSafeBinsV2(rows, 20);
-      const adaptive50 = summarizeAdaptiveTieSafeBinsV2(rows, 50);
-      const prevalence = s50.prevalence;
+      const count = rows.length;
+      let positives = 0, brierSum = 0, logLossSum = 0;
+      const makeFixedBins = bins => Array.from({ length: bins }, (_, index) => ({
+        bin: index, count: 0, confidenceSum: 0, positiveCount: 0
+      }));
+      const fixed20Bins = makeFixedBins(20);
+      const fixed50Bins = makeFixedBins(50);
+      for (const row of rows) {
+        const y = row.y, p = row.p;
+        positives += y;
+        const error = y - p;
+        brierSum += error * error;
+        logLossSum -= y * Math.log(p) + (1 - y) * Math.log(1 - p);
+        const bin20 = fixed20Bins[Math.min(19, Math.floor(p * 20))];
+        bin20.count++;
+        bin20.confidenceSum += p;
+        bin20.positiveCount += y;
+        const bin50 = fixed50Bins[Math.min(49, Math.floor(p * 50))];
+        bin50.count++;
+        bin50.confidenceSum += p;
+        bin50.positiveCount += y;
+      }
+      const negatives = count - positives;
+      const prevalence = positives / count;
+      const brier = brierSum / count;
+      const brierBaseline = prevalence * (1 - prevalence);
+      const logLoss = logLossSum / count;
       const prevalenceLogLoss = prevalence > 0 && prevalence < 1
         ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence)) : null;
-      const reportableGapBins50 = s50.reliabilityBins.filter(bin => bin.count >= 1000);
+      const makeFixedSummary = bins => {
+        let ece = 0;
+        const reliabilityBins = bins.map(bin => {
+          if (!bin.count) {
+            return { bin: bin.bin, count: 0, meanPrediction: null, observedRate: null, observedWilson95: null };
+          }
+          const meanPrediction = bin.confidenceSum / bin.count;
+          const observedRate = bin.positiveCount / bin.count;
+          ece += bin.count / count * Math.abs(meanPrediction - observedRate);
+          return { bin: bin.bin, count: bin.count, meanPrediction, observedRate,
+            observedWilson95: wilson(bin.positiveCount, bin.count) };
+        });
+        return { ece, reliabilityBins };
+      };
+      const fixed20 = makeFixedSummary(fixed20Bins);
+      const fixed50 = makeFixedSummary(fixed50Bins);
+
+      // One score sort now serves tie-aware AUC, average precision, and both
+      // adaptive-ECE resolutions. The previous path independently sorted the
+      // same rows for each metric and twice recomputed identical base metrics.
+      const sorted = rows.slice().sort((a, b) => a.p - b.p);
+      const groups = [];
+      for (const row of sorted) {
+        const prior = groups[groups.length - 1];
+        if (prior && prior.probability === row.p) {
+          prior.count++;
+          prior.positiveCount += row.y;
+        } else {
+          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
+        }
+      }
+      const prefixCounts = new Array(groups.length + 1).fill(0);
+      for (let index = 0; index < groups.length; index++) {
+        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
+      }
+      let rocAuc = null;
+      if (positives && negatives) {
+        let rank = 1, positiveRankSum = 0;
+        for (const group of groups) {
+          const averageRank = (rank + rank + group.count - 1) / 2;
+          for (let index = 0; index < group.positiveCount; index++) positiveRankSum += averageRank;
+          rank += group.count;
+        }
+        rocAuc = (positiveRankSum - positives * (positives + 1) / 2) / (positives * negatives);
+      }
+      let averagePrecision = null;
+      if (positives) {
+        let seenPositive = 0, seenTotal = 0, ap = 0;
+        for (let index = groups.length - 1; index >= 0; index--) {
+          const group = groups[index];
+          seenPositive += group.positiveCount;
+          seenTotal += group.count;
+          if (group.positiveCount) ap += (group.positiveCount / positives) * (seenPositive / seenTotal);
+        }
+        averagePrecision = ap;
+      }
+      const adaptive20 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 20);
+      const adaptive50 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 50);
+      const calibration = calibrationSlopeIntercept(rows);
+      const reportableGapBins50 = fixed50.reliabilityBins.filter(bin => bin.count >= 1000);
       const maxAbsCalibrationGap50 = reportableGapBins50.length
         ? reportableGapBins50.reduce((maximum, bin) => Math.max(maximum, Math.abs(bin.meanPrediction - bin.observedRate)), 0)
         : null;
       const metric = {
-        count: s50.count, positives: s50.positives, negatives: s50.negatives, prevalence,
-        eceFixed20: s20.ece, eceFixed50: s50.ece,
+        count, positives, negatives, prevalence,
+        eceFixed20: fixed20.ece, eceFixed50: fixed50.ece,
         eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
-        maxAbsCalibrationGap50: maxAbsCalibrationGap50,
+        maxAbsCalibrationGap50,
         calibrationGapBinCount50: reportableGapBins50.length,
-        brier: s50.brier, brierBaseline: s50.prevalenceBaselineBrier,
-        brierSkillScore: s50.brierSkillScore,
-        logLoss: s50.logLoss, logLossBaseline: prevalenceLogLoss,
-        logLossSkillScore: prevalenceLogLoss > 0 ? 1 - s50.logLoss / prevalenceLogLoss : null,
-        rocAuc: s50.auc,
-        averagePrecision: s50.averagePrecision,
-        averagePrecisionSkill: prevalence < 1 ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
-        calibrationSlope: s50.calibrationSlope,
-        calibrationIntercept: s50.calibrationIntercept,
-        absCalibrationIntercept: Number.isFinite(s50.calibrationIntercept) ? Math.abs(s50.calibrationIntercept) : null,
-        calibrationFitConverged: s50.calibrationFitConverged,
+        brier, brierBaseline,
+        brierSkillScore: brierBaseline > 0 ? 1 - brier / brierBaseline : null,
+        logLoss, logLossBaseline: prevalenceLogLoss,
+        logLossSkillScore: prevalenceLogLoss > 0 ? 1 - logLoss / prevalenceLogLoss : null,
+        rocAuc,
+        averagePrecision,
+        averagePrecisionSkill: prevalence < 1 ? (averagePrecision - prevalence) / (1 - prevalence) : null,
+        calibrationSlope: calibration.slope,
+        calibrationIntercept: calibration.intercept,
+        absCalibrationIntercept: Number.isFinite(calibration.intercept) ? Math.abs(calibration.intercept) : null,
+        calibrationFitConverged: calibration.converged,
         probabilityAudit: Object.freeze({
           epsilon,
           unclippedPredictionCount: rows.length,
@@ -835,8 +919,8 @@
           minimumUnclippedPrediction: rows.reduce((value, row) => Math.min(value, row.unclippedP), Infinity),
           maximumUnclippedPrediction: rows.reduce((value, row) => Math.max(value, row.unclippedP), -Infinity)
         }),
-        fixed20Reliability: s20.reliabilityBins,
-        fixed50Reliability: s50.reliabilityBins,
+        fixed20Reliability: fixed20.reliabilityBins,
+        fixed50Reliability: fixed50.reliabilityBins,
         adaptive20Reliability: adaptive20.reliabilityBins,
         adaptive50Reliability: adaptive50.reliabilityBins,
         adaptive20Binning: adaptive20.binning,
