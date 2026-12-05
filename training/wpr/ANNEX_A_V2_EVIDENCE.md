@@ -176,9 +176,14 @@ Pass the six cell results to \`qualifyWprMatrixV2(cellResults)\`. The matrix
 gate verifies the six-cell structure and shared Engine, policy, feature-schema,
 and simulator identities; checks the point estimates and the 99% one-sided
 bootstrap bounds; and applies Holm step-down adjustment at family-wise alpha
-0.01 across the six cells and primary metric families. The maximum absolute
-50-bin calibration gap is a point-estimate gate only, as specified by Annex A;
-it is not part of the bootstrap confidence-bound family.
+0.01 across the six cells and primary metric families. The maximum absolute calibration gap is computed across every
+preregistered reliability-bin set: fixed-width 20, fixed-width 50,
+tie-safe adaptive 20, and tie-safe adaptive 50. Every bin with at least 1,000
+outcomes contributes to the maximum, regardless of which binning scheme it
+belongs to. It is a point-estimate gate only, as specified by Annex A; it is
+not part of the bootstrap confidence-bound family. The legacy
+`maxAbsCalibrationGap50` field remains a separate fixed-50 diagnostic and is
+not used for qualification.
 
 A qualified evaluator result is still only offline WPR evidence. Source
 authentication, Strategic Move qualification, Gate Q, Gate P, Gate D, and
