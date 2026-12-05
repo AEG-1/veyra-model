@@ -112,7 +112,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Inspect Rampage Howl's exact R182 Rage 5v5 scope, Taunt-related aura lifecycle and any full-resource/HP-cost/rider conditions. Keep separate from Taunt. Verify exact target domain and 1 vs 2 owner-action duration only where the native engine proves them; do not claim forced target redirection absent scheduler support. Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R528 tests Rampage Howl's exact R182 Rage 5v5 action scope and R421 full-Rage empowered form at 0/75/100 meter, including separate 20%/1-action and 40%/2-action Rampage Howl caster-aura variants. No HP-cost or forced target-redirection claim. Continue only exact source-backed candidate/effect domains; Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_merged_main",
@@ -336,6 +336,51 @@
       "testPath": "tests/independent-sibling-audit-taunt-r182-r527.cjs",
       "validationPending": false,
       "pullRequestPending": false
+    },
+    "r528RampageHowlAudit": {
+      "branch": "work/r528-rampage-howl-r182-full-rage-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-rampage-howl-r182-r528.cjs",
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "meterVariants": [
+        {
+          "before": 0,
+          "consumedBeforeGain": false,
+          "after": 25,
+          "reductionPct": 20,
+          "ownerActions": 1
+        },
+        {
+          "before": 75,
+          "consumedBeforeGain": false,
+          "after": 100,
+          "reductionPct": 20,
+          "ownerActions": 1
+        },
+        {
+          "before": 100,
+          "consumedBeforeGain": true,
+          "after": 25,
+          "reductionPct": 40,
+          "ownerActions": 2
+        }
+      ],
+      "wrongResource": "Oath",
+      "oneVOneTested": true,
+      "evadedFullRage": {
+        "consumedBeforeGain": true,
+        "after": 25,
+        "riderEffectsApplied": false
+      },
+      "auraSource": "Rampage Howl",
+      "freshCastSkipOwnerEnd": true,
+      "opposingOwnerTurnPreservesAura": true,
+      "forcedTargetRedirectionProven": false,
+      "hpCostProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
     }
   },
   "phase1InventoryEvidence": {
@@ -1434,6 +1479,78 @@
       "pullRequest": 38,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/38",
       "mergeCommitSha": "6c0daaa344ea2fa4feca550bf754ee69cc28a0b7"
+    },
+    "r182RampageHowlAuditR528": {
+      "schema": "veyra.r528.rampage_howl_r182_r421_full_rage_audit.v1",
+      "testPath": "tests/independent-sibling-audit-rampage-howl-r182-r528.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Rampage Howl",
+        "className": "Berserker",
+        "resource": "Rage",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 12,
+        "transition": "consumeAtMax",
+        "source": "R182/R421"
+      },
+      "variants": [
+        {
+          "before": 0,
+          "consumedBeforeGain": false,
+          "after": 25,
+          "reductionPct": 20,
+          "ownerActions": 1
+        },
+        {
+          "before": 75,
+          "consumedBeforeGain": false,
+          "after": 100,
+          "reductionPct": 20,
+          "ownerActions": 1
+        },
+        {
+          "before": 100,
+          "consumedBeforeGain": true,
+          "after": 25,
+          "reductionPct": 40,
+          "ownerActions": 2
+        }
+      ],
+      "wrongResourceRoot": {
+        "resource": "Oath",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "evadedFullRage": {
+        "consumedBeforeGain": true,
+        "after": 25,
+        "riderEffectsApplied": false
+      },
+      "auraSource": "Rampage Howl",
+      "freshCastSkipOwnerEnd": true,
+      "opposingOwnerTurnPreservesAura": true,
+      "forcedTargetRedirectionProven": false,
+      "hpCostProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
