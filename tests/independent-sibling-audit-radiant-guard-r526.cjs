@@ -135,7 +135,7 @@ assert.equal(exactActionCount, 15);
 const soloRoster = [
   { id: 'solo-paladin', side: 'ally', class: 'Paladin', position: 1, alive: true, hp: 100, maxHP: 100,
     shield: 0, tokens: 100, tokensMax: 100, advancedResourceName: 'Oath', resource: 0, resourceMax: 100, stunTurns: 0 },
-  { id: 'solo-enemy', side: 'enemy', class: 'Mage', position: 1, alive: true, hp: 100, maxHP: 100,
+  { id: 'solo-enemy', side: 'enemy', class: 'Paladin', position: 1, alive: true, hp: 100, maxHP: 100,
     shield: 0, tokens: 100, tokensMax: 100, advancedResourceName: 'Oath', resource: 25, resourceMax: 100, stunTurns: 0 }
 ];
 const soloManifests = soloRoster.map(unit => manifestFactory({
