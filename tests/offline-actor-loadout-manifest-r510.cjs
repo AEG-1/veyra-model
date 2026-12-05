@@ -52,11 +52,11 @@ const allyMeta = allyActions._nativeDecisionMetadata;
 const enemyMeta = enemyActions._nativeDecisionMetadata;
 assert.deepEqual(allyMeta.runtimeInventory.skillNames, ['Slash']);
 assert.deepEqual(enemyMeta.runtimeInventory.skillNames, ['Slash', 'Ironclad Strike']);
-assert.match(allyMeta.runtimeInventory.evidence, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
-assert.match(allyMeta.runtimeInventory.evidence, /actorId=ally-1/);
-assert.match(allyMeta.runtimeInventory.evidence, /initialStateCluster=synthetic-cluster-001/);
-assert.match(allyMeta.runtimeInventory.evidence, /actorLoadoutAuthenticated=false/);
-assert.match(enemyMeta.runtimeInventory.evidence, /actorId=enemy-1/);
+assert.match(allyMeta.runtimeInventory.evidence.source, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
+assert.match(allyMeta.runtimeInventory.evidence.source, /actorId=ally-1/);
+assert.match(allyMeta.runtimeInventory.evidence.source, /initialStateCluster=synthetic-cluster-001/);
+assert.match(allyMeta.runtimeInventory.evidence.source, /actorLoadoutAuthenticated=false/);
+assert.match(enemyMeta.runtimeInventory.evidence.source, /actorId=enemy-1/);
 assert.notEqual(
   allyMeta.decisionBinding.decisionStateSha256,
   enemyMeta.decisionBinding.decisionStateSha256,
@@ -105,7 +105,7 @@ assert.equal(validate(tampered, { actor: roster[0], mode: '1v1' }), false);
 
 const fallback = provider(roster, 'ally-1', { mode: '1v1' });
 assert.equal(fallback._nativeDecisionMetadata.runtimeInventory.skillNames.length, 4);
-assert.match(fallback._nativeDecisionMetadata.runtimeInventory.evidence, /reference class kit Mage/);
-assert.doesNotMatch(fallback._nativeDecisionMetadata.runtimeInventory.evidence, /actor-bound synthetic loadout manifest/);
+assert.match(fallback._nativeDecisionMetadata.runtimeInventory.evidence.source, /reference class kit Mage/);
+assert.doesNotMatch(fallback._nativeDecisionMetadata.runtimeInventory.evidence.source, /actor-bound synthetic loadout manifest/);
 
 console.log('actor-bound synthetic loadout manifest tests passed; manifests stay Tier 1 and enter the decision digest');
