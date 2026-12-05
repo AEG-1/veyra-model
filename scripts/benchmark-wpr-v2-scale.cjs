@@ -153,6 +153,18 @@ const targetReplicates = gate.v2Thresholds.bootstrapReplicates;
 const scaleFactor = Math.pow(targetRows / large.rows,
   Number.isFinite(observedExponent) && observedExponent > 0 ? observedExponent : 1);
 const estimatedCellSeconds = large.bootstrapMsPerReplicate * scaleFactor * targetReplicates / 1000;
+const linearScaleSeconds = large.bootstrapMsPerReplicate * (targetRows / large.rows)
+  * targetReplicates / 1000;
+const baselineReference = {
+  smallRowsMsPerReplicate: 83.159,
+  largeRowsMsPerReplicate: 164.041,
+  largeFixtureRows: 40000,
+  priorPowerLawHoursPerCell: 4.41
+};
+const measuredSpeedup = {
+  smallFixture: Number((baselineReference.smallRowsMsPerReplicate / small.bootstrapMsPerReplicate).toFixed(2)),
+  largeFixture: Number((baselineReference.largeRowsMsPerReplicate / large.bootstrapMsPerReplicate).toFixed(2))
+};
 
 const report = {
   schema: 'veyra.wpr.v2.scale_profile.v1',
@@ -172,19 +184,43 @@ const report = {
     targetBootstrapReplicates: targetReplicates
   },
   profiles: [small, large],
+  baselineComparison: {
+    source: 'PR #85 baseline CI profile; same GitHub Actions runner family',
+    baselineMsPerReplicate: {
+      [small.rows]: baselineReference.smallRowsMsPerReplicate,
+      [large.rows]: baselineReference.largeRowsMsPerReplicate
+    },
+    optimizedMsPerReplicate: {
+      [small.rows]: small.bootstrapMsPerReplicate,
+      [large.rows]: large.bootstrapMsPerReplicate
+    },
+    measuredSpeedup: {
+      [small.rows]: measuredSpeedup.smallFixture,
+      [large.rows]: measuredSpeedup.largeFixture
+    },
+    priorBaselineEstimatedHoursPerCell: baselineReference.priorPowerLawHoursPerCell
+  },
   observedBootstrapScalingExponent: Number.isFinite(observedExponent)
     ? Number(observedExponent.toFixed(3)) : null,
   extrapolation: {
-    method: 'two_point_empirical_power_law',
     targetOutcomesPerCell: targetRows,
     targetRootClustersPerCell: targetClusters,
     targetReplicatesPerCell: targetReplicates,
-    estimatedBootstrapSecondsPerCell: Number(estimatedCellSeconds.toFixed(1)),
-    estimatedBootstrapHoursPerCell: Number((estimatedCellSeconds / 3600).toFixed(2)),
-    estimatedBootstrapHoursAcrossSixCells: Number((estimatedCellSeconds * 6 / 3600).toFixed(2)),
+    empiricalPowerLaw: {
+      method: 'two_point_empirical_power_law',
+      estimatedBootstrapSecondsPerCell: Number(estimatedCellSeconds.toFixed(1)),
+      estimatedBootstrapHoursPerCell: Number((estimatedCellSeconds / 3600).toFixed(2)),
+      estimatedBootstrapHoursAcrossSixCells: Number((estimatedCellSeconds * 6 / 3600).toFixed(2))
+    },
+    linearFromLargestFixture: {
+      method: 'linear_outcome_count_scaling_from_largest_fixture',
+      estimatedBootstrapSecondsPerCell: Number(linearScaleSeconds.toFixed(1)),
+      estimatedBootstrapHoursPerCell: Number((linearScaleSeconds / 3600).toFixed(2)),
+      estimatedBootstrapHoursAcrossSixCells: Number((linearScaleSeconds * 6 / 3600).toFixed(2))
+    },
     targetOutcomeRowVisitsPerCell: targetRows * targetReplicates,
     targetOutcomeRowVisitsAcrossSixCells: targetRows * targetReplicates * 6,
-    caveat: 'Projection is a planning estimate from two synthetic sizes, not a qualification result or a guaranteed runtime.'
+    caveat: 'Both projections are planning estimates from synthetic sizes, not qualification results or guaranteed runtimes. The linear estimate is a conservative planning reference when observed scaling is sublinear.'
   }
 };
 
