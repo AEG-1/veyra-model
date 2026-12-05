@@ -216,6 +216,13 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-r182-pairs-r519.cjs",
       "preservesR517ReviveAndR518HealBoundaries": true
+    },
+    "r520R182AdditionalPairAudit": {
+      "branch": "work/r520-additional-r182-pairs",
+      "validationPending": true,
+      "mergePending": true,
+      "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs",
+      "supplementalToMergedR516AndR519": true
     }
   },
   "phase1InventoryEvidence": {
@@ -730,6 +737,84 @@
       "mergeCommitSha": "dd085b4735b6302bbc35bbee17d48d4df05ccbd5",
       "validationRunId": 47483252370,
       "postMergeValidationRunId": 47483374203
+    },
+    "r182FiveVFivePairAuditCohortR520": {
+      "schema": "veyra.r520.r182_5v5_additional_pair_audit.v1",
+      "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPairs": [
+        {
+          "className": "Grand Mage",
+          "skill": "Elemental Dominion",
+          "resource": "Arcane Charge",
+          "evidence": "R182"
+        },
+        {
+          "className": "Grand Mage",
+          "skill": "Meteor Sigil",
+          "resource": "Arcane Charge",
+          "evidence": "R182"
+        },
+        {
+          "className": "Assassin",
+          "skill": "Death Mark",
+          "resource": "Speed Energy",
+          "evidence": "R182"
+        },
+        {
+          "className": "Assassin",
+          "skill": "Venom Rend",
+          "resource": "Speed Energy",
+          "evidence": "R182"
+        },
+        {
+          "className": "Inquisitor",
+          "skill": "Confession Breaker",
+          "resource": "Zeal",
+          "evidence": "R182"
+        },
+        {
+          "className": "Inquisitor",
+          "skill": "Brand of Guilt",
+          "resource": "Zeal",
+          "evidence": "R182"
+        },
+        {
+          "className": "Inquisitor",
+          "skill": "Judgment Seal",
+          "resource": "Grace",
+          "evidence": "R182"
+        }
+      ],
+      "negativeScopeCase": {
+        "className": "Inquisitor",
+        "skill": "Brand of Guilt",
+        "suppliedResource": "Grace",
+        "requiredResource": "Zeal",
+        "quarantined": true,
+        "reason": "exact_skill_resource_mode_pair_not_established",
+        "independentSiblingRetained": {
+          "skill": "Judgment Seal",
+          "resource": "Grace",
+          "evidence": "R182"
+        }
+      },
+      "exactReturnedSiblings": 35,
+      "completeExpectedSiblings": 35,
+      "quarantinedSkillCount": 1,
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true,
+      "featureBranchValidationRunId": 47483880085
     }
   }
 }
