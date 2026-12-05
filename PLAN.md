@@ -3,7 +3,7 @@
 **Plan ID:** `VEYRA-OPERATING-PLAN-06`  
 **State:** **LOCKED — USER-DIRECTED ACTIVE BASELINE**
 **Lock date:** 2026-12-04  
-**Revision date:** 2026-12-04  
+**Revision date:** 2026-12-05 (user-directed scheduling annotation only)  
 **Derived from:** `VEYRA-HEADLESS-AUTOMATOR-LOCKED-05` (user-supplied source dated 2026-12-02)  
 **Source SHA-256:** `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`  
 **Qualification standard retained:** `VEYRA-FINAL-ENGINE-END-STATE-v2.0` (Annex A below)  
@@ -121,8 +121,8 @@ Bind roots, legal actions, rosters, seed, policy, simulator, feature schema, run
 | Gate | Meaning | Evidence boundary |
 |---|---|---|
 | **A — Strategic Move policy** | Canonical Engine-generated legal-action roots, action values/counterfactuals, training and independent decision-quality holdouts | Tier 0 evidence is required for qualification; Tier 1/2 are research only |
-| **B Stage 1 — synthetic tournament** | Paired, seat-swapped internal tournaments across all three operating configurations | Simulator-relative synthetic evidence; never source-backed Elo |
-| **B Stage 2 — source-backed Strategic Move Elo** | Evaluation on source scenarios admitted and replayed under Gate D | Uses only admitted source cohorts and exact controller/action provenance |
+| **[SKIPPED — DEFERRED RESEARCH] B Stage 1 — synthetic tournament** | Paired, seat-swapped internal tournaments across all three operating configurations | Simulator-relative synthetic evidence; never source-backed Elo |
+| **[SKIPPED — DEFERRED RESEARCH] B Stage 2 — source-backed Strategic Move Elo** | Evaluation on source scenarios admitted and replayed under Gate D | Uses only admitted source cohorts and exact controller/action provenance |
 | **C — WPR** | Separate outcome-probability model development, calibration and qualification | Final `wpr_qualified` status must meet Annex A v2; legacy weaker Gate C numbers are not a final pass |
 | **Q — final-engine quality** | Every applicable Annex A v2 criterion passes for the same frozen hashes | All six populations pass independently; no retroactive use of legacy receipts |
 | **P — production readiness** | Deployable, hardened package with offline adapter/operations tests and live submission still disabled | Must pass after Q and before D |
@@ -130,7 +130,9 @@ Bind roots, legal actions, rosters, seed, policy, simulator, feature schema, run
 | **E — activation** | Explicit final release decision | Only gate that can lift the live-action hard lock |
 | **X — external comparison** | Independent benchmark against at least five external systems | Separate claim gate; required only for a near-state-of-the-art claim |
 
-**Dependency order:** A, B Stage 1 and C development/qualification → Q → P → D admission/replay → B Stage 2 → D closeout → E. Gate X is independent and does not replace an internal gate. Work on independent synthetic or offline tasks may proceed in parallel, but no gate is passed without its own evidence.
+**Dependency order (unchanged):** A, B Stage 1 and C development/qualification → Q → P → D admission/replay → B Stage 2 → D closeout → E. Gate X is independent and does not replace an internal gate. Work on independent synthetic or offline tasks may proceed in parallel, but no gate is passed without its own evidence.
+
+**Current scheduling labels (user-directed 2026-12-05):** B Stage 1 and B Stage 2 are **[SKIPPED — DEFERRED RESEARCH]** for the present work cycle. These labels mean deferred, not passed, waived, removed or qualified. All stage-specific acceptance criteria remain mandatory. Gate Q cannot pass without the applicable Stage 1 / Annex A §7.6 requirements; Gate D cannot close until Stage 2 is completed after Gate P and D admission/replay. The current design focus moves to Product Architecture and the Gate Map in Sections 4–5. Section 6 Phases 1 and 2 are unchanged and are not marked skipped.
 
 ---
 
@@ -387,6 +389,8 @@ Publish per-population, per-class, roster/configuration, tail-regret and root-le
 
 ### 7.6 Internal paired tournament strength
 
+**Current scheduling label: [SKIPPED — DEFERRED RESEARCH].** Execution is deferred for now; every criterion below remains part of Gate B Stage 1 / Gate Q and must be satisfied before qualification. No tournament result or gate pass is implied by this label.
+
 The internal panel contains R455 plus at least **eight distinct frozen reference policies** spanning materially different policy families and including game-managed/Defense AI behavior. Freeze each opponent's identity, code/configuration hash, feature access, compute budget and policy version. Do not count cosmetic or seed-only variants as independent policy families.
 
 For every population and every opponent, require at least **100,000 independent paired starting-root clusters**, both seat orientations from each root (at least 200,000 games per opponent/population). Use root-level pairing, seat-swap parity, cluster-aware 99% intervals and complete terminal receipts.
@@ -491,6 +495,8 @@ The following durable fundamentals must not be weakened: one cumulative Engine; 
 Only the user may explicitly authorize an unlock or a controlled successor plan. Do not silently revise Plan 06. Any authorized proposal to change a numerical Annex A threshold, sample floor, confidence level, evidence tier, population definition or release-safety control must be documented before the affected confirmatory evaluation begins. Never change thresholds after observing that evaluation's results. Preserve old receipts with their original definitions; do not retroactively reclassify them.
 
 The plan lock is not a gate pass. It does not establish Engine integration, provider completeness, Tier 0 evidence, model training or qualification, production readiness, source verification or activation. Continue the work in Section 6 in dependency order, and update implementation files, reproducibility manifests, issues and evidence bundles without altering the locked requirements.
+
+**User-directed scheduling annotation — 2026-12-05:** Gate B Stage 1 and Stage 2 carry the temporary label **[SKIPPED — DEFERRED RESEARCH]**. This annotates current scheduling only; it does not amend or waive their requirements, alter gate dependencies, revise any Annex A threshold, or assert completion. Product Architecture and the Gate Map (Sections 4–5) are the current design focus. Section 6 Phases 1 and 2 remain defined and unchanged.
 
 ---
 
