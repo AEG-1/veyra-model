@@ -5,53 +5,73 @@
 
 ## Active Engine candidate
 
-R507 is the latest locally verified cumulative Engine. R506 is its immediate parent; R501–R506 remain lineage, not parallel active Engines.
+R508 is the latest locally verified cumulative Engine. R507 is its immediate parent; R501–R507 are lineage, not parallel active Engines.
 
-- Expected repository path: `Veyra_Headless_Automator_R507.cjs`
-- Size: 12,775,030 bytes
-- SHA-256: `8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759`
-- Immediate parent R506 SHA-256: `85c0da80f5100e996764f716447d4b3b32d612f46f9c413e62d560308d767b43`
+- Expected import path: `Veyra_Headless_Automator_R508.cjs`
+- Full Engine bytes: 12,785,202
+- Full Engine SHA-256: `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`
+- Immediate parent R507 SHA-256: `8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759`
+- R507 → R508 patch SHA-256: `60ac79b14fd9be02cf9abbb62c4e047c62c4f21877bcb941d9e4118f6f5d2991`
 - Locked Plan 06 SHA-256: `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`
-- Exact two-file Engine package SHA-256: `976c52f295863d73eb59bc4ee0026fb102378e543a9f7088c6c4a62f1b86c07d`
-- R507 Phase 1 evidence package SHA-256: `bf892b6187b599cf8e405e1133592941abab4e2e7d1d9c1c8cb53026a56a728a`
-- Clean-extraction receipt SHA-256: `01843952cadb735161a3351b7ed142a5c54c33d2f8a1082b42353705ef0de5b8`
+- Local fast/slow suites: 107/107 and 76/76.
 
-**Repository state:** R507's source/package hashes are verified locally, but the Engine file is not committed to this GitHub checkout. This repository must not be called runnable until the exact source is imported and CI runs it from the GitHub checkout. Issue #1 tracks that import.
+**GitHub state:** neither the 12.8 MB monolith nor the modular source tree has yet been imported into this repository. The packages below are verified local handoffs. Do not call this a runnable GitHub Engine checkout until source files are actually imported, exact identities are verified remotely, and CI reruns the tests.
 
-## Latest verified engineering work
+## Modular build: the 12.8 MB problem
 
-- R507 syntax check passed.
-- Fast suite: 99/99; slow suite: 68/68.
-- The four new mode/resource-scope checks pass in both suites.
-- R507 limits the normalized R182/R187 resource-readiness waiver to explicit team/5v5 mode and exactly five combatants on each of two sides. A 1v1 skill/resource pair remains `resourceReadiness: unknown` and that skill is quarantined.
-- The +25/100 R182 resource transition still emits for the exact 5v5 Slash/Rage case.
-- Expanded R182/R187 scope audit: all 54 exact skill/resource pairs were exercised in both modes. All 54 1v1 cases retained `resourceReadiness: unknown`; 52 eligible 5v5 cases exposed `not_applicable`; Blessed Recovery and Spellbreaker Cut stayed independently event-time quarantined. Pair-scope checks 108/108.
-- Roster-shape canaries: 8/8, including 4v4, 4v6, 9-unit, third-side, missing-side and mismatched-mode controls. Exact five-per-side `team` alias accepted.
-- Full R507 960-profile matrix was regenerated after the scope correction: 6,963 candidate rows, 4,810 unresolved dispositions and 752 excluded dispositions. This replaces the older R506 counts.
-- All 6,960 embedded class-kit/profile-skill memberships were accounted exactly once: 1,398 emitted, 4,810 unresolved and 752 excluded. This is reference-inventory accounting only; most embedded kit memberships are not independently authenticated.
-- Heal/Revive R189 probes under R507: 240 Heal profiles / 720 candidates with explicit Tier 1 target and pre-Poison multiplier fixtures; 240 Revive profiles / 120 positive 5v5 candidates. Seven negative canaries and ten action-envelope checks passed.
-- Full evidence package clean-extraction replay: 23/23 file checksums passed; syntax, fast/slow suites, matrix verifiers, class-kit accounting, Heal/Revive probes and combined audit reproduced.
-- R188/R190 Judgment Bash remains unchanged: solo Oath=0 and team Oath=25/50/75/100.
-- Raw R182/R187 primary capture payloads were not supplied; this uses normalized summaries embedded in the Engine and is not a fresh raw-capture replay.
-- Frozen R455 model identity and 66-feature schema remain unchanged.
+The monolith embeds a 6.43 MB Gate A R455 training receipt and a 2.90 MB R457 WPR qualification receipt. Those are not per-decision requirements. The compact R455 model is 7,102 bytes as a JSON file (5,753 bytes compact), with 66 features.
 
-The 960-profile matrix is Tier 1 synthetic only. The provider declares complete candidate-domain status for **0/960** profiles. Class/resource and role fixtures remain unauthenticated. The embedded source note says only the named Revive class-kit membership subset is capture-audited; other kit cells remain reference data unless separately audited.
+The modular workspace contains 74 integrity-pinned source/data modules (2,013,797 bytes in aggregate), separated into:
+- `src/core`, `src/actions`, `src/strategy` — mechanics, action derivation and selector/model inference
+- `runtime/adapters`, `runtime/safety` — game-client adapters and safety boundaries
+- `training/`, `qualification/receipts/` — separate training/evaluation and audit evidence
+- `research/`, `data/` — capture/counterfactual diagnostics and rule data
+- `ui/` — a separate status panel and stylesheet
+- `scripts/`, `tests/`, `build/` — build/test tools, module registry and checksums
 
-## Next Phase 1 work
+The pure R455 inference/validation path is factored out of the training pipeline. A browser-safe synchronous SHA-256 module replaces the two Node-only digest imports used by the decision dependency graph.
 
-1. Recover the raw R182/R187 source captures, then independently replay and confirm the embedded scope constraints.
-2. Close source-backed actor role, class/resource identity and class-kit authority. Do not derive class resources from shared skill pairs or heuristic target-role maps.
-3. Resolve remaining action/event-time families and prove the complete legal sibling set at each accepted root.
-4. Generate genuinely independent Tier 0 clusters with authenticated root identity, varied target/state axes and native R351 scheduler receipts.
-5. Re-run all R473 pre-fit acceptance conditions only after domain completeness, knownness/private/future isolation and disjoint root/seed splits pass.
+### Verified generated targets
+
+| Artifact | Size | Notes |
+|---|---:|---|
+| Mechanics kernel | 345,887 bytes | 12 modules; Node CommonJS; mechanics only |
+| Browser decision kernel | 907,353 bytes | 41 modules; browser IIFE; no Node built-ins or training/WPR receipts |
+| Full headless runtime | 1,599,572 bytes | 61 modules; Node CommonJS; includes offline self-play tooling; not player distribution |
+| Browser decision kernel gzip transfer | 197,589 bytes | Compressed transport copy; uncompressed browser bundle remains 907,353 bytes |
+
+The browser decision kernel is about 92.9% smaller than the monolith. It is a browser-portable decision library, **not** a finished userscript. Page/host binding, a fully verified browser request transport and complete visual UI integration are not yet present.
+
+## Verification
+
+- Original R508 syntax: passed.
+- Original R508 fast suite: 107/107; slow suite: 76/76.
+- Extracted module identity inventory: 74/74.
+- Mechanics, browser-decision and headless builds: syntax passed.
+- Headless smoke: passed.
+- Browser-VM decision smoke: passed; no Node built-ins.
+- Model inference equivalence: passed; separated scorer returns the same R455 predictions as the original training-module implementation.
+- UI safety smoke: passed; Start/Tick stay locked while Stop remains operable.
+- Production build: intentionally blocked; no userscript was emitted.
+
+## Training/evidence separation
+
+- Frozen R455 model ID: `ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9`.
+- R455 receipt status: `trained_and_frozen_synthetic_research_policy`; source-domain authentication false; production eligibility false.
+- R457 WPR receipt records a synthetic-only population-matrix Gate C result, but explicitly no real-match qualification and no production qualification.
+- Both large receipts are excluded from the browser decision and headless runtime builds; they are in the separate training/evidence package.
 
 ## Qualification and production lock
 
-- Tier 0 roots admitted: **0**.
-- Complete candidate domains in the cross-resource matrix: **0/960**.
-- No terminal labels, split assignments or model fit were created by these diagnostic matrices.
-- Training, calibration, promotion and qualification gates remain unauthorized/unclaimed.
-- No Gate Q/P/D/E pass is claimed.
-- Production action submission remains disabled; activation is unauthorized.
+The 960-profile class × mode × resource matrix remains Tier 1 synthetic-only: 6,963 candidate rows, 4,810 unresolved and 752 excluded; complete candidate domains 0/960; Tier 0 roots admitted 0. No labels/splits or model fit were produced from this matrix.
 
-Keep `work/` intentionally small: this status page and one machine-readable current Engine manifest only. Update them in place when the active local checkpoint changes. Keep run-numbered reports, matrix dumps and reproducibility ZIPs outside the repository.
+No Gate Q/P/D/E pass is claimed. Training, calibration, promotion and final release remain unauthorized. Production action submission is disabled and activation is unauthorized. The userscript build is also blocked until a reviewed browser host adapter exists.
+
+## Local deliverables
+
+- Modular source ZIP SHA-256: `005756edde7f05b9886969ddf02a7b89c847f2804835ca34121c240635c361ee`
+- Build preview ZIP SHA-256: `0116c07d5891f8dc5cbaf3cf8f2b141383a7b76b1e19980d4f82c3c1418ed0b8`
+- Separate R455 training/WPR evidence ZIP SHA-256: `f625c307000ca96522ad8b0bfac0aac3a527f08e7def1deec466a856322d90d5`
+- Original R508 reproducibility evidence ZIP SHA-256: `49b7a8a551f5264b950ec7d2ec1bbd52456354876bef0270df82dd03ad4c248e`
+
+Keep `work/` small: this status page and one current manifest only. Do not add run-numbered reports, matrix dumps or receipt archives here.

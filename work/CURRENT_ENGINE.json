@@ -1,14 +1,14 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "local_candidate_not_imported",
+  "status": "local_candidate_and_modular_packages_not_imported",
   "engine": {
-    "version": "R507",
-    "repositoryPathWhenImported": "Veyra_Headless_Automator_R507.cjs",
-    "bytes": 12775030,
-    "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759",
+    "version": "R508",
+    "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
+    "bytes": 12785202,
+    "sha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
     "parent": {
-      "version": "R506",
-      "sha256": "85c0da80f5100e996764f716447d4b3b32d612f46f9c413e62d560308d767b43"
+      "version": "R507",
+      "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759"
     }
   },
   "plan": {
@@ -16,58 +16,89 @@
     "locked": true,
     "sha256": "611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96"
   },
-  "package": {
-    "filename": "VEYRA_ENGINE_R507_PACKAGE.zip",
-    "sha256": "976c52f295863d73eb59bc4ee0026fb102378e543a9f7088c6c4a62f1b86c07d",
-    "members": [
-      "Veyra_Headless_Automator_R507.txt",
-      "PLAN.md"
-    ],
-    "archiveComment": "PLAN_SHA256=611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96"
+  "modularSource": {
+    "moduleCount": 74,
+    "sourceBytes": 2013797,
+    "moduleRegistryPath": "build/module-registry.json",
+    "integrityChecks": "74/74 passed",
+    "inferenceRefactorEquivalence": "passed"
   },
-  "reproducibilityEvidence": {
-    "filename": "R507_REPRODUCIBILITY_EVIDENCE.zip",
-    "sha256": "6a67069d1c2600505b34be4a31e6b30f4da4fc63e6e28a06109ced29d3a3a0b6"
+  "outputs": {
+    "mechanicsKernel": {
+      "path": "dist/veyra-engine-kernel-r508.cjs",
+      "bytes": 345887,
+      "sha256": "3daa9fe2d63b083c74cc1f0cc2fc911dc5adbf42ff466099faf4fa19fd39587b"
+    },
+    "browserDecisionKernel": {
+      "path": "dist/veyra-player-decision-kernel-r508.js",
+      "bytes": 907353,
+      "sha256": "d4da9b5130fca853ed9f67c7d445d986770c6f039f0272a7bba1b5b700d74674",
+      "gzipBytes": 197589,
+      "gzipSha256": "b135455c4c5e1c85c7427cb07fed6218ed69a9275c8e09c9d7bab7fc94fe045b",
+      "format": "browser_iife",
+      "nodeBuiltins": false,
+      "trainingPipelineIncluded": false,
+      "trainingReceiptIncluded": false,
+      "wprReceiptIncluded": false,
+      "completeUserscript": false
+    },
+    "headlessRuntime": {
+      "path": "dist/veyra-headless-runtime-r508.cjs",
+      "bytes": 1599572,
+      "sha256": "a1def1102d64531b6ac7450c70e7039f30236573dad14bd4f10e2295aaae62e8",
+      "format": "node_commonjs",
+      "trainingPipelineIncluded": true,
+      "offlineSelfPlayIncluded": true
+    }
+  },
+  "packages": {
+    "modularSource": {
+      "filename": "VEYRA_MODULAR_R508_SOURCE.zip",
+      "bytes": 547287,
+      "sha256": "005756edde7f05b9886969ddf02a7b89c847f2804835ca34121c240635c361ee",
+      "entries": 103,
+      "includesDist": false,
+      "includesLargeReceipts": false
+    },
+    "buildPreview": {
+      "filename": "VEYRA_MODULAR_R508_BUILD_PREVIEW.zip",
+      "bytes": 647894,
+      "sha256": "0116c07d5891f8dc5cbaf3cf8f2b141383a7b76b1e19980d4f82c3c1418ed0b8",
+      "includesBrowserDecisionKernel": true
+    },
+    "trainingEvidence": {
+      "filename": "VEYRA_R455_TRAINING_AND_WPR_EVIDENCE.zip",
+      "bytes": 1278266,
+      "sha256": "f625c307000ca96522ad8b0bfac0aac3a527f08e7def1deec466a856322d90d5"
+    },
+    "originalReproducibility": {
+      "filename": "R508_REPRODUCIBILITY_EVIDENCE.zip",
+      "bytes": 3934930,
+      "sha256": "49b7a8a551f5264b950ec7d2ec1bbd52456354876bef0270df82dd03ad4c248e"
+    }
   },
   "localValidation": {
-    "syntax": "passed",
-    "fast": "99/99 passed",
-    "slow": "68/68 passed",
-    "r507Focused": "4/4 passed in both suites",
-    "frozenR455ModelSha256": "ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9",
-    "frozenR455ModelChanged": false
+    "originalR508Syntax": "passed",
+    "originalR508Fast": "107/107",
+    "originalR508Slow": "76/76",
+    "moduleIntegrity": "74/74",
+    "headlessSmoke": "passed",
+    "browserDecisionSmoke": "passed",
+    "modelInferenceEquivalence": "passed",
+    "uiSafetySmoke": "passed",
+    "productionUserscriptEmitted": false
   },
-  "phase1ScopeCorrection": {
-    "patchId": "R507_R182_R187_EXACT_FIVE_V_FIVE_READINESS_SCOPE",
-    "patchSha256": "6984d651e284d175aa44ba2ede8fd7b75809eb0776ae3ec32c4e782191ff0607",
-    "r182R187RawPrimaryCapturePayloadsAvailable": false,
-    "rule": "R182/R187 readiness waiver requires team/5v5 mode and exactly five combatants per side; R188/R190 Judgment Bash scope unchanged."
-  },
-  "phase1Diagnostics": {
-    "tier": "TIER1_SYNTHETIC_ONLY",
+  "qualification": {
+    "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
     "crossResourceProfiles": 960,
     "candidateRows": 6963,
     "unresolved": 4810,
     "excluded": 752,
-    "profilesWithActions": 537,
-    "profilesWithUnresolved": 916,
-    "profilesWithExcluded": 624,
-    "profileKitMembershipsAccounted": 6960,
-    "emittedMemberships": 1398,
-    "unresolvedMemberships": 4810,
-    "excludedMemberships": 752,
     "completeCandidateDomains": 0,
     "tier0RootsAdmitted": 0,
-    "healProfiles": 240,
-    "healCandidateRows": 720,
-    "reviveProfiles": 240,
-    "reviveCandidateRows": 120
-  },
-  "qualification": {
     "trainingAuthorized": false,
     "calibrationAuthorized": false,
     "promotionAuthorized": false,
-    "tier0RootsAdmitted": 0,
     "gateQ": false,
     "gateP": false,
     "gateD": false,
@@ -75,40 +106,5 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Complete source-backed class/resource/role provenance and remaining exact legal-action domains; recover raw R182/R187 captures where possible.",
-  "phase1ModeScopeAudit": {
-    "file": "R507_R182_R187_SCOPE_AUDIT_PACKAGE.zip",
-    "sha256": "00a000d1811078bf5dfc5d0b805dfec2ddf25fb4d0082d5d144ca38fa4556d58",
-    "pairs": 54,
-    "pairScopeChecks": "108/108",
-    "oneVOneUnknown": 54,
-    "fiveVFiveResourceReadinessNotApplicable": 52,
-    "fiveVFiveEventTimeQuarantines": 2,
-    "rosterShapeCanaries": "8/8 passed",
-    "cleanExtractionChecksums": "23/23 for complete Phase 1 package",
-    "engineSyntax": "passed",
-    "r507Fast": "99/99 passed",
-    "r507Slow": "68/68 passed",
-    "tier": "TIER1_SYNTHETIC_ONLY",
-    "rawR182R187CapturesAvailable": false,
-    "tier0RootsAdmitted": 0
-  },
-  "phase1ResourceDomainEvidence": {
-    "filename": "R507_PHASE1_RESOURCE_DOMAIN_EVIDENCE.zip",
-    "sha256": "bf892b6187b599cf8e405e1133592941abab4e2e7d1d9c1c8cb53026a56a728a",
-    "cleanExtractionReceipt": "R507_PHASE1_CLEAN_EXTRACTION_REPLAY_RECEIPT.json",
-    "cleanExtractionReceiptSha256": "01843952cadb735161a3351b7ed142a5c54c33d2f8a1082b42353705ef0de5b8",
-    "checksumEntries": 23,
-    "checksumsPassed": 23,
-    "r507Fast": "99/99",
-    "r507Slow": "68/68",
-    "matrixVerifier": "passed",
-    "classKitAccounting": "6960/6960 exactly once",
-    "healNegativeCanaries": "7/7",
-    "healReviveActionEnvelope": "10/10",
-    "combinedAudit": "passed",
-    "tier": "TIER1_SYNTHETIC_ONLY",
-    "tier0RootsAdmitted": 0,
-    "completeCandidateDomains": 0
-  }
+  "nextWorkItem": "Import the modular source/build artifacts to GitHub when a reliable binary/source upload route is available; then implement and verify the page/host adapter before any userscript release work."
 }
