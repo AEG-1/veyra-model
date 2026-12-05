@@ -1,0 +1,963 @@
+
+'use strict';
+
+/**
+ * Live action transport for the supplied Veyra browser client contract.
+ *
+ * This module does not choose moves and does not recreate server legality.
+ * The caller supplies one action already selected by the headless engine from
+ * its own native legal-action set. This module verifies current-turn identity,
+ * maps native actor/target IDs to battle keys, maps skill names to the live
+ * `me.skills[].id`, and submits through the same endpoint/fields used by the
+ * game page. The server remains the final authority and may reject a move.
+ */
+
+const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
+const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
+
+const DEFAULT_ENDPOINTS = Object.freeze({
+  state: 'pvp_battle_state.php',
+  page: 'pvp_battle.php',
+  action: 'pvp_battle_action.php'
+});
+
+// R408: transport-level production lock.  The source-admission registry is
+// intentionally empty and the current-viewer/legal-action/model/reconciliation
+// qualification chain is not complete.  This is enforced at the POST boundary,
+// not merely advertised as release metadata.
+const PRODUCTION_SUBMISSION_RELEASE_LOCK = Object.freeze({
+  enabled: false,
+  code: 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED',
+  reason: 'The canonical rule-derived action domain is trusted; production remains locked pending independently admitted source/controller evidence, source-linked accepted actions, complete replay/reconciliation, and final model qualification',
+  sourceAdmissionRegistryEntries: 0,
+  canonicalActionDomainTrusted: true,
+  serverExportedLegalActionSetRequired: false,
+  acceptedActionEvidenceComplete: false,
+  realMatchQualification: false,
+  modelQualification: false,
+  reconciliationQualification: false
+});
+
+function productionSubmissionDisabledError() {
+  const error = new Error(PRODUCTION_SUBMISSION_RELEASE_LOCK.reason);
+  error.code = PRODUCTION_SUBMISSION_RELEASE_LOCK.code;
+  error.requestSent = false;
+  error.productionSubmission = PRODUCTION_SUBMISSION_RELEASE_LOCK;
+  return error;
+}
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function objectAt(value, path) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail('GAME_CLIENT_ACTION_OBJECT_MISSING', `${path} must be an object`, { path });
+  }
+  return value;
+}
+
+function nonEmptyString(value, path) {
+  if (value == null || String(value).trim() === '') {
+    fail('GAME_CLIENT_ACTION_FIELD_MISSING', `${path} must be a nonempty value`, { path });
+  }
+  return String(value);
+}
+
+function finiteInteger(value, path, min = 0) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < min) {
+    fail('GAME_CLIENT_ACTION_INTEGER_INVALID', `${path} must be a safe integer >= ${min}`, { path, value });
+  }
+  return number;
+}
+
+function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo = null } = {}) {
+  objectAt(payload, 'battleState');
+  const match = objectAt(payload.match, 'match');
+  const me = objectAt(payload.me, 'me');
+  const turn = objectAt(payload.turn, 'turn');
+  const viewer = payload.viewer && typeof payload.viewer === 'object' && !Array.isArray(payload.viewer)
+    ? payload.viewer : {};
+  if (payload.ok !== true) fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle state must have ok:true');
+  if (pageUserId === undefined || pageUserId === null) {
+    fail('GAME_CLIENT_ACTION_PAGE_USER_ID_REQUIRED', 'page-injected USER_ID is required; the game page compares turn.user_id with strict equality');
+  }
+  if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
+  const turnNo = finiteInteger(match.turn_no, 'match.turn_no', 0);
+  const turnKey = nonEmptyString(turn.key, 'turn.key');
+  const teamCounts = ['ally', 'enemy'].map(side => {
+    const players = payload.teams?.[side]?.players_by_num;
+    return players && typeof players === 'object' && !Array.isArray(players) ? Object.keys(players).length : 0;
+  });
+  const isPartyMatch = teamCounts.some(count => count > 1);
+  const partyLeaderValue = viewer.is_party_leader;
+  const isPartyLeader = partyLeaderValue === true || partyLeaderValue === 1
+    || partyLeaderValue === '1' || partyLeaderValue === 'true' ? true
+    : partyLeaderValue === false || partyLeaderValue === 0
+      || partyLeaderValue === '0' || partyLeaderValue === 'false' ? false : null;
+  const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
+    : isPartyLeader === true ? 'verified_match_leader'
+      : isPartyLeader === false ? 'not_match_leader' : 'match_leader_status_unavailable';
+  const reasons = [];
+  if (Boolean(match.ended)) reasons.push('match_ended');
+  if (!Boolean(me.in_match)) reasons.push('viewer_not_in_match');
+  if (me.user_id == null || String(me.user_id) !== String(pageUserId)) reasons.push('account_identity_mismatch');
+  if (turn.user_id !== pageUserId) reasons.push('not_viewer_user_turn_strict_identity');
+  if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
+  if (!Boolean(me.alive)) reasons.push('viewer_not_alive');
+  // In team matches the account must be the match/party leader to control the
+  // shared team actor. This is separate from page-control and autoplay UI flags.
+  if (isPartyMatch && isPartyLeader === false) reasons.push('not_match_leader');
+  else if (isPartyMatch && isPartyLeader !== true) reasons.push('match_leader_status_unavailable');
+  // viewer.can_act and match.auto_play remain diagnostics, not authority gates:
+  // the spectator/client view can omit or misreport client-side autoplay state.
+  // The action endpoint decides whether the constructed action is accepted.
+  if (expectedTurnNo != null && turnNo !== finiteInteger(expectedTurnNo, 'expectedTurnNo', 0)) {
+    reasons.push('turn_number_changed');
+  }
+  const message = reasons.includes('not_match_leader')
+    ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
+    : reasons.includes('match_leader_status_unavailable')
+      ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
+      : null;
+  return {
+    eligible: reasons.length === 0,
+    reasons,
+    message,
+    isPartyMatch,
+    isPartyLeader,
+    partyLeadershipStatus,
+    actionAuthority: 'live_account_turn_identity_plus_party_leader_for_team_matches_plus_action_endpoint_response',
+    turnNo,
+    turnKey,
+    myBattleSide,
+    pageUserId,
+    pageUserIdType: typeof pageUserId,
+    turnUserIdType: typeof turn.user_id
+  };
+}
+
+function targetLookupFromState(payload) {
+  const teams = objectAt(payload.teams, 'teams');
+  const lookup = new Map();
+  for (const side of ['ally', 'enemy']) {
+    const sideState = objectAt(teams[side], `teams.${side}`);
+    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
+    for (const [slot, unit] of Object.entries(players)) {
+      objectAt(unit, `teams.${side}.players_by_num.${slot}`);
+      const key = nonEmptyString(unit.key, `teams.${side}.players_by_num.${slot}.key`);
+      if (lookup.has(key)) fail('GAME_CLIENT_ACTION_DUPLICATE_BATTLE_KEY', `battle key ${key} appears more than once`, { key });
+      lookup.set(key, { key, side, alive: Boolean(unit.alive), hp: unit.hp == null ? null : Number(unit.hp), slot: String(slot) });
+    }
+  }
+  return lookup;
+}
+
+/**
+ * Convert one headless native action to the exact single-target page request.
+ * `nativeIdToBattleKey` is explicit because native actor IDs and browser
+ * `turn.key` values are different identity domains unless the caller maps them.
+ */
+function buildGameClientUseSkillRequestResearch245({
+  payload,
+  action,
+  pageUserId,
+  myBattleSide,
+  nativeActorId,
+  actorBattleKey,
+  nativeIdToBattleKey,
+  matchId,
+  lastLogId
+} = {}) {
+  const turn = currentManualTurn(payload, { pageUserId, myBattleSide });
+  if (!turn.eligible) {
+    fail('GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN', 'the live state does not identify this account as the living current actor', {
+      reasons: turn.reasons, turnNo: turn.turnNo
+    });
+  }
+  objectAt(action, 'chosenAction');
+  const resolvedNativeActorId = nonEmptyString(nativeActorId ?? action.actorId, 'nativeActorId');
+  if (String(action.actorId ?? '') !== resolvedNativeActorId) {
+    fail('GAME_CLIENT_ACTION_ACTOR_ID_MISMATCH', 'chosen action actorId does not match the explicit native actor mapping', {
+      actionActorId: action.actorId ?? null, nativeActorId: resolvedNativeActorId
+    });
+  }
+  const resolvedActorBattleKey = nonEmptyString(actorBattleKey, 'actorBattleKey');
+  if (resolvedActorBattleKey !== turn.turnKey) {
+    fail('GAME_CLIENT_ACTION_ACTOR_BATTLE_KEY_MISMATCH', 'explicit actor battle key does not match live turn.key', {
+      actorBattleKey: resolvedActorBattleKey, turnKey: turn.turnKey
+    });
+  }
+  if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object' || Array.isArray(nativeIdToBattleKey)) {
+    fail('GAME_CLIENT_ACTION_ID_MAP_REQUIRED', 'nativeIdToBattleKey must explicitly map native roster IDs to browser battle keys');
+  }
+  const actorMappedKey = nativeIdToBattleKey[resolvedNativeActorId];
+  if (String(actorMappedKey ?? '') !== resolvedActorBattleKey) {
+    fail('GAME_CLIENT_ACTION_ACTOR_ID_MAP_MISMATCH', 'native actor ID mapping does not resolve to live turn.key', {
+      nativeActorId: resolvedNativeActorId,
+      mappedBattleKey: actorMappedKey == null ? null : String(actorMappedKey),
+      turnKey: turn.turnKey
+    });
+  }
+
+  const skill = objectAt(action.skill, 'chosenAction.skill');
+  const skillName = nonEmptyString(skill.name, 'chosenAction.skill.name');
+  if (!Array.isArray(payload.me.skills)) {
+    fail('GAME_CLIENT_ACTION_SKILL_INVENTORY_MISSING', 'live me.skills must be present before submitting a skill');
+  }
+  const matchingSkills = payload.me.skills.filter(row => row && String(row.name || '') === skillName);
+  if (matchingSkills.length !== 1) {
+    fail(matchingSkills.length === 0 ? 'GAME_CLIENT_ACTION_SKILL_NOT_IN_LIVE_INVENTORY' : 'GAME_CLIENT_ACTION_SKILL_ID_AMBIGUOUS',
+      `selected skill ${skillName} must resolve to exactly one live me.skills row`, { skillName, matchCount: matchingSkills.length });
+  }
+  const liveSkill = objectAt(matchingSkills[0], `me.skills[${skillName}]`);
+  const skillId = nonEmptyString(liveSkill.id, `me.skills[${skillName}].id`);
+  // The page's disabled-state logic and the native action catalog must agree
+  // on the token cost displayed for this exact live skill ID. A name-only match
+  // is not enough if the server's current skill row has a changed cost.
+  const liveTokenCost = Number.parseInt(String(liveSkill.cost || 0), 10);
+  const nativeTokenCost = Number(action.skill.cost);
+  if (!Number.isFinite(liveTokenCost) || !Number.isFinite(nativeTokenCost) || liveTokenCost !== nativeTokenCost) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_MISMATCH', `live ${skillName} token cost does not match the native legal action`, {
+      skillName, liveSkillId: skillId, liveTokenCost: Number.isFinite(liveTokenCost) ? liveTokenCost : null,
+      nativeTokenCost: Number.isFinite(nativeTokenCost) ? nativeTokenCost : null
+    });
+  }
+  const targetType = String(liveSkill.target || 'enemy');
+  if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(targetType)) {
+    fail('GAME_CLIENT_ACTION_TARGET_TYPE_UNSUPPORTED', `client skill target type ${targetType} is not supported by the known page target panels`, {
+      skillName, targetType
+    });
+  }
+
+  if (action.targetIds != null && !Array.isArray(action.targetIds)) {
+    fail('GAME_CLIENT_ACTION_TARGET_IDS_INVALID', 'chosenAction.targetIds must be an array when supplied');
+  }
+  const targetIds = Array.isArray(action.targetIds) ? action.targetIds.map(String) : [];
+  if (targetIds.length > 1) {
+    fail('GAME_CLIENT_ACTION_MULTI_TARGET_NOT_REPRESENTABLE', 'the known page transport submits one target_key; multi-target candidate sets cannot be collapsed safely', {
+      skillName, targetIds
+    });
+  }
+  if (action.targetId != null && targetIds.length) {
+    fail('GAME_CLIENT_ACTION_TARGET_SPEC_AMBIGUOUS', 'chosen action cannot provide both targetId and targetIds');
+  }
+  const nativeTargetId = action.targetId != null ? String(action.targetId) : (targetIds[0] ?? null);
+  let targetKey = '';
+  if (targetType === 'self') {
+    // The supplied page's useSkill() passes an empty target_key for self casts.
+    // A native simulation may still carry an internal targetId; it is never sent.
+    targetKey = '';
+  } else {
+    if (nativeTargetId == null) {
+      fail('GAME_CLIENT_ACTION_TARGET_REQUIRED', `${skillName} requires one selected ${targetType} target`);
+    }
+    targetKey = nonEmptyString(nativeIdToBattleKey[nativeTargetId], `nativeIdToBattleKey[${nativeTargetId}]`);
+    const lookup = targetLookupFromState(payload);
+    const target = lookup.get(targetKey);
+    if (!target) fail('GAME_CLIENT_ACTION_TARGET_NOT_IN_LIVE_STATE', `target ${targetKey} is not in the live battle-state roster`, { nativeTargetId, targetKey });
+    const expectedSide = targetType === 'enemy' ? (myBattleSide === 'ally' ? 'enemy' : 'ally') : myBattleSide;
+    if (target.side !== expectedSide) {
+      fail('GAME_CLIENT_ACTION_TARGET_SIDE_MISMATCH', `${skillName} target ${targetKey} is on the wrong side for ${targetType}`, {
+        skillName, targetType, targetKey, targetSide: target.side, expectedSide
+      });
+    }
+    const targetAlive = target.alive && (target.hp == null || target.hp > 0);
+    if (targetType === 'ally_dead' ? targetAlive : !targetAlive) {
+      fail('GAME_CLIENT_ACTION_TARGET_LIFE_STATE_MISMATCH', `${skillName} target ${targetKey} does not satisfy ${targetType}`, {
+        skillName, targetType, targetKey, alive: target.alive, hp: target.hp
+      });
+    }
+  }
+  const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
+  const sinceLogId = finiteInteger(lastLogId ?? payload.last_log_id ?? 0, 'lastLogId', 0);
+  return {
+    matchId: String(resolvedMatchId),
+    sinceLogId: String(sinceLogId),
+    action: 'use_skill',
+    skillId,
+    targetKey,
+    expectedTurn: String(turn.turnNo),
+    skillName,
+    targetType,
+    actorNativeId: resolvedNativeActorId,
+    actorBattleKey: resolvedActorBattleKey,
+    targetNativeId: nativeTargetId
+  };
+}
+
+function randomRequestId(cryptoImpl) {
+  if (!cryptoImpl || typeof cryptoImpl.getRandomValues !== 'function') {
+    fail('GAME_CLIENT_ACTION_CRYPTO_REQUIRED', 'a cryptographic getRandomValues implementation is required for request_id');
+  }
+  const bytes = new Uint8Array(16);
+  cryptoImpl.getRandomValues(bytes);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function parseCsrfToken(html) {
+  const match = /PVP_ACTION_CSRF\s*=\s*["']([0-9a-fA-F]+)["']/.exec(String(html || ''));
+  if (!match) fail('GAME_CLIENT_ACTION_CSRF_NOT_FOUND', 'PVP_ACTION_CSRF token was not present in the battle page HTML');
+  return match[1];
+}
+
+function createGameClientActionTransportResearch245({
+  fetchImpl = globalThis.fetch,
+  cryptoImpl = globalThis.crypto,
+  URLSearchParamsCtor = globalThis.URLSearchParams,
+  endpoints = {},
+  csrfProvider = null
+} = {}) {
+  if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
+  if (typeof URLSearchParamsCtor !== 'function') throw new TypeError('URLSearchParamsCtor must be a constructor');
+  const api = { ...DEFAULT_ENDPOINTS, ...endpoints };
+  const csrfByMatch = new Map();
+  const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
+  const killSwitch = ProductionControlsR459.createKillSwitchR459();
+
+  async function readBattleState(matchId, sinceLogId = 0) {
+    const response = await fetchImpl(`${api.state}?match_id=${encodeURIComponent(matchId)}&since_log_id=${encodeURIComponent(sinceLogId)}&fresh=1`, {
+      method: 'GET', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    if (!response || !response.ok) {
+      fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
+        matchId: String(matchId), sinceLogId, status: response ? response.status : null
+      });
+    }
+    let data;
+    try { data = await response.json(); }
+    catch (cause) {
+      fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
+        matchId: String(matchId), sinceLogId, cause: cause?.message || String(cause)
+      });
+    }
+    if (!data || data.ok !== true || !data.match) {
+      fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle-state response did not contain ok:true and match', {
+        matchId: String(matchId), sinceLogId, error: data?.error ?? null
+      });
+    }
+    return data;
+  }
+
+  async function readCsrf(matchId) {
+    const matchKey = String(matchId);
+    if (csrfByMatch.has(matchKey)) return csrfByMatch.get(matchKey);
+    if (typeof csrfProvider === 'function') {
+      const supplied = await csrfProvider({ matchId: matchKey });
+      if (supplied != null && String(supplied).trim()) {
+        const token = String(supplied).trim();
+        csrfByMatch.set(matchKey, token);
+        return token;
+      }
+    }
+    // The legacy page exposes the same per-match token as a page-global.
+    // In a browser `globalThis` is the page window; tests inject csrfProvider.
+    if (typeof globalThis.PVP_ACTION_CSRF === 'string' && /^[0-9a-f]+$/i.test(globalThis.PVP_ACTION_CSRF)) {
+      csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
+      return globalThis.PVP_ACTION_CSRF;
+    }
+    const response = await fetchImpl(`${api.page}?match_id=${encodeURIComponent(matchId)}`, {
+      credentials: 'same-origin', cache: 'no-store'
+    });
+    if (!response || !response.ok) {
+      fail('GAME_CLIENT_ACTION_CSRF_PAGE_FETCH_FAILED', 'could not fetch battle page to read its per-match CSRF token', {
+        matchId: String(matchId), status: response ? response.status : null
+      });
+    }
+    const token = parseCsrfToken(await response.text());
+    csrfByMatch.set(matchKey, token);
+    return token;
+  }
+
+  async function submit({ payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
+    nativeIdToBattleKey, matchId, lastLogId = null, expectedTurnNo = null } = {}) {
+    if (!killSwitch || killSwitch.allowsSubmission() !== true) {
+      const error = productionSubmissionDisabledError();
+      error.interlockCode = 'R459_KILL_SWITCH_ENGAGED';
+      error.killSwitch = killSwitch.snapshot();
+      throw error;
+    }
+    if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) throw productionSubmissionDisabledError();
+    const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo });
+    if (!turn.eligible) {
+      return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
+    }
+    const request = buildGameClientUseSkillRequestResearch245({
+      payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
+      nativeIdToBattleKey, matchId, lastLogId
+    });
+    const matchKey = request.matchId;
+    const blockedStatus = submissionLedger.blockStatus(matchKey, turn.turnNo);
+    if (blockedStatus) return { status: blockedStatus, matchId: matchKey, turnNo: turn.turnNo };
+    submissionLedger.begin(matchKey);
+    let sent = false;
+    try {
+      const csrfToken = await readCsrf(matchKey);
+      const requestId = randomRequestId(cryptoImpl);
+      ProductionControlsR459.inspectActionRequestContractR459({ request, requestId });
+      const body = new URLSearchParamsCtor({
+        match_id: request.matchId,
+        since_log_id: request.sinceLogId,
+        action: request.action,
+        skill_id: request.skillId,
+        target_key: request.targetKey,
+        request_id: requestId,
+        csrf_token: csrfToken,
+        expected_turn: request.expectedTurn
+      });
+      sent = true;
+      const response = await fetchImpl(api.action, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body
+      });
+      let data;
+      try {
+        data = await response.json();
+      } catch (cause) {
+        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        fail('GAME_CLIENT_ACTION_RESPONSE_UNREADABLE', 'action response was not readable JSON; a fresh state is required before retrying', {
+          matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null,
+          cause: cause && cause.message ? cause.message : String(cause)
+        });
+      }
+      const responseClassification = ProductionControlsR459.classifyActionResponseR459({
+        httpOk: Boolean(response && response.ok), data
+      });
+      if (responseClassification === 'rejected') {
+        submissionLedger.markRejected(matchKey, turn.turnNo);
+        const errorText = data.error ? String(data.error) : '';
+        // Match R67's recovery behavior: if the server explicitly reports a
+        // CSRF/token problem, discard only the in-memory token cache so the
+        // next eligible turn can fetch the page's current token again.
+        if (/csrf|token/i.test(errorText)) csrfByMatch.delete(matchKey);
+        return {
+          status: 'rejected', matchId: matchKey, turnNo: turn.turnNo,
+          httpOk: Boolean(response && response.ok), error: errorText || null,
+          response: data, requestId, request
+        };
+      }
+      if (responseClassification === 'ambiguous') {
+        // A non-OK HTTP status or incomplete response without an explicit
+        // `ok:false` rejection cannot prove the server did not apply the move.
+        // Classify it as ambiguous and require a fresh state/turn before retry.
+        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        return {
+          status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
+          httpOk: Boolean(response && response.ok), error: data && data.error ? String(data.error) : null,
+          response: data ?? null, requestId, request
+        };
+      }
+      submissionLedger.markAccepted(matchKey, turn.turnNo);
+      return { status: 'accepted', matchId: matchKey, turnNo: turn.turnNo, requestId, request, state: data };
+    } catch (error) {
+      // Once a POST was sent, a transport failure can mean the server acted but
+      // the response was lost. Do not blindly replay the same turn.
+      if (sent && error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE') {
+        submissionLedger.markUnknown(matchKey, turn.turnNo);
+      }
+      throw error;
+    } finally {
+      submissionLedger.finish(matchKey);
+    }
+  }
+
+  function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId } = {}) {
+    const turn = currentManualTurn(payload, { pageUserId, myBattleSide });
+    const matchKey = String(finiteInteger(matchId, 'MATCH_ID', 1));
+    return {
+      matchId: matchKey,
+      currentTurnNo: turn.turnNo,
+      ...submissionLedger.reconcileFreshState(matchKey, turn.turnNo)
+    };
+  }
+
+  return { runtimeControlVersion: 'R459_GATE_P', submit, reconcileFreshState, readCsrf, readBattleState, killSwitch,
+    getOperationalStatus: () => Object.freeze({ runtimeControlVersion: 'R459_GATE_P', killSwitch: killSwitch.snapshot(),
+      productionSubmissionEnabled: PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, actionSubmissionAllowed: false }) };
+}
+
+
+function actionFingerprint(action) {
+  if (!action || typeof action !== 'object') return null;
+  const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
+  if (typeof skillName !== 'string' || !skillName.trim()) return null;
+  const targetIds = Array.isArray(action.targetIds) ? action.targetIds.map(String) : [];
+  return JSON.stringify([
+    String(action.actorId ?? ''), skillName, action.targetId == null ? null : String(action.targetId),
+    targetIds, action.mode ?? null, action.variant ?? null
+  ]);
+}
+
+function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho = true } = {}) {
+  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+    fail('GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS', 'the native legal-action provider returned no legal actions');
+  }
+  const metadata = legalActions._nativeDecisionMetadata;
+  objectAt(metadata, 'legalActions._nativeDecisionMetadata');
+  if (String(metadata.actorId ?? '') !== String(actorId)) {
+    fail('GAME_CLIENT_ENGINE_LEGAL_ACTOR_MISMATCH', 'native legal-action metadata actor does not match decision actor');
+  }
+  const runtimeInventory = objectAt(metadata.runtimeInventory, 'legalActions._nativeDecisionMetadata.runtimeInventory');
+  const dispositions = metadata.skillDispositionReport;
+  const runtimeSkillNames = runtimeInventory.skillNames;
+  const dispositionNames = Array.isArray(dispositions) ? dispositions.map(row => String(row?.skillName ?? '')) : [];
+  const dispositionNameSet = new Set(dispositionNames);
+  const duplicateDispositionNames = dispositionNames.filter((name, index) => !name || dispositionNames.indexOf(name) !== index);
+  const missingInventoryDispositions = Array.isArray(runtimeSkillNames)
+    ? runtimeSkillNames.map(String).filter(name => !dispositionNameSet.has(name)) : [];
+  const actionsOutsideInventory = Array.isArray(runtimeSkillNames) ? legalActions.filter(action => {
+    const name = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
+    return !runtimeSkillNames.includes(name);
+  }) : legalActions.slice();
+  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates', 'partial_candidates']);
+  const unresolvedDispositions = Array.isArray(dispositions)
+    ? dispositions.filter(row => !row || !resolvedDispositionStatuses.has(row.status)) : [];
+  const malformedTargetCoverage = Array.isArray(dispositions) ? dispositions.filter(row => {
+    if (!row || !['legal_candidates', 'partial_candidates'].includes(row.status)) return false;
+    const coverage = row.targetCoverage;
+    if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
+        || !Array.isArray(coverage.eligibleUnitIds) || !Array.isArray(coverage.excludedUnits)) return true;
+    const evaluated = coverage.evaluatedUnitIds.map(String);
+    const eligible = coverage.eligibleUnitIds.map(String);
+    const excluded = coverage.excludedUnits.map(entry => String(entry?.unitId ?? ''));
+    const combined = [...eligible, ...excluded];
+    return new Set(evaluated).size !== evaluated.length
+      || new Set(eligible).size !== eligible.length
+      || new Set(excluded).size !== excluded.length
+      || new Set(combined).size !== combined.length
+      || evaluated.length !== combined.length
+      || evaluated.some(id => !combined.includes(id));
+  }) : [];
+  if (runtimeInventory.mode !== 'decision_bound_runtime_inventory'
+      || runtimeInventory.evidence?.complete !== true
+      || !Array.isArray(runtimeSkillNames) || runtimeSkillNames.length === 0
+      || new Set(runtimeSkillNames).size !== runtimeSkillNames.length
+      || !Array.isArray(dispositions) || dispositions.length === 0
+      || duplicateDispositionNames.length > 0 || missingInventoryDispositions.length > 0
+      || actionsOutsideInventory.length > 0
+      || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0) {
+    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live move submission requires a complete, decision-bound current skill inventory, an explicit disposition for every class-kit skill, and exhaustive target partitions for every skill that generated candidates; class-kit fallback is diagnostic only', {
+      runtimeSkillInventoryMode: runtimeInventory.mode ?? null,
+      runtimeInventoryComplete: runtimeInventory.evidence?.complete ?? null,
+      runtimeSkillCount: Array.isArray(runtimeSkillNames) ? runtimeSkillNames.length : null,
+      skillDispositionCount: Array.isArray(dispositions) ? dispositions.length : null,
+      duplicateDispositionNames,
+      missingInventoryDispositions,
+      actionsOutsideInventoryCount: actionsOutsideInventory.length,
+      unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
+      malformedTargetCoverageSkillNames: malformedTargetCoverage.map(row => row?.skillName ?? null)
+    });
+  }
+  if (requireDecisionBindingEcho && (metadata.providerCallbackBindingEchoRequired !== true || !metadata.decisionBinding)) {
+    fail('GAME_CLIENT_ENGINE_PROVIDER_ECHO_REQUIRED', 'live move submission requires Research243 decision-bound provider callback echo checks');
+  }
+  for (const [index, action] of legalActions.entries()) {
+    objectAt(action, `legalActions[${index}]`);
+    if (String(action.actorId ?? '') !== String(actorId)) {
+      fail('GAME_CLIENT_ENGINE_ACTION_ACTOR_MISMATCH', `legal action ${index} belongs to another actor`, { index, actorId, actionActorId: action.actorId ?? null });
+    }
+    const evidence = objectAt(action.legalityEvidence, `legalActions[${index}].legalityEvidence`);
+    const gates = objectAt(evidence.availabilityGates, `legalActions[${index}].legalityEvidence.availabilityGates`);
+    const requiredGates = ['cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness', 'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'];
+    if (Object.keys(gates).length !== requiredGates.length || requiredGates.some(name => !Object.prototype.hasOwnProperty.call(gates, name))) {
+      fail('GAME_CLIENT_ENGINE_SEVEN_GATES_INCOMPLETE', `legal action ${index} does not carry the complete seven-gate decision record`, { index });
+    }
+    if (Object.values(gates).some(gate => !gate || !['satisfied', 'not_applicable'].includes(gate.status))) {
+      fail('GAME_CLIENT_ENGINE_GATE_NOT_SATISFIED', `legal action ${index} contains a blocked or unknown availability gate`, { index });
+    }
+    objectAt(evidence.targetCoverage, `legalActions[${index}].legalityEvidence.targetCoverage`);
+  }
+  return metadata;
+}
+
+/**
+ * One-turn orchestration boundary: wait for the page's own manual turn,
+ * obtain the full simulator roster/ID bridge from a caller-owned adapter,
+ * enumerate with the current native seven-gate provider, rank with the
+ * current Strategic Move policy, and submit only a candidate from that exact
+ * legal set. No legacy 2.9.21 policy or game-side legality is imported here.
+ */
+async function runGameClientEngineTurnResearch245({
+  payload,
+  pageUserId,
+  myBattleSide,
+  pageLayout,
+  isSoloBattle,
+  matchId,
+  lastLogId = null,
+  expectedTurnNo = null,
+  engineInputProvider,
+  legalActionsProvider,
+  actionResolvers = {},
+  strategyOptions = {},
+  chooseMove = defaultChooseStrategicMove,
+  transport,
+  requireDecisionBindingEcho = true
+} = {}) {
+  const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo });
+  if (!turn.eligible) return { status: 'not_ready', reasons: turn.reasons, message: turn.message, turnNo: turn.turnNo,
+    partyLeadershipStatus: turn.partyLeadershipStatus };
+  if (typeof engineInputProvider !== 'function') throw new TypeError('engineInputProvider is required to provide the complete native simulator roster and native-ID mappings');
+  if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider must be the current createNativeLegalActionProvider instance');
+  if (typeof chooseMove !== 'function') throw new TypeError('chooseMove must be a move-selection function');
+  if (!transport || typeof transport.submit !== 'function') throw new TypeError('transport must expose submit()');
+  // Page formation and page-mode flags are diagnostics only. The runtime
+  // skill inventory and target domain come from current server state + rules;
+  // exact solo/team mode can be derived from a complete roster when absent.
+  const engineInput = objectAt(await engineInputProvider({ payload, turn, pageUserId, myBattleSide }), 'engineInput');
+  if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
+  const actorId = nonEmptyString(engineInput.actorId, 'engineInput.actorId');
+  const actorBattleKey = nonEmptyString(engineInput.actorBattleKey, 'engineInput.actorBattleKey');
+  const nativeIdToBattleKey = objectAt(engineInput.nativeIdToBattleKey, 'engineInput.nativeIdToBattleKey');
+  if (actorBattleKey !== turn.turnKey || String(nativeIdToBattleKey[actorId] ?? '') !== actorBattleKey) {
+    fail('GAME_CLIENT_ENGINE_ACTOR_MAPPING_MISMATCH', 'native actor ID and battle key must resolve to the current live turn.key', {
+      actorId, actorBattleKey, turnKey: turn.turnKey,
+      mappedBattleKey: nativeIdToBattleKey[actorId] == null ? null : String(nativeIdToBattleKey[actorId])
+    });
+  }
+  // Validate the entire native-ID -> page battle-key bridge before ranking.
+  // Otherwise the selected legal set could include targets which cannot be
+  // represented by the live page, or omit/duplicate a combatant silently.
+  const liveUnitsByKey = new Map();
+  for (const side of ['ally', 'enemy']) {
+    const sideState = objectAt(payload.teams?.[side], `teams.${side}`);
+    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
+    for (const [slot, row] of Object.entries(players)) {
+      objectAt(row, `teams.${side}.players_by_num.${slot}`);
+      const key = nonEmptyString(row.key, `teams.${side}.players_by_num.${slot}.key`);
+      if (liveUnitsByKey.has(key)) fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY', `live battle key ${key} is duplicated`, { key });
+      liveUnitsByKey.set(key, {
+        key, side, alive: Boolean(row.alive),
+        hp: row.hp == null ? null : Number(row.hp),
+        maxHP: row.hp_max == null ? null : Number(row.hp_max),
+        shield: row.shield == null ? null : Number(row.shield),
+        tokens: row.tokens == null ? null : Number(row.tokens),
+        resource: row.advanced_resource == null ? null : Number(row.advanced_resource),
+        resourceMax: row.advanced_resource_max == null ? null : Number(row.advanced_resource_max),
+        resourceName: row.advanced_resource_name == null ? null : String(row.advanced_resource_name),
+        className: row.advanced_class_name != null && String(row.advanced_class_name).trim() !== ''
+          ? String(row.advanced_class_name) : (row.role == null ? null : String(row.role))
+      });
+    }
+  }
+  const nativeIds = new Set();
+  const mappedKeys = new Set();
+  for (const [index, unit] of engineInput.roster.entries()) {
+    objectAt(unit, `engineInput.roster[${index}]`);
+    const nativeId = nonEmptyString(unit.id, `engineInput.roster[${index}].id`);
+    if (nativeIds.has(nativeId)) fail('GAME_CLIENT_ENGINE_DUPLICATE_NATIVE_ID', `native roster duplicates ID ${nativeId}`, { nativeId });
+    nativeIds.add(nativeId);
+    const mappedKey = nonEmptyString(nativeIdToBattleKey[nativeId], `nativeIdToBattleKey[${nativeId}]`);
+    if (mappedKeys.has(mappedKey)) fail('GAME_CLIENT_ENGINE_DUPLICATE_NATIVE_BATTLE_KEY', `native roster maps multiple IDs to ${mappedKey}`, { nativeId, mappedKey });
+    mappedKeys.add(mappedKey);
+    const live = liveUnitsByKey.get(mappedKey);
+    if (!live) fail('GAME_CLIENT_ENGINE_NATIVE_UNIT_NOT_IN_LIVE_STATE', `native combatant ${nativeId} maps to unknown live key ${mappedKey}`, { nativeId, mappedKey });
+    if (String(unit.side) !== live.side || unit.alive !== live.alive) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_UNIT_STATE_MISMATCH', `native combatant ${nativeId} side/alive state differs from live key ${mappedKey}`, {
+        nativeId, mappedKey, nativeSide: unit.side, liveSide: live.side, nativeAlive: unit.alive, liveAlive: live.alive
+      });
+    }
+    if (live.hp != null && (!Number.isFinite(Number(unit.hp)) || Number(unit.hp) !== live.hp)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_HP_MISMATCH', `native combatant ${nativeId} HP differs from the current live page snapshot`, {
+        nativeId, mappedKey, nativeHp: unit.hp ?? null, liveHp: live.hp
+      });
+    }
+    if (live.maxHP != null && (!Number.isFinite(Number(unit.maxHP)) || Number(unit.maxHP) !== live.maxHP)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_MAX_HP_MISMATCH', `native combatant ${nativeId} maxHP differs from the current live page snapshot`, {
+        nativeId, mappedKey, nativeMaxHP: unit.maxHP ?? null, liveMaxHP: live.maxHP
+      });
+    }
+    if (live.shield != null && (!Number.isFinite(Number(unit.shield)) || Number(unit.shield) !== live.shield)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_SHIELD_MISMATCH', `native combatant ${nativeId} shield differs from the current live page snapshot`, {
+        nativeId, mappedKey, nativeShield: unit.shield ?? null, liveShield: live.shield
+      });
+    }
+    if (live.tokens != null) {
+      if (unit.tokens == null || !Number.isFinite(Number(unit.tokens))) {
+        fail('GAME_CLIENT_ENGINE_NATIVE_TOKEN_MISSING', `native combatant ${nativeId} omitted the visible live token balance`, {
+          nativeId, mappedKey, liveTokens: live.tokens
+        });
+      }
+      if (Number(unit.tokens) !== live.tokens) {
+        fail('GAME_CLIENT_ENGINE_NATIVE_TOKEN_MISMATCH', `native combatant ${nativeId} token balance differs from the current live page snapshot`, {
+          nativeId, mappedKey, nativeTokens: unit.tokens, liveTokens: live.tokens
+        });
+      }
+    }
+    if (live.resource != null && (!Number.isFinite(Number(unit.resource)) || Number(unit.resource) !== live.resource)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_RESOURCE_MISMATCH', `native combatant ${nativeId} resource differs from the current live page snapshot`, {
+        nativeId, mappedKey, nativeResource: unit.resource ?? null, liveResource: live.resource
+      });
+    }
+    if (live.resourceMax != null) {
+      const nativeResourceMax = unit.resourceMax ?? unit.resource_max ?? unit.advancedResourceMax ?? unit.advanced_resource_max;
+      if (!Number.isFinite(Number(nativeResourceMax)) || Number(nativeResourceMax) !== live.resourceMax) {
+        fail('GAME_CLIENT_ENGINE_NATIVE_RESOURCE_MAX_MISMATCH', `native combatant ${nativeId} resource maximum differs from the current live page snapshot`, {
+          nativeId, mappedKey, nativeResourceMax: nativeResourceMax ?? null, liveResourceMax: live.resourceMax
+        });
+      }
+    }
+    if (live.resourceName != null && live.resourceName.trim() !== '') {
+      const nativeResourceName = unit.advancedResourceName ?? unit.advanced_resource_name;
+      if (String(nativeResourceName ?? '') !== live.resourceName) {
+        fail('GAME_CLIENT_ENGINE_NATIVE_RESOURCE_NAME_MISMATCH', `native combatant ${nativeId} advanced-resource name differs from the current live page snapshot`, {
+          nativeId, mappedKey, nativeResourceName: nativeResourceName ?? null, liveResourceName: live.resourceName
+        });
+      }
+    }
+    if (live.className != null && live.className.trim() !== '' && String(unit.class ?? '') !== live.className) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_CLASS_MISMATCH', `native combatant ${nativeId} class differs from the current live page snapshot`, {
+        nativeId, mappedKey, nativeClass: unit.class ?? null, liveClass: live.className
+      });
+    }
+  }
+  if (engineInput.roster.length !== liveUnitsByKey.size || mappedKeys.size !== liveUnitsByKey.size
+      || [...liveUnitsByKey.keys()].some(key => !mappedKeys.has(key))) {
+    fail('GAME_CLIENT_ENGINE_ROSTER_COVERAGE_INCOMPLETE', 'native simulator roster and nativeIdToBattleKey must map every live page combatant exactly once', {
+      nativeRosterCount: engineInput.roster.length, liveRosterCount: liveUnitsByKey.size,
+      missingLiveBattleKeys: [...liveUnitsByKey.keys()].filter(key => !mappedKeys.has(key))
+    });
+  }
+  const actor = engineInput.roster.find(unit => unit && String(unit.id) === actorId);
+  if (!actor || String(actor.side) !== myBattleSide || actor.alive !== true || !(Number(actor.hp) > 0)) {
+    fail('GAME_CLIENT_ENGINE_ACTOR_STATE_MISMATCH', 'native actor in the simulator roster must be the current living viewer-side actor', {
+      actorId, actorFound: Boolean(actor), actorSide: actor?.side ?? null, actorAlive: actor?.alive ?? null, actorHp: actor?.hp ?? null
+    });
+  }
+  const context = {
+    ...(engineInput.context && typeof engineInput.context === 'object' ? engineInput.context : {}),
+    gameClientState: payload,
+    gameClientActorId: actorId,
+    gameClientActorUserId: String(payload.me.user_id),
+    gameClientActorBattleKey: actorBattleKey,
+    gameClientBattleSide: myBattleSide,
+    gameClientPageUserId: pageUserId,
+    ...(Array.isArray(pageLayout?.ally) ? { gameClientAllyLayout: pageLayout.ally.slice() } : {}),
+    ...(Array.isArray(pageLayout?.enemy) ? { gameClientEnemyLayout: pageLayout.enemy.slice() } : {}),
+    ...(typeof isSoloBattle === 'boolean' ? { gameClientIsSoloBattle: isSoloBattle } : {})
+  };
+  const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
+  const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
+  const decision = chooseMove({
+    ...strategyOptions,
+    state: { combatants: engineInput.roster },
+    actorId,
+    legalActions,
+    actionResolvers
+  });
+  objectAt(decision, 'strategicDecision');
+  const chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  const fingerprint = actionFingerprint(chosen);
+  const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
+  if (!candidateAction) {
+    fail('GAME_CLIENT_ENGINE_CHOSEN_ACTION_NOT_IN_LEGAL_SET', 'Strategic Move policy output did not map exactly to one candidate from the current native legal-action set', {
+      chosenAction: chosen
+    });
+  }
+  // Continue producing a read-only shadow decision while the release lock is
+  // closed.  Do not call even a caller-supplied transport.submit(): wrappers
+  // cannot turn an unqualified candidate into a live action by injecting a
+  // custom transport.
+  if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
+    return {
+      status: 'shadow_only',
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      chosenAction: chosen,
+      submission: {
+        status: 'disabled',
+        code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+        requestSent: false,
+        releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
+      },
+      decision
+    };
+  }
+  const submission = await transport.submit({
+    payload,
+    action: candidateAction,
+    pageUserId,
+    myBattleSide,
+    nativeActorId: actorId,
+    actorBattleKey,
+    nativeIdToBattleKey,
+    matchId,
+    lastLogId: lastLogId ?? payload.last_log_id ?? 0,
+    expectedTurnNo: turn.turnNo
+  });
+  return {
+    status: submission.status,
+    turnNo: turn.turnNo,
+    actorId,
+    actorBattleKey,
+    legalActionCount: legalActions.length,
+    legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+    chosenAction: chosen,
+    submission,
+    decision
+  };
+}
+
+
+/**
+ * Optional R67-style polling shell. It polls the current page's state endpoint,
+ * invokes the headless engine once per eligible manual turn, and relies on the
+ * transport's accepted/rejected/ambiguous guards to prevent duplicate actions.
+ * No action is submitted until start() is called by the host integration.
+ */
+function createGameClientAutoPlayerResearch245({
+  matchId,
+  pageUserId,
+  myBattleSide,
+  pageLayout,
+  isSoloBattle,
+  engineInputProvider,
+  legalActionsProvider,
+  actionResolvers = {},
+  strategyOptions = {},
+  chooseMove = defaultChooseStrategicMove,
+  transport,
+  fetchImpl = globalThis.fetch,
+  pollIntervalMs = 650,
+  initialSinceLogId = 0,
+  onResult = () => {},
+  onError = () => {},
+  setTimeoutImpl = globalThis.setTimeout,
+  clearTimeoutImpl = globalThis.clearTimeout
+} = {}) {
+  const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
+  if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
+  if (!transport || typeof transport.submit !== 'function' || typeof transport.readBattleState !== 'function') {
+    throw new TypeError('transport must expose submit() and readBattleState()');
+  }
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
+    throw new RangeError('pollIntervalMs must be an integer between 250 and 10000');
+  }
+  if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
+    throw new TypeError('timeout functions must be supplied');
+  }
+  let running = false;
+  let inFlight = false;
+  let timer = null;
+  let lastLogId = finiteInteger(initialSinceLogId, 'initialSinceLogId', 0);
+  let blockedTurnNo = null;
+  let lastResult = null;
+  let lastError = null;
+
+  async function tick() {
+    if (!running || inFlight) return;
+    inFlight = true;
+    let observedTurnNo = null;
+    try {
+      const payload = await transport.readBattleState(resolvedMatchId, lastLogId);
+      lastLogId = Math.max(lastLogId, finiteInteger(payload.last_log_id ?? 0, 'last_log_id', 0));
+      const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
+      observedTurnNo = turnNo;
+      if (blockedTurnNo != null && blockedTurnNo !== turnNo) blockedTurnNo = null;
+      transport.reconcileFreshState?.(payload, { pageUserId, myBattleSide, matchId: resolvedMatchId });
+      if (blockedTurnNo === turnNo) {
+        return;
+      }
+      const result = await runGameClientEngineTurnResearch245({
+        payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
+        matchId: resolvedMatchId, lastLogId, expectedTurnNo: turnNo,
+        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport
+      });
+      lastResult = result;
+      lastError = null;
+      if (result.status === 'rejected' || result.status === 'server_rejected_this_turn'
+          || result.status === 'outcome_unknown_requires_fresh_state'
+          || result.status === 'shadow_only') {
+        // A shadow decision is intentionally one observation per viewer turn;
+        // do not recompute it every poll unless retryCurrentTurn() is explicit.
+        blockedTurnNo = turnNo;
+      }
+      if (result.submission?.state?.last_log_id != null) {
+        lastLogId = Math.max(lastLogId, finiteInteger(result.submission.state.last_log_id, 'response.last_log_id', 0));
+      }
+      try { onResult(result); } catch (_) { /* observer errors must not break the action loop */ }
+    } catch (error) {
+      lastError = error;
+      try { onError(error); } catch (_) { /* observer errors must not break the loop */ }
+      // Avoid recomputing the same bad decision every poll. It can be manually
+      // retried with retryCurrentTurn(), or it automatically unlocks next turn.
+      if (Number.isInteger(observedTurnNo)) blockedTurnNo = observedTurnNo;
+    } finally {
+      inFlight = false;
+      if (running) timer = setTimeoutImpl(tick, pollIntervalMs);
+    }
+  }
+
+  return {
+    start() {
+      if (running) return false;
+      running = true;
+      void tick();
+      return true;
+    },
+    stop() {
+      if (!running && timer == null) return false;
+      running = false;
+      if (timer != null) clearTimeoutImpl(timer);
+      timer = null;
+      return true;
+    },
+    tickNow() {
+      if (!running || inFlight) return false;
+      if (timer != null) clearTimeoutImpl(timer);
+      timer = null;
+      void tick();
+      return true;
+    },
+    retryCurrentTurn() {
+      blockedTurnNo = null;
+      return this.tickNow();
+    },
+    resetLogCursor(sinceLogId = 0) {
+      if (running || inFlight || timer != null) {
+        const error = new Error('resetLogCursor requires a stopped, idle poller');
+        error.code = 'R245_CURSOR_RESET_REQUIRES_STOPPED_POLLER';
+        throw error;
+      }
+      lastLogId = finiteInteger(sinceLogId, 'sinceLogId', 0);
+      blockedTurnNo = null;
+      lastResult = null;
+      lastError = null;
+      return Object.freeze({ lastLogId, fullHistoryReplayRequired: lastLogId === 0 });
+    },
+    getStatus() {
+      return {
+        running, inFlight, matchId: String(resolvedMatchId), lastLogId,
+        blockedTurnNo, lastResult, lastError: lastError ? String(lastError.message || lastError) : null
+      };
+    }
+  };
+}
+
+module.exports = {
+  DEFAULT_ENDPOINTS,
+  PRODUCTION_SUBMISSION_RELEASE_LOCK,
+  currentManualTurn,
+  buildGameClientUseSkillRequestResearch245,
+  parseCsrfToken,
+  createGameClientActionTransportResearch245,
+  actionFingerprint,
+  assertCompleteNativeDecisionSet,
+  runGameClientEngineTurnResearch245,
+  createGameClientAutoPlayerResearch245
+};
+

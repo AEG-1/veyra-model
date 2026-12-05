@@ -1,0 +1,12 @@
+VEYRA R508 — SINGLE-PACKAGE REPOSITORY IMPORT
+
+This ZIP contains the modular R508 source tree plus the separate R455 training and R457 WPR evidence receipts.
+
+IMPORTANT: Do not upload this ZIP file itself as a repository asset. Extract its CONTENTS directly into the root of your local veyra-model repository checkout, preserving all folders and paths. If prompted about PLAN.md, replace it with the included copy; it is the same locked Plan 06 baseline.
+
+Target Git branch:
+  import/r508-modular-source
+
+After extraction, stage the files, commit, and push that branch. The ZIP is a transfer package, not a runnable release or a production-qualified userscript. The locked qualification gates and production activation restrictions remain in force.
+
+The original 12.8 MB Engine monolith is intentionally not included. The modular source and separate research/qualification receipts are included.

@@ -1,0 +1,1355 @@
+
+'use strict';
+
+const effects = __require("src/core/effects.js");
+const advancedResource = __require("src/core/advanced_resource.js");
+const { jsRound } = __require("src/core/combat_math.js");
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function byId(roster, id) {
+  const matches = roster.filter(unit => unit && String(unit.id) === String(id));
+  if (matches.length !== 1) {
+    fail('NATIVE_TURN_ACTOR_ID_INVALID', `expected exactly one combatant for actor ${id}; found ${matches.length}`);
+  }
+  return matches[0];
+}
+
+function validateCounter(unit, key) {
+  const value = unit[key];
+  if (!Object.prototype.hasOwnProperty.call(unit, key)
+      || typeof value !== 'number' || !Number.isFinite(value)
+      || value < 0 || !Number.isInteger(value)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${unit.id}.${key} must be an explicit nonnegative integer`, {
+      actorId: String(unit.id), field: key, value
+    });
+  }
+  return value;
+}
+
+function validateOwnerEndState(actor) {
+  for (const key of [
+    'miracleThreadHealCut', 'oathShieldCooldown', 'manaShieldTurns',
+    'reviveShieldTurns', 'partyArmorPenTurns'
+  ]) validateCounter(actor, key);
+
+  for (const key of ['shield', 'reviveShieldAmount']) {
+    const value = actor[key];
+    if (!Object.prototype.hasOwnProperty.call(actor, key)
+        || typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.${key} must be an explicit nonnegative number`, {
+        actorId: String(actor.id), field: key, value
+      });
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(actor, 'oathShieldLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.oathShieldLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actor.id), field: 'oathShieldLayer'
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(actor, 'manaShieldLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.manaShieldLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actor.id), field: 'manaShieldLayer'
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(actor, 'divineBarrierLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.divineBarrierLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actor.id), field: 'divineBarrierLayer'
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(actor, 'runicMomentumLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runicMomentumLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actor.id), field: 'runicMomentumLayer'
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(actor, 'runeboundSlashLayer')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runeboundSlashLayer must be explicitly null or a complete layer ledger`, {
+      actorId: String(actor.id), field: 'runeboundSlashLayer'
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(actor, 'coGrantShieldBundle')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.coGrantShieldBundle must be explicitly null or a complete composite layer ledger`, {
+      actorId: String(actor.id), field: 'coGrantShieldBundle'
+    });
+  }
+  for (const field of ['radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle']) {
+    if (!Object.prototype.hasOwnProperty.call(actor, field)) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.${field} must be explicitly null or a complete support shield ledger`, {
+        actorId: String(actor.id), field
+      });
+    }
+  }
+  try {
+    effects.validateManaShieldLayerState(actor, { allowAbsent: false });
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.manaShieldLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actor.id), field: 'manaShieldLayer', causeCode: error.code || null,
+      value: actor.manaShieldLayer, manaShieldTurns: actor.manaShieldTurns, shield: actor.shield
+    });
+  }
+  try {
+    effects.validateDivineBarrierLayerState(actor, { allowAbsent: false });
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.divineBarrierLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actor.id), field: 'divineBarrierLayer', causeCode: error.code || null,
+      value: actor.divineBarrierLayer, shield: actor.shield
+    });
+  }
+  try {
+    effects.validateRunicMomentumLayerState(actor, { allowAbsent: false });
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runicMomentumLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actor.id), field: 'runicMomentumLayer', causeCode: error.code || null,
+      value: actor.runicMomentumLayer, shield: actor.shield
+    });
+  }
+  try {
+    effects.validateRuneboundSlashLayerState(actor, { allowAbsent: false });
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.runeboundSlashLayer is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actor.id), field: 'runeboundSlashLayer', causeCode: error.code || null,
+      value: actor.runeboundSlashLayer, shield: actor.shield
+    });
+  }
+  if (actor.oathShieldLayer !== null) {
+    const layer = actor.oathShieldLayer;
+    if (!layer || typeof layer !== 'object' || Array.isArray(layer)
+        || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining < 0
+        || typeof layer.capacity !== 'number' || !Number.isFinite(layer.capacity) || layer.capacity <= 0
+        || layer.remaining > layer.capacity
+        || !Number.isInteger(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 2
+        || actor.shield + 1e-9 < layer.remaining) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.oathShieldLayer is invalid or inconsistent with aggregate shield`, {
+        actorId: String(actor.id), field: 'oathShieldLayer', value: layer, shield: actor.shield
+      });
+    }
+    if (layer.remaining > 0 && actor.reviveShieldAmount > 0) {
+      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED', `${actor.id} has overlapping Oathshield and Revive layers`, {
+        actorId: String(actor.id), pendingLayers: ['oathshield', 'revive']
+      });
+    }
+  }
+  try {
+    effects.validateRadiantGuardShieldLayerState(actor, { allowAbsent: false });
+    effects.validateSacredOathShieldLayerState(actor, { allowAbsent: false });
+    effects.validateRadiantGuardSacredOathBundleState(actor, { allowAbsent: false });
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} support shield ledger is invalid or inconsistent with aggregate shield`, {
+      actorId: String(actor.id), field: error.field || 'supportShieldLayer', causeCode: error.code || null,
+      shield: actor.shield
+    });
+  }
+  try {
+    effects.inspectShieldLedger(actor);
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} has invalid canonical shield ledger state`, {
+      actorId: String(actor.id), field: error.field || 'shieldLedger',
+      causeCode: error.code || null, shield: actor.shield,
+      reviveShieldAmount: actor.reviveShieldAmount
+    });
+  }
+  if (typeof actor.partyArmorPenSkipNextOwnerEnd !== 'boolean') {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.partyArmorPenSkipNextOwnerEnd must be explicitly boolean`, {
+      actorId: String(actor.id), field: 'partyArmorPenSkipNextOwnerEnd'
+    });
+  }
+  if (typeof actor.burnActionPending !== 'boolean') {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.burnActionPending must be explicitly boolean`, {
+      actorId: String(actor.id), field: 'burnActionPending'
+    });
+  }
+  if (typeof actor.burnDamagePenaltyActive !== 'boolean') {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.burnDamagePenaltyActive must be explicitly boolean`, {
+      actorId: String(actor.id), field: 'burnDamagePenaltyActive'
+    });
+  }
+  try {
+    effects.validateAegisProtectionState(actor);
+  } catch (error) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.aegisProtections is invalid`, {
+      actorId: String(actor.id), field: 'aegisProtections', causeCode: error.code || null
+    });
+  }
+  if (!Array.isArray(actor.effects)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.effects must be an explicit array for owner-turn finalization`, {
+      actorId: String(actor.id), field: 'effects'
+    });
+  }
+  for (const [index, timed] of actor.effects.entries()) {
+    if (!timed || !Number.isInteger(timed.turns) || timed.turns < 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.effects[${index}].turns must be a nonnegative integer`, {
+        actorId: String(actor.id), field: `effects[${index}].turns`
+      });
+    }
+  }
+  if (actor.partyArmorPenTurns > 0) {
+    for (const key of ['armorPenBuff', 'partyArmorPenBuff']) {
+      if (typeof actor[key] !== 'number' || !Number.isFinite(actor[key]) || actor[key] < 0) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.${key} must be explicit while party AP is active`, {
+          actorId: String(actor.id), field: key, value: actor[key]
+        });
+      }
+    }
+  }
+}
+
+
+function validateTargetShieldDamageState(actor, target, phase) {
+  for (const field of ['oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle']) {
+    if (!Object.prototype.hasOwnProperty.call(target, field)) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${target.id}.${field} must be explicit before ${phase}`, {
+        actorId: String(actor.id), targetId: String(target.id), field
+      });
+    }
+  }
+  try {
+    effects.validateOathShieldLayerState(target, { allowAbsent: false });
+    effects.validateManaShieldLayerState(target, { allowAbsent: false });
+    effects.validateDivineBarrierLayerState(target, { allowAbsent: false });
+    effects.validateRunicMomentumLayerState(target, { allowAbsent: false });
+    effects.validateRuneboundSlashLayerState(target, { allowAbsent: false });
+    effects.validateRadiantGuardShieldLayerState(target, { allowAbsent: false });
+    effects.validateSacredOathShieldLayerState(target, { allowAbsent: false });
+    effects.validateRadiantGuardSacredOathBundleState(target, { allowAbsent: false });
+    effects.assertShieldDamageResolvable(target);
+  } catch (error) {
+    fail('NATIVE_TURN_SHIELD_LAYER_UNRESOLVED', `${target.id} shield state cannot be resolved before ${phase}`, {
+      actorId: String(actor.id), targetId: String(target.id), phase,
+      causeCode: error.code || null, layers: error.layers || null
+    });
+  }
+}
+
+function validateOwnerStartLedgers(actor) {
+  const pending = [];
+
+  if (!Array.isArray(actor.meteorQueue)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.meteorQueue must be an explicit array`, {
+      actorId: String(actor.id), field: 'meteorQueue'
+    });
+  }
+  for (const [index, meteor] of actor.meteorQueue.entries()) {
+    if (!meteor || typeof meteor !== 'object'
+        || typeof meteor.targetId !== 'string' || !meteor.targetId.trim()
+        || meteor.due !== 'next_owner_turn_start'
+        || typeof meteor.multiplier !== 'number' || !Number.isFinite(meteor.multiplier)
+        || meteor.multiplier <= 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.meteorQueue[${index}] is invalid`, {
+        actorId: String(actor.id), field: `meteorQueue[${index}]`, value: meteor
+      });
+    }
+  }
+
+  if (!Number.isInteger(actor.chaosMarks) || actor.chaosMarks < 0) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosMarks must be an explicit nonnegative integer`, {
+      actorId: String(actor.id), field: 'chaosMarks', value: actor.chaosMarks
+    });
+  }
+  const hasChaosEruption = actor.chaosMarks >= 9;
+
+  if (!Number.isInteger(actor.chaosRecoveryTurns) || actor.chaosRecoveryTurns < 0) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryTurns must be an explicit nonnegative integer`, {
+      actorId: String(actor.id), field: 'chaosRecoveryTurns', value: actor.chaosRecoveryTurns
+    });
+  }
+  if (!Array.isArray(actor.chaosRecoveryChains)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryChains must be an explicit array`, {
+      actorId: String(actor.id), field: 'chaosRecoveryChains'
+    });
+  }
+  let activeChaosRecoveryTurns = 0;
+  let hasChaosRecovery = false;
+  for (const [index, chain] of actor.chaosRecoveryChains.entries()) {
+    if (!chain || !Number.isInteger(chain.turns) || chain.turns < 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.chaosRecoveryChains[${index}].turns must be a nonnegative integer`, {
+        actorId: String(actor.id), field: `chaosRecoveryChains[${index}].turns`
+      });
+    }
+    if (chain.turns > 0) {
+      hasChaosRecovery = true;
+      activeChaosRecoveryTurns = Math.max(activeChaosRecoveryTurns, chain.turns);
+      if (typeof chain.rate !== 'number' || !Number.isFinite(chain.rate) || chain.rate <= 0) {
+        fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
+          `${actor.id}.chaosRecoveryChains[${index}].rate must be explicit, finite and positive`, {
+            actorId: String(actor.id), field: `chaosRecoveryChains[${index}].rate`, value: chain.rate
+          });
+      }
+      const rawHealInput = actor.maxHP * chain.rate;
+      if (!Number.isFinite(rawHealInput) || rawHealInput <= 0) {
+        fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
+          `${actor.id}.chaosRecoveryChains[${index}] raw heal input must remain finite and positive`, {
+            actorId: String(actor.id), field: `chaosRecoveryChains[${index}].rawHealInput`, value: rawHealInput
+          });
+      }
+    }
+  }
+  if (actor.chaosRecoveryTurns !== activeChaosRecoveryTurns) {
+    fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
+      `${actor.id}.chaosRecoveryTurns must equal the maximum active chain duration`, {
+        actorId: String(actor.id), field: 'chaosRecoveryTurns',
+        value: actor.chaosRecoveryTurns, expected: activeChaosRecoveryTurns
+      });
+  }
+
+  if (typeof actor.witchHuntEnabled !== 'boolean') {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.witchHuntEnabled must be explicitly boolean`, {
+      actorId: String(actor.id), field: 'witchHuntEnabled', value: actor.witchHuntEnabled
+    });
+  }
+  const hasWitchHunt = actor.witchHuntEnabled;
+
+  if (!Array.isArray(actor.blackSkyRainQueue)) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue must be an explicit array`, {
+      actorId: String(actor.id), field: 'blackSkyRainQueue'
+    });
+  }
+  const rainTargets = new Set();
+  for (const [index, rain] of actor.blackSkyRainQueue.entries()) {
+    if (!rain || typeof rain !== 'object' || Array.isArray(rain)
+        || typeof rain.targetId !== 'string' || !rain.targetId.trim()
+        || !Number.isInteger(rain.turnsRemaining) || rain.turnsRemaining < 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue[${index}] requires targetId and a nonnegative integer turnsRemaining`, {
+        actorId: String(actor.id), field: `blackSkyRainQueue[${index}].turnsRemaining`
+      });
+    }
+    if (rain.turnsRemaining > 0) {
+      if (typeof rain.damage !== 'number' || !Number.isFinite(rain.damage) || rain.damage <= 0) {
+        fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+          `${actor.id}.blackSkyRainQueue[${index}].damage must be explicit, finite and positive`, {
+            actorId: String(actor.id), field: `blackSkyRainQueue[${index}].damage`, value: rain.damage
+          });
+      }
+      if (typeof rain.poisonedMultiplier !== 'number' || !Number.isFinite(rain.poisonedMultiplier)
+          || rain.poisonedMultiplier <= 0) {
+        fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+          `${actor.id}.blackSkyRainQueue[${index}].poisonedMultiplier must be explicit, finite and positive`, {
+            actorId: String(actor.id), field: `blackSkyRainQueue[${index}].poisonedMultiplier`,
+            value: rain.poisonedMultiplier
+          });
+      }
+      if (rainTargets.has(rain.targetId)) {
+        fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+          `${actor.id}.blackSkyRainQueue cannot contain duplicate pending target IDs`, {
+            actorId: String(actor.id), field: `blackSkyRainQueue[${index}].targetId`, targetId: rain.targetId
+          });
+      }
+      rainTargets.add(rain.targetId);
+    }
+  }
+
+  if (pending.length) {
+    fail('NATIVE_TURN_OWNER_PHASE_UNRESOLVED',
+      `actor ${actor.id} has caster-owned/delayed start effects whose phase ordering is not integrated: ${pending.join(', ')}`,
+      { actorId: String(actor.id), pendingPhases: pending });
+  }
+  return {
+    hasChaosRecovery,
+    hasChaosEruption,
+    hasWitchHunt,
+    hasBlackSkyRain: actor.blackSkyRainQueue.some(rain => rain.turnsRemaining > 0)
+  };
+}
+
+function validateBlackSkyRainResolutionInput(actor, roster) {
+  const queue = actor.blackSkyRainQueue.filter(effect => effect.turnsRemaining > 0);
+  if (!queue.length) return [];
+  if (typeof actor.side !== 'string' || !actor.side.trim()) {
+    fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+      `${actor.id}.side must be explicit to resolve caster-owned Black Sky rain`, {
+        actorId: String(actor.id), field: 'side', value: actor.side
+      });
+  }
+  const validatedTargets = [];
+  for (const [index, effect] of queue.entries()) {
+    const matches = roster.filter(unit => unit && String(unit.id) === effect.targetId);
+    if (matches.length !== 1 || matches[0] === actor) {
+      fail('NATIVE_TURN_BLACK_SKY_TARGET_INVALID',
+        `${actor.id}.blackSkyRainQueue target must resolve to exactly one other combatant`, {
+          actorId: String(actor.id), targetId: effect.targetId, field: `blackSkyRainQueue[${index}].targetId`,
+          matchCount: matches.length
+        });
+    }
+    const target = matches[0];
+    if (typeof target.side !== 'string' || !target.side.trim() || target.side === actor.side) {
+      fail('NATIVE_TURN_BLACK_SKY_TARGET_INVALID',
+        `${target.id} must be an explicitly identified enemy of the rain owner`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'side'
+        });
+    }
+    if (typeof target.alive !== 'boolean') {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID', `${target.id}.alive must be explicit for Black Sky rain`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
+      });
+    }
+    // A dead/missing target is not silently used to consume a caster-owned
+    // duration. Its exact discard/retention behavior is not in this audit.
+    if (!target.alive) {
+      fail('NATIVE_TURN_BLACK_SKY_TARGET_UNRESOLVED',
+        `${target.id} is not alive; Black Sky queue expiry for defeated targets is unresolved`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: false
+        });
+    }
+    if (typeof target.hp !== 'number' || !Number.isFinite(target.hp) || target.hp <= 0
+        || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
+        || target.maxHP <= 0 || target.hp > target.maxHP) {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        `${target.id} requires consistent positive HP/maxHP for Black Sky rain`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
+        });
+    }
+    if (typeof target.poisonTurns !== 'number' || !Number.isInteger(target.poisonTurns) || target.poisonTurns < 0) {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        `${target.id}.poisonTurns must be explicit for the poison-sensitive Black Sky rain multiplier`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'poisonTurns', value: target.poisonTurns
+        });
+    }
+    if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield < 0
+        || !Number.isInteger(target.reviveShieldTurns) || target.reviveShieldTurns < 0
+        || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
+        || target.reviveShieldAmount < 0) {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        `${target.id} requires explicit shield and Revive-shield ledgers for Black Sky rain`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'shield/reviveShield'
+        });
+    }
+    validateTargetShieldDamageState(actor, target, 'Black Sky rain');
+    const targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
+    if (typeof targetClass !== 'string' || !targetClass.trim()) {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        `${target.id} requires explicit combat class for Black Sky rain lethal-hit handling`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'class'
+        });
+    }
+    if (targetClass === 'Saint' && typeof target.miracleThreadUsed !== 'boolean') {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        `${target.id}.miracleThreadUsed must be explicit for a Saint Black Sky rain target`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
+        });
+    }
+    validatedTargets.push(target);
+  }
+  return validatedTargets;
+}
+
+function validateChaosEruptionInput(actor, roster, context, provider) {
+  if (typeof provider !== 'function') {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      'a chaosEruptionInputsProvider is required when chaosMarks reaches nine', {
+        actorId: String(actor.id), field: 'chaosEruptionInputsProvider'
+      });
+  }
+  if (typeof actor.side !== 'string' || !actor.side.trim()) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      `${actor.id}.side must be explicit to identify Chaos Eruption targets`, {
+        actorId: String(actor.id), field: 'side', value: actor.side
+      });
+  }
+  if (typeof actor.chaosRecoveryRate !== 'number' || !Number.isFinite(actor.chaosRecoveryRate)
+      || actor.chaosRecoveryRate <= 0) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      `${actor.id}.chaosRecoveryRate must be explicit, finite and positive when Chaos Eruption creates its Recovery chain`, {
+        actorId: String(actor.id), field: 'chaosRecoveryRate', value: actor.chaosRecoveryRate
+      });
+  }
+  const rawRecoveryInput = actor.maxHP * actor.chaosRecoveryRate;
+  if (!Number.isFinite(rawRecoveryInput) || rawRecoveryInput <= 0) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      `${actor.id} Chaos Recovery chain input must remain finite and positive`, {
+        actorId: String(actor.id), field: 'chaosRecoveryRate', value: rawRecoveryInput
+      });
+  }
+
+  const supplied = provider({
+    roster: structuredClone(roster),
+    actor: structuredClone(actor),
+    enemies: structuredClone(roster.filter(unit => unit && unit.side !== actor.side)),
+    context: structuredClone(context)
+  });
+  if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied)) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      'chaosEruptionInputsProvider must return an object', { actorId: String(actor.id) });
+  }
+  const { slashBase, turnBonus, evasionRolls } = supplied;
+  if (typeof slashBase !== 'number' || !Number.isFinite(slashBase) || slashBase <= 0) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      'Chaos Eruption requires an explicit positive finite Slash base', {
+        actorId: String(actor.id), field: 'slashBase', value: slashBase
+      });
+  }
+  if (typeof turnBonus !== 'number' || !Number.isFinite(turnBonus) || turnBonus <= 0) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      'Chaos Eruption requires an explicit positive finite turn bonus', {
+        actorId: String(actor.id), field: 'turnBonus', value: turnBonus
+      });
+  }
+  if (!evasionRolls || typeof evasionRolls !== 'object' || Array.isArray(evasionRolls)) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      'Chaos Eruption requires an explicit evasionRolls object', {
+        actorId: String(actor.id), field: 'evasionRolls', value: evasionRolls
+      });
+  }
+  const rawDamage = 10 * slashBase * turnBonus * 0.5;
+  if (!Number.isFinite(rawDamage) || rawDamage <= 0) {
+    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+      'Chaos Eruption damage arithmetic must remain finite and positive', {
+        actorId: String(actor.id), field: 'rawDamage', value: rawDamage
+      });
+  }
+
+  const enemies = roster.filter(unit => String(unit.side) !== String(actor.side));
+  for (const target of enemies) {
+    if (typeof target.side !== 'string' || !target.side.trim()
+        || target.id == null || !String(target.id).trim()) {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        'every Chaos Eruption target requires explicit side and ID', {
+          actorId: String(actor.id), targetId: target?.id, field: 'side/id'
+        });
+    }
+    if (typeof target.alive !== 'boolean') {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        `${target.id}.alive must be explicit for Chaos Eruption`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
+        });
+    }
+    if (!target.alive) continue;
+    if (typeof target.hp !== 'number' || !Number.isFinite(target.hp) || target.hp <= 0
+        || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
+        || target.maxHP <= 0 || target.hp > target.maxHP) {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        `${target.id} requires consistent positive HP/maxHP for Chaos Eruption`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
+        });
+    }
+    if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield < 0
+        || !Number.isInteger(target.reviveShieldTurns) || target.reviveShieldTurns < 0
+        || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
+        || target.reviveShieldAmount < 0) {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        `${target.id} requires explicit shield and revive-shield ledgers for Chaos Eruption`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'shield/reviveShield'
+        });
+    }
+    validateTargetShieldDamageState(actor, target, 'Chaos Eruption');
+    const targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
+    if (typeof targetClass !== 'string' || !targetClass.trim()) {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        `${target.id} requires an explicit combat class for Chaos Eruption`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'class'
+        });
+    }
+    if (targetClass === 'Saint' && typeof target.miracleThreadUsed !== 'boolean') {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        `${target.id}.miracleThreadUsed must be explicit for a Saint Chaos Eruption target`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
+        });
+    }
+    if (targetClass === 'Assassin' && typeof evasionRolls[String(target.id)] !== 'boolean') {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        `${target.id} requires an explicit boolean evasion outcome for Chaos Eruption`, {
+          actorId: String(actor.id), targetId: String(target.id), field: `evasionRolls.${target.id}`
+        });
+    }
+  }
+  return { slashBase, turnBonus, evasionRolls: structuredClone(evasionRolls), enemies };
+}
+
+function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider, {
+  hasChaosRecovery, hasChaosEruption, chaosEruptionInput
+} = {}) {
+  if (!hasChaosRecovery && !hasChaosEruption) return null;
+
+  // Build the exact owner-start projection on clones. The multiplier is
+  // requested after target-owned DOTs (and after a due Eruption has created
+  // its chain), but before the real branch has consumed any status or queue.
+  const projectedRoster = structuredClone(roster);
+  const projectedActor = byId(projectedRoster, actor.id);
+  effects.tickStartOfOwnerTurn(projectedActor, { burnOutgoingPenaltyForAction: false });
+  if (!projectedActor.alive || !(projectedActor.hp > 0)) return [];
+
+  if (hasChaosEruption) {
+    if (!chaosEruptionInput) {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+        'Chaos Eruption projection is missing its validated inputs', { actorId: String(actor.id) });
+    }
+    const projectedEnemies = projectedRoster.filter(unit => unit.side !== projectedActor.side);
+    const result = effects.resolveChaosEruption(projectedActor, projectedEnemies,
+      chaosEruptionInput.slashBase, chaosEruptionInput.turnBonus,
+      { evasionRolls: chaosEruptionInput.evasionRolls });
+    if (result.fired !== true) {
+      fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+        'Chaos Eruption did not fire in its validated owner-start projection', { actorId: String(actor.id) });
+    }
+  }
+
+  const hasProjectedRecovery = projectedActor.chaosRecoveryChains.some(chain => chain.turns > 0);
+  if (!hasProjectedRecovery) return [];
+  if (typeof provider !== 'function') {
+    fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
+      'chaosRecoveryHealMultiplierProvider is required for every active Recovery chain', {
+        actorId: String(actor.id), field: 'chaosRecoveryHealMultiplierProvider'
+      });
+  }
+
+  const multipliers = [];
+  for (const [chainIndex, chain] of projectedActor.chaosRecoveryChains.entries()) {
+    if (chain.turns <= 0) continue;
+    // Supply the same integer raw-heal amount the effect kernel will use;
+    // callers must not derive a multiplier from an unrounded approximation.
+    const rawHeal = jsRound(projectedActor.maxHP * chain.rate);
+    const declared = provider({
+      roster: structuredClone(projectedRoster),
+      actor: structuredClone(projectedActor),
+      chain: structuredClone(chain),
+      chainIndex,
+      rawHeal,
+      context: structuredClone(context),
+      stage: 'pre_poison'
+    });
+    if (!declared || typeof declared !== 'object' || Array.isArray(declared)
+        || declared.complete !== true || declared.stage !== 'pre_poison'
+        || typeof declared.multiplier !== 'number' || !Number.isFinite(declared.multiplier)
+        || declared.multiplier <= 0) {
+      fail('NATIVE_TURN_CHAOS_RECOVERY_INPUT_INVALID',
+        'Chaos Recovery requires a complete positive current pre-Poison heal multiplier for every active chain', {
+          actorId: String(actor.id), field: `chaosRecoveryHealMultiplierProvider[${chainIndex}]`, value: declared
+        });
+    }
+    multipliers[chainIndex] = declared.multiplier;
+  }
+  return multipliers;
+}
+
+function validateMeteorResolutionInput(actor, roster) {
+  if (!actor.meteorQueue.length) return [];
+  const ownerFields = ['attackCore', 'attackEquipment', 'petAttackContribution'];
+  for (const field of ownerFields) {
+    if (typeof actor[field] !== 'number' || !Number.isFinite(actor[field]) || actor[field] < 0) {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${actor.id}.${field} must be explicit, finite and nonnegative for Meteor Sigil`, {
+        actorId: String(actor.id), field, value: actor[field]
+      });
+    }
+  }
+  actor.meteorQueue.forEach((meteor, index) => {
+    const target = roster.find(unit => String(unit.id) === meteor.targetId);
+    if (!target || target === actor) {
+      fail('NATIVE_TURN_METEOR_TARGET_INVALID',
+        `${actor.id}.meteorQueue[${index}] must reference one other combatant in the current roster`, {
+          actorId: String(actor.id), field: `meteorQueue[${index}].targetId`, targetId: meteor.targetId
+        });
+    }
+    if (typeof target.alive !== 'boolean') {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.alive must be explicit for Meteor Sigil`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
+      });
+    }
+    if (!target.alive) return;
+
+    for (const field of ['defenseCore', 'defenseEquipment', 'petDefenseContribution', 'shield']) {
+      if (typeof target[field] !== 'number' || !Number.isFinite(target[field]) || target[field] < 0) {
+        fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.${field} must be explicit, finite and nonnegative for Meteor Sigil`, {
+          actorId: String(actor.id), targetId: String(target.id), field, value: target[field]
+        });
+      }
+    }
+    if (typeof target.hp !== 'number' || !Number.isFinite(target.hp) || target.hp <= 0
+        || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
+        || target.maxHP <= 0 || target.hp > target.maxHP) {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id} requires consistent positive HP/maxHP for Meteor Sigil`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
+      });
+    }
+    if (!Number.isInteger(target.reviveShieldTurns) || target.reviveShieldTurns < 0
+        || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
+        || target.reviveShieldAmount < 0) {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id} requires explicit revive-shield ledgers for Meteor Sigil`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'reviveShieldTurns/reviveShieldAmount'
+      });
+    }
+    validateTargetShieldDamageState(actor, target, 'Meteor Sigil');
+    const targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
+    if (targetClass === 'Saint' && typeof target.miracleThreadUsed !== 'boolean') {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.miracleThreadUsed must be explicit for a Saint Meteor target`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
+      });
+    }
+    const attackerScore = actor.attackCore + 0.5 * actor.attackEquipment;
+    const defenderScore = target.defenseCore + 0.5 * target.defenseEquipment;
+    const attackerWins = attackerScore > defenderScore;
+    const base = attackerWins
+      ? actor.attackCore + actor.attackEquipment + actor.petAttackContribution
+      : 0.5 * (actor.attackCore + actor.attackEquipment) + actor.petAttackContribution;
+    const damageInput = base * meteor.multiplier;
+    if (![attackerScore, defenderScore, base, damageInput].every(Number.isFinite) || damageInput < 0) {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${actor.id} Meteor damage arithmetic must remain finite and nonnegative`, {
+        actorId: String(actor.id), targetId: String(target.id), field: `meteorQueue[${index}].damageInput`
+      });
+    }
+  });
+}
+
+function validateWitchHuntResolutionInput(actor, roster) {
+  const actorClass = effects.resolveCombatClass(actor);
+  if (actorClass !== 'Inquisitor') {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      `Witch Hunt is only integrated for an explicitly identified Inquisitor owner; received ${actorClass || 'unknown class'}`,
+      { actorId: String(actor.id), field: 'class', value: actorClass });
+  }
+  try {
+    advancedResource.previewInquisitorZealOwnerTurnGain(actor);
+  } catch (error) {
+    fail('NATIVE_TURN_WITCH_HUNT_RESOURCE_INPUT_INVALID',
+      `${actor.id} requires a valid explicit Zeal ledger for the captured Inquisitor owner-turn gain`, {
+        actorId: String(actor.id), causeCode: error.code || null, cause: error.message,
+        resourceNames: error.resourceNames || null, resource: error.resource, max: error.max
+      });
+  }
+  const realRoster = roster.filter(unit => unit.slotVacant !== true);
+  if (actor.slotVacant === true || typeof actor.side !== 'string' || !actor.side.trim() || realRoster.length !== 2) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt is capture-backed only for exactly one real combatant per side; vacant initiative positions do not count as participants', {
+        actorId: String(actor.id), field: 'roster/side', rosterSize: realRoster.length, paddedRosterSize: roster.length, side: actor.side
+      });
+  }
+  const allies = realRoster.filter(unit => unit.side === actor.side);
+  const enemies = realRoster.filter(unit => typeof unit.side === 'string' && unit.side !== actor.side);
+  if (allies.length !== 1 || allies[0] !== actor || enemies.length !== 1) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt target eligibility is only established for one owner versus one opposing combatant', {
+        actorId: String(actor.id), field: 'roster', allyCount: allies.length, enemyCount: enemies.length
+      });
+  }
+  const target = enemies[0];
+  if (target.alive !== true || typeof target.hp !== 'number' || !Number.isFinite(target.hp)
+      || target.hp <= 0 || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
+      || target.maxHP <= 0 || target.hp > target.maxHP) {
+    fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+      `${target.id} requires a live, internally consistent target HP state`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP/alive'
+      });
+  }
+  if (!Object.prototype.hasOwnProperty.call(target, 'witchMarks')
+      || !Number.isInteger(target.witchMarks) || target.witchMarks < 0 || target.witchMarks > 9) {
+    fail('NATIVE_TURN_WITCH_HUNT_MARK_STATE_UNRESOLVED',
+      `${target.id}.witchMarks must be an explicit integer from 0 through 9 before the owner-start mark tick`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'witchMarks', value: target.witchMarks
+      });
+  }
+  if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield !== 0
+      || target.oathShieldLayer !== null || target.manaShieldLayer !== null || target.divineBarrierLayer !== null
+      || target.reviveShieldAmount !== 0 || target.reviveShieldTurns !== 0) {
+    fail('NATIVE_TURN_WITCH_HUNT_SHIELD_UNRESOLVED',
+      `${target.id} has a shield layer or nonzero shield state; Witch Hunt shield interaction is not capture-validated`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'shield/layers',
+        shield: target.shield, oathShieldLayer: target.oathShieldLayer,
+        manaShieldLayer: target.manaShieldLayer, divineBarrierLayer: target.divineBarrierLayer,
+        reviveShieldAmount: target.reviveShieldAmount,
+        reviveShieldTurns: target.reviveShieldTurns
+      });
+  }
+  const targetClass = effects.resolveCombatClass(target);
+  if (typeof targetClass !== 'string' || !targetClass.trim()) {
+    fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+      `${target.id} requires an explicit class for lethal-hit handling`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'class'
+      });
+  }
+  const expectedDamage = jsRound(target.maxHP * 0.30);
+  if (targetClass === 'Saint' && expectedDamage >= target.hp && target.miracleThreadUsed !== true) {
+    fail('NATIVE_TURN_WITCH_HUNT_LETHAL_SAINT_UNRESOLVED',
+      `${target.id} could trigger Miracle Thread from a lethal Witch Hunt; this interaction is not capture-validated`, {
+        actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed',
+        expectedDamage, targetHP: target.hp, miracleThreadUsed: target.miracleThreadUsed
+      });
+  }
+  return target;
+}
+
+/**
+ * Create a native target-owner turn lifecycle.
+ *
+ * The parts 19–20 audit (10,165 matches) and a separate 12-match complete-log
+ * cohort both observe target-owned DOT rows before co-occurring stun_skip rows.
+ * The 12-match cohort has 41 DOT/Stun overlaps with every DOT row before Stun,
+ * and no reverse ordering among Frostfire -> Poison -> Burn -> Bleed. This
+ * adapter resolves the capture-audited Meteor Sigil delayed explosion before
+ * the target-owned DOT sequence, and adds a bounded 1v1 Inquisitor Witch Hunt
+ * mark tick after those DOTs. Chaos and Black Sky retain their separately
+ * gated paths. Witch Hunt is blocked with
+ * Stun/Meteor/Black-Sky/Chaos overlap, any shielded target, lethal Saint
+ * interaction, or larger rosters. Reactions and universal cleanup remain
+ * caller-blocked.
+ */
+function createNativeTurnLifecycle({
+  burnOutgoingPenaltyForActionProvider = null,
+  chaosEruptionInputsProvider = null,
+  chaosRecoveryHealMultiplierProvider = null
+} = {}) {
+  if (burnOutgoingPenaltyForActionProvider != null
+      && typeof burnOutgoingPenaltyForActionProvider !== 'function') {
+    throw new TypeError('burnOutgoingPenaltyForActionProvider must be a function or null');
+  }
+  if (chaosEruptionInputsProvider != null && typeof chaosEruptionInputsProvider !== 'function') {
+    throw new TypeError('chaosEruptionInputsProvider must be a function or null');
+  }
+  if (chaosRecoveryHealMultiplierProvider != null && typeof chaosRecoveryHealMultiplierProvider !== 'function') {
+    throw new TypeError('chaosRecoveryHealMultiplierProvider must be a function or null');
+  }
+
+  function validateActorState(actor, actorId) {
+    if (typeof actor.dotOwnerStartTicksApplied !== 'boolean') {
+      fail('NATIVE_TURN_DOT_PHASE_STATE_INVALID', `${actor.id}.dotOwnerStartTicksApplied must be an explicit boolean`, {
+        actorId: String(actor.id), field: 'dotOwnerStartTicksApplied'
+      });
+    }
+    if (typeof actor.alive !== 'boolean'
+        || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp)
+        || typeof actor.maxHP !== 'number' || !Number.isFinite(actor.maxHP) || actor.maxHP <= 0
+        || actor.hp < 0 || actor.hp > actor.maxHP || actor.alive !== (actor.hp > 0)) {
+      fail('NATIVE_TURN_ACTOR_STATE_INVALID',
+        `actor ${actorId} requires consistent explicit alive/HP/maxHP state`, { actorId: String(actorId) });
+    }
+    for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) validateCounter(actor, key);
+    const frostfire = actor.frostfireEffects;
+    if (!Array.isArray(frostfire)) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.frostfireEffects must be an explicit array`, {
+        actorId: String(actor.id), field: 'frostfireEffects'
+      });
+    }
+    for (const [index, fx] of frostfire.entries()) {
+      if (!fx || !Number.isInteger(fx.remainingDamage) || fx.remainingDamage < 0
+          || !Number.isInteger(fx.turnsRemaining) || fx.turnsRemaining < 0) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.frostfireEffects[${index}] is invalid`, {
+          actorId: String(actor.id), field: `frostfireEffects[${index}]`
+        });
+      }
+    }
+    const activeFrostfireCount = frostfire.filter(fx => fx.turnsRemaining > 0 && fx.remainingDamage > 0).length;
+    if (activeFrostfireCount > 1) {
+      fail('NATIVE_TURN_FROSTFIRE_STACK_STATE_UNSUPPORTED',
+        `${actor.id} has multiple active Frostfire effects; captured reapplication behavior refreshes one target-scoped effect`, {
+          actorId: String(actor.id), activeEffects: activeFrostfireCount
+        });
+    }
+    validateOwnerEndState(actor);
+  }
+
+  function prepareActorTurn(roster, actorId, context = {}) {
+    if (!Array.isArray(roster)) throw new TypeError('native turn preparation requires a roster array');
+    const ids = roster.map(unit => String(unit?.id));
+    if (ids.some(id => id === 'undefined') || new Set(ids).size !== roster.length) {
+      fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires unique combatant IDs');
+    }
+    const actor = byId(roster, actorId);
+    validateActorState(actor, actorId);
+    if (actor.dotOwnerStartTicksApplied === true) {
+      fail('NATIVE_TURN_DOT_OWNER_START_ALREADY_APPLIED',
+        `actor ${actorId} already consumed owner-start DOT phase; finalize the current turn before preparing it again`,
+        { actorId: String(actorId) });
+    }
+    if (!actor.alive) return { skip: true, afterState: roster, events: [], skipReason: 'actor_not_alive' };
+    const runeboundLayerAtStart = effects.validateRuneboundSlashLayerState(actor, { allowAbsent: false });
+    if (runeboundLayerAtStart && runeboundLayerAtStart.remaining > 0) {
+      fail('NATIVE_TURN_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED',
+        'Runebound Slash shield residual reached the recipient owner-turn start; capture evidence does not establish a universal expiry phase', {
+          actorId: String(actor.id), remaining: runeboundLayerAtStart.remaining,
+          expiryClock: runeboundLayerAtStart.expiryClock
+        });
+    }
+    const radiantGuardAtStart = effects.validateRadiantGuardShieldLayerState(actor, { allowAbsent: false });
+    const supportBundleAtStart = effects.validateRadiantGuardSacredOathBundleState(actor, { allowAbsent: false });
+    if (supportBundleAtStart && supportBundleAtStart.remaining > 0) {
+      // Research.278: three exact composite grant timelines show a positive
+      // balance after the last pre-boundary incoming attack, followed by the
+      // recipient's next owner-turn marker and a Poison/Bleed status record
+      // with shield_before=0 and shield_after=0:
+      //   4975716 / 43: grant 1,649,953; log 47 leaves 1,641,531;
+      //     owner marker 49; Poison tick 50 is 0 -> 0.
+      //   4975926 / 225: grant 2,427,507; log 288 leaves 2,404,567;
+      //     owner marker 290; Bleed tick 291 is 0 -> 0.
+      //   4976014 / 78: grant 3,514,423; log 83 leaves 3,489,544;
+      //     owner marker 84; Poison tick 85 is 0 -> 0.
+      // The opaque composite is expired below before target-owned DOTs.
+      // This does not establish any component allocation or standalone
+      // Sacred Oath phase, and does not generalize to Burn/Frostfire/Stun.
+      const compositePoisonPending = Number(actor.poisonTurns || 0) > 0;
+      const compositeBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
+      const compositeBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const pendingCompositeBoundaryPhases = [
+        ...(compositePoisonPending && compositeBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
+        ...(compositeBleedStatePresent && !compositeBleedPending ? ['invalid_bleed_state'] : []),
+        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(actor.frostfireEffects || []).some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : [],
+        ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
+        ...(actor.blackSkyRainQueue || []).some(effect => effect && effect.turnsRemaining > 0) ? ['black_sky_rain'] : [],
+        ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
+        ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
+        ...(actor.witchHuntEnabled === true ? ['witch_hunt'] : []),
+        ...(actor.reviveShieldAmount > 0 || actor.reviveShieldTurns > 0 ? ['revive_shield'] : [])
+      ];
+      if (pendingCompositeBoundaryPhases.length) {
+        fail('NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED',
+          'Radiant Guard/Sacred Oath composite expiry is integrated at a clean recipient owner-turn boundary only; overlapping owner-start phases remain unsupported', {
+            actorId: String(actor.id), remaining: supportBundleAtStart.remaining,
+            pendingPhases: pendingCompositeBoundaryPhases
+          });
+      }
+    }
+    const sacredOathAtStart = effects.validateSacredOathShieldLayerState(actor, { allowAbsent: false });
+    if (sacredOathAtStart && sacredOathAtStart.remaining > 0) {
+      const sacredOathPoisonPending = Number(actor.poisonTurns || 0) > 0;
+      const sacredOathBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
+      const sacredOathBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const sacredOathFrostfireEffects = actor.frostfireEffects || [];
+      const sacredOathFrostfirePendingCount = sacredOathFrostfireEffects.filter(effect =>
+        effect && effect.remainingDamage > 0).length;
+      const sacredOathActiveFrostfireCount = sacredOathFrostfireEffects.filter(effect =>
+        effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0).length;
+      const ownerStartDamagePending = sacredOathPoisonPending || sacredOathBleedStatePresent || actor.burnTurns > 0
+        || actor.burnActionPending === true || sacredOathFrostfirePendingCount > 0
+        || (actor.meteorQueue || []).length > 0 || (actor.blackSkyRainQueue || []).length > 0
+        || actor.chaosMarks > 0 || actor.chaosRecoveryTurns > 0;
+      // R279/R280 support exactly one Poison or Bleed category. R281 adds a
+      // separate Frostfire-only boundary tier; never combine these categories.
+      const hasSupportedSacredOathDot = (sacredOathPoisonPending && !sacredOathBleedStatePresent)
+        || (sacredOathBleedPending && !sacredOathPoisonPending);
+      const hasSupportedSacredOathFrostfireOnly = sacredOathFrostfirePendingCount === 1
+        && sacredOathActiveFrostfireCount === 1
+        && !sacredOathPoisonPending && !sacredOathBleedStatePresent;
+      const hasSupportedSacredOathOwnerStartPhase = hasSupportedSacredOathDot || hasSupportedSacredOathFrostfireOnly;
+      const unsupportedSacredOathOwnerStartPhases = [
+        ...(sacredOathPoisonPending && sacredOathBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
+        ...(sacredOathBleedStatePresent && !sacredOathBleedPending ? ['invalid_bleed_state'] : []),
+        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(sacredOathFrostfirePendingCount > 0 && !hasSupportedSacredOathFrostfireOnly ? ['frostfire'] : []),
+        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
+        ...((actor.blackSkyRainQueue || []).length > 0 ? ['black_sky_rain'] : []),
+        ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
+        ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
+        ...(actor.witchHuntEnabled === true ? ['witch_hunt'] : []),
+        ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
+      ];
+      // Research.279: 52 strict isolated self-Sacred-Oath timelines support
+      // expiry before a single immediately following Poison/Bleed tick.
+      // Research.281 adds 3,748 independent boundary-to-first-action cases;
+      // 241 contain one Frostfire tick at marker+1, each with blocked=0,
+      // no intervening candidate-target hit/regrant, and a first own attack
+      // at shield 0->0. The source audit does not expose event-time aggregate
+      // shield fields or the client's internal microphase. In this runtime,
+      // however, Frostfire uses shield-aware applyDamage, so a surviving
+      // isolated Sacred Oath residual would have blocked part of its tick.
+      // The expiry helper also requires the Sacred Oath layer to equal the
+      // entire aggregate shield, rejecting any tracked or generic overlap.
+      // Therefore allow the exact isolated one-Frostfire-only path and expire
+      // Sacred Oath before the existing Frostfire tick, just as for Poison /
+      // Bleed. No multiple Frostfire, mixed DOT, Burn, Stun, queued phase,
+      // Witch Hunt, Revive, or mixed shield-source generalization is made.
+      if (unsupportedSacredOathOwnerStartPhases.length
+          || (ownerStartDamagePending && !hasSupportedSacredOathOwnerStartPhase)) {
+        fail('NATIVE_TURN_SACRED_OATH_EXPIRY_PHASE_UNRESOLVED',
+          'Sacred Oath expiry is supported only for an isolated single Poison/Bleed tick or a single Frostfire-only owner start; other overlapping phases remain unresolved', {
+            actorId: String(actor.id), remaining: sacredOathAtStart.remaining,
+            pendingOwnerStartPhases: unsupportedSacredOathOwnerStartPhases.length
+              ? unsupportedSacredOathOwnerStartPhases : ['unsupported_owner_start_damage']
+          });
+      }
+    }
+    const runicLayerAtStart = effects.validateRunicMomentumLayerState(actor, { allowAbsent: false });
+    if (runicLayerAtStart && runicLayerAtStart.remaining > 0) {
+      fail('NATIVE_TURN_RUNIC_MOMENTUM_RESIDUAL_EXPIRY_UNRESOLVED',
+        'Runic Momentum shield residual reached the recipient owner-turn start; capture evidence does not establish whether or when it expires', {
+          actorId: String(actor.id), remaining: runicLayerAtStart.remaining,
+          expiryClock: runicLayerAtStart.expiryClock
+        });
+    }
+    const runicSkillBundleAtStart = effects.validateRunicSkillCoGrantBundleState(actor, { allowAbsent: false });
+    if (runicSkillBundleAtStart && runicSkillBundleAtStart.remaining > 0) {
+      fail('NATIVE_TURN_RUNIC_SKILL_COGRANT_RESIDUAL_EXPIRY_UNRESOLVED',
+        'Runic/skill co-grant shield residual reached the recipient owner-turn start; component allocation and expiry remain unresolved', {
+          actorId: String(actor.id), remaining: runicSkillBundleAtStart.remaining,
+          kind: runicSkillBundleAtStart.kind, expiryClock: runicSkillBundleAtStart.expiryClock
+        });
+    }
+
+    // Validate every owner-start ledger before any queue or status is mutated.
+    // Chaos Recovery requires explicit per-chain rates and a caller-supplied
+    // current multiplier. Black Sky is permitted only on a non-overlap path:
+    // capture rain-vs-DOT ordering is mixed, and competing Meteor/Chaos phases
+    // have no direct co-occurrence evidence, so those combinations fail closed.
+    const {
+      hasChaosRecovery: hasChaosRecoveryAtStart,
+      hasChaosEruption: hasChaosEruptionAtStart,
+      hasWitchHunt: hasWitchHuntAtStart,
+      hasBlackSkyRain: hasBlackSkyRainAtStart
+    } = validateOwnerStartLedgers(actor);
+    validateMeteorResolutionInput(actor, roster);
+    const hasMeteorAtStart = actor.meteorQueue.length > 0;
+    if (radiantGuardAtStart && radiantGuardAtStart.remaining > 0) {
+      // Research.277: 55 isolated Radiant Guard timelines show a positive
+      // residual before the recipient's next owner-turn marker and zero before
+      // the first subsequent own attack, without a positive shield observation
+      // that could explain the loss by absorption. Forty-one shield-bearing
+      // post-boundary records (22 status, 19 passive) show shield 0 -> 0; the
+      // status subset is 12 Poison and 10 Bleed observations. This supports
+      // expiry before those observed effects. Frostfire has no equivalent
+      // lifecycle trace and remains explicitly blocked below.
+      const rgPoisonPending = Number(actor.poisonTurns || 0) > 0;
+      const rgBleedStatePresent = Number(actor.bleedStacks || 0) > 0 || Number(actor.bleedTurns || 0) > 0;
+      const rgBleedPending = Number(actor.bleedStacks || 0) > 0 && Number(actor.bleedTurns || 0) > 0;
+      const unsupportedRadiantGuardPhases = [
+        ...(rgPoisonPending && rgBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
+        ...(rgBleedStatePresent && !rgBleedPending ? ['invalid_bleed_state'] : []),
+        ...(actor.frostfireEffects.some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : []),
+        ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
+        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(hasMeteorAtStart ? ['meteor'] : []),
+        ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
+        ...(hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
+        ...(hasChaosRecoveryAtStart ? ['chaos_recovery'] : []),
+        ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
+        ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
+      ];
+      if (unsupportedRadiantGuardPhases.length) {
+        fail('NATIVE_TURN_RADIANT_GUARD_OWNER_START_PHASE_UNRESOLVED',
+          'Isolated Radiant Guard expiry is supported on clean owner starts and before observed Poison/Bleed events; Frostfire, Burn, Stun, queued, Chaos, Witch Hunt and Revive overlaps remain unsupported', {
+            actorId: String(actor.id), remaining: radiantGuardAtStart.remaining,
+            pendingPhases: unsupportedRadiantGuardPhases
+          });
+      }
+    }
+    const hasTargetOwnedDotAtStart = actor.poisonTurns > 0 || actor.burnTurns > 0
+      || (actor.bleedStacks > 0 && actor.bleedTurns > 0)
+      || actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0);
+    if (hasBlackSkyRainAtStart) validateBlackSkyRainResolutionInput(actor, roster);
+    const witchHuntTarget = hasWitchHuntAtStart
+      ? validateWitchHuntResolutionInput(actor, roster)
+      : null;
+
+    const divineBarrierAtStart = effects.validateDivineBarrierLayerState(actor, { allowAbsent: false });
+    if (divineBarrierAtStart) {
+      const teammateLayerSurvivesThisTurn = divineBarrierAtStart.recipientOwnerTurnsRemaining > 1;
+      const unsupportedOwnerStartPhases = [
+        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(actor.burnTurns > 0 ? ['burn'] : []),
+        ...(actor.bleedStacks > 0 && actor.bleedTurns > 0 ? ['bleed'] : []),
+        ...(actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0) ? ['frostfire'] : []),
+        // A remote teammate layer survives the first upcoming owner turn.
+        // Opponent-directed queued effects do not touch that recipient's own
+        // shield, so they can resolve during this clock-advance-only start.
+        ...(!teammateLayerSurvivesThisTurn && hasMeteorAtStart ? ['meteor'] : []),
+        ...(!teammateLayerSurvivesThisTurn && hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
+        ...(!teammateLayerSurvivesThisTurn && hasChaosRecoveryAtStart ? ['chaos_recovery'] : []),
+        ...(!teammateLayerSurvivesThisTurn && hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
+        ...(!teammateLayerSurvivesThisTurn && hasWitchHuntAtStart ? ['witch_hunt'] : []),
+        ...(teammateLayerSurvivesThisTurn && actor.poisonTurns > 0 ? ['poison_while_shield_survives'] : [])
+      ];
+      if (unsupportedOwnerStartPhases.length) {
+        fail('NATIVE_TURN_DIVINE_BARRIER_OWNER_START_OVERLAP_UNRESOLVED',
+          'Divine Barrier owner-start clock is only integrated on the isolated/Poison-expiry path and the bounded teammate clock-advance path; self-damaging or unresolved overlaps remain unsupported', {
+            actorId: String(actor.id), pendingPhases: unsupportedOwnerStartPhases,
+            recipientOwnerTurnsRemaining: divineBarrierAtStart.recipientOwnerTurnsRemaining
+          });
+      }
+    }
+
+    if (hasWitchHuntAtStart && (actor.stunTurns > 0 || hasMeteorAtStart || hasBlackSkyRainAtStart
+        || hasChaosRecoveryAtStart || hasChaosEruptionAtStart)) {
+      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED',
+        'Witch Hunt is only integrated after target-owned DOTs on the non-overlap path; its Stun/Meteor/Black-Sky/Chaos ordering is not capture-established', {
+          actorId: String(actor.id), pendingPhases: [
+            'witchHunt', ...(actor.stunTurns > 0 ? ['stun'] : []),
+            ...(hasMeteorAtStart ? ['meteorQueue'] : []),
+            ...(hasBlackSkyRainAtStart ? ['blackSkyRainQueue'] : []),
+            ...(hasChaosEruptionAtStart ? ['chaosEruption'] : []),
+            ...(hasChaosRecoveryAtStart ? ['chaosRecovery'] : [])
+          ]
+        });
+    }
+
+    if (hasBlackSkyRainAtStart && hasTargetOwnedDotAtStart) {
+      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED',
+        'Black Sky rain and target-owned DOTs cannot be advanced in one owner start because their relative order is mixed in the capture cohort', {
+          actorId: String(actor.id), pendingPhases: ['blackSkyRainQueue', 'target_owned_dots']
+        });
+    }
+    if (hasBlackSkyRainAtStart && (hasMeteorAtStart || hasChaosRecoveryAtStart || hasChaosEruptionAtStart)) {
+      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED',
+        'Black Sky rain cannot be scheduled with Meteor or Chaos owner-start phases because their relative order is not directly established', {
+          actorId: String(actor.id), pendingPhases: [
+            'blackSkyRainQueue',
+            ...(hasMeteorAtStart ? ['meteorQueue'] : []),
+            ...(hasChaosEruptionAtStart ? ['chaosEruption'] : []),
+            ...(hasChaosRecoveryAtStart ? ['chaosRecovery'] : [])
+          ]
+        });
+    }
+    if (hasMeteorAtStart && (hasChaosRecoveryAtStart || hasChaosEruptionAtStart)) {
+      fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED',
+        'Meteor Sigil cannot be scheduled with Chaos Eruption/Recovery because their relative phase order is not directly established', {
+          actorId: String(actor.id), pendingPhases: [
+            'meteorQueue', ...(hasChaosEruptionAtStart ? ['chaosEruption'] : []),
+            ...(hasChaosRecoveryAtStart ? ['chaosRecovery'] : [])
+          ]
+        });
+    }
+    const chaosEruptionInput = hasChaosEruptionAtStart
+      ? validateChaosEruptionInput(actor, roster, context, chaosEruptionInputsProvider)
+      : null;
+
+    let burnOutgoingPenaltyForAction = false;
+    if (actor.burnTurns === 1 && actor.stunTurns === 0 && actor.burnDamagePenaltyActive === true) {
+      // A final Burn tick only needs an outgoing-action decision if the actor
+      // survives the complete target-owned DOT sequence. Probe on a clone so
+      // a lethal Frostfire/Poison/Burn/Bleed sequence does not demand an
+      // irrelevant action-penalty answer or mutate the real branch twice.
+      const probe = structuredClone(actor);
+      effects.tickStartOfOwnerTurn(probe, { burnOutgoingPenaltyForAction: false });
+      if (probe.alive === true && probe.hp > 0) {
+        // The captured Burn-only final-tick cohort carries the 10% outgoing
+        // penalty through this upcoming action. A cleanse toggles the separate
+        // burnDamagePenaltyActive flag off, so it never reaches this branch.
+        burnOutgoingPenaltyForAction = true;
+        // Keep the old provider as an optional assertion hook for callers that
+        // still supply it; it may confirm the captured state but cannot override it.
+        if (typeof burnOutgoingPenaltyForActionProvider === 'function') {
+          const declared = burnOutgoingPenaltyForActionProvider({
+            roster: structuredClone(roster), actor: structuredClone(actor), context: structuredClone(context)
+          });
+          if (declared !== true) {
+            fail('NATIVE_TURN_BURN_FINAL_TICK_STATE_CONFLICT',
+              'An active, non-cleansed final Burn tick must carry its outgoing penalty through the upcoming action',
+              { actorId: String(actor.id), declared });
+          }
+        }
+      }
+    }
+
+    const chaosRecoveryHealMultipliers = validateChaosRecoveryMultiplierInputs(
+      actor, roster, context, chaosRecoveryHealMultiplierProvider, {
+        hasChaosRecovery: hasChaosRecoveryAtStart,
+        hasChaosEruption: hasChaosEruptionAtStart,
+        chaosEruptionInput
+      }
+    );
+
+    const radiantGuardExpiry = radiantGuardAtStart && radiantGuardAtStart.remaining > 0
+      ? effects.expireRadiantGuardShieldAtOwnerTurnStart(actor)
+      : { expired: false, shieldRemoved: 0, shieldAfter: Number(actor.shield) || 0 };
+    const radiantGuardEvents = radiantGuardExpiry.expired ? [{
+      type: 'shield_expiry', phase: 'radiant_guard_shield_owner_turn_start_expiry',
+      actorId: String(actor.id), applierId: radiantGuardExpiry.applierId,
+      shieldRemoved: radiantGuardExpiry.shieldRemoved, shieldAfter: radiantGuardExpiry.shieldAfter,
+      expiryClock: radiantGuardExpiry.expiryClock
+    }] : [];
+    const supportBundleExpiry = supportBundleAtStart && supportBundleAtStart.remaining > 0
+      ? effects.expireRadiantGuardSacredOathBundleAtOwnerTurnStart(actor)
+      : { expired: false, shieldRemoved: 0, shieldAfter: Number(actor.shield) || 0 };
+    const supportBundleEvents = supportBundleExpiry.expired ? [{
+      type: 'shield_expiry', phase: 'radiant_guard_sacred_oath_bundle_owner_turn_start_expiry',
+      actorId: String(actor.id), applierId: supportBundleExpiry.applierId,
+      shieldRemoved: supportBundleExpiry.shieldRemoved, shieldAfter: supportBundleExpiry.shieldAfter,
+      preservedLayers: supportBundleExpiry.preservedLayers,
+      expiryClock: supportBundleExpiry.expiryClock
+    }] : [];
+    const sacredOathExpiry = sacredOathAtStart && sacredOathAtStart.remaining > 0
+      ? effects.expireSacredOathAtOwnerTurnStart(actor)
+      : { expired: false, shieldRemoved: 0, shieldAfter: Number(actor.shield) || 0 };
+    const sacredOathEvents = sacredOathExpiry.expired ? [{
+      type: 'shield_expiry', phase: 'sacred_oath_recipient_owner_turn_start_expiry',
+      actorId: String(actor.id), applierId: sacredOathExpiry.applierId,
+      shieldRemoved: sacredOathExpiry.shieldRemoved, shieldAfter: sacredOathExpiry.shieldAfter,
+      expiryClock: sacredOathExpiry.expiryClock
+    }] : [];
+    const divineBarrierExpiry = effects.expireDivineBarrierAtOwnerTurnStart(actor);
+    const divineBarrierEvents = divineBarrierExpiry.expired ? [{
+      type: 'shield_expiry', phase: 'divine_barrier_owner_turn_start_expiry',
+      actorId: String(actor.id), applierId: divineBarrierExpiry.applierId,
+      shieldRemoved: divineBarrierExpiry.shieldRemoved, shieldAfter: divineBarrierExpiry.shieldAfter,
+      expiryClock: divineBarrierExpiry.expiryClock
+    }] : divineBarrierExpiry.decremented ? [{
+      type: 'shield_duration_tick', phase: 'divine_barrier_recipient_turn_clock_advance',
+      actorId: String(actor.id), applierId: divineBarrierExpiry.applierId,
+      shieldRemoved: 0, shieldAfter: divineBarrierExpiry.shieldAfter,
+      recipientOwnerTurnsRemaining: divineBarrierExpiry.recipientOwnerTurnsRemaining,
+      expiryClock: divineBarrierExpiry.expiryClock
+    }] : [];
+    const meteorRawEvents = effects.resolveMeteorAtTurnStart(actor, roster);
+    const meteorEvents = meteorRawEvents.map(event => {
+      if (String(event.actorId) !== String(actor.id)
+          || !roster.some(unit => String(unit.id) === String(event.targetId))) {
+        fail('NATIVE_TURN_METEOR_RESOLUTION_INVARIANT',
+          'Meteor resolver returned an event without a valid owner/target identity', {
+            actorId: String(actor.id), targetId: event.targetId
+          });
+      }
+      return { ...event, phase: 'meteor_delayed_explosion' };
+    });
+    const dotEvents = effects.tickStartOfOwnerTurn(actor, { burnOutgoingPenaltyForAction });
+    const ownerStartEvents = [...radiantGuardEvents, ...supportBundleEvents, ...sacredOathEvents, ...divineBarrierEvents, ...meteorEvents, ...dotEvents];
+    const phaseOrder = [
+      ...(radiantGuardExpiry.expired ? ['radiant_guard_shield_owner_turn_start_expiry'] : []),
+      ...(supportBundleExpiry.expired ? ['radiant_guard_sacred_oath_bundle_owner_turn_start_expiry'] : []),
+      ...(sacredOathExpiry.expired ? ['sacred_oath_recipient_owner_turn_start_expiry'] : []),
+      ...(divineBarrierExpiry.expired ? ['divine_barrier_owner_turn_start_expiry'] : []),
+      ...(divineBarrierExpiry.decremented ? ['divine_barrier_recipient_turn_clock_advance'] : []),
+      ...(hasMeteorAtStart ? ['meteor_delayed_explosion'] : []),
+      'target_owned_dots'
+    ];
+    if (actor.alive !== true || !(actor.hp > 0)) {
+      return {
+        skip: true, afterState: roster, events: ownerStartEvents,
+        skipReason: 'killed_by_owner_turn_dot', ownerTurnFinalized: false,
+        statusPhaseOrder: phaseOrder
+      };
+    }
+
+    let witchHuntEvents = [];
+    if (hasWitchHuntAtStart) {
+      const resourceGain = advancedResource.applyInquisitorZealOwnerTurnGain(actor);
+      ownerStartEvents.push({
+        type: 'advanced_resource', phase: 'advanced_resource_owner_turn_gain',
+        actorId: String(actor.id), resource: resourceGain.resource,
+        before: resourceGain.before, after: resourceGain.after, max: resourceGain.max,
+        requestedGain: resourceGain.requestedGain, appliedGain: resourceGain.appliedGain,
+        overflow: resourceGain.overflow, consumedBeforeGain: resourceGain.consumedBeforeGain
+      });
+      phaseOrder.push('advanced_resource_owner_turn_gain');
+      const result = effects.witchHuntOwnerTurn(actor, [witchHuntTarget]);
+      const mark = result.marks[0];
+      if (!mark || String(mark.targetId) !== String(witchHuntTarget.id)
+          || mark.marks !== witchHuntTarget.witchMarks || typeof mark.triggered !== 'boolean') {
+        fail('NATIVE_TURN_WITCH_HUNT_RESOLUTION_INVARIANT',
+          'Witch Hunt mark resolver returned an incomplete or inconsistent target mark record', {
+            actorId: String(actor.id), targetId: String(witchHuntTarget.id), result
+          });
+      }
+      ownerStartEvents.push({
+        type: 'witch_mark_tick', phase: 'witch_hunt_mark_tick', actorId: String(actor.id),
+        targetId: String(witchHuntTarget.id), marksBefore: mark.marksBefore,
+        marksAfter: mark.marks, triggered: mark.triggered
+      });
+      phaseOrder.push('witch_hunt_mark_tick');
+      witchHuntEvents = result.events.map(event => ({
+        ...event, actorId: String(actor.id), targetId: String(witchHuntTarget.id), phase: 'witch_hunt'
+      }));
+      if (witchHuntEvents.length) {
+        ownerStartEvents.push(...witchHuntEvents);
+        phaseOrder.push('witch_hunt');
+      }
+    }
+
+    let blackSkyRainEvents = [];
+    if (hasBlackSkyRainAtStart) {
+      // This restricted path has already rejected overlapping target-owned
+      // DOTs and Meteor/Chaos phases. It remains before stun, matching every
+      // observed queued-rain/stun co-occurrence in the audited cohort.
+      blackSkyRainEvents = effects.tickBlackSkyRainWhenDue(actor, roster).map(event => {
+        if (String(event.actorId) !== String(actor.id)
+            || !roster.some(unit => String(unit.id) === String(event.targetId))) {
+          fail('NATIVE_TURN_BLACK_SKY_RESOLUTION_INVARIANT',
+            'Black Sky rain resolver returned an event without a valid owner/target identity', {
+              actorId: String(actor.id), targetId: event.targetId
+            });
+        }
+        return { ...event, phase: 'black_sky_rain_tick' };
+      });
+      ownerStartEvents.push(...blackSkyRainEvents);
+      if (blackSkyRainEvents.length) phaseOrder.push('black_sky_rain_tick');
+    }
+
+    let chaosEruptionEvents = [];
+    if (hasChaosEruptionAtStart) {
+      const liveEnemies = chaosEruptionInput.enemies.filter(target => target.alive);
+      const result = effects.resolveChaosEruption(actor, chaosEruptionInput.enemies,
+        chaosEruptionInput.slashBase, chaosEruptionInput.turnBonus,
+        { evasionRolls: chaosEruptionInput.evasionRolls });
+      if (result.fired !== true || result.events.length !== liveEnemies.length) {
+        fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+          'Chaos Eruption did not return one event per live enemy after successful preflight', {
+            actorId: String(actor.id), expectedEvents: liveEnemies.length, result
+          });
+      }
+      chaosEruptionEvents = result.events.map((event, index) => ({
+        ...event, actorId: String(actor.id), targetId: String(liveEnemies[index].id),
+        phase: 'chaos_eruption'
+      }));
+      ownerStartEvents.push(...chaosEruptionEvents);
+      phaseOrder.push('chaos_eruption');
+    }
+
+    let chaosRecoveryEvents = [];
+    if (hasChaosRecoveryAtStart || hasChaosEruptionAtStart) {
+      chaosRecoveryEvents = effects.chaosRecoveryTicks(actor, null, {
+        healMultipliers: chaosRecoveryHealMultipliers
+      }).map(event => {
+        if (event.status === 'unknown_owner_rate' || event.status === 'unknown_owner_heal_multiplier'
+            || !Number.isFinite(event.input) || !Number.isFinite(event.healed)
+            || !Number.isInteger(event.chainIndex)) {
+          fail('NATIVE_TURN_CHAOS_RECOVERY_RESOLUTION_INVARIANT',
+            'Chaos Recovery returned an unresolved or malformed chain event after successful preflight', {
+              actorId: String(actor.id), event
+            });
+        }
+        return { ...event, actorId: String(actor.id), phase: 'chaos_recovery_tick' };
+      });
+      ownerStartEvents.push(...chaosRecoveryEvents);
+      if (chaosRecoveryEvents.length) phaseOrder.push('chaos_recovery_tick');
+    }
+
+    // Research.63: in the independently audited parts 19–20 cohort, all observed
+    // target-owned DOT rows precede an owner-matched stun_skip. Lethal DOTs
+    // return above without consuming Stun; otherwise consume one Stun charge
+    // only after the full Frostfire -> Poison -> Burn -> Bleed sequence.
+    const stunBefore = actor.stunTurns;
+    const stun = effects.consumeStunOnOwnerTurn(actor);
+    if (stun.skipped) {
+      const ownerTurnEnd = effects.advanceOwnerTurn(actor);
+      return {
+        skip: true,
+        afterState: roster,
+        events: [...ownerStartEvents, {
+          type: 'stun_skip', actorId: String(actor.id),
+          turnsLeftBeforeConsumption: stunBefore,
+          turnsLeftAfterConsumption: stun.remaining
+        }],
+        skipReason: 'stunned',
+        ownerTurnFinalized: true,
+        ownerTurnEnd,
+        statusPhaseOrder: [...phaseOrder, 'stun_skip', 'owner_turn_end']
+      };
+    }
+
+    return {
+      skip: false, afterState: roster, events: ownerStartEvents,
+      skipReason: null, ownerTurnFinalized: false,
+      ownerTurnEndRequired: true,
+      statusPhaseOrder: [...phaseOrder, 'action', 'owner_turn_end']
+    };
+  }
+
+  function finalizeActorTurn(roster, actorId) {
+    if (!Array.isArray(roster)) throw new TypeError('finalizeActorTurn requires a roster array');
+    const actor = byId(roster, actorId);
+    validateActorState(actor, actorId);
+    if (actor.dotOwnerStartTicksApplied !== true) {
+      fail('NATIVE_TURN_DOT_OWNER_START_NOT_APPLIED',
+        `actor ${actorId} cannot finalize an owner turn before its owner-start phase`,
+        { actorId: String(actorId) });
+    }
+    // A lethal resolved action still consumed the owner's turn; clocks that
+    // are defined by owner turns must not be skipped merely because HP hit 0.
+    const ownerTurnEnd = effects.advanceOwnerTurn(actor);
+    return { afterState: roster, actorId: String(actor.id), ownerTurnEnd, finalized: true };
+  }
+
+  return { prepareActorTurn, finalizeActorTurn };
+}
+
+module.exports = { createNativeTurnLifecycle };
+
