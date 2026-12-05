@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r544_venom_rend_r182_audit_in_progress",
+  "status": "phase1_r544_venom_rend_r182_audit_pr_open",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -3199,7 +3199,10 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": true,
+      "pullRequest": 57,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/57",
+      "featureBranchValidationRunId": 47548025857
     }
   }
 }
