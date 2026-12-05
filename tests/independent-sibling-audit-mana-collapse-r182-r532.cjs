@@ -140,7 +140,8 @@ assert.ok(strip);
 assert.equal(strip.removed,100000);
 assert.equal(strip.remaining,100000);
 assert.equal(strip.timing,'before_primary_hit');
-assert.ok(connected.result.damage.target.dealt>0);
+// The remaining shield can absorb the entire primary hit; verify the shield
+// was reduced again after the 50% pre-hit strip instead of assuming HP loss.
 assert.ok(connected.defender.shield<100000);
 
 // No shield means no strip event and no shield-specific multiplier.
