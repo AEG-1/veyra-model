@@ -202,12 +202,10 @@
         fail('calibration fitting roots must be disjoint from model-training roots', 'WPR_CALIBRATION_CLUSTER_OVERLAP');
       }
       const calibrationRowsSha256 = Learning.digest(calibrationRollouts);
-      const calibration = Pipeline.fitCrossFittedWprCalibration({
+      const calibration = Pipeline.fitHeldOutWprCalibration({
+        model,
         rollouts: calibrationRollouts,
-        featureNames: model.featureNames,
-        policy: { id: model.policyId, version: model.policyVersion, configSha256: model.policyConfigSha256 },
-        method: method || (domain.contract.matchMode === '5v5' ? 'isotonic' : 'platt'),
-        trainingOptions
+        method: method || (domain.contract.matchMode === '5v5' ? 'isotonic' : 'platt')
       });
       Pipeline.validateWprCalibrationArtifact(calibration);
       if (!sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)) {
@@ -287,8 +285,9 @@
       const boundCalibration = calibration == null ? null : Object.freeze({ ...calibration });
       if (boundCalibration) {
         const verifiedCalibration = verifyCalibrationBinding(boundCalibration, model, domain);
-        if (verifiedCalibration.outOfFoldCount < 20 || verifiedCalibration.foldCount < 2) {
-          fail('WPR calibration requires at least 20 out-of-fold outcomes and two cross-fit folds', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+        if (verifiedCalibration.calibrationCount < 20 || verifiedCalibration.trainingClusters.length < 10) {
+          fail('WPR calibration requires at least 20 held-out binary outcomes across ten independent calibration roots',
+            'WPR_CALIBRATION_PROVENANCE_MISMATCH');
         }
       }
       const bindingCore = {
@@ -506,11 +505,12 @@
   
     function applyCalibration(rawProbability, calibration) {
       const x = logit(rawProbability);
-      if (calibration.kind === 'cluster_cross_fitted_identity_fallback') return rawProbability;
-      if (calibration.kind === 'cluster_cross_fitted_platt') {
+      if (calibration.kind === 'cluster_cross_fitted_identity_fallback'
+          || calibration.kind === 'cluster_heldout_identity_fallback') return rawProbability;
+      if (calibration.kind === 'cluster_cross_fitted_platt' || calibration.kind === 'cluster_heldout_platt') {
         return sigmoid(calibration.coefficients.intercept + calibration.coefficients.slope * x);
       }
-      if (calibration.kind === 'cluster_cross_fitted_isotonic') {
+      if (calibration.kind === 'cluster_cross_fitted_isotonic' || calibration.kind === 'cluster_heldout_isotonic') {
         const knots = calibration.knots;
         if (!Array.isArray(knots) || knots.length < 2) fail('isotonic calibration knots are missing', 'SELFPLAY_WPR_CALIBRATION_INVALID');
         if (x <= knots[0].x) return knots[0].p;
@@ -612,7 +612,10 @@
         rawR408Metrics: rawEvaluation,
         rawMetrics,
         calibratedMetrics: calibration ? metrics : null,
-        calibration: calibration ? { kind: calibration.kind, calibrationSha256: calibration.calibrationSha256, trainingClusterCount: calibration.trainingClusters.length, outOfFoldCount: calibration.outOfFoldCount } : null,
+        calibration: calibration ? { kind: calibration.kind, calibrationSha256: calibration.calibrationSha256,
+          calibrationRootClusterCount: calibration.trainingClusters.length,
+          calibrationCount: calibration.calibrationCount ?? calibration.outOfFoldCount ?? null,
+          calibrationRowsSha256: calibration.calibrationRowsSha256 ?? null } : null,
         metrics,
         clusterBootstrap: bootstrap,
         thresholds: { maximumEce, minimumEvaluationOutcomes, minimumIndependentClusters, minimumClusterBootstrapReplicates, eceBins },
@@ -1286,7 +1289,7 @@
       const verifiedBinding = verifyBinding(boundModel);
       const domain = verifiedBinding.domain;
       const calibration = verifiedBinding.calibration;
-      if (!calibration) fail('population-bound runtime WPR requires a bound cross-fitted calibration artifact', 'WPR_CALIBRATION_MISSING');
+      if (!calibration) fail('population-bound runtime WPR requires a bound held-out calibration artifact', 'WPR_CALIBRATION_MISSING');
       if (typeof featureProvider !== 'function') fail('featureProvider is required for a population-bound WPR evaluator');
       const evaluatorId = id || `r419-${domain.contract.populationId}-${boundModel.model.policyVersion}`;
       nonempty(evaluatorId, 'evaluator id');
