@@ -104,7 +104,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Broaden R514/R515 independent ordinary-attack sibling audits across additional exact R182 5v5 skill/resource pairs and classes with complete native envelopes. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules determine exhaustive candidate sets. Expand explicit roots over supported state/action axes. Preserve quarantine. Complete domains 0/960; Tier 0 roots 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
+  "nextWorkItem": "Broaden R514/R515 independent ordinary-attack sibling audits across the remaining exact R182 5v5 skill/resource pairs and classes whose canonical action envelopes are fully resolved. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules determine exhaustive candidate sets. Expand explicit roots over supported state/action axes. Preserve quarantine. Complete domains 0/960; Tier 0 roots 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_r514_audit_and_r515_5v5_fixture_validated_on_feature_branch",
@@ -118,7 +118,7 @@
     "sourceIntegrityCI": "passed in PR #20 final-head run 47480080482",
     "threeDeterministicBuilds": "passed in PR #20 final-head run 47480080482 and R515 feature-branch run 47480898184",
     "generatedOutputHashChecks": "passed in PR #20 final-head run 47480080482 and R515 feature-branch run 47480898184",
-    "modularSmokeAndEquivalenceTests": "passed in PR #20 final-head run 47480080482; R515 feature-branch run 47480898184 passed including four-root 5v5 sibling audit fixture",
+    "modularSmokeAndEquivalenceTests": "passed in PR #20 final-head run 47480080482; R515 feature-branch run 47481149594 passed including six-root, two-class, 60-sibling 5v5 audit fixture",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -135,7 +135,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #20 final-head run 47480080482; R515 5v5 fixture run 47480898184 passed all 74 modules, deterministic builds, smoke/equivalence suite and independent sibling tests.",
+    "integrityChecks": "74/74 passed in PR #20 final-head run 47480080482; R515 5v5 two-class fixture run 47481149594 passed all 74 modules, deterministic builds, smoke/equivalence suite and independent sibling tests.",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -156,7 +156,7 @@
     },
     "r515FiveVFiveSiblingAudit": {
       "branch": "work/r515-5v5-sibling-audit",
-      "validationRunId": 47480898184,
+      "validationRunId": 47481149594,
       "validationConclusion": "success",
       "mergePending": true,
       "postMergeMainValidationPending": true,
@@ -341,9 +341,17 @@
       "fiveVFiveCoverage": {
         "implementedFixture": "tests/independent-sibling-audit-5v5-r515.cjs",
         "mode": "5v5",
-        "actorClass": "Paladin",
-        "skills": [
+        "rootCount": 6,
+        "distinctSeeds": 6,
+        "distinctDecisionStates": 6,
+        "actorBoundManifestCountPerRoot": 10,
+        "classes": [
+          "Paladin",
+          "Archer"
+        ],
+        "exactSkillResourcePairs": [
           {
+            "className": "Paladin",
             "skill": "Judgment Bash",
             "resource": "Oath",
             "evidence": "R190",
@@ -355,19 +363,27 @@
             ]
           },
           {
+            "className": "Paladin",
             "skill": "Slash",
             "resource": "Oath",
-            "evidence": "R182",
-            "scope": "5v5"
+            "evidence": "R182"
+          },
+          {
+            "className": "Archer",
+            "skill": "Back Stab",
+            "resource": "Focus",
+            "evidence": "R182"
+          },
+          {
+            "className": "Archer",
+            "skill": "Power Slash",
+            "resource": "Focus",
+            "evidence": "R182"
           }
         ],
-        "rootCount": 4,
-        "distinctSeeds": 4,
-        "distinctDecisionStates": 4,
-        "actorBoundManifestCountPerRoot": 10,
         "livingEnemyTargetsPerSkill": 5,
         "expectedSiblingsPerRoot": 10,
-        "expectedSiblingChecksAcrossRoots": 40,
+        "expectedSiblingChecksAcrossRoots": 60,
         "independentlyExactPerRoot": true,
         "missingCandidates": 0,
         "extraCandidates": 0,
@@ -375,6 +391,7 @@
         "unverifiedCandidates": 0,
         "axesVaried": [
           "actorIds",
+          "skillInventories",
           "advancedResources",
           "initiativeOrders",
           "positions",
@@ -385,7 +402,7 @@
         "qualificationEligible": false,
         "rootAdmissionEnabled": false,
         "allLegalSiblingsProven": false,
-        "validationRunId": 47480898184
+        "validationRunId": 47481149594
       }
     },
     "completeDomains": 0,
@@ -413,34 +430,63 @@
       "schema": "veyra.r515.5v5_independent_sibling_audit_fixture.v1",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs",
       "mode": "5v5",
-      "rootCount": 4,
-      "supportedOathValues": [
-        25,
-        50,
-        75,
-        100
+      "rootCount": 6,
+      "distinctSeeds": 6,
+      "distinctDecisionStates": 6,
+      "classCoverage": [
+        "Paladin",
+        "Archer"
       ],
-      "exactResourcePairs": [
+      "exactSkillResourcePairs": [
         {
+          "className": "Paladin",
           "skill": "Judgment Bash",
           "resource": "Oath",
-          "source": "data/nonultimate_advanced_resource_readiness_rules_research190.json"
+          "evidence": "R190",
+          "supportedCurrentResourceValues": [
+            25,
+            50,
+            75,
+            100
+          ]
         },
         {
+          "className": "Paladin",
           "skill": "Slash",
           "resource": "Oath",
-          "source": "data/nonultimate_advanced_resource_readiness_rules_research182.json"
+          "evidence": "R182"
+        },
+        {
+          "className": "Archer",
+          "skill": "Back Stab",
+          "resource": "Focus",
+          "evidence": "R182"
+        },
+        {
+          "className": "Archer",
+          "skill": "Power Slash",
+          "resource": "Focus",
+          "evidence": "R182"
         }
       ],
       "candidatesPerRoot": 10,
-      "candidatesAcrossRoots": 40,
-      "exactMatches": 40,
+      "candidatesAcrossRoots": 60,
+      "exactMatches": 60,
       "mismatchCandidates": 0,
-      "actorClass": "Paladin",
+      "actorBoundManifestsPerRoot": 10,
+      "axesVaried": [
+        "actorIds",
+        "skillInventories",
+        "advancedResources",
+        "initiativeOrders",
+        "positions",
+        "hitPoints",
+        "shields"
+      ],
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "statisticalIndependenceClaimed": false,
       "allLegalSiblingsProven": false,
-      "validationRunId": 47480898184
+      "validationRunId": 47481149594
     }
   }
 }
