@@ -327,6 +327,19 @@ function makeModelSelectionEvidence(overrides = {}) {
   const { receiptSha256, ...receiptCore } = core;
   return { ...core, receiptSha256: gate.modelSelectionEvidenceSha256V2(receiptCore) };
 }
+
+{
+  const selectionEvidence = makeModelSelectionEvidence();
+  assert.deepEqual(gate.buildWprModelSelectionSampleEvidenceV2(selectionEvidence), {
+    modelSelectionReceiptSha256: selectionEvidence.receiptSha256,
+    modelSelectionRootRowsSha256: selectionEvidence.rootRowsSha256
+  }, 'the validated model-selection receipt must be handed through to WPR sample evidence');
+  assert.throws(() => gate.buildWprModelSelectionSampleEvidenceV2({
+    receiptSha256: selectionEvidence.receiptSha256
+  }), error => error.code === 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING',
+  'the sample-evidence handoff must fail closed when the root-row digest is missing');
+}
+
 const calibrationArtifact = {
   kind: 'cluster_heldout_platt',
   version: 1,
