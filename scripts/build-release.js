@@ -1,11 +1,20 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
-const manifest = JSON.parse(fs.readFileSync(path.join(root, 'qualification/production-release.json'), 'utf8'));
+const planPath = path.join(root, 'PLAN.md');
+const manifestPath = path.join(root, 'qualification/production-release.json');
+const registryPath = path.join(root, 'build/module-registry.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+const actualPlanSha256 = crypto.createHash('sha256').update(fs.readFileSync(planPath)).digest('hex');
+const planIdentityMatches = manifest.planSha256 === actualPlanSha256
+  && registry.planSha256 === actualPlanSha256;
 const q = manifest.qualification || {}, r = manifest.release || {};
 const required = ['gateQ', 'gateP', 'gateD', 'gateE'];
 const blockers = required.filter(key => q[key] !== true);
+if (!planIdentityMatches) blockers.push('planIdentityMismatch');
 if (q.tier0RootsAdmitted <= 0) blockers.push('tier0RootsAdmitted');
 if (r.userscriptBuildAuthorized !== true || r.activationAuthorized !== true || r.productionSubmissionEnabled !== true) blockers.push('releaseAuthorization');
 if (!fs.existsSync(path.join(root, 'runtime/browser/host_adapter.js'))) blockers.push('browserHostAdapter');

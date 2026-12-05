@@ -4,7 +4,7 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** turn the locked product architecture and gate map into an implementation-facing design. Define the Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact contracts. Then map Gates A, B, C, Q, P, D, E and X with entry criteria, required evidence/artifacts, dependencies, exit criteria, and explicit blocked/deferred/not-run states. These documents remain subordinate to Plan 06; they do not create competing requirements or relax acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
 ## Evidence-tier scheduling
 
