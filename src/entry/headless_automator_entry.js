@@ -1351,11 +1351,11 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
     let expected = [];
     let quarantineReason = null;
 
-    // The independent R514 target enumerator is deliberately limited to
-    // ordinary attack targets. Multi-recipient Aegis, Heal, Revive and support
-    // domains remain quarantined until their full independent target/rider
-    // reconstruction is implemented.
-    if (skill.kind !== 'atk' || skillName === 'Aegis Intervention') {
+    const isRevive = skillName === 'Revive' && skill.kind === 'revive';
+    // R514 independently reconstructs ordinary attacks; R517 adds only the
+    // bounded Revive domain backed by the explicit R189 no-resource contract.
+    // Heal, generic support and multi-recipient Aegis remain quarantined.
+    if ((skill.kind !== 'atk' && !isRevive) || skillName === 'Aegis Intervention') {
       quarantineReason = 'independent_target_or_rider_domain_not_yet_implemented';
     } else if (!Number.isSafeInteger(actor.tokens) || !Number.isSafeInteger(actor.tokensMax)
         || actor.tokens < 0 || actor.tokens > actor.tokensMax) {
@@ -1370,7 +1370,20 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
       quarantineReason = 'mode_roster_shape_not_exact';
     } else {
       let resourceReady = false;
-      if (skill.ult === true) {
+      if (isRevive) {
+        const reviveRule = OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509?.skills?.Revive;
+        const captureAuditedMembership = OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500.some(row =>
+          row.className === actor.class && row.skillName === 'Revive');
+        resourceReady = OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509?.researchId
+            === 'HEAL-REVIVE-NON-ADVANCED-RESOURCE-ACTION-CONTRACT-R189'
+          && OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509?.runtimeContract?.resourceReadiness === 'not_applicable'
+          && OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509?.runtimeContract?.resourceTransition === 'must be explicitly null'
+          && reviveRule?.kind === 'revive' && reviveRule?.tokenCost === 10
+          && rawSkillRule?.kind === 'revive' && rawSkillRule?.cost === 10 && rawSkillRule?.ult === false
+          && skill.kind === 'revive' && skill.cost === 10
+          && captureAuditedMembership;
+        if (!resourceReady) quarantineReason = 'R189_exact_Revive_no_resource_contract_or_audited_membership_not_satisfied';
+      } else if (skill.ult === true) {
         resourceReady = typeof actor.advancedResourceName === 'string'
           && !!actor.advancedResourceName.trim()
           && Number.isSafeInteger(actor.resource) && actor.resource === 100
@@ -1398,14 +1411,45 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
       }
     }
 
+    let targetDomain = isRevive
+      ? 'explicit_defeated_same_side_nonvacant_allies'
+      : 'ordinary_living_enemy_targets';
     if (!quarantineReason) {
-      const targets = roster.filter(unit => unit && unit.slotVacant !== true
-        && String(unit.side) !== String(actor.side)
-        && unit.alive === true && typeof unit.hp === 'number'
-        && Number.isFinite(unit.hp) && unit.hp > 0);
-      if (targets.some(unit => unit.id == null) || new Set(targets.map(unit => String(unit.id))).size !== targets.length) {
-        quarantineReason = 'enemy_target_identity_not_unique';
+      let targets = [];
+      if (isRevive) {
+        const sameSideNonVacant = roster.filter(unit => unit && unit.slotVacant !== true
+          && String(unit.side) === String(actor.side));
+        const invalidLifeState = sameSideNonVacant.filter(unit =>
+          typeof unit.alive !== 'boolean'
+          || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
+          || unit.alive !== (unit.hp > 0));
+        if (invalidLifeState.length) {
+          quarantineReason = 'revive_same_side_life_state_incomplete';
+        } else {
+          targets = sameSideNonVacant.filter(unit => unit.alive === false && unit.hp === 0);
+          const invalidDeadTargetState = targets.some(unit =>
+            typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
+            || typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+            || (unit.reviveShieldAmount != null
+              && (typeof unit.reviveShieldAmount !== 'number'
+                || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0)));
+          if (invalidDeadTargetState) {
+            quarantineReason = 'revive_defeated_target_max_hp_or_shield_state_incomplete';
+          } else if (targets.some(unit => Number(unit.shield) > 0 || Number(unit.reviveShieldAmount || 0) > 0)) {
+            quarantineReason = 'revive_target_existing_shield_unresolved';
+          }
+        }
       } else {
+        targets = roster.filter(unit => unit && unit.slotVacant !== true
+          && String(unit.side) !== String(actor.side)
+          && unit.alive === true && typeof unit.hp === 'number'
+          && Number.isFinite(unit.hp) && unit.hp > 0);
+      }
+      if (!quarantineReason && (targets.some(unit => unit.id == null || !String(unit.id).trim())
+          || new Set(targets.map(unit => String(unit.id))).size !== targets.length)) {
+        quarantineReason = isRevive ? 'revive_target_identity_not_unique' : 'enemy_target_identity_not_unique';
+      }
+      if (!quarantineReason) {
         const targetSpecs = targets.map(unit => ({ targetId: String(unit.id) }));
         const envelopes = [];
         let callbackInvocation = 0;
@@ -1441,7 +1485,9 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
             targetId: targetSpecs[index].targetId,
             targetIds: [],
             targetCount: undefined,
-            targetEvidence: 'R514 independent reconstruction: every living, non-vacant opponent in the complete roster is enumerated exactly once',
+            targetEvidence: isRevive
+              ? 'R517 independent reconstruction: every non-vacant same-side unit with alive=false/hp=0 is a Revive target; complete life, maxHP, aggregate shield and Revive-shield state are required'
+              : 'R514 independent reconstruction: every living, non-vacant opponent in the complete roster is enumerated exactly once',
             targetMetadata: undefined
           };
           const envelopeRequest = {
@@ -1487,6 +1533,22 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
           || !Number.isFinite(envelope.turnBonus));
         if (unresolvedEnvelope) {
           quarantineReason = 'canonical_action_envelope_has_unresolved_inputs';
+        } else if (isRevive && envelopes.some(envelope => {
+          const ledger = envelope.tokenTransition;
+          const evidence = envelope.evidence;
+          return envelope.turnBonus !== 1
+            || envelope.resourceTransition !== null
+            || !ledger || typeof ledger !== 'object' || Array.isArray(ledger)
+            || ledger.cost !== 10 || ledger.gain !== 0 || ledger.max !== actor.tokensMax
+            || ledger.costPhase !== 'before_action' || ledger.gainPhase !== 'after_action'
+            || ledger.gainOnlyIfActorAlive !== true
+            || envelope.expiryClock !== 'recipient_owner_turn'
+            || envelope.hpRate !== 0.10 || envelope.shieldRate !== 0.10
+            || envelope.durationFullTurns !== 1
+            || !evidence || ['turnBonus','resourceTransition','tokenTransition','expiryClock']
+              .some(key => typeof evidence[key] !== 'string' || !evidence[key].trim());
+        })) {
+          quarantineReason = 'R189_revive_action_envelope_contract_mismatch';
         } else {
           expected = targetSpecs.map((targetSpec, index) => ({
             actorId,
@@ -1504,6 +1566,11 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
             if (!gates || requiredGateKeys.some(key => !gates[key])
                 || requiredGateKeys.some(key => !['satisfied', 'not_applicable'].includes(gates[key].status))) {
               quarantineReason = 'returned_candidate_has_unresolved_or_missing_availability_gate';
+              expected = [];
+              break;
+            }
+            if (isRevive && gates.resourceReadiness.status !== 'not_applicable') {
+              quarantineReason = 'R189_revive_resource_readiness_gate_not_not_applicable';
               expected = [];
               break;
             }
@@ -1558,7 +1625,7 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
       perSkill.push({
         skillName, status: matched ? 'exact' : 'mismatch',
         expected, actual, matched,
-        targetDomain: 'ordinary_living_enemy_targets',
+        targetDomain,
         envelopeReevaluatedIndependently: true
       });
     }
@@ -1604,7 +1671,7 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
     independentlyCompleteSkills: completeSkills,
     quarantinedSkills,
     perSkill,
-    auditLimit: 'R514 independently reconstructs ordinary attack target IDs and exact readiness/envelope inputs only; Heal, Revive, support, Aegis, full 5v5 cohort matrix, and full backend transition simulation remain outside this audit slice'
+    auditLimit: 'R514/R517 independently reconstruct ordinary attack and the bounded R189 Revive target/resource/envelope domains; Heal, generic support, Aegis recipient combinations, full 5v5 cohort matrix, and backend transition simulation remain outside this audit slice'
   };
   return Object.freeze({ ...payload, auditSha256: hashOfflineSelfPlayValueR500(payload) });
 }
