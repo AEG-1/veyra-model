@@ -126,7 +126,7 @@ jobs:
       - name: Run module smoke and equivalence tests
         run: npm run test:smoke
       - name: Profile Annex A v2 WPR bootstrap scale
-        run: npm run benchmark:wpr:v2 -- --rows=20000 --clusters=2000 --replicates=10
+        run: npm run benchmark:wpr:v2 -- --rows=40000 --clusters=4000 --replicates=20
       - name: Confirm release build remains fail-closed
         shell: bash
         run: |
