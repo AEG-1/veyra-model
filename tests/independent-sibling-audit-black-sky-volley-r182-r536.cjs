@@ -102,12 +102,24 @@ for(let i=0;i<cluster.roots.length;i++){
  exact+=actions.length;
 }
 assert.equal(exact,15);
+// R182 is a selected 5v5 action-pair source; solo mode must not manufacture it.
+const soloRoster=[
+ {id:'solo-archer',side:'ally',class:'Archer',position:1,alive:true,hp:100,maxHP:100,shield:0,tokens:100,tokensMax:100,advancedResourceName:'Focus',resource:0,resourceMax:100,stunTurns:0},
+ {id:'solo-target',side:'enemy',class:'Paladin',position:1,alive:true,hp:100,maxHP:100,shield:0,tokens:100,tokensMax:100,advancedResourceName:'Oath',resource:25,resourceMax:100,stunTurns:0}
+];
+const soloManifests=soloRoster.map(u=>manifestFactory({actorId:u.id,className:u.class,side:u.side,mode:'1v1',...identity,seed:53609,
+ skillNames:u.id==='solo-archer'?[SKILL]:['Judgment Bash'],assumption:'Tier 1 synthetic R536 wrong-mode canary'}));
+const solo=provider.decisionRootReceiptFactory({roster:soloRoster,mode:'1v1',sideOrder:['ally','enemy'],
+ actorId:'solo-archer',phase:'action_decision',...identity,seed:53609,
+ offlineActorLoadoutManifests:soloManifests,initialCycleEligibleActorIds:soloRoster.map(u=>u.id)});
+assert.equal(solo.legalActions.filter(a=>a.skill.name===SKILL).length,0);
+assert.notEqual(solo.skillDispositionReport.find(d=>d.skillName===SKILL).status,'legal_candidates');
 
 // Independent engine test: immediate rain is 10% of the pre-crit target lane,
 // while a poisoned target receives the 1.5 multiplier. The queued base amount
 // remains unmultiplied and is re-evaluated against poison state at each tick.
-function fighter({id,side,className,resource=0,attackCore=1800,attackEquipment=360,defenseCore=500,defenseEquipment=100,hp=100000000,poisonTurns=0}){
- return api.effects.makeCombatant({id,side,maxHP:hp,hp,shield:0,resource,resourceMax:100,
+function fighter({id,side,className,resource=0,attackCore=1800,attackEquipment=360,defenseCore=500,defenseEquipment=100,maxHP=100000000,hp=maxHP,poisonTurns=0}){
+ return api.effects.makeCombatant({id,side,maxHP,hp,shield:0,resource,resourceMax:100,
   advancedResourceName:side==='ally'?'Focus':'Oath',class:className,
   attackCore,attackEquipment,defenseCore,defenseEquipment,
   critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
