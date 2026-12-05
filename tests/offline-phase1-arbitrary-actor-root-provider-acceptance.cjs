@@ -251,7 +251,9 @@ assert.equal(exactSiblingCount, 15);
 
 // Manifest coverage is strict: missing, duplicate and root-mismatched sets
 // fail instead of borrowing the active actor's inventory for another unit.
-const baseSpec = rootSpecs[0];
+// Direct R511 factory probes must include the same common root identity that
+// the R512 cluster wrapper normally injects.
+const baseSpec = { ...rootSpecs[0], ...identity };
 assert.throws(() => rootReceiptFactory({
   ...baseSpec, mode: '5v5',
   offlineActorLoadoutManifests: baseSpec.offlineActorLoadoutManifests.slice(1)
