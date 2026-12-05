@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r516_eight_root_5v5_four_class_ordinary_attack_audit",
+  "status": "phase1_r516_eight_root_5v5_four_class_ordinary_attack_audit_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -105,10 +105,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue expanding the bounded 5v5 ordinary-attack independent sibling audit across additional exact R182 skill/resource pairs and classes where canonical rules and action envelopes fully determine candidates. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where native rules define complete sets. Expand roots across supported state/action axes. Complete domains remain 0/960; Tier 0 roots remain 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
+  "nextWorkItem": "Continue expanding the bounded 5v5 ordinary-attack audit across additional exact R182 pairs/classes where canonical rules and envelopes support complete reconstruction. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules fully determine the full candidate set. Expand root clusters across supported status/effect and action-composition axes. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_r514_and_r515_5v5_sibling_audit_merged_main",
+    "state": "phase1_matrix_provider_scheduler_roots_feature_boundaries_r514_and_r516_5v5_sibling_audits_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2077386,
     "monolithicEngineImported": false,
@@ -168,8 +168,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "3a7a7abb9ea6dcb9e5b2a03be543d490358323c6",
-    "latestPostMergeWorkflowRunId": 47481319837,
+    "latestMergedMainCommit": "55f7ec90b64b75e509ad0ca5d70573f560371808",
+    "latestPostMergeWorkflowRunId": 47481746740,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -179,6 +179,16 @@
       "mergeCommitSha": "3a7a7abb9ea6dcb9e5b2a03be543d490358323c6",
       "latestPassingValidationRunId": 47481258611,
       "postMergeValidationRunId": 47481319837
+    },
+    "phase1FiveVFiveSiblingAuditExpansionPullRequest": {
+      "number": 23,
+      "url": "https://github.com/AEG-1/veyra-model/pull/23",
+      "branch": "work/r516-5v5-ordinary-attack-expansion",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "55f7ec90b64b75e509ad0ca5d70573f560371808",
+      "latestPassingValidationRunId": 47481684688,
+      "postMergeValidationRunId": 47481746740
     }
   },
   "phase1InventoryEvidence": {
@@ -386,7 +396,9 @@
         "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
         "qualificationEligible": false,
         "rootAdmissionEnabled": false,
-        "allLegalSiblingsProven": false
+        "allLegalSiblingsProven": false,
+        "validationRunId": 47481684688,
+        "postMergeValidationRunId": 47481746740
       }
     },
     "completeDomains": 0,
@@ -423,6 +435,16 @@
         "Berserker",
         "Mage"
       ],
+      "actorBoundManifestsPerRoot": 10,
+      "skillsPerRoot": 2,
+      "livingEnemyTargetsPerSkill": 5,
+      "expectedSiblingsPerRoot": 10,
+      "expectedSiblingChecksAcrossRoots": 80,
+      "exactMatches": 80,
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
       "exactSkillResourcePairs": [
         {
           "className": "Paladin",
@@ -486,11 +508,6 @@
           "mode": "5v5"
         }
       ],
-      "candidatesPerRoot": 10,
-      "candidatesAcrossRoots": 80,
-      "exactMatches": 80,
-      "mismatchCandidates": 0,
-      "actorBoundManifestsPerRoot": 10,
       "axesVaried": [
         "actorIds",
         "actorClasses",
@@ -503,62 +520,19 @@
       ],
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "statisticalIndependenceClaimed": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationRunId": null,
-      "supportedOathValues": [
-        25,
-        50,
-        75,
-        100
-      ],
-      "exactResourcePairs": [
-        {
-          "skill": "Judgment Bash",
-          "resource": "Oath",
-          "source": "R190",
-          "supportedCurrentResourceValues": [
-            25,
-            50,
-            75,
-            100
-          ]
-        },
-        {
-          "skill": "Slash",
-          "resource": "Oath",
-          "source": "R182",
-          "scope": "5v5"
-        },
-        {
-          "skill": "Back Stab",
-          "resource": "Focus",
-          "source": "R182",
-          "scope": "5v5"
-        },
-        {
-          "skill": "Power Slash",
-          "resource": "Focus",
-          "source": "R182",
-          "scope": "5v5"
-        }
-      ],
-      "actorClasses": [
-        "Paladin",
-        "Archer"
-      ],
-      "missingCandidates": 0,
-      "extraCandidates": 0,
-      "duplicateCandidates": 0,
-      "unverifiedCandidates": 0,
       "missingSiblingCanary": {
         "tested": true,
         "omittedCandidates": 1,
         "detectedAsMissing": true
       },
-      "postMergeValidationRunId": 47481319837,
-      "pullRequest": 22,
-      "prHeadValidationRunId": 47481258611,
-      "postMergeMainValidationRunId": 47481319837
+      "validationRunId": 47481684688,
+      "postMergeValidationRunId": 47481746740,
+      "pullRequest": 23,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/23",
+      "mergeCommitSha": "55f7ec90b64b75e509ad0ca5d70573f560371808"
     }
   }
 }
