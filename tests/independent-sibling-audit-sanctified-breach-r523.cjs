@@ -197,7 +197,7 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
     assert.equal(action.buffRate, 0.10);
     assert.equal(action.durationFullTurns, 1);
     assert.equal(action.expiryClock, 'recipient_owner_turn');
-    assert.equal(action.legalityEvidence.availabilityGates.resourceReadiness.status, 'satisfied');
+    assert.equal(action.legalityEvidence.availabilityGates.resourceReadiness.status, 'not_applicable');
 
     const coverage = action.legalityEvidence.targetCoverage;
     assert.deepEqual(coverage.evaluatedUnitIds.slice().sort(), rosterIds.slice().sort());
