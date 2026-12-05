@@ -26,16 +26,22 @@ const Learning = {
 };
 const Pipeline = {
   validateWprCalibrationArtifact() {},
-  fitCrossFittedWprCalibration({ rollouts }) {
+  fitHeldOutWprCalibration({ model, rollouts }) {
     calibrationFitInput = rollouts;
     const trainingClusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
-    return {
-      kind: 'cluster_cross_fitted_platt',
-      foldCount: 2,
-      outOfFoldCount: rollouts.length,
+    const body = {
+      kind: 'cluster_heldout_platt',
+      version: 1,
+      foldCount: 1,
+      calibrationCount: rollouts.filter(row => row.outcome !== 'draw').length,
       trainingClusters,
-      calibrationSha256: 'e'.repeat(64)
+      calibrationRowsSha256: digest(rollouts),
+      calibrationOutcomesSha256: digest(rollouts.filter(row => row.outcome !== 'draw')),
+      coefficients: { intercept: 0, slope: 1 },
+      regularization: 0.03,
+      modelSha256: model.modelSha256
     };
+    return { ...body, calibrationSha256: digest(body) };
   }
 };
 const source = fs.readFileSync(path.join(__dirname, '../training/wpr/engine_selfplay_wpr_population_r419.js'), 'utf8');
