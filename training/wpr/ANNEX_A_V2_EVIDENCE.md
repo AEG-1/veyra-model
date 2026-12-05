@@ -125,6 +125,17 @@ rule, the 99% confidence level, and interval endpoints that reproduce from the
 submitted samples; a caller cannot lower a self-declared minimum to bypass the
 20,000-replicate floor.
 
+
+At the matrix boundary, class floors are recomputed from the complete prediction
+audit: every one of the twelve supported classes must have at least 5,000
+outcomes and 500 distinct root clusters, and class counts must sum to the cell
+holdout denominator. Raw pre-calibration and final calibrated metric summaries
+are both required and are independently reproduced from the audit; the legacy
+`metrics` alias must equal `calibratedMetrics`. The receipt binds class
+evidence, prediction audit, raw metrics, calibrated metrics, artifact hashes
+and holdout digests. Caller-supplied per-class `pass` flags and calibrated-only
+metric objects cannot qualify a cell.
+
 ## Required subgroup strata
 
 Every holdout row must bind all five dimensions in its integrity-protected
