@@ -801,10 +801,11 @@
       return summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, sorted.length, requestedBins);
     }
 
-    function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
-      const rows = validateV2WprRows(inputRows, epsilon);
+    function summarizeValidatedWprMetricsV2(rows, epsilon = 1e-6) {
+      if (!Array.isArray(rows) || !rows.length) fail('V2 WPR rows are required', 'WPR_V2_ROWS_REQUIRED');
       const count = rows.length;
       let positives = 0, brierSum = 0, logLossSum = 0;
+      let clippedPredictionCount = 0, minimumUnclippedPrediction = Infinity, maximumUnclippedPrediction = -Infinity;
       const makeFixedBins = bins => Array.from({ length: bins }, (_, index) => ({
         bin: index, count: 0, confidenceSum: 0, positiveCount: 0
       }));
@@ -813,6 +814,9 @@
       for (const row of rows) {
         const y = row.y, p = row.p;
         positives += y;
+        if (row.probabilityWasClipped) clippedPredictionCount++;
+        if (row.unclippedP < minimumUnclippedPrediction) minimumUnclippedPrediction = row.unclippedP;
+        if (row.unclippedP > maximumUnclippedPrediction) maximumUnclippedPrediction = row.unclippedP;
         const error = y - p;
         brierSum += error * error;
         logLossSum -= y * Math.log(p) + (1 - y) * Math.log(1 - p);
@@ -915,9 +919,9 @@
         probabilityAudit: Object.freeze({
           epsilon,
           unclippedPredictionCount: rows.length,
-          clippedPredictionCount: rows.filter(row => row.probabilityWasClipped).length,
-          minimumUnclippedPrediction: rows.reduce((value, row) => Math.min(value, row.unclippedP), Infinity),
-          maximumUnclippedPrediction: rows.reduce((value, row) => Math.max(value, row.unclippedP), -Infinity)
+          clippedPredictionCount,
+          minimumUnclippedPrediction,
+          maximumUnclippedPrediction
         }),
         fixed20Reliability: fixed20.reliabilityBins,
         fixed50Reliability: fixed50.reliabilityBins,
@@ -931,6 +935,10 @@
         if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
       }
       return Object.freeze(metric);
+    }
+
+    function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
+      return summarizeValidatedWprMetricsV2(validateV2WprRows(inputRows, epsilon), epsilon);
     }
 
     function clusterBootstrapWprV2(inputRows, { replicates = 20000, seed = 'veyra-locked05-wpr-v2-bootstrap', epsilon = 1e-6 } = {}) {
@@ -971,7 +979,7 @@
         }
         let summary;
         try {
-          summary = summarizeWprMetricsV2(sampledRows, { epsilon });
+          summary = summarizeValidatedWprMetricsV2(sampledRows, epsilon);
         } catch (error) {
           fail(`V2 cluster-bootstrap replicate ${validReplicates + 1} failed: ${error?.code || error?.message || 'metric error'}`,
             'WPR_V2_BOOTSTRAP_REPLICATE_FAILED');
