@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r552_validated_pr65_open_unmerged",
+  "status": "phase1_r555_validated_pr68_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 action-domain completeness: select the next R182-backed pair with a resource name already evidenced but not fully covered by independent root/sibling receipts, prioritize an additional Power Slash pair with the actor's class inventory kept explicitly Tier 1 (do not infer a class-resource map). Build varied, independently bound 5v5 roots and independently reproduce the complete target sibling set; quarantine the exact unproven cases. PR #63 R550 passed run #824; PR #64 R551 passed run #831; PR #65 R552 passed run #835. All three are stacked and remain open/unmerged. Keep matrix 0/6/90/78, 0/960 complete domains, Tier 0 roots 0. Do not train/calibrate/qualify models or activate production.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by reconciling the 174-row action-domain matrix with the now-expanded R182/R188/R190 Tier 1 sibling receipts, identifying still-uncovered exact skill/resource/mode rows and their full target/state constraints. Prioritize any pair whose source evidence is strong but independent sibling proof is missing; keep class/resource mappings, actor inventories and unknown gates explicitly Tier 1 or unresolved unless independently sourced. PRs #63–#68 remain stacked and unmerged; latest PR #68 head passed run #846. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Continue exact canonical/rule-backed class × mode × skill × resource/availability sibling audits; broaden varied decision roots while keeping actor inventories Tier 1 and unknown domains quarantined.",
+        "next": "Reconcile actor-bound root/sibling receipts with the full 174-row matrix and identify remaining exact skill/resource/mode pairs or action kinds lacking independent proof; preserve unknown and Tier 1 status.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Use R551 and R552 as scoped sibling-evidence increments; continue unresolved exact skill/resource/mode rows only from R182/R188/R189/R190 rule/evidence sources; no class-resource map inference."
+        "next": "Reconcile all R182/R188/R189/R190 pair coverage to the 174-row ledger; do not promote rows from kit membership or Tier 1 synthetic receipts alone."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3462,6 +3462,90 @@
       "domainCompletenessClaimed": false,
       "rootAdmissionEnabled": false,
       "validationRunId": 47554732301
+    },
+    "r553PowerSlashRunicEnergy": {
+      "schema": "veyra.r553.power_slash_r182_runic_energy_5v5_sibling_cohort.v1",
+      "status": "validated_ci_pr_open_unmerged",
+      "pullRequest": 66,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/66",
+      "headSha": "f6b66afccad3cb73771c7f9146514275dcefd718",
+      "skill": "Power Slash",
+      "resource": "Runic Energy",
+      "mode": "5v5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "exactSiblingMatches": 15,
+      "targetsPerRoot": 5,
+      "negativeControls": [
+        "unassigned_resource",
+        "unsupported_1v1"
+      ],
+      "classResourceMappingInferred": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "statisticalIndependenceClaimed": false,
+      "domainCompletenessClaimed": false,
+      "rootAdmissionEnabled": false,
+      "validationRunId": 47554982219
+    },
+    "r554PowerSlashResourceSweep": {
+      "schema": "veyra.r554.power_slash_r182_remaining_resource_sweep.v1",
+      "status": "validated_ci_pr_open_unmerged",
+      "pullRequest": 67,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/67",
+      "headSha": "0f9add18f3dd49787cafa77da89deec537d97c13",
+      "skill": "Power Slash",
+      "resources": [
+        "Oath",
+        "Speed Energy",
+        "Zeal"
+      ],
+      "rootsPerResource": 3,
+      "rootCount": 9,
+      "distinctSeeds": 9,
+      "distinctDecisionStates": 9,
+      "exactSiblingMatches": 45,
+      "targetsPerRoot": 5,
+      "negativeControls": [
+        "unassigned_resource"
+      ],
+      "classResourceMappingInferred": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "statisticalIndependenceClaimed": false,
+      "domainCompletenessClaimed": false,
+      "rootAdmissionEnabled": false,
+      "validationRunId": 47555138924
+    },
+    "r555SlashResourceSweep": {
+      "schema": "veyra.r555.slash_r182_remaining_resource_sweep.v1",
+      "status": "validated_ci_pr_open_unmerged",
+      "pullRequest": 68,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/68",
+      "headSha": "e076606b2bb21c8515bd95cb814729a4af0f8d47",
+      "skill": "Slash",
+      "resources": [
+        "Focus",
+        "Rage",
+        "Arcane Charge",
+        "Runic Energy",
+        "Speed Energy",
+        "Zeal"
+      ],
+      "rootsPerResource": 3,
+      "rootCount": 18,
+      "distinctSeeds": 18,
+      "distinctDecisionStates": 18,
+      "exactSiblingMatches": 90,
+      "targetsPerRoot": 5,
+      "negativeControls": [
+        "unassigned_resource"
+      ],
+      "classResourceMappingInferred": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "statisticalIndependenceClaimed": false,
+      "domainCompletenessClaimed": false,
+      "rootAdmissionEnabled": false,
+      "validationRunId": 47555310334
     }
   }
 }
