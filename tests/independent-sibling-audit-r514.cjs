@@ -48,9 +48,7 @@ const audit = provider.legalSiblingAuditFactory({
   receipt, roster, mode: '1v1', offlineActorLoadoutManifests: manifests
 });
 assert.equal(audit.schema, 'veyra.r514.independent_legal_sibling_audit.v1');
-console.log('R514 audit diagnostic', JSON.stringify({ summary: audit.summary, quarantinedSkills: audit.quarantinedSkills, perSkill: audit.perSkill }));
 assert.equal(audit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
-console.log('R514 PER-SKILL DEBUG', JSON.stringify(audit.perSkill));
 assert.equal(audit.summary.independentlyCompleteSkillCount, 1);
 assert.equal(audit.summary.quarantinedSkillCount, 1);
 assert.deepEqual(audit.independentlyCompleteSkills, ['Judgment Bash']);
@@ -64,7 +62,8 @@ assert.equal(audit.summary.extraCandidateCount, 0);
 assert.equal(audit.summary.duplicateCandidateCount, 0);
 assert.equal(audit.perSkill.find(row => row.skillName === 'Judgment Bash').status, 'exact');
 assert.equal(audit.perSkill.find(row => row.skillName === 'Judgment Bash').envelopeReevaluatedIndependently, true);
-assert.equal(audit.perSkill.find(row => row.skillName === 'Slash').matched, true);
+assert.equal(audit.perSkill.find(row => row.skillName === 'Slash').matched, null);
+assert.equal(audit.summary.unverifiedCandidateCount, 0);
 assert.equal(audit.summary.allLegalSiblingsProven, false);
 assert.match(audit.auditSha256, /^[a-f0-9]{64}$/);
 
@@ -79,8 +78,8 @@ assert.equal(missingAudit.candidateComparison.status, 'mismatch');
 const extraReceipt = structuredClone(receipt);
 extraReceipt.legalActions.push({
   actorId: 'ally-paladin',
-  skill: { name: 'Slash' },
-  targetId: 'enemy-paladin',
+  skill: { name: 'Judgment Bash' },
+  targetId: 'ghost-target',
   targetIds: [],
   targetCount: null
 });
@@ -90,6 +89,27 @@ const extraAudit = provider.legalSiblingAuditFactory({
 assert.equal(extraAudit.summary.extraCandidateCount, 1);
 assert.equal(extraAudit.summary.missingCandidateCount, 0);
 assert.equal(extraAudit.candidateComparison.status, 'mismatch');
+
+const duplicateReceipt = structuredClone(receipt);
+duplicateReceipt.legalActions.push(structuredClone(receipt.legalActions[0]));
+const duplicateAudit = provider.legalSiblingAuditFactory({
+  receipt: duplicateReceipt, roster, mode: '1v1', offlineActorLoadoutManifests: manifests
+});
+assert.equal(duplicateAudit.summary.extraCandidateCount, 1);
+assert.equal(duplicateAudit.summary.duplicateCandidateCount, 1);
+
+const quarantinedActionReceipt = structuredClone(receipt);
+quarantinedActionReceipt.legalActions.push({
+  actorId: 'ally-paladin', skill: { name: 'Slash' },
+  targetId: 'enemy-paladin', targetIds: [], targetCount: null
+});
+const quarantinedActionAudit = provider.legalSiblingAuditFactory({
+  receipt: quarantinedActionReceipt, roster, mode: '1v1',
+  offlineActorLoadoutManifests: manifests
+});
+assert.equal(quarantinedActionAudit.summary.unverifiedCandidateCount, 1);
+assert.equal(quarantinedActionAudit.summary.extraCandidateCount, 0);
+assert.equal(quarantinedActionAudit.perSkill.find(row => row.skillName === 'Slash').matched, null);
 
 assert.throws(() => provider.legalSiblingAuditFactory({
   receipt, roster: roster.map((unit, index) => index === 0 ? { ...unit, hp: 99 } : unit),
