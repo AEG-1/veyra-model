@@ -215,7 +215,7 @@ function makeCalibrationBinding() {
     schema: 'veyra.wpr.population_calibration_binding.r419.v2',
     modelSha256: artifactHashes.wpr,
     trainingRowsSha256: 'e'.repeat(64),
-    featureNamesSha256: 'f'.repeat(64),
+    featureNamesSha256: artifactHashes.featureSchema,
     populationContractSha256: artifactHashes.populationContract,
     modelTrainingInitialStateClusters: modelTrainingClusters,
     modelTrainingInitialStateHashes: modelTrainingInitialStateHashes,
@@ -258,6 +258,41 @@ function makeEvidenceRow(index, overrides = {}) {
   row.rowSha256 = gate.finalHoldoutRowSha256V2(row);
   return row;
 }
+{
+  const validBindingProbe = makeEvidenceRow(0);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding,
+    splitManifest: makeSplitManifest([validBindingProbe])
+  }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
+  'matching calibration and split hashes should pass provenance checks before the expected sample-floor rejection');
+
+  const crossWiredCalibration = {
+    ...calibrationBinding,
+    modelSha256: 'f'.repeat(64)
+  };
+  const { calibration, ...bindingCore } = crossWiredCalibration;
+  crossWiredCalibration.bindingSha256 = digest(bindingCore);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding: crossWiredCalibration,
+    splitManifest: makeSplitManifest([validBindingProbe])
+  }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH');
+
+  const aliasedRootRows = [
+    makeEvidenceRow(8, { rootSha256: digest({ sharedRoot: true }) }),
+    makeEvidenceRow(9, { rootSha256: digest({ sharedRoot: true }) })
+  ];
+  aliasedRootRows.forEach(row => { row.rowSha256 = gate.finalHoldoutRowSha256V2(row); });
+  aliasedRootRows[1].cluster = aliasedRootRows[0].cluster + '-forged';
+  aliasedRootRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(aliasedRootRows[1]);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: aliasedRootRows, artifactHashes, calibrationBinding,
+    splitManifest: makeSplitManifest(aliasedRootRows)
+  }), error => error.code === 'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH');
+}
+
 {
   const duplicateObservationRows = [
     makeEvidenceRow(1),
