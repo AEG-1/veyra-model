@@ -22,7 +22,7 @@ const Learning = {
   validateWprModel() {},
   validateRollout() {},
   evaluateWpr() { return {}; },
-  predictWpr() { return 0.5; }
+  predictWpr(model, features) { return features.rawProbability; }
 };
 const Pipeline = {
   validateWprCalibrationArtifact() {},
@@ -192,7 +192,7 @@ const artifactHashes = {
   engine: '1'.repeat(64),
   policy: '2'.repeat(64),
   wpr: '3'.repeat(64),
-  featureSchema: '4'.repeat(64),
+  featureSchema: digest(['synthetic-feature']),
   simulator: '5'.repeat(64),
   opponentPolicy: '6'.repeat(64),
   populationContract: '7'.repeat(64),
@@ -200,6 +200,7 @@ const artifactHashes = {
   dataManifest: '9'.repeat(64),
   calibration: 'd'.repeat(64)
 };
+const frozenModel = { modelSha256: artifactHashes.wpr, featureNames: ['synthetic-feature'] };
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
 const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
@@ -258,13 +259,14 @@ function makeEvidenceRow(index, overrides = {}) {
     populationId: 'engine_vs_defense_ai',
     matchMode: '1v1',
     y: index % 2,
-    p: 0.2 + (index % 6) / 10,
-    rawP: 0.15 + (index % 7) / 10,
+    p: 0.5,
+    rawP: 0.5,
     cluster: 'root-' + index,
     classId: 'Archer',
     subgroupDimensions: { classId: 'Archer' },
     rootSha256: digest({ root: index }),
-    featureVectorSha256: digest({ features: index }),
+    features: { rawProbability: 0.5 },
+    featureVectorSha256: digest({ rawProbability: 0.5 }),
     terminalOutcomeSha256: digest({ outcome: index }),
     artifactHashes: { ...artifactHashes },
     ...overrides
@@ -276,7 +278,7 @@ function makeEvidenceRow(index, overrides = {}) {
   const validBindingProbe = makeEvidenceRow(0);
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [validBindingProbe], artifactHashes, calibrationBinding,
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
   }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
   'matching calibration and split hashes should pass provenance checks before the expected sample-floor rejection');
@@ -289,7 +291,7 @@ function makeEvidenceRow(index, overrides = {}) {
   crossWiredCalibration.bindingSha256 = digest(bindingCore);
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [validBindingProbe], artifactHashes, calibrationBinding: crossWiredCalibration,
+    rows: [validBindingProbe], artifactHashes, calibrationBinding: crossWiredCalibration, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe])
   }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH');
 
@@ -302,7 +304,7 @@ function makeEvidenceRow(index, overrides = {}) {
   aliasedRootRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(aliasedRootRows[1]);
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: aliasedRootRows, artifactHashes, calibrationBinding,
+    rows: aliasedRootRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(aliasedRootRows), evaluationManifest
   }), error => error.code === 'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH');
 }
@@ -314,7 +316,7 @@ function makeEvidenceRow(index, overrides = {}) {
   ];
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: duplicateObservationRows, artifactHashes, calibrationBinding,
+    rows: duplicateObservationRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(duplicateObservationRows), evaluationManifest
   }), error => error.code === 'WPR_V2_OBSERVATION_ID_INVALID');
 
@@ -325,15 +327,37 @@ function makeEvidenceRow(index, overrides = {}) {
   duplicateOutcomeRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(duplicateOutcomeRows[1]);
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: duplicateOutcomeRows, artifactHashes, calibrationBinding,
+    rows: duplicateOutcomeRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(duplicateOutcomeRows), evaluationManifest
   }), error => error.code === 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
+
+  const rawProbabilityMismatch = makeEvidenceRow(12, { rawP: 0.4 });
+  rawProbabilityMismatch.rowSha256 = gate.finalHoldoutRowSha256V2(rawProbabilityMismatch);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [rawProbabilityMismatch], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([rawProbabilityMismatch]), evaluationManifest
+  }), error => error.code === 'WPR_V2_RAW_PREDICTION_MISMATCH');
+
+  const calibratedProbabilityMismatch = makeEvidenceRow(13, { p: 0.4 });
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [calibratedProbabilityMismatch], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([calibratedProbabilityMismatch]), evaluationManifest
+  }), error => error.code === 'WPR_V2_CALIBRATED_PREDICTION_MISMATCH');
+
+  const featureVectorMismatch = makeEvidenceRow(14, { features: { rawProbability: 0.6 } });
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [featureVectorMismatch], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([featureVectorMismatch]), evaluationManifest
+  }), error => error.code === 'WPR_V2_FEATURE_VECTOR_DIGEST_MISMATCH');
 
   const tampered = makeEvidenceRow(5);
   tampered.p = 0.99;
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [tampered], artifactHashes, calibrationBinding,
+    rows: [tampered], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([tampered]), evaluationManifest
   }), error => error.code === 'WPR_V2_ROW_DIGEST_MISMATCH');
 }
