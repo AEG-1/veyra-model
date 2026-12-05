@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r533_arcane_sacrifice_r182_self_buff_audit_validated_merged_main",
+  "status": "phase1_r534_purifying_flame_r182_buff_burn_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -118,10 +118,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue offline Phase 1 with an untested exact R182/R187 pair where the Engine implements a bounded, source-backed combat effect or provider boundary that can be tested independently. Keep uncertain trigger/resource/mode variants quarantined. Preserve R522 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), complete domains 0/960, Tier 0 roots 0; no fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R534 tests the exact R182 Inquisitor/Zeal 5v5 Purifying Flame scope, separating the 1.40 damage-vs-buff multiplier from the living-target Burn damage-penalty cleanse. Burn duration must remain unchanged when the penalty/action-pending flags are cleared. Tier 1 synthetic only; Grace and 1v1 quarantined. Preserve R522 matrix baseline 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -653,6 +653,33 @@
       "prHeadValidationRunId": 47535657685,
       "postMergeValidationRunId": 47535720643,
       "mergeCommitSha": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898"
+    },
+    "r534PurifyingFlameAudit": {
+      "branch": "work/r534-purifying-flame-r182-buff-burn-audit",
+      "testPath": "tests/independent-sibling-audit-purifying-flame-r182-r534.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "exactPair": {
+        "skill": "Purifying Flame",
+        "className": "Inquisitor",
+        "resource": "Zeal",
+        "fiveV5ActionPairs": 9,
+        "uniqueMatches": 9
+      },
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "wrongResource": "Grace",
+      "oneVOneTested": true,
+      "buffMultiplier": 1.4,
+      "burnCleanseClears": [
+        "burnDamagePenaltyActive",
+        "burnActionPending"
+      ],
+      "burnTurnsRetained": true,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -2131,6 +2158,57 @@
       "prHeadValidationRunId": 47535657685,
       "postMergeValidationRunId": 47535720643,
       "mergeCommitSha": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898"
+    },
+    "r182PurifyingFlameBuffBurnR534": {
+      "schema": "veyra.r534.purifying_flame_r182_buff_burn_audit.v1",
+      "testPath": "tests/independent-sibling-audit-purifying-flame-r182-r534.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Purifying Flame",
+        "className": "Inquisitor",
+        "resource": "Zeal",
+        "fiveV5ActionPairs": 9,
+        "uniqueMatches": 9,
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 12
+      },
+      "wrongResourceRoot": {
+        "resource": "Grace",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true
+      },
+      "buffMultiplier": {
+        "damageVsBuffMultiplier": 1.4,
+        "enabledBy": "defender.hasBuff or shield or explicit buffs"
+      },
+      "burnCleanse": {
+        "recipient": "living defender",
+        "clears": [
+          "burnDamagePenaltyActive",
+          "burnActionPending"
+        ],
+        "retains": "burnTurns",
+        "noBurnEventRemoved": false,
+        "activeBurnEventRemoved": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
