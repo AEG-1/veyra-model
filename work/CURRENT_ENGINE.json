@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r563_validated_pr77_draft_open_unmerged",
+  "status": "phase1_r563_validated_pr77_ready_for_review_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by tightening the six conditional Revive rows only where canonical capture evidence supports the exact action/target transition. R562 validates the 10% HP/shield direct Revive grant, isolated one-turn recipient-owner expiry, shield-depletion clock, bounded isolated death cleanup and atomic mixed-layer quarantine. R563 expands the three capture-audited classes across both modes: six exact 5v5 target siblings (two per class) and empty non-self target domains for exact 1v1 rosters; all six Revive rows remain conditional. Next seek independent source-backed actor/action executor integration and lifecycle receipts beyond the helper, while preserving known unknowns for mixed shield/owner-start overlap. Aegis activation/selection and Heal target semantics remain unresolved; Sanctified Breach solo remains unresolved. Matrix 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by tightening the six conditional Revive rows only where canonical capture evidence supports the exact action/target transition. R562 validates the 10% HP/shield direct Revive grant, isolated one-turn recipient-owner expiry, shield-depletion clock, bounded isolated death cleanup and atomic mixed-layer quarantine. R563 expands the three capture-audited classes across both modes: six exact 5v5 target siblings (two per class) and empty non-self target domains for exact 1v1 rosters; all six Revive rows remain conditional. Next seek independent source-backed action-execution integration and lifecycle receipts beyond the helper, while preserving known unknowns for mixed shield/owner-start overlap. Aegis activation/selection and post-Revive reactivation remain unresolved; Heal target semantics and Sanctified Breach 1v1 remain unresolved. Matrix 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3917,7 +3917,7 @@
     },
     "r562ReviveShieldLifecycle": {
       "schema": "veyra.r562.revive_shield_owner_turn_lifecycle.v1",
-      "status": "validated_in_r563_descendant_run_pr76_draft_open",
+      "status": "validated_in_r563_descendant_exact_pr77_head_ready_for_review",
       "branch": "work/phase1-r562-revive-shield-lifecycle",
       "testPath": "tests/phase1-r562-revive-shield-lifecycle.cjs",
       "r189": {
@@ -3969,11 +3969,15 @@
       },
       "pullRequest": 76,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/76",
-      "reviewStatus": "draft_pending_latest_status_head_ci"
+      "reviewStatus": "ready_for_review",
+      "latestValidatedCommitSha": "b7e0c1a46fcda3bbd36683f180223bb56e5a5140",
+      "latestValidatedRunId": 47559929526,
+      "latestValidatedRunNumber": 924,
+      "latestValidatedConclusion": "success_on_descendant"
     },
     "r563ReviveClassModeCohorts": {
       "schema": "veyra.r563.revive_class_mode_root_cohorts.v1",
-      "status": "validated_code_head_pr77_draft_pending_latest_head_ci",
+      "status": "validated_exact_pr77_head_ci_ready_for_review",
       "branch": "work/phase1-r563-revive-class-mode-cohorts",
       "testPath": "tests/phase1-r563-revive-class-mode-cohorts.cjs",
       "classes": [
@@ -4016,7 +4020,14 @@
         "smokeEquivalence": "passed including R562/R563",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
-      }
+      },
+      "pullRequest": 77,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/77",
+      "reviewStatus": "ready_for_review",
+      "latestValidatedCommitSha": "b7e0c1a46fcda3bbd36683f180223bb56e5a5140",
+      "latestValidatedRunId": 47559929526,
+      "latestValidatedRunNumber": 924,
+      "latestValidatedConclusion": "success"
     }
   }
 }
