@@ -178,9 +178,14 @@ const model = {
   assert.equal(first.replicatesRequested, 24);
   assert.equal(first.independentRootClusters, 20);
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
-  const rejected = gate.clusterBootstrapWprV2(nonConvergent, { replicates: 8, seed: 'nonconvergent-seed' });
-  assert.equal(rejected.validReplicates, 0,
-    'bootstrap replicates with non-converged calibration diagnostics must not be counted as valid');
+  assert.throws(() => gate.clusterBootstrapWprV2(nonConvergent, { replicates: 8, seed: 'nonconvergent-seed' }),
+    error => error.code === 'WPR_V2_BOOTSTRAP_CALIBRATION_NOT_CONVERGED',
+    'any nonconvergent calibration replicate must fail the bootstrap instead of being dropped');
+  assert.equal(first.method, 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2');
+  assert.equal(first.validReplicates, 24);
+  assert.equal(first.invalidReplicates, 0);
+  assert.equal(first.minimumValidReplicates, 24);
+  assert.ok(first.attemptedReplicates >= 24);
 }
 
 const artifactHashes = {
@@ -230,6 +235,14 @@ function makeCalibrationBinding() {
   };
 }
 const calibrationBinding = makeCalibrationBinding();
+const evaluationManifest = {
+  finalTestNaturalPrevalence: true,
+  finalTestReweighted: false,
+  calibrationTouchedFinalTest: false,
+  postHocBinSelection: false,
+  rawAndCalibratedMetricsBothRequired: true,
+  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
+};
 function makeSplitManifest(rows) {
   const core = {
     trainingClusters: modelTrainingClusters,
@@ -263,7 +276,7 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe], artifactHashes, calibrationBinding,
-    splitManifest: makeSplitManifest([validBindingProbe])
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
   }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
   'matching calibration and split hashes should pass provenance checks before the expected sample-floor rejection');
 
@@ -271,7 +284,7 @@ function makeEvidenceRow(index, overrides = {}) {
     ...calibrationBinding,
     modelSha256: 'f'.repeat(64)
   };
-  const { calibration, ...bindingCore } = crossWiredCalibration;
+  const { calibration, bindingSha256, ...bindingCore } = crossWiredCalibration;
   crossWiredCalibration.bindingSha256 = digest(bindingCore);
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
@@ -289,7 +302,7 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: aliasedRootRows, artifactHashes, calibrationBinding,
-    splitManifest: makeSplitManifest(aliasedRootRows)
+    splitManifest: makeSplitManifest(aliasedRootRows), evaluationManifest
   }), error => error.code === 'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH');
 }
 
@@ -301,7 +314,7 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: duplicateObservationRows, artifactHashes, calibrationBinding,
-    splitManifest: makeSplitManifest(duplicateObservationRows)
+    splitManifest: makeSplitManifest(duplicateObservationRows), evaluationManifest
   }), error => error.code === 'WPR_V2_OBSERVATION_ID_INVALID');
 
   const duplicateOutcomeRows = [
@@ -312,7 +325,7 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: duplicateOutcomeRows, artifactHashes, calibrationBinding,
-    splitManifest: makeSplitManifest(duplicateOutcomeRows)
+    splitManifest: makeSplitManifest(duplicateOutcomeRows), evaluationManifest
   }), error => error.code === 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
 
   const tampered = makeEvidenceRow(5);
@@ -320,7 +333,7 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [tampered], artifactHashes, calibrationBinding,
-    splitManifest: makeSplitManifest([tampered])
+    splitManifest: makeSplitManifest([tampered]), evaluationManifest
   }), error => error.code === 'WPR_V2_ROW_DIGEST_MISMATCH');
 }
 
