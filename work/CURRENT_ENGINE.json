@@ -20,7 +20,7 @@
     "moduleCount": 74,
     "sourceBytes": 2016064,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed on merged baseline; follow-up evidence-scope source hash updated; branch CI pending",
+    "integrityChecks": "74/74 passed on PR #16 source commit; output hash receipt refresh and provenance regression test pending",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -44,8 +44,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1599572,
-      "sha256": "a1def1102d64531b6ac7450c70e7039f30236573dad14bd4f10e2295aaae62e8",
+      "bytes": 1601839,
+      "sha256": "9f594a821576e17ccaf6829ad247ed1290df20107ebb38bd19d8f5266147ec00",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -109,7 +109,7 @@
   "nextWorkItem": "Complete source-audited class-kit membership and authentic actor role/resource identity before Tier 0 action-domain/root admission; then integrate native scheduler/initiative/phase receipts.",
   "repositoryImport": {
     "branch": "work/r508-inventory-evidence-scope",
-    "state": "modular_ci_verified_baseline_followup_guard_pending",
+    "state": "phase1_inventory_provenance_guard_ci_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2016064,
     "monolithicEngineImported": false,

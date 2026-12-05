@@ -116,10 +116,6 @@ jobs:
           npm run build:kernel
           npm run build:decision
           npm run build:headless
-      - name: Report generated output identities for source-update review
-        run: |
-          sha256sum dist/veyra-engine-kernel-r508.cjs dist/veyra-headless-runtime-r508.cjs dist/veyra-player-decision-kernel-r508.js
-          wc -c dist/veyra-engine-kernel-r508.cjs dist/veyra-headless-runtime-r508.cjs dist/veyra-player-decision-kernel-r508.js
       - name: Verify generated output hashes and syntax
         run: |
           sha256sum -c build/SHA256SUMS_DIST.txt
