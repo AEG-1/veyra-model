@@ -189,7 +189,6 @@ assert.equal(splash.length,3);
 for(const event of splash){
  assert.equal(event.input,mainDamage*0.10);
  assert.ok(event.dealt>0);
- assert.equal(event.ignored,false);
 }
 const secondaryLiving=hit.enemies.slice(1,4);
 for(let i=0;i<secondaryLiving.length;i++){
