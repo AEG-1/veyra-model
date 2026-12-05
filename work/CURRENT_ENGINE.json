@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r536_black_sky_volley_r182_rain_queue_audit_pending",
+  "status": "phase1_r536_black_sky_volley_r182_rain_queue_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -100,7 +100,8 @@
     "manaCollapseR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected shielded target 50% floor-removed pre-hit strip and 1.35 damage multiplier; no-shield control no strip/multiplier; evaded and shield-piercing positive-shield paths throw dedicated unresolved errors atomically; feature run 47535035786, PR-head run 47535150946, post-merge main run 47535242763",
     "arcaneSacrificeR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected cast applies source/applier-bound outgoing_damage ×1.16 and defense_core ×0.5 for one caster action; opposing action preserves, caster action expires; Burn penalty precedence over outgoing boost independently verified; feature run 47535566634, PR-head run 47535657685, post-merge main run 47535720643",
     "purifyingFlameR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Zeal target candidates; Grace and 1v1 quarantined; ×1.40 damage multiplier follows separate defender buff state; living-target cleanse clears burnDamagePenaltyActive and burnActionPending but preserves burnTurns; no-burn reports removed false; feature run 47536035554, PR-head run 47536134646, post-merge main run 47536234961",
-    "meteorSigilR182DelayedQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one ×3 explosion, 100 queues two without consuming full Arcane Charge; next-owner-turn-start target-only resolver uses current caster stats and drains/skips dead or missing targets; feature run 47536667623, PR-head run 47536816814, post-merge main run 47536912664"
+    "meteorSigilR182DelayedQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one ×3 explosion, 100 queues two without consuming full Arcane Charge; next-owner-turn-start target-only resolver uses current caster stats and drains/skips dead or missing targets; feature run 47536667623, PR-head run 47536816814, post-merge main run 47536912664",
+    "blackSkyVolleyR182RainQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; immediate rain is 10% pre-crit target lane; per-target two-owner-start queue; poisoned multiplier read at cast/tick time; recast refreshes queue; native owner-start integration and fail-closed overlap/dead/missing target checks; feature run 47541772904, PR-head run 47541906117, post-merge main run 47541993742"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -120,21 +121,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R536 tests exact R182 Archer/Focus 5v5 Black Sky Volley target siblings and the poison-sensitive rain lifecycle: 10% immediate rain, two caster-owner-turn ticks, target poison multiplier evaluated at cast/tick time, per-target queue refresh, native owner-start integration, and fail-closed DOT overlap/dead/missing targets. Focus-only 5v5 scope; Tier 1 synthetic. Preserve R522 matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R537 should audit the next exact, not-yet-tested R182 pair only where the Engine and skill-rider source define a bounded independent behavior. A suitable next candidate is Poison Bloom/Focus: independently reconstruct the 5v5 action siblings and verify its three-turn all-living-enemy Poison application/reapplication without inferring unresolved poison damage or evasion semantics. Tier 1 synthetic only. Preserve matrix baseline 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_r187_support_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_meteor_sigil_r536_black_sky_volley_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "b1b07fff4d0a4e1b99f287b5916319ca3da4de12",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R535 PR-head run 47536816814 and post-merge main run 47536912664",
-    "threeDeterministicBuilds": "passed in R535 PR-head run 47536816814 and post-merge main run 47536912664",
-    "generatedOutputHashChecks": "passed in R535 PR-head run 47536816814 and post-merge main run 47536912664",
-    "modularSmokeAndEquivalenceTests": "passed in R535 PR-head run 47536816814 and post-merge main run 47536912664, including the Meteor Sigil queued-target/full-resource/current-caster-stats/dead-missing-target regression and all prior Phase 1 tests",
+    "mergedMainCommit": "e2a64f016eec5845c8e00e096927e1c5a3b7b47e",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R536 PR-head run 47541906117 and post-merge main run 47541993742",
+    "threeDeterministicBuilds": "passed in R536 PR-head run 47541906117 and post-merge main run 47541993742",
+    "generatedOutputHashChecks": "passed in R536 PR-head run 47541906117 and post-merge main run 47541993742",
+    "modularSmokeAndEquivalenceTests": "passed in R536 PR-head run 47541906117 and post-merge main run 47541993742, including exact Black Sky Volley candidate enumeration, immediate rain, two owner-start ticks, poison multiplier timing, target queue refresh and fail-closed overlap/dead/missing checks",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -183,8 +184,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "b1b07fff4d0a4e1b99f287b5916319ca3da4de12",
-    "latestPostMergeWorkflowRunId": 47536912664,
+    "latestMergedMainCommit": "e2a64f016eec5845c8e00e096927e1c5a3b7b47e",
+    "latestPostMergeWorkflowRunId": 47541993742,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -740,8 +741,8 @@
     "r536BlackSkyVolleyAudit": {
       "branch": "work/r536-black-sky-volley-r182-rain-queue-audit",
       "testPath": "tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "validationPending": false,
+      "pullRequestPending": false,
       "rootCount": 4,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
@@ -771,7 +772,13 @@
       },
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "pullRequest": 48,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/48",
+      "featureBranchValidationRunId": 47541772904,
+      "prHeadValidationRunId": 47541906117,
+      "postMergeValidationRunId": 47541993742,
+      "mergeCommitSha": "e2a64f016eec5845c8e00e096927e1c5a3b7b47e"
     }
   },
   "phase1InventoryEvidence": {
@@ -2427,7 +2434,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 48,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/48",
+      "featureBranchValidationRunId": 47541772904,
+      "prHeadValidationRunId": 47541906117,
+      "postMergeValidationRunId": 47541993742,
+      "mergeCommitSha": "e2a64f016eec5845c8e00e096927e1c5a3b7b47e"
     }
   }
 }
