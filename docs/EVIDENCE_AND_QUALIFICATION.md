@@ -32,10 +32,10 @@ Use the [Engine architecture and source contract](ENGINE_AND_SOURCE_CONTRACT.md)
 
 ## Current boundary
 
-As recorded in [current work status](../work/STATUS.md), R506 is locally syntax/fast/slow verified but not imported into this GitHub checkout. Its 960-profile resource matrix and scheduler/root experiments are Tier 1 diagnostics; the provider reports zero complete candidate domains and zero admitted Tier 0 roots. No terminal labels/splits or model fit from these diagnostics exist. Training, calibration, promotion and all qualification gates remain unclaimed. Production submission and activation remain hard-locked.
+As recorded in [current work status](../work/STATUS.md), R507 is locally syntax/fast/slow verified but not imported into this GitHub checkout. The 960-profile resource matrix and scheduler/root experiments are Tier 1 diagnostics; the provider declares zero complete candidate domains and zero admitted Tier 0 roots. No terminal labels/splits or model fit from these diagnostics exist. Training, calibration, promotion and all qualification gates remain unclaimed. Production submission and activation remain hard-locked.
 
 ## Provenance
 
 - Original LOCKED-05 source plan SHA-256: `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
 - Locked Operating Plan 06 SHA-256: `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`.
-- The original LOCKED-05 hash is retained here only as lineage provenance. Plan 06 remains the sole active authority.
+- The original LOCKED-05 hash is lineage provenance only. Plan 06 remains the sole active authority.
