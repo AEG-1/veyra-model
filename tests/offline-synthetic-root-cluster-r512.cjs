@@ -278,3 +278,34 @@ assert.equal(allClassOneVOneClusterPhase1.roots.length + allClassFiveVFiveCluste
 console.log('Phase 1 all-class/mode root coverage passed: 12 class kits in each mode, complete Tier 1 manifests for every roster actor, varied root states; no Tier 0 or legal-sibling completeness claim');
 
 console.log('synthetic root cluster tests passed; distinct states, exact R188 action, and independent sibling quarantine verified; no statistical/Tier 0 claim');
+
+
+// The R512 content digest is meaningful only while its complete nested
+// evidence tree remains unchanged. A shallow Object.freeze allowed callers
+// to mutate child action/binding objects while leaving the digest stale.
+const frozenClusterDigest = cluster.clusterReceiptSha256;
+assert.equal(Object.isFrozen(cluster), true);
+assert.equal(Object.isFrozen(cluster.summary), true);
+assert.equal(Object.isFrozen(cluster.variationReport), true);
+assert.equal(Object.isFrozen(cluster.roots), true);
+assert.equal(Object.isFrozen(cluster.roots[0]), true);
+assert.equal(Object.isFrozen(cluster.roots[0].receipt), true);
+assert.equal(Object.isFrozen(cluster.roots[0].receipt.rootIdentity), true);
+assert.equal(Object.isFrozen(cluster.roots[0].receipt.decisionBinding), true);
+assert.equal(Object.isFrozen(cluster.roots[0].receipt.legalActions), true);
+assert.equal(Object.isFrozen(cluster.roots[0].receipt.legalActions[0]), true);
+assert.notEqual(cluster.roots[0].receipt, cluster.roots[1].receipt);
+assert.notEqual(
+  cluster.roots[0].receipt.legalActions,
+  cluster.roots[1].receipt.legalActions
+);
+assert.throws(() => {
+  cluster.roots[0].receipt.decisionBinding.decisionStateSha256 = '0'.repeat(64);
+}, TypeError);
+assert.throws(() => {
+  cluster.roots[0].receipt.legalActions.push({ skill: { name: 'tampered' } });
+}, TypeError);
+assert.throws(() => {
+  cluster.roots[0].receipt.legalActions[0].targetId = 'tampered-target';
+}, TypeError);
+assert.equal(cluster.clusterReceiptSha256, frozenClusterDigest);
