@@ -104,7 +104,8 @@
     "blackSkyVolleyR182RainQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; immediate rain is 10% pre-crit target lane; per-target two-owner-start queue; poisoned multiplier read at cast/tick time; recast refreshes queue; native owner-start integration and fail-closed overlap/dead/missing target checks; feature run 47541772904, PR-head run 47541906117, post-merge main run 47541993742",
     "poisonBloomR182": "passed: four Tier 1 synthetic roots, 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; connected Poison Bloom applies at least three turns to all five living enemies; shorter counters rise to three, longer counters are preserved; allies and dead enemies excluded; feature run 47542282715, PR-head run 47542395652 and post-merge main run 47542511717",
     "deadeyeReleaseR182FocusScaling": "passed: four Tier 1 synthetic 5v5 roots, 15 exact Focus candidates; Oath and 1v1 quarantined; R182 pair before=0→after=25; separate direct Engine probes verify focusScaling adds current Focus/100 to critical-damage multiplier at 0/25/50/75/100, without changing crit probability; feature run 47542928924, PR-head run 47543041887, post-merge main run 47543145682",
-    "skullsplitterR182FullBar": "passed: 4 Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; R182 pair Rage 0→25; direct Engine probes verify fullBarMultiplier factor 1 at Rage 0/75 and 1.4 at full Rage 100 with full-HP Berserker; feature test-file commit run 47543450079 passed pre-registration, final PR-head run 47543987378 and post-merge main run 47544131404 passed; registered feature push run 47543508989 remained pending before job steps"
+    "skullsplitterR182FullBar": "passed: 4 Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; R182 pair Rage 0→25; direct Engine probes verify fullBarMultiplier factor 1 at Rage 0/75 and 1.4 at full Rage 100 with full-HP Berserker; feature test-file commit run 47543450079 passed pre-registration, final PR-head run 47543987378 and post-merge main run 47544131404 passed; registered feature push run 47543508989 remained pending before job steps",
+    "blessedRecoveryR182R453": "passed feature-branch run 47545399758: 4 Tier 1 synthetic 5v5 roots, 15 exact Grace candidates, Zeal and 1v1 quarantined, explicit R453 outcome validation, connected caller-supplied heal amounts and Poison cleanse, evaded applied-outcome rejection; 74/74 source/data hashes, deterministic build/output hashes, full modular smoke/equivalence and fail-closed release guard"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -935,7 +936,8 @@
       "recipientSelectionProven": false,
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "featureBranchValidationRunId": 47545399758
     }
   },
   "phase1InventoryEvidence": {
@@ -2825,7 +2827,8 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": true,
+      "featureBranchValidationRunId": 47545399758
     }
   }
 }
