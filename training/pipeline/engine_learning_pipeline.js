@@ -2200,6 +2200,7 @@ module.exports = Object.freeze({
   defaultPublicWprFeatures,
   fitCrossFittedWprCalibration,
   fitHeldOutWprCalibration,
+  applyWprCalibration,
   evaluateCalibratedWpr,
   resolveWprCalibrationMethod,
   validateWprCalibrationArtifact,
