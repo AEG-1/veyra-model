@@ -70,7 +70,7 @@ for(let i=0;i<cluster.roots.length;i++){
   assert.deepEqual(action.targetIds,[]);
   assert.equal(action.tokenTransition.cost,8);
   assert.equal(action.turnBonus,1);
-  assert.deepEqual(action.resourceTransition,{gain:25,max:100,consumeAtMax:true,gainOnlyIfAlive:true});
+  assert.deepEqual(action.resourceTransition,{gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true});
   assert.equal(action.procCatalogComplete,true);assert.deepEqual(action.procConfig,[]);
   assert.deepEqual(action.legalityEvidence.targetCoverage.eligibleUnitIds.slice().sort(),enemyIds);
   assert.equal(action.legalityEvidence.targetCoverage.evaluatedUnitIds.length,10);
@@ -97,7 +97,7 @@ function fighter({id,side,className,hp=100000,attack=1500,resource=0,evadeChance
   tokens:100,tokensMax:100,chaosMarks:0});
 }
 const rng=seed=>new api.triggers.RandomStream(seed);
-const fullTransition={gain:25,max:100,consumeAtMax:true,gainOnlyIfAlive:true};
+const fullTransition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
 function execute({seed,evaded=false}){
  const actor=fighter({id:'grand-mage',side:'ally',className:'Grand Mage',resource:0});
  const target=fighter({id:'paladin',side:'enemy',className:evaded?null:'Paladin',attack:100,evadeChance:evaded?1:0});
