@@ -420,33 +420,57 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
     fail('a frozen WPR model and a separate calibration rollout partition are required',
       'SELFPLAY_WPR_HELDOUT_CALIBRATION_INPUT_MISSING');
   }
-  // The frozen model is the only predictor used to construct calibration
-  // probabilities. This partition is not used to refit the WPR coefficients.
-  Learning.evaluateWpr({ model, rollouts });
-  const clusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
+  Learning.validateWprModel(model);
+  const modelTrainingClusters = new Set(model.trainingInitialStateClusters || []);
+  const modelTrainingRoots = new Set((model.trainingInitialStateHashes || []).map(value => String(value).toLowerCase()));
+  const calibrationClusters = new Set();
+  const rootClusterByHash = new Map();
+  const outcomes = [];
+  for (const [index, row] of rollouts.entries()) {
+    Learning.validateRollout(row);
+    if (row.policyId !== model.policyId || row.policyVersion !== model.policyVersion
+        || row.policyConfigSha256 !== model.policyConfigSha256
+        || row.simulatorVersion !== model.simulatorVersion) {
+      fail(`held-out calibration rollout ${index} does not match the frozen WPR model identity`,
+        'SELFPLAY_WPR_CALIBRATION_MODEL_IDENTITY_MISMATCH');
+    }
+    const rootHash = row.initialStateSha256.toLowerCase();
+    if (modelTrainingClusters.has(row.initialStateCluster) || modelTrainingRoots.has(rootHash)) {
+      fail('held-out calibration roots overlap the frozen model training roots',
+        'SELFPLAY_WPR_CALIBRATION_ROOT_LEAKAGE');
+    }
+    const priorCluster = rootClusterByHash.get(rootHash);
+    if (priorCluster && priorCluster !== row.initialStateCluster) {
+      fail('one calibration initial state was assigned to multiple independent clusters',
+        'SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
+    }
+    rootClusterByHash.set(rootHash, row.initialStateCluster);
+    calibrationClusters.add(row.initialStateCluster);
+    if (row.outcome === 'draw') continue;
+    outcomes.push({
+      cluster: row.initialStateCluster,
+      x: probabilityLogit(Learning.predictWpr(model, row.features)),
+      y: row.outcome === 'ally' ? 1 : 0
+    });
+  }
+  const clusters = [...calibrationClusters].sort();
   if (clusters.length < 10) {
     fail('held-out WPR calibration requires at least ten independent calibration roots',
       'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
   }
-  const outcomes = rollouts.filter(row => row.outcome !== 'draw').map(row => ({
-    cluster: row.initialStateCluster,
-    x: probabilityLogit(Learning.predictWpr(model, row.features)),
-    y: row.outcome === 'ally' ? 1 : 0
-  }));
   if (outcomes.length < 20 || new Set(outcomes.map(row => row.y)).size !== 2) {
     fail('held-out WPR calibration requires at least 20 binary outcomes and both classes',
       'SELFPLAY_WPR_CALIBRATION_OUTCOMES_INSUFFICIENT');
   }
   const perCluster = new Map();
   for (const row of outcomes) perCluster.set(row.cluster, (perCluster.get(row.cluster) || 0) + 1);
-  const totalClusters = perCluster.size;
-  if (totalClusters < 10) {
+  if (perCluster.size < 10) {
     fail('held-out WPR calibration requires ten represented binary-outcome roots',
       'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
   }
   const weighted = outcomes.map(row => ({
     ...row,
-    weight: 1 / (totalClusters * perCluster.get(row.cluster))
+    weight: 1 / (perCluster.size * perCluster.get(row.cluster))
   }));
   const provenance = {
     version: 1,
@@ -496,29 +520,48 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
     return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
   }
 
-  const minX = Math.min(...outcomes.map(row => row.x));
-  const maxX = Math.max(...outcomes.map(row => row.x));
+  let minX = Infinity, maxX = -Infinity;
+  for (const row of outcomes) {
+    if (row.x < minX) minX = row.x;
+    if (row.x > maxX) maxX = row.x;
+  }
   if (maxX - minX < 1e-12) {
     fail('held-out Platt calibration requires nonconstant frozen-model predictions',
       'SELFPLAY_WPR_CALIBRATION_PREDICTION_VARIANCE_INSUFFICIENT');
   }
-  let intercept = 0, slope = 1;
+
+  // Newton/IRLS fits the two Platt coefficients in a bounded number of
+  // linear passes. It avoids thousands of full-partition gradient iterations.
+  let intercept = 0, slope = 1, converged = false;
   const regularization = 0.03;
-  for (let epoch = 0; epoch < 4000; epoch++) {
-    let g0 = 0, g1 = 0;
+  for (let iteration = 0; iteration < 80; iteration++) {
+    let g0 = 0, g1 = regularization * slope;
+    let h00 = 1e-8, h01 = 0, h11 = regularization + 1e-8;
     for (const row of weighted) {
-      const error = logisticSigmoid(intercept + slope * row.x) - row.y;
-      g0 += row.weight * error;
-      g1 += row.weight * error * row.x;
+      const predicted = logisticSigmoid(intercept + slope * row.x);
+      const residual = predicted - row.y;
+      const weight = row.weight * Math.max(1e-12, predicted * (1 - predicted));
+      g0 += row.weight * residual;
+      g1 += row.weight * residual * row.x;
+      h00 += weight;
+      h01 += weight * row.x;
+      h11 += weight * row.x * row.x;
     }
-    g1 += regularization * slope;
-    const rate = 0.08;
-    const nextIntercept = Math.max(-12, Math.min(12, intercept - rate * g0));
-    const nextSlope = Math.max(-12, Math.min(12, slope - rate * g1));
+    const determinant = h00 * h11 - h01 * h01;
+    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-18) break;
+    const d0 = (h11 * g0 - h01 * g1) / determinant;
+    const d1 = (h00 * g1 - h01 * g0) / determinant;
+    if (!Number.isFinite(d0) || !Number.isFinite(d1)) break;
+    const nextIntercept = Math.max(-12, Math.min(12, intercept - d0));
+    const nextSlope = Math.max(-12, Math.min(12, slope - d1));
     const change = Math.max(Math.abs(nextIntercept - intercept), Math.abs(nextSlope - slope));
     intercept = nextIntercept;
     slope = nextSlope;
-    if (change < 1e-9) break;
+    if (change < 1e-8) { converged = true; break; }
+  }
+  if (!converged) {
+    fail('held-out Platt calibration did not converge on the separate calibration partition',
+      'SELFPLAY_WPR_CALIBRATION_NOT_CONVERGED');
   }
   if (slope < 0) {
     const body = {
