@@ -1576,6 +1576,46 @@
       return adjusted;
     }
 
+    function verifyWprBootstrapReceiptV2(bootstrap, expectedIndependentRootClusters) {
+      const requiredReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates;
+      if (!isRecord(bootstrap)
+          || bootstrap.method !== 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2'
+          || bootstrap.missingClassMethod !== 'reject_and_redraw_whole_root_clusters_until_both_classes'
+          || typeof bootstrap.seed !== 'string' || !bootstrap.seed.trim()
+          || bootstrap.replicatesRequested !== requiredReplicates
+          || bootstrap.validReplicates !== requiredReplicates
+          || bootstrap.minimumValidReplicates !== requiredReplicates
+          || !Number.isSafeInteger(bootstrap.attemptedReplicates)
+          || bootstrap.attemptedReplicates < requiredReplicates
+          || bootstrap.attemptedReplicates > requiredReplicates * 1000
+          || !Number.isSafeInteger(bootstrap.classDeficientReplicates)
+          || bootstrap.classDeficientReplicates !== bootstrap.attemptedReplicates - requiredReplicates
+          || bootstrap.invalidReplicates !== 0
+          || bootstrap.independentRootClusters !== expectedIndependentRootClusters
+          || bootstrap.oneSidedConfidenceLevel !== 0.99
+          || !Number.isFinite(bootstrap.validReplicateRate)
+          || Math.abs(bootstrap.validReplicateRate - requiredReplicates / bootstrap.attemptedReplicates) > 1e-12) {
+        return false;
+      }
+      for (const key of V2_WPR_METRIC_KEYS) {
+        const samples = bootstrap.samples?.[key];
+        const interval = bootstrap.intervals?.[key];
+        if (!Array.isArray(samples) || samples.length !== requiredReplicates
+            || !samples.every(Number.isFinite)
+            || !isRecord(interval) || interval.validReplicates !== requiredReplicates
+            || !Number.isFinite(interval.lower99) || !Number.isFinite(interval.upper99)) {
+          return false;
+        }
+        const expectedLower = percentile(samples, 0.01);
+        const expectedUpper = percentile(samples, 0.99);
+        if (Math.abs(interval.lower99 - expectedLower) > 1e-12
+            || Math.abs(interval.upper99 - expectedUpper) > 1e-12) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     function qualifyWprMatrixV2(cellResults) {
       const requiredCells = new Set([
         'engine_vs_defense_ai:1v1','engine_vs_defense_ai:5v5',
@@ -1591,6 +1631,7 @@
       }
       const tests = [];
       const sampleEvidenceByCell = new Map();
+      const bootstrapReceiptByCell = new Map();
       const sharedArtifactKeys = ['engine','policy','featureSchema','simulator'];
       const firstArtifacts = cellResults[0]?.sampleEvidence?.artifactHashes;
       if (!isRecord(firstArtifacts) || sharedArtifactKeys.some(key => !isV2Sha256(firstArtifacts[key]))
@@ -1606,12 +1647,14 @@
         const metrics = cell.metrics || cell.calibratedMetrics;
         const samples = cell.bootstrap?.samples?.[key];
         const interval = cell.bootstrap?.intervals?.[key];
-        const enoughBootstrap = cell.bootstrap?.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
-          && cell.bootstrap?.validReplicates >= cell.bootstrap?.minimumValidReplicates
-          && Array.isArray(samples) && samples.length >= cell.bootstrap.minimumValidReplicates;
+        const bootstrapReceiptValid = bootstrapReceiptByCell.get(cell.populationId + ':' + cell.matchMode) === true;
+        const enoughBootstrap = bootstrapReceiptValid
+          && Array.isArray(samples) && samples.length === V2_WPR_THRESHOLDS.bootstrapReplicates
+          && cell.bootstrap?.validReplicates === V2_WPR_THRESHOLDS.bootstrapReplicates;
         if (!metrics || !Number.isFinite(metrics[key]) || !enoughBootstrap || !interval
             || !Number.isFinite(interval.lower99) || !Number.isFinite(interval.upper99)) {
-          tests.push({ id, key, pointPass: false, confidenceBoundPass: false, pValue: 1, reason: 'missing metric, sample floor, 20,000-replicate bootstrap or finite 99% bound' });
+          tests.push({ id, key, pointPass: false, confidenceBoundPass: false, pValue: 1,
+            reason: 'missing metric, sample floor, verified 20,000-replicate whole-root bootstrap or finite 99% bound' });
           return;
         }
         const value = metrics[key];
@@ -1625,6 +1668,9 @@
           pointPass, confidenceBoundPass, pValue });
       };
       for (const cell of cellResults) {
+        const cellKey = cell.populationId + ':' + cell.matchMode;
+        bootstrapReceiptByCell.set(cellKey,
+          verifyWprBootstrapReceiptV2(cell.bootstrap, cell.sampleEvidence?.rootClusterCount));
         const sampleEvidenceValid = cell.sampleEvidence?.status === 'valid'
           && cell.sampleEvidence.outcomeCount >= V2_WPR_THRESHOLDS.minOutcomes
           && cell.sampleEvidence.rootClusterCount >= V2_WPR_THRESHOLDS.minClusters
@@ -1661,8 +1707,10 @@
           && pointTests.every(test => test.pointPass);
         const confidencePass = pointTests.length === 13 && evidencePass && pointTests.every(test =>
           test.confidenceBoundPass && test.adjusted99Pass);
+        const bootstrapReceiptPass = bootstrapReceiptByCell.get(cell.populationId + ':' + cell.matchMode) === true;
         return { populationId: cell.populationId, matchMode: cell.matchMode, sampleEvidencePass: evidencePass,
-          calibrationGapPointPass, pointPass, confidencePass, qualified: pointPass && confidencePass };
+          bootstrapReceiptPass, calibrationGapPointPass, pointPass, confidencePass,
+          qualified: pointPass && confidencePass };
       });
       return Object.freeze({
         schema: 'veyra.wpr.v2.matrix_qualification.v1',
