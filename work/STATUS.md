@@ -32,13 +32,17 @@ R511 adds a scheduler-bound candidate root receipt using `buildInterleavedTurnOr
 
 R512 adds an explicit synthetic root-cluster receipt assembler. It requires at least two roots, unique seeds and distinct non-seed decision-state signatures; it reports observed variation axes and rejects seed-only pseudo-diversity. The passing fixture contains two distinct 1v1 root states, exercises the exact R188 Judgment Bash/Oath readiness scope, and confirms that an unresolved Slash sibling is quarantined without dropping the legal Judgment Bash sibling. The cluster receipt expressly does not claim statistical independence or exhaustive legal-sibling proof.
 
+PR #19 tightened `publicUnitFields` and `actorPrivateFields` so caller-supplied lists must be subsets of the declared allowlists. End-to-end canaries cover actor-policy observations, scheduler/action projection, public turn/decision/history context and value-feature extraction. Unknown profile/build data, opponent-private stats, raw IDs, backend action IDs, scheduler queue data, private logs and future fields are excluded; only declared current actor-private stats remain in the actor's explicit private channel.
+
+PR #19 merged to `main` as `990f3c1bca3e1959af91f3b67f16351b193a8bd1`. Validation [run #47478437984](https://github.com/AEG-1/veyra-model/actions/runs/47478437984) passed all 74 source hashes, all three deterministic builds and output hashes, the full smoke/equivalence suite and the new feature-boundary canaries. Post-merge `main` validation run #47478520743 is in progress.
+
 PR #18 was merged to `main` as `fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9`. Its code validation [run #47477764650](https://github.com/AEG-1/veyra-model/actions/runs/47477764650) and latest full PR-head validation [run #47477893341](https://github.com/AEG-1/veyra-model/actions/runs/47477893341) passed all 74 source hashes, all three deterministic builds and output hashes, all smoke/equivalence checks, the 174-row matrix test, actor-bound manifest tests, scheduler-bound root tests, synthetic cluster tests, and the fail-closed release guard. Post-merge `main` validation [run #47478033613](https://github.com/AEG-1/veyra-model/actions/runs/47478033613) is in progress. This is validated Phase 1 progress, not Phase 1 completion or root qualification.
 
 ## Current Phase 1 work remaining
 
 Expand explicit synthetic root specifications into independently audited clusters across the remaining classes, modes, actors, resources, positions, HP/shields, status/effect states, targets and action compositions where native rules support them. The current R512 assembler verifies distinct seeds and distinct decision-state signatures but does not claim statistical independence.
 
-Then independently enumerate and prove every legal sibling at each selected root, including unknown/private/future-field feature canaries. Quarantine only the exact incomplete skill/domain and retain independently valid sibling actions. Complete domains remain 0/960 and Tier 0 roots admitted remain 0.
+The unknown/private/future feature-boundary canaries now pass, but complete legal sibling sets remain unproven. Build an independent per-root audit that reproduces the native inventory, availability gates, target sets and candidate siblings, verifies both omitted and returned siblings, and quarantines only the incomplete skill/domain. Expand roots across 5v5 and remaining rules-supported combinations. Complete domains remain 0/960 and Tier 0 roots admitted remain 0.
 
 ## Current candidate
 
@@ -46,7 +50,7 @@ R508 is the current cumulative Engine (12,785,202 bytes; SHA-256 `23560fa07ae659
 
 ## Repository state
 
-PR #15 imported the 74-module R508 modular source into canonical paths. PR #16 corrected the offline inventory provenance scope. PR #17 corrected the priority hierarchy and Gate D demotion. PR #18 implemented and merged the first Phase 1 matrix/provider/scheduler/cluster increment; `main` is at `fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9`. The latest validation [run #47477893341](https://github.com/AEG-1/veyra-model/actions/runs/47477893341) on its final PR head passed all 74 source hashes, all three deterministic builds and output hashes, the modular smoke/equivalence suite, the 174-row matrix test, actor-bound manifest tests, scheduler-bound root tests, synthetic root-cluster tests, and the fail-closed release-build check. The post-merge run is #47478033613.
+PR #15 imported the 74-module R508 modular source into canonical paths. PR #16 corrected the offline inventory provenance scope. PR #17 corrected the priority hierarchy and Gate D demotion. PR #18 implemented and merged the first Phase 1 matrix/provider/scheduler/cluster increment. PR #19 hardened observation allowlists and feature boundaries; the latest merged code commit before this handoff update is `990f3c1bca3e1959af91f3b67f16351b193a8bd1`. The latest validation [run #47477893341](https://github.com/AEG-1/veyra-model/actions/runs/47477893341) on its final PR head passed all 74 source hashes, all three deterministic builds and output hashes, the modular smoke/equivalence suite, the 174-row matrix test, actor-bound manifest tests, scheduler-bound root tests, synthetic root-cluster tests, and the fail-closed release-build check. PR #18 post-merge run #47478033613 passed. PR #19 final-head run #47478437984 passed; post-merge `main` run #47478520743 is in progress.
 
 The original 12.8 MB monolith is intentionally not committed. Therefore its original 107/107 fast and 76/76 slow suites remain local-only; the legacy monolith CI job is skipped. The modular build is independently reproduced by GitHub CI, but this is not a complete userscript or production release. Full R455 and R457 receipts remain outside the repository.
 
@@ -63,11 +67,11 @@ The `roleOf` map has only eight class mappings and is a helper, not authenticate
 | Target | Size | Role |
 |---|---:|---|
 | Mechanics kernel | 345,887 bytes | mechanics-only Node library |
-| Browser decision kernel | 907,314 bytes | browser IIFE decision library; not a userscript |
-| Headless runtime | 1,643,425 bytes | Node research/self-play runtime |
+| Browser decision kernel | 907,666 bytes | browser IIFE decision library; not a userscript |
+| Headless runtime | 1,643,777 bytes | Node research/self-play runtime |
 
 The reviewed browser host adapter and complete request transport are later production-readiness work. They do not block the current offline Phase 1 provider/root work.
 
 ## Next handoff
 
-Continue expanding explicit R512 synthetic root specs across supported axes, then independently audit complete legal-sibling sets and feature-boundary canaries. Do not fit a model from the current 960-profile Tier 1 diagnostic matrix. Do not request a live capture or open the pinned dataset as a prerequisite. Re-open Plan 06 Section 6 before choosing any subsequent phase.
+Continue expanding explicit R512 synthetic root specs across supported axes, then implement the independent complete legal-sibling audit. Feature-boundary canaries are now validated. Do not fit a model from the current 960-profile Tier 1 diagnostic matrix. Do not request a live capture or open the pinned dataset as a prerequisite. Re-open Plan 06 Section 6 before choosing any subsequent phase.
