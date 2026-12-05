@@ -110,18 +110,18 @@
   "nextWorkItem": "Continue expanding bounded 5v5 ordinary-attack coverage across exact R182 pairs/classes. Heal remains quarantined until the entire pre_poison composite multiplier is independently derived from explicit canonical state/rule components and the full target/rider domain is reconstructed; caller-supplied numeric multiplier plus evidence string is not proof. Generic support/Aegis remain quarantined. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_pair_scope_merged_main",
+    "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_and_r520_resource_pair_audits_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "dd085b4735b6302bbc35bbee17d48d4df05ccbd5",
-    "sourceIntegrityCI": "passed in PR #29 final-head run 47483252370 and post-merge main run 47483374203",
-    "threeDeterministicBuilds": "passed in PR #29 final-head run 47483252370 and post-merge main run 47483374203",
-    "generatedOutputHashChecks": "passed in PR #29 final-head run 47483252370 and post-merge main run 47483374203",
-    "modularSmokeAndEquivalenceTests": "passed in PR #29 final-head run 47483252370 and post-merge main run 47483374203, including R514 Heal quarantine, eight-root R516 ordinary attacks, R517 Revive canaries and R519 R182 pair-scope canaries",
+    "mergedMainCommit": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
+    "sourceIntegrityCI": "passed in PR #30 final-head run 47484173563 and post-merge main run 47484283002",
+    "threeDeterministicBuilds": "passed in PR #30 final-head run 47484173563 and post-merge main run 47484283002",
+    "generatedOutputHashChecks": "passed in PR #30 final-head run 47484173563 and post-merge main run 47484283002",
+    "modularSmokeAndEquivalenceTests": "passed in PR #30 final-head run 47484173563 and post-merge main run 47484283002, including R514 Heal quarantine, eight-root R516, R517 Revive, R519 pair-scope and R520 additional pair cohort",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -138,7 +138,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #29 final-head run 47483252370 and post-merge main run 47483374203.",
+    "integrityChecks": "74/74 passed in PR #30 final-head run 47484173563 and post-merge main run 47484283002.",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -170,8 +170,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "dd085b4735b6302bbc35bbee17d48d4df05ccbd5",
-    "latestPostMergeWorkflowRunId": 47483374203,
+    "latestMergedMainCommit": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
+    "latestPostMergeWorkflowRunId": 47484283002,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -219,10 +219,16 @@
     },
     "r520R182AdditionalPairAudit": {
       "branch": "work/r520-additional-r182-pairs",
-      "validationPending": true,
-      "mergePending": true,
-      "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs",
-      "supplementalToMergedR516AndR519": true
+      "pullRequest": 30,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/30",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
+      "featureBranchValidationRunId": 47484034483,
+      "pullRequestValidationRunId": 47484173563,
+      "postMergeMainValidationRunId": 47484283002,
+      "validationConclusion": "success",
+      "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs"
     }
   },
   "phase1InventoryEvidence": {
@@ -813,8 +819,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true,
-      "featureBranchValidationRunId": 47483880085
+      "validationPending": false,
+      "featureBranchValidationRunId": 47483880085,
+      "pullRequest": 30,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/30",
+      "mergeCommitSha": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
+      "validationRunId": 47484173563,
+      "postMergeValidationRunId": 47484283002
     }
   }
 }
