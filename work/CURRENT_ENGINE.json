@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "r508_modular_source_pr_pending_ci",
+  "status": "r508_modular_ci_verified_phase1_inventory_evidence_guard_in_review",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -18,9 +18,9 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2013797,
+    "sourceBytes": 2016064,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed",
+    "integrityChecks": "74/74 passed on PR #16 source commit; output hash receipt refresh and provenance regression test pending",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -44,8 +44,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1599572,
-      "sha256": "a1def1102d64531b6ac7450c70e7039f30236573dad14bd4f10e2295aaae62e8",
+      "bytes": 1601839,
+      "sha256": "9f594a821576e17ccaf6829ad247ed1290df20107ebb38bd19d8f5266147ec00",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -106,15 +106,34 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "After source-integrity, build, hash and smoke checks pass in GitHub Actions, resume Issue #5: complete canonical offline action domains and generate independently verified Tier 0 roots.",
+  "nextWorkItem": "Complete source-audited class-kit membership and authentic actor role/resource identity before Tier 0 action-domain/root admission; then integrate native scheduler/initiative/phase receipts.",
   "repositoryImport": {
-    "branch": "work/r508-clean-source-import",
-    "state": "proposed_modular_source_import_pending_github_actions",
+    "branch": "work/r508-inventory-evidence-scope",
+    "state": "phase1_inventory_provenance_guard_ci_pending",
     "registeredModules": 74,
-    "registeredSourceBytes": 2013797,
+    "registeredSourceBytes": 2016064,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
-    "acceptedAsRunnable": false
+    "acceptedAsRunnable": false,
+    "mergedMainCommit": "7e57c30e9339b4099eb5196e2c9cf06db0979b61",
+    "sourceIntegrityCI": "passed_on_baseline_followup_pending",
+    "threeDeterministicBuilds": "passed_on_baseline_followup_pending",
+    "generatedOutputHashChecks": "passed_on_baseline_followup_pending",
+    "modularSmokeAndEquivalenceTests": "passed_on_baseline_followup_pending",
+    "originalR508FastSlowReplayedFromGitHub": false,
+    "completeUserscript": false,
+    "productionSubmissionEnabled": false,
+    "activationAuthorized": false
+  },
+  "phase1InventoryEvidence": {
+    "source": "data/skill_book.json",
+    "classes": 12,
+    "classSkillMemberships": 87,
+    "captureAuditedMemberships": 3,
+    "referenceOnlyMemberships": 84,
+    "actorLoadoutAuthenticated": false,
+    "tier0Eligible": false,
+    "rootAdmissionEnabled": false
   }
 }

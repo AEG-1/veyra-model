@@ -6,11 +6,19 @@
 
 R508 is the latest locally verified cumulative Engine (12,785,202 bytes; SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`). R507 is its immediate parent. Original R508 fast/slow suites passed 107/107 and 76/76 locally.
 
-## Repository import
+## Repository state
 
-This work branch imports the R508 modular source at canonical paths: 74 registry-pinned modules, source-integrity script, build scripts, four smoke tests, compact model and small manifests/replay receipts. Five data files that were misplaced at the upload-package root have been restored under `data/`.
+PR #15 imported the R508 modular source into canonical paths. On the merged `main` commit `7e57c30e9339b4099eb5196e2c9cf06db0979b61`, GitHub Actions passed all 74 source hashes, all three deterministic builds, generated-output SHA-256 checks, the headless/browser/model/UI smoke suite, and the fail-closed release-build check.
 
-The checkout is **not yet accepted as an independently reproduced Engine**. The PR's GitHub Actions run must pass source integrity, all three deterministic builds, expected output hashes and smoke tests before merge. The 12.8 MB monolith is not added as a second Engine snapshot. Full R455 and R457 receipts remain outside this repository.
+The original 12.8 MB monolith is intentionally not committed. Consequently, its original 107/107 fast and 76/76 slow suites are still local-only; the legacy monolith CI job is skipped. The modular source/build is independently reproduced in GitHub CI, but this is not a complete userscript or production release. Full R455 and R457 evidence receipts remain outside the repository.
+
+The working tree remains compact: 74 registered modules, scripts/tests/build metadata, and exactly two files under `work/`. Generated `dist/` outputs remain ignored and reproducibly rebuilt.
+
+## Phase 1 evidence correction
+
+`data/skill_book.json` contains 12 class kits and 87 class/skill membership cells. Its own source note capture-audits only three cells (Revive for Cleric, Saint and Inquisitor); the other 84 are reference data unless separately audited. The offline provider may enumerate the embedded reference list for diagnostics, but this does not authenticate an actor's known/equipped loadout and is not Tier 0 evidence. A regression guard now pins this scope; root admission remains disabled.
+
+The `roleOf` map has only eight class mappings and does not authenticate a runtime actor role. There is no complete class-to-advanced-resource map. Exact skill/resource pairs remain mode- and evidence-scoped; they must not be generalized to class identities.
 
 ## Build boundaries
 
@@ -20,14 +28,14 @@ The checkout is **not yet accepted as an independently reproduced Engine**. The 
 | Browser decision kernel | 907,353 bytes | browser IIFE decision library; not a userscript |
 | Headless runtime | 1,599,572 bytes | Node research/self-play runtime |
 
-Generated `dist/` outputs are rebuilt from the source registry and are not committed. A reviewed browser host adapter and complete game request transport are still outstanding.
+A reviewed browser host adapter and complete game request transport remain outstanding.
 
 ## Verification and qualification
 
-Local modular validation recorded: 74/74 source identities, headless smoke, browser decision smoke, model-inference equivalence and UI safety smoke passed. Original R508 suites: 107/107 fast and 76/76 slow. Remote replay is pending in this PR.
+The merged modular CI passed source integrity, build/hash replay and smoke/equivalence checks. This follow-up provenance guard is under review; its PR must pass the same CI before merge.
 
 The 960-profile class × mode × resource matrix remains Tier 1 diagnostic-only: 6,963 candidate rows, 4,810 unresolved and 752 excluded; complete candidate domains 0/960 and Tier 0 roots admitted 0. No model fit, calibration, promotion, Gate Q/P/D/E pass or production authorization is claimed. Submission and activation remain disabled.
 
 ## Next engineering item
 
-After repository import CI passes, resume [Issue #5](https://github.com/AEG-1/veyra-model/issues/5): complete arbitrary-actor offline action/availability domains, native scheduler/initiative/phase receipts and independently diverse Tier 0 roots. Do not start fitting from the current diagnostic matrix.
+Continue [Issue #5](https://github.com/AEG-1/veyra-model/issues/5): source-verify the remaining class-kit memberships and actor roles/resources, complete arbitrary-actor availability/action domains, then bind native scheduler/initiative/phase receipts to genuinely independent Tier 0 roots. Do not fit from the current diagnostic matrix.
