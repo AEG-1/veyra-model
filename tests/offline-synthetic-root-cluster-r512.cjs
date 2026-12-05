@@ -76,7 +76,7 @@ assert.equal(cluster.summary.rootCount, 2);
 assert.equal(cluster.summary.distinctSeedCount, 2);
 assert.equal(cluster.summary.distinctDecisionStateCount, 2);
 assert.equal(cluster.summary.allLegalSiblingsProven, false);
-assert.deepEqual(cluster.summary.variedAxes.sort(), [
+assert.deepEqual(cluster.summary.variedAxes.slice().sort(), [
   'actorIds', 'actorSides', 'advancedResources', 'candidateActions', 'hitPoints',
   'initiativeOrders', 'positions', 'shields', 'skillInventories', 'stunTurns',
   'targetSets', 'tokens'
