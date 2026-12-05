@@ -9,17 +9,17 @@ const manifestFactory = provider.actorLoadoutManifestFactory;
 assert.equal(typeof clusterFactory, 'function');
 
 const identity = { scenarioId: 'cluster-scenario-512', initialStateCluster: 'cluster-512-a' };
-function makeRoster({ allyHp = 100, enemyShield = 0, allyPosition = 1, enemyPosition = 1 } = {}) {
+function makeRoster({ allyHp = 100, enemyShield = 0, allyPosition = 1, enemyPosition = 1, enemyResource = 0, enemyTokens = 50, allyStunTurns = 0 } = {}) {
   return [
     {
       id: 'ally-1', side: 'ally', class: 'Mage', position: allyPosition,
       alive: true, hp: allyHp, maxHP: 100, shield: 0, tokens: 50, tokensMax: 100,
-      resource: 0, resourceMax: 100, advancedResourceName: 'Arcane Charge', stunTurns: 0
+      resource: 0, resourceMax: 100, advancedResourceName: 'Arcane Charge', stunTurns: allyStunTurns
     },
     {
       id: 'enemy-1', side: 'enemy', class: 'Warrior', position: enemyPosition,
-      alive: true, hp: 100, maxHP: 100, shield: enemyShield, tokens: 50, tokensMax: 100,
-      resource: 0, resourceMax: 100, advancedResourceName: 'Rage', stunTurns: 0
+      alive: true, hp: 100, maxHP: 100, shield: enemyShield, tokens: enemyTokens, tokensMax: 100,
+      resource: enemyResource, resourceMax: 100, advancedResourceName: 'Rage', stunTurns: 0
     }
   ];
 }
@@ -48,7 +48,7 @@ const specs = [
   },
   {
     seed: 1002, actorId: 'enemy-1', phase: 'action_decision',
-    roster: makeRoster({ allyHp: 75, enemyShield: 10, allyPosition: 1, enemyPosition: 1 }),
+    roster: makeRoster({ allyHp: 75, enemyShield: 10, allyPosition: 2, enemyPosition: 2, enemyResource: 25, enemyTokens: 75, allyStunTurns: 1 }),
     sideOrder: ['enemy', 'ally'],
     initialCycleEligibleActorIds: ['ally-1', 'enemy-1'],
     offlineActorLoadoutManifests: makeManifests(1002, { warriorSkills: ['Slash'] })
@@ -71,8 +71,8 @@ assert.equal(cluster.summary.distinctSeedCount, 2);
 assert.equal(cluster.summary.distinctDecisionStateCount, 2);
 assert.equal(cluster.summary.allLegalSiblingsProven, false);
 assert.deepEqual(cluster.summary.variedAxes.sort(), [
-  'actorIds', 'actorSides', 'candidateActions', 'hitPoints',
-  'initiativeOrders', 'positions', 'shields', 'skillInventories', 'targetSets'
+  'actorIds', 'actorSides', 'advancedResources', 'candidateActions', 'hitPoints',
+  'initiativeOrders', 'positions', 'shields', 'skillInventories', 'stunTurns', 'targetSets', 'tokens'
 ].sort());
 assert.equal(cluster.independence.status, 'distinct_seed_and_decision_state_signatures_verified');
 assert.equal(cluster.independence.statisticalIndependenceClaimed, false);
