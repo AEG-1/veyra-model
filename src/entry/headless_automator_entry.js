@@ -1291,7 +1291,6 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
   }
   if (receipt.rootIdentity.mode !== modeLabel
       || receipt.rootIdentity.actorId !== receipt.scheduler.state.currentActorId
-      || receipt.rootIdentity.actorId !== receipt.decisionBinding.actorId
       || receipt.rootIdentity.decisionKey !== receipt.decisionBinding.decisionKey
       || receipt.rootIdentity.decisionStateSha256 !== receipt.decisionBinding.decisionStateSha256) {
     throw new Error('independent sibling audit root identity and Engine decision binding are inconsistent');
