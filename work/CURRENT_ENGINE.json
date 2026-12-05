@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r550_validated_pr_open_unmerged",
+  "status": "phase1_r552_validated_pr65_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 after validated R550: expand exact legal-sibling verification across the remaining rule-backed class × mode × skill × resource/availability cells, beginning with canonical supported pairs and quarantining incomplete rows. PR #63 (head 0a61fd53b7075b591c0f4cb5495439bce6fe5cc3) passed GitHub Actions run #824 / 47553957666: 74/74 source identities, deterministic builds/output hashes/syntax, full smoke/equivalence including R511/R550 and the registered Issue #5 arbitrary-actor acceptance test, and the final fail-closed release check. PR remains open and unmerged. Keep matrix baseline 0/6/90/78, complete domains 0/960, Tier 0 roots 0. WPR PR #62 remains separate draft work; no WPR training/calibration/qualification, Strategic Move qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 action-domain completeness: select the next R182-backed pair with a resource name already evidenced but not fully covered by independent root/sibling receipts, prioritize an additional Power Slash pair with the actor's class inventory kept explicitly Tier 1 (do not infer a class-resource map). Build varied, independently bound 5v5 roots and independently reproduce the complete target sibling set; quarantine the exact unproven cases. PR #63 R550 passed run #824; PR #64 R551 passed run #831; PR #65 R552 passed run #835. All three are stacked and remain open/unmerged. Keep matrix 0/6/90/78, 0/960 complete domains, Tier 0 roots 0. Do not train/calibrate/qualify models or activate production.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Expand canonical arbitrary-actor inventory/availability and independent complete sibling proofs across remaining exact rule-backed pairs; keep Tier 1 assumptions and unresolved rows quarantined.",
+        "next": "Continue exact canonical/rule-backed class × mode × skill × resource/availability sibling audits; broaden varied decision roots while keeping actor inventories Tier 1 and unknown domains quarantined.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "resolve exact matrix rows only from canonical/rule-derived evidence"
+        "next": "Use R551 and R552 as scoped sibling-evidence increments; continue unresolved exact skill/resource/mode rows only from R182/R188/R189/R190 rule/evidence sources; no class-resource map inference."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3394,6 +3394,74 @@
       "tier0RootsAdmitted": 0,
       "completeDomains": 0,
       "qualificationEligible": false
+    },
+    "r551R1881v1RootSiblingCohort": {
+      "schema": "veyra.r551.r188_r1v1_root_sibling_cohort.v1",
+      "status": "validated_ci_pr_open_unmerged",
+      "pullRequest": 64,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/64",
+      "branch": "work/phase1-r551-r188-1v1-root-sibling-cohort",
+      "headSha": "f1b1a52ff61e7a2441a9519080b8b47c2accd3a5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "actorSides": [
+        "ally",
+        "enemy"
+      ],
+      "skill": "Judgment Bash",
+      "resource": "Oath",
+      "resourceBefore": 0,
+      "resourceAfter": 25,
+      "resourceMax": 100,
+      "exactSiblingMatches": 3,
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "statisticalIndependenceClaimed": false,
+      "domainCompletenessClaimed": false,
+      "rootAdmissionEnabled": false,
+      "validationRunId": 47554329970
+    },
+    "r552DeathMarkR1825v5SiblingCohort": {
+      "schema": "veyra.r552.death_mark_r182_speed_energy_5v5_sibling_cohort.v1",
+      "status": "validated_ci_pr_open_unmerged",
+      "pullRequest": 65,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/65",
+      "branch": "work/phase1-r552-death-mark-r182-sibling-audit",
+      "headSha": "9d156273d757d39733db4ab5b73254f2a01cc047",
+      "skill": "Death Mark",
+      "actorKitMembership": [
+        "Assassin"
+      ],
+      "resource": "Speed Energy",
+      "resourceBefore": 0,
+      "resourceAfter": 25,
+      "resourceMax": 100,
+      "mode": "5v5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "actorSides": [
+        "ally",
+        "enemy"
+      ],
+      "exactSiblingMatches": 15,
+      "livingEnemyTargetsPerRoot": 5,
+      "wrongResourceControl": "Oath -> zero candidate",
+      "unsupportedModeControl": "1v1 -> zero candidate",
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "riderLifecycleProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "statisticalIndependenceClaimed": false,
+      "domainCompletenessClaimed": false,
+      "rootAdmissionEnabled": false,
+      "validationRunId": 47554732301
     }
   }
 }
