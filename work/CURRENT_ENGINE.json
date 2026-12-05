@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_wpr_annex_a_v2_hardening_and_issue5_root_provider_in_progress",
+  "status": "phase1_r550_validated_pr_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Repair WPR Annex A v2 hardening PR #62: source pins for both changed training modules are now corrected; latest CI reaches the smoke/equivalence job but fails there. Diagnose the exact test assertion/log, verify separate train/model-selection/calibration/final-test root clusters and Annex A v2 calibration/bootstrap/subgroup limits, then pass feature, PR-head and post-merge runs before merge. In parallel, complete Issue #5 actor-bound inventory/availability, scheduler/decision-state binding and legal-sibling completeness; strict finite-positive numeric HP validation remains unmerged. Preserve matrix baseline 0/6/90/78, 0/960 complete, Tier 0 roots 0; do not claim WPR/Strategic Move qualification from Tier 1.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 after validated R550: expand exact legal-sibling verification across the remaining rule-backed class × mode × skill × resource/availability cells, beginning with canonical supported pairs and quarantining incomplete rows. PR #63 (head 0a61fd53b7075b591c0f4cb5495439bce6fe5cc3) passed GitHub Actions run #824 / 47553957666: 74/74 source identities, deterministic builds/output hashes/syntax, full smoke/equivalence including R511/R550 and the registered Issue #5 arbitrary-actor acceptance test, and the final fail-closed release check. PR remains open and unmerged. Keep matrix baseline 0/6/90/78, complete domains 0/960, Tier 0 roots 0. WPR PR #62 remains separate draft work; no WPR training/calibration/qualification, Strategic Move qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1055,27 +1055,29 @@
     "parallelWorkstreams": [
       {
         "id": "wpr-annex-a-v2",
-        "status": "active_pr62",
+        "status": "separate_draft_pr62_parked_while_phase1_active",
         "branch": "work/wpr-annex-a-v2-hardening",
-        "next": "fix smoke/equivalence test failure after correct source pins; verify split invariance, calibration holdout, bootstrap and subgroup thresholds; then rebase/PR validation",
+        "next": "Keep PR #62 separate. Finish Annex A v2 evaluator hardening after the active Phase 1 root/sibling work; preserve locked data splits and thresholds; no training or calibration.",
         "guard": "Plan Annex A v2 immutable; no train/calibrate/qualify or post-hoc threshold changes"
       },
       {
         "id": "issue5-root-provider",
-        "status": "parallel",
+        "status": "active_phase1",
         "issue": 5,
-        "next": "complete canonical arbitrary-actor inventory/availability, exact decision/scheduler binding, full sibling domains and private/unknown/future feature boundary",
+        "next": "Expand canonical arbitrary-actor inventory/availability and independent complete sibling proofs across remaining exact rule-backed pairs; keep Tier 1 assumptions and unresolved rows quarantined.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
         "id": "r511-strict-input-boundaries",
-        "status": "parallel_pending_clean_branch",
-        "next": "strict HP finite-positive numeric guard + Stun knownness integration test; pin exact source hashes",
-        "guard": "no root admission/Tier0 change"
+        "status": "validated_pr63_open_unmerged",
+        "next": "R550 strict HP and Stun knownness passed full CI; continue to adjacent Phase 1 legal-sibling completeness, with no Tier0/root-admission changes.",
+        "guard": "no root admission/Tier0 change",
+        "pullRequest": 63,
+        "validationRunId": 47553957666
       },
       {
         "id": "action-domain-matrix",
-        "status": "parallel",
+        "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
         "next": "resolve exact matrix rows only from canonical/rule-derived evidence"
       },
@@ -3317,7 +3319,10 @@
       "privateFutureValueExposedAsDecisionFeature": false,
       "fullActorInventoryProven": false,
       "allLegalSiblingsProven": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "smokeRegisteredInPr63": true,
+      "acceptanceTestPrHeadValidationRunId": 47553957666,
+      "acceptanceTestExecutionPassed": true
     },
     "wprAnnexAV2HardeningR548": {
       "status": "pr_open_validation_failing",
@@ -3340,7 +3345,7 @@
       "next": "diagnose test-stage failure and verify all locked Annex A v2 data-split/calibration/bootstrap/subgroup requirements; rebase to current main"
     },
     "r511StrictHpValidationR549": {
-      "status": "not_merged_superseded_branches_need_clean_rebase",
+      "status": "superseded_by_validated_r550_pr63",
       "priorBranches": [
         "work/r546-strict-root-hp-validation",
         "work/r547-r511-hp-and-stun-knownness",
@@ -3349,7 +3354,46 @@
       "requiredChange": "R511 root actor admission must require typeof hp==='number', finite and >0; do not accept coercible strings/booleans or non-finite/missing/null/zero/negative values",
       "knownnessCanaryBranch": "work/phase1-provider-stun-knownness-root-canaries",
       "knownnessCanaryFailure": "test asserted omitted unresolved disposition.legalActionCount===0; actual receipt.legalActions array is authoritative",
-      "next": "create one clean branch from current main, combine strict HP validation and Stun knownness tests, remove unsupported legalActionCount assertion, pin source hashes correctly"
+      "next": "create one clean branch from current main, combine strict HP validation and Stun knownness tests, remove unsupported legalActionCount assertion, pin source hashes correctly",
+      "validationPending": false,
+      "validationPassed": true,
+      "pullRequest": 63,
+      "validationRunId": 47553957666
+    },
+    "r550StrictHpStunRootValidation": {
+      "schema": "veyra.r550.r511_strict_hp_stun_root_canaries.v1",
+      "status": "validated_ci_pr_open_unmerged",
+      "branch": "work/phase1-r550-strict-hp-stun-root-validation",
+      "pullRequest": 63,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/63",
+      "headSha": "0a61fd53b7075b591c0f4cb5495439bce6fe5cc3",
+      "sourcePath": "src/entry/headless_automator_entry.js",
+      "tests": [
+        "tests/offline-scheduler-bound-root-r511.cjs",
+        "tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs"
+      ],
+      "changes": [
+        "R511 requires explicit finite positive numeric HP; no Number() coercion",
+        "Offline availability gate preserves Stun missing/null/malformed/zero/positive distinctions",
+        "Native owner-start guard rejects positive and malformed supplied Stun before action generation",
+        "Registers and runs the arbitrary-actor root-provider acceptance test"
+      ],
+      "validation": {
+        "workflowRunId": 47553957666,
+        "workflowRunNumber": 824,
+        "conclusion": "success",
+        "sourceIntegrity": "74/74 passed",
+        "deterministicBuilds": "all three passed",
+        "generatedOutputHashesAndSyntax": "passed",
+        "smokeAndEquivalence": "passed",
+        "releaseBuildFailClosed": "passed"
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "rootAdmissionEnabled": false,
+      "tier0RootsAdmitted": 0,
+      "completeDomains": 0,
+      "qualificationEligible": false
     }
   }
 }
