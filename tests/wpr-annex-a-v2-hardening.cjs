@@ -458,7 +458,7 @@ function makeEvidenceRow(index, overrides = {}) {
   }), error => error.code === 'WPR_V2_FEATURE_SCHEMA_MISMATCH');
 
   const terminalLabelMismatch = makeEvidenceRow(16, {
-    terminalOutcome: { result: 'enemy', decisive: true, outcomeId: 'terminal-16' }
+    terminalOutcome: { result: 'ally', decisive: true, outcomeId: 'terminal-16' }
   });
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
