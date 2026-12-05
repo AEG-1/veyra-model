@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r529_elemental_dominion_r182_source_rider_audit_pending",
+  "status": "phase1_r529_elemental_dominion_r182_source_rider_audit_validated_merged_main_r530_blood_pact_validated",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -93,7 +93,9 @@
     "aegisR448R182CandidateAudit": "passed: four exact Paladin/Oath roots, 180 target/recipient-set candidate combinations, wrong-resource/missing/extra/duplicate/malformed-link canaries; effect activation and shield redirects explicitly not proven",
     "divineBarrierR182": "passed: three exact 5v5 Grace roots, 15 candidates; Oath/1v1 quarantine; explicit source-layer checks; atomic grant and synthetic 20% effect primitive; actual attack outcome/activation not claimed",
     "tauntR182OwnerClockAudit": "passed: 3 positive 5v5 Oath/Rage roots, 15 candidates; Grace/1v1 quarantine; connected-action caster aura fresh-cast and owner-turn expiry; evaded and malformed-state canaries",
-    "rampageHowlR182R421": "passed: 4 distinct Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; 0/75/100 Rage variants; separate 1/2 owner-action effects; evaded full Rage consumes meter without riders; PR-head run 47532262611 and post-merge main run 47532401087"
+    "rampageHowlR182R421": "passed: 4 distinct Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; 0/75/100 Rage variants; separate 1/2 owner-action effects; evaded full Rage consumes meter without riders; PR-head run 47532262611 and post-merge main run 47532401087",
+    "elementalDominionR182SourceRiders": "passed: 4 distinct Tier 1 synthetic roots, 15 exact Arcane Charge 5v5 candidates; Focus and 1v1 quarantined; connected casts apply target outgoing_damage ×0.85 and source_damage_taken ×1.20 bound to the Grand Mage applier for two caster actions; evaded cast applies neither rider but retains +25 resource transition; feature run 47532972385, PR-head run 47533065899, and post-merge main run 47533157599 (main head 19f31cd6e5fad7beca61e5118570c75419c552c4)",
+    "bloodPactR182": "passed in post-merge main run 47533157599: two Paladin/Oath 5v5 roots reproduce 10 exact enemy-target siblings; Grace wrong-resource root quarantined; caster-owned 1.10 exchange_damage modifier persists through owner-turn advancement and expires after two caster applier actions; Tier 1 only"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -113,21 +115,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R529 independently verifies the exact R182 Grand Mage/Arcane Charge 5v5 Elemental Dominion action and its target-side outgoing_damage/source_damage_taken rider pair, including source identity, two applier-action expiry and evasion suppression. Keep Tier 1 synthetic only; wrong resource and 1v1 quarantined. Preserve R522 matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue offline Phase 1 by selecting the next untested, exact R182/R187 source-backed skill/resource pair with an independently checkable candidate domain or Engine effect lifecycle. Do not broaden skill/resource or mode scope. Preserve the R522 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), complete domains 0/960, Tier 0 roots 0; no model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_merged_main_r530_blood_pact_validated",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "159b0545791bc549e411e88630ebc31dba5bdbc6",
-    "sourceIntegrityCI": "74/74 registered source/data hashes passed in R528 PR-head run 47532262611 and post-merge main run 47532401087",
-    "threeDeterministicBuilds": "passed in R528 PR-head run 47532262611 and post-merge main run 47532401087",
-    "generatedOutputHashChecks": "passed in R528 PR-head run 47532262611 and post-merge main run 47532401087",
-    "modularSmokeAndEquivalenceTests": "passed in R528 PR-head run 47532262611 and post-merge main run 47532401087, including the Rampage Howl 5v5 candidate/resource/aura/evasion audit and all prior Phase 1 regressions",
+    "mergedMainCommit": "d1354763f266059184c1e7a9d5e707a2e95b62d2",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R529 PR-head run 47533065899 and subsequent main run 47533157599 (main head 19f31cd6e5fad7beca61e5118570c75419c552c4)",
+    "threeDeterministicBuilds": "passed in R529 PR-head run 47533065899 and subsequent main run 47533157599",
+    "generatedOutputHashChecks": "passed in R529 PR-head run 47533065899 and subsequent main run 47533157599",
+    "modularSmokeAndEquivalenceTests": "passed in R529 PR-head run 47533065899 and subsequent main run 47533157599, including R529 Elemental Dominion and R530 Blood Pact regressions",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -176,8 +178,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "159b0545791bc549e411e88630ebc31dba5bdbc6",
-    "latestPostMergeWorkflowRunId": 47532401087,
+    "latestMergedMainCommit": "d1354763f266059184c1e7a9d5e707a2e95b62d2",
+    "latestPostMergeWorkflowRunId": 47533157599,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -396,10 +398,14 @@
     },
     "r529ElementalDominionAudit": {
       "branch": "work/r529-elemental-dominion-r182-arcane-charge-audit",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "validationPending": false,
+      "pullRequestPending": false,
+      "pullRequest": 41,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/41",
       "testPath": "tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs",
       "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
       "exactPair": {
@@ -408,7 +414,9 @@
         "resource": "Arcane Charge",
         "resourceBefore": 0,
         "resourceAfter": 25,
-        "tokenCost": 8
+        "resourceMax": 100,
+        "tokenCost": 8,
+        "transition": "gain25_consumeAtMax_false"
       },
       "wrongResource": "Focus",
       "oneVOneTested": true,
@@ -417,6 +425,7 @@
           "key": "outgoing_damage",
           "multiplier": 0.85,
           "source": "Elemental Dominion",
+          "applierIdentityBound": true,
           "applierActionDuration": 2
         },
         {
@@ -432,8 +441,49 @@
         "resourceAfter": 25
       },
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "featureBranchValidationRunId": 47532972385,
+      "prHeadValidationRunId": 47533065899,
+      "postMergeValidationRunId": 47533157599,
+      "mergeCommitSha": "d1354763f266059184c1e7a9d5e707a2e95b62d2",
+      "mainValidationCommitSha": "19f31cd6e5fad7beca61e5118570c75419c552c4"
+    },
+    "r530BloodPactAudit": {
+      "commitSha": "19f31cd6e5fad7beca61e5118570c75419c552c4",
+      "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs",
+      "appendedSection": "R530",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "exactPositiveRoots": 2,
+      "exactCandidateCount": 10,
+      "exactPair": {
+        "skill": "Blood Pact",
+        "className": "Paladin",
+        "resource": "Oath",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 5,
+        "transition": "R182 +25 post-action gain"
+      },
+      "wrongResource": "Grace",
+      "effect": {
+        "key": "exchange_damage",
+        "multiplier": 1.1,
+        "recipient": "Paladin caster",
+        "source": "Blood Pact",
+        "applierIdentityBound": true,
+        "applierActionDuration": 2
+      },
+      "ownerTurnAdvancementConsumesEffect": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "validatedInMainWorkflowRunId": 47533157599,
+      "mergeOrPullRequest": "none_recorded"
     }
   },
   "phase1InventoryEvidence": {
@@ -1670,7 +1720,55 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 41,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/41",
+      "featureBranchValidationRunId": 47532972385,
+      "prHeadValidationRunId": 47533065899,
+      "postMergeValidationRunId": 47533157599,
+      "mergeCommitSha": "d1354763f266059184c1e7a9d5e707a2e95b62d2",
+      "mainValidationCommitSha": "19f31cd6e5fad7beca61e5118570c75419c552c4"
+    },
+    "r182BloodPactAuditR530": {
+      "schema": "veyra.r530.blood_pact_r182_exchange_effect_audit.v1",
+      "sourceCommitSha": "19f31cd6e5fad7beca61e5118570c75419c552c4",
+      "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs",
+      "mode": "5v5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "exactPositiveRoots": 2,
+      "exactCandidateCount": 10,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Blood Pact",
+        "className": "Paladin",
+        "resource": "Oath",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 5,
+        "source": "R182"
+      },
+      "wrongResourceRoot": {
+        "resource": "Grace",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "casterEffect": {
+        "key": "exchange_damage",
+        "multiplier": 1.1,
+        "source": "Blood Pact",
+        "applierIdBound": true,
+        "applierActions": 2
+      },
+      "ownerTurnDoesNotConsumeEffect": true,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": false,
+      "validatedInMainWorkflowRunId": 47533157599
     }
   }
 }
