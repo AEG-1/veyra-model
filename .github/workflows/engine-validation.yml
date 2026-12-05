@@ -22,11 +22,11 @@ jobs:
       engine_present: ${{ steps.detect.outputs.engine_present }}
     steps:
       - uses: actions/checkout@v4
-      - name: Detect cumulative R506 Engine
+      - name: Detect cumulative R507 Engine
         id: detect
         shell: bash
         run: |
-          if test -s Veyra_Headless_Automator_R506.cjs; then
+          if test -s Veyra_Headless_Automator_R507.cjs; then
             echo "engine_present=true" >> "$GITHUB_OUTPUT"
           else
             echo "engine_present=false" >> "$GITHUB_OUTPUT"
@@ -40,21 +40,21 @@ jobs:
           test -s docs/ENGINE_AND_SOURCE_CONTRACT.md
           test -s docs/EVIDENCE_AND_QUALIFICATION.md
           test -s work/STATUS.md
-          test -s work/R506_MANIFEST.json
+          test -s work/CURRENT_ENGINE.json
           test ! -e docs/archive
           test ! -e docs/ARCHITECTURE.md
           test ! -e docs/GAME_SOURCE_AND_UI_CONTRACT.md
           test ! -e docs/REPOSITORY_IMPORT.md
       - name: Explain source import gate
         run: |
-          if test -s Veyra_Headless_Automator_R506.cjs; then
-            echo "R506 cumulative Engine source is present; hash and retained suites will run."
+          if test -s Veyra_Headless_Automator_R507.cjs; then
+            echo "R507 cumulative Engine source is present; hash and retained suites will run."
           else
-            echo "::notice::R506 source is not yet imported. Engine tests are intentionally skipped, not reported as passed."
+            echo "::notice::R507 source is not yet imported. Engine tests are intentionally skipped, not reported as passed."
           fi
 
   engine-validation:
-    name: R506 syntax and retained suites
+    name: R507 syntax and retained suites
     needs: repository-preflight
     if: ${{ needs.repository-preflight.outputs.engine_present == 'true' }}
     runs-on: ubuntu-latest
@@ -69,18 +69,18 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const crypto = require('node:crypto');
-          const manifest = JSON.parse(fs.readFileSync('work/R506_MANIFEST.json', 'utf8'));
+          const manifest = JSON.parse(fs.readFileSync('work/CURRENT_ENGINE.json', 'utf8'));
           const hash = path => crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex');
-          const engine = 'Veyra_Headless_Automator_R506.cjs';
+          const engine = 'Veyra_Headless_Automator_R507.cjs';
           const stat = fs.statSync(engine);
-          if (stat.size !== manifest.engine.bytes) throw new Error('R506 byte count mismatch');
-          if (hash(engine) !== manifest.engine.sha256) throw new Error('R506 SHA-256 mismatch');
+          if (stat.size !== manifest.engine.bytes) throw new Error('R507 byte count mismatch');
+          if (hash(engine) !== manifest.engine.sha256) throw new Error('R507 SHA-256 mismatch');
           if (hash('PLAN.md') !== manifest.plan.sha256) throw new Error('Plan 06 SHA-256 mismatch');
-          console.log('R506 and Plan 06 exact identities verified');
+          console.log('R507 and Plan 06 exact identities verified');
           NODE
       - name: Syntax check
-        run: node --check Veyra_Headless_Automator_R506.cjs
-      - name: R506 fast suite
-        run: node Veyra_Headless_Automator_R506.cjs --test fast
-      - name: R506 slow suite
-        run: node Veyra_Headless_Automator_R506.cjs --test slow --shard 1/1
+        run: node --check Veyra_Headless_Automator_R507.cjs
+      - name: R507 fast suite
+        run: node Veyra_Headless_Automator_R507.cjs --test fast
+      - name: R507 slow suite
+        run: node Veyra_Headless_Automator_R507.cjs --test slow --shard 1/1
