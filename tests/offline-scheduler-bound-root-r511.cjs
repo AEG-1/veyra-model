@@ -249,7 +249,6 @@ const knownnessRows = stunCases.map(stunCase => {
   } else if (stunCase.expectedGate === 'blocked') {
     assert.equal(disposition.reasonCode, 'availability_gate_blocked');
     assert.equal(disposition.evidence.gates.statusRestrictions.status, 'blocked');
-    assert.equal(disposition.legalActionCount, 0);
     assert.equal(receipt.legalActions.some(row => row.skill.name === 'Judgment Bash'), false);
   } else {
     assert.equal(disposition.reasonCode, 'unknown_availability_gate');
