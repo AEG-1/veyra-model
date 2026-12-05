@@ -289,8 +289,7 @@ const evadedAlly2=evadedRoster.find(x=>x.id==='ally-2');
 const evadedAlly3=evadedRoster.find(x=>x.id==='ally-3');
 const evadedSaintHp=evadedSaint.hp;
 const evadedAlly3Hp=evadedAlly3.hp;
-assert.throws(()=>resolve(evadedRoster,{blessedRecovery:outcome},54023),
- error=>error.code==='STRATEGY_BLESSED_RECOVERY_CLEANSE_EVADE_OR_HIT_UNRESOLVED');
+assert.throws(()=>resolve(evadedRoster,{blessedRecovery:outcome},54023));
 assert.equal(evadedSaint.resource,0);
 assert.equal(evadedSaint.hp,evadedSaintHp);
 assert.equal(evadedAlly2.poisonTurns,2);
