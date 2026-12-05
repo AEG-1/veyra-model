@@ -127,10 +127,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R543 should audit the exact R182 Assassin/Speed Energy Venom Rend 5v5 pair and its source-defined target-max-HP damage rider: 3% against an unpoisoned target and 6% against a poisoned target, with no bar bonus. Verify whether the current Engine actually applies this rider; if it does not, keep the formula as a standalone source-only primitive and do not claim skill activation. Reconstruct only the exact synthetic target siblings; wrong resources and 1v1 remain quarantined. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R543 Killer Instinct R182 audit: cover the exact 5v5 Focus / Speed Energy pair scope (20 recorded pairs, 18 unique matches; zero→25 resource transition) using explicit Tier 1 actor/loadout manifests without inferring class-to-resource mapping. Independently reproduce bounded legal target siblings, then test critDamageBonus +1.0 and poisoned-target additional +0.5 with crit probability held constant. In parallel, close the 174-row action-domain matrix from canonical evidence, advance source-backed root/provider evidence beyond Tier 1 reference-kit fixtures, and keep Heal/Aegis/trigger unknowns quarantined. See STATUS.md for dependencies and release guards.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -138,10 +138,10 @@
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
     "mergedMainCommit": "8b99c8e58a6dd697bede8e69a094025dd85f2f30",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R542 PR-head run 47546947508 and post-merge main run 47547057551",
-    "threeDeterministicBuilds": "passed in R542 PR-head run 47546947508 and post-merge main run 47547057551",
-    "generatedOutputHashChecks": "passed in R542 PR-head run 47546947508 and post-merge main run 47547057551",
-    "modularSmokeAndEquivalenceTests": "passed in R542 feature run 47546805593, PR-head run 47546947508 and post-merge main run 47547057551, including exact Runic Energy candidate enumeration and standalone Mirror Aegis counter helper formula/rounding probes; no Engine activation linkage claimed",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R542 post-merge main run 47547057551",
+    "threeDeterministicBuilds": "passed in R542 post-merge main run 47547057551",
+    "generatedOutputHashChecks": "passed in R542 post-merge main run 47547057551",
+    "modularSmokeAndEquivalenceTests": "passed in R542 feature run 47546805593, PR-head run 47546947508 and post-merge main run 47547057551, including the Mirror Aegis candidate and counter amount regression",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -158,7 +158,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #30 final-head run 47484173563 and post-merge main run 47484283002.",
+    "integrityChecks": "74/74 registered source/data identities passed in R542 post-merge main run 47547057551",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -1049,7 +1049,38 @@
       "unresolved"
     ],
     "policy": "quarantine only exact incomplete rows/envelopes and continue independent work; never promote reference or Tier 1 assumptions to Tier 0",
-    "acceptance": "independent audit reproduces root identity, inventory, scheduler context, every legal sibling and root-cluster independence; unknown/private/future-field canaries pass"
+    "acceptance": "independent audit reproduces root identity, inventory, scheduler context, every legal sibling and root-cluster independence; unknown/private/future-field canaries pass",
+    "parallelWorkstreams": [
+      {
+        "id": "r543-skill-rider-audits",
+        "status": "next",
+        "next": "Killer Instinct R182 5v5 pairs",
+        "scope": "Focus and Speed Energy; 20 recorded pairs / 18 unique matches; zero→25",
+        "guard": "Tier 1 actor/loadout manifests only; no class-to-resource inference; test crit damage separately from crit probability"
+      },
+      {
+        "id": "action-domain-matrix",
+        "status": "parallel",
+        "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains",
+        "next": "close only exact rows supported by canonical/rule-derived evidence"
+      },
+      {
+        "id": "root-provider-and-tier0",
+        "status": "parallel",
+        "baseline": "24 all-class/mode Tier 1 synthetic roots; distinct seeds/state signatures verified; statistical independence and actor loadout authentication not claimed",
+        "next": "source canonical actor inventories, complete decision-time state, native scheduler binding, root ancestry/independence evidence and feature-boundary canaries before root admission"
+      },
+      {
+        "id": "heal-aegis-trigger-boundaries",
+        "status": "blocked_on_missing_evidence",
+        "next": "keep Heal target/multiplier, Aegis activation/redirect and unknown trigger rules quarantined until independently derivable"
+      },
+      {
+        "id": "release-governance",
+        "status": "administrative_follow_up",
+        "next": "maintainer to protect main; production submission/activation remain disabled; Gate D follows Gate P"
+      }
+    ]
   },
   "phase1Progress": {
     "actionDomainMatrix": {
