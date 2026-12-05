@@ -901,11 +901,11 @@
       "mergeCommitSha": "f81ea689d673e73141037ca072ffa2750c716d66"
     },
     "r540BlessedRecoveryAudit": {
-      "branch": "work/r540-blessed-recovery-r182-outcome-contract-audit",
+      "branch": "work/r540-blessed-recovery-r182-outcome-contract-audit-v2",
       "testPath": "tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs",
       "validationPending": true,
       "pullRequestPending": true,
-      "rootCount": 4,
+      "rootCount": 5,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
       "exactPair": {
@@ -935,7 +935,13 @@
       "recipientSelectionProven": false,
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "missingEventOutcomeRoot": {
+        "resource": "Grace",
+        "targetMetadataOutcomeMissing": true,
+        "candidates": 0,
+        "unresolved": true
+      }
     }
   },
   "phase1InventoryEvidence": {
@@ -2774,9 +2780,9 @@
       "schema": "veyra.r540.blessed_recovery_r182_r453_outcome_contract_audit.v1",
       "testPath": "tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs",
       "mode": "5v5",
-      "rootCount": 4,
-      "distinctSeeds": 4,
-      "distinctDecisionStates": 4,
+      "rootCount": 5,
+      "distinctSeeds": 5,
+      "distinctDecisionStates": 5,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
       "candidatesPerPositiveRoot": 5,
@@ -2825,7 +2831,14 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": true,
+      "branch": "work/r540-blessed-recovery-r182-outcome-contract-audit-v2",
+      "missingEventOutcomeRoot": {
+        "resource": "Grace",
+        "targetMetadataOutcomeMissing": true,
+        "candidates": 0,
+        "unresolved": true
+      }
     }
   }
 }
