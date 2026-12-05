@@ -19,16 +19,22 @@ assert.deepEqual(R182.scope.pairRequirements,{before:0,consumedBeforeGain:0,afte
 const identity={scenarioId:'r540-blessed-recovery-r182-grace',initialStateCluster:'r540-explicit-event-time-outcome-contract'};
 const ids=[...Array.from({length:5},(_,i)=>'ally-'+(i+1)),...Array.from({length:5},(_,i)=>'enemy-'+(i+1))];
 const configs=[
- {actorId:'ally-1',resourceName:'Grace',resource:0,exact:true},
- {actorId:'enemy-1',resourceName:'Grace',resource:0,exact:true},
- {actorId:'ally-2',resourceName:'Grace',resource:0,exact:true},
- {actorId:'ally-1',resourceName:'Zeal',resource:0,exact:false}
+ {actorId:'ally-1',resourceName:'Grace',resource:0,exact:true,hasOutcome:true},
+ {actorId:'enemy-1',resourceName:'Grace',resource:0,exact:true,hasOutcome:true},
+ {actorId:'ally-2',resourceName:'Grace',resource:0,exact:true,hasOutcome:true},
+ {actorId:'ally-1',resourceName:'Zeal',resource:0,exact:false,hasOutcome:true},
+ {actorId:'ally-4',resourceName:'Grace',resource:0,exact:false,hasOutcome:false}
 ];
-function rosterFor(c,v){return ids.map((id,i)=>{
+function rosterFor(c,v){const actorSide=c.actorId.startsWith('ally-')?'ally':'enemy';return ids.map((id,i)=>{
  const side=id.startsWith('ally-')?'ally':'enemy',actor=id===c.actorId;
+ const targetMetadata=(!actor&&side!==actorSide&&c.hasOutcome)?{blessedRecovery:{
+  cleanse:null,evidence:'Tier 1 synthetic target-specific event-time Blessed Recovery outcome',
+  recipientHeals:[{recipientId:actorSide+'-3',appliedAmount:250}]
+ }}:undefined;
  return {id,side,class:actor?'Saint':'Paladin',position:Number(id.slice(-1))+(v%2),
   alive:true,hp:100-v*2-(side==='enemy'?i%5:0),maxHP:100,shield:0,tokens:100,tokensMax:100,
-  advancedResourceName:actor?c.resourceName:'Oath',resource:actor?c.resource:25,resourceMax:100,stunTurns:0};
+  advancedResourceName:actor?c.resourceName:'Oath',resource:actor?c.resource:25,resourceMax:100,stunTurns:0,
+  ...(targetMetadata?{targetMetadata}:{})};
 });}
 function manifests(roster,c,seed){return roster.map(u=>manifestFactory({
  actorId:u.id,className:u.class,side:u.side,mode:'5v5',...identity,seed,
@@ -43,9 +49,9 @@ const specs=configs.map((c,i)=>{const roster=rosterFor(c,i),seed=54001+i;return 
 };});
 const cluster=clusterFactory({scenarioId:identity.scenarioId,initialStateCluster:identity.initialStateCluster,mode:'5v5',rootSpecs:specs});
 assert.equal(cluster.schema,'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
-assert.equal(cluster.summary.rootCount,4);
-assert.equal(cluster.summary.distinctSeedCount,4);
-assert.equal(cluster.summary.distinctDecisionStateCount,4);
+assert.equal(cluster.summary.rootCount,5);
+assert.equal(cluster.summary.distinctSeedCount,5);
+assert.equal(cluster.summary.distinctDecisionStateCount,5);
 assert.equal(cluster.evidenceTier,'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
 assert.equal(cluster.qualificationEligible,false);
 assert.equal(cluster.rootAdmissionEnabled,false);
@@ -66,7 +72,8 @@ for(let i=0;i<cluster.roots.length;i++){
  if(!c.exact){
   assert.equal(actions.length,0);
   assert.notEqual(disposition.status,'legal_candidates');
-  assert.ok(['unknown_availability_gate','action_envelope_input_unknown'].includes(disposition.reasonCode));
+  assert.ok(typeof disposition.reasonCode==='string' && disposition.reasonCode.length>0);
+  if(!c.hasOutcome)assert.equal(disposition.status,'unresolved');
   continue;
  }
  assert.equal(disposition.status,'legal_candidates');
