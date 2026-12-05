@@ -111,7 +111,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Inspect Taunt under its exact R182 Oath/Rage 5v5 pair. Reconstruct target domain and validate the caster-owned aura clock against scheduler/owner-action sequencing, including two-owner-action duration, fresh-cast guard and skip-next-owner-end behavior. Quarantine unsupported target/mode inputs. Preserve 174 matrix classifications 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R527 audits Taunt's exact R182 Oath/Rage 5v5 action candidates and caster-owned one-owner-action aura timing. Forced enemy target redirection is not claimed because native scheduler/catalog do not consume Taunt state for target choice. Continue only with exact rule-backed candidate/effect domains; keep unsupported target routing, Heal and generic support quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_merged_main",
@@ -320,6 +320,26 @@
       "testPath": "tests/independent-sibling-audit-radiant-guard-r526.cjs",
       "validationPending": false,
       "pullRequestPending": false
+    },
+    "r527TauntAudit": {
+      "branch": "work/r527-taunt-r182-owner-clock-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-taunt-r182-r527.cjs",
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "wrongResourceRoot": 1,
+      "oneVOneNegativeScopeTested": true,
+      "tauntAura": {
+        "owner": "caster",
+        "turns": 1,
+        "freshCastSkipOwnerEnd": true,
+        "expiresAt": "caster_owner_action_end_after_full_opposing_turn"
+      },
+      "evadedTauntAppliesAura": false,
+      "forcedTargetRedirectionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
     }
   },
   "phase1InventoryEvidence": {
@@ -1371,6 +1391,48 @@
       "pullRequest": 37,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/37",
       "mergeCommitSha": "6cba8ac5f79d82431f18bf113e03e2929cfbc27c"
+    },
+    "r182TauntAuditR527": {
+      "schema": "veyra.r527.taunt_r182_owner_clock_audit.v1",
+      "testPath": "tests/independent-sibling-audit-taunt-r182-r527.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactResourceNames": [
+        "Oath",
+        "Rage"
+      ],
+      "wrongResourceRoot": {
+        "resource": "Grace",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "casterOwnedAura": {
+        "turns": 1,
+        "freshCastSkipOwnerEnd": true,
+        "source": "Taunt",
+        "expiryClock": "caster_owner_action_end_after_full_opposing_turn"
+      },
+      "opposingOwnerTurnPreservesAura": true,
+      "evadedActionAppliesAura": false,
+      "malformedClockStateRejected": true,
+      "forcedTargetRedirectionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
