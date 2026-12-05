@@ -193,7 +193,7 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
         const resourceScopes = allResourceScopes.filter(scope => scope.mode === mode)
           .map(scope => structuredClone(scope));
         let resourceReadiness;
-        if (skill.ultimate === true) {
+        if (skill.ult === true) {
           resourceReadiness = {
             status: 'not_applicable',
             evidence: 'Ultimate resource readiness is evaluated by the separate native 100/100 ultimateReadiness gate'
