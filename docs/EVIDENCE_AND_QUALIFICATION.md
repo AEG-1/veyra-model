@@ -15,8 +15,8 @@ A sweep grid is not an observed probability distribution. Preserve absent, expli
 ## Gate interpretation
 
 - **Gate A — Strategic Move:** complete canonical legal-action roots, counterfactual/rollout outcomes and independent decision-quality evaluation.
-- **Gate B Stage 1 — synthetic tournament:** paired held-out Engine-generated roots; simulator-relative evidence only.
-- **Gate B Stage 2 — source-backed Strategic Move Elo:** only source-admitted evidence after Gate D provenance, replay and reconciliation requirements are satisfied.
+- **[SKIPPED — DEFERRED RESEARCH] Gate B Stage 1 — synthetic tournament:** paired held-out Engine-generated roots; simulator-relative evidence only. Deferral is scheduling only; Section 7.6 acceptance remains mandatory for Gate Q.
+- **[SKIPPED — DEFERRED RESEARCH] Gate B Stage 2 — source-backed Strategic Move Elo:** only source-admitted evidence after Gate D provenance, replay and reconciliation requirements are satisfied. Deferral is scheduling only; Gate D cannot close before Stage 2 is eventually completed.
 - **Gate C — WPR:** final WPR qualification uses Annex A V2; weaker legacy results are not an alternate final route.
 - **Gate Q — V2 final-engine quality:** all applicable WPR, Strategic Move, tournament, correctness, runtime and lifecycle requirements pass across all six canonical population cells for the same frozen artifact identities.
 - **Gate P — production readiness:** deployable, tested and reversible package; it does not authorize live action submission.
@@ -34,12 +34,12 @@ Use the [deferred Engine/Gate D source contract](ENGINE_AND_SOURCE_CONTRACT.md) 
 
 As recorded in [current work status](../work/STATUS.md), the 74-module R508 modular source is merged and the post-merge GitHub workflow passed source integrity, all three deterministic builds, generated-output hashes, the modular smoke/equivalence suite (including the inventory-provenance guard) and the fail-closed release check. The original monolith's 107/107 fast and 76/76 slow suites remain local-only because the monolith is not stored in the repository.
 
-**Active work is Plan 06 Phase 1, not live-source intake.** Complete the 12-class × 1v1/5v5 × action × resource/availability matrix, Engine-owned arbitrary-actor offline provider and decision-bound root generator using canonical rules and known synthetic state. Classify every row `complete`, `conditional`, `synthetic-assumption-only` or `unresolved`; quarantine only affected rows and continue independent work. Bind scheduler/initiative/phase and complete decision-time state, generate independent root clusters/seeds and enumerate every legal sibling. Plan 06 §2.10 explicitly says this work does not wait for captures; do not open the pinned dataset before Gate D (after Gate P).
+**Current work is Product Architecture and Gate Map (Plan 06 §§4–5).** The immediate deliverable is an implementation-facing architecture and a dependency-aware gate map derived from the locked plan. Gate B Stage 1 and Stage 2 are **[SKIPPED — DEFERRED RESEARCH]** for now; they are not passed or waived, and their acceptance requirements remain intact. Section 6 Phases 1 and 2 are unchanged and are not marked skipped.
 
-The 960-profile matrix currently remains Tier 1 diagnostic-only (6,963 candidate rows, 4,810 unresolved, 752 excluded); complete candidate domains remain 0/960 and Tier 0 roots admitted remain zero. These are implementation gaps to close through Phase 1 rule-derived work, not a request to pause for external capture. No model fit, calibration, promotion or qualification gate is claimed. Production submission and activation remain hard-locked.
+The 960-profile matrix remains Tier 1 diagnostic-only (6,963 candidate rows, 4,810 unresolved, 752 excluded); complete candidate domains remain 0/960 and Tier 0 roots admitted remain zero. These are recorded implementation boundaries, not qualifications. No model fit, calibration, promotion or qualification gate is claimed. Production submission and activation remain hard-locked.
 
 ## Provenance
 
 - Original LOCKED-05 source plan SHA-256: `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
-- Locked Operating Plan 06 SHA-256: `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`.
+- Locked Operating Plan 06 SHA-256: `6db94ffce472abb3c5d96bb64e8a3973eb98def89b4e48772067b8ab7781b521`.
 - The original LOCKED-05 hash is lineage provenance only. Plan 06 remains the sole active authority.
