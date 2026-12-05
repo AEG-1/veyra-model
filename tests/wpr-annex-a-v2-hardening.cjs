@@ -348,7 +348,16 @@ function makeEvidenceRow(index, overrides = {}) {
     rawP: 0.5,
     cluster: 'root-' + index,
     classId: 'Archer',
-    subgroupDimensions: { classId: 'Archer' },
+    subgroupDimensions: {
+      classId: 'Archer',
+      rosterSize: 1,
+      aliveCount: { ally: 1, enemy: 1 },
+      controllerCounts: {
+        ally: { engine: 1, gameAi: 0, player: 0 },
+        enemy: { engine: 0, gameAi: 1, player: 0 }
+      },
+      supportedState: 'standard'
+    },
     rootSha256: digest({ root: index }),
     features: { rawProbability: 0.5 },
     featureVectorSha256: digest({ rawProbability: 0.5 }),
@@ -486,8 +495,17 @@ function makeEvidenceRow(index, overrides = {}) {
   const finalRows = Array.from({ length: 4 }, (_, index) => makeEvidenceRow(20 + index));
   const splitSha = 'a'.repeat(64);
   const subgroupCore = {
-    predeclaredStrataIds: ['archer-class'],
-    strataDefinitions: [{ stratumId: 'archer-class', equals: { classId: 'Archer' } }],
+    predeclaredStrataIds: ['alive-standard','archer-class','controller-standard','roster-one','state-standard'],
+    strataDefinitions: [
+      { stratumId: 'alive-standard', equals: { aliveCount: { ally: 1, enemy: 1 } } },
+      { stratumId: 'archer-class', equals: { classId: 'Archer' } },
+      { stratumId: 'controller-standard', equals: { controllerCounts: {
+        ally: { engine: 1, gameAi: 0, player: 0 },
+        enemy: { engine: 0, gameAi: 1, player: 0 }
+      } } },
+      { stratumId: 'roster-one', equals: { rosterSize: 1 } },
+      { stratumId: 'state-standard', equals: { supportedState: 'standard' } }
+    ],
     finalHoldoutSplitSha256: splitSha,
     predeclaredBeforeFinalHoldout: true,
     allApplicableStrataEnumerated: true,
@@ -496,8 +514,14 @@ function makeEvidenceRow(index, overrides = {}) {
   const subgroupManifest = { ...subgroupCore, sha256: digest(subgroupCore) };
   const normalizedFinalRows = finalRows.map(row => ({ ...row, unclippedP: row.p }));
   const subgroup = gate.evaluateWprSubgroupsV2({
-    predeclaredStrataIds: ['archer-class'],
-    subgroups: [{ stratumId: 'archer-class', rows: finalRows }],
+    predeclaredStrataIds: subgroupCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'alive-standard', rows: finalRows },
+      { stratumId: 'archer-class', rows: finalRows },
+      { stratumId: 'controller-standard', rows: finalRows },
+      { stratumId: 'roster-one', rows: finalRows },
+      { stratumId: 'state-standard', rows: finalRows }
+    ],
     subgroupManifest,
     finalHoldoutRows: normalizedFinalRows,
     finalHoldoutSplitSha256: splitSha
@@ -508,8 +532,14 @@ function makeEvidenceRow(index, overrides = {}) {
   const altered = finalRows.map(row => ({ ...row }));
   altered[0].p = 0.99;
   assert.throws(() => gate.evaluateWprSubgroupsV2({
-    predeclaredStrataIds: ['archer-class'],
-    subgroups: [{ stratumId: 'archer-class', rows: altered }],
+    predeclaredStrataIds: subgroupCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'alive-standard', rows: altered },
+      { stratumId: 'archer-class', rows: altered },
+      { stratumId: 'controller-standard', rows: altered },
+      { stratumId: 'roster-one', rows: altered },
+      { stratumId: 'state-standard', rows: altered }
+    ],
     subgroupManifest,
     finalHoldoutRows: normalizedFinalRows,
     finalHoldoutSplitSha256: splitSha
@@ -518,15 +548,21 @@ function makeEvidenceRow(index, overrides = {}) {
   const rosterRows = finalRows.map((row, index) => {
     const updated = {
       ...row,
-      subgroupDimensions: { classId: 'Archer', rosterSize: index < 2 ? 4 : 5 }
+      subgroupDimensions: { ...row.subgroupDimensions, rosterSize: index < 2 ? 4 : 5 }
     };
     updated.rowSha256 = gate.finalHoldoutRowSha256V2(updated);
     return updated;
   });
   const normalizedRosterRows = rosterRows.map(row => ({ ...row, unclippedP: row.p }));
   assert.throws(() => gate.evaluateWprSubgroupsV2({
-    predeclaredStrataIds: ['archer-class'],
-    subgroups: [{ stratumId: 'archer-class', rows: rosterRows }],
+    predeclaredStrataIds: subgroupCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'alive-standard', rows: rosterRows },
+      { stratumId: 'archer-class', rows: rosterRows },
+      { stratumId: 'controller-standard', rows: rosterRows },
+      { stratumId: 'roster-one', rows: rosterRows },
+      { stratumId: 'state-standard', rows: rosterRows }
+    ],
     subgroupManifest,
     finalHoldoutRows: normalizedRosterRows,
     finalHoldoutSplitSha256: splitSha
@@ -535,34 +571,63 @@ function makeEvidenceRow(index, overrides = {}) {
 
   const rosterCore = {
     ...subgroupCore,
-    predeclaredStrataIds: ['archer-class','roster-five','roster-four'],
+    predeclaredStrataIds: ['alive-standard','archer-class','controller-standard','roster-five','roster-four','state-standard'],
     strataDefinitions: [
+      { stratumId: 'alive-standard', equals: { aliveCount: { ally: 1, enemy: 1 } } },
       { stratumId: 'archer-class', equals: { classId: 'Archer' } },
+      { stratumId: 'controller-standard', equals: { controllerCounts: {
+        ally: { engine: 1, gameAi: 0, player: 0 },
+        enemy: { engine: 0, gameAi: 1, player: 0 }
+      } } },
       { stratumId: 'roster-five', equals: { rosterSize: 5 } },
-      { stratumId: 'roster-four', equals: { rosterSize: 4 } }
+      { stratumId: 'roster-four', equals: { rosterSize: 4 } },
+      { stratumId: 'state-standard', equals: { supportedState: 'standard' } }
     ]
   };
   const rosterManifest = { ...rosterCore, sha256: digest(rosterCore) };
+  const missingDimensionRow = { ...finalRows[0], subgroupDimensions: {
+    ...finalRows[0].subgroupDimensions, controllerCounts: undefined
+  } };
+  delete missingDimensionRow.subgroupDimensions.controllerCounts;
+  missingDimensionRow.rowSha256 = gate.finalHoldoutRowSha256V2(missingDimensionRow);
+  assert.throws(() => gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: subgroupCore.predeclaredStrataIds,
+    subgroups: subgroupCore.predeclaredStrataIds.map(stratumId => ({
+      stratumId, rows: [missingDimensionRow]
+    })),
+    subgroupManifest,
+    finalHoldoutRows: [{ ...missingDimensionRow, unclippedP: missingDimensionRow.p }],
+    finalHoldoutSplitSha256: splitSha
+  }), error => error.code === 'WPR_V2_SUBGROUP_DIMENSION_MISSING',
+  'unsupported or missing subgroup dimensions must not be silently omitted');
+
   const completeRosterSubgroups = gate.evaluateWprSubgroupsV2({
     predeclaredStrataIds: rosterCore.predeclaredStrataIds,
     subgroups: [
+      { stratumId: 'alive-standard', rows: rosterRows },
       { stratumId: 'archer-class', rows: rosterRows },
+      { stratumId: 'controller-standard', rows: rosterRows },
       { stratumId: 'roster-four', rows: rosterRows.slice(0, 2) },
-      { stratumId: 'roster-five', rows: rosterRows.slice(2, 4) }
+      { stratumId: 'roster-five', rows: rosterRows.slice(2, 4) },
+      { stratumId: 'state-standard', rows: rosterRows }
     ],
     subgroupManifest: rosterManifest,
     finalHoldoutRows: normalizedRosterRows,
     finalHoldoutSplitSha256: splitSha
   });
-  assert.equal(completeRosterSubgroups.strata.length, 3);
-  assert.equal(completeRosterSubgroups.descriptiveOnlyStrataCount, 3);
+  assert.equal(completeRosterSubgroups.strata.length, 6);
+  assert.equal(completeRosterSubgroups.descriptiveOnlyStrataCount, 6);
+  assert.equal(completeRosterSubgroups.strata[0].missingness.rosterSize.missing, 0);
 
   assert.throws(() => gate.evaluateWprSubgroupsV2({
     predeclaredStrataIds: rosterCore.predeclaredStrataIds,
     subgroups: [
+      { stratumId: 'alive-standard', rows: rosterRows },
       { stratumId: 'archer-class', rows: rosterRows },
+      { stratumId: 'controller-standard', rows: rosterRows },
       { stratumId: 'roster-four', rows: rosterRows.slice(0, 2) },
-      { stratumId: 'roster-five', rows: [rosterRows[0], rosterRows[2]] }
+      { stratumId: 'roster-five', rows: [rosterRows[0], rosterRows[2]] },
+      { stratumId: 'state-standard', rows: rosterRows }
     ],
     subgroupManifest: rosterManifest,
     finalHoldoutRows: normalizedRosterRows,
