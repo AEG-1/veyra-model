@@ -212,11 +212,10 @@ const zeroDisposition = judgmentDisposition(stunZero);
 assert.equal(zeroDisposition.status, 'legal_candidates');
 assert.ok(zeroDisposition.legalActionCount > 0,
   'explicit zero Stun must allow the otherwise-qualified native Judgment Bash action');
-const stunPositive = makeStunReceipt({ label: 'positive', stunValue: 1, seed: 55002 });
-const positiveDisposition = judgmentDisposition(stunPositive);
-assert.equal(positiveDisposition.status, 'excluded');
-assert.equal(positiveDisposition.reasonCode, 'availability_gate_blocked');
-assert.equal(positiveDisposition.evidence.gates.statusRestrictions.status, 'blocked');
+assert.throws(() => makeStunReceipt({
+  label: 'positive', stunValue: 1, seed: 55002
+}), error => error.code === 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+'positive integer Stun is rejected by the native owner-start preparation boundary');
 
 const stunMissing = makeStunReceipt({ label: 'missing', stunPresent: false, seed: 55003 });
 const missingDisposition = judgmentDisposition(stunMissing);
@@ -239,21 +238,18 @@ assert.equal(nullDisposition.status, 'unresolved');
 assert.equal(nullDisposition.evidence.gates.statusRestrictions.status, 'unknown');
 assert.match(nullDisposition.evidence.gates.statusRestrictions.reason, /explicitly null/);
 
-const stunFalse = makeStunReceipt({ label: 'false', stunValue: false, seed: 55006 });
-const falseDisposition = judgmentDisposition(stunFalse);
-assert.equal(falseDisposition.status, 'unresolved');
-assert.equal(falseDisposition.evidence.gates.statusRestrictions.status, 'unknown');
-assert.match(falseDisposition.evidence.gates.statusRestrictions.reason, /malformed/);
-
-const stunNegative = makeStunReceipt({ label: 'negative', stunValue: -1, seed: 55007 });
-const negativeDisposition = judgmentDisposition(stunNegative);
-assert.equal(negativeDisposition.status, 'unresolved');
-assert.equal(negativeDisposition.evidence.gates.statusRestrictions.status, 'unknown');
-
-const stunNumericString = makeStunReceipt({ label: 'string', stunValue: '0', seed: 55008 });
-const stringDisposition = judgmentDisposition(stunNumericString);
-assert.equal(stringDisposition.status, 'unresolved');
-assert.equal(stringDisposition.evidence.gates.statusRestrictions.status, 'unknown');
+for (const [label, stunValue, seed] of [
+  ['false', false, 55006],
+  ['negative', -1, 55007],
+  ['string', '0', 55008],
+  ['fraction', 0.5, 55009],
+  ['NaN', NaN, 55010],
+  ['Infinity', Infinity, 55011]
+]) {
+  assert.throws(() => makeStunReceipt({ label, stunValue, seed }),
+    error => error.code === 'STRATEGY_STUN_STATE_INVALID',
+    'native Stun boundary must reject malformed supplied value: ' + label);
+}
 
 assert.notEqual(stunMissing.rootIdentity.decisionStateSha256,
   stunUndefined.rootIdentity.decisionStateSha256,
@@ -264,18 +260,6 @@ assert.notEqual(stunUndefined.rootIdentity.decisionStateSha256,
 assert.notEqual(stunNull.rootIdentity.decisionStateSha256,
   stunZero.rootIdentity.decisionStateSha256,
   'explicit null and numeric zero Stun states must have distinct root identities');
-assert.notEqual(stunFalse.rootIdentity.decisionStateSha256,
-  stunZero.rootIdentity.decisionStateSha256,
-  'boolean false and numeric zero Stun states must have distinct root identities');
-assert.throws(() => makeStunReceipt({
-  label: 'nan', stunValue: NaN, seed: 55009
-}), error => error.code === 'STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
-'non-finite Stun values must fail decision-state binding rather than collapse to null');
-assert.throws(() => makeStunReceipt({
-  label: 'infinity', stunValue: Infinity, seed: 55010
-}), error => error.code === 'STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
-'non-finite Stun values must fail decision-state binding rather than be coerced');
-
 console.log('R550 Phase 1 root canaries passed: finite-positive numeric HP only; Stun zero/positive/missing/undefined/null/false/string/negative and non-finite handling remain explicit and root-bound; root admission remains disabled');
 
 console.log('scheduler-bound root receipt tests passed; cycle snapshot, phase and full actor state are decision-bound; admission remains disabled');
