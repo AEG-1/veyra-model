@@ -108,7 +108,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 only where exact source/rule target, availability and effect contracts can support complete independent legal-sibling reconstruction. Keep Heal unresolved until both its full pre_poison multiplier and target/rider domain are independently derived; generic support and Aegis remain quarantined. Preserve the validated 174-row R509 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), all 12 bounded Tier 1 5v5 class fixtures, R517 Revive and R518 Heal canaries. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R523 adds bounded R187 Sanctified Breach 5v5 support audit. Continue Phase 1 only where canonical target/effect/availability rules support independent reconstruction; keep Heal, generic support outside R187 and Aegis quarantined. Preserve matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains remain 0/960 and Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_row_audit_merged_main",
@@ -259,6 +259,23 @@
       "validationConclusion": "success",
       "validationPending": false,
       "mergePending": false
+    },
+    "r523SanctifiedBreachAudit": {
+      "branch": "work/r523-sanctified-breach-r187-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-sanctified-breach-r523.cjs",
+      "rootCount": 5,
+      "exactSupportRoots": 2,
+      "exactReturnedSupportCandidates": 2,
+      "exactRecipientChecks": 10,
+      "quarantinedNegativeCases": [
+        "wrong_resource",
+        "party_armor_pen_active",
+        "only_four_living_party_recipients"
+      ],
+      "scope": "R187 5v5 only, explicit Grace/Zeal and zero/100 resource start",
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
     }
   },
   "phase1InventoryEvidence": {
@@ -1031,6 +1048,55 @@
       "exactReturnedSiblings": 185,
       "wrongResourceQuarantineCases": 3,
       "validationConclusion": "all constituent PR and post-merge main CI runs passed"
+    },
+    "r187SanctifiedBreachSupportAuditR523": {
+      "schema": "veyra.r523.r187_sanctified_breach_support_audit.v1",
+      "testPath": "tests/independent-sibling-audit-sanctified-breach-r523.cjs",
+      "mode": "5v5",
+      "rootCount": 5,
+      "distinctSeeds": 5,
+      "distinctDecisionStates": 5,
+      "exactRoots": 2,
+      "exactSupportCandidates": 2,
+      "exactRecipientChecks": 10,
+      "exactScope": {
+        "resourceNames": [
+          "Grace",
+          "Zeal"
+        ],
+        "resourceBefore": 0,
+        "resourceConsumedBeforeGain": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 3,
+        "actionKind": "support",
+        "effect": "party_armor_penetration",
+        "buffRate": 0.1,
+        "durationFullTurns": 1,
+        "recipientCount": 5,
+        "expiryClock": "recipient_owner_turn"
+      },
+      "negativeCases": [
+        {
+          "case": "wrong_resource",
+          "expected": "quarantined"
+        },
+        {
+          "case": "party_armor_pen_active",
+          "expected": "quarantined"
+        },
+        {
+          "case": "only_four_living_party_recipients",
+          "expected": "quarantined"
+        }
+      ],
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "statisticalIndependenceClaimed": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
