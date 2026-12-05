@@ -414,26 +414,125 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
   return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
 }
 
-function applyWprCalibration(rawProbability, calibration) {
-  const x = probabilityLogit(rawProbability);
-  if (calibration.kind === 'cluster_cross_fitted_identity_fallback') return rawProbability;
-  if (calibration.kind === 'cluster_cross_fitted_isotonic') {
-    const knots = calibration.knots;
-    if (!Array.isArray(knots) || !knots.length) fail('isotonic WPR calibration knots are missing');
-    if (x <= knots[0].x) return knots[0].p;
-    if (x >= knots[knots.length - 1].x) return knots[knots.length - 1].p;
-    let rightIndex = 1;
-    while (rightIndex < knots.length && knots[rightIndex].x < x) rightIndex++;
-    const left = knots[rightIndex - 1], right = knots[rightIndex];
-    const span = right.x - left.x;
-    const fraction = span > 0 ? (x - left.x) / span : 0;
-    return Math.min(1 - 1e-6, Math.max(1e-6, left.p + fraction * (right.p - left.p)));
+function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
+  if (!['platt', 'isotonic'].includes(method)) fail('WPR calibration method must be platt or isotonic');
+  if (!model || !Array.isArray(rollouts) || !rollouts.length) {
+    fail('a frozen WPR model and a separate calibration rollout partition are required',
+      'SELFPLAY_WPR_HELDOUT_CALIBRATION_INPUT_MISSING');
   }
-  if (calibration.kind !== 'cluster_cross_fitted_platt') fail('unsupported WPR calibration kind');
-  return logisticSigmoid(calibration.coefficients.intercept + calibration.coefficients.slope * x);
+  // The frozen model is the only predictor used to construct calibration
+  // probabilities. This partition is not used to refit the WPR coefficients.
+  Learning.evaluateWpr({ model, rollouts });
+  const clusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
+  if (clusters.length < 10) {
+    fail('held-out WPR calibration requires at least ten independent calibration roots',
+      'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
+  }
+  const outcomes = rollouts.filter(row => row.outcome !== 'draw').map(row => ({
+    cluster: row.initialStateCluster,
+    x: probabilityLogit(Learning.predictWpr(model, row.features)),
+    y: row.outcome === 'ally' ? 1 : 0
+  }));
+  if (outcomes.length < 20 || new Set(outcomes.map(row => row.y)).size !== 2) {
+    fail('held-out WPR calibration requires at least 20 binary outcomes and both classes',
+      'SELFPLAY_WPR_CALIBRATION_OUTCOMES_INSUFFICIENT');
+  }
+  const perCluster = new Map();
+  for (const row of outcomes) perCluster.set(row.cluster, (perCluster.get(row.cluster) || 0) + 1);
+  const totalClusters = perCluster.size;
+  if (totalClusters < 10) {
+    fail('held-out WPR calibration requires ten represented binary-outcome roots',
+      'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
+  }
+  const weighted = outcomes.map(row => ({
+    ...row,
+    weight: 1 / (totalClusters * perCluster.get(row.cluster))
+  }));
+  const provenance = {
+    version: 1,
+    foldCount: 1,
+    trainingClusters: clusters,
+    calibrationCount: outcomes.length,
+    calibrationRowsSha256: Learning.digest(rollouts),
+    calibrationOutcomesSha256: Learning.digest(outcomes)
+  };
+  if (method === 'isotonic') {
+    const ordered = weighted.slice().sort((a, b) => a.x - b.x);
+    const unique = [];
+    for (const row of ordered) {
+      const prior = unique[unique.length - 1];
+      if (prior && prior.x === row.x) {
+        prior.weight += row.weight;
+        prior.weightedY += row.weight * row.y;
+        prior.weightedX += row.weight * row.x;
+      } else {
+        unique.push({ x: row.x, weight: row.weight, weightedY: row.weight * row.y,
+          weightedX: row.weight * row.x });
+      }
+    }
+    const blocks = [];
+    for (const row of unique) {
+      blocks.push({ weight: row.weight, weightedY: row.weightedY, weightedX: row.weightedX });
+      while (blocks.length >= 2) {
+        const right = blocks[blocks.length - 1];
+        const left = blocks[blocks.length - 2];
+        if (left.weightedY / left.weight <= right.weightedY / right.weight) break;
+        blocks.splice(-2, 2, {
+          weight: left.weight + right.weight,
+          weightedY: left.weightedY + right.weightedY,
+          weightedX: left.weightedX + right.weightedX
+        });
+      }
+    }
+    const knots = blocks.map(block => ({
+      x: block.weightedX / block.weight,
+      p: Math.min(1 - 1e-6, Math.max(1e-6, block.weightedY / block.weight))
+    }));
+    if (knots.length < 2) {
+      fail('held-out isotonic calibration requires at least two distinct frozen-model prediction values',
+        'SELFPLAY_WPR_CALIBRATION_PREDICTION_VARIANCE_INSUFFICIENT');
+    }
+    const body = { kind: 'cluster_heldout_isotonic', ...provenance, knots };
+    return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
+  }
+
+  const minX = Math.min(...outcomes.map(row => row.x));
+  const maxX = Math.max(...outcomes.map(row => row.x));
+  if (maxX - minX < 1e-12) {
+    fail('held-out Platt calibration requires nonconstant frozen-model predictions',
+      'SELFPLAY_WPR_CALIBRATION_PREDICTION_VARIANCE_INSUFFICIENT');
+  }
+  let intercept = 0, slope = 1;
+  const regularization = 0.03;
+  for (let epoch = 0; epoch < 4000; epoch++) {
+    let g0 = 0, g1 = 0;
+    for (const row of weighted) {
+      const error = logisticSigmoid(intercept + slope * row.x) - row.y;
+      g0 += row.weight * error;
+      g1 += row.weight * error * row.x;
+    }
+    g1 += regularization * slope;
+    const rate = 0.08;
+    const nextIntercept = Math.max(-12, Math.min(12, intercept - rate * g0));
+    const nextSlope = Math.max(-12, Math.min(12, slope - rate * g1));
+    const change = Math.max(Math.abs(nextIntercept - intercept), Math.abs(nextSlope - slope));
+    intercept = nextIntercept;
+    slope = nextSlope;
+    if (change < 1e-9) break;
+  }
+  if (slope < 0) {
+    const body = {
+      kind: 'cluster_heldout_identity_fallback', ...provenance,
+      fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
+    };
+    return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
+  }
+  const body = { kind: 'cluster_heldout_platt', ...provenance,
+    coefficients: { intercept, slope }, regularization };
+  return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
 }
 
-function evaluateCalibratedWpr({ model, calibration, rollouts }) {
+function applyWprCalibration(function evaluateCalibratedWpr({ model, calibration, rollouts }) {
   // The existing evaluator remains the authority for policy identity, terminal
   // provenance, and train/evaluation root disjointness.
   const raw = Learning.evaluateWpr({ model, rollouts });
@@ -459,9 +558,13 @@ function evaluateCalibratedWpr({ model, calibration, rollouts }) {
   const ece = bins.reduce((sum, bin) => sum + (bin.count ? bin.count / rows.length * Math.abs(bin.meanProbability - bin.observedRate) : 0), 0);
   return Object.freeze({
     ...raw, metricBasis: `engine_self_play_terminal_outcomes_with_${calibration.kind}_calibration`,
-    calibration: Object.freeze({ kind: calibration.kind, version: calibration.version, foldCount: calibration.foldCount,
-      outOfFoldCount: calibration.outOfFoldCount, outOfFoldSha256: calibration.outOfFoldSha256,
-      calibrationSha256: calibration.calibrationSha256, coefficients: calibration.coefficients || null, knots: calibration.knots || null }),
+    calibration: Object.freeze({ kind: calibration.kind, version: calibration.version,
+      foldCount: calibration.foldCount ?? null, outOfFoldCount: calibration.outOfFoldCount ?? null,
+      calibrationCount: calibration.calibrationCount ?? null,
+      calibrationRowsSha256: calibration.calibrationRowsSha256 ?? null,
+      outOfFoldSha256: calibration.outOfFoldSha256 ?? null,
+      calibrationSha256: calibration.calibrationSha256, coefficients: calibration.coefficients || null,
+      knots: calibration.knots || null }),
     raw: Object.freeze({ logLoss: raw.logLoss, brier: raw.brier, accuracy: raw.accuracy, auc: raw.auc, expectedCalibrationError: raw.expectedCalibrationError }),
     logLoss, brier, accuracy, auc, expectedCalibrationError: ece, calibrationBins: Object.freeze(bins)
   });
@@ -1178,6 +1281,12 @@ function resolveWprCalibrationMethod(mode, requested = null) {
 
 function validateWprCalibrationArtifact(calibration) {
   const { calibrationSha256, ...calibrationBody } = calibration || {};
+  const heldoutProvenanceValid = calibration?.kind?.startsWith('cluster_heldout_')
+    && Array.isArray(calibration.trainingClusters) && calibration.trainingClusters.length >= 10
+    && new Set(calibration.trainingClusters).size === calibration.trainingClusters.length
+    && Number.isInteger(calibration.calibrationCount) && calibration.calibrationCount >= 20
+    && /^[a-f0-9]{64}$/i.test(calibration.calibrationRowsSha256 || '')
+    && /^[a-f0-9]{64}$/i.test(calibration.calibrationOutcomesSha256 || '');
   const calibrationKindValid = calibration?.version === 1 && (
     (calibration.kind === 'cluster_cross_fitted_platt'
       && Number.isFinite(calibration.coefficients?.intercept)
@@ -1186,6 +1295,17 @@ function validateWprCalibrationArtifact(calibration) {
     || (calibration.kind === 'cluster_cross_fitted_identity_fallback'
       && calibration.fallbackReason === 'negative_platt_slope_would_reverse_raw_model_ranking')
     || (calibration.kind === 'cluster_cross_fitted_isotonic'
+      && Array.isArray(calibration.knots) && calibration.knots.length >= 2
+      && calibration.knots.every((row, index) => Number.isFinite(row.x) && Number.isFinite(row.p)
+        && row.p > 0 && row.p < 1
+        && (index === 0 || (calibration.knots[index - 1].x < row.x
+          && calibration.knots[index - 1].p <= row.p))))
+    || (calibration.kind === 'cluster_heldout_platt' && heldoutProvenanceValid
+      && Number.isFinite(calibration.coefficients?.intercept)
+      && Number.isFinite(calibration.coefficients?.slope) && calibration.coefficients.slope >= 0)
+    || (calibration.kind === 'cluster_heldout_identity_fallback' && heldoutProvenanceValid
+      && calibration.fallbackReason === 'negative_platt_slope_would_reverse_raw_model_ranking')
+    || (calibration.kind === 'cluster_heldout_isotonic' && heldoutProvenanceValid
       && Array.isArray(calibration.knots) && calibration.knots.length >= 2
       && calibration.knots.every((row, index) => Number.isFinite(row.x) && Number.isFinite(row.p)
         && row.p > 0 && row.p < 1
@@ -2013,6 +2133,7 @@ module.exports = Object.freeze({
   }),
   defaultPublicWprFeatures,
   fitCrossFittedWprCalibration,
+  fitHeldOutWprCalibration,
   evaluateCalibratedWpr,
   resolveWprCalibrationMethod,
   validateWprCalibrationArtifact,
