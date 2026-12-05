@@ -823,11 +823,213 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
     targetTypeManifestFactory: { value: createVeyraOfflineSelfPlayTargetTypeManifestR501, enumerable: true },
     actorLoadoutManifestFactory: { value: createVeyraOfflineSelfPlayActorLoadoutManifestR510, enumerable: true },
     actorLoadoutManifestValidator: { value: validateVeyraOfflineSelfPlayActorLoadoutManifestR510, enumerable: true },
+    decisionRootReceiptFactory: {
+      value: args => createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+        ...args, legalActionsProvider: provider
+      }),
+      enumerable: true
+    },
     nativeProvider: { value: native, enumerable: false },
     rootAdmission: { value: Object.freeze({ tier0RootsAdmitted: 0, rootAdmissionEnabled: false,
       status: 'PROVIDER_ONLY_ROOT_RECEIPTS_AND_TERMINAL_OUTCOMES_NOT_ESTABLISHED' }), enumerable: true }
   });
   return provider;
+}
+
+/**
+ * Construct a scheduler-bound Phase 1 synthetic decision-root receipt.
+ *
+ * This is a candidate/diagnostic receipt, not root admission, not a complete
+ * turn simulation and not a claim that every legal sibling is authenticated.
+ * The native cycle-frozen scheduler owns initiative/cursor/snapshot semantics;
+ * an explicit phase and explicit initial cycle-eligibility snapshot are
+ * required because neither can be safely inferred from roster appearance.
+ */
+function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+  legalActionsProvider,
+  roster,
+  mode,
+  sideOrder,
+  actorId,
+  phase,
+  scenarioId,
+  initialStateCluster,
+  seed,
+  offlineActorLoadoutManifests,
+  initialCycleEligibleActorIds,
+  positionField = 'position'
+} = {}) {
+  if (typeof legalActionsProvider !== 'function') {
+    throw new TypeError('scheduler-bound root receipt requires the Engine-owned offline legal-action provider');
+  }
+  if (!Array.isArray(roster) || !offlineSelfPlayValidRosterModeR500(roster, offlineSelfPlayModeR500(mode))) {
+    throw new TypeError('scheduler-bound root receipt requires a complete 1v1 or 5v5 ally/enemy roster');
+  }
+  const modeLabel = offlineSelfPlayModeLabelR510(mode);
+  const normalizedActorId = String(actorId ?? '').trim();
+  if (!normalizedActorId) throw new TypeError('scheduler-bound root receipt requires explicit actorId');
+  const actorRows = roster.filter(unit => String(unit?.id ?? '') === normalizedActorId);
+  if (actorRows.length !== 1) throw new TypeError('scheduler-bound root actor must occur exactly once in the complete roster');
+  const actor = actorRows[0];
+  if (actor.slotVacant === true || actor.alive !== true || !(Number(actor.hp) > 0)) {
+    throw new TypeError('scheduler-bound root actor must be a living, non-vacant combatant');
+  }
+  if (typeof phase !== 'string' || !phase.trim()) {
+    throw new TypeError('scheduler-bound root receipt requires an explicit decision phase');
+  }
+  if (typeof scenarioId !== 'string' || !scenarioId.trim()
+      || typeof initialStateCluster !== 'string' || !initialStateCluster.trim()) {
+    throw new TypeError('scheduler-bound root receipt requires scenarioId and initialStateCluster');
+  }
+  if (!['string', 'number'].includes(typeof seed)
+      || (typeof seed === 'number' && !Number.isFinite(seed))
+      || (typeof seed === 'string' && !seed.trim())) {
+    throw new TypeError('scheduler-bound root receipt requires an explicit finite seed');
+  }
+  if (!Array.isArray(sideOrder) || sideOrder.length !== 2
+      || sideOrder.map(String).join('|') !== 'ally|enemy') {
+    throw new TypeError('scheduler-bound root receipt requires explicit sideOrder ["ally","enemy"]');
+  }
+  if (!Array.isArray(initialCycleEligibleActorIds)) {
+    throw new TypeError('scheduler-bound root receipt requires explicit initialCycleEligibleActorIds; no cycle-start inference is permitted');
+  }
+  if (!Array.isArray(offlineActorLoadoutManifests)) {
+    throw new TypeError('scheduler-bound synthetic root receipt requires a manifest for every roster actor');
+  }
+
+  const manifestsByActorId = resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(
+    { offlineActorLoadoutManifests }, roster, modeLabel
+  );
+  const orderedManifests = roster.map(unit => structuredClone(manifestsByActorId.get(String(unit.id))));
+  const sharedManifest = orderedManifests[0];
+  if (sharedManifest.scenarioId !== scenarioId
+      || sharedManifest.initialStateCluster !== initialStateCluster
+      || sharedManifest.seed !== seed) {
+    throw new TypeError('root identity scenario/cluster/seed must exactly match every actor-bound loadout manifest');
+  }
+
+  const initiativeOrder = core.turnScheduler.buildInterleavedTurnOrder(roster, {
+    sideOrder: sideOrder.map(String),
+    positionField
+  });
+  const schedulerProvider = core.turnScheduler.createInterleavedTurnProvider({
+    order: initiativeOrder,
+    legalActionsProvider,
+    initialActorId: normalizedActorId,
+    cycleEligibility: 'cycle_frozen',
+    initialCycleEligibleActorIds: initialCycleEligibleActorIds.map(String)
+  });
+  const schedulerState = schedulerProvider.initializeState(roster, {
+    rootActorId: normalizedActorId,
+    initialActorId: normalizedActorId,
+    declaredPhase: phase.trim()
+  });
+  if (!schedulerState || schedulerState.schema !== 'veyra.turn-cycle.v1'
+      || schedulerState.currentActorId !== normalizedActorId
+      || schedulerState.order.length !== initiativeOrder.length
+      || schedulerState.order.some((id, index) => id !== String(initiativeOrder[index]))) {
+    throw new Error('native scheduler did not return the expected cycle-frozen decision-root state');
+  }
+
+  const decisionContext = {
+    mode: modeLabel,
+    gameMode: modeLabel,
+    rootActorId: normalizedActorId,
+    currentTurnActorId: normalizedActorId,
+    declaredPhase: phase.trim(),
+    scenarioId: scenarioId.trim(),
+    initialStateCluster: initialStateCluster.trim(),
+    seed,
+    sideOrder: sideOrder.map(String),
+    initiativeOrder: initiativeOrder.map(String),
+    scheduler: {
+      provider: 'src/core/turn_scheduler.js:createInterleavedTurnProvider',
+      cycleEligibility: schedulerProvider.cycleEligibility,
+      positionField,
+      initialCycleEligibleActorIds: initialCycleEligibleActorIds.map(String),
+      state: structuredClone(schedulerState)
+    },
+    offlineActorLoadoutManifests: orderedManifests
+  };
+
+  const legalActions = legalActionsProvider(roster, normalizedActorId, decisionContext);
+  if (!Array.isArray(legalActions)) {
+    throw new TypeError('Engine legal-action provider did not return an action array for the scheduler-bound root');
+  }
+  const nativeMetadata = legalActions._nativeDecisionMetadata;
+  if (!nativeMetadata || nativeMetadata.actorId !== normalizedActorId
+      || !nativeMetadata.decisionBinding
+      || typeof nativeMetadata.decisionBinding.decisionStateSha256 !== 'string') {
+    throw new Error('scheduler-bound legal-action result is missing the Engine decision binding');
+  }
+
+  const inventoryEvidence = nativeMetadata.runtimeInventory.evidence
+    ? structuredClone(nativeMetadata.runtimeInventory.evidence) : null;
+  const dispositions = nativeMetadata.skillDispositionReport
+    ? structuredClone(nativeMetadata.skillDispositionReport) : [];
+  const unresolvedDispositions = dispositions.filter(row =>
+    ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status)
+  );
+  const payload = {
+    schema: 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1',
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    qualificationEligible: false,
+    rootAdmissionEnabled: false,
+    tier0Eligible: false,
+    rootIdentity: {
+      scenarioId: scenarioId.trim(),
+      initialStateCluster: initialStateCluster.trim(),
+      seed,
+      mode: modeLabel,
+      actorId: normalizedActorId,
+      actorSide: String(actor.side),
+      decisionPhase: phase.trim(),
+      decisionKey: nativeMetadata.decisionBinding.decisionKey,
+      decisionStateSha256: nativeMetadata.decisionBinding.decisionStateSha256
+    },
+    fullRosterStateSha256: hashOfflineSelfPlayValueR500(roster),
+    initiative: {
+      source: 'src/core/turn_scheduler.js:buildInterleavedTurnOrder',
+      sideOrder: sideOrder.map(String),
+      positionField,
+      order: initiativeOrder.map(String)
+    },
+    scheduler: {
+      source: 'src/core/turn_scheduler.js:createInterleavedTurnProvider.initializeState',
+      cycleEligibility: schedulerProvider.cycleEligibility,
+      state: structuredClone(schedulerState),
+      initialCycleEligibleActorIds: initialCycleEligibleActorIds.map(String)
+    },
+    inventory: {
+      source: 'Engine-owned runtimeSkillInventoryProvider',
+      evidence: inventoryEvidence,
+      actorLoadoutAuthenticated: false,
+      tier0Eligible: false
+    },
+    decisionBinding: structuredClone(nativeMetadata.decisionBinding),
+    skillDispositionReport: dispositions,
+    legalActions: structuredClone(legalActions),
+    siblingEnumeration: {
+      candidateActionCount: legalActions.length,
+      unresolvedSkillCount: unresolvedDispositions.length,
+      allLegalSiblingsProven: false,
+      independentAuditRequired: true,
+      note: 'Native candidates are returned with per-skill dispositions; this receipt does not prove backend legality or exhaustive sibling completeness.'
+    },
+    provenance: {
+      loadoutManifestSetSha256: hashOfflineSelfPlayValueR500(orderedManifests),
+      decisionContextIncludes: [
+        'actorId', 'actorSide', 'decisionKey', 'fullRosterState', 'inventory',
+        'availabilityGates', 'declaredPhase', 'initiativeOrder', 'schedulerState',
+        'scenarioId', 'initialStateCluster', 'seed', 'allActorLoadoutManifests'
+      ],
+      decisionDigestAuthority: 'src/actions/native_action_catalog.js:hashRuntimeDecisionState'
+    }
+  };
+  return Object.freeze({
+    ...payload,
+    receiptSha256: hashOfflineSelfPlayValueR500(payload)
+  });
 }
 
 const VERSION = '4.3.0-headless-automator';
@@ -1801,6 +2003,7 @@ module.exports = Object.freeze({
   createVeyraCurrentViewerNativeLegalActionProvider,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   inspectVeyraOfflineSelfPlayActionDomainMatrixR509,
+  createVeyraOfflineSelfPlayDecisionRootReceiptR511,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR503: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR504: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayTargetTypeManifestR501,
