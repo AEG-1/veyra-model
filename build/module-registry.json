@@ -355,8 +355,8 @@
       "id": "src/entry/headless_automator_entry.js",
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
-      "bytes": 120837,
-      "sha256": "0b013dc4f971bdf9d7ee442c296f9044fd836dc73677392bb1fcb329ef3a5907"
+      "bytes": 136042,
+      "sha256": "17b1aff5557319535a7eeb0c98a38b9885339b74b32c199d4f2aeed4a80708c7"
     },
     {
       "id": "src/entry/player_decision_kernel_r508.js",
