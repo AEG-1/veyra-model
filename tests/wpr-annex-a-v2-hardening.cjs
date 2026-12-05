@@ -396,19 +396,60 @@ function makeEvidenceRow(index, overrides = {}) {
     finalHoldoutSplitSha256: splitSha
   }), error => error.code === 'WPR_V2_SUBGROUP_HOLDOUT_MISMATCH');
 
-  const wrongClassCore = {
-    ...subgroupCore,
-    strataDefinitions: [{ stratumId: 'archer-class', equals: { classId: 'Assassin' } }]
-  };
-  const wrongClassManifest = { ...wrongClassCore, sha256: digest(wrongClassCore) };
+  const rosterRows = finalRows.map((row, index) => {
+    const updated = {
+      ...row,
+      subgroupDimensions: { classId: 'Archer', rosterSize: index < 2 ? 4 : 5 }
+    };
+    updated.rowSha256 = gate.finalHoldoutRowSha256V2(updated);
+    return updated;
+  });
+  const normalizedRosterRows = rosterRows.map(row => ({ ...row, unclippedP: row.p }));
   assert.throws(() => gate.evaluateWprSubgroupsV2({
     predeclaredStrataIds: ['archer-class'],
-    subgroups: [{ stratumId: 'archer-class', rows: finalRows }],
-    subgroupManifest: wrongClassManifest,
-    finalHoldoutRows: normalizedFinalRows,
+    subgroups: [{ stratumId: 'archer-class', rows: rosterRows }],
+    subgroupManifest,
+    finalHoldoutRows: normalizedRosterRows,
+    finalHoldoutSplitSha256: splitSha
+  }), error => error.code === 'WPR_V2_SUBGROUP_COVERAGE_INCOMPLETE',
+  'all observed roster-size strata must be enumerated before the final holdout is evaluated');
+
+  const rosterCore = {
+    ...subgroupCore,
+    predeclaredStrataIds: ['archer-class','roster-four','roster-five'],
+    strataDefinitions: [
+      { stratumId: 'archer-class', equals: { classId: 'Archer' } },
+      { stratumId: 'roster-four', equals: { rosterSize: 4 } },
+      { stratumId: 'roster-five', equals: { rosterSize: 5 } }
+    ]
+  };
+  const rosterManifest = { ...rosterCore, sha256: digest(rosterCore) };
+  const completeRosterSubgroups = gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: rosterCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'archer-class', rows: rosterRows },
+      { stratumId: 'roster-four', rows: rosterRows.slice(0, 2) },
+      { stratumId: 'roster-five', rows: rosterRows.slice(2, 4) }
+    ],
+    subgroupManifest: rosterManifest,
+    finalHoldoutRows: normalizedRosterRows,
+    finalHoldoutSplitSha256: splitSha
+  });
+  assert.equal(completeRosterSubgroups.strata.length, 3);
+  assert.equal(completeRosterSubgroups.descriptiveOnlyStrataCount, 3);
+
+  assert.throws(() => gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: rosterCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'archer-class', rows: rosterRows },
+      { stratumId: 'roster-four', rows: rosterRows.slice(0, 2) },
+      { stratumId: 'roster-five', rows: [rosterRows[0], rosterRows[2]] }
+    ],
+    subgroupManifest: rosterManifest,
+    finalHoldoutRows: normalizedRosterRows,
     finalHoldoutSplitSha256: splitSha
   }), error => error.code === 'WPR_V2_SUBGROUP_STRATUM_MEMBERSHIP_MISMATCH',
-  'subgroup membership must be checked against the frozen class/alive/roster/controller/state filter');
+  'every subgroup row must satisfy the manifest equality filter, not merely match a holdout observation ID');
 }
 
 {
