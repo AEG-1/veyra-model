@@ -174,6 +174,32 @@ for(let i=0;i<cluster.roots.length;i++){
 }
 assert.equal(exact,15);
 
+// R182 is explicitly the selected 5v5 Grace pair. The custom R453 outcome
+// metadata does not widen the resource-pair evidence into solo 1v1.
+const soloRoster=[
+ {id:'solo-saint',side:'ally',class:'Saint',position:1,alive:true,hp:80000,maxHP:100000,shield:0,
+  tokens:100,tokensMax:100,advancedResourceName:'Grace',resource:0,resourceMax:100,stunTurns:0},
+ {id:'solo-target',side:'enemy',class:'Paladin',position:1,alive:true,hp:90000,maxHP:100000,shield:0,
+  tokens:100,tokensMax:100,advancedResourceName:'Oath',resource:25,resourceMax:100,stunTurns:0}
+];
+const soloManifests=soloRoster.map(unit=>manifestFactory({
+ actorId:unit.id,className:unit.class,side:unit.side,mode:'1v1',
+ scenarioId:'r540-blessed-recovery-r182-solo-canary',
+ initialStateCluster:'r540-blessed-recovery-r182-solo-canary',
+ seed:54010,
+ skillNames:unit.id==='solo-saint'?[SKILL]:['Judgment Bash'],
+ assumption:'Tier 1 synthetic R540 unsupported-mode canary; not authenticated'
+}));
+const soloReceipt=api.createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+ legalActionsProvider,roster:soloRoster,mode:'1v1',sideOrder:['ally','enemy'],actorId:'solo-saint',
+ phase:'action_decision',scenarioId:'r540-blessed-recovery-r182-solo-canary',
+ initialStateCluster:'r540-blessed-recovery-r182-solo-canary',seed:54010,
+ offlineActorLoadoutManifests:soloManifests,
+ initialCycleEligibleActorIds:soloRoster.map(unit=>unit.id)
+});
+assert.equal(soloReceipt.legalActions.filter(action=>action.skill.name===SKILL).length,0);
+assert.notEqual(soloReceipt.skillDispositionReport.find(row=>row.skillName===SKILL).status,'legal_candidates');
+
 // R182's legal-pair fixture is Grace 0→25. The event-time outcomes below are
 // explicit caller-supplied observations; this test never invents a heal formula,
 // cleanse proc rate, recipient-selection policy, or an automatic target choice.
