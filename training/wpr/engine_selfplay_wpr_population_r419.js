@@ -660,8 +660,11 @@
         calibrationSlopeMax: 1.015, absCalibrationIntercept: 0.012
       })
     });
+    // Confidence-bound family per Annex A §7.4. maxAbsCalibrationGap50
+    // remains a required point estimate at the final 50-bin diagnostic, but
+    // the locked plan does not request a bootstrap bound for that diagnostic.
     const V2_WPR_METRIC_KEYS = Object.freeze([
-      'eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50','maxAbsCalibrationGap50',
+      'eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50',
       'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
       'averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
     ]);
