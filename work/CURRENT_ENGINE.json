@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r542_mirror_aegis_r182_counter_primitive_audit_validated_merged_main",
+  "status": "phase1_r543_killer_instinct_r182_audit_pr_open",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,10 +127,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R543 Killer Instinct R182 audit: cover the exact 5v5 Focus / Speed Energy pair scope (20 recorded pairs, 18 unique matches; zero→25 resource transition) using explicit Tier 1 actor/loadout manifests without inferring class-to-resource mapping. Independently reproduce bounded legal target siblings, then test critDamageBonus +1.0 and poisoned-target additional +0.5 with crit probability held constant. In parallel, close the 174-row action-domain matrix from canonical evidence, advance source-backed root/provider evidence beyond Tier 1 reference-kit fixtures, and keep Heal/Aegis/trigger unknowns quarantined. See STATUS.md for dependencies and release guards.",
+  "nextWorkItem": "R543 is active on work/r543-killer-instinct-r182-audit. Validate the new smoke-registered R182 Killer Instinct test: exact 5v5 Focus / Speed Energy pairs (20 recorded, 18 unique), three positive Tier 1 synthetic roots / 15 target siblings, wrong-resource and 1v1 quarantine, and direct attack-engine probes for +1 critical-damage multiplier and poisoned-target additional +0.5 with critical chance held fixed. Do not infer class-to-resource mapping, authenticated loadouts, trigger probability, Tier 0 completeness or qualification. Parallel: close exact action-domain matrix rows from canonical evidence; strengthen canonical actor provenance, scheduler binding, root ancestry/independence and feature-boundary evidence; keep Heal/Aegis/unknown triggers quarantined. See STATUS.md.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_in_progress",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -3087,6 +3087,63 @@
       "prHeadValidationRunId": 47546947508,
       "postMergeValidationRunId": 47547057551,
       "mergeCommitSha": "8b99c8e58a6dd697bede8e69a094025dd85f2f30"
+    },
+    "r182KillerInstinctAuditR543": {
+      "schema": "veyra.r543.killer_instinct_r182_critical_damage_audit.v1",
+      "status": "in_progress_validation_pending",
+      "branch": "work/r543-killer-instinct-r182-audit",
+      "testPath": "tests/independent-sibling-audit-killer-instinct-r182-r543.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPairs": {
+        "skill": "Killer Instinct",
+        "resourceNames": [
+          "Focus",
+          "Speed Energy"
+        ],
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 5,
+        "evidence": "R182",
+        "recordedPairs": 20,
+        "uniqueMatches": 18
+      },
+      "wrongResourceRoot": {
+        "resource": "Oath",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "criticalDamage": {
+        "riderCatalog": {
+          "critDamageBonus": 1,
+          "poisonedCritDamageBonus": 0.5
+        },
+        "unpoisonedExpectedMultiplier": 2.5,
+        "poisonedExpectedMultiplier": 3,
+        "baseCritMultiplier": 1.5,
+        "critChanceHeldAt": 1
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "classToResourceMappingInferred": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true,
+      "pullRequest": 56,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/56",
+      "featureBranchValidationRunId": 47547526803
     }
   }
 }
