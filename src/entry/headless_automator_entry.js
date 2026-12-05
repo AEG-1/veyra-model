@@ -1333,9 +1333,14 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
   const signatureKey = row => JSON.stringify(row);
 
   for (const skillName of skillNames) {
-    const skill = skillBook.skills?.[skillName];
+    // skill_book.json rows are raw rule data keyed by exact skill name;
+    // the canonical adapter returns the normalized descriptor expected by
+    // the independent action-envelope provider.
+    const rawSkillRule = skillBook.skills?.[skillName];
+    const skill = rawSkillRule ? offlineSelfPlaySkillRulesR500.getSkill(skillName) : null;
     const disposition = dispositionBySkill.get(skillName);
-    if (!skill || skill.name !== skillName) {
+    if (!skill || skill.name !== skillName || skill.cost !== rawSkillRule.cost
+        || skill.kind !== rawSkillRule.kind || skill.ultimate !== rawSkillRule.ult) {
       quarantinedSkills.push({ skillName, reason: 'canonical_skill_definition_missing' });
       perSkill.push({ skillName, status: 'quarantined', reason: 'canonical_skill_definition_missing', expected: [], actual: [] });
       continue;
