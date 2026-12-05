@@ -1,0 +1,65 @@
+{
+  "schema": "veyra.current_engine_manifest.v1",
+  "status": "local_candidate_not_imported",
+  "engine": {
+    "version": "R506",
+    "repositoryPathWhenImported": "Veyra_Headless_Automator_R506.cjs",
+    "bytes": 12765819,
+    "sha256": "85c0da80f5100e996764f716447d4b3b32d612f46f9c413e62d560308d767b43",
+    "parent": {
+      "version": "R505",
+      "sha256": "f74d52463a2f658607830e2d1ff43d3ce79d30e5485c398c4f2aaded2815203c"
+    }
+  },
+  "plan": {
+    "id": "VEYRA-OPERATING-PLAN-06",
+    "locked": true,
+    "sha256": "611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96"
+  },
+  "package": {
+    "filename": "VEYRA_ENGINE_R506_PACKAGE.zip",
+    "sha256": "099e7ca3286db80f72eaba0b29208d1a8bfd2ded206e269e55c15ca2903a016d",
+    "members": [
+      "Veyra_Headless_Automator_R506.txt",
+      "PLAN.md"
+    ],
+    "archiveComment": "PLAN_SHA256=611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96"
+  },
+  "localValidation": {
+    "syntax": "passed",
+    "fast": "95/95 passed",
+    "slow": "64/64 passed",
+    "frozenR455ModelSha256": "ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9",
+    "frozenR455ModelChanged": false
+  },
+  "phase1Diagnostics": {
+    "tier": "TIER1_SYNTHETIC_ONLY",
+    "crossResourceProfiles": 960,
+    "candidateRows": 8233,
+    "unresolved": 3535,
+    "excluded": 757,
+    "profileKitMembershipsAccounted": 6960,
+    "emittedMemberships": 2668,
+    "completeCandidateDomains": 0,
+    "tier0RootsAdmitted": 0,
+    "healProfiles": 240,
+    "healCandidateRows": 720,
+    "reviveProfiles": 240,
+    "reviveCandidateRows": 120,
+    "negativeCanaries": "7/7 passed",
+    "actionEnvelopeChecks": "10/10 passed"
+  },
+  "qualification": {
+    "trainingAuthorized": false,
+    "calibrationAuthorized": false,
+    "promotionAuthorized": false,
+    "tier0RootsAdmitted": 0,
+    "gateQ": false,
+    "gateP": false,
+    "gateD": false,
+    "gateE": false,
+    "productionSubmissionEnabled": false,
+    "activationAuthorized": false
+  },
+  "nextWorkItem": "R182/R187 mode and exact 5v5 readiness-scope correction plus regression tests"
+}
