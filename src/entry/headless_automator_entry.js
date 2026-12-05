@@ -87,6 +87,295 @@ const OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500 = Object.freeze({
   tier0Eligible: false,
   note: 'The skill_book.json source note identifies only Cleric/Saint/Inquisitor Revive memberships as capture-audited; all other class/skill membership cells remain reference data unless separately audited.'
 });
+const OFFLINE_SELFPLAY_RESOURCE_RULE_SETS_R509 = Object.freeze([
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research182.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research182.json'
+  },
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research187.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json'
+  },
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research188.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research188.json'
+  },
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research190.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research190.json'
+  }
+]);
+const OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509 =
+  __require('data/nonultimate_no_advanced_resource_readiness_rules_research189.json');
+const OFFLINE_SELFPLAY_AUDITED_MEMBERSHIP_KEYS_R509 = new Set(
+  OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500
+    .map(row => `${row.className}::${row.skillName}`)
+);
+const OFFLINE_SELFPLAY_ROW_CLASSIFICATIONS_R509 = Object.freeze([
+  'complete', 'conditional', 'synthetic-assumption-only', 'unresolved'
+]);
+
+function offlineSelfPlayResourceModeR509(rawMode) {
+  if (rawMode === 'solo' || rawMode === '1v1') return '1v1';
+  if (rawMode === 'team' || rawMode === '5v5') return '5v5';
+  return null;
+}
+
+function offlineSelfPlayResourceScopesR509() {
+  const bySkill = new Map();
+  for (const { rules: ruleSet, sourcePath } of OFFLINE_SELFPLAY_RESOURCE_RULE_SETS_R509) {
+    for (const [skillName, rule] of Object.entries(ruleSet.skills || {})) {
+      const defaultModes = [
+        'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
+        'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
+      ].includes(ruleSet.researchId) ? ['5v5'] : [];
+      const rawModes = Array.isArray(rule.modes) ? rule.modes
+        : (rule.mode ? [rule.mode] : defaultModes);
+      const modes = [...new Set(rawModes.map(offlineSelfPlayResourceModeR509).filter(Boolean))];
+      for (const resourceName of rule.resourceNames || []) {
+        for (const mode of modes) {
+          const scope = {
+            resourceName,
+            mode,
+            researchId: ruleSet.researchId,
+            sourcePath,
+            evidence: ruleSet.evidence,
+            rosterCombatantsPerSide: rule.rosterCombatantsPerSide
+              || (mode === '1v1' ? 1 : 5),
+            explicitCurrentResourceRequired: rule.explicitCurrentResourceRequired === true,
+            explicitResourceMaxRequired: rule.explicitResourceMaxRequired === true,
+            ...(rule.resourceMax == null ? {} : { resourceMax: rule.resourceMax }),
+            ...(Array.isArray(rule.supportedCurrentResourceValues)
+              ? { supportedCurrentResourceValues: rule.supportedCurrentResourceValues.slice() } : {}),
+            pairRequirements: structuredClone(ruleSet.scope?.pairRequirements || {})
+          };
+          if (!bySkill.has(skillName)) bySkill.set(skillName, []);
+          bySkill.get(skillName).push(scope);
+        }
+      }
+    }
+  }
+  for (const scopes of bySkill.values()) {
+    scopes.sort((a, b) => a.mode.localeCompare(b.mode)
+      || a.resourceName.localeCompare(b.resourceName)
+      || a.researchId.localeCompare(b.researchId));
+  }
+  return bySkill;
+}
+
+/**
+ * Inspect the exhaustive class-kit x mode action/availability matrix from the
+ * checked-in rule/evidence inputs. This is a diagnostic inventory of the
+ * embedded class reference kits, not an authenticated actor loadout and not
+ * root admission. Every exact resource pair retains its source and mode scope;
+ * no class-to-resource identity is inferred.
+ */
+function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
+  const skillBook = offlineSelfPlaySkillBookR500;
+  const resourceScopesBySkill = offlineSelfPlayResourceScopesR509();
+  const noResourceSkills = OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509.skills || {};
+  const modes = ['1v1', '5v5'];
+  const rows = [];
+
+  for (const [className, skillNames] of Object.entries(skillBook.kits || {})) {
+    for (const skillName of skillNames) {
+      const skill = skillBook.skills?.[skillName];
+      if (!skill) throw new Error(`Phase 1 matrix class kit references missing skill definition: ${className}::${skillName}`);
+      const membershipKey = `${className}::${skillName}`;
+      const membershipCaptureAudited = OFFLINE_SELFPLAY_AUDITED_MEMBERSHIP_KEYS_R509.has(membershipKey);
+      const noResourceRule = noResourceSkills[skillName];
+      const noAdvancedResourceGate = Boolean(noResourceRule
+        && noResourceRule.kind === skill.kind
+        && noResourceRule.tokenCost === skill.cost);
+      const allResourceScopes = resourceScopesBySkill.get(skillName) || [];
+
+      for (const mode of modes) {
+        const resourceScopes = allResourceScopes.filter(scope => scope.mode === mode)
+          .map(scope => structuredClone(scope));
+        let resourceReadiness;
+        if (skill.ult === true) {
+          resourceReadiness = {
+            status: 'not_applicable',
+            evidence: 'Ultimate resource readiness is evaluated by the separate native 100/100 ultimateReadiness gate'
+          };
+        } else if (noAdvancedResourceGate) {
+          resourceReadiness = {
+            status: 'not_applicable',
+            evidence: `${OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509.evidence}#skills/${skillName}`,
+            sourcePath: 'data/nonultimate_no_advanced_resource_readiness_rules_research189.json',
+            resourceIdentityRequired: false
+          };
+        } else if (resourceScopes.length) {
+          resourceReadiness = {
+            status: 'conditional',
+            evidence: 'Native catalog permits only an exact skill + explicit advancedResourceName pair within the listed mode/roster scope',
+            resourceIdentityRequired: true,
+            classResourceInference: false,
+            scopes: resourceScopes
+          };
+        } else {
+          resourceReadiness = {
+            status: 'unresolved',
+            evidence: 'No exact skill/resource readiness pair is established for this mode; a different mode scope is not generalized',
+            resourceIdentityRequired: true,
+            classResourceInference: false,
+            knownOtherModeScopes: allResourceScopes.map(scope => ({
+              resourceName: scope.resourceName, mode: scope.mode,
+              researchId: scope.researchId, sourcePath: scope.sourcePath
+            }))
+          };
+        }
+
+        let targetDomain;
+        if (skill.kind === 'atk') {
+          targetDomain = {
+            status: 'conditional',
+            targetType: 'enemy',
+            rule: skillName === 'Aegis Intervention'
+              ? 'Canonical living-enemy target plus enumerated one-or-two living ally recipient sets'
+              : 'Canonical living enemy target from the complete native roster',
+            sourcePath: skillName === 'Aegis Intervention'
+              ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider_r445.js'
+              : 'src/actions/current_viewer_target_provider_r423.js'
+          };
+        } else if (skill.kind === 'heal') {
+          targetDomain = {
+            status: 'unresolved',
+            targetType: null,
+            rule: 'Self-versus-ally Heal target semantics remain descriptor-dependent; an external Tier 1/2 manifest cannot establish Tier 0'
+          };
+        } else if (skill.kind === 'revive') {
+          targetDomain = {
+            status: 'conditional',
+            targetType: 'ally_dead',
+            rule: 'Defeated same-side recipient; complete HP/maxHP/shield state and canonical Revive expiry/recipient-turn handling are required',
+            sourcePath: 'src/actions/current_viewer_target_provider_r423.js + src/core/native_turn_preparation.js'
+          };
+        } else if (skill.kind === 'support' && skillName === 'Sanctified Breach' && mode === '5v5') {
+          targetDomain = {
+            status: 'conditional',
+            targetType: 'support_recipient_set',
+            targetCount: 5,
+            rule: 'Native support envelope requires the exact five-recipient 5v5 scope',
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json + src/actions/current_viewer_action_envelope_provider_r445.js'
+          };
+        } else {
+          targetDomain = {
+            status: 'unresolved',
+            targetType: null,
+            rule: `${skill.kind} target semantics are not established for ${mode}`
+          };
+        }
+
+        let modeRestriction;
+        if (skillName === 'Judgment Bash' && mode === '1v1') {
+          modeRestriction = {
+            status: 'conditional',
+            evidence: 'R188 Judgment Bash/Oath readiness exception is solo-only and still requires exact 1v1 roster shape',
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research188.json',
+            rosterCombatantsPerSide: 1
+          };
+        } else if (skillName === 'Judgment Bash' && mode === '5v5') {
+          modeRestriction = {
+            status: 'conditional',
+            evidence: 'R190 Judgment Bash/Oath readiness exception is explicit 5v5 only with max 100 and current resource in {25,50,75,100}',
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research190.json',
+            rosterCombatantsPerSide: 5,
+            resourceMax: 100,
+            supportedCurrentResourceValues: [25, 50, 75, 100]
+          };
+        } else if (skillName === 'Sanctified Breach' && mode === '1v1') {
+          modeRestriction = {
+            status: 'unresolved',
+            evidence: 'The imported support envelope/resource evidence is 5v5-scoped; no 1v1 support target-count rule is inferred'
+          };
+        } else {
+          modeRestriction = {
+            status: 'not_applicable',
+            evidence: 'No additional generic mode restriction is defined for this skill in the current offline provider'
+          };
+        }
+
+        const unresolvedDomain = targetDomain.status === 'unresolved'
+          || resourceReadiness.status === 'unresolved'
+          || modeRestriction.status === 'unresolved';
+        const classification = unresolvedDomain ? 'unresolved'
+          : membershipCaptureAudited ? 'conditional' : 'synthetic-assumption-only';
+        rows.push({
+          className, skillName, mode, kind: skill.kind,
+          tokenCost: skill.cost, ultimate: skill.ult === true,
+          classification,
+          inventoryMembership: {
+            status: membershipCaptureAudited ? 'capture_audited_membership' : 'reference_only',
+            sourcePath: 'data/skill_book.json',
+            actorLoadoutAuthenticated: false,
+            evidence: membershipCaptureAudited
+              ? 'The data source note identifies only this Revive membership as capture-audited; this does not authenticate a current actor loadout'
+              : 'The data source note labels this class/skill membership as reference data unless separately audited'
+          },
+          targetDomain,
+          availability: {
+            cooldown: { status: 'not_applicable', sourcePath: 'data/skill_riders.json' },
+            charges: { status: 'not_applicable', sourcePath: 'data/skill_riders.json' },
+            ultimateReadiness: skill.ult === true
+              ? { status: 'conditional', rule: 'Native full-meter check requires explicit current/max advanced resource at 100/100' }
+              : { status: 'not_applicable' },
+            resourceReadiness,
+            statusRestrictions: {
+              status: 'conditional',
+              rule: 'Requires explicit integer actor.stunTurns; zero satisfies, positive blocks, missing remains unknown',
+              sourcePaths: ['research/owner_start_dot_stun_cohort_research63.json', 'research/revive_stun_skip_research117.json']
+            },
+            modeRestrictions: modeRestriction,
+            skillSpecificRestrictions: { status: 'not_applicable', sourcePath: 'data/skill_riders.json' }
+          },
+          classResourceInference: false,
+          provenance: {
+            skillDefinition: 'data/skill_book.json',
+            classKit: 'data/skill_book.json',
+            riderRules: 'data/skill_riders.json',
+            resourceEvidence: noAdvancedResourceGate
+              ? 'data/nonultimate_no_advanced_resource_readiness_rules_research189.json'
+              : resourceScopes.map(scope => scope.sourcePath),
+            rowScope: 'embedded class kit x explicit 1v1/5v5 mode; not an authenticated actor loadout'
+          }
+        });
+      }
+    }
+  }
+
+  const classificationCounts = Object.fromEntries(
+    OFFLINE_SELFPLAY_ROW_CLASSIFICATIONS_R509.map(value => [
+      value, rows.filter(row => row.classification === value).length
+    ])
+  );
+  const payload = {
+    schema: 'veyra.phase1.class_mode_action_availability_matrix.r509.v1',
+    phase: 'PLAN_06_PHASE_1',
+    evidenceTier: 'TIER1_DIAGNOSTIC_ONLY',
+    qualificationEligible: false,
+    actorLoadoutAuthenticated: false,
+    classResourceMappingComplete: false,
+    modes,
+    summary: {
+      classCount: Object.keys(skillBook.kits || {}).length,
+      classSkillMembershipCount: OFFLINE_SELFPLAY_CLASS_KIT_MEMBERSHIPS_R500.length,
+      rowCount: rows.length,
+      classificationCounts
+    },
+    sourceInputs: [
+      'data/skill_book.json', 'data/skill_riders.json',
+      ...OFFLINE_SELFPLAY_RESOURCE_RULE_SETS_R509.map(row => row.sourcePath),
+      'data/nonultimate_no_advanced_resource_readiness_rules_research189.json'
+    ],
+    rows
+  };
+  return Object.freeze({
+    ...payload,
+    sha256: hashOfflineSelfPlayValueR500(payload)
+  });
+}
+
 const OFFLINE_SELFPLAY_CONFIG_R500 = Object.freeze({
   schema: 'veyra.r504.offline_selfplay_native_inventory_provider_config.v1',
   providerId: OFFLINE_SELFPLAY_PROVIDER_ID_R500,
@@ -1350,6 +1639,7 @@ module.exports = Object.freeze({
   createVeyraNativeLegalActionProvider,
   createVeyraCurrentViewerNativeLegalActionProvider,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
+  inspectVeyraOfflineSelfPlayActionDomainMatrixR509,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR503: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR504: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayTargetTypeManifestR501,
