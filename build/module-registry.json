@@ -208,8 +208,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 119967,
-      "sha256": "bddc6a8c0027a2aa4a3e96d949e18c66d6e0e7ea0ab5c05866806a8d64f0f806"
+      "bytes": 119928,
+      "sha256": "a0dc5aa437a1f44acd2c06cac0171515c40fc260bd975df77288fb67680ae352"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter_r385.js",
@@ -355,8 +355,8 @@
       "id": "src/entry/headless_automator_entry.js",
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
-      "bytes": 79212,
-      "sha256": "653a97b208cfe56839a41b2b29f52d1ed31b4994f04a734dc852ee1489676c0c"
+      "bytes": 120837,
+      "sha256": "0b013dc4f971bdf9d7ee442c296f9044fd836dc73677392bb1fcb329ef3a5907"
     },
     {
       "id": "src/entry/player_decision_kernel_r508.js",

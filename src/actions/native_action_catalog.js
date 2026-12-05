@@ -989,7 +989,7 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
     ...structuredClone(decisionBinding),
     callbackKind,
     callbackInvocation,
-    requestSha256: crypto.createHash('sha256').update(serialized).digest('hex')
+    requestSha256: sha256Hex(serialized)
   };
 }
 

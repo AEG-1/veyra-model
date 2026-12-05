@@ -87,12 +87,301 @@ const OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500 = Object.freeze({
   tier0Eligible: false,
   note: 'The skill_book.json source note identifies only Cleric/Saint/Inquisitor Revive memberships as capture-audited; all other class/skill membership cells remain reference data unless separately audited.'
 });
+const OFFLINE_SELFPLAY_RESOURCE_RULE_SETS_R509 = Object.freeze([
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research182.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research182.json'
+  },
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research187.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json'
+  },
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research188.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research188.json'
+  },
+  {
+    rules: __require('data/nonultimate_advanced_resource_readiness_rules_research190.json'),
+    sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research190.json'
+  }
+]);
+const OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509 =
+  __require('data/nonultimate_no_advanced_resource_readiness_rules_research189.json');
+const OFFLINE_SELFPLAY_AUDITED_MEMBERSHIP_KEYS_R509 = new Set(
+  OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500
+    .map(row => `${row.className}::${row.skillName}`)
+);
+const OFFLINE_SELFPLAY_ROW_CLASSIFICATIONS_R509 = Object.freeze([
+  'complete', 'conditional', 'synthetic-assumption-only', 'unresolved'
+]);
+
+function offlineSelfPlayResourceModeR509(rawMode) {
+  if (rawMode === 'solo' || rawMode === '1v1') return '1v1';
+  if (rawMode === 'team' || rawMode === '5v5') return '5v5';
+  return null;
+}
+
+function offlineSelfPlayResourceScopesR509() {
+  const bySkill = new Map();
+  for (const { rules: ruleSet, sourcePath } of OFFLINE_SELFPLAY_RESOURCE_RULE_SETS_R509) {
+    for (const [skillName, rule] of Object.entries(ruleSet.skills || {})) {
+      const defaultModes = [
+        'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
+        'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
+      ].includes(ruleSet.researchId) ? ['5v5'] : [];
+      const rawModes = Array.isArray(rule.modes) ? rule.modes
+        : (rule.mode ? [rule.mode] : defaultModes);
+      const modes = [...new Set(rawModes.map(offlineSelfPlayResourceModeR509).filter(Boolean))];
+      for (const resourceName of rule.resourceNames || []) {
+        for (const mode of modes) {
+          const scope = {
+            resourceName,
+            mode,
+            researchId: ruleSet.researchId,
+            sourcePath,
+            evidence: ruleSet.evidence,
+            rosterCombatantsPerSide: rule.rosterCombatantsPerSide
+              || (mode === '1v1' ? 1 : 5),
+            explicitCurrentResourceRequired: rule.explicitCurrentResourceRequired === true,
+            explicitResourceMaxRequired: rule.explicitResourceMaxRequired === true,
+            ...(rule.resourceMax == null ? {} : { resourceMax: rule.resourceMax }),
+            ...(Array.isArray(rule.supportedCurrentResourceValues)
+              ? { supportedCurrentResourceValues: rule.supportedCurrentResourceValues.slice() } : {}),
+            pairRequirements: structuredClone(ruleSet.scope?.pairRequirements || {})
+          };
+          if (!bySkill.has(skillName)) bySkill.set(skillName, []);
+          bySkill.get(skillName).push(scope);
+        }
+      }
+    }
+  }
+  for (const scopes of bySkill.values()) {
+    scopes.sort((a, b) => a.mode.localeCompare(b.mode)
+      || a.resourceName.localeCompare(b.resourceName)
+      || a.researchId.localeCompare(b.researchId));
+  }
+  return bySkill;
+}
+
+/**
+ * Inspect the exhaustive class-kit x mode action/availability matrix from the
+ * checked-in rule/evidence inputs. This is a diagnostic inventory of the
+ * embedded class reference kits, not an authenticated actor loadout and not
+ * root admission. Every exact resource pair retains its source and mode scope;
+ * no class-to-resource identity is inferred.
+ */
+function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
+  const skillBook = offlineSelfPlaySkillBookR500;
+  const resourceScopesBySkill = offlineSelfPlayResourceScopesR509();
+  const noResourceSkills = OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509.skills || {};
+  const modes = ['1v1', '5v5'];
+  const rows = [];
+
+  for (const [className, skillNames] of Object.entries(skillBook.kits || {})) {
+    for (const skillName of skillNames) {
+      const skill = skillBook.skills?.[skillName];
+      if (!skill) throw new Error(`Phase 1 matrix class kit references missing skill definition: ${className}::${skillName}`);
+      const membershipKey = `${className}::${skillName}`;
+      const membershipCaptureAudited = OFFLINE_SELFPLAY_AUDITED_MEMBERSHIP_KEYS_R509.has(membershipKey);
+      const noResourceRule = noResourceSkills[skillName];
+      const noAdvancedResourceGate = Boolean(noResourceRule
+        && noResourceRule.kind === skill.kind
+        && noResourceRule.tokenCost === skill.cost);
+      const allResourceScopes = resourceScopesBySkill.get(skillName) || [];
+
+      for (const mode of modes) {
+        const resourceScopes = allResourceScopes.filter(scope => scope.mode === mode)
+          .map(scope => structuredClone(scope));
+        let resourceReadiness;
+        if (skill.ult === true) {
+          resourceReadiness = {
+            status: 'not_applicable',
+            evidence: 'Ultimate resource readiness is evaluated by the separate native 100/100 ultimateReadiness gate'
+          };
+        } else if (noAdvancedResourceGate) {
+          resourceReadiness = {
+            status: 'not_applicable',
+            evidence: `${OFFLINE_SELFPLAY_NO_RESOURCE_RULES_R509.evidence}#skills/${skillName}`,
+            sourcePath: 'data/nonultimate_no_advanced_resource_readiness_rules_research189.json',
+            resourceIdentityRequired: false
+          };
+        } else if (resourceScopes.length) {
+          resourceReadiness = {
+            status: 'conditional',
+            evidence: 'Native catalog permits only an exact skill + explicit advancedResourceName pair within the listed mode/roster scope',
+            resourceIdentityRequired: true,
+            classResourceInference: false,
+            scopes: resourceScopes
+          };
+        } else {
+          resourceReadiness = {
+            status: 'unresolved',
+            evidence: 'No exact skill/resource readiness pair is established for this mode; a different mode scope is not generalized',
+            resourceIdentityRequired: true,
+            classResourceInference: false,
+            knownOtherModeScopes: allResourceScopes.map(scope => ({
+              resourceName: scope.resourceName, mode: scope.mode,
+              researchId: scope.researchId, sourcePath: scope.sourcePath
+            }))
+          };
+        }
+
+        let targetDomain;
+        if (skill.kind === 'atk') {
+          targetDomain = {
+            status: 'conditional',
+            targetType: 'enemy',
+            rule: skillName === 'Aegis Intervention'
+              ? 'Canonical living-enemy target plus enumerated one-or-two living ally recipient sets'
+              : 'Canonical living enemy target from the complete native roster',
+            sourcePath: skillName === 'Aegis Intervention'
+              ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider_r445.js'
+              : 'src/actions/current_viewer_target_provider_r423.js'
+          };
+        } else if (skill.kind === 'heal') {
+          targetDomain = {
+            status: 'unresolved',
+            targetType: null,
+            rule: 'Self-versus-ally Heal target semantics remain descriptor-dependent; an external Tier 1/2 manifest cannot establish Tier 0'
+          };
+        } else if (skill.kind === 'revive') {
+          targetDomain = {
+            status: 'conditional',
+            targetType: 'ally_dead',
+            rule: 'Defeated same-side recipient; complete HP/maxHP/shield state and canonical Revive expiry/recipient-turn handling are required',
+            sourcePath: 'src/actions/current_viewer_target_provider_r423.js + src/core/native_turn_preparation.js'
+          };
+        } else if (skill.kind === 'support' && skillName === 'Sanctified Breach' && mode === '5v5') {
+          targetDomain = {
+            status: 'conditional',
+            targetType: 'support_recipient_set',
+            targetCount: 5,
+            rule: 'Native support envelope requires the exact five-recipient 5v5 scope',
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json + src/actions/current_viewer_action_envelope_provider_r445.js'
+          };
+        } else {
+          targetDomain = {
+            status: 'unresolved',
+            targetType: null,
+            rule: `${skill.kind} target semantics are not established for ${mode}`
+          };
+        }
+
+        let modeRestriction;
+        if (skillName === 'Judgment Bash' && mode === '1v1') {
+          modeRestriction = {
+            status: 'conditional',
+            evidence: 'R188 Judgment Bash/Oath readiness exception is solo-only and still requires exact 1v1 roster shape',
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research188.json',
+            rosterCombatantsPerSide: 1
+          };
+        } else if (skillName === 'Judgment Bash' && mode === '5v5') {
+          modeRestriction = {
+            status: 'conditional',
+            evidence: 'R190 Judgment Bash/Oath readiness exception is explicit 5v5 only with max 100 and current resource in {25,50,75,100}',
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research190.json',
+            rosterCombatantsPerSide: 5,
+            resourceMax: 100,
+            supportedCurrentResourceValues: [25, 50, 75, 100]
+          };
+        } else if (skillName === 'Sanctified Breach' && mode === '1v1') {
+          modeRestriction = {
+            status: 'unresolved',
+            evidence: 'The imported support envelope/resource evidence is 5v5-scoped; no 1v1 support target-count rule is inferred'
+          };
+        } else {
+          modeRestriction = {
+            status: 'not_applicable',
+            evidence: 'No additional generic mode restriction is defined for this skill in the current offline provider'
+          };
+        }
+
+        const unresolvedDomain = targetDomain.status === 'unresolved'
+          || resourceReadiness.status === 'unresolved'
+          || modeRestriction.status === 'unresolved';
+        const classification = unresolvedDomain ? 'unresolved'
+          : membershipCaptureAudited ? 'conditional' : 'synthetic-assumption-only';
+        rows.push({
+          className, skillName, mode, kind: skill.kind,
+          tokenCost: skill.cost, ultimate: skill.ult === true,
+          classification,
+          inventoryMembership: {
+            status: membershipCaptureAudited ? 'capture_audited_membership' : 'reference_only',
+            sourcePath: 'data/skill_book.json',
+            actorLoadoutAuthenticated: false,
+            evidence: membershipCaptureAudited
+              ? 'The data source note identifies only this Revive membership as capture-audited; this does not authenticate a current actor loadout'
+              : 'The data source note labels this class/skill membership as reference data unless separately audited'
+          },
+          targetDomain,
+          availability: {
+            cooldown: { status: 'not_applicable', sourcePath: 'data/skill_riders.json' },
+            charges: { status: 'not_applicable', sourcePath: 'data/skill_riders.json' },
+            ultimateReadiness: skill.ult === true
+              ? { status: 'conditional', rule: 'Native full-meter check requires explicit current/max advanced resource at 100/100' }
+              : { status: 'not_applicable' },
+            resourceReadiness,
+            statusRestrictions: {
+              status: 'conditional',
+              rule: 'Requires explicit integer actor.stunTurns; zero satisfies, positive blocks, missing remains unknown',
+              sourcePaths: ['research/owner_start_dot_stun_cohort_research63.json', 'research/revive_stun_skip_research117.json']
+            },
+            modeRestrictions: modeRestriction,
+            skillSpecificRestrictions: { status: 'not_applicable', sourcePath: 'data/skill_riders.json' }
+          },
+          classResourceInference: false,
+          provenance: {
+            skillDefinition: 'data/skill_book.json',
+            classKit: 'data/skill_book.json',
+            riderRules: 'data/skill_riders.json',
+            resourceEvidence: noAdvancedResourceGate
+              ? 'data/nonultimate_no_advanced_resource_readiness_rules_research189.json'
+              : resourceScopes.map(scope => scope.sourcePath),
+            rowScope: 'embedded class kit x explicit 1v1/5v5 mode; not an authenticated actor loadout'
+          }
+        });
+      }
+    }
+  }
+
+  const classificationCounts = Object.fromEntries(
+    OFFLINE_SELFPLAY_ROW_CLASSIFICATIONS_R509.map(value => [
+      value, rows.filter(row => row.classification === value).length
+    ])
+  );
+  const payload = {
+    schema: 'veyra.phase1.class_mode_action_availability_matrix.r509.v1',
+    phase: 'PLAN_06_PHASE_1',
+    evidenceTier: 'TIER1_DIAGNOSTIC_ONLY',
+    qualificationEligible: false,
+    actorLoadoutAuthenticated: false,
+    classResourceMappingComplete: false,
+    modes,
+    summary: {
+      classCount: Object.keys(skillBook.kits || {}).length,
+      classSkillMembershipCount: OFFLINE_SELFPLAY_CLASS_KIT_MEMBERSHIPS_R500.length,
+      rowCount: rows.length,
+      classificationCounts
+    },
+    sourceInputs: [
+      'data/skill_book.json', 'data/skill_riders.json',
+      ...OFFLINE_SELFPLAY_RESOURCE_RULE_SETS_R509.map(row => row.sourcePath),
+      'data/nonultimate_no_advanced_resource_readiness_rules_research189.json'
+    ],
+    rows
+  };
+  return Object.freeze({
+    ...payload,
+    sha256: hashOfflineSelfPlayValueR500(payload)
+  });
+}
+
 const OFFLINE_SELFPLAY_CONFIG_R500 = Object.freeze({
-  schema: 'veyra.r504.offline_selfplay_native_inventory_provider_config.v1',
+  schema: 'veyra.r510.offline_selfplay_native_inventory_provider_config.v1',
   providerId: OFFLINE_SELFPLAY_PROVIDER_ID_R500,
-  engineLineage: 'R500 cumulative Engine plus R501 offline inventory, R502 canonical attack/Revive targets, R503 canonical Aegis recipient sets, and R504 R187/R443 Sanctified Breach support-envelope regression validation',
+  engineLineage: 'R500 cumulative Engine plus R501 offline inventory, R502 canonical attack/Revive targets, R503 canonical Aegis recipient sets, R504 R187/R443 Sanctified Breach support-envelope regression validation, and R510 actor-bound synthetic loadout manifests',
   activePlanId: 'VEYRA-OPERATING-PLAN-06',
-  inventoryRule: 'complete enumeration of the embedded skill_book.json reference class kit only; 3 of 87 class/skill memberships are capture-audited (Cleric/Saint/Inquisitor Revive), 84 remain reference-only; not an authenticated actor loadout and not Tier 0 eligible',
+  inventoryRule: 'default complete enumeration of embedded skill_book.json reference class kits remains unauthenticated and Tier 1 only; explicit context.offlineActorLoadoutManifests may instead bind one synthetic skill subset per roster actor to class, side, 1v1/5v5 mode, scenario, cluster, seed and the full Engine decision digest; not an authenticated actor loadout and not Tier 0 eligible; explicit synthetic manifests are still unauthenticated and Tier 1 only',
   inventoryEvidenceScope: OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500,
   resourceRule: 'no class-to-resource inference; exact native R182/R187/R188/R189/R190 pairs only; missing identity is unknown',
   targetingRule: 'canonical atk maps to enemy; revive maps to ally_dead; Aegis uses exact R448 recipient sets; Sanctified Breach count-only targetCount and five-recipient set are enforced by native R443 envelope under exact R187 5v5 Grace/Zeal resource-zero scope; Heal self-versus-ally remains descriptor-dependent and manifest-gated; no browser layout/button-derived targets',
@@ -162,9 +451,160 @@ function validateOfflineSelfPlayTargetTypeManifestR500(manifest) {
   const payload = { schema: manifest.schema, evidenceTier: manifest.evidenceTier, skills: manifest.skills };
   return hashOfflineSelfPlayValueR500(payload) === manifest.sha256;
 }
+const OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_SCHEMA_R510 =
+  'veyra.r510.offline_actor_loadout_manifest.v1';
+const OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_FIELDS_R510 = Object.freeze([
+  'schema', 'evidenceTier', 'actorId', 'className', 'side', 'mode',
+  'scenarioId', 'initialStateCluster', 'seed', 'skillNames', 'assumption',
+  'actorLoadoutAuthenticated', 'tier0Eligible', 'classKitSha256', 'sha256'
+]);
+
+function offlineSelfPlayModeLabelR510(rawMode) {
+  const normalized = offlineSelfPlayModeR500(rawMode);
+  return normalized === 'solo' ? '1v1' : '5v5';
+}
+
+function createVeyraOfflineSelfPlayActorLoadoutManifestR510({
+  actorId, className, side, mode, scenarioId, initialStateCluster, seed,
+  skillNames, assumption
+} = {}) {
+  const normalizedActorId = String(actorId ?? '').trim();
+  const normalizedMode = offlineSelfPlayModeLabelR510(mode);
+  if (!normalizedActorId) throw new TypeError('synthetic actor loadout manifest requires actorId');
+  if (typeof className !== 'string' || !offlineSelfPlaySkillBookR500.kits?.[className]) {
+    throw new TypeError('synthetic actor loadout manifest requires an exact canonical class kit');
+  }
+  if (!['ally', 'enemy'].includes(String(side))) {
+    throw new TypeError('synthetic actor loadout manifest side must be ally or enemy');
+  }
+  if (typeof scenarioId !== 'string' || !scenarioId.trim()
+      || typeof initialStateCluster !== 'string' || !initialStateCluster.trim()) {
+    throw new TypeError('synthetic actor loadout manifest requires scenarioId and initialStateCluster');
+  }
+  if (!['string', 'number'].includes(typeof seed)
+      || (typeof seed === 'number' && !Number.isFinite(seed))
+      || (typeof seed === 'string' && !seed.trim())) {
+    throw new TypeError('synthetic actor loadout manifest requires a finite numeric or nonempty string seed');
+  }
+  if (!Array.isArray(skillNames) || skillNames.length === 0
+      || skillNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(skillNames).size !== skillNames.length) {
+    throw new TypeError('synthetic actor loadout manifest skillNames must be a nonempty unique skill-name array');
+  }
+  const canonicalKit = offlineSelfPlaySkillBookR500.kits[className];
+  const outsideKit = skillNames.filter(name => !canonicalKit.includes(name));
+  if (outsideKit.length) {
+    throw new TypeError(`synthetic actor loadout manifest includes skills outside ${className} canonical kit: ${outsideKit.join(', ')}`);
+  }
+  if (typeof assumption !== 'string' || !assumption.trim()) {
+    throw new TypeError('synthetic actor loadout manifest requires an explicit assumption statement');
+  }
+  const payload = {
+    schema: OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_SCHEMA_R510,
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    actorId: normalizedActorId,
+    className,
+    side: String(side),
+    mode: normalizedMode,
+    scenarioId: scenarioId.trim(),
+    initialStateCluster: initialStateCluster.trim(),
+    seed,
+    skillNames: skillNames.slice(),
+    assumption: assumption.trim(),
+    actorLoadoutAuthenticated: false,
+    tier0Eligible: false,
+    classKitSha256: hashOfflineSelfPlayValueR500({
+      className, canonicalSkillNames: canonicalKit.slice()
+    })
+  };
+  return Object.freeze({ ...payload, sha256: hashOfflineSelfPlayValueR500(payload) });
+}
+
+function validateVeyraOfflineSelfPlayActorLoadoutManifestR510(manifest, {
+  actor, mode
+} = {}) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
+      || !actor || typeof actor !== 'object' || Array.isArray(actor)) return false;
+  const fields = Object.keys(manifest).sort();
+  const expectedFields = OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_FIELDS_R510.slice().sort();
+  if (JSON.stringify(fields) !== JSON.stringify(expectedFields)) return false;
+  if (manifest.schema !== OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_SCHEMA_R510
+      || manifest.evidenceTier !== 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'
+      || manifest.actorLoadoutAuthenticated !== false || manifest.tier0Eligible !== false
+      || manifest.actorId !== String(actor.id)
+      || manifest.className !== actor.class || manifest.side !== String(actor.side)
+      || manifest.mode !== offlineSelfPlayModeLabelR510(mode)
+      || typeof manifest.scenarioId !== 'string' || !manifest.scenarioId.trim()
+      || typeof manifest.initialStateCluster !== 'string' || !manifest.initialStateCluster.trim()
+      || !['string', 'number'].includes(typeof manifest.seed)
+      || (typeof manifest.seed === 'number' && !Number.isFinite(manifest.seed))
+      || (typeof manifest.seed === 'string' && !manifest.seed.trim())
+      || typeof manifest.assumption !== 'string' || !manifest.assumption.trim()
+      || !Array.isArray(manifest.skillNames) || manifest.skillNames.length === 0
+      || manifest.skillNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(manifest.skillNames).size !== manifest.skillNames.length
+      || !/^[a-f0-9]{64}$/i.test(manifest.classKitSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(manifest.sha256 || '')) return false;
+  const kit = offlineSelfPlaySkillBookR500.kits?.[actor.class];
+  if (!Array.isArray(kit) || manifest.skillNames.some(name => !kit.includes(name))) return false;
+  const classKitSha256 = hashOfflineSelfPlayValueR500({
+    className: actor.class, canonicalSkillNames: kit.slice()
+  });
+  if (classKitSha256 !== manifest.classKitSha256) return false;
+  const payload = {};
+  for (const key of OFFLINE_SELFPLAY_ACTOR_LOADOUT_MANIFEST_FIELDS_R510) {
+    if (key !== 'sha256') payload[key] = manifest[key];
+  }
+  return hashOfflineSelfPlayValueR500(payload) === manifest.sha256;
+}
+
+/**
+ * If an explicit synthetic manifest set is supplied, it must provide exactly
+ * one valid, actor/class/side/mode-bound manifest for every roster member.
+ * Every manifest must share one scenario, root cluster and seed. This entire
+ * collection is inside the Engine's decision context and is therefore covered
+ * by decisionStateSha256. Omission retains the older reference-kit diagnostic
+ * path, which is also Tier 1 and unauthenticated.
+ */
+function resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(context, roster, mode) {
+  if (!Object.prototype.hasOwnProperty.call(context, 'offlineActorLoadoutManifests')) return null;
+  const manifests = context.offlineActorLoadoutManifests;
+  if (!Array.isArray(manifests) || manifests.length !== roster.length) {
+    throw new TypeError('offlineActorLoadoutManifests must contain exactly one manifest for every roster actor');
+  }
+  const rosterById = new Map(roster.map(unit => [String(unit?.id), unit]));
+  const manifestsByActorId = new Map();
+  let sharedRoot = null;
+  for (const manifest of manifests) {
+    const actorId = String(manifest?.actorId ?? '');
+    const actor = rosterById.get(actorId);
+    if (!actor || manifestsByActorId.has(actorId)) {
+      throw new TypeError('offlineActorLoadoutManifests contains a missing, duplicate or non-roster actor identity');
+    }
+    if (!validateVeyraOfflineSelfPlayActorLoadoutManifestR510(manifest, { actor, mode })) {
+      throw new TypeError(`offline actor loadout manifest is invalid or out of scope for actor ${actorId}`);
+    }
+    const rootIdentity = {
+      scenarioId: manifest.scenarioId,
+      initialStateCluster: manifest.initialStateCluster,
+      seed: manifest.seed
+    };
+    if (sharedRoot == null) sharedRoot = rootIdentity;
+    else if (JSON.stringify(sharedRoot) !== JSON.stringify(rootIdentity)) {
+      throw new TypeError('offlineActorLoadoutManifests must share one scenarioId, initialStateCluster and seed');
+    }
+    manifestsByActorId.set(actorId, manifest);
+  }
+  if (manifestsByActorId.size !== roster.length
+      || roster.some(unit => !manifestsByActorId.has(String(unit.id)))) {
+    throw new TypeError('offlineActorLoadoutManifests does not cover every unique roster actor exactly once');
+  }
+  return manifestsByActorId;
+}
+
 function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAvailabilityPolicy = 'exclude_skill' } = {}) {
   const skillBook = offlineSelfPlaySkillBookR500;
-  const inventoryProvider = ({ roster, actor, actorId, decisionKey, decisionStateSha256 }) => {
+  const inventoryProvider = ({ roster, actor, actorId, context = {}, decisionKey, decisionStateSha256 }) => {
     if (!Array.isArray(roster) || !actor || String(actor.id) !== String(actorId)) {
       throw new TypeError('offline inventory requires the exact actor from a complete native roster');
     }
@@ -184,10 +624,18 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
         || kit.some(name => offlineSelfPlaySkillRulesR500.getSkill(name)?.name !== name)) {
       throw new TypeError(`embedded reference class kit is incomplete or invalid for ${String(actor.class)}`);
     }
+    const manifestsByActorId = resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(
+      context, roster, offlineSelfPlayModeLabelR510(context.mode)
+    );
+    const actorManifest = manifestsByActorId?.get(String(actorId)) || null;
+    const selectedSkillNames = actorManifest ? actorManifest.skillNames.slice() : kit.slice();
+    const inventoryEvidence = actorManifest
+      ? `R510 explicit actor-bound synthetic loadout manifest; evidenceTier=TIER1_SYNTHETIC_ASSUMPTION_ONLY; actorId=${actorManifest.actorId}; class=${actorManifest.className}; side=${actorManifest.side}; mode=${actorManifest.mode}; scenarioId=${actorManifest.scenarioId}; initialStateCluster=${actorManifest.initialStateCluster}; seed=${actorManifest.seed}; manifestSha256=${actorManifest.sha256}; classKitSha256=${actorManifest.classKitSha256}; assumption=${actorManifest.assumption}; actorLoadoutAuthenticated=false; tier0Eligible=false`
+      : `R500 data/skill_book.json reference class kit ${actor.class}; complete=true means complete enumeration of this embedded reference list only, not an authenticated actor loadout; capture-audited memberships=3/87 (Cleric/Saint/Inquisitor Revive), reference-only memberships=84/87; tier0Eligible=false`;
     return {
       complete: true,
-      evidence: `R500 data/skill_book.json reference class kit ${actor.class}; complete=true means complete enumeration of this embedded reference list only, not an authenticated actor loadout; capture-audited memberships=3/87 (Cleric/Saint/Inquisitor Revive), reference-only memberships=84/87; tier0Eligible=false; decisionKey=${decisionKey}; decisionStateSha256=${decisionStateSha256}; providerConfigSha256=${OFFLINE_SELFPLAY_CONFIG_SHA256_R500}`,
-      skillNames: kit.slice()
+      evidence: `${inventoryEvidence}; decisionKey=${decisionKey}; decisionStateSha256=${decisionStateSha256}; providerConfigSha256=${OFFLINE_SELFPLAY_CONFIG_SHA256_R500}`,
+      skillNames: selectedSkillNames
     };
   };
   const availabilityProvider = ({ roster, actor, skill, context = {} }) => {
@@ -373,11 +821,422 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
     providerConfig: { value: OFFLINE_SELFPLAY_CONFIG_R500, enumerable: true },
     inventoryEvidenceScope: { value: OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500, enumerable: true },
     targetTypeManifestFactory: { value: createVeyraOfflineSelfPlayTargetTypeManifestR501, enumerable: true },
+    actorLoadoutManifestFactory: { value: createVeyraOfflineSelfPlayActorLoadoutManifestR510, enumerable: true },
+    actorLoadoutManifestValidator: { value: validateVeyraOfflineSelfPlayActorLoadoutManifestR510, enumerable: true },
+    decisionRootReceiptFactory: {
+      value: args => createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+        ...args, legalActionsProvider: provider
+      }),
+      enumerable: true
+    },
+    rootClusterReceiptFactory: {
+      value: args => createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
+        ...args,
+        decisionRootReceiptFactory: rootArgs =>
+          createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+            ...rootArgs, legalActionsProvider: provider
+          })
+      }),
+      enumerable: true
+    },
     nativeProvider: { value: native, enumerable: false },
     rootAdmission: { value: Object.freeze({ tier0RootsAdmitted: 0, rootAdmissionEnabled: false,
       status: 'PROVIDER_ONLY_ROOT_RECEIPTS_AND_TERMINAL_OUTCOMES_NOT_ESTABLISHED' }), enumerable: true }
   });
   return provider;
+}
+
+/**
+ * Construct a scheduler-bound Phase 1 synthetic decision-root receipt.
+ *
+ * This is a candidate/diagnostic receipt, not root admission, not a complete
+ * turn simulation and not a claim that every legal sibling is authenticated.
+ * The native cycle-frozen scheduler owns initiative/cursor/snapshot semantics;
+ * an explicit phase and explicit initial cycle-eligibility snapshot are
+ * required because neither can be safely inferred from roster appearance.
+ */
+function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+  legalActionsProvider,
+  roster,
+  mode,
+  sideOrder,
+  actorId,
+  phase,
+  scenarioId,
+  initialStateCluster,
+  seed,
+  offlineActorLoadoutManifests,
+  initialCycleEligibleActorIds,
+  positionField = 'position'
+} = {}) {
+  if (typeof legalActionsProvider !== 'function') {
+    throw new TypeError('scheduler-bound root receipt requires the Engine-owned offline legal-action provider');
+  }
+  if (!Array.isArray(roster) || !offlineSelfPlayValidRosterModeR500(roster, offlineSelfPlayModeR500(mode))) {
+    throw new TypeError('scheduler-bound root receipt requires a complete 1v1 or 5v5 ally/enemy roster');
+  }
+  const modeLabel = offlineSelfPlayModeLabelR510(mode);
+  const normalizedActorId = String(actorId ?? '').trim();
+  if (!normalizedActorId) throw new TypeError('scheduler-bound root receipt requires explicit actorId');
+  const actorRows = roster.filter(unit => String(unit?.id ?? '') === normalizedActorId);
+  if (actorRows.length !== 1) throw new TypeError('scheduler-bound root actor must occur exactly once in the complete roster');
+  const actor = actorRows[0];
+  if (actor.slotVacant === true || actor.alive !== true || !(Number(actor.hp) > 0)) {
+    throw new TypeError('scheduler-bound root actor must be a living, non-vacant combatant');
+  }
+  if (typeof phase !== 'string' || !phase.trim()) {
+    throw new TypeError('scheduler-bound root receipt requires an explicit decision phase');
+  }
+  if (typeof scenarioId !== 'string' || !scenarioId.trim()
+      || typeof initialStateCluster !== 'string' || !initialStateCluster.trim()) {
+    throw new TypeError('scheduler-bound root receipt requires scenarioId and initialStateCluster');
+  }
+  if (!['string', 'number'].includes(typeof seed)
+      || (typeof seed === 'number' && !Number.isFinite(seed))
+      || (typeof seed === 'string' && !seed.trim())) {
+    throw new TypeError('scheduler-bound root receipt requires an explicit finite seed');
+  }
+  if (!Array.isArray(sideOrder) || sideOrder.length !== 2
+      || new Set(sideOrder.map(String)).size !== 2
+      || !sideOrder.map(String).includes('ally') || !sideOrder.map(String).includes('enemy')) {
+    throw new TypeError('scheduler-bound root receipt requires an explicit order containing ally and enemy exactly once');
+  }
+  if (!Array.isArray(initialCycleEligibleActorIds)) {
+    throw new TypeError('scheduler-bound root receipt requires explicit initialCycleEligibleActorIds; no cycle-start inference is permitted');
+  }
+  if (!Array.isArray(offlineActorLoadoutManifests)) {
+    throw new TypeError('scheduler-bound synthetic root receipt requires a manifest for every roster actor');
+  }
+
+  const manifestsByActorId = resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(
+    { offlineActorLoadoutManifests }, roster, modeLabel
+  );
+  const orderedManifests = roster.map(unit => structuredClone(manifestsByActorId.get(String(unit.id))));
+  const sharedManifest = orderedManifests[0];
+  if (sharedManifest.scenarioId !== scenarioId
+      || sharedManifest.initialStateCluster !== initialStateCluster
+      || sharedManifest.seed !== seed) {
+    throw new TypeError('root identity scenario/cluster/seed must exactly match every actor-bound loadout manifest');
+  }
+
+  const initiativeOrder = core.turnScheduler.buildInterleavedTurnOrder(roster, {
+    sideOrder: sideOrder.map(String),
+    positionField
+  });
+  const schedulerProvider = core.turnScheduler.createInterleavedTurnProvider({
+    order: initiativeOrder,
+    legalActionsProvider,
+    initialActorId: normalizedActorId,
+    cycleEligibility: 'cycle_frozen',
+    initialCycleEligibleActorIds: initialCycleEligibleActorIds.map(String)
+  });
+  const schedulerState = schedulerProvider.initializeState(roster, {
+    rootActorId: normalizedActorId,
+    initialActorId: normalizedActorId,
+    declaredPhase: phase.trim()
+  });
+  if (!schedulerState || schedulerState.schema !== 'veyra.turn-cycle.v1'
+      || schedulerState.currentActorId !== normalizedActorId
+      || schedulerState.order.length !== initiativeOrder.length
+      || schedulerState.order.some((id, index) => id !== String(initiativeOrder[index]))) {
+    throw new Error('native scheduler did not return the expected cycle-frozen decision-root state');
+  }
+
+  const decisionContext = {
+    mode: modeLabel,
+    gameMode: modeLabel,
+    rootActorId: normalizedActorId,
+    currentTurnActorId: normalizedActorId,
+    declaredPhase: phase.trim(),
+    scenarioId: scenarioId.trim(),
+    initialStateCluster: initialStateCluster.trim(),
+    seed,
+    sideOrder: sideOrder.map(String),
+    initiativeOrder: initiativeOrder.map(String),
+    scheduler: {
+      provider: 'src/core/turn_scheduler.js:createInterleavedTurnProvider',
+      cycleEligibility: schedulerProvider.cycleEligibility,
+      positionField,
+      initialCycleEligibleActorIds: initialCycleEligibleActorIds.map(String),
+      state: structuredClone(schedulerState)
+    },
+    offlineActorLoadoutManifests: orderedManifests
+  };
+
+  const legalActions = legalActionsProvider(roster, normalizedActorId, decisionContext);
+  if (!Array.isArray(legalActions)) {
+    throw new TypeError('Engine legal-action provider did not return an action array for the scheduler-bound root');
+  }
+  const nativeMetadata = legalActions._nativeDecisionMetadata;
+  if (!nativeMetadata || nativeMetadata.actorId !== normalizedActorId
+      || !nativeMetadata.decisionBinding
+      || typeof nativeMetadata.decisionBinding.decisionStateSha256 !== 'string') {
+    throw new Error('scheduler-bound legal-action result is missing the Engine decision binding');
+  }
+
+  const inventoryEvidence = nativeMetadata.runtimeInventory.evidence
+    ? structuredClone(nativeMetadata.runtimeInventory.evidence) : null;
+  const dispositions = nativeMetadata.skillDispositionReport
+    ? structuredClone(nativeMetadata.skillDispositionReport) : [];
+  const unresolvedDispositions = dispositions.filter(row =>
+    ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status)
+  );
+  const payload = {
+    schema: 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1',
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    qualificationEligible: false,
+    rootAdmissionEnabled: false,
+    tier0Eligible: false,
+    rootIdentity: {
+      scenarioId: scenarioId.trim(),
+      initialStateCluster: initialStateCluster.trim(),
+      seed,
+      mode: modeLabel,
+      actorId: normalizedActorId,
+      actorSide: String(actor.side),
+      decisionPhase: phase.trim(),
+      decisionKey: nativeMetadata.decisionBinding.decisionKey,
+      decisionStateSha256: nativeMetadata.decisionBinding.decisionStateSha256
+    },
+    fullRosterStateSha256: hashOfflineSelfPlayValueR500(roster),
+    initiative: {
+      source: 'src/core/turn_scheduler.js:buildInterleavedTurnOrder',
+      sideOrder: sideOrder.map(String),
+      positionField,
+      order: initiativeOrder.map(String)
+    },
+    scheduler: {
+      source: 'src/core/turn_scheduler.js:createInterleavedTurnProvider.initializeState',
+      cycleEligibility: schedulerProvider.cycleEligibility,
+      state: structuredClone(schedulerState),
+      initialCycleEligibleActorIds: initialCycleEligibleActorIds.map(String)
+    },
+    inventory: {
+      source: 'Engine-owned runtimeSkillInventoryProvider',
+      evidence: inventoryEvidence,
+      actorLoadoutAuthenticated: false,
+      tier0Eligible: false
+    },
+    decisionBinding: structuredClone(nativeMetadata.decisionBinding),
+    skillDispositionReport: dispositions,
+    legalActions: structuredClone(legalActions),
+    siblingEnumeration: {
+      candidateActionCount: legalActions.length,
+      unresolvedSkillCount: unresolvedDispositions.length,
+      allLegalSiblingsProven: false,
+      independentAuditRequired: true,
+      note: 'Native candidates are returned with per-skill dispositions; this receipt does not prove backend legality or exhaustive sibling completeness.'
+    },
+    provenance: {
+      loadoutManifestSetSha256: hashOfflineSelfPlayValueR500(orderedManifests),
+      decisionContextIncludes: [
+        'actorId', 'actorSide', 'decisionKey', 'fullRosterState', 'inventory',
+        'availabilityGates', 'declaredPhase', 'initiativeOrder', 'schedulerState',
+        'scenarioId', 'initialStateCluster', 'seed', 'allActorLoadoutManifests'
+      ],
+      decisionPhaseEvidence: 'explicit caller-declared synthetic phase; included in the Engine decision digest and not inferred by the interleaved initiative scheduler',
+      decisionDigestAuthority: 'src/actions/native_action_catalog.js:hashRuntimeDecisionState'
+    }
+  };
+  return Object.freeze({
+    ...payload,
+    receiptSha256: hashOfflineSelfPlayValueR500(payload)
+  });
+}
+
+/**
+ * Assemble and audit an explicit synthetic root cluster from complete root
+ * specifications. Root states and loadouts are caller-declared Tier 1 inputs;
+ * this function does not invent class roles/resources or mutate state with
+ * undocumented defaults. It rejects seed-only pseudo-diversity: each root
+ * must differ on actor, phase, scheduler, roster state or inventory composition.
+ */
+function createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
+  decisionRootReceiptFactory,
+  scenarioId,
+  initialStateCluster,
+  mode,
+  rootSpecs
+} = {}) {
+  if (typeof decisionRootReceiptFactory !== 'function') {
+    throw new TypeError('root cluster requires the Engine-owned decision-root receipt factory');
+  }
+  if (typeof scenarioId !== 'string' || !scenarioId.trim()
+      || typeof initialStateCluster !== 'string' || !initialStateCluster.trim()) {
+    throw new TypeError('root cluster requires one explicit scenarioId and initialStateCluster');
+  }
+  const modeLabel = offlineSelfPlayModeLabelR510(mode);
+  if (!Array.isArray(rootSpecs) || rootSpecs.length < 2) {
+    throw new TypeError('root cluster requires at least two explicit decision-root specifications');
+  }
+
+  const seeds = new Set();
+  const stateSignatures = new Set();
+  const rootRows = [];
+  const axisValues = {
+    actorIds: new Set(),
+    actorSides: new Set(),
+    phases: new Set(),
+    initiativeOrders: new Set(),
+    positions: new Set(),
+    hitPoints: new Set(),
+    shields: new Set(),
+    tokens: new Set(),
+    advancedResources: new Set(),
+    stunTurns: new Set(),
+    skillInventories: new Set(),
+    candidateActions: new Set(),
+    targetSets: new Set()
+  };
+
+  for (let index = 0; index < rootSpecs.length; index += 1) {
+    const spec = rootSpecs[index];
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      throw new TypeError(`root cluster specification ${index} must be an object`);
+    }
+    if (!['string', 'number'].includes(typeof spec.seed)
+        || (typeof spec.seed === 'number' && !Number.isFinite(spec.seed))
+        || (typeof spec.seed === 'string' && !spec.seed.trim())) {
+      throw new TypeError(`root cluster specification ${index} requires a finite unique seed`);
+    }
+    const seedKey = `${typeof spec.seed}:${String(spec.seed)}`;
+    if (seeds.has(seedKey)) throw new TypeError('root cluster seeds must be unique');
+    seeds.add(seedKey);
+    if (!Array.isArray(spec.roster) || !Array.isArray(spec.offlineActorLoadoutManifests)) {
+      throw new TypeError(`root cluster specification ${index} requires a complete roster and every actor loadout manifest`);
+    }
+
+    const rootArgs = {
+      ...spec,
+      scenarioId: scenarioId.trim(),
+      initialStateCluster: initialStateCluster.trim(),
+      mode: modeLabel
+    };
+    const receipt = decisionRootReceiptFactory(rootArgs);
+    if (receipt.rootIdentity.scenarioId !== scenarioId.trim()
+        || receipt.rootIdentity.initialStateCluster !== initialStateCluster.trim()
+        || receipt.rootIdentity.mode !== modeLabel
+        || receipt.rootIdentity.seed !== spec.seed) {
+      throw new Error(`root cluster specification ${index} returned a mismatched root identity`);
+    }
+
+    const signaturePayload = {
+      mode: modeLabel,
+      roster: structuredClone(spec.roster),
+      actorId: String(spec.actorId),
+      phase: String(spec.phase),
+      sideOrder: Array.isArray(spec.sideOrder) ? spec.sideOrder.map(String) : null,
+      initialCycleEligibleActorIds: Array.isArray(spec.initialCycleEligibleActorIds)
+        ? spec.initialCycleEligibleActorIds.map(String) : null,
+      actorLoadouts: spec.offlineActorLoadoutManifests.map(manifest => ({
+        actorId: String(manifest.actorId),
+        className: manifest.className,
+        side: manifest.side,
+        skillNames: Array.isArray(manifest.skillNames) ? manifest.skillNames.slice() : null,
+        assumption: manifest.assumption
+      }))
+    };
+    const stateSignature = hashOfflineSelfPlayValueR500(signaturePayload);
+    if (stateSignatures.has(stateSignature)) {
+      throw new TypeError('root cluster contains seed-only or duplicate decision states; vary actor, phase, scheduler, roster or inventory');
+    }
+    stateSignatures.add(stateSignature);
+
+    const roster = spec.roster;
+    const manifestByActor = new Map(spec.offlineActorLoadoutManifests.map(manifest =>
+      [String(manifest.actorId), manifest]
+    ));
+    const actionComposition = receipt.legalActions.map(action => ({
+      skill: action.skill?.name || action.skill?.skillName || null,
+      targetId: action.targetId == null ? null : String(action.targetId),
+      targetIds: Array.isArray(action.targetIds) ? action.targetIds.map(String) : []
+    }));
+    const targetSet = actionComposition.map(action => ({
+      targetId: action.targetId, targetIds: action.targetIds
+    }));
+    const axis = {
+      actorIds: receipt.rootIdentity.actorId,
+      actorSides: receipt.rootIdentity.actorSide,
+      phases: receipt.rootIdentity.decisionPhase,
+      initiativeOrders: receipt.initiative.order,
+      positions: roster.map(unit => ({ id: String(unit.id), side: String(unit.side), position: unit.position ?? null })),
+      hitPoints: roster.map(unit => ({ id: String(unit.id), hp: unit.hp ?? null, maxHP: unit.maxHP ?? null })),
+      shields: roster.map(unit => ({ id: String(unit.id), shield: unit.shield ?? null })),
+      tokens: roster.map(unit => ({ id: String(unit.id), tokens: unit.tokens ?? null, tokensMax: unit.tokensMax ?? null })),
+      advancedResources: roster.map(unit => ({
+        id: String(unit.id), name: unit.advancedResourceName ?? null,
+        current: unit.resource ?? null, max: unit.resourceMax ?? null
+      })),
+      stunTurns: roster.map(unit => ({ id: String(unit.id), stunTurns: unit.stunTurns ?? null })),
+      skillInventories: roster.map(unit => {
+        const manifest = manifestByActor.get(String(unit.id));
+        return { actorId: String(unit.id), skillNames: manifest?.skillNames || [] };
+      }),
+      candidateActions: actionComposition,
+      targetSets: targetSet
+    };
+    for (const [key, value] of Object.entries(axis)) {
+      axisValues[key].add(hashOfflineSelfPlayValueR500(value));
+    }
+
+    rootRows.push({
+      index,
+      seed: spec.seed,
+      stateSignatureSha256: stateSignature,
+      rosterStateSha256: receipt.fullRosterStateSha256,
+      decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+      receiptSha256: receipt.receiptSha256,
+      actorId: receipt.rootIdentity.actorId,
+      actorSide: receipt.rootIdentity.actorSide,
+      actionCount: receipt.legalActions.length,
+      unresolvedSkillCount: receipt.siblingEnumeration.unresolvedSkillCount,
+      allLegalSiblingsProven: false,
+      receipt
+    });
+  }
+
+  if (stateSignatures.size !== rootSpecs.length || seeds.size !== rootSpecs.length) {
+    throw new Error('root cluster distinctness audit failed');
+  }
+  const variationReport = Object.fromEntries(Object.entries(axisValues).map(([key, values]) => [
+    key, { distinctValues: values.size, varied: values.size > 1 }
+  ]));
+  const variedAxes = Object.entries(variationReport).filter(([, row]) => row.varied).map(([key]) => key);
+  if (!variedAxes.length) {
+    throw new TypeError('root cluster has no observed non-seed decision-state variation');
+  }
+
+  const payload = {
+    schema: 'veyra.r512.offline_synthetic_root_cluster_receipt.v1',
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    qualificationEligible: false,
+    rootAdmissionEnabled: false,
+    tier0Eligible: false,
+    scenarioId: scenarioId.trim(),
+    initialStateCluster: initialStateCluster.trim(),
+    mode: modeLabel,
+    summary: {
+      rootCount: rootRows.length,
+      distinctSeedCount: seeds.size,
+      distinctDecisionStateCount: stateSignatures.size,
+      variedAxes,
+      actionCandidateCount: rootRows.reduce((sum, row) => sum + row.actionCount, 0),
+      unresolvedSkillDispositionCount: rootRows.reduce((sum, row) => sum + row.unresolvedSkillCount, 0),
+      allLegalSiblingsProven: false
+    },
+    independence: {
+      status: 'distinct_seed_and_decision_state_signatures_verified',
+      seedOnlyDuplicatesRejected: true,
+      statisticalIndependenceClaimed: false,
+      note: 'Synthetic root states are distinct under the recorded actor, phase, scheduler, roster and inventory signature; this is not a statistical-independence proof or Tier 0 qualification.'
+    },
+    variationReport,
+    roots: rootRows
+  };
+  return Object.freeze({
+    ...payload,
+    clusterReceiptSha256: hashOfflineSelfPlayValueR500(payload)
+  });
 }
 
 const VERSION = '4.3.0-headless-automator';
@@ -1350,6 +2209,9 @@ module.exports = Object.freeze({
   createVeyraNativeLegalActionProvider,
   createVeyraCurrentViewerNativeLegalActionProvider,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
+  inspectVeyraOfflineSelfPlayActionDomainMatrixR509,
+  createVeyraOfflineSelfPlayDecisionRootReceiptR511,
+  createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR503: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR504: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayTargetTypeManifestR501,

@@ -20,13 +20,33 @@ Current acceptance sequence:
 
 **Acceptance:** an independent audit can reproduce each counted root's identity, inventory, native scheduler context and complete legal-action sibling set; verify coverage and independence; and show that unknown/private/future fields cannot enter decision features. Current complete domains remain 0/960 and Tier 0 roots admitted remain 0 until that acceptance is met.
 
+## Delivered on the active Phase 1 branch
+
+PR #18 adds a rule/evidence-derived diagnostic matrix for all 12 classes × both modes (87 class/skill memberships × 2 = 174 rows). Each row carries the four Plan 06 classifications and exact evidence scopes. R182/R187 stay 5v5-only, R188 and R190 Judgment Bash/Oath remain separate 1v1/5v5 scopes, and R189 Heal/Revive no-advanced-resource readiness does not waive target/status/other gates. The matrix is Tier 1 diagnostic only: no class-to-resource inference, no authenticated actor loadouts, and no root qualification.
+
+The Engine-owned provider now accepts an explicit `offlineActorLoadoutManifests` set with exactly one manifest for every roster actor. Each manifest binds actor ID, class, side, mode, scenario, initial-state cluster, seed, canonical class-kit hash, selected skill subset, and explicit synthetic assumption. The set must share one root identity and is included in the Engine's existing full decision-state digest. These manifests remain `TIER1_SYNTHETIC_ASSUMPTION_ONLY`; actor loadouts are not authenticated and Tier 0 eligibility remains false. Without manifests, the previous embedded reference-kit fallback remains explicitly reference-only.
+
+The tests exposed and corrected a latent strict callback-binding defect: the native action catalog now uses its already-imported Engine SHA-256 helper instead of an undefined `crypto.createHash` path.
+
+R511 adds a scheduler-bound candidate root receipt using `buildInterleavedTurnOrder` and `createInterleavedTurnProvider.initializeState` from `src/core/turn_scheduler.js`. Every root requires explicit side order, active actor, decision phase and cycle-eligibility snapshot; the phase is caller-declared (not inferred by the scheduler) and is included with the scheduler state, initiative order, complete roster and actor-bound manifests in the Engine decision digest. Root admission and Tier 0 eligibility remain disabled.
+
+R512 adds an explicit synthetic root-cluster receipt assembler. It requires at least two roots, unique seeds and distinct non-seed decision-state signatures; it reports observed variation axes and rejects seed-only pseudo-diversity. The passing fixture contains two distinct 1v1 root states, exercises the exact R188 Judgment Bash/Oath readiness scope, and confirms that an unresolved Slash sibling is quarantined without dropping the legal Judgment Bash sibling. The cluster receipt expressly does not claim statistical independence or exhaustive legal-sibling proof.
+
+PR #18 validation [run #47477764650](https://github.com/AEG-1/veyra-model/actions/runs/47477764650) passed all 74 source hashes, all three deterministic builds and output hashes, all smoke/equivalence checks, the 174-row matrix test, actor-bound manifest tests, scheduler-bound root tests, synthetic cluster tests, and the fail-closed release guard. The PR remains open; this is validated Phase 1 progress, not Phase 1 completion or root qualification.
+
+## Current Phase 1 work remaining
+
+Expand explicit synthetic root specifications into independently audited clusters across the remaining classes, modes, actors, resources, positions, HP/shields, status/effect states, targets and action compositions where native rules support them. The current R512 assembler verifies distinct seeds and distinct decision-state signatures but does not claim statistical independence.
+
+Then independently enumerate and prove every legal sibling at each selected root, including unknown/private/future-field feature canaries. Quarantine only the exact incomplete skill/domain and retain independently valid sibling actions. Complete domains remain 0/960 and Tier 0 roots admitted remain 0.
+
 ## Current candidate
 
 R508 is the current cumulative Engine (12,785,202 bytes; SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`). R507 is its immediate parent. Original R508 fast/slow suites passed 107/107 and 76/76 locally.
 
 ## Repository state
 
-PR #15 imported the 74-module R508 modular source into canonical paths. PR #16 corrected the offline inventory provenance scope. The merged `main` commit is `9d9c2c309f1d0cb3976995ff253a5e880cc5e468`; post-merge GitHub Actions [run #47474632155](https://github.com/AEG-1/veyra-model/actions/runs/47474632155) passed all 74 source hashes, all three deterministic builds, generated-output hashes, the modular smoke/equivalence suite including the provenance guard, and the fail-closed release-build check.
+PR #15 imported the 74-module R508 modular source into canonical paths. PR #16 corrected the offline inventory provenance scope. PR #17 corrected the priority hierarchy and Gate D demotion; `main` is at `0851de85f0500fd23fca52794d6a46b4156f74cb`. PR #18 is open for the first Phase 1 matrix/provider implementation. Its latest validation [run #47477764650](https://github.com/AEG-1/veyra-model/actions/runs/47477764650) passed all 74 source hashes, all three deterministic builds and output hashes, the modular smoke/equivalence suite, the 174-row matrix test, actor-bound manifest tests, scheduler-bound root tests, synthetic root-cluster tests, and the fail-closed release-build check.
 
 The original 12.8 MB monolith is intentionally not committed. Therefore its original 107/107 fast and 76/76 slow suites remain local-only; the legacy monolith CI job is skipped. The modular build is independently reproduced by GitHub CI, but this is not a complete userscript or production release. Full R455 and R457 receipts remain outside the repository.
 
@@ -43,11 +63,11 @@ The `roleOf` map has only eight class mappings and is a helper, not authenticate
 | Target | Size | Role |
 |---|---:|---|
 | Mechanics kernel | 345,887 bytes | mechanics-only Node library |
-| Browser decision kernel | 907,353 bytes | browser IIFE decision library; not a userscript |
-| Headless runtime | 1,601,839 bytes | Node research/self-play runtime |
+| Browser decision kernel | 907,314 bytes | browser IIFE decision library; not a userscript |
+| Headless runtime | 1,643,425 bytes | Node research/self-play runtime |
 
 The reviewed browser host adapter and complete request transport are later production-readiness work. They do not block the current offline Phase 1 provider/root work.
 
 ## Next handoff
 
-Continue the Phase 1 sequence above. Do not fit a model from the current 960-profile Tier 1 diagnostic matrix. Do not request a live capture or open the pinned dataset as a prerequisite. Re-open Plan 06 Section 6 before choosing any subsequent phase.
+Continue expanding explicit R512 synthetic root specs across supported axes, then independently audit complete legal-sibling sets and feature-boundary canaries. Do not fit a model from the current 960-profile Tier 1 diagnostic matrix. Do not request a live capture or open the pinned dataset as a prerequisite. Re-open Plan 06 Section 6 before choosing any subsequent phase.
