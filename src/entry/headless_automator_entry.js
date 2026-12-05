@@ -839,6 +839,13 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
       }),
       enumerable: true
     },
+    legalSiblingAuditFactory: {
+      value: args => auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
+        ...args,
+        actionEnvelopeProvider: currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447()
+      }),
+      enumerable: true
+    },
     nativeProvider: { value: native, enumerable: false },
     rootAdmission: { value: Object.freeze({ tier0RootsAdmitted: 0, rootAdmissionEnabled: false,
       status: 'PROVIDER_ONLY_ROOT_RECEIPTS_AND_TERMINAL_OUTCOMES_NOT_ESTABLISHED' }), enumerable: true }
@@ -1237,6 +1244,298 @@ function createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
     ...payload,
     clusterReceiptSha256: hashOfflineSelfPlayValueR500(payload)
   });
+}
+
+/**
+ * Independently audit a scheduler-bound root's candidate siblings for the
+ * exact native attack domains this audit currently supports. It does not call
+ * the native legal-action provider or its target/availability callbacks.
+ * Expected living-enemy IDs are reconstructed directly from the supplied
+ * roster, resource readiness from exact skill/resource/mode evidence and
+ * actor ledger, and envelopes are re-evaluated through a fresh canonical
+ * action-envelope instance. Unsupported domains are explicitly quarantined.
+ */
+function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
+  receipt,
+  roster,
+  mode,
+  offlineActorLoadoutManifests,
+  actionEnvelopeProvider
+} = {}) {
+  if (!receipt || receipt.schema !== 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1'
+      || receipt.evidenceTier !== 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'
+      || receipt.rootAdmissionEnabled !== false || receipt.tier0Eligible !== false) {
+    throw new TypeError('independent sibling audit requires a non-admitted R511 synthetic root receipt');
+  }
+  if (!Array.isArray(roster) || !offlineSelfPlayValidRosterModeR500(roster, offlineSelfPlayModeR500(mode))) {
+    throw new TypeError('independent sibling audit requires the complete roster and exact 1v1/5v5 mode');
+  }
+  if (typeof actionEnvelopeProvider !== 'function') {
+    throw new TypeError('independent sibling audit requires a fresh canonical action-envelope provider');
+  }
+  if (!Array.isArray(offlineActorLoadoutManifests)) {
+    throw new TypeError('independent sibling audit requires the explicit complete-roster actor manifest set');
+  }
+  const modeLabel = offlineSelfPlayModeLabelR510(mode);
+  const manifestsByActor = resolveVeyraOfflineSelfPlayActorLoadoutManifestsR510(
+    { offlineActorLoadoutManifests }, roster, modeLabel
+  );
+  const rosterHash = hashOfflineSelfPlayValueR500(roster);
+  if (rosterHash !== receipt.fullRosterStateSha256) {
+    throw new Error('independent sibling audit roster does not match the scheduler-bound root state digest');
+  }
+  const orderedManifests = roster.map(unit => structuredClone(manifestsByActor.get(String(unit.id))));
+  const manifestHash = hashOfflineSelfPlayValueR500(orderedManifests);
+  if (manifestHash !== receipt.provenance?.loadoutManifestSetSha256) {
+    throw new Error('independent sibling audit manifests do not match the root-bound inventory manifest digest');
+  }
+  if (receipt.rootIdentity.mode !== modeLabel
+      || receipt.rootIdentity.actorId !== receipt.scheduler.state.currentActorId
+      || receipt.rootIdentity.actorId !== receipt.decisionBinding.actorId
+      || receipt.rootIdentity.decisionKey !== receipt.decisionBinding.decisionKey
+      || receipt.rootIdentity.decisionStateSha256 !== receipt.decisionBinding.decisionStateSha256) {
+    throw new Error('independent sibling audit root identity and Engine decision binding are inconsistent');
+  }
+
+  const actorId = String(receipt.rootIdentity.actorId);
+  const actorRows = roster.filter(unit => String(unit.id) === actorId);
+  if (actorRows.length !== 1) throw new TypeError('independent sibling audit root actor must occur exactly once');
+  const actor = actorRows[0];
+  const manifest = manifestsByActor.get(actorId);
+  const skillNames = manifest.skillNames.slice();
+  const skillBook = offlineSelfPlaySkillBookR500;
+  const dispositions = Array.isArray(receipt.skillDispositionReport) ? receipt.skillDispositionReport : [];
+  const dispositionBySkill = new Map(dispositions.map(row => [row.skillName, row]));
+  if (dispositionBySkill.size !== dispositions.length
+      || skillNames.some(name => !dispositionBySkill.has(name))) {
+    throw new Error('root disposition report does not cover each declared actor inventory skill exactly once');
+  }
+  if (!Array.isArray(receipt.legalActions)) throw new TypeError('root receipt legalActions must be an array');
+
+  const sideCounts = offlineSelfPlaySideCountsR500(roster);
+  const exactRosterShape = modeLabel === '1v1'
+    ? roster.length === 2 && sideCounts?.ally === 1 && sideCounts?.enemy === 1
+    : roster.length === 10 && sideCounts?.ally === 5 && sideCounts?.enemy === 5;
+  const resourceScopes = offlineSelfPlayResourceScopesR509();
+  const perSkill = [];
+  const missingCandidates = [];
+  const extraCandidates = [];
+  const duplicateCandidates = [];
+  const quarantinedSkills = [];
+  const completeSkills = [];
+
+  const actionSignature = action => ({
+    actorId: String(action.actorId),
+    skillName: String(action.skill?.name ?? ''),
+    targetId: action.targetId == null ? null : String(action.targetId),
+    targetIds: Array.isArray(action.targetIds) ? action.targetIds.map(String).sort() : [],
+    targetCount: action.targetCount == null ? null : action.targetCount
+  });
+  const signatureKey = row => JSON.stringify(row);
+
+  for (const skillName of skillNames) {
+    const skill = skillBook.skills?.[skillName];
+    const disposition = dispositionBySkill.get(skillName);
+    if (!skill || skill.name !== skillName) {
+      quarantinedSkills.push({ skillName, reason: 'canonical_skill_definition_missing' });
+      perSkill.push({ skillName, status: 'quarantined', reason: 'canonical_skill_definition_missing', expected: [], actual: [] });
+      continue;
+    }
+    const actualActions = receipt.legalActions.filter(action => String(action.skill?.name ?? '') === skillName);
+    const actual = actualActions.map(actionSignature);
+    let expected = [];
+    let quarantineReason = null;
+
+    // The independent R514 target enumerator is deliberately limited to
+    // ordinary attack targets. Multi-recipient Aegis, Heal, Revive and support
+    // domains remain quarantined until their full independent target/rider
+    // reconstruction is implemented.
+    if (skill.kind !== 'atk' || skillName === 'Aegis Intervention') {
+      quarantineReason = 'independent_target_or_rider_domain_not_yet_implemented';
+    } else if (!Number.isSafeInteger(actor.tokens) || !Number.isSafeInteger(actor.tokensMax)
+        || actor.tokens < 0 || actor.tokens > actor.tokensMax) {
+      quarantineReason = 'actor_token_ledger_incomplete';
+    } else if (!Number.isSafeInteger(actor.stunTurns)) {
+      quarantineReason = 'actor_stun_turn_state_unknown';
+    } else if (actor.stunTurns > 0) {
+      quarantineReason = 'actor_stun_blocks_action';
+    } else if (actor.tokens < skill.cost) {
+      quarantineReason = 'fixed_token_cost_unaffordable';
+    } else if (!exactRosterShape) {
+      quarantineReason = 'mode_roster_shape_not_exact';
+    } else {
+      let resourceReady = false;
+      if (skill.ult === true) {
+        resourceReady = typeof actor.advancedResourceName === 'string'
+          && !!actor.advancedResourceName.trim()
+          && Number.isSafeInteger(actor.resource) && actor.resource === 100
+          && Number.isSafeInteger(actor.resourceMax) && actor.resourceMax === 100;
+        if (!resourceReady) quarantineReason = 'native_full_meter_ultimate_readiness_not_established';
+      } else if (skillName === 'Judgment Bash') {
+        resourceReady = actor.advancedResourceName === 'Oath'
+          && Number.isSafeInteger(actor.resource) && Number.isSafeInteger(actor.resourceMax)
+          && actor.resourceMax === 100
+          && (modeLabel === '1v1' ? actor.resource === 0
+            : [25, 50, 75, 100].includes(actor.resource));
+        if (!resourceReady) quarantineReason = 'exact_R188_R190_Judgment_Bash_Oath_scope_not_satisfied';
+      } else {
+        const scopes = (resourceScopes.get(skillName) || []).filter(scope =>
+          scope.mode === modeLabel && scope.resourceName === actor.advancedResourceName
+          && scope.rosterCombatantsPerSide === (modeLabel === '1v1' ? 1 : 5));
+        const scope = scopes.find(row =>
+          Number.isSafeInteger(actor.resource) && actor.resource >= 0 && actor.resource <= 100
+          && Number.isSafeInteger(actor.resourceMax) && actor.resourceMax === 100
+          && (row.resourceMax == null || row.resourceMax === actor.resourceMax)
+          && (!row.supportedCurrentResourceValues
+            || row.supportedCurrentResourceValues.includes(actor.resource)));
+        resourceReady = !!scope;
+        if (!resourceReady) quarantineReason = 'exact_skill_resource_mode_pair_not_established';
+      }
+    }
+
+    if (!quarantineReason) {
+      const targets = roster.filter(unit => unit && unit.slotVacant !== true
+        && String(unit.side) !== String(actor.side)
+        && unit.alive === true && typeof unit.hp === 'number'
+        && Number.isFinite(unit.hp) && unit.hp > 0);
+      if (targets.some(unit => unit.id == null) || new Set(targets.map(unit => String(unit.id))).size !== targets.length) {
+        quarantineReason = 'enemy_target_identity_not_unique';
+      } else {
+        const targetSpecs = targets.map(unit => ({ targetId: String(unit.id) }));
+        const envelopes = [];
+        for (let index = 0; index < targetSpecs.length; index += 1) {
+          const targetSpec = targetSpecs[index];
+          const binding = {
+            callbackKind: 'actionEnvelopeProvider',
+            decisionKey: receipt.decisionBinding.decisionKey,
+            decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+            invocation: index,
+            requestSha256: hashOfflineSelfPlayValueR500({
+              actorId, skillName, targetId: targetSpec.targetId,
+              decisionStateSha256: receipt.decisionBinding.decisionStateSha256
+            })
+          };
+          const envelope = actionEnvelopeProvider({
+            roster,
+            actor,
+            skill,
+            targetSpec: {
+              ...targetSpec,
+              targetIds: [],
+              targetCount: undefined,
+              targetMetadata: undefined
+            },
+            context: {
+              mode: modeLabel === '1v1' ? 'solo' : 'team',
+              runtimeProviderCallbackBinding: binding
+            }
+          });
+          envelopes.push(envelope);
+        }
+        const unresolvedEnvelope = envelopes.find(envelope => envelope?.status === 'unresolved'
+          || !envelope || typeof envelope !== 'object'
+          || !envelope.tokenTransition || typeof envelope.turnBonus !== 'number');
+        if (unresolvedEnvelope) {
+          quarantineReason = 'canonical_action_envelope_has_unresolved_inputs';
+        } else {
+          expected = targetSpecs.map((targetSpec, index) => ({
+            actorId,
+            skillName,
+            targetId: targetSpec.targetId,
+            targetIds: [],
+            targetCount: null
+          }));
+          const requiredGateKeys = [
+            'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+            'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+          ];
+          for (const action of actualActions) {
+            const gates = action.legalityEvidence?.availabilityGates;
+            if (!gates || requiredGateKeys.some(key => !gates[key])
+                || requiredGateKeys.some(key => !['satisfied', 'not_applicable'].includes(gates[key].status))) {
+              quarantineReason = 'returned_candidate_has_unresolved_or_missing_availability_gate';
+              expected = [];
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    const expectedKeys = expected.map(signatureKey);
+    const actualKeys = actual.map(signatureKey);
+    const expectedCounts = new Map();
+    const actualCounts = new Map();
+    for (const key of expectedKeys) expectedCounts.set(key, (expectedCounts.get(key) || 0) + 1);
+    for (const key of actualKeys) actualCounts.set(key, (actualCounts.get(key) || 0) + 1);
+    for (const [key, count] of expectedCounts) {
+      const found = actualCounts.get(key) || 0;
+      for (let i = found; i < count; i += 1) missingCandidates.push({ skillName, signature: JSON.parse(key) });
+    }
+    for (const [key, count] of actualCounts) {
+      const wanted = expectedCounts.get(key) || 0;
+      if (count > wanted) {
+        const extraCount = count - wanted;
+        for (let i = 0; i < extraCount; i += 1) {
+          const row = { skillName, signature: JSON.parse(key) };
+          extraCandidates.push(row);
+          if (count > 1 && wanted > 0) duplicateCandidates.push(row);
+        }
+      }
+    }
+
+    const matched = expected.length === actual.length
+      && expectedKeys.every((key, index) => actualKeys.includes(key))
+      && actualKeys.every(key => expectedKeys.includes(key));
+    if (quarantineReason) {
+      quarantinedSkills.push({ skillName, reason: quarantineReason });
+      perSkill.push({
+        skillName, status: 'quarantined', reason: quarantineReason,
+        expected: [], actual, matched: actual.length === 0
+      });
+    } else {
+      completeSkills.push(skillName);
+      perSkill.push({
+        skillName, status: matched ? 'exact' : 'mismatch',
+        expected, actual, matched,
+        targetDomain: 'ordinary_living_enemy_targets',
+        envelopeReevaluatedIndependently: true
+      });
+    }
+  }
+
+  const unexpectedSkillActions = receipt.legalActions.filter(action => !skillNames.includes(String(action.skill?.name ?? '')))
+    .map(actionSignature);
+  for (const action of unexpectedSkillActions) extraCandidates.push({ skillName: action.skillName, signature: action });
+  const payload = {
+    schema: 'veyra.r514.independent_legal_sibling_audit.v1',
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    rootIdentity: structuredClone(receipt.rootIdentity),
+    rootDecisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+    fullRosterStateSha256: rosterHash,
+    actorManifestSetSha256: manifestHash,
+    summary: {
+      inventorySkillCount: skillNames.length,
+      independentlyCompleteSkillCount: completeSkills.length,
+      quarantinedSkillCount: quarantinedSkills.length,
+      expectedCandidateCount: perSkill.reduce((sum, row) => sum + row.expected.length, 0),
+      returnedCandidateCount: receipt.legalActions.length,
+      missingCandidateCount: missingCandidates.length,
+      extraCandidateCount: extraCandidates.length,
+      duplicateCandidateCount: duplicateCandidates.length,
+      exactSkillCount: completeSkills.filter(name => perSkill.find(row => row.skillName === name)?.status === 'exact').length,
+      allLegalSiblingsProven: false
+    },
+    candidateComparison: {
+      status: missingCandidates.length || extraCandidates.length ? 'mismatch' : 'exact_with_quarantined_domains',
+      missingCandidates, extraCandidates, duplicateCandidates
+    },
+    independentlyCompleteSkills: completeSkills,
+    quarantinedSkills,
+    perSkill,
+    auditLimit: 'R514 independently reconstructs ordinary attack target IDs and exact readiness/envelope inputs only; Heal, Revive, support, Aegis, full 5v5 cohort matrix, and full backend transition simulation remain outside this audit slice'
+  };
+  return Object.freeze({ ...payload, auditSha256: hashOfflineSelfPlayValueR500(payload) });
 }
 
 const VERSION = '4.3.0-headless-automator';
@@ -2212,6 +2511,7 @@ module.exports = Object.freeze({
   inspectVeyraOfflineSelfPlayActionDomainMatrixR509,
   createVeyraOfflineSelfPlayDecisionRootReceiptR511,
   createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512,
+  auditVeyraOfflineSelfPlayLegalActionSiblingsR514,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR503: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR504: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayTargetTypeManifestR501,
