@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r556_validated_pr69_draft_open_unmerged",
+  "status": "phase1_r556_validated_pr69_final_status_validation_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by extending explicit actor-bound root/provider receipts across the remaining supported class × mode × action domains, with particular focus on unresolved Heal/support targets, event-time outcome inputs, and any native scheduler/availability gaps. Reconcile the 174-row matrix only from canonical/rule-derived evidence; keep all R182/R188/R189/R190 Tier 1 receipts, class/resource assumptions, and actor inventory provenance explicitly bounded. R556 verified three separately identified root clusters, six distinct decision-state receipts and 30 exact Warrior Aura/Rage 5v5 siblings, but does not claim statistical independence. PRs #63–#69 remain stacked, open and unmerged; R555 latest head passed #848 and R556 code head passed #851; PR #69 exact metadata-updated head validation pending. Matrix remains 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by extending explicit actor-bound root/provider receipts across remaining supported class × mode × action domains, concentrating on unresolved Heal/support target semantics, complete event-time outcome inputs, and any remaining native scheduler/availability gaps. Reconcile the 174-row matrix only from canonical/rule-derived evidence; keep Tier 1 resource pairs, synthetic actor manifests and reference kits bounded. R556 created three separate root-cluster identities, six distinct decision-state receipts and 30 exact Warrior Aura/Rage 5v5 siblings; this is structural ancestry evidence only, not statistical independence. PRs #63–#69 remain stacked/open/unmerged. R555 latest head passed #848; R556 code head passed #851 and metadata-updated head passed #853; final work-status-only head validation pending. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3561,7 +3561,7 @@
     },
     "r556SeparatedRootClusterReceipts": {
       "schema": "veyra.r556.separated_root_cluster_receipts.v1",
-      "status": "validated_code_head_pr_open_draft",
+      "status": "validated_code_and_prior_metadata_head_final_status_head_pending",
       "pullRequest": 69,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/69",
       "branch": "work/phase1-r556-separate-root-cluster-receipts",
@@ -3596,7 +3596,11 @@
         "smokeEquivalence": "passed including R556",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
-      }
+      },
+      "latestValidatedCommitSha": "a3649a1dcff30bc18dd9864d6c08749e856b0fc1",
+      "latestValidatedRunId": 47557093054,
+      "latestValidatedRunNumber": 853,
+      "latestValidatedConclusion": "success"
     }
   }
 }
