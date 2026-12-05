@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r541_fireball_r182_splash_audit_pending",
+  "status": "phase1_r541_fireball_r182_splash_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -105,7 +105,8 @@
     "poisonBloomR182": "passed: four Tier 1 synthetic roots, 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; connected Poison Bloom applies at least three turns to all five living enemies; shorter counters rise to three, longer counters are preserved; allies and dead enemies excluded; feature run 47542282715, PR-head run 47542395652 and post-merge main run 47542511717",
     "deadeyeReleaseR182FocusScaling": "passed: four Tier 1 synthetic 5v5 roots, 15 exact Focus candidates; Oath and 1v1 quarantined; R182 pair before=0→after=25; separate direct Engine probes verify focusScaling adds current Focus/100 to critical-damage multiplier at 0/25/50/75/100, without changing crit probability; feature run 47542928924, PR-head run 47543041887, post-merge main run 47543145682",
     "skullsplitterR182FullBar": "passed: 4 Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; R182 pair Rage 0→25; direct Engine probes verify fullBarMultiplier factor 1 at Rage 0/75 and 1.4 at full Rage 100 with full-HP Berserker; feature test-file commit run 47543450079 passed pre-registration, final PR-head run 47543987378 and post-merge main run 47544131404 passed; registered feature push run 47543508989 remained pending before job steps",
-    "blessedRecoveryR182R453": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Saint/Grace candidate target siblings; Zeal and 1v1 quarantined; R453 missing/malformed outcome rejected; connected explicit caller-supplied same-side heal amounts and named Poison cleanse applied post-exchange; evaded applied-outcome claim rejected without state mutation; no heal formula or trigger/recipient-selection inference; feature run 47545565718, PR-head run 47545668966, post-merge main run 47545796917"
+    "blessedRecoveryR182R453": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Saint/Grace candidate target siblings; Zeal and 1v1 quarantined; R453 missing/malformed outcome rejected; connected explicit caller-supplied same-side heal amounts and named Poison cleanse applied post-exchange; evaded applied-outcome claim rejected without state mutation; no heal formula or trigger/recipient-selection inference; feature run 47545565718, PR-head run 47545668966, post-merge main run 47545796917",
+    "fireballR182Splash": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Fireball target candidates across explicit Arcane Charge and Runic Energy pairs; Focus and 1v1 quarantined; direct Engine confirms 10% secondary splash from primary post-crit damage to other living enemies only, excluding primary target/allies/dead enemies and suppressing splash on evasion; feature run 47546192875, PR-head run 47546318305, post-merge main run 47546427930"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -125,21 +126,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R541 audits the exact R182 Fireball/Arcane Charge and Fireball/Runic Energy 5v5 resource pairs, including the canonical 10% secondary splash lane. Three positive Tier 1 synthetic roots reproduce 15 living-enemy target siblings; Focus and 1v1 remain quarantined. Direct Engine fixtures verify each splash amount equals 10% of the primary post-crit Fireball damage, only other living enemies are hit, and an evaded primary cast suppresses splash. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R542 should audit the exact R182 Magic Knight/Runic Energy 5v5 Mirror Aegis action candidates and the standalone `mirrorAegisCounter` amount primitive. Verify 15 candidate siblings from three positive synthetic roots, wrong-resource/1v1 quarantine, explicit counter formula inputs and half-up rounding. The current attack Engine does not call `mirrorAegisCounter`; do not claim skill activation, trigger probability, automatic target selection, or an integrated counter lifecycle. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "ef952cdc6d4dd71c828fb5ef9c7d30d208e80330",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R540 PR-head run 47545668966 and post-merge main run 47545796917",
-    "threeDeterministicBuilds": "passed in R540 PR-head run 47545668966 and post-merge main run 47545796917",
-    "generatedOutputHashChecks": "passed in R540 PR-head run 47545668966 and post-merge main run 47545796917",
-    "modularSmokeAndEquivalenceTests": "passed in R540 feature run 47545565718, PR-head run 47545668966 and post-merge main run 47545796917, including exact Saint/Grace 5v5 candidate enumeration, explicit R453 event-outcome, missing/malformed and evasion fail-closed canaries",
+    "mergedMainCommit": "de11c2823f545faf07a1989dff95504269792a88",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R541 PR-head run 47546318305 and post-merge main run 47546427930",
+    "threeDeterministicBuilds": "passed in R541 PR-head run 47546318305 and post-merge main run 47546427930",
+    "generatedOutputHashChecks": "passed in R541 PR-head run 47546318305 and post-merge main run 47546427930",
+    "modularSmokeAndEquivalenceTests": "passed in R541 feature run 47546192875, PR-head run 47546318305 and post-merge main run 47546427930, including R182 Fireball pair enumeration, secondary splash input and target/evasion exclusions",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -188,8 +189,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "ef952cdc6d4dd71c828fb5ef9c7d30d208e80330",
-    "latestPostMergeWorkflowRunId": 47545796917,
+    "latestMergedMainCommit": "de11c2823f545faf07a1989dff95504269792a88",
+    "latestPostMergeWorkflowRunId": 47546427930,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -947,8 +948,8 @@
     "r541FireballAudit": {
       "branch": "work/r541-fireball-r182-splash-audit",
       "testPath": "tests/independent-sibling-audit-fireball-r182-r541.cjs",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "validationPending": false,
+      "pullRequestPending": false,
       "rootCount": 4,
       "exactPositiveRoots": 3,
       "exactCandidateCount": 15,
@@ -975,7 +976,13 @@
       },
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "pullRequest": 54,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/54",
+      "featureBranchValidationRunId": 47546192875,
+      "prHeadValidationRunId": 47546318305,
+      "postMergeValidationRunId": 47546427930,
+      "mergeCommitSha": "de11c2823f545faf07a1989dff95504269792a88"
     }
   },
   "phase1InventoryEvidence": {
@@ -2937,7 +2944,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 54,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/54",
+      "featureBranchValidationRunId": 47546192875,
+      "prHeadValidationRunId": 47546318305,
+      "postMergeValidationRunId": 47546427930,
+      "mergeCommitSha": "de11c2823f545faf07a1989dff95504269792a88"
     }
   }
 }
