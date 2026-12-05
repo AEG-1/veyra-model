@@ -132,7 +132,8 @@ for (const row of roots) {
   assert.equal(conditionalDisposition.status, 'unresolved');
   assert.equal(conditionalDisposition.reasonCode, 'action_envelope_input_unknown');
   assert.ok(conditionalDisposition.unresolvedInputs.includes(scenario.unresolvedInput));
-  assert.equal(conditionalDisposition.envelopeRejections.length, 5);
+  // The catalog stops at the first unresolved event-time envelope and then removes all partial candidates.
+  assert.equal(conditionalDisposition.envelopeRejections.length, 1);
   assert.equal(conditionalDisposition.legalActionCount, 0);
   assert.equal(conditionalDisposition.targetCandidateCount, 5);
   for (const rejection of conditionalDisposition.envelopeRejections) {
