@@ -67,52 +67,34 @@ const cases = [
 function makeRoster(config, variant) {
   const actorId = config.actorSide + '-healer';
   const roster = [];
-  for (let i = 0; i < 5; i += 1) {
-    const side = i === 0 ? config.actorSide : (config.actorSide === 'ally' ? 'enemy' : 'ally');
-    const id = i === 0 ? actorId : side + '-paladin-' + i + '-' + config.name;
-    const actor = i === 0;
-    const unit = {
-      id,
-      side,
-      class: actor ? config.className : 'Paladin',
-      position: (i + variant) % 5 + 1,
-      alive: true,
-      hp: 100000 - variant * 101 - i * 17,
-      maxHP: 100000,
-      shield: variant * 3 + i,
-      tokens: 100 - i,
-      tokensMax: 100,
-      stunTurns: 0
-    };
-    if (!actor) {
-      unit.advancedResourceName = 'Oath';
-      unit.resource = 25;
-      unit.resourceMax = 100;
-    } else {
-      Object.assign(unit, config.fields);
+  for (const side of ['ally', 'enemy']) {
+    for (let index = 0; index < 5; index += 1) {
+      const actor = side === config.actorSide && index === 0;
+      const id = actor
+        ? actorId
+        : side + '-paladin-' + (index + 1) + '-' + config.name;
+      const unit = {
+        id,
+        side,
+        class: actor ? config.className : 'Paladin',
+        position: (index + variant) % 5 + 1,
+        alive: true,
+        hp: 100000 - variant * 101 - index * 17 - (side === 'enemy' ? 13 : 0),
+        maxHP: 100000,
+        shield: variant * 3 + index,
+        tokens: 100 - index,
+        tokensMax: 100,
+        stunTurns: 0
+      };
+      if (!actor) {
+        unit.advancedResourceName = 'Oath';
+        unit.resource = 25;
+        unit.resourceMax = 100;
+      } else {
+        Object.assign(unit, config.fields);
+      }
+      roster.push(unit);
     }
-    roster.push(unit);
-  }
-  // Complete the 5v5 roster while preserving the configured healer as the
-  // sole actor. Other allies/opponents are not used to infer Heal targets.
-  for (let i = 1; i < 5; i += 1) {
-    const side = config.actorSide === 'ally' ? 'ally' : 'enemy';
-    roster.push({
-      id: side + '-support-' + i + '-' + config.name,
-      side,
-      class: 'Paladin',
-      position: (i + variant) % 5 + 1,
-      alive: true,
-      hp: 90000 - i * 100,
-      maxHP: 100000,
-      shield: i,
-      tokens: 90,
-      tokensMax: 100,
-      stunTurns: 0,
-      advancedResourceName: 'Oath',
-      resource: 25,
-      resourceMax: 100
-    });
   }
   return roster;
 }
