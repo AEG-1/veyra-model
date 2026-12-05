@@ -80,6 +80,7 @@ const configurations = [
     resource: 0,
     protectionCase: 'none',
     expectedCandidateCount: 0,
+    expectedTargetSetCandidateCount: 50,
     expectedRecipientCount: 4,
     exact: false
   }
@@ -262,7 +263,7 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
     assert.ok(disposition);
     assert.notEqual(disposition.status, 'legal_candidates');
     assert.ok(['unknown_availability_gate', 'action_envelope_input_unknown'].includes(disposition.reasonCode));
-    assert.equal(expected.signatures.size, config.expectedCandidateCount);
+    assert.equal(expected.signatures.size, config.expectedTargetSetCandidateCount);
     continue;
   }
 
