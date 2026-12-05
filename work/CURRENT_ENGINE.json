@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r528_rampage_howl_r182_full_rage_audit_validated_merged_main",
+  "status": "phase1_r529_elemental_dominion_r182_source_rider_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -113,10 +113,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R528 tests Rampage Howl's exact R182 Rage 5v5 action scope and R421 full-Rage empowered form at 0/75/100 meter, including separate 20%/1-action and 40%/2-action Rampage Howl caster-aura variants. No HP-cost or forced target-redirection claim. Continue only exact source-backed candidate/effect domains; Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R529 independently verifies the exact R182 Grand Mage/Arcane Charge 5v5 Elemental Dominion action and its target-side outgoing_damage/source_damage_taken rider pair, including source identity, two applier-action expiry and evasion suppression. Keep Tier 1 synthetic only; wrong resource and 1v1 quarantined. Preserve R522 matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -393,6 +393,47 @@
       "prHeadValidationRunId": 47532262611,
       "postMergeValidationRunId": 47532401087,
       "mergeCommitSha": "159b0545791bc549e411e88630ebc31dba5bdbc6"
+    },
+    "r529ElementalDominionAudit": {
+      "branch": "work/r529-elemental-dominion-r182-arcane-charge-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs",
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Elemental Dominion",
+        "className": "Grand Mage",
+        "resource": "Arcane Charge",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 8
+      },
+      "wrongResource": "Focus",
+      "oneVOneTested": true,
+      "targetEffects": [
+        {
+          "key": "outgoing_damage",
+          "multiplier": 0.85,
+          "source": "Elemental Dominion",
+          "applierActionDuration": 2
+        },
+        {
+          "key": "source_damage_taken",
+          "multiplier": 1.2,
+          "source": "Elemental Dominion",
+          "applierIdentityBound": true,
+          "applierActionDuration": 2
+        }
+      ],
+      "evadedAction": {
+        "targetRidersApplied": false,
+        "resourceAfter": 25
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -1568,6 +1609,68 @@
       "pullRequest": 39,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/39",
       "mergeCommitSha": "159b0545791bc549e411e88630ebc31dba5bdbc6"
+    },
+    "r182ElementalDominionAuditR529": {
+      "schema": "veyra.r529.elemental_dominion_r182_source_rider_audit.v1",
+      "testPath": "tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Elemental Dominion",
+        "className": "Grand Mage",
+        "resource": "Arcane Charge",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 8,
+        "transition": "R182 +25 post-action gain",
+        "source": "R182"
+      },
+      "wrongResourceRoot": {
+        "resource": "Focus",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "targetRiders": [
+        {
+          "key": "outgoing_damage",
+          "multiplier": 0.85,
+          "recipient": "defender",
+          "source": "Elemental Dominion",
+          "applier": "acting Grand Mage",
+          "applierActions": 2
+        },
+        {
+          "key": "source_damage_taken",
+          "multiplier": 1.2,
+          "recipient": "defender",
+          "source": "Elemental Dominion",
+          "applier": "acting Grand Mage only",
+          "applierActions": 2
+        }
+      ],
+      "riderClock": "both target effects expire after two actions by the Grand Mage applier",
+      "evadedAction": {
+        "resourceAfter": 25,
+        "targetRidersApplied": false
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
