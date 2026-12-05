@@ -1058,6 +1058,16 @@ function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
  * undocumented defaults. It rejects seed-only pseudo-diversity: each root
  * must differ on actor, phase, scheduler, roster state or inventory composition.
  */
+function deepFreezeOfflineSelfPlayRootClusterEvidenceR512(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    deepFreezeOfflineSelfPlayRootClusterEvidenceR512(value[key], seen);
+  }
+  return Object.freeze(value);
+}
+
 function createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
   decisionRootReceiptFactory,
   scenarioId,
@@ -1240,10 +1250,14 @@ function createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
     variationReport,
     roots: rootRows
   };
-  return Object.freeze({
+  const clusterReceipt = {
     ...payload,
     clusterReceiptSha256: hashOfflineSelfPlayValueR500(payload)
-  });
+  };
+  // Evidence receipts are content-addressed. Freeze the complete nested tree
+  // so callers cannot mutate a root/action/binding while retaining a stale
+  // clusterReceiptSha256. This is an integrity guarantee, not a Tier upgrade.
+  return deepFreezeOfflineSelfPlayRootClusterEvidenceR512(clusterReceipt);
 }
 
 /**
