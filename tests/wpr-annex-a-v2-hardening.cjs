@@ -262,6 +262,7 @@ function makeEvidenceRow(index, overrides = {}) {
     rawP: 0.15 + (index % 7) / 10,
     cluster: 'root-' + index,
     classId: 'Archer',
+    subgroupDimensions: { classId: 'Archer' },
     rootSha256: digest({ root: index }),
     featureVectorSha256: digest({ features: index }),
     terminalOutcomeSha256: digest({ outcome: index }),
@@ -341,7 +342,8 @@ function makeEvidenceRow(index, overrides = {}) {
   const finalRows = Array.from({ length: 4 }, (_, index) => makeEvidenceRow(20 + index));
   const splitSha = 'a'.repeat(64);
   const subgroupCore = {
-    predeclaredStrataIds: ['all'],
+    predeclaredStrataIds: ['archer-class'],
+    strataDefinitions: [{ stratumId: 'archer-class', equals: { classId: 'Archer' } }],
     finalHoldoutSplitSha256: splitSha,
     predeclaredBeforeFinalHoldout: true,
     allApplicableStrataEnumerated: true,
@@ -351,22 +353,37 @@ function makeEvidenceRow(index, overrides = {}) {
   const normalizedFinalRows = finalRows.map(row => ({ ...row, unclippedP: row.p }));
   const subgroup = gate.evaluateWprSubgroupsV2({
     predeclaredStrataIds: ['all'],
-    subgroups: [{ stratumId: 'all', rows: finalRows }],
+    subgroups: [{ stratumId: 'archer-class', rows: finalRows }],
     subgroupManifest,
     finalHoldoutRows: normalizedFinalRows,
     finalHoldoutSplitSha256: splitSha
   });
   assert.equal(subgroup.status, 'complete');
+  assert.equal(subgroup.strata[0].stratumId, 'archer-class');
   assert.equal(subgroup.strata[0].status, 'descriptive_only');
   const altered = finalRows.map(row => ({ ...row }));
   altered[0].p = 0.99;
   assert.throws(() => gate.evaluateWprSubgroupsV2({
     predeclaredStrataIds: ['all'],
-    subgroups: [{ stratumId: 'all', rows: altered }],
+    subgroups: [{ stratumId: 'archer-class', rows: altered }],
     subgroupManifest,
     finalHoldoutRows: normalizedFinalRows,
     finalHoldoutSplitSha256: splitSha
   }), error => error.code === 'WPR_V2_SUBGROUP_HOLDOUT_MISMATCH');
+
+  const wrongClassCore = {
+    ...subgroupCore,
+    strataDefinitions: [{ stratumId: 'archer-class', equals: { classId: 'Assassin' } }]
+  };
+  const wrongClassManifest = { ...wrongClassCore, sha256: digest(wrongClassCore) };
+  assert.throws(() => gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: ['archer-class'],
+    subgroups: [{ stratumId: 'archer-class', rows: finalRows }],
+    subgroupManifest: wrongClassManifest,
+    finalHoldoutRows: normalizedFinalRows,
+    finalHoldoutSplitSha256: splitSha
+  }), error => error.code === 'WPR_V2_SUBGROUP_STRATUM_MEMBERSHIP_MISMATCH',
+  'subgroup membership must be checked against the frozen class/alive/roster/controller/state filter');
 }
 
 {
