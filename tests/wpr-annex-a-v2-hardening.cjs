@@ -576,6 +576,25 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(subgroup.status, 'complete');
   assert.equal(subgroup.strata[0].stratumId, 'alive-standard');
   assert.equal(subgroup.strata[0].status, 'descriptive_only');
+
+  // A stratum must include every matching final-holdout observation. A valid
+  // subset is not enough: omission could hide poor subgroup predictions.
+  const omittedSubset = finalRows.slice(1);
+  assert.throws(() => gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: subgroupCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'alive-standard', rows: finalRows },
+      { stratumId: 'archer-class', rows: omittedSubset },
+      { stratumId: 'controller-standard', rows: finalRows },
+      { stratumId: 'roster-one', rows: finalRows },
+      { stratumId: 'state-standard', rows: finalRows }
+    ],
+    subgroupManifest,
+    finalHoldoutRows: normalizedFinalRows,
+    finalHoldoutSplitSha256: splitSha
+  }), error => error.code === 'WPR_V2_SUBGROUP_HOLDOUT_COVERAGE_MISMATCH',
+  'subgroup metrics must cover every final-holdout row matching the predeclared stratum');
+
   const altered = finalRows.map(row => ({ ...row }));
   altered[0].p = 0.99;
   assert.throws(() => gate.evaluateWprSubgroupsV2({
