@@ -193,7 +193,7 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
         const resourceScopes = allResourceScopes.filter(scope => scope.mode === mode)
           .map(scope => structuredClone(scope));
         let resourceReadiness;
-        if (skill.ult === true) {
+        if (skill.ultimate === true) {
           resourceReadiness = {
             status: 'not_applicable',
             evidence: 'Ultimate resource readiness is evaluated by the separate native 100/100 ultimateReadiness gate'
@@ -1320,6 +1320,7 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
   const missingCandidates = [];
   const extraCandidates = [];
   const duplicateCandidates = [];
+  const unverifiedCandidates = [];
   const quarantinedSkills = [];
   const completeSkills = [];
 
@@ -1466,37 +1467,44 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
       }
     }
 
-    const expectedKeys = expected.map(signatureKey);
-    const actualKeys = actual.map(signatureKey);
-    const expectedCounts = new Map();
-    const actualCounts = new Map();
-    for (const key of expectedKeys) expectedCounts.set(key, (expectedCounts.get(key) || 0) + 1);
-    for (const key of actualKeys) actualCounts.set(key, (actualCounts.get(key) || 0) + 1);
-    for (const [key, count] of expectedCounts) {
-      const found = actualCounts.get(key) || 0;
-      for (let i = found; i < count; i += 1) missingCandidates.push({ skillName, signature: JSON.parse(key) });
-    }
-    for (const [key, count] of actualCounts) {
-      const wanted = expectedCounts.get(key) || 0;
-      if (count > wanted) {
-        const extraCount = count - wanted;
-        for (let i = 0; i < extraCount; i += 1) {
-          const row = { skillName, signature: JSON.parse(key) };
-          extraCandidates.push(row);
-          if (count > 1 && wanted > 0) duplicateCandidates.push(row);
-        }
-      }
-    }
-
-    const matched = expected.length === actual.length
-      && expectedKeys.every((key, index) => actualKeys.includes(key))
-      && actualKeys.every(key => expectedKeys.includes(key));
+    let matched = null;
     if (quarantineReason) {
+      for (const signature of actual) unverifiedCandidates.push({ skillName, signature });
       quarantinedSkills.push({ skillName, reason: quarantineReason });
       perSkill.push({
         skillName, status: 'quarantined', reason: quarantineReason,
-        expected: [], actual, matched: actual.length === 0
+        expected: [], actual, matched: null
       });
+    } else {
+      const expectedKeys = expected.map(signatureKey);
+      const actualKeys = actual.map(signatureKey);
+      const expectedCounts = new Map();
+      const actualCounts = new Map();
+      for (const key of expectedKeys) expectedCounts.set(key, (expectedCounts.get(key) || 0) + 1);
+      for (const key of actualKeys) actualCounts.set(key, (actualCounts.get(key) || 0) + 1);
+      for (const [key, count] of expectedCounts) {
+        const found = actualCounts.get(key) || 0;
+        for (let i = found; i < count; i += 1) missingCandidates.push({ skillName, signature: JSON.parse(key) });
+      }
+      for (const [key, count] of actualCounts) {
+        const wanted = expectedCounts.get(key) || 0;
+        if (count > wanted) {
+          const extraCount = count - wanted;
+          for (let i = 0; i < extraCount; i += 1) {
+            const row = { skillName, signature: JSON.parse(key) };
+            extraCandidates.push(row);
+            if (count > 1 && wanted > 0) duplicateCandidates.push(row);
+          }
+        }
+      }
+
+      matched = expected.length === actual.length
+        && expectedKeys.every(key => actualKeys.includes(key))
+        && actualKeys.every(key => expectedKeys.includes(key));
+    }
+    if (quarantineReason) {
+      // Quarantined domains are explicitly unverified, never counted as
+      // missing or extra against an incomplete expected set.
     } else {
       completeSkills.push(skillName);
       perSkill.push({
@@ -1524,6 +1532,7 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
       quarantinedSkillCount: quarantinedSkills.length,
       expectedCandidateCount: perSkill.reduce((sum, row) => sum + row.expected.length, 0),
       returnedCandidateCount: receipt.legalActions.length,
+      unverifiedCandidateCount: unverifiedCandidates.length,
       missingCandidateCount: missingCandidates.length,
       extraCandidateCount: extraCandidates.length,
       duplicateCandidateCount: duplicateCandidates.length,
@@ -1532,7 +1541,7 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
     },
     candidateComparison: {
       status: missingCandidates.length || extraCandidates.length ? 'mismatch' : 'exact_with_quarantined_domains',
-      missingCandidates, extraCandidates, duplicateCandidates
+      missingCandidates, extraCandidates, duplicateCandidates, unverifiedCandidates
     },
     independentlyCompleteSkills: completeSkills,
     quarantinedSkills,
