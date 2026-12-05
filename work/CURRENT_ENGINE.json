@@ -105,10 +105,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Broaden independent 5v5 ordinary-attack sibling audits to additional exact R182 skill/resource pairs and classes where native rules and envelopes are complete. Preserve the six-root, 60-sibling R515 cohort and missing-sibling canary. Then implement separate exhaustive target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules fully determine complete candidate sets. Expand roots across supported state/action axes. Complete domains remain 0/960; Tier 0 roots remain 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
+  "nextWorkItem": "Broaden 5v5 ordinary-attack sibling audits across the remaining exact R182 skill/resource pairs and classes whose canonical action envelopes are fully resolved. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules determine exhaustive candidate sets. Expand explicit roots over supported state/action axes. Preserve quarantine. Complete domains 0/960; Tier 0 roots 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_r514_and_r515_5v5_sibling_audit_merged_main",
+    "state": "phase1_r514_r515_two_class_5v5_and_r516_r182_additional_pairs_validated_on_feature_branch",
     "registeredModules": 74,
     "registeredSourceBytes": 2077386,
     "monolithicEngineImported": false,
@@ -119,7 +119,7 @@
     "sourceIntegrityCI": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
     "threeDeterministicBuilds": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
     "generatedOutputHashChecks": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
-    "modularSmokeAndEquivalenceTests": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837 including the six-root, two-class, 60-sibling R515 5v5 audit fixture",
+    "modularSmokeAndEquivalenceTests": "R516 feature-branch run 47481754355 passed the full smoke/equivalence suite plus exact R182 Berserker/Warrior pairs and wrong-resource quarantine canaries.",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -136,7 +136,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837.",
+    "integrityChecks": "74/74 passed in R515 post-merge main run 47481319837 and R516 feature-branch run 47481754355.",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -179,6 +179,14 @@
       "mergeCommitSha": "3a7a7abb9ea6dcb9e5b2a03be543d490358323c6",
       "latestPassingValidationRunId": 47481258611,
       "postMergeValidationRunId": 47481319837
+    },
+    "r516R182PairAudit": {
+      "branch": "work/r516-r182-pair-audits",
+      "validationRunId": 47481754355,
+      "validationConclusion": "success",
+      "mergePending": true,
+      "postMergeMainValidationPending": true,
+      "testPath": "tests/independent-sibling-audit-r182-pairs-r516.cjs"
     }
   },
   "phase1InventoryEvidence": {
@@ -607,6 +615,62 @@
       "pullRequest": 22,
       "prHeadValidationRunId": 47481258611,
       "postMergeMainValidationRunId": 47481319837
+    },
+    "r182FiveVFivePairAudit": {
+      "schema": "veyra.r516.r182_5v5_resource_pair_audit.v1",
+      "testPath": "tests/independent-sibling-audit-r182-pairs-r516.cjs",
+      "mode": "5v5",
+      "rootCount": 3,
+      "distinctSeeds": 3,
+      "distinctDecisionStates": 3,
+      "supportedCompletePairs": [
+        {
+          "className": "Berserker",
+          "skill": "Skullsplitter",
+          "resource": "Rage",
+          "source": "data/nonultimate_advanced_resource_readiness_rules_research182.json"
+        },
+        {
+          "className": "Berserker",
+          "skill": "Power Slash",
+          "resource": "Rage",
+          "source": "data/nonultimate_advanced_resource_readiness_rules_research182.json"
+        },
+        {
+          "className": "Warrior",
+          "skill": "Ironclad Strike",
+          "resource": "Rage",
+          "source": "data/nonultimate_advanced_resource_readiness_rules_research182.json"
+        },
+        {
+          "className": "Warrior",
+          "skill": "Warrior Aura",
+          "resource": "Rage",
+          "source": "data/nonultimate_advanced_resource_readiness_rules_research182.json"
+        }
+      ],
+      "negativeScopeCase": {
+        "className": "Berserker",
+        "skill": "Skullsplitter",
+        "suppliedResource": "Oath",
+        "requiredResource": "Rage",
+        "outcome": "quarantined_exact_skill_resource_pair_not_established",
+        "independentSiblingRetained": {
+          "skill": "Power Slash",
+          "resource": "Oath",
+          "source": "R182"
+        }
+      },
+      "exactCandidateSiblings": 25,
+      "quarantinedSkillCount": 1,
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "allLegalSiblingsProven": false,
+      "validationRunId": 47481754355
     }
   }
 }
