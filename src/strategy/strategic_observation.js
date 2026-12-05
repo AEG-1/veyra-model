@@ -73,6 +73,13 @@ function assertAllowedFieldList(fields, defaults, label) {
     error.forbiddenFields = forbidden;
     throw error;
   }
+  const unsupported = normalized.filter(field => !defaults.includes(field));
+  if (unsupported.length) {
+    const error = new TypeError(label + ' contains fields outside its declared allowlist: ' + unsupported.join(', '));
+    error.code = 'STRATEGIC_OBSERVATION_FIELD_NOT_ALLOWLISTED';
+    error.unsupportedFields = unsupported;
+    throw error;
+  }
   return normalized;
 }
 
