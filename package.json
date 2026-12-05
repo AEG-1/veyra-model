@@ -7,7 +7,7 @@
     "build:headless": "node scripts/build-headless-runtime.js headless",
     "build:decision": "node scripts/build-headless-runtime.js decision",
     "build:release": "node scripts/build-release.js",
-    "test:smoke": "node tests/headless-runtime-smoke.cjs && node tests/browser-decision-kernel-smoke.cjs && node tests/model-inference-equivalence.cjs && node tests/ui-panel-smoke.cjs && node tests/offline-provider-inventory-provenance.cjs",
+    "test:smoke": "node tests/headless-runtime-smoke.cjs && node tests/browser-decision-kernel-smoke.cjs && node tests/model-inference-equivalence.cjs && node tests/ui-panel-smoke.cjs && node tests/offline-provider-inventory-provenance.cjs && node tests/offline-action-domain-matrix-r509.cjs",
     "verify:source": "node scripts/verify-source-integrity.js",
     "build:kernel": "node scripts/build-headless-runtime.js kernel",
     "test:browser": "node tests/browser-decision-kernel-smoke.cjs",
