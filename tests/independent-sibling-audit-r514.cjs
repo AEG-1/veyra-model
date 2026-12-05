@@ -48,6 +48,7 @@ const audit = provider.legalSiblingAuditFactory({
   receipt, roster, mode: '1v1', offlineActorLoadoutManifests: manifests
 });
 assert.equal(audit.schema, 'veyra.r514.independent_legal_sibling_audit.v1');
+console.log('R514 audit diagnostic', JSON.stringify({ summary: audit.summary, quarantinedSkills: audit.quarantinedSkills, perSkill: audit.perSkill }));
 assert.equal(audit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
 console.log('R514 PER-SKILL DEBUG', JSON.stringify(audit.perSkill));
 assert.equal(audit.summary.independentlyCompleteSkillCount, 1);
