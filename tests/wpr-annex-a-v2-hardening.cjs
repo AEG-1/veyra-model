@@ -416,11 +416,11 @@ function makeEvidenceRow(index, overrides = {}) {
 
   const rosterCore = {
     ...subgroupCore,
-    predeclaredStrataIds: ['archer-class','roster-four','roster-five'],
+    predeclaredStrataIds: ['archer-class','roster-five','roster-four'],
     strataDefinitions: [
       { stratumId: 'archer-class', equals: { classId: 'Archer' } },
-      { stratumId: 'roster-four', equals: { rosterSize: 4 } },
-      { stratumId: 'roster-five', equals: { rosterSize: 5 } }
+      { stratumId: 'roster-five', equals: { rosterSize: 5 } },
+      { stratumId: 'roster-four', equals: { rosterSize: 4 } }
     ]
   };
   const rosterManifest = { ...rosterCore, sha256: digest(rosterCore) };
