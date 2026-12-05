@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r558_validated_pr71_draft_open_unmerged",
+  "status": "phase1_r559_validated_pr72_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by independently deriving only source-supported actor-bound recipient/target semantics and event-time outcome inputs for remaining Heal/support domains, while preserving unknowns when rule provenance is absent. R558 now pins nine synthetic Heal roots across Cleric/Inquisitor/Saint: R189 advanced-resource readiness is not_applicable and resourceTransition is null; event-time multiplier knownness and target-boundary canaries fail closed; R514 quarantines a plausible injected Heal candidate. It does not close any Heal rows. Next prioritize support recipient-set and event-trigger lifecycle gaps that can be reconstructed from canonical rules, rather than repeating routine attack/resource pairs. Keep the 174-row matrix at 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved, 0/960 complete domains, 0 Tier0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by independently sourcing only the remaining support-action activation/recipient-selection inputs and effect timing rules. R558 preserved Heal knownness and target quarantine; all six Heal rows remain unresolved. R559 now exercises the source-defined Aegis protection link lifecycle after an explicit caller-owned recipient outcome: applier-owned one-action links, damage split while active, expiry after the protector's next action, and fail-closed missing/cross-side outcomes. It still does not prove activation trigger probability or recipient-selection policy. Next prioritize finding source-backed trigger/recipient evidence or explicitly retaining the unresolved boundary; also inspect Mirror Aegis's unintegrated counter helper. Do not repeat settled candidate audits. Keep matrix 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved, 0/960 complete domains and 0 Tier 0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Derive actor-bound support target/recipient rules only from canonical source; current-viewer me.skills target descriptors cannot establish teammate/opponent inventories or arbitrary-actor target semantics. Keep Heal inputs/targets unresolved absent independent provenance.",
+        "next": "Keep target/recipient outcome inputs distinct from current-viewer descriptors. R559 only accepts explicit caller-owned Aegis recipient IDs and validates the lifecycle; it does not infer recipient selection or trigger. Seek independent source-backed inputs before extending arbitrary-actor support.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Maintain 174-row baseline 0/6/90/78. All six Heal rows remain unresolved after R558; target-type/recipient policy and state-derived pre_poison Heal multiplier composition lack independent canonical derivation. Next inspect support recipient sets and event/lifecycle prerequisites."
+        "next": "Maintain exact 174-row 0/6/90/78 baseline. Heal remains unresolved in all six rows; Aegis candidate/recipient sets and lifecycle are bounded Tier 1 only pending activation-trigger and selection evidence. Review Mirror Aegis integration gap next."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3668,7 +3668,7 @@
     },
     "r558HealEventTimeBoundary": {
       "schema": "veyra.r558.heal_event_time_boundary.v1",
-      "status": "validated_code_head_pr71_draft_pending_latest_head_ci",
+      "status": "validated_exact_pr71_head_ci_review_ready",
       "branch": "work/phase1-r558-heal-input-boundary",
       "testPath": "tests/phase1-r558-heal-event-time-boundary.cjs",
       "mode": "5v5",
@@ -3729,6 +3729,71 @@
         "sourceHashes": "74/74 passed",
         "deterministicBuilds": "all targets passed",
         "smokeEquivalence": "passed including R558 and retained suites",
+        "releaseBuildFailClosed": "passed",
+        "legacyMonolith": "skipped_not_committed"
+      },
+      "pullRequest": 71,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/71",
+      "reviewStatus": "ready_for_review",
+      "latestValidatedCommitSha": "3948a659189fd73f735aff24d5eea6a8dda627c1",
+      "latestValidatedRunId": 47558099970,
+      "latestValidatedRunNumber": 879,
+      "latestValidatedConclusion": "success"
+    },
+    "r559AegisProtectionLifecycle": {
+      "schema": "veyra.r559.aegis_protection_link_lifecycle.v1",
+      "status": "validated_code_head_pr72_draft_pending_latest_head_ci",
+      "branch": "work/phase1-r559-aegis-link-lifecycle",
+      "testPath": "tests/phase1-r559-aegis-protection-lifecycle.cjs",
+      "skill": "Aegis Intervention",
+      "mode": "5v5",
+      "resource": "Oath",
+      "r182": {
+        "fiveV5ActionPairs": 30,
+        "uniqueMatches": 28,
+        "tokenCost": 6,
+        "before": 0,
+        "consumedBeforeGain": 0,
+        "after": 25,
+        "max": 100
+      },
+      "explicitEventTimeRecipientOutcomeRequired": true,
+      "recipientIdsPerOutcome": [
+        1,
+        2
+      ],
+      "sameSideLivingRecipientsOnly": true,
+      "link": {
+        "storedOnRecipient": true,
+        "protectorOwned": true,
+        "actionsRemaining": 1,
+        "sacredOathExtended": false
+      },
+      "interveningOtherActorActionPreservesLink": true,
+      "incomingDamageSplit": "floor(incoming/2) to protected recipient; remainder to protector",
+      "splitReconcilesToIncomingDamage": true,
+      "expiresAfterOriginalProtectorNextCompletedAction": true,
+      "subsequentHitNotRedirected": true,
+      "negativeControls": [
+        "missing_event_time_recipient_outcome",
+        "cross_side_recipient"
+      ],
+      "activationTriggerProbabilityProven": false,
+      "recipientSelectionPolicyProven": false,
+      "evasionEligibilityProven": false,
+      "statisticalIndependenceClaimed": false,
+      "actorLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "codeHeadSha": "67e456aadeedf4fbc2dfb7bfb17b1228af5a876e",
+      "validation": {
+        "runId": 47558298539,
+        "runNumber": 890,
+        "conclusion": "success",
+        "sourceHashes": "74/74 passed",
+        "deterministicBuilds": "all targets passed",
+        "smokeEquivalence": "passed including R558/R559 and retained suites",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
       }
