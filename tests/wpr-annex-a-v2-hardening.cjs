@@ -527,7 +527,7 @@ function makeEvidenceRow(index, overrides = {}) {
     finalHoldoutSplitSha256: splitSha
   });
   assert.equal(subgroup.status, 'complete');
-  assert.equal(subgroup.strata[0].stratumId, 'archer-class');
+  assert.equal(subgroup.strata[0].stratumId, 'alive-standard');
   assert.equal(subgroup.strata[0].status, 'descriptive_only');
   const altered = finalRows.map(row => ({ ...row }));
   altered[0].p = 0.99;
