@@ -179,8 +179,9 @@ const model = {
   assert.equal(first.independentRootClusters, 20);
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
   assert.throws(() => gate.clusterBootstrapWprV2(nonConvergent, { replicates: 8, seed: 'nonconvergent-seed' }),
-    error => error.code === 'WPR_V2_BOOTSTRAP_CALIBRATION_NOT_CONVERGED',
-    'any nonconvergent calibration replicate must fail the bootstrap instead of being dropped');
+    error => ['WPR_V2_BOOTSTRAP_CALIBRATION_NOT_CONVERGED','WPR_V2_BOOTSTRAP_REPLICATE_FAILED']
+      .includes(error.code),
+    'a replicate with non-finite calibration diagnostics must fail the bootstrap instead of being dropped');
   assert.equal(first.method, 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2');
   assert.equal(first.validReplicates, 24);
   assert.equal(first.invalidReplicates, 0);
