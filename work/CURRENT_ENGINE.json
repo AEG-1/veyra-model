@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "r508_modular_ci_verified_phase1_inventory_evidence_guard_in_review",
+  "status": "r508_modular_ci_verified_phase1_inventory_guard_merged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -20,7 +20,7 @@
     "moduleCount": 74,
     "sourceBytes": 2016064,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed on PR #16 source commit; output hash receipt refresh and provenance regression test pending",
+    "integrityChecks": "74/74 passed on merged main after provenance guard",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -108,23 +108,25 @@
   },
   "nextWorkItem": "Complete source-audited class-kit membership and authentic actor role/resource identity before Tier 0 action-domain/root admission; then integrate native scheduler/initiative/phase receipts.",
   "repositoryImport": {
-    "branch": "work/r508-inventory-evidence-scope",
-    "state": "phase1_inventory_provenance_guard_ci_pending",
+    "branch": "main",
+    "state": "phase1_inventory_provenance_guard_merged_and_ci_verified",
     "registeredModules": 74,
     "registeredSourceBytes": 2016064,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "7e57c30e9339b4099eb5196e2c9cf06db0979b61",
-    "sourceIntegrityCI": "passed_on_baseline_followup_pending",
-    "threeDeterministicBuilds": "passed_on_baseline_followup_pending",
-    "generatedOutputHashChecks": "passed_on_baseline_followup_pending",
-    "modularSmokeAndEquivalenceTests": "passed_on_baseline_followup_pending",
+    "mergedMainCommit": "9d9c2c309f1d0cb3976995ff253a5e880cc5e468",
+    "sourceIntegrityCI": "passed",
+    "threeDeterministicBuilds": "passed",
+    "generatedOutputHashChecks": "passed",
+    "modularSmokeAndEquivalenceTests": "passed_including_offline_inventory_provenance_guard",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
-    "activationAuthorized": false
+    "activationAuthorized": false,
+    "verificationPullRequest": 16,
+    "postMergeWorkflowRunId": 47474632155
   },
   "phase1InventoryEvidence": {
     "source": "data/skill_book.json",

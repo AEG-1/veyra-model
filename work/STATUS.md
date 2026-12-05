@@ -8,7 +8,7 @@ R508 is the latest locally verified cumulative Engine (12,785,202 bytes; SHA-256
 
 ## Repository state
 
-PR #15 imported the R508 modular source into canonical paths. On the merged `main` commit `7e57c30e9339b4099eb5196e2c9cf06db0979b61`, GitHub Actions passed all 74 source hashes, all three deterministic builds, generated-output SHA-256 checks, the headless/browser/model/UI smoke suite, and the fail-closed release-build check.
+PR #15 imported the R508 modular source into canonical paths. On the merged `main` commit `7e57c30e9339b4099eb5196e2c9cf06db0979b61`, GitHub Actions passed all 74 source hashes, all three deterministic builds, generated-output SHA-256 checks, the headless/browser/model/UI smoke suite, and the fail-closed release-build check. PR #16 then corrected the offline inventory provenance scope; merged commit `9d9c2c309f1d0cb3976995ff253a5e880cc5e468` passed the same checks plus the new inventory-provenance regression test in [workflow run #47474632155](https://github.com/AEG-1/veyra-model/actions/runs/47474632155).
 
 The original 12.8 MB monolith is intentionally not committed. Consequently, its original 107/107 fast and 76/76 slow suites are still local-only; the legacy monolith CI job is skipped. The modular source/build is independently reproduced in GitHub CI, but this is not a complete userscript or production release. Full R455 and R457 evidence receipts remain outside the repository.
 
@@ -26,13 +26,13 @@ The `roleOf` map has only eight class mappings and does not authenticate a runti
 |---|---:|---|
 | Mechanics kernel | 345,887 bytes | mechanics-only Node library |
 | Browser decision kernel | 907,353 bytes | browser IIFE decision library; not a userscript |
-| Headless runtime | 1,599,572 bytes | Node research/self-play runtime |
+| Headless runtime | 1,601,839 bytes | Node research/self-play runtime |
 
 A reviewed browser host adapter and complete game request transport remain outstanding.
 
 ## Verification and qualification
 
-The merged modular CI passed source integrity, build/hash replay and smoke/equivalence checks. This follow-up provenance guard is under review; its PR must pass the same CI before merge.
+The merged modular CI passed source integrity, all build/hash checks, the new inventory-provenance regression test, smoke/equivalence checks and the fail-closed release-build check. PR #16 is merged; post-merge main workflow #47474632155 is green.
 
 The 960-profile class × mode × resource matrix remains Tier 1 diagnostic-only: 6,963 candidate rows, 4,810 unresolved and 752 excluded; complete candidate domains 0/960 and Tier 0 roots admitted 0. No model fit, calibration, promotion, Gate Q/P/D/E pass or production authorization is claimed. Submission and activation remain disabled.
 
