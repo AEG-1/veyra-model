@@ -712,6 +712,36 @@ function makeEvidenceRow(index, overrides = {}) {
     'Mage','Magic Knight','Paladin','Saint','Warrior'
   ];
 
+  // The 1,500 low-probability outcomes all fall in one fixed-20 bin,
+  // while each corresponding fixed-50 bin has only 500 rows and is therefore
+  // below the preregistered 1,000-row reportability floor. The any-bin metric
+  // must still catch this fixed-20 calibration gap.
+  const calibrationGapProbeRows = [];
+  for (const probability of [0.001, 0.021, 0.041]) {
+    for (let index = 0; index < 500; index++) {
+      calibrationGapProbeRows.push({
+        y: 0, p: probability, cluster: 'gap-probe-special-' + probability + '-' + index
+      });
+    }
+  }
+  for (let group = 0; group < 45; group++) {
+    const probability = 0.11 + group * 0.019;
+    const positivesInGroup = Math.round(probability * 200);
+    for (let index = 0; index < 200; index++) {
+      calibrationGapProbeRows.push({
+        y: index < positivesInGroup ? 1 : 0,
+        p: probability,
+        cluster: 'gap-probe-baseline-' + group + '-' + index
+      });
+    }
+  }
+  const calibrationGapProbe = gate.summarizeWprMetricsV2(calibrationGapProbeRows);
+  assert.equal(calibrationGapProbe.calibrationGapBinCounts.fixed50, 0);
+  assert.ok(calibrationGapProbe.calibrationGapBinCounts.fixed20 >= 1);
+  assert.equal(calibrationGapProbe.maxAbsCalibrationGap50, null);
+  assert.ok(calibrationGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.01,
+    'a fixed-20 bin with at least 1,000 outcomes must be considered even when its fixed-50 sub-bins are individually below the count floor');
+
   const predictionAudit = [];
   const classAccumulator = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
   for (let bin = 0; bin < 50; bin++) {
@@ -830,7 +860,7 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
   assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
-  assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGap50'), false,
+  assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGapAnyPreregisteredBin'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
 
   const classFloorAttack = cells.map((cell, index) => {
