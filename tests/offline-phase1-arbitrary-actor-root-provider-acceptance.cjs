@@ -288,7 +288,7 @@ const stateMutations = [
   spec => { spec.roster[0].tokens -= 1; },
   spec => { spec.roster[0].resource = 25; },
   spec => { spec.roster[0].advancedResourceName = 'Focus'; },
-  spec => { spec.roster[0].stunTurns = 1; },
+  spec => { spec.roster[0].stunTurns = null; }, // unknown Stun remains receiptable but changes the root digest
   spec => { spec.roster[1].poisonTurns += 1; },
   spec => { spec.roster[2].effects = [{ key: 'outgoing_damage', multiplier: 0.9, turns: 1, source: 'fixture' }]; },
   spec => { spec.roster[0].position = 2; spec.roster[1].position = 1; }
