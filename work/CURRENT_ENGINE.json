@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r544_venom_rend_r182_audit_pr_open",
+  "status": "phase1_r544_venom_rend_r182_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,21 +127,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R544 is active on work/r544-venom-rend-r182-audit. Validate the smoke-registered R182 Venom Rend test: exact 5v5 Speed Energy scope (two recorded pairs / two unique matches; zero→25; 8-token cost), three positive Tier 1 synthetic roots / 15 target siblings, wrong-resource and 1v1 quarantine, direct Engine 3% target-max-HP damage unpoisoned / 6% poisoned, and the noBarBonus full-resource boundary for Assassin's 2× class bar bonus with a false-flag positive control. Do not generalize the small R182 sample, infer class-to-resource mapping or qualify Tier 0. Parallel work: close only exact matrix rows supported by canonical evidence; strengthen actor provenance, native scheduler binding, root ancestry/independence and feature-boundary evidence; keep Heal/Aegis triggers quarantined.",
+  "nextWorkItem": "Parallel active blocker: finish root-cluster receipt immutability on work/r544-root-cluster-receipt-immutability. Rebase/port its recursive deep-freeze source change and R512 mutation tests onto current main (the branch was 3 ahead / 7 behind at last check); update exact registered source identities, regenerate all three deterministic build outputs and build/SHA256SUMS_DIST.txt from the actual scripts, then pass source integrity, output hash/syntax, full smoke/equivalence and fail-closed checks before opening a PR. In parallel, continue Phase 1 closure of the 174-row action-domain matrix from canonical evidence and source-backed actor inventory/scheduler provenance. R544 Venom Rend is merged/validated; preserve its two-match Tier 1 evidence boundary. Keep Heal/Aegis unknowns quarantined.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_validated_merged_main_r544_venom_rend_in_progress",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_validated_merged_main_r544_venom_rend_validated_merged_main_root_immutability_branch_blocked",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "bcda20c114c7782b728062e29cfcc3e92be345c7",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R543 post-merge main run 47547702223",
-    "threeDeterministicBuilds": "passed in R543 post-merge main run 47547702223",
-    "generatedOutputHashChecks": "passed in R543 post-merge main run 47547702223",
-    "modularSmokeAndEquivalenceTests": "passed in R543 feature run 47547526803, PR-head run 47547628674 and post-merge main run 47547702223, including Killer Instinct target sibling and critical-damage probes",
+    "mergedMainCommit": "ce08504554a482c88b483f33cc4ac19d7447f66e",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R544 Venom Rend post-merge main run 47548264581",
+    "threeDeterministicBuilds": "passed in R544 Venom Rend post-merge main run 47548264581",
+    "generatedOutputHashChecks": "passed in R544 Venom Rend post-merge main run 47548264581",
+    "modularSmokeAndEquivalenceTests": "passed in R544 Venom Rend feature run 47548025857, PR-head run 47548105401 and post-merge main run 47548264581, including 3%/6% target-max-HP and noBarBonus full-bar canaries",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -158,7 +158,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 registered source/data identities passed in R543 post-merge main run 47547702223",
+    "integrityChecks": "74/74 registered source/data identities passed in R544 Venom Rend post-merge main run 47548264581",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -190,8 +190,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "bcda20c114c7782b728062e29cfcc3e92be345c7",
-    "latestPostMergeWorkflowRunId": 47547702223,
+    "latestMergedMainCommit": "ce08504554a482c88b483f33cc4ac19d7447f66e",
+    "latestPostMergeWorkflowRunId": 47548264581,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -1052,11 +1052,12 @@
     "acceptance": "independent audit reproduces root identity, inventory, scheduler context, every legal sibling and root-cluster independence; unknown/private/future-field canaries pass",
     "parallelWorkstreams": [
       {
-        "id": "r544-skill-rider-audits",
-        "status": "next",
-        "next": "Venom Rend R182 5v5 Speed Energy pairs",
-        "scope": "2 recorded pairs / 2 unique matches; zero→25; 8-token cost",
-        "guard": "Tier 1 only; no class-to-resource inference; verify 3%/6% target-max-HP formula and noBarBonus boundary without generalizing the small source sample"
+        "id": "root-cluster-receipt-immutability",
+        "status": "rebase_and_rebuild_required",
+        "branch": "work/r544-root-cluster-receipt-immutability",
+        "validation": "source identity now passes, latest run #47548152982 fails generated-output hash/syntax",
+        "next": "rebase to latest main, regenerate all deterministic build hashes from actual outputs, then pass the full smoke and fail-closed workflow",
+        "evidenceBoundary": "integrity hardening only; no evidence-tier or root-admission change"
       },
       {
         "id": "action-domain-matrix",
@@ -3150,7 +3151,7 @@
     },
     "r182VenomRendAuditR544": {
       "schema": "veyra.r544.venom_rend_r182_target_max_hp_audit.v1",
-      "status": "in_progress_validation_pending",
+      "status": "validated_merged_main",
       "branch": "work/r544-venom-rend-r182-audit",
       "testPath": "tests/independent-sibling-audit-venom-rend-r182-r544.cjs",
       "mode": "5v5",
@@ -3199,10 +3200,34 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true,
+      "validationPending": false,
       "pullRequest": 57,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/57",
-      "featureBranchValidationRunId": 47548025857
+      "featureBranchValidationRunId": 47548025857,
+      "prHeadValidationRunId": 47548105401,
+      "postMergeValidationRunId": 47548264581,
+      "mergeCommitSha": "ce08504554a482c88b483f33cc4ac19d7447f66e"
+    },
+    "r512RootClusterReceiptImmutabilityR544": {
+      "schema": "veyra.r512.root_cluster_nested_receipt_immutability.v1",
+      "status": "rebase_and_rebuild_required",
+      "branch": "work/r544-root-cluster-receipt-immutability",
+      "sourcePath": "src/entry/headless_automator_entry.js",
+      "testPath": "tests/offline-synthetic-root-cluster-r512.cjs",
+      "change": "recursively Object.freeze the complete nested content-addressed root-cluster receipt and assert nested mutation attempts throw",
+      "branchAheadOfMainAtLastCheck": 3,
+      "branchBehindMainAtLastCheck": 7,
+      "pullRequest": null,
+      "firstValidationRunId": 47548049591,
+      "firstValidationFailure": "verify all registered source/data hashes",
+      "latestValidationRunId": 47548152982,
+      "latestValidationFailure": "verify generated output hashes and syntax",
+      "sourceIdentityUpdated": true,
+      "generatedOutputsRebuiltAndChecksummed": false,
+      "validationPending": true,
+      "evidenceTier": "NO_TIER_UPGRADE",
+      "tier0EligibilityChanged": false,
+      "next": "rebase onto current main; rebuild three deterministic targets; replace build/SHA256SUMS_DIST.txt hashes with actual generated hashes; rerun source/build/output/smoke/fail-closed CI"
     }
   }
 }
