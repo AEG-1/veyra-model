@@ -179,14 +179,18 @@ R542 validates the exact R182 Magic Knight / Runic Energy / 5v5 Mirror Aegis act
 
 **Active WPR Annex A v2 hardening — PR #62**
 
-PR #62 is open, head e234eeefb001d2f58ad3c1cfec2b9033039a7899, base main, with 24 ahead / 1 behind relative to main. Latest WPR branch CI: run #47550869335 completed/failure. The branch changes both `training/pipeline/engine_learning_pipeline.js` and `training/wpr/engine_selfplay_wpr_population_r419.js`, adds `tests/wpr-annex-a-v2-hardening.cjs`, and registers it in `package.json`. Source identity pins were corrected for both training modules; the latest test run reached the smoke/equivalence stage but failed there, so inspect its exact assertion/log and repair before requesting review/merge. Do not claim Annex A v2 qualification or train/calibrate/score WPR until the locked protocol and holdout separations have independently passed.
+PR #62 remains open and draft on `work/wpr-annex-a-v2-hardening`, head `0f2b3af0481948bf01f6dc38481d1e59c7883b71`. Branch-push CI run #47557551265 (run 866) and PR-head CI run #47557555992 (run 867) both passed repository preflight, source/data identity checks, deterministic builds, generated-output hashes/syntax, registered module smoke/equivalence tests, and the fail-closed release guard. The evaluator now records exact calibration-root SHA-256 hashes in binding schema v3 and requires disjoint root-hash inventories for training, model selection, calibration, and final holdout; aliases are rejected even when cluster labels differ. The source checksum manifest and module registry were updated. This validates qualification tooling only: no full WPR model training or six-cell holdout evaluation has run, and no ECE, Brier, log-loss, bootstrap-bound, or WPR qualification result is claimed. Do not train, calibrate, score, promote, or activate outside the Plan 06 gates. Next: independent review of the evaluator contract and continue the plan-authorized Phase 1 work; thresholds remain locked.
 
 **Issue #5 — remaining root-provider work**
 
 1. Finish Engine-owned, actor-bound inventory/availability for arbitrary synthetic actors; never generalize viewer-only `me.skills` to teammates/opponents.
 2. Bind actor/side, exact decision key, full known decision-time state, inventory, availability gates, target set, native initiative/scheduler/phase and provenance.
 3. Keep absent, explicit null, zero, false, malformed and parse-failure distinct. Prove private/unknown/future fields cannot leak into policy features.
-4. Independently reproduce every legal sibling. Incomplete domains remain quarantined. R511 HP type coercion is still a separate hardening item: explicit finite positive numeric HP only; reject strings/booleans/NaN/infinities/missing/null/zero/negative.
+4. Independently reproduce every legal sibling. Incomplete domains remain quarantined. R511 strict finite-positive numeric HP validation and Stun-knownness root checks are in open PR #63; they remain unmerged and do not admit Tier 0 roots.
+
+**Phase 1 stacked acceptance PRs #63–68**
+
+These open PRs form a dependency chain and should be reviewed/merged in order: #63 strict HP and Stun root knownness; #64 R188 1v1 Judgment Bash cohort; #65 R182 Death Mark 5v5 cohort; #66 R182 Power Slash / Runic Energy audit; #67 remaining R182 Power Slash resource pairs; #68 R182 Slash resource sweep. PR #63 head CI run #47554187984 passed integrity, deterministic builds, smoke/equivalence and fail-closed checks. The later stacked PRs are not yet recorded as independently validated. These are Phase 1 Tier 1/root-provider evidence tasks; they do not by themselves close Tier 0 domains or change the matrix baseline.
 
 **Parallel action-domain matrix**
 

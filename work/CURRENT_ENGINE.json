@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_wpr_annex_a_v2_hardening_and_issue5_root_provider_in_progress",
+  "status": "phase1_wpr_annex_a_v2_tooling_ci_passed_and_phase1_root_provider_in_progress",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Repair WPR Annex A v2 hardening PR #62: source pins for both changed training modules are now corrected; latest CI reaches the smoke/equivalence job but fails there. Diagnose the exact test assertion/log, verify separate train/model-selection/calibration/final-test root clusters and Annex A v2 calibration/bootstrap/subgroup limits, then pass feature, PR-head and post-merge runs before merge. In parallel, complete Issue #5 actor-bound inventory/availability, scheduler/decision-state binding and legal-sibling completeness; strict finite-positive numeric HP validation remains unmerged. Preserve matrix baseline 0/6/90/78, 0/960 complete, Tier 0 roots 0; do not claim WPR/Strategic Move qualification from Tier 1.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 in dependency order. PR #62 WPR Annex A v2 evaluator hardening is open/draft with branch-push run #47557551265 and PR-head run #47557555992 passing the tooling suite; request independent review, keep Annex A thresholds unchanged, and do not train/score/qualify until the plan's data and gate prerequisites are satisfied. In parallel, PR #63 strict finite-positive HP and Stun-knownness root checks has passing PR-head run #47554187984; continue the stacked #64–68 root/sibling audits in order. Keep arbitrary-actor inventory, scheduler context and every legal sibling evidence-bound; Tier 1 synthetic work is not Tier 0 qualification. Matrix baseline remains 174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots. Do not open pinned data before Gate P/Gate D; no live submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1055,9 +1055,9 @@
     "parallelWorkstreams": [
       {
         "id": "wpr-annex-a-v2",
-        "status": "active_pr62",
+        "status": "pr_open_ci_passed_draft_review_pending",
         "branch": "work/wpr-annex-a-v2-hardening",
-        "next": "fix smoke/equivalence test failure after correct source pins; verify split invariance, calibration holdout, bootstrap and subgroup thresholds; then rebase/PR validation",
+        "next": "PR-head run #47557555992 passed; obtain independent review of v3 calibration root-hash binding and four-way split-root disjointness; keep model training/qualification blocked until Plan 06 prerequisites and every Annex A v2 point/confidence gate are met",
         "guard": "Plan Annex A v2 immutable; no train/calibrate/qualify or post-hoc threshold changes"
       },
       {
@@ -1069,9 +1069,23 @@
       },
       {
         "id": "r511-strict-input-boundaries",
-        "status": "parallel_pending_clean_branch",
-        "next": "strict HP finite-positive numeric guard + Stun knownness integration test; pin exact source hashes",
-        "guard": "no root admission/Tier0 change"
+        "status": "active_pr63_ci_passed",
+        "next": "PR-head run #47554187984 passed; review PR #63, then continue dependent #64–68 in order; strict HP and Stun knownness do not establish Tier 0 actor inventory or root admission",
+        "guard": "no root admission/Tier0 change",
+        "branch": "work/phase1-r550-strict-hp-stun-root-validation",
+        "pullRequest": 63
+      },
+      {
+        "id": "phase1-root-provider-sibling-stack",
+        "status": "active_stacked_prs_64_68",
+        "pullRequests": [
+          64,
+          65,
+          66,
+          67,
+          68
+        ],
+        "next": "review and validate the dependent R188/R182 cohorts in stack order after PR #63; preserve class/mode/resource scope and Tier 1 evidence limits"
       },
       {
         "id": "action-domain-matrix",
@@ -3320,7 +3334,7 @@
       "rootAdmissionEnabled": false
     },
     "wprAnnexAV2HardeningR548": {
-      "status": "pr_open_validation_failing",
+      "status": "pr_open_ci_passed_draft_review_pending",
       "branch": "work/wpr-annex-a-v2-hardening",
       "pullRequest": 62,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/62",
@@ -3331,16 +3345,27 @@
       "testPath": "tests/wpr-annex-a-v2-hardening.cjs",
       "testRegistered": true,
       "changedSourcePinsUpdated": true,
-      "latestFeatureOrPrRun": 47550869335,
-      "latestRunConclusion": "failure",
-      "aheadOfMain": 24,
-      "behindMain": 1,
-      "validationPassed": false,
+      "latestFeatureOrPrRun": 47557555992,
+      "latestRunConclusion": "success",
+      "validationPassed": true,
       "qualificationClaimed": false,
-      "next": "diagnose test-stage failure and verify all locked Annex A v2 data-split/calibration/bootstrap/subgroup requirements; rebase to current main"
+      "next": "request independent review of the v3 calibration-root binding and four-way split-root disjointness; keep this evaluator-only PR separate from model training/qualification; continue the Plan 06 Phase 1 gates",
+      "headSha": "0f2b3af0481948bf01f6dc38481d1e59c7883b71",
+      "pushValidationRunId": 47557551265,
+      "pushValidationRunNumber": 866,
+      "prHeadValidationRunId": 47557555992,
+      "prHeadValidationRunNumber": 867,
+      "toolingValidationPassed": true,
+      "calibrationBindingSchema": "veyra.wpr.population_calibration_binding.r419.v3",
+      "splitRootHashPartitions": [
+        "training",
+        "model_selection",
+        "calibration",
+        "final_test"
+      ]
     },
     "r511StrictHpValidationR549": {
-      "status": "not_merged_superseded_branches_need_clean_rebase",
+      "status": "pr_open_pr_head_ci_passed_review_pending",
       "priorBranches": [
         "work/r546-strict-root-hp-validation",
         "work/r547-r511-hp-and-stun-knownness",
@@ -3349,7 +3374,16 @@
       "requiredChange": "R511 root actor admission must require typeof hp==='number', finite and >0; do not accept coercible strings/booleans or non-finite/missing/null/zero/negative values",
       "knownnessCanaryBranch": "work/phase1-provider-stun-knownness-root-canaries",
       "knownnessCanaryFailure": "test asserted omitted unresolved disposition.legalActionCount===0; actual receipt.legalActions array is authoritative",
-      "next": "create one clean branch from current main, combine strict HP validation and Stun knownness tests, remove unsupported legalActionCount assertion, pin source hashes correctly"
+      "next": "review PR #63 and merge only after its required checks; then continue dependent PRs #64–68 in order; keep all Tier 1 evidence quarantined from Tier 0",
+      "branch": "work/phase1-r550-strict-hp-stun-root-validation",
+      "pullRequest": 63,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/63",
+      "headSha": "9eb38f2bf760c507f048370881c9a62e12f3f588",
+      "prHeadValidationRunId": 47554187984,
+      "prHeadValidationRunNumber": 828,
+      "validationPassed": true,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   }
 }
