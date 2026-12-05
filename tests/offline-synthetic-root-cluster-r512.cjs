@@ -113,25 +113,25 @@ assert.throws(() => clusterFactory({
 }), /seeds must be unique/);
 
 
-const skillBookR536 = require('../data/skill_book.json');
-const classNamesR536 = Object.keys(skillBookR536.kits).sort();
-const classSkillMembershipCountR536 = Object.values(skillBookR536.kits)
+const skillBookAllClassMode = require('../data/skill_book.json');
+const classNamesAllClassMode = Object.keys(skillBookAllClassMode.kits).sort();
+const classSkillMembershipCountAllClassMode = Object.values(skillBookAllClassMode.kits)
   .reduce((total, names) => total + names.length, 0);
-const resourceNamesR536 = [
+const resourceNamesAllClassMode = [
   'Oath', 'Grace', 'Focus', 'Arcane Charge',
   'Rage', 'Runic Energy', 'Zeal', 'Speed Energy'
 ];
 
-assert.equal(classNamesR536.length, 12);
-assert.equal(Object.keys(skillBookR536.skills).length, 43);
-assert.equal(classSkillMembershipCountR536, 87);
-assert.equal(classNamesR536.every(className =>
-  skillBookR536.kits[className].includes('Slash')), true);
-assert.equal(classNamesR536.every(className =>
-  skillBookR536.kits[className].every(skillName =>
-    Object.prototype.hasOwnProperty.call(skillBookR536.skills, skillName))), true);
+assert.equal(classNamesAllClassMode.length, 12);
+assert.equal(Object.keys(skillBookAllClassMode.skills).length, 43);
+assert.equal(classSkillMembershipCountAllClassMode, 87);
+assert.equal(classNamesAllClassMode.every(className =>
+  skillBookAllClassMode.kits[className].includes('Slash')), true);
+assert.equal(classNamesAllClassMode.every(className =>
+  skillBookAllClassMode.kits[className].every(skillName =>
+    Object.prototype.hasOwnProperty.call(skillBookAllClassMode.skills, skillName))), true);
 
-function makePopulationRosterR536({
+function makePopulationRosterAllClassMode({
   mode, rootIndex, actorClassName, actorSide, actorPosition
 }) {
   const teamSize = mode === '5v5' ? 5 : 1;
@@ -141,9 +141,9 @@ function makePopulationRosterR536({
     for (let position = 1; position <= teamSize; position += 1) {
       const isControlledActor = side === actorSide && position === actorPosition;
       const classIndex = isControlledActor
-        ? classNamesR536.indexOf(actorClassName)
-        : (rootIndex * 5 + position + sideOffset) % classNamesR536.length;
-      const className = isControlledActor ? actorClassName : classNamesR536[classIndex];
+        ? classNamesAllClassMode.indexOf(actorClassName)
+        : (rootIndex * 5 + position + sideOffset) % classNamesAllClassMode.length;
+      const className = isControlledActor ? actorClassName : classNamesAllClassMode[classIndex];
       const id = side + '-' + position + '-r' + rootIndex;
       roster.push({
         id,
@@ -161,8 +161,8 @@ function makePopulationRosterR536({
         resource: (rootIndex * 13 + position * 7 + sideOffset) % 101,
         resourceMax: 100,
         // Each resource is an explicit Tier 1 scenario input, not a class mapping.
-        advancedResourceName: resourceNamesR536[
-          (rootIndex * 3 + position * 2 + sideOffset) % resourceNamesR536.length
+        advancedResourceName: resourceNamesAllClassMode[
+          (rootIndex * 3 + position * 2 + sideOffset) % resourceNamesAllClassMode.length
         ],
         stunTurns: isControlledActor
           ? 0
@@ -173,16 +173,16 @@ function makePopulationRosterR536({
   return roster;
 }
 
-function makePopulationRootSpecsR536(mode, seedStart) {
-  const scenarioId = 'r536-all-class-' + mode;
-  const initialStateCluster = 'r536-all-class-' + mode + '-root-cluster';
+function makePopulationRootSpecsAllClassMode(mode, seedStart) {
+  const scenarioId = 'phase1-all-class-' + mode;
+  const initialStateCluster = 'phase1-all-class-' + mode + '-root-cluster';
   const teamSize = mode === '5v5' ? 5 : 1;
-  return classNamesR536.map((actorClassName, rootIndex) => {
+  return classNamesAllClassMode.map((actorClassName, rootIndex) => {
     const actorSide = rootIndex % 2 === 0 ? 'ally' : 'enemy';
     const actorPosition = mode === '5v5' ? (rootIndex % teamSize) + 1 : 1;
     const actorId = actorSide + '-' + actorPosition + '-r' + rootIndex;
     const seed = seedStart + rootIndex;
-    const roster = makePopulationRosterR536({
+    const roster = makePopulationRosterAllClassMode({
       mode, rootIndex, actorClassName, actorSide, actorPosition
     });
     const offlineActorLoadoutManifests = roster.map(unit => manifestFactory({
@@ -193,7 +193,7 @@ function makePopulationRootSpecsR536(mode, seedStart) {
       scenarioId,
       initialStateCluster,
       seed,
-      skillNames: skillBookR536.kits[unit.class].slice(),
+      skillNames: skillBookAllClassMode.kits[unit.class].slice(),
       assumption: 'Tier 1 synthetic full reference-kit assumption for ' + unit.class
         + ' actor ' + unit.id + '; not authenticated'
     }));
@@ -211,10 +211,10 @@ function makePopulationRootSpecsR536(mode, seedStart) {
   });
 }
 
-function assertPopulationRootClusterR536(mode, seedStart) {
-  const scenarioId = 'r536-all-class-' + mode;
-  const initialStateCluster = 'r536-all-class-' + mode + '-root-cluster';
-  const rootSpecs = makePopulationRootSpecsR536(mode, seedStart);
+function assertPopulationRootClusterAllClassMode(mode, seedStart) {
+  const scenarioId = 'phase1-all-class-' + mode;
+  const initialStateCluster = 'phase1-all-class-' + mode + '-root-cluster';
+  const rootSpecs = makePopulationRootSpecsAllClassMode(mode, seedStart);
   const populationCluster = clusterFactory({
     scenarioId,
     initialStateCluster,
@@ -245,13 +245,13 @@ function assertPopulationRootClusterR536(mode, seedStart) {
   assert.match(populationCluster.clusterReceiptSha256, /^[a-f0-9]{64}$/);
   assert.deepEqual(
     rootSpecs.map(spec => spec.roster.find(unit => unit.id === spec.actorId).class),
-    classNamesR536
+    classNamesAllClassMode
   );
 
   populationCluster.roots.forEach((root, index) => {
     const spec = rootSpecs[index];
     const actor = spec.roster.find(unit => unit.id === spec.actorId);
-    const expectedSkills = skillBookR536.kits[actor.class].slice().sort();
+    const expectedSkills = skillBookAllClassMode.kits[actor.class].slice().sort();
     assert.equal(root.receipt.rootIdentity.mode, mode);
     assert.equal(root.receipt.rootIdentity.actorId, spec.actorId);
     assert.equal(root.receipt.rootIdentity.actorSide, actor.side);
@@ -271,10 +271,10 @@ function assertPopulationRootClusterR536(mode, seedStart) {
   return populationCluster;
 }
 
-const allClassOneVOneClusterR536 = assertPopulationRootClusterR536('1v1', 536100);
-const allClassFiveVFiveClusterR536 = assertPopulationRootClusterR536('5v5', 536500);
-assert.equal(allClassOneVOneClusterR536.roots.length + allClassFiveVFiveClusterR536.roots.length, 24);
+const allClassOneVOneClusterPhase1 = assertPopulationRootClusterAllClassMode('1v1', 612100);
+const allClassFiveVFiveClusterPhase1 = assertPopulationRootClusterAllClassMode('5v5', 612500);
+assert.equal(allClassOneVOneClusterPhase1.roots.length + allClassFiveVFiveClusterPhase1.roots.length, 24);
 
-console.log('R536 all-class/mode root coverage passed: 12 class kits in each mode, complete Tier 1 manifests for every roster actor, varied root states; no Tier 0 or legal-sibling completeness claim');
+console.log('Phase 1 all-class/mode root coverage passed: 12 class kits in each mode, complete Tier 1 manifests for every roster actor, varied root states; no Tier 0 or legal-sibling completeness claim');
 
 console.log('synthetic root cluster tests passed; distinct states, exact R188 action, and independent sibling quarantine verified; no statistical/Tier 0 claim');
