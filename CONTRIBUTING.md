@@ -4,7 +4,7 @@
 
 The active requirements are defined only by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, LOCKED). Do not change its thresholds, evidence tiers, population definitions, acceptance criteria or release controls unless the user explicitly authorizes an unlock or controlled successor plan. Any authorized change must precede confirmatory evaluation; never change thresholds after observing results.
 
-The current cumulative Engine handoff is R501, built directly on the verified R500 parent. The exact R501 source/package and minimum reproducibility fixtures still need to be imported and hash-verified in GitHub before the repository is considered a runnable source checkout.
+R508 is the current locally verified cumulative Engine candidate. Its 74-module source layout is being imported with exact file hashes and build/test metadata. The repository is not independently reproduced until the GitHub source-integrity, build and smoke checks pass. Do not create or maintain parallel cumulative Engines.
 
 ## Non-negotiable engineering rules
 
@@ -16,18 +16,27 @@ The current cumulative Engine handoff is R501, built directly on the verified R5
 6. Never use historical human choices or winners as optimal-action labels.
 7. Keep Strategic Move selection separate from WPR outcome prediction.
 8. Keep live action submission and activation hard-locked. A green test suite or production-ready package is not release authorization.
-9. Every change must advance an implementation, qualification, production-readiness or evidence deliverable. Cosmetic-only changes do not satisfy the plan's forward-progress rule.
+9. Every change must advance an implementation, qualification, production-readiness or evidence deliverable. Cosmetic-only changes do not satisfy Plan 06's forward-progress rule.
 10. Do not claim that a fixture, smoke test or synthetic result proves live-source behavior or final-engine qualification.
+
+## Research and artifact lifecycle
+
+- `research/` is not a general-purpose dumping ground. Keep a research-named module only while it is referenced by the module registry/build graph, a test, or an active issue with a concrete next acceptance test.
+- When an experimental implementation becomes the canonical implementation, integrate it into the appropriate `src/`, `runtime/` or `training/` domain. Update imports, registry entries, hashes and tests in the same change; do not keep two live copies of the same implementation.
+- Remove a research module only after a repository-wide consumer/dependency scan and regression tests prove it is redundant. Its historical evidence may be retained separately by hash; do not keep obsolete code in the active build just for a revision diary.
+- Do not commit one-file-per-run research notes, numbered audit diaries, raw capture dumps, large matrices, generated datasets, checkpoints, duplicate plans, upload instructions or full training/WPR receipt archives. Put active blockers and decisions in the relevant GitHub issue; retain only compact manifests/checksums needed to reproduce the current acceptance result.
+- Generated `dist/` outputs are rebuilt by scripts and must not be hand-edited or committed. Large immutable evidence packages remain separate from runtime source; record their identity in the current manifest or an issue when needed.
+- Keep `work/` to exactly two current files: `STATUS.md` and `CURRENT_ENGINE.json`. Update them in place; never create a run-numbered work log.
+- Use one focused work branch per deliverable. After a change is merged, close or remove superseded branches when the repository maintainer can do so; do not use old branches as a second workspace.
 
 ## Required change workflow
 
 - Map the change to a Plan 06 requirement and state its acceptance test before implementation.
 - Work on a focused branch. Keep the one cumulative Engine identity traceable; do not retain obsolete working branches or duplicate version snapshots as project artifacts.
 - Add positive, negative, boundary, adversarial and regression tests for changed behavior.
-- Validate syntax; run the retained fast suite in one process; run all required slow shards and record incomplete or skipped checks.
+- Validate source integrity; build every affected target; run smoke, syntax and relevant fast/slow suites. Record incomplete or skipped checks explicitly.
 - Preserve reproducible root/action/roster/seed/policy/simulator/assumption hashes and complete terminal receipts for synthetic work.
 - Verify exact Engine, model, evaluator, configuration and package hashes before a handoff.
-- Store only evidence receipts needed to reproduce or support a stated acceptance result; do not add a run diary to the permanent documentation.
 
 ## Sensitive data and generated artifacts
 

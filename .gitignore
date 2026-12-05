@@ -34,3 +34,7 @@ Thumbs.db
 **/checkpoints/
 **/model-artifacts/
 **/local-batch-output/
+
+# Generated modular builds and accidental upload wrapper
+/dist/
+/newfolder/

@@ -1,7 +1,7 @@
 # Training and model research
 
-Training, self-play, evaluation and WPR code is separated under this area. The compact frozen R455 model is 7.1 KB pretty-printed (66 features); pure inference has been factored into `src/strategy/model_inference.js` so the browser decision bundle does not import the training pipeline.
+Training, self-play, evaluation, WPR and opponent code is separated under this directory. The compact frozen R455 model is stored at `models/r455/model.json` (7,102 bytes; 66 features). Pure inference is factored into `src/strategy/model_inference.js` so the browser decision build does not import the training pipeline just to score candidates.
 
-Full R455 Gate A and R457 WPR receipts are retained in a separate local evidence package and are not embedded in the player decision target. R455 is marked `trained_and_frozen_synthetic_research_policy`, with source-domain authentication false and production eligibility false. New training remains blocked until Plan 06 pre-fit acceptance is met.
+R455 remains a frozen synthetic research policy: source-domain authentication and production eligibility are false. The full R455 Gate A training receipt and R457 WPR receipt are audit materials, not runtime dependencies; they are intentionally excluded from this repository and retained in the separate evidence package referenced by the current manifest. Do not copy full receipts into `work/` or the player decision bundle.
 
-The GitHub repository currently has this folder contract only; the modular code and large receipts remain in the local handoff ZIPs pending source import.
+New training, calibration or promotion remains blocked until the applicable Plan 06 pre-fit and qualification requirements are met. The code's presence, smoke-test success or a model inference match does not qualify a model.

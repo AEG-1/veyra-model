@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       engine_present: ${{ steps.detect.outputs.engine_present }}
+      modular_source_present: ${{ steps.detect-modular.outputs.modular_source_present }}
     steps:
       - uses: actions/checkout@v4
       - name: Detect cumulative R508 Engine
@@ -30,6 +31,15 @@ jobs:
             echo "engine_present=true" >> "$GITHUB_OUTPUT"
           else
             echo "engine_present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Detect modular source tree
+        id: detect-modular
+        shell: bash
+        run: |
+          if test -s package.json && test -s build/module-registry.json && test -s src/core/engine.js; then
+            echo "modular_source_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modular_source_present=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Verify compact project home
         run: |
@@ -43,6 +53,10 @@ jobs:
           test -s work/STATUS.md
           test -s work/CURRENT_ENGINE.json
           test ! -e docs/archive
+          test ! -e newfolder
+          test ! -e training/receipts/R455_GATE_A_TRAINING.json
+          test ! -e qualification/receipts/R457_WPR_QUALIFICATION.json
+          test ! -e dist
       - name: Explain source import gate
         run: |
           if test -s Veyra_Headless_Automator_R508.cjs; then
@@ -82,3 +96,43 @@ jobs:
         run: node Veyra_Headless_Automator_R508.cjs --test fast
       - name: R508 slow suite
         run: node Veyra_Headless_Automator_R508.cjs --test slow --shard 1/1
+
+
+  modular-source-validation:
+    name: R508 modular integrity, builds and smoke tests
+    needs: repository-preflight
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify all registered source/data hashes
+        run: npm run verify:source
+      - name: Build deterministic targets
+        run: |
+          npm run build:kernel
+          npm run build:decision
+          npm run build:headless
+      - name: Verify generated output hashes and syntax
+        run: |
+          sha256sum -c build/SHA256SUMS_DIST.txt
+          node --check dist/veyra-engine-kernel-r508.cjs
+          node --check dist/veyra-player-decision-kernel-r508.js
+          node --check dist/veyra-headless-runtime-r508.cjs
+      - name: Run module smoke and equivalence tests
+        run: npm run test:smoke
+      - name: Confirm release build remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected gated release build to exit 2; got $status" >&2
+            exit 1
+          fi
+          test ! -e dist/veyra-player-userscript-r508.js

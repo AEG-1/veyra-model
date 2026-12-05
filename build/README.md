@@ -1,7 +1,16 @@
-# Build layout
+# Build and source integrity
 
-The local modular handoff contains a 74-entry module registry with byte counts/SHA-256 checksums. Local commands: `npm run build:kernel`, `npm run build:decision`, `npm run build:headless`, `npm run verify:source`, `npm run test:smoke`.
+The modular R508 workspace has 74 registry-pinned source/data modules. `build/module-registry.json` is authoritative for their paths, byte counts and SHA-256 hashes; `SHA256SUMS_SOURCE.txt` is the matching flat checksum inventory. Run `npm run verify:source` before changing or building the source.
 
-The browser decision target emits a browser IIFE without Node built-ins; it is not a complete userscript. The headless target is Node CommonJS and includes offline self-play tooling. The mechanics kernel contains only the combat core. The local release script refuses to emit while Plan 06 gates, release authorization and browser host adapter are missing.
+## Commands
 
-The exact local build/source package hashes are in [current work status](../work/STATUS.md) and [manifest](../work/CURRENT_ENGINE.json). The source tree has not yet been imported to GitHub.
+- `npm run verify:source` — verifies every registered source/data module.
+- `npm run build:kernel` — mechanics-only Node CommonJS kernel.
+- `npm run build:decision` — browser IIFE decision library; no Node built-ins.
+- `npm run build:headless` — full Node headless/research runtime.
+- `npm run test:browser`, `npm run test:inference`, `npm run test:ui`, `npm run test:smoke` — browser, model-equivalence, UI-safety and combined smoke tests.
+- `npm run build:release` — intentionally fails closed while Plan 06 gates, release authorization or the reviewed browser host adapter are missing.
+
+Build outputs are generated under `dist/`, ignored by Git and never edited by hand. `build/SHA256SUMS_DIST.txt` records the expected R508 output hashes for reproducibility.
+
+The browser decision library is not a complete userscript. The page/host adapter, verified browser request transport, full UI integration and Plan 06 release authorization remain outstanding. Full R455 training and R457 WPR receipts are audit evidence kept in a separate package, not bundled into player decision output or committed as large source files.

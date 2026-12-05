@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "local_candidate_and_modular_packages_not_imported",
+  "status": "r508_modular_source_pr_pending_ci",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -106,5 +106,15 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Import the modular source/build artifacts to GitHub when a reliable binary/source upload route is available; then implement and verify the page/host adapter before any userscript release work."
+  "nextWorkItem": "After source-integrity, build, hash and smoke checks pass in GitHub Actions, resume Issue #5: complete canonical offline action domains and generate independently verified Tier 0 roots.",
+  "repositoryImport": {
+    "branch": "work/r508-clean-source-import",
+    "state": "proposed_modular_source_import_pending_github_actions",
+    "registeredModules": 74,
+    "registeredSourceBytes": 2013797,
+    "monolithicEngineImported": false,
+    "fullTrainingAndWprReceiptsCommitted": false,
+    "generatedDistCommitted": false,
+    "acceptedAsRunnable": false
+  }
 }

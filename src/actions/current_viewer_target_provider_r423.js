@@ -1,0 +1,167 @@
+
+'use strict';
+
+const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
+
+function createCurrentViewerR244TargetProviderR423({
+  normalizeGameClientBattleState,
+  resolveCurrentViewerSkillDescriptorBinding
+} = {}) {
+  if (typeof normalizeGameClientBattleState !== 'function') {
+    throw new TypeError('normalizeGameClientBattleState is required');
+  }
+  if (typeof resolveCurrentViewerSkillDescriptorBinding !== 'function') {
+    throw new TypeError('resolveCurrentViewerSkillDescriptorBinding is required');
+  }
+
+  return function currentViewerR244TargetProviderR423({ roster, actor, skill, context = {} } = {}) {
+    if (!Array.isArray(roster) || !actor || typeof actor !== 'object' || !skill || typeof skill !== 'object') {
+      throw new TypeError('R423 target provider requires roster, actor and native skill');
+    }
+    const callbackBinding = context.runtimeProviderCallbackBinding;
+    if (!callbackBinding || callbackBinding.callbackKind !== 'targetProvider') {
+      throw Object.assign(new Error('R423 target provider requires the exact engine-created callback binding'), {
+        code: 'R423_TARGET_CALLBACK_BINDING_MISSING'
+      });
+    }
+    const side = context.gameClientBattleSide;
+    const normalized = normalizeGameClientBattleState(context.gameClientState, {
+      myBattleSide: side,
+      pageUserId: context.gameClientPageUserId,
+      allyLayout: context.gameClientAllyLayout,
+      enemyLayout: context.gameClientEnemyLayout,
+      isSoloBattle: context.gameClientIsSoloBattle
+    });
+    const actorId = String(actor.id);
+    if (normalized.decision.canSubmitServerRequest !== true
+        || normalized.me.alive !== true || String(normalized.turn.key) !== actorId
+        || String(context.gameClientActorId ?? '') !== actorId
+        || String(context.gameClientActorBattleKey ?? '') !== normalized.turn.key
+        || String(actor.side) !== String(side)) {
+      throw Object.assign(new Error('R423 target enumeration is bound to the exact living current account actor and server state'), {
+        code: 'R423_TARGET_DECISION_BINDING_MISMATCH'
+      });
+    }
+
+    // Reuse R422's whole-descriptor integrity check. It binds match, cursor,
+    // turn, actor, account, page USER_ID type and every raw me.skills field.
+    const resolvedDescriptor = resolveCurrentViewerSkillDescriptorBinding(context, actorId, skill.name);
+    if (!resolvedDescriptor || !resolvedDescriptor.descriptor) {
+      throw Object.assign(new Error(`R423 cannot resolve the same-response descriptor for ${skill.name}`), {
+        code: 'R423_TARGET_DESCRIPTOR_MISSING'
+      });
+    }
+    const descriptor = resolvedDescriptor.descriptor;
+    const liveSkills = normalized.me.skills.filter(row => row.name === skill.name);
+    if (liveSkills.length !== 1 || String(liveSkills[0].id) !== String(descriptor.id)
+        || String(liveSkills[0].targetType ?? '') !== String(descriptor.targetType ?? '')) {
+      throw Object.assign(new Error(`R423 descriptor identity is not unique/current for ${skill.name}`), {
+        code: 'R423_TARGET_DESCRIPTOR_IDENTITY_MISMATCH'
+      });
+    }
+
+    const liveByKey = new Map();
+    for (const unit of [...normalized.teams.ally, ...normalized.teams.enemy]) {
+      if (liveByKey.has(String(unit.key))) {
+        throw Object.assign(new Error(`R423 R244 roster key ${unit.key} is duplicated`), {
+          code: 'R423_TARGET_CLIENT_ROSTER_DUPLICATE'
+        });
+      }
+      liveByKey.set(String(unit.key), unit);
+    }
+    const rosterById = new Map();
+    for (const unit of roster) {
+      const id = String(unit?.id ?? '');
+      const live = liveByKey.get(id);
+      if (!id || rosterById.has(id) || !live || String(unit.side) !== String(live.side)
+          || unit.alive !== live.alive || Number(unit.hp) !== Number(live.hp)) {
+        throw Object.assign(new Error(`R423 native roster is not the same-response R244 roster at ${id || '(blank)'}`), {
+          code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH', unitId: id
+        });
+      }
+      rosterById.set(id, unit);
+    }
+    if (rosterById.size !== liveByKey.size || [...liveByKey.keys()].some(id => !rosterById.has(id))) {
+      throw Object.assign(new Error('R423 native roster does not account for every R244 combatant exactly once'), {
+        code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
+      });
+    }
+
+    const evidence = `${SCHEMA}: server-returned pvp_battle_state.php me.skills plus the complete same-response combatant roster; `
+      + 'canonical Engine skill rules derive target side/life-state eligibility; browser selector layout and button-enabled flags are diagnostics only';
+    const unresolved = (...inputs) => ({
+      decisionBinding: structuredClone(callbackBinding),
+      status: 'unresolved',
+      reasonCode: 'target_set_input_unknown',
+      unresolvedInputs: [...new Set(inputs)].sort(),
+      evidence
+    });
+
+    // The current actor's me.skills inventory is server-returned. Canonical
+    // skill rules define target semantics; the complete live roster—not
+    // rendered browser cards—defines the candidate target IDs.
+    let expectedTargetType = null;
+    if (skill.name === 'Aegis Intervention') return unresolved('aegisRecipientSet', 'targetTransport');
+    if (skill.kind === 'atk') expectedTargetType = 'enemy';
+    else if (skill.kind === 'heal') expectedTargetType = 'ally_alive';
+    else if (skill.kind === 'revive') expectedTargetType = 'ally_dead';
+    else return unresolved('nativeSkillTargetSemantics');
+
+    const actualTargetType = liveSkills[0].targetType;
+    const selfHeal = skill.kind === 'heal' && actualTargetType === 'self';
+    if (actualTargetType !== expectedTargetType && !selfHeal) {
+      return unresolved('nativeSkillKindToRuntimeTargetMapping', `me.skills.target=${String(actualTargetType)}`);
+    }
+
+    const targetSide = skill.kind === 'atk'
+      ? (String(side) === 'ally' ? 'enemy' : 'ally') : String(side);
+    const targetIds = selfHeal ? [actorId] : roster
+      .filter(target => String(target.side) === targetSide
+        && target.slotVacant !== true
+        && (skill.kind === 'atk' || skill.kind === 'heal'
+          ? target.alive === true && Number(target.hp) > 0
+          : skill.kind === 'revive' && target.alive === false && Number(target.hp) === 0))
+      .map(target => String(target.id));
+
+    for (const id of targetIds) {
+      const target = rosterById.get(id);
+      if (!target || target.slotVacant === true || String(target.side) !== targetSide) {
+        return unresolved('ruleDerivedTargetOutsideRosterPartitionOrVacantSlot');
+      }
+      if (skill.kind === 'atk' && !(target.alive === true && Number(target.hp) > 0)) {
+        return unresolved('ruleDerivedEnemyTargetLifeStateMismatch');
+      }
+      if (skill.kind === 'heal' && !(target.alive === true && Number(target.hp) > 0)) {
+        return unresolved('ruleDerivedLivingAllyTargetLifeStateMismatch');
+      }
+      if (skill.kind === 'revive' && !(target.alive === false && Number(target.hp) === 0)) {
+        return unresolved('ruleDerivedDefeatedAllyTargetLifeStateMismatch');
+      }
+    }
+    if (new Set(targetIds).size !== targetIds.length) return unresolved('duplicateRuntimeRosterTargetIds');
+
+    const eligible = new Set(targetIds);
+    const exclusions = roster.map(unit => {
+      const id = String(unit.id);
+      if (eligible.has(id)) return null;
+      const reason = unit.slotVacant === true ? 'vacant_slot'
+        : String(unit.side) !== targetSide ? 'wrong_side'
+          : skill.kind === 'atk' || skill.kind === 'heal' ? 'not_living'
+            : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
+      return { unitId: id, reason, evidence };
+    }).filter(Boolean);
+    return {
+      complete: true,
+      evidence,
+      decisionBinding: structuredClone(callbackBinding),
+      targets: targetIds.map(targetId => ({ targetId })),
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleUnitIds: targetIds.slice(),
+        excludedUnits: exclusions
+      }
+    };
+  };
+}
+
+module.exports = Object.freeze({ SCHEMA, createCurrentViewerR244TargetProviderR423 });
