@@ -35,6 +35,7 @@ const Pipeline = {
       foldCount: 1,
       calibrationCount: rollouts.filter(row => row.outcome !== 'draw').length,
       trainingClusters,
+      calibrationInitialStateHashes: [...new Set(rollouts.map(row => row.initialStateSha256))].sort(),
       calibrationRowsSha256: digest(rollouts),
       calibrationOutcomesSha256: digest(rollouts.filter(row => row.outcome !== 'draw')),
       coefficients: { intercept: 0, slope: 1 },
@@ -141,6 +142,13 @@ const model = {
   assert.throws(() => gate.fitWprPopulationCalibration({
     model, trainingRollouts, calibrationRollouts: overlappingCalibration, domainContract
   }), error => error.code === 'WPR_CALIBRATION_CLUSTER_OVERLAP');
+  const rootHashOverlap = calibrationRollouts.map((row, index) => index === 0
+    ? { ...row, initialStateSha256: trainingRollouts[0].initialStateSha256 }
+    : row);
+  assert.throws(() => gate.fitWprPopulationCalibration({
+    model, trainingRollouts, calibrationRollouts: rootHashOverlap, domainContract
+  }), error => error.code === 'WPR_CALIBRATION_ROOT_HASH_OVERLAP',
+  'calibration roots must not be relabeled to bypass training-root hash separation');
 }
 
 {
@@ -289,12 +297,16 @@ const frozenModel = { modelSha256: artifactHashes.wpr, featureNames: ['rawProbab
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
 const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
+const calibrationInitialStateHashes = calibrationRootClusters.map((_, index) =>
+  digest({ calibrationRoot: index })).sort();
+const modelSelectionInitialStateHashes = [digest({ modelSelectionRoot: 1 })];
 const calibrationArtifact = {
   kind: 'cluster_heldout_platt',
   version: 1,
   foldCount: 1,
   trainingClusters: calibrationRootClusters,
   calibrationCount: 20,
+  calibrationInitialStateHashes,
   calibrationRowsSha256: 'a'.repeat(64),
   calibrationOutcomesSha256: 'b'.repeat(64),
   coefficients: { intercept: 0, slope: 1 },
@@ -303,7 +315,7 @@ const calibrationArtifact = {
 };
 function makeCalibrationBinding() {
   const core = {
-    schema: 'veyra.wpr.population_calibration_binding.r419.v2',
+    schema: 'veyra.wpr.population_calibration_binding.r419.v3',
     modelSha256: artifactHashes.wpr,
     trainingRowsSha256: 'e'.repeat(64),
     featureNamesSha256: artifactHashes.featureSchema,
@@ -312,6 +324,7 @@ function makeCalibrationBinding() {
     modelTrainingInitialStateHashes: modelTrainingInitialStateHashes,
     calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
+    calibrationInitialStateHashes,
     calibrationSha256: calibrationArtifact.calibrationSha256
   };
   return {
@@ -329,12 +342,17 @@ const evaluationManifest = {
   rawAndCalibratedMetricsBothRequired: true,
   bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
 };
-function makeSplitManifest(rows) {
+function makeSplitManifest(rows, overrides = {}) {
   const core = {
     trainingClusters: evidenceTrainingClusters,
     modelSelectionClusters: ['selection-root-0'],
     calibrationClusters: calibrationRootClusters,
-    finalTestClusters: [...new Set(rows.map(row => row.cluster))].sort()
+    finalTestClusters: [...new Set(rows.map(row => row.cluster))].sort(),
+    trainingRootHashes: modelTrainingInitialStateHashes,
+    modelSelectionRootHashes: modelSelectionInitialStateHashes,
+    calibrationRootHashes: calibrationInitialStateHashes,
+    finalTestRootHashes: [...new Set(rows.map(row => row.rootSha256))].sort(),
+    ...overrides
   };
   return { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
 }
@@ -404,6 +422,35 @@ function makeEvidenceRow(index, overrides = {}) {
     rows: aliasedRootRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(aliasedRootRows), evaluationManifest
   }), error => error.code === 'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH');
+
+  const trainingRootAlias = makeEvidenceRow(10, { rootSha256: modelTrainingInitialStateHashes[0] });
+  trainingRootAlias.rowSha256 = gate.finalHoldoutRowSha256V2(trainingRootAlias);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [trainingRootAlias], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([trainingRootAlias]), evaluationManifest
+  }), error => error.code === 'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE',
+  'a final-test root hash must not alias a model-training root under a new cluster label');
+
+  const calibrationRootAlias = makeEvidenceRow(11, { rootSha256: calibrationInitialStateHashes[0] });
+  calibrationRootAlias.rowSha256 = gate.finalHoldoutRowSha256V2(calibrationRootAlias);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [calibrationRootAlias], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([calibrationRootAlias]), evaluationManifest
+  }), error => error.code === 'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE',
+  'a final-test root hash must not alias a calibration root under a new cluster label');
+
+  const modelSelectionRootAlias = makeEvidenceRow(12);
+  modelSelectionRootAlias.rowSha256 = gate.finalHoldoutRowSha256V2(modelSelectionRootAlias);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [modelSelectionRootAlias], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([modelSelectionRootAlias], {
+      modelSelectionRootHashes: [modelSelectionRootAlias.rootSha256]
+    }), evaluationManifest
+  }), error => error.code === 'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE',
+  'a final-test root hash must not alias a model-selection root under a new cluster label');
 }
 
 {
@@ -750,6 +797,8 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(heldoutPlatt.kind, 'cluster_heldout_platt');
   assert.equal(heldoutPlatt.calibrationCount, 20);
   assert.equal(heldoutPlatt.trainingClusters.length, 10);
+  assert.deepEqual(heldoutPlatt.calibrationInitialStateHashes,
+    [...new Set(calibrationRollouts.map(row => row.initialStateSha256))].sort());
   assert.equal(heldoutPlatt.calibrationRowsSha256, digest(calibrationRollouts));
   assert.equal(realPipeline.validateWprCalibrationArtifact(heldoutPlatt), true);
   const low = realPipeline.applyWprCalibration(0.35, heldoutPlatt);
