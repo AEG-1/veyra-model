@@ -173,7 +173,7 @@
     function sortedUnique(values) { return [...new Set(values)].sort(); }
     function sameArray(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]); }
   
-    const CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v2';
+    const CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v3';
   
     function fitWprPopulationCalibration({ model, trainingRollouts, calibrationRollouts, domainContract, method, trainingOptions = {} } = {}) {
       Learning.validateWprModel(model);
@@ -194,6 +194,11 @@
         fail('model training rows do not reproduce the WPR model root provenance', 'WPR_TRAINING_PROVENANCE_MISMATCH');
       }
       const calibrationInitialStateClusters = sortedUnique(calibrationRollouts.map(row => row.initialStateCluster));
+      const calibrationInitialStateHashes = sortedUnique(calibrationRollouts.map(row => row.initialStateSha256.toLowerCase()));
+      if (calibrationInitialStateHashes.some(rootHash => modelTrainingRoots.includes(rootHash))) {
+        fail('calibration initial-state hashes must be disjoint from model-training initial-state hashes',
+          'WPR_CALIBRATION_ROOT_HASH_OVERLAP');
+      }
       if (calibrationInitialStateClusters.length < 10) {
         fail('separate calibration fitting requires at least ten independent root clusters', 'WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
       }
@@ -208,8 +213,10 @@
         method: method || (domain.contract.matchMode === '5v5' ? 'isotonic' : 'platt')
       });
       Pipeline.validateWprCalibrationArtifact(calibration);
-      if (!sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)) {
-        fail('held-out calibration did not use every exact calibration-only root cluster', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
+      if (!sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)
+          || !sameArray(sortedUnique(calibration.calibrationInitialStateHashes || []), calibrationInitialStateHashes)) {
+        fail('held-out calibration did not use every exact calibration-only root cluster and initial-state hash',
+          'WPR_CALIBRATION_PROVENANCE_MISMATCH');
       }
       const core = {
         schema: CALIBRATION_BINDING_SCHEMA,
@@ -221,6 +228,7 @@
         modelTrainingInitialStateHashes: modelTrainingRoots,
         calibrationRowsSha256,
         calibrationInitialStateClusters,
+        calibrationInitialStateHashes,
         calibrationSha256: calibration.calibrationSha256
       };
       return Object.freeze({ ...core, calibration: Object.freeze({ ...calibration }), bindingSha256: canonicalSha(core) });
@@ -235,7 +243,10 @@
       const modelTrainingClusters = sortedUnique(model.trainingInitialStateClusters);
       const modelTrainingRoots = sortedUnique(model.trainingInitialStateHashes.map(value => value.toLowerCase()));
       const calibrationClusters = sortedUnique(binding.calibrationInitialStateClusters || []);
+      const calibrationHashes = sortedUnique(binding.calibrationInitialStateHashes || []);
+      const artifactCalibrationHashes = sortedUnique(binding.calibration?.calibrationInitialStateHashes || []);
       const overlap = calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster));
+      const rootHashOverlap = calibrationHashes.some(rootHash => modelTrainingRoots.includes(rootHash));
       const core = {
         schema: CALIBRATION_BINDING_SCHEMA,
         modelSha256: binding.modelSha256,
@@ -246,6 +257,7 @@
         modelTrainingInitialStateHashes: binding.modelTrainingInitialStateHashes,
         calibrationRowsSha256: binding.calibrationRowsSha256,
         calibrationInitialStateClusters: binding.calibrationInitialStateClusters,
+        calibrationInitialStateHashes: binding.calibrationInitialStateHashes,
         calibrationSha256: binding.calibrationSha256
       };
       if (binding.modelSha256 !== model.modelSha256
@@ -256,6 +268,11 @@
           || !sameArray(binding.modelTrainingInitialStateHashes, modelTrainingRoots)
           || !isV2Sha256(binding.calibrationRowsSha256)
           || calibrationClusters.length < 10
+          || !Array.isArray(binding.calibrationInitialStateHashes)
+          || calibrationHashes.length !== binding.calibrationInitialStateHashes.length
+          || calibrationHashes.some(rootHash => !isV2Sha256(rootHash))
+          || !sameArray(calibrationHashes, artifactCalibrationHashes)
+          || rootHashOverlap
           || overlap
           || binding.calibrationSha256 !== binding.calibration.calibrationSha256
           || !sameArray(sortedUnique(binding.calibration.trainingClusters || []), calibrationClusters)
@@ -909,32 +926,67 @@
       });
     }
 
-    function validateFinalSplitManifestV2(splitManifest, observedFinalClusters) {
+    function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
+      expectedTrainingRootHashes, expectedCalibrationRootHashes) {
       if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
       if (!Array.isArray(observedFinalClusters) || !observedFinalClusters.length
           || observedFinalClusters.some(value => typeof value !== 'string' || !value.trim())) {
         fail('V2 observed final-test clusters must be a nonempty list of IDs', 'WPR_V2_FINAL_TEST_CLUSTERS_INVALID');
       }
-      const names = ['trainingClusters','modelSelectionClusters','calibrationClusters','finalTestClusters'];
-      const sets = {};
-      for (const name of names) {
+      const clusterNames = ['trainingClusters','modelSelectionClusters','calibrationClusters','finalTestClusters'];
+      const clusterSets = {};
+      for (const name of clusterNames) {
         const values = splitManifest[name];
         if (!Array.isArray(values) || !values.length || values.some(value => typeof value !== 'string' || !value.trim())
             || new Set(values).size !== values.length) {
           fail(`V2 split manifest ${name} must be a nonempty array of unique cluster IDs`, 'WPR_V2_SPLIT_MANIFEST_INVALID');
         }
-        sets[name] = new Set(values);
+        clusterSets[name] = new Set(values);
       }
-      for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
-        for (const value of sets[names[i]]) if (sets[names[j]].has(value)) {
-          fail(`V2 root-cluster leakage between ${names[i]} and ${names[j]}`, 'WPR_V2_SPLIT_LEAKAGE');
+      for (let i = 0; i < clusterNames.length; i++) for (let j = i + 1; j < clusterNames.length; j++) {
+        for (const value of clusterSets[clusterNames[i]]) if (clusterSets[clusterNames[j]].has(value)) {
+          fail(`V2 root-cluster leakage between ${clusterNames[i]} and ${clusterNames[j]}`, 'WPR_V2_SPLIT_LEAKAGE');
         }
       }
-      const observed = [...new Set(observedFinalClusters)].sort();
-      if (observed.length !== observedFinalClusters.length) fail('V2 final-test rows contain duplicated cluster identities in the observed cluster list', 'WPR_V2_FINAL_TEST_CLUSTERS_DUPLICATED');
-      const declared = [...sets.finalTestClusters].sort();
-      if (!sameArray(observed, declared)) fail('V2 final-test manifest does not exactly match the observed holdout clusters', 'WPR_V2_FINAL_TEST_MANIFEST_MISMATCH');
-      const core = Object.fromEntries(names.map(name => [name, [...sets[name]].sort()]));
+      const observedClusters = [...new Set(observedFinalClusters)].sort();
+      if (observedClusters.length !== observedFinalClusters.length) {
+        fail('V2 final-test rows contain duplicated cluster identities in the observed cluster list',
+          'WPR_V2_FINAL_TEST_CLUSTERS_DUPLICATED');
+      }
+      if (!sameArray(observedClusters, [...clusterSets.finalTestClusters].sort())) {
+        fail('V2 final-test manifest does not exactly match the observed holdout clusters', 'WPR_V2_FINAL_TEST_MANIFEST_MISMATCH');
+      }
+      const rootNames = ['trainingRootHashes','modelSelectionRootHashes','calibrationRootHashes','finalTestRootHashes'];
+      const rootSets = {};
+      for (const name of rootNames) {
+        const values = splitManifest[name];
+        if (!Array.isArray(values) || !values.length || values.some(value => !isV2Sha256(value))
+            || new Set(values).size !== values.length) {
+          fail(`V2 split manifest ${name} must be a nonempty array of unique initial-state SHA-256 hashes`,
+            'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_INVALID');
+        }
+        rootSets[name] = new Set(values);
+      }
+      for (let i = 0; i < rootNames.length; i++) for (let j = i + 1; j < rootNames.length; j++) {
+        for (const value of rootSets[rootNames[i]]) if (rootSets[rootNames[j]].has(value)) {
+          fail(`V2 initial-state root hash leakage between ${rootNames[i]} and ${rootNames[j]}`,
+            'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE');
+        }
+      }
+      const expectedTraining = sortedUnique(expectedTrainingRootHashes || []);
+      const expectedCalibration = sortedUnique(expectedCalibrationRootHashes || []);
+      const observedFinal = sortedUnique(observedFinalRootHashes || []);
+      if (!expectedTraining.length || !expectedCalibration.length || !observedFinal.length
+          || !sameArray([...rootSets.trainingRootHashes].sort(), expectedTraining)
+          || !sameArray([...rootSets.calibrationRootHashes].sort(), expectedCalibration)
+          || !sameArray([...rootSets.finalTestRootHashes].sort(), observedFinal)) {
+        fail('V2 split root-hash manifests do not reproduce the exact training, calibration and final-test root inputs',
+          'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_MISMATCH');
+      }
+      const core = Object.fromEntries([
+        ...clusterNames.map(name => [name, [...clusterSets[name]].sort()]),
+        ...rootNames.map(name => [name, [...rootSets[name]].sort()])
+      ]);
       const expectedSha = canonicalSha(core);
       if (splitManifest.sha256 !== expectedSha) fail('V2 split manifest SHA-256 mismatch', 'WPR_V2_SPLIT_MANIFEST_DIGEST_MISMATCH');
       return Object.freeze({ ...core, sha256: expectedSha });
@@ -990,6 +1042,7 @@
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
       const modelTrainingHashes = calibrationBinding?.modelTrainingInitialStateHashes;
       const calibrationClusters = sortedUnique(calibrationBinding?.calibrationInitialStateClusters || []);
+      const calibrationHashes = calibrationBinding?.calibrationInitialStateHashes || [];
       const calibrationCore = {
         schema: CALIBRATION_BINDING_SCHEMA,
         modelSha256: calibrationBinding?.modelSha256,
@@ -1000,6 +1053,7 @@
         modelTrainingInitialStateHashes: calibrationBinding?.modelTrainingInitialStateHashes,
         calibrationRowsSha256: calibrationBinding?.calibrationRowsSha256,
         calibrationInitialStateClusters: calibrationBinding?.calibrationInitialStateClusters,
+        calibrationInitialStateHashes: calibrationBinding?.calibrationInitialStateHashes,
         calibrationSha256: calibrationBinding?.calibrationSha256
       };
       if (!isRecord(calibrationBinding) || calibrationBinding.schema !== CALIBRATION_BINDING_SCHEMA
@@ -1011,8 +1065,14 @@
           || modelTrainingClusters.length !== calibrationBinding.modelTrainingInitialStateClusters.length
           || !Array.isArray(modelTrainingHashes) || !modelTrainingHashes.length
           || modelTrainingHashes.some(value => !isV2Sha256(value))
+          || sortedUnique(modelTrainingHashes).length !== modelTrainingHashes.length
           || !Array.isArray(calibrationBinding.calibrationInitialStateClusters)
           || calibrationClusters.length < 10
+          || !Array.isArray(calibrationHashes) || !calibrationHashes.length
+          || sortedUnique(calibrationHashes).length !== calibrationHashes.length
+          || calibrationHashes.some(value => !isV2Sha256(value))
+          || calibrationHashes.some(value => modelTrainingHashes.includes(value))
+          || !sameArray(calibrationHashes, sortedUnique(calibrationArtifact.calibrationInitialStateHashes || []))
           || calibrationClusters.length !== calibrationBinding.calibrationInitialStateClusters.length
           || calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster))
           || !sameArray(modelTrainingClusters, sortedUnique(splitManifest?.trainingClusters || []))
@@ -1114,6 +1174,10 @@
           artifactHashes: Object.freeze({ ...original.artifactHashes }), rowSha256: original.rowSha256 };
       });
       const clusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
+      const finalRootHashes = sortedUnique(validatedRows.map(row => row.rootSha256));
+      const split = validateFinalSplitManifestV2(
+        splitManifest, clusters, finalRootHashes, modelTrainingHashes, calibrationHashes
+      );
       const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
       const negatives = validatedRows.length - positives;
       if (validatedRows.length < V2_WPR_THRESHOLDS.minOutcomes
@@ -1129,7 +1193,6 @@
             && classClusters.size >= V2_WPR_THRESHOLDS.minPerClassClusters };
       });
       if (classEvidence.some(row => !row.pass)) fail('V2 WPR cell misses at least one per-class outcome or root-cluster floor', 'WPR_V2_CLASS_SAMPLE_FLOOR_NOT_MET');
-      const split = validateFinalSplitManifestV2(splitManifest, clusters);
       const requiredManifestFlags = {
         finalTestNaturalPrevalence: true,
         finalTestReweighted: false,
