@@ -94,6 +94,29 @@ assert.throws(() => receiptFactory({
 assert.throws(() => receiptFactory({
   ...rootArgs, actorId: 'unknown-actor'
 }), /root actor must occur exactly once/);
+
+// Plan 06 requires malformed/unknown HP to remain distinct. Numeric
+// coercion would incorrectly admit strings and booleans as living actor HP.
+for (const malformedHp of ['100', '0x10', true, false, NaN, Infinity, -Infinity]) {
+  const malformedRoster = structuredClone(roster);
+  malformedRoster[0].hp = malformedHp;
+  assert.throws(() => receiptFactory({
+    ...rootArgs, roster: malformedRoster
+  }), /root actor must be a living, non-vacant combatant/,
+  'actor HP must be an explicit finite number; rejected: ' + String(malformedHp));
+}
+// Missing, null and zero are also not positive decision-time HP values.
+for (const missingHp of [undefined, null, 0, -1]) {
+  const malformedRoster = structuredClone(roster);
+  malformedRoster[0].hp = missingHp;
+  assert.throws(() => receiptFactory({
+    ...rootArgs, roster: malformedRoster
+  }), /root actor must be a living, non-vacant combatant/);
+}
+const fractionalHpRoster = structuredClone(roster);
+fractionalHpRoster[0].hp = 0.5;
+assert.doesNotThrow(() => receiptFactory({ ...rootArgs, roster: fractionalHpRoster }));
+
 assert.throws(() => receiptFactory({
   ...rootArgs, phase: ''
 }), /explicit decision phase/);
