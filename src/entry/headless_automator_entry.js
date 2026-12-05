@@ -829,6 +829,16 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
       }),
       enumerable: true
     },
+    rootClusterReceiptFactory: {
+      value: args => createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
+        ...args,
+        decisionRootReceiptFactory: rootArgs =>
+          createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+            ...rootArgs, legalActionsProvider: provider
+          })
+      }),
+      enumerable: true
+    },
     nativeProvider: { value: native, enumerable: false },
     rootAdmission: { value: Object.freeze({ tier0RootsAdmitted: 0, rootAdmissionEnabled: false,
       status: 'PROVIDER_ONLY_ROOT_RECEIPTS_AND_TERMINAL_OUTCOMES_NOT_ESTABLISHED' }), enumerable: true }
@@ -1031,6 +1041,201 @@ function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
   return Object.freeze({
     ...payload,
     receiptSha256: hashOfflineSelfPlayValueR500(payload)
+  });
+}
+
+/**
+ * Assemble and audit an explicit synthetic root cluster from complete root
+ * specifications. Root states and loadouts are caller-declared Tier 1 inputs;
+ * this function does not invent class roles/resources or mutate state with
+ * undocumented defaults. It rejects seed-only pseudo-diversity: each root
+ * must differ on actor, phase, scheduler, roster state or inventory composition.
+ */
+function createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
+  decisionRootReceiptFactory,
+  scenarioId,
+  initialStateCluster,
+  mode,
+  rootSpecs
+} = {}) {
+  if (typeof decisionRootReceiptFactory !== 'function') {
+    throw new TypeError('root cluster requires the Engine-owned decision-root receipt factory');
+  }
+  if (typeof scenarioId !== 'string' || !scenarioId.trim()
+      || typeof initialStateCluster !== 'string' || !initialStateCluster.trim()) {
+    throw new TypeError('root cluster requires one explicit scenarioId and initialStateCluster');
+  }
+  const modeLabel = offlineSelfPlayModeLabelR510(mode);
+  if (!Array.isArray(rootSpecs) || rootSpecs.length < 2) {
+    throw new TypeError('root cluster requires at least two explicit decision-root specifications');
+  }
+
+  const seeds = new Set();
+  const stateSignatures = new Set();
+  const rootRows = [];
+  const axisValues = {
+    actorIds: new Set(),
+    actorSides: new Set(),
+    phases: new Set(),
+    initiativeOrders: new Set(),
+    positions: new Set(),
+    hitPoints: new Set(),
+    shields: new Set(),
+    tokens: new Set(),
+    advancedResources: new Set(),
+    stunTurns: new Set(),
+    skillInventories: new Set(),
+    candidateActions: new Set(),
+    targetSets: new Set()
+  };
+
+  for (let index = 0; index < rootSpecs.length; index += 1) {
+    const spec = rootSpecs[index];
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      throw new TypeError(`root cluster specification ${index} must be an object`);
+    }
+    if (!['string', 'number'].includes(typeof spec.seed)
+        || (typeof spec.seed === 'number' && !Number.isFinite(spec.seed))
+        || (typeof spec.seed === 'string' && !spec.seed.trim())) {
+      throw new TypeError(`root cluster specification ${index} requires a finite unique seed`);
+    }
+    const seedKey = `${typeof spec.seed}:${String(spec.seed)}`;
+    if (seeds.has(seedKey)) throw new TypeError('root cluster seeds must be unique');
+    seeds.add(seedKey);
+    if (!Array.isArray(spec.roster) || !Array.isArray(spec.offlineActorLoadoutManifests)) {
+      throw new TypeError(`root cluster specification ${index} requires a complete roster and every actor loadout manifest`);
+    }
+
+    const rootArgs = {
+      ...spec,
+      scenarioId: scenarioId.trim(),
+      initialStateCluster: initialStateCluster.trim(),
+      mode: modeLabel
+    };
+    const receipt = decisionRootReceiptFactory(rootArgs);
+    if (receipt.rootIdentity.scenarioId !== scenarioId.trim()
+        || receipt.rootIdentity.initialStateCluster !== initialStateCluster.trim()
+        || receipt.rootIdentity.mode !== modeLabel
+        || receipt.rootIdentity.seed !== spec.seed) {
+      throw new Error(`root cluster specification ${index} returned a mismatched root identity`);
+    }
+
+    const signaturePayload = {
+      mode: modeLabel,
+      roster: structuredClone(spec.roster),
+      actorId: String(spec.actorId),
+      phase: String(spec.phase),
+      sideOrder: Array.isArray(spec.sideOrder) ? spec.sideOrder.map(String) : null,
+      initialCycleEligibleActorIds: Array.isArray(spec.initialCycleEligibleActorIds)
+        ? spec.initialCycleEligibleActorIds.map(String) : null,
+      actorLoadouts: spec.offlineActorLoadoutManifests.map(manifest => ({
+        actorId: String(manifest.actorId),
+        className: manifest.className,
+        side: manifest.side,
+        skillNames: Array.isArray(manifest.skillNames) ? manifest.skillNames.slice() : null,
+        assumption: manifest.assumption
+      }))
+    };
+    const stateSignature = hashOfflineSelfPlayValueR500(signaturePayload);
+    if (stateSignatures.has(stateSignature)) {
+      throw new TypeError('root cluster contains seed-only or duplicate decision states; vary actor, phase, scheduler, roster or inventory');
+    }
+    stateSignatures.add(stateSignature);
+
+    const roster = spec.roster;
+    const manifestByActor = new Map(spec.offlineActorLoadoutManifests.map(manifest =>
+      [String(manifest.actorId), manifest]
+    ));
+    const actionComposition = receipt.legalActions.map(action => ({
+      skill: action.skill?.name || action.skill?.skillName || null,
+      targetId: action.targetId == null ? null : String(action.targetId),
+      targetIds: Array.isArray(action.targetIds) ? action.targetIds.map(String) : []
+    }));
+    const targetSet = actionComposition.map(action => ({
+      targetId: action.targetId, targetIds: action.targetIds
+    }));
+    const axis = {
+      actorIds: receipt.rootIdentity.actorId,
+      actorSides: receipt.rootIdentity.actorSide,
+      phases: receipt.rootIdentity.decisionPhase,
+      initiativeOrders: receipt.initiative.order,
+      positions: roster.map(unit => ({ id: String(unit.id), side: String(unit.side), position: unit.position ?? null })),
+      hitPoints: roster.map(unit => ({ id: String(unit.id), hp: unit.hp ?? null, maxHP: unit.maxHP ?? null })),
+      shields: roster.map(unit => ({ id: String(unit.id), shield: unit.shield ?? null })),
+      tokens: roster.map(unit => ({ id: String(unit.id), tokens: unit.tokens ?? null, tokensMax: unit.tokensMax ?? null })),
+      advancedResources: roster.map(unit => ({
+        id: String(unit.id), name: unit.advancedResourceName ?? null,
+        current: unit.resource ?? null, max: unit.resourceMax ?? null
+      })),
+      stunTurns: roster.map(unit => ({ id: String(unit.id), stunTurns: unit.stunTurns ?? null })),
+      skillInventories: roster.map(unit => {
+        const manifest = manifestByActor.get(String(unit.id));
+        return { actorId: String(unit.id), skillNames: manifest?.skillNames || [] };
+      }),
+      candidateActions: actionComposition,
+      targetSets: targetSet
+    };
+    for (const [key, value] of Object.entries(axis)) {
+      axisValues[key].add(hashOfflineSelfPlayValueR500(value));
+    }
+
+    rootRows.push({
+      index,
+      seed: spec.seed,
+      stateSignatureSha256: stateSignature,
+      rosterStateSha256: receipt.fullRosterStateSha256,
+      decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+      receiptSha256: receipt.receiptSha256,
+      actorId: receipt.rootIdentity.actorId,
+      actorSide: receipt.rootIdentity.actorSide,
+      actionCount: receipt.legalActions.length,
+      unresolvedSkillCount: receipt.siblingEnumeration.unresolvedSkillCount,
+      allLegalSiblingsProven: false,
+      receipt
+    });
+  }
+
+  if (stateSignatures.size !== rootSpecs.length || seeds.size !== rootSpecs.length) {
+    throw new Error('root cluster distinctness audit failed');
+  }
+  const variationReport = Object.fromEntries(Object.entries(axisValues).map(([key, values]) => [
+    key, { distinctValues: values.size, varied: values.size > 1 }
+  ]));
+  const variedAxes = Object.entries(variationReport).filter(([, row]) => row.varied).map(([key]) => key);
+  if (!variedAxes.length) {
+    throw new TypeError('root cluster has no observed non-seed decision-state variation');
+  }
+
+  const payload = {
+    schema: 'veyra.r512.offline_synthetic_root_cluster_receipt.v1',
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    qualificationEligible: false,
+    rootAdmissionEnabled: false,
+    tier0Eligible: false,
+    scenarioId: scenarioId.trim(),
+    initialStateCluster: initialStateCluster.trim(),
+    mode: modeLabel,
+    summary: {
+      rootCount: rootRows.length,
+      distinctSeedCount: seeds.size,
+      distinctDecisionStateCount: stateSignatures.size,
+      variedAxes,
+      actionCandidateCount: rootRows.reduce((sum, row) => sum + row.actionCount, 0),
+      unresolvedSkillDispositionCount: rootRows.reduce((sum, row) => sum + row.unresolvedSkillCount, 0),
+      allLegalSiblingsProven: false
+    },
+    independence: {
+      status: 'distinct_seed_and_decision_state_signatures_verified',
+      seedOnlyDuplicatesRejected: true,
+      statisticalIndependenceClaimed: false,
+      note: 'Synthetic root states are distinct under the recorded actor, phase, scheduler, roster and inventory signature; this is not a statistical-independence proof or Tier 0 qualification.'
+    },
+    variationReport,
+    roots: rootRows
+  };
+  return Object.freeze({
+    ...payload,
+    clusterReceiptSha256: hashOfflineSelfPlayValueR500(payload)
   });
 }
 
@@ -2006,6 +2211,7 @@ module.exports = Object.freeze({
   createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   inspectVeyraOfflineSelfPlayActionDomainMatrixR509,
   createVeyraOfflineSelfPlayDecisionRootReceiptR511,
+  createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR503: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR504: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayTargetTypeManifestR501,
