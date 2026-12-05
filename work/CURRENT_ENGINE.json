@@ -20,7 +20,7 @@
     "moduleCount": 74,
     "sourceBytes": 2077386,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed in PR #20 final-head run 47480080482; post-merge main run 47480219524 queued",
+    "integrityChecks": "74/74 passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -108,18 +108,18 @@
   "nextWorkItem": "Broaden independent 5v5 ordinary-attack sibling audits to additional exact R182 skill/resource pairs and classes where native rules and envelopes are complete. Preserve the six-root, 60-sibling R515 cohort and missing-sibling canary. Then implement separate exhaustive target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules fully determine complete candidate sets. Expand roots across supported state/action axes. Complete domains remain 0/960; Tier 0 roots remain 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_r514_audit_and_r515_5v5_sibling_audit_merged_main",
+    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_r514_and_r515_5v5_sibling_audit_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2077386,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "bd1ab8ab656b6e94656c710f33bd34692a50457b",
-    "sourceIntegrityCI": "passed in PR #20 final-head run 47480080482",
-    "threeDeterministicBuilds": "passed in PR #20 final-head run 47480080482 and R515 feature-branch run 47480898184",
-    "generatedOutputHashChecks": "passed in PR #20 final-head run 47480080482 and R515 feature-branch run 47480898184",
-    "modularSmokeAndEquivalenceTests": "passed in PR #20 final-head run 47480080482; R515 feature-branch run 47481149594 passed including six-root, two-class, 60-sibling 5v5 audit fixture",
+    "mergedMainCommit": "3a7a7abb9ea6dcb9e5b2a03be543d490358323c6",
+    "sourceIntegrityCI": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
+    "threeDeterministicBuilds": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
+    "generatedOutputHashChecks": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837",
+    "modularSmokeAndEquivalenceTests": "passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837 including the six-root, two-class, 60-sibling R515 5v5 audit fixture",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -136,7 +136,7 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #20 final-head run 47480080482; R515 5v5 two-class fixture run 47481149594 passed all 74 modules, deterministic builds, smoke/equivalence suite and independent sibling tests.",
+    "integrityChecks": "74/74 passed in PR #22 final-head run 47481258611 and post-merge main run 47481319837.",
     "phase1FeatureBoundaryPullRequest": {
       "number": 19,
       "url": "https://github.com/AEG-1/veyra-model/pull/19",
@@ -157,10 +157,15 @@
     },
     "r515FiveVFiveSiblingAudit": {
       "branch": "work/r515-5v5-sibling-audit",
-      "validationRunId": 47481149594,
+      "pullRequest": 22,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/22",
+      "mergePending": false,
+      "mergeCommitSha": "3a7a7abb9ea6dcb9e5b2a03be543d490358323c6",
+      "featureBranchValidationRunId": 47481149594,
+      "pullRequestValidationRunId": 47481258611,
+      "pullRequestPushValidationRunId": 47481256918,
+      "postMergeMainValidationRunId": 47481319837,
       "validationConclusion": "success",
-      "mergePending": true,
-      "postMergeMainValidationPending": true,
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
     "latestMergedMainCommit": "3a7a7abb9ea6dcb9e5b2a03be543d490358323c6",
@@ -460,7 +465,10 @@
           "detectedAsMissing": true,
           "candidateComparison": "mismatch"
         },
-        "postMergeValidationRunId": 47481319837
+        "postMergeValidationRunId": 47481319837,
+        "pullRequest": 22,
+        "prHeadValidationRunId": 47481258611,
+        "postMergeMainValidationRunId": 47481319837
       }
     },
     "completeDomains": 0,
@@ -595,7 +603,10 @@
         "omittedCandidates": 1,
         "detectedAsMissing": true
       },
-      "postMergeValidationRunId": 47481319837
+      "postMergeValidationRunId": 47481319837,
+      "pullRequest": 22,
+      "prHeadValidationRunId": 47481258611,
+      "postMergeMainValidationRunId": 47481319837
     }
   }
 }
