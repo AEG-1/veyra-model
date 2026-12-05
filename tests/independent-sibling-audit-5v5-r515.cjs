@@ -182,4 +182,22 @@ assert.deepEqual(
   ]
 );
 
-console.log('R515 5v5 sibling audit passed: six distinct roots cover Paladin/Oath and Archer/Focus exact R182/R190 pairs; 10/10 siblings independently matched per root (60 total); global qualification remains disabled');
+const canaryRoot = cluster.roots[0];
+const canarySpec = rootSpecs[0];
+const omittedReceipt = structuredClone(canaryRoot.receipt);
+const omittedSibling = omittedReceipt.legalActions.pop();
+assert.ok(omittedSibling, 'the 5v5 omission canary requires an emitted sibling');
+const omittedAudit = auditFactory({
+  receipt: omittedReceipt,
+  roster: canarySpec.roster,
+  mode: '5v5',
+  offlineActorLoadoutManifests: canarySpec.offlineActorLoadoutManifests
+});
+assert.equal(omittedAudit.summary.missingCandidateCount, 1);
+assert.equal(omittedAudit.summary.extraCandidateCount, 0);
+assert.equal(omittedAudit.summary.duplicateCandidateCount, 0);
+assert.equal(omittedAudit.summary.unverifiedCandidateCount, 0);
+assert.equal(omittedAudit.candidateComparison.status, 'mismatch');
+assert.equal(omittedAudit.summary.allLegalSiblingsProven, false);
+
+console.log('R515 5v5 sibling audit passed: six distinct roots, 60 exact siblings, and the missing-sibling canary detected the omitted candidate; Tier 1 only');
