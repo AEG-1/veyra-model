@@ -887,8 +887,9 @@ function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
     throw new TypeError('scheduler-bound root receipt requires an explicit finite seed');
   }
   if (!Array.isArray(sideOrder) || sideOrder.length !== 2
-      || sideOrder.map(String).join('|') !== 'ally|enemy') {
-    throw new TypeError('scheduler-bound root receipt requires explicit sideOrder ["ally","enemy"]');
+      || new Set(sideOrder.map(String)).size !== 2
+      || !sideOrder.map(String).includes('ally') || !sideOrder.map(String).includes('enemy')) {
+    throw new TypeError('scheduler-bound root receipt requires an explicit order containing ally and enemy exactly once');
   }
   if (!Array.isArray(initialCycleEligibleActorIds)) {
     throw new TypeError('scheduler-bound root receipt requires explicit initialCycleEligibleActorIds; no cycle-start inference is permitted');
@@ -1023,6 +1024,7 @@ function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
         'availabilityGates', 'declaredPhase', 'initiativeOrder', 'schedulerState',
         'scenarioId', 'initialStateCluster', 'seed', 'allActorLoadoutManifests'
       ],
+      decisionPhaseEvidence: 'explicit caller-declared synthetic phase; included in the Engine decision digest and not inferred by the interleaved initiative scheduler',
       decisionDigestAuthority: 'src/actions/native_action_catalog.js:hashRuntimeDecisionState'
     }
   };
