@@ -277,7 +277,7 @@ const artifactHashes = {
   engine: '1'.repeat(64),
   policy: '2'.repeat(64),
   wpr: '3'.repeat(64),
-  featureSchema: digest(['synthetic-feature']),
+  featureSchema: digest(['rawProbability']),
   simulator: '5'.repeat(64),
   opponentPolicy: '6'.repeat(64),
   populationContract: '7'.repeat(64),
@@ -285,7 +285,7 @@ const artifactHashes = {
   dataManifest: '9'.repeat(64),
   calibration: 'd'.repeat(64)
 };
-const frozenModel = { modelSha256: artifactHashes.wpr, featureNames: ['synthetic-feature'] };
+const frozenModel = { modelSha256: artifactHashes.wpr, featureNames: ['rawProbability'] };
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
 const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
@@ -352,7 +352,10 @@ function makeEvidenceRow(index, overrides = {}) {
     rootSha256: digest({ root: index }),
     features: { rawProbability: 0.5 },
     featureVectorSha256: digest({ rawProbability: 0.5 }),
-    terminalOutcomeSha256: digest({ outcome: index }),
+    terminalOutcome: { result: index % 2 ? 'ally' : 'enemy', decisive: true, outcomeId: 'terminal-' + index },
+    terminalOutcomeSha256: digest({
+      result: index % 2 ? 'ally' : 'enemy', decisive: true, outcomeId: 'terminal-' + index
+    }),
     artifactHashes: { ...artifactHashes },
     ...overrides
   };
@@ -405,9 +408,14 @@ function makeEvidenceRow(index, overrides = {}) {
     splitManifest: makeSplitManifest(duplicateObservationRows), evaluationManifest
   }), error => error.code === 'WPR_V2_OBSERVATION_ID_INVALID');
 
+  const firstTerminalOutcome = makeEvidenceRow(3);
   const duplicateOutcomeRows = [
-    makeEvidenceRow(3),
-    makeEvidenceRow(4, { terminalOutcomeSha256: digest({ outcome: 3 }) })
+    firstTerminalOutcome,
+    makeEvidenceRow(4, {
+      y: firstTerminalOutcome.y,
+      terminalOutcome: firstTerminalOutcome.terminalOutcome,
+      terminalOutcomeSha256: firstTerminalOutcome.terminalOutcomeSha256
+    })
   ];
   duplicateOutcomeRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(duplicateOutcomeRows[1]);
   assert.throws(() => gate.validateWprCellEvidenceV2({
@@ -437,6 +445,33 @@ function makeEvidenceRow(index, overrides = {}) {
     rows: [featureVectorMismatch], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([featureVectorMismatch]), evaluationManifest
   }), error => error.code === 'WPR_V2_FEATURE_VECTOR_DIGEST_MISMATCH');
+
+  const featureSchemaMismatch = makeEvidenceRow(15, {
+    features: { rawProbability: 0.5, unapprovedFeature: 1 }
+  });
+  featureSchemaMismatch.featureVectorSha256 = digest(featureSchemaMismatch.features);
+  featureSchemaMismatch.rowSha256 = gate.finalHoldoutRowSha256V2(featureSchemaMismatch);
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [featureSchemaMismatch], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([featureSchemaMismatch]), evaluationManifest
+  }), error => error.code === 'WPR_V2_FEATURE_SCHEMA_MISMATCH');
+
+  const terminalLabelMismatch = makeEvidenceRow(16, {
+    terminalOutcome: { result: 'enemy', decisive: true, outcomeId: 'terminal-16' }
+  });
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [terminalLabelMismatch], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([terminalLabelMismatch]), evaluationManifest
+  }), error => error.code === 'WPR_V2_TERMINAL_OUTCOME_INVALID');
+
+  const weightedRow = makeEvidenceRow(17, { weight: 1 });
+  assert.throws(() => gate.validateWprCellEvidenceV2({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [weightedRow], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([weightedRow]), evaluationManifest
+  }), error => error.code === 'WPR_V2_REWEIGHTED_ROW_FORBIDDEN');
 
   const tampered = makeEvidenceRow(5);
   tampered.p = 0.99;
