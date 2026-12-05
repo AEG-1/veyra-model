@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r534_purifying_flame_r182_buff_burn_audit_pending",
+  "status": "phase1_r534_purifying_flame_r182_buff_burn_audit_validated_merged_main",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -98,7 +98,8 @@
     "bloodPactR182": "passed in post-merge main run 47533157599: two Paladin/Oath 5v5 roots reproduce 10 exact enemy-target siblings; Grace wrong-resource root quarantined; caster-owned 1.10 exchange_damage modifier persists through owner-turn advancement and expires after two caster applier actions; Tier 1 only",
     "spellbreakerCutR182": "passed: R182 Magic Knight/Runic Energy exact 5v5 pair remains quarantined without targetMetadata.spellbreakerCut boolean+evidence; wrong resource and 1v1 emit no candidates; direct Engine applies only caller-supplied +50% outcome and rejects missing/empty/wrong-class/wrong-skill outcomes; trigger eligibility remains unknown; feature run 47534207348, PR-head run 47534319885, post-merge main run 47534448231",
     "manaCollapseR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected shielded target 50% floor-removed pre-hit strip and 1.35 damage multiplier; no-shield control no strip/multiplier; evaded and shield-piercing positive-shield paths throw dedicated unresolved errors atomically; feature run 47535035786, PR-head run 47535150946, post-merge main run 47535242763",
-    "arcaneSacrificeR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected cast applies source/applier-bound outgoing_damage ×1.16 and defense_core ×0.5 for one caster action; opposing action preserves, caster action expires; Burn penalty precedence over outgoing boost independently verified; feature run 47535566634, PR-head run 47535657685, post-merge main run 47535720643"
+    "arcaneSacrificeR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Arcane Charge target candidates; Focus and 1v1 quarantined; connected cast applies source/applier-bound outgoing_damage ×1.16 and defense_core ×0.5 for one caster action; opposing action preserves, caster action expires; Burn penalty precedence over outgoing boost independently verified; feature run 47535566634, PR-head run 47535657685, post-merge main run 47535720643",
+    "purifyingFlameR182": "passed: 4 Tier 1 synthetic 5v5 roots, 3 positive roots, 15 exact Zeal target candidates; Grace and 1v1 quarantined; ×1.40 damage multiplier follows separate defender buff state; living-target cleanse clears burnDamagePenaltyActive and burnActionPending but preserves burnTurns; no-burn reports removed false; feature run 47536035554, PR-head run 47536134646, post-merge main run 47536234961"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -118,21 +119,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R534 tests the exact R182 Inquisitor/Zeal 5v5 Purifying Flame scope, separating the 1.40 damage-vs-buff multiplier from the living-target Burn damage-penalty cleanse. Burn duration must remain unchanged when the penalty/action-pending flags are cleared. Tier 1 synthetic only; Grace and 1v1 quarantined. Preserve R522 matrix baseline 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Continue offline Phase 1 with a remaining untested R182/R187 pair where a source-backed Engine mechanic (e.g. exact multi-target/queued effect, resource-conditioned rider, or explicit fail-closed boundary) can be tested independently. Keep uncertain triggers/resources/modes quarantined. Preserve R522 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), complete domains 0/960, Tier 0 roots 0. No fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_pending",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898",
-    "sourceIntegrityCI": "74/74 registered source/data identities passed in R533 PR-head run 47535657685 and post-merge main run 47535720643",
-    "threeDeterministicBuilds": "passed in R533 PR-head run 47535657685 and post-merge main run 47535720643",
-    "generatedOutputHashChecks": "passed in R533 PR-head run 47535657685 and post-merge main run 47535720643",
-    "modularSmokeAndEquivalenceTests": "passed in R533 PR-head run 47535657685 and post-merge main run 47535720643, including R533 15-sibling candidate reconstruction, self-buff applier clock and Burn precedence",
+    "mergedMainCommit": "7e90f9e26630a29c83974fd23d539581d4ed429d",
+    "sourceIntegrityCI": "74/74 registered source/data identities passed in R534 PR-head run 47536134646 and post-merge main run 47536234961",
+    "threeDeterministicBuilds": "passed in R534 PR-head run 47536134646 and post-merge main run 47536234961",
+    "generatedOutputHashChecks": "passed in R534 PR-head run 47536134646 and post-merge main run 47536234961",
+    "modularSmokeAndEquivalenceTests": "passed in R534 PR-head run 47536134646 and post-merge main run 47536234961, including Purifying Flame buff-state multiplier and Burn cleanse duration-preservation regression",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -181,8 +182,8 @@
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-5v5-r515.cjs"
     },
-    "latestMergedMainCommit": "65d6480c05a8a3286a12dc6b3babf9a58f5e1898",
-    "latestPostMergeWorkflowRunId": 47535720643,
+    "latestMergedMainCommit": "7e90f9e26630a29c83974fd23d539581d4ed429d",
+    "latestPostMergeWorkflowRunId": 47536234961,
     "phase1FiveVFiveSiblingAuditPullRequest": {
       "number": 22,
       "url": "https://github.com/AEG-1/veyra-model/pull/22",
@@ -656,30 +657,47 @@
     },
     "r534PurifyingFlameAudit": {
       "branch": "work/r534-purifying-flame-r182-buff-burn-audit",
+      "validationPending": false,
+      "pullRequestPending": false,
+      "pullRequest": 45,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/45",
       "testPath": "tests/independent-sibling-audit-purifying-flame-r182-r534.cjs",
-      "validationPending": true,
-      "pullRequestPending": true,
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
       "exactPair": {
         "skill": "Purifying Flame",
         "className": "Inquisitor",
         "resource": "Zeal",
         "fiveV5ActionPairs": 9,
-        "uniqueMatches": 9
+        "uniqueMatches": 9,
+        "tokenCost": 12,
+        "transition": "gain25_consumeAtMax_false"
       },
-      "rootCount": 4,
-      "exactPositiveRoots": 3,
-      "exactCandidateCount": 15,
       "wrongResource": "Grace",
       "oneVOneTested": true,
       "buffMultiplier": 1.4,
-      "burnCleanseClears": [
-        "burnDamagePenaltyActive",
-        "burnActionPending"
-      ],
-      "burnTurnsRetained": true,
+      "burnCleanse": {
+        "recipient": "living defender",
+        "clears": [
+          "burnDamagePenaltyActive",
+          "burnActionPending"
+        ],
+        "retains": "burnTurns",
+        "noBurnEventRemoved": false,
+        "activeBurnEventRemoved": true
+      },
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
       "qualificationEligible": false,
-      "rootAdmissionEnabled": false
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "featureBranchValidationRunId": 47536035554,
+      "prHeadValidationRunId": 47536134646,
+      "postMergeValidationRunId": 47536234961,
+      "mergeCommitSha": "7e90f9e26630a29c83974fd23d539581d4ed429d"
     }
   },
   "phase1InventoryEvidence": {
@@ -2208,7 +2226,13 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false,
       "allLegalSiblingsProven": false,
-      "validationPending": true
+      "validationPending": false,
+      "pullRequest": 45,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/45",
+      "featureBranchValidationRunId": 47536035554,
+      "prHeadValidationRunId": 47536134646,
+      "postMergeValidationRunId": 47536234961,
+      "mergeCommitSha": "7e90f9e26630a29c83974fd23d539581d4ed429d"
     }
   }
 }
