@@ -430,4 +430,91 @@ function makeEvidenceRow(index, overrides = {}) {
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
 }
 
+
+{
+  const realLearningStub = {
+    digest,
+    validateWprModel() {},
+    validateRollout(row) {
+      assert.equal(typeof row.initialStateCluster, 'string');
+      assert.match(row.initialStateSha256, /^[a-f0-9]{64}$/);
+    },
+    predictWpr(model, features) {
+      assert.ok(model);
+      return features.probability;
+    }
+  };
+  const realPipelineModule = { exports: {} };
+  const realPipelineSource = fs.readFileSync(
+    path.join(__dirname, '../training/pipeline/engine_learning_pipeline.js'), 'utf8'
+  );
+  new Function('__require', 'module', 'exports', realPipelineSource)(
+    name => name === 'training/pipeline/engine_selfplay_learning.js' ? realLearningStub : {},
+    realPipelineModule,
+    realPipelineModule.exports
+  );
+  const realPipeline = realPipelineModule.exports;
+  const fitModel = {
+    modelSha256: 'a'.repeat(64),
+    trainingInitialStateClusters: ['model-training-root'],
+    trainingInitialStateHashes: [digest({ root: 'model-training-root' })],
+    policyId: 'frozen-policy',
+    policyVersion: 'v7',
+    policyConfigSha256: 'b'.repeat(64),
+    simulatorVersion: 'sim-v7'
+  };
+  const calibrationRollouts = Array.from({ length: 20 }, (_, index) => {
+    const rootIndex = Math.floor(index / 2);
+    const isPositive = index % 2 === 0;
+    return {
+      initialStateCluster: 'heldout-calibration-root-' + rootIndex,
+      initialStateSha256: digest({ root: 'heldout-calibration-root-' + rootIndex }),
+      policyId: fitModel.policyId,
+      policyVersion: fitModel.policyVersion,
+      policyConfigSha256: fitModel.policyConfigSha256,
+      simulatorVersion: fitModel.simulatorVersion,
+      outcome: isPositive ? 'ally' : 'enemy',
+      features: { probability: isPositive ? 0.65 : 0.35 }
+    };
+  });
+  const heldoutPlatt = realPipeline.fitHeldOutWprCalibration({
+    model: fitModel, rollouts: calibrationRollouts, method: 'platt'
+  });
+  assert.equal(heldoutPlatt.kind, 'cluster_heldout_platt');
+  assert.equal(heldoutPlatt.calibrationCount, 20);
+  assert.equal(heldoutPlatt.trainingClusters.length, 10);
+  assert.equal(heldoutPlatt.calibrationRowsSha256, digest(calibrationRollouts));
+  assert.equal(realPipeline.validateWprCalibrationArtifact(heldoutPlatt), true);
+  const low = realPipeline.applyWprCalibration(0.35, heldoutPlatt);
+  const high = realPipeline.applyWprCalibration(0.65, heldoutPlatt);
+  assert.ok(low < high, 'held-out Platt calibration must preserve frozen-model ranking');
+
+  const heldoutIsotonic = realPipeline.fitHeldOutWprCalibration({
+    model: fitModel, rollouts: calibrationRollouts, method: 'isotonic'
+  });
+  assert.equal(heldoutIsotonic.kind, 'cluster_heldout_isotonic');
+  assert.equal(realPipeline.validateWprCalibrationArtifact(heldoutIsotonic), true);
+  assert.ok(realPipeline.applyWprCalibration(0.35, heldoutIsotonic)
+    <= realPipeline.applyWprCalibration(0.65, heldoutIsotonic));
+
+  const clusterLeak = calibrationRollouts.map((row, index) => index === 0
+    ? { ...row, initialStateCluster: 'model-training-root' }
+    : row);
+  assert.throws(() => realPipeline.fitHeldOutWprCalibration({
+    model: fitModel, rollouts: clusterLeak, method: 'platt'
+  }), error => error.code === 'SELFPLAY_WPR_CALIBRATION_ROOT_LEAKAGE');
+  const hashLeak = calibrationRollouts.map((row, index) => index === 0
+    ? { ...row, initialStateSha256: fitModel.trainingInitialStateHashes[0] }
+    : row);
+  assert.throws(() => realPipeline.fitHeldOutWprCalibration({
+    model: fitModel, rollouts: hashLeak, method: 'platt'
+  }), error => error.code === 'SELFPLAY_WPR_CALIBRATION_ROOT_LEAKAGE');
+  const policyLeak = calibrationRollouts.map((row, index) => index === 0
+    ? { ...row, policyVersion: 'unfrozen-policy-version' }
+    : row);
+  assert.throws(() => realPipeline.fitHeldOutWprCalibration({
+    model: fitModel, rollouts: policyLeak, method: 'platt'
+  }), error => error.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_IDENTITY_MISMATCH');
+}
+
 console.log('WPR Annex A v2 hardening tests passed');
