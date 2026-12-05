@@ -118,7 +118,12 @@ The final bootstrap is a deterministic, whole-root-cluster resample with
 and redrawn as a whole-root sample. A replicate with nonconvergent calibration
 diagnostics or an undefined metric fails the interval computation rather than
 being silently discarded. The bootstrap output records its seed, attempted
-draws, class-deficient redraws, accepted replicates, and intervals.
+draws, class-deficient redraws, accepted replicates, and intervals. The six-cell
+matrix gate independently requires exactly 20,000 finite samples for every
+preregistered metric, the declared conditional whole-root method and redraw
+rule, the 99% confidence level, and interval endpoints that reproduce from the
+submitted samples; a caller cannot lower a self-declared minimum to bypass the
+20,000-replicate floor.
 
 ## Required subgroup strata
 
