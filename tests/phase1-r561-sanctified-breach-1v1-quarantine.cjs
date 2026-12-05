@@ -123,4 +123,4 @@ for (const row of roots) {
 // targetCount=5 to solo or invent a one-recipient solo effect.
 assert.equal(roots.every(row => row.receipt.rootIdentity.mode === '1v1'), true);
 
-console.log('R561 Sanctified Breach 1v1 quarantine passed: Cleric/Grace, Inquisitor/Zeal and Saint/Grace solo roots emit no support action despite explicit resource identity; R187's 5v5 five-recipient scope is not generalized; all three remain Tier 1 and unresolved');
+console.log("R561 Sanctified Breach 1v1 quarantine passed: Cleric/Grace, Inquisitor/Zeal and Saint/Grace solo roots emit no support action despite explicit resource identity; R187 5v5 five-recipient scope is not generalized; all three remain Tier 1 and unresolved");
