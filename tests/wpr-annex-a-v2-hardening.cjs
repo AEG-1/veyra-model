@@ -154,6 +154,54 @@ const model = {
   assert.equal(summary.probabilityAudit.clippedPredictionCount, 2);
   assert.equal(summary.probabilityAudit.minimumUnclippedPrediction, 0);
   assert.equal(summary.probabilityAudit.maximumUnclippedPrediction, 1);
+
+  // Independent reference calculations for the principal WPR scoring rules.
+  const epsilon = 1e-6;
+  const scored = rows.map(row => ({ y: row.y, p: Math.min(1 - epsilon, Math.max(epsilon, row.p)) }));
+  const n = scored.length;
+  const positives = scored.reduce((sum, row) => sum + row.y, 0);
+  const negatives = n - positives;
+  const prevalence = positives / n;
+  const referenceBrier = scored.reduce((sum, row) => sum + (row.y - row.p) ** 2, 0) / n;
+  const referenceLogLoss = scored.reduce((sum, row) =>
+    sum - (row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p)), 0) / n;
+  const referenceBrierBaseline = prevalence * (1 - prevalence);
+  const referenceLogLossBaseline = -(prevalence * Math.log(prevalence)
+    + (1 - prevalence) * Math.log(1 - prevalence));
+  const referenceAuc = scored.filter(row => row.y === 1).reduce((sum, positive) =>
+    sum + scored.filter(row => row.y === 0).reduce((pairSum, negative) =>
+      pairSum + (positive.p > negative.p ? 1 : positive.p === negative.p ? 0.5 : 0), 0), 0)
+    / (positives * negatives);
+  const descending = scored.slice().sort((left, right) => right.p - left.p);
+  let seenPositive = 0, seenTotal = 0, referenceAp = 0;
+  for (let index = 0; index < descending.length;) {
+    let end = index + 1;
+    while (end < descending.length && descending[end].p === descending[index].p) end++;
+    const groupPositive = descending.slice(index, end).reduce((sum, row) => sum + row.y, 0);
+    seenPositive += groupPositive;
+    seenTotal += end - index;
+    if (groupPositive) referenceAp += groupPositive / positives * seenPositive / seenTotal;
+    index = end;
+  }
+  const referenceEce = bins => {
+    const groups = Array.from({ length: bins }, () => ({ count: 0, p: 0, y: 0 }));
+    for (const row of scored) {
+      const group = groups[Math.min(bins - 1, Math.floor(row.p * bins))];
+      group.count++; group.p += row.p; group.y += row.y;
+    }
+    return groups.reduce((sum, group) => sum + group.count / n
+      * (group.count ? Math.abs(group.p / group.count - group.y / group.count) : 0), 0);
+  };
+  assert.ok(Math.abs(summary.brier - referenceBrier) < 1e-12);
+  assert.ok(Math.abs(summary.brierSkillScore - (1 - referenceBrier / referenceBrierBaseline)) < 1e-12);
+  assert.ok(Math.abs(summary.logLoss - referenceLogLoss) < 1e-12);
+  assert.ok(Math.abs(summary.logLossSkillScore - (1 - referenceLogLoss / referenceLogLossBaseline)) < 1e-12);
+  assert.ok(Math.abs(summary.rocAuc - referenceAuc) < 1e-12);
+  assert.ok(Math.abs(summary.averagePrecision - referenceAp) < 1e-12);
+  assert.ok(Math.abs(summary.averagePrecisionSkill - (referenceAp - prevalence) / (1 - prevalence)) < 1e-12);
+  assert.ok(Math.abs(summary.eceFixed20 - referenceEce(20)) < 1e-12);
+  assert.ok(Math.abs(summary.eceFixed50 - referenceEce(50)) < 1e-12);
+
   const tied = rows.map((row, index) => ({ ...row, p: [0.2, 0.4, 0.6, 0.8][index % 4] }));
   const a = gate.summarizeWprMetricsV2(tied);
   const b = gate.summarizeWprMetricsV2(tied.slice().reverse());
