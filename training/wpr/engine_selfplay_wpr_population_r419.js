@@ -1259,8 +1259,8 @@
             'WPR_V2_SUBGROUP_DIMENSION_INVALID');
         }
         if (Object.hasOwn(definition.equals, 'rosterSize')
-            && (!Number.isSafeInteger(definition.equals.rosterSize) || definition.equals.rosterSize < 2)) {
-          fail('V2 subgroup rosterSize filter must be an integer of at least two',
+            && (!Number.isSafeInteger(definition.equals.rosterSize) || definition.equals.rosterSize < 1)) {
+          fail('V2 subgroup rosterSize filter must be a positive integer (including one-player 1v1 rosters)',
             'WPR_V2_SUBGROUP_DIMENSION_INVALID');
         }
         if (Object.hasOwn(definition.equals, 'supportedState')
@@ -1280,9 +1280,17 @@
       // declaring a shorter pre-fit manifest.
       const requiredFilterDigests = new Set();
       const dimensions = ['classId','rosterSize','aliveCount','controllerCounts','supportedState'];
+      const validCountTree = (value, depth = 0) => {
+        if (Number.isSafeInteger(value) && value >= 0) return depth > 0;
+        if (!isRecord(value) || depth > 3 || Object.keys(value).length === 0) return false;
+        return Object.values(value).every(child => validCountTree(child, depth + 1));
+      };
       for (const row of finalHoldoutRows) {
-        if (!isRecord(row.subgroupDimensions) || row.subgroupDimensions.classId !== row.classId) {
-          fail('V2 final-holdout row must bind classId into its integrity-protected subgroupDimensions',
+        if (!isRecord(row.subgroupDimensions)
+            || dimensions.some(dimension => !Object.hasOwn(row.subgroupDimensions, dimension))
+            || row.subgroupDimensions.classId !== row.classId
+            || !V2_REQUIRED_CLASS_IDS.includes(row.classId)) {
+          fail('V2 final-holdout row must bind all five required class/roster/alive/controller/state dimensions',
             'WPR_V2_SUBGROUP_DIMENSION_MISSING');
         }
         for (const [dimension, value] of Object.entries(row.subgroupDimensions)) {
@@ -1290,12 +1298,12 @@
             fail(`V2 final-holdout row has unsupported or empty subgroup dimension ${dimension}`,
               'WPR_V2_SUBGROUP_DIMENSION_INVALID');
           }
-          if (dimension === 'rosterSize' && (!Number.isSafeInteger(value) || value < 2)) {
-            fail('V2 final-holdout rosterSize must be an integer of at least two',
+          if (dimension === 'rosterSize' && (!Number.isSafeInteger(value) || value < 1)) {
+            fail('V2 final-holdout rosterSize must be a positive integer',
               'WPR_V2_SUBGROUP_DIMENSION_INVALID');
           }
-          if ((dimension === 'aliveCount' || dimension === 'controllerCounts') && !isRecord(value)) {
-            fail(`V2 final-holdout ${dimension} must be a structured count record`,
+          if ((dimension === 'aliveCount' || dimension === 'controllerCounts') && !validCountTree(value)) {
+            fail(`V2 final-holdout ${dimension} must be a nonempty structured tree of nonnegative integer counts`,
               'WPR_V2_SUBGROUP_DIMENSION_INVALID');
           }
           if (dimension === 'supportedState' && !(typeof value === 'string' || isRecord(value))) {
@@ -1306,14 +1314,10 @@
       }
       for (const dimension of dimensions) {
         const present = finalHoldoutRows.map(row => Object.hasOwn(row.subgroupDimensions, dimension));
-        if (dimension === 'classId' && present.some(value => !value)) {
-          fail('V2 final holdout is missing required class subgroup identity', 'WPR_V2_SUBGROUP_DIMENSION_MISSING');
-        }
-        if (present.some(Boolean) && present.some(value => !value)) {
+        if (present.some(value => !value)) {
           fail(`V2 final holdout has incomplete subgroup dimension ${dimension} coverage`,
             'WPR_V2_SUBGROUP_DIMENSION_MISSINGNESS');
         }
-        if (!present.some(Boolean)) continue;
         const uniqueValues = new Map();
         for (const row of finalHoldoutRows) {
           const value = row.subgroupDimensions[dimension];
@@ -1425,9 +1429,15 @@
               descriptiveMetricsUnavailable: true, reason: error?.code || error?.message || 'metric error' });
             rawMetrics = Object.freeze({ ...metrics });
           }
+          const missingness = Object.freeze(Object.fromEntries(dimensions.map(dimension => [dimension, Object.freeze({
+            available: rows.filter((row,index) => Object.hasOwn(group.rows[index].subgroupDimensions || {}, dimension)).length,
+            missing: rows.filter((row,index) => !Object.hasOwn(group.rows[index].subgroupDimensions || {}, dimension)).length,
+            missingRate: rows.length ? rows.filter((row,index) =>
+              !Object.hasOwn(group.rows[index].subgroupDimensions || {}, dimension)).length / rows.length : null
+          })])));
           return Object.freeze({ stratumId: group.stratumId, status: 'descriptive_only',
             eligible: false, qualified: null, outcomeCount: rows.length, rootClusterCount: rootClusters,
-            positives, negatives, prevalence, metrics, rawMetrics, bootstrap: null,
+            positives, negatives, prevalence, missingness, metrics, rawMetrics, bootstrap: null,
             reason: 'stratum is below the 5,000-outcome or 500-root-cluster qualification floor' });
         }
         const metrics = summarizeWprMetricsV2(rows);
@@ -1447,10 +1457,16 @@
           && Number.isFinite(metrics.calibrationSlope)
           && metrics.calibrationSlope >= 0.90 && metrics.calibrationSlope <= 1.10;
         const confidencePass = bootstrapComplete;
+        const missingness = Object.freeze(Object.fromEntries(dimensions.map(dimension => [dimension, Object.freeze({
+          available: rows.filter((row,index) => Object.hasOwn(group.rows[index].subgroupDimensions || {}, dimension)).length,
+          missing: rows.filter((row,index) => !Object.hasOwn(group.rows[index].subgroupDimensions || {}, dimension)).length,
+          missingRate: rows.length ? rows.filter((row,index) =>
+            !Object.hasOwn(group.rows[index].subgroupDimensions || {}, dimension)).length / rows.length : null
+        })])));
         return Object.freeze({ stratumId: group.stratumId, status: pointPass && confidencePass ? 'qualified' : 'failed',
           eligible: true, qualified: pointPass && confidencePass, pointPass, confidencePass, bootstrapComplete,
           outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
-          prevalence: metrics.prevalence, aucApplicable, metrics, rawMetrics, bootstrap });
+          prevalence: metrics.prevalence, missingness, aucApplicable, metrics, rawMetrics, bootstrap });
       });
       const eligibleGroups = results.filter(group => group.eligible);
       return Object.freeze({ schema: 'veyra.wpr.v2.subgroup_evaluation.v1', status: 'complete',
