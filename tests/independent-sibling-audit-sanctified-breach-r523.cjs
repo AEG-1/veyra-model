@@ -130,7 +130,7 @@ const rootSpecs = configurations.map((config, index) => {
     phase: 'action_decision',
     roster,
     sideOrder: index % 2 === 0 ? ['ally', 'enemy'] : ['enemy', 'ally'],
-    initialCycleEligibleActorIds: rosterIds,
+    initialCycleEligibleActorIds: roster.filter(unit => unit.alive === true).map(unit => unit.id),
     offlineActorLoadoutManifests: makeManifests(roster, config, seed)
   };
 });
