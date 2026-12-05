@@ -843,36 +843,63 @@
       if (clusters.length < 2) fail('V2 cluster bootstrap requires at least two independent root clusters', 'WPR_V2_BOOTSTRAP_CLUSTERS_INSUFFICIENT');
       const random = makeRng(seed);
       const samples = Object.fromEntries(V2_WPR_METRIC_KEYS.map(key => [key, []]));
-      let validReplicates = 0, invalidReplicates = 0;
-      for (let rep = 0; rep < replicates; rep++) {
+      const maxAttempts = replicates * 1000;
+      let validReplicates = 0, classDeficientReplicates = 0, attemptedReplicates = 0;
+      while (validReplicates < replicates && attemptedReplicates < maxAttempts) {
+        attemptedReplicates++;
         const sampledRows = [];
+        let positives = 0, negatives = 0;
         for (let draw = 0; draw < clusters.length; draw++) {
           const selected = clusters[Math.floor(random() * clusters.length)];
-          sampledRows.push(...byCluster.get(selected));
+          const clusterRows = byCluster.get(selected);
+          for (const row of clusterRows) {
+            sampledRows.push(row);
+            if (row.y === 1) positives++;
+            else negatives++;
+          }
         }
+        // Preregistered conditional whole-root bootstrap: root clusters are
+        // resampled intact until both outcome classes occur in the replicate.
+        // No within-root observation is independently sampled or reweighted.
+        if (positives === 0 || negatives === 0) {
+          classDeficientReplicates++;
+          continue;
+        }
+        let summary;
         try {
-          const summary = summarizeWprMetricsV2(sampledRows, { epsilon });
-          if (summary.positives === 0 || summary.negatives === 0 || summary.calibrationFitConverged !== true) {
-            invalidReplicates++;
-            continue;
+          summary = summarizeWprMetricsV2(sampledRows, { epsilon });
+        } catch (error) {
+          fail(`V2 cluster-bootstrap replicate ${validReplicates + 1} failed: ${error?.code || error?.message || 'metric error'}`,
+            'WPR_V2_BOOTSTRAP_REPLICATE_FAILED');
+        }
+        if (summary.calibrationFitConverged !== true) {
+          fail(`V2 cluster-bootstrap replicate ${validReplicates + 1} has a nonconvergent calibration diagnostic`,
+            'WPR_V2_BOOTSTRAP_CALIBRATION_NOT_CONVERGED');
+        }
+        for (const key of V2_WPR_METRIC_KEYS) {
+          if (!Number.isFinite(summary[key])) {
+            fail(`V2 cluster-bootstrap replicate ${validReplicates + 1} has non-finite metric ${key}`,
+              'WPR_V2_BOOTSTRAP_METRIC_UNDEFINED');
           }
-          for (const key of V2_WPR_METRIC_KEYS) {
-            if (Number.isFinite(summary[key])) samples[key].push(summary[key]);
-          }
-          validReplicates++;
-        } catch (_) { invalidReplicates++; }
+          samples[key].push(summary[key]);
+        }
+        validReplicates++;
       }
-      const requiredValid = Math.ceil(replicates * 0.995);
+      if (validReplicates !== replicates) {
+        fail(`V2 conditional cluster bootstrap could produce only ${validReplicates} of ${replicates} required replicates after ${attemptedReplicates} attempts`,
+          'WPR_V2_BOOTSTRAP_INCOMPLETE');
+      }
       const intervals = {};
       for (const key of V2_WPR_METRIC_KEYS) {
-        intervals[key] = samples[key].length >= requiredValid
-          ? { lower99: percentile(samples[key], 0.01), upper99: percentile(samples[key], 0.99), validReplicates: samples[key].length }
-          : null;
+        intervals[key] = { lower99: percentile(samples[key], 0.01), upper99: percentile(samples[key], 0.99),
+          validReplicates: samples[key].length };
       }
       return Object.freeze({
-        method: 'root_cluster_bootstrap_percentile_v2', seed, replicatesRequested: replicates,
-        validReplicates, invalidReplicates, independentRootClusters: clusters.length,
-        validReplicateRate: validReplicates / replicates, minimumValidReplicates: requiredValid,
+        method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+        missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+        seed, replicatesRequested: replicates, attemptedReplicates, validReplicates,
+        classDeficientReplicates, invalidReplicates: 0, independentRootClusters: clusters.length,
+        validReplicateRate: validReplicates / attemptedReplicates,
         oneSidedConfidenceLevel: 0.99, intervals: Object.freeze(intervals),
         samples: Object.freeze(Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, Object.freeze(values)])))
       });
@@ -1030,7 +1057,8 @@
           fail(`V2 final holdout row ${index} integrity digest is missing or mismatched`, 'WPR_V2_ROW_DIGEST_MISMATCH');
         }
         return { ...row, observationId: original.observationId, populationId, matchMode,
-          classId: original.classId, rawP: Math.min(1 - 1e-6, Math.max(1e-6, original.rawP)),
+          classId: original.classId, rawP: original.rawP,
+          rawProbabilityWasClipped: original.rawP < 1e-6 || original.rawP > 1 - 1e-6,
           rootSha256: original.rootSha256, featureVectorSha256: original.featureVectorSha256,
           terminalOutcomeSha256: original.terminalOutcomeSha256,
           artifactHashes: Object.freeze({ ...original.artifactHashes }), rowSha256: original.rowSha256 };
@@ -1057,7 +1085,8 @@
         finalTestReweighted: false,
         calibrationTouchedFinalTest: false,
         postHocBinSelection: false,
-        rawAndCalibratedMetricsBothRequired: true
+        rawAndCalibratedMetricsBothRequired: true,
+        bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
       };
       for (const [key, expected] of Object.entries(requiredManifestFlags)) {
         if (evaluationManifest?.[key] !== expected) fail(`V2 evaluation manifest flag ${key} must equal ${expected}`, 'WPR_V2_EVALUATION_MANIFEST_INVALID');
@@ -1104,7 +1133,7 @@
         rawUnclippedProbability: row.rawP,
         calibratedUnclippedProbability: row.unclippedP,
         calibratedEvaluatedProbability: row.p,
-        rawProbabilityWasClipped: row.rawP < 1e-6 || row.rawP > 1 - 1e-6,
+        rawProbabilityWasClipped: row.rawProbabilityWasClipped,
         calibratedProbabilityWasClipped: row.probabilityWasClipped,
         rowSha256: row.rowSha256
       })));
@@ -1113,6 +1142,7 @@
           positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
           rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
           splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
+          calibrationBindingSha256: evidence.calibrationBindingSha256,
           observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
           rowDigestsSha256: canonicalSha(evidence.rows.map(row => row.rowSha256)),
           terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)) }),
