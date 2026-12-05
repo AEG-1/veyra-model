@@ -20,7 +20,7 @@
     "moduleCount": 74,
     "sourceBytes": 2057650,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed in PR #18 validation run 47477764650; PR remains unmerged",
+    "integrityChecks": "74/74 passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -79,11 +79,11 @@
     "originalR508Syntax": "passed",
     "originalR508Fast": "107/107",
     "originalR508Slow": "76/76",
-    "moduleIntegrity": "74/74 passed in PR #18 run 47477764650",
-    "headlessSmoke": "passed in PR #18 run 47477764650",
-    "browserDecisionSmoke": "passed in PR #18 run 47477764650",
-    "modelInferenceEquivalence": "passed in PR #18 run 47477764650",
-    "uiSafetySmoke": "passed in PR #18 run 47477764650",
+    "moduleIntegrity": "74/74 passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
+    "headlessSmoke": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
+    "browserDecisionSmoke": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
+    "modelInferenceEquivalence": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
+    "uiSafetySmoke": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
     "productionUserscriptEmitted": false
   },
   "qualification": {
@@ -104,21 +104,21 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Expand R512 explicit synthetic root specifications across supported classes, 1v1/5v5 modes, target/resource/position/HP/shield/status/action-composition axes. Then independently prove complete legal sibling sets and unknown/private/future-field feature boundaries. Do not fit or promote; complete domains remain 0/960, Tier 0 roots remain 0. No capture prerequisite; pinned dataset stays closed until Gate D.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by broadening explicit synthetic root specs across classes, both modes and native-supported state/action axes; independently audit exhaustive legal sibling sets and unknown/private/future feature-boundary canaries. No capture prerequisite; pinned dataset remains closed until Gate D. Do not promote: complete domains 0/960; Tier 0 roots 0.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_matrix_and_actor_loadout_manifests_validated_in_open_pr18",
+    "state": "phase1_matrix_actor_manifests_scheduler_roots_and_root_clusters_merged_main",
     "registeredModules": 74,
     "registeredSourceBytes": 2057650,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
     "acceptedAsRunnable": false,
-    "mergedMainCommit": "0851de85f0500fd23fca52794d6a46b4156f74cb",
-    "sourceIntegrityCI": "passed",
-    "threeDeterministicBuilds": "passed",
-    "generatedOutputHashChecks": "passed",
-    "modularSmokeAndEquivalenceTests": "passed_including_matrix_manifest_scheduler_root_cluster_and_provenance_guards",
+    "mergedMainCommit": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
+    "sourceIntegrityCI": "passed on PR head; post-merge main revalidation in progress",
+    "threeDeterministicBuilds": "passed on PR head; post-merge main revalidation in progress",
+    "generatedOutputHashChecks": "passed on PR head; post-merge main revalidation in progress",
+    "modularSmokeAndEquivalenceTests": "passed on PR head including matrix, manifest, scheduler, root-cluster and provenance guards; post-merge main revalidation in progress",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
@@ -129,11 +129,13 @@
       "number": 18,
       "url": "https://github.com/AEG-1/veyra-model/pull/18",
       "branch": "work/r509-phase1-action-domain-matrix",
-      "state": "open",
-      "latestPassingValidationRunId": 47477764650,
-      "merged": false
+      "state": "merged",
+      "latestPassingValidationRunId": 47477893341,
+      "merged": true,
+      "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
+      "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #18 run 47477764650"
+    "integrityChecks": "74/74 passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress"
   },
   "phase1InventoryEvidence": {
     "source": "data/skill_book.json",
