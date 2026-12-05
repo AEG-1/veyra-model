@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r539_skullsplitter_r182_fullbar_audit_validated_merged_main",
+  "status": "phase1_r540_blessed_recovery_r182_r453_outcome_contract_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -104,7 +104,8 @@
     "blackSkyVolleyR182RainQueue": "passed: 4 distinct Tier 1 synthetic roots; 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; immediate rain is 10% pre-crit target lane; per-target two-owner-start queue; poisoned multiplier read at cast/tick time; recast refreshes queue; native owner-start integration and fail-closed overlap/dead/missing target checks; feature run 47541772904, PR-head run 47541906117, post-merge main run 47541993742",
     "poisonBloomR182": "passed: four Tier 1 synthetic roots, 15 exact Focus 5v5 target candidates; Oath and 1v1 quarantined; connected Poison Bloom applies at least three turns to all five living enemies; shorter counters rise to three, longer counters are preserved; allies and dead enemies excluded; feature run 47542282715, PR-head run 47542395652 and post-merge main run 47542511717",
     "deadeyeReleaseR182FocusScaling": "passed: four Tier 1 synthetic 5v5 roots, 15 exact Focus candidates; Oath and 1v1 quarantined; R182 pair before=0→after=25; separate direct Engine probes verify focusScaling adds current Focus/100 to critical-damage multiplier at 0/25/50/75/100, without changing crit probability; feature run 47542928924, PR-head run 47543041887, post-merge main run 47543145682",
-    "skullsplitterR182FullBar": "passed: 4 Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; R182 pair Rage 0→25; direct Engine probes verify fullBarMultiplier factor 1 at Rage 0/75 and 1.4 at full Rage 100 with full-HP Berserker; feature test-file commit run 47543450079 passed pre-registration, final PR-head run 47543987378 and post-merge main run 47544131404 passed; registered feature push run 47543508989 remained pending before job steps"
+    "skullsplitterR182FullBar": "passed: 4 Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; R182 pair Rage 0→25; direct Engine probes verify fullBarMultiplier factor 1 at Rage 0/75 and 1.4 at full Rage 100 with full-HP Berserker; feature test-file commit run 47543450079 passed pre-registration, final PR-head run 47543987378 and post-merge main run 47544131404 passed; registered feature push run 47543508989 remained pending before job steps",
+    "blessedRecoveryR182R453": "passed feature-branch run 47545399758: 4 Tier 1 synthetic 5v5 roots, 15 exact Grace candidates, Zeal and 1v1 quarantined, explicit R453 outcome validation, connected caller-supplied heal amounts and Poison cleanse, evaded applied-outcome rejection; 74/74 source/data hashes, deterministic build/output hashes, full modular smoke/equivalence and fail-closed release guard"
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -124,10 +125,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R540 should audit Blessed Recovery / Saint / Grace only within the exact R182 5v5 action scope and the Engine's explicit R453 event-time outcome contract. Verify legal siblings, fail-closed rejection of missing/malformed outcome, and explicit caller-supplied recipient heals/cleanse outcomes without inferring trigger probabilities, heal formulas, target selection or cleanse incidence. Keep exact outcome schema and 5v5/1v1 boundaries distinct. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, captures, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R540 tests exact R182 Saint/Grace 5v5 Blessed Recovery siblings and the Engine's explicit R453 event-time outcome contract. Verify missing/malformed outcome rejection, explicitly supplied same-side heal amounts and a named Poison cleanse on a connected cast, and fail-closed evaded outcome claims. Do not infer heal formulas, trigger rates, cleanse incidence or recipient selection. Tier 1 synthetic only; Zeal and 1v1 quarantined. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_r522_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_r536_r537_r538_r539_skullsplitter_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_r522_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_r536_r537_r538_r539_r540_blessed_recovery_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -899,6 +900,44 @@
       "prHeadValidationRunId": 47543987378,
       "postMergeValidationRunId": 47544131404,
       "mergeCommitSha": "f81ea689d673e73141037ca072ffa2750c716d66"
+    },
+    "r540BlessedRecoveryAudit": {
+      "branch": "work/r540-blessed-recovery-r182-outcome-contract-audit",
+      "testPath": "tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Blessed Recovery",
+        "className": "Saint",
+        "resource": "Grace",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 8
+      },
+      "wrongResource": "Zeal",
+      "oneVOneTested": true,
+      "eventOutcome": {
+        "schema": "R453",
+        "requiredKeys": [
+          "cleanse",
+          "evidence",
+          "recipientHeals"
+        ],
+        "missingRejected": true,
+        "malformedRecipientRejected": true,
+        "connectedExplicitAppliedHealsAndPoisonCleanse": true,
+        "evadedOutcomeRejected": true
+      },
+      "healingFormulaProven": false,
+      "triggerRateProven": false,
+      "recipientSelectionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "featureBranchValidationRunId": 47545399758
     }
   },
   "phase1InventoryEvidence": {
@@ -2732,6 +2771,64 @@
       "prHeadValidationRunId": 47543987378,
       "postMergeValidationRunId": 47544131404,
       "mergeCommitSha": "f81ea689d673e73141037ca072ffa2750c716d66"
+    },
+    "r182BlessedRecoveryAuditR540": {
+      "schema": "veyra.r540.blessed_recovery_r182_r453_outcome_contract_audit.v1",
+      "testPath": "tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Blessed Recovery",
+        "className": "Saint",
+        "resource": "Grace",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 8,
+        "transition": "R182 +25 post-action gain"
+      },
+      "wrongResourceRoot": {
+        "resource": "Zeal",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "eventOutcome": {
+        "schemaKeys": [
+          "cleanse",
+          "evidence",
+          "recipientHeals"
+        ],
+        "cleanse": "explicit named outcome or null",
+        "recipientHeals": "caller-supplied applied amounts",
+        "evidenceRequired": true,
+        "validation": "same-side living recipients and complete roster"
+      },
+      "outcomeCanaries": {
+        "missingOutcomeRejected": true,
+        "malformedRecipientRejected": true,
+        "evadedOutcomeRejected": true
+      },
+      "healingFormulaProven": false,
+      "triggerRateProven": false,
+      "recipientSelectionProven": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true,
+      "featureBranchValidationRunId": 47545399758
     }
   }
 }
