@@ -107,7 +107,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue expanding bounded 5v5 ordinary-attack coverage across exact R182 pairs/classes. Heal remains quarantined until the entire pre_poison composite multiplier is independently derived from explicit canonical state/rule components and the full target/rider domain is reconstructed; caller-supplied numeric multiplier plus evidence string is not proof. Generic support/Aegis remain quarantined. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "Complete the source/rule-derived matrix classifications and continue independent sibling reconstruction only for exact documented skill/resource/mode pairs. Heal remains quarantined until full pre_poison multiplier derivation and target/rider completeness are independently proven; caller-supplied multiplier/evidence is insufficient. Generic support and Aegis remain quarantined. The R521 fixtures span all 12 supported classes but are Tier 1 synthetic assumptions and do not infer class/resource mappings. Complete domains remain 0/960; Tier 0 roots remain 0. No model fit/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_ordinary_attacks_r517_revive_r518_heal_boundary_r519_and_r520_resource_pair_audits_merged_main",
@@ -229,6 +229,21 @@
       "postMergeMainValidationRunId": 47484283002,
       "validationConclusion": "success",
       "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs"
+    },
+    "r521AdditionalClassPairAudit": {
+      "branch": "work/r521-final-four-class-r182-audit",
+      "validationPending": true,
+      "mergePending": true,
+      "testPath": "tests/independent-sibling-audit-r182-classes-r521.cjs",
+      "classFixtures": [
+        "Cleric",
+        "Hunter",
+        "Magic Knight",
+        "Saint"
+      ],
+      "rootCount": 5,
+      "expectedExactSiblingCount": 45,
+      "wrongResourceQuarantineCount": 1
     }
   },
   "phase1InventoryEvidence": {
@@ -826,6 +841,131 @@
       "mergeCommitSha": "569ad3ca1c287910acdecda5dcbbd0b1f3bf9439",
       "validationRunId": 47484173563,
       "postMergeValidationRunId": 47484283002
+    },
+    "r182FiveVFivePairAuditCohortR521": {
+      "schema": "veyra.r521.r182_5v5_final_class_pair_audit.v1",
+      "testPath": "tests/independent-sibling-audit-r182-classes-r521.cjs",
+      "mode": "5v5",
+      "rootCount": 5,
+      "distinctSeeds": 5,
+      "distinctDecisionStates": 5,
+      "classFixtures": [
+        "Cleric",
+        "Hunter",
+        "Magic Knight",
+        "Saint"
+      ],
+      "exactPairs": [
+        {
+          "className": "Cleric",
+          "skill": "Judgment Seal",
+          "resource": "Grace",
+          "evidence": "R182"
+        },
+        {
+          "className": "Cleric",
+          "skill": "Power Slash",
+          "resource": "Grace",
+          "evidence": "R182"
+        },
+        {
+          "className": "Hunter",
+          "skill": "Back Stab",
+          "resource": "Focus",
+          "evidence": "R182"
+        },
+        {
+          "className": "Hunter",
+          "skill": "Killer Instinct",
+          "resource": "Focus",
+          "evidence": "R182"
+        },
+        {
+          "className": "Magic Knight",
+          "skill": "Runebound Slash",
+          "resource": "Runic Energy",
+          "evidence": "R182"
+        },
+        {
+          "className": "Magic Knight",
+          "skill": "Fireball",
+          "resource": "Runic Energy",
+          "evidence": "R182"
+        },
+        {
+          "className": "Saint",
+          "skill": "Judgment Seal",
+          "resource": "Grace",
+          "evidence": "R182"
+        },
+        {
+          "className": "Saint",
+          "skill": "Slash",
+          "resource": "Grace",
+          "evidence": "R182"
+        }
+      ],
+      "negativeScopeCase": {
+        "className": "Hunter",
+        "skill": "Back Stab",
+        "suppliedResource": "Rage",
+        "allowedResources": [
+          "Focus",
+          "Speed Energy"
+        ],
+        "quarantined": true,
+        "reason": "exact_skill_resource_mode_pair_not_established",
+        "independentlyRetainedSkill": {
+          "skill": "Power Slash",
+          "resource": "Rage",
+          "evidence": "R182"
+        }
+      },
+      "exactReturnedSiblings": 45,
+      "completeExpectedSiblings": 45,
+      "quarantinedSkillCount": 1,
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "classToResourceMappingInferred": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
+    },
+    "boundedFiveVFiveAttackClassFixtureCoverage": {
+      "schema": "veyra.phase1.bounded_5v5_attack_class_fixture_coverage.v1",
+      "classes": [
+        "Paladin",
+        "Archer",
+        "Berserker",
+        "Mage",
+        "Warrior",
+        "Grand Mage",
+        "Assassin",
+        "Inquisitor",
+        "Cleric",
+        "Hunter",
+        "Magic Knight",
+        "Saint"
+      ],
+      "classCount": 12,
+      "cohorts": [
+        "R516",
+        "R519",
+        "R520",
+        "R521"
+      ],
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "fixtureCoverageOnly": true,
+      "classToResourceMappingInferred": false,
+      "actorLoadoutsAuthenticated": false,
+      "globalAllLegalSiblingsProven": false,
+      "completeDomains": 0,
+      "tier0RootsAdmitted": 0
     }
   }
 }
