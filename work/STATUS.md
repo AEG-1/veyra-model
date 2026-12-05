@@ -187,6 +187,14 @@ PR #62 remains open as separate draft evaluator-hardening work. Its most recent 
 
 CI [run #824](https://github.com/AEG-1/veyra-model/actions/runs/47553957666) passed 74/74 source/data hashes, all three deterministic build targets and generated output hashes/syntax, the full smoke/equivalence suite (including all retained sibling audits), and the fail-closed release-build check. PR #63 remains open and unmerged. Receipts remain Tier 1 synthetic diagnostics; root admission remains disabled; the matrix remains 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; complete domains remain 0/960; Tier 0 roots remain 0.
 
+**R551 — R188 1v1 Judgment Bash root cohort**
+
+[PR #64](https://github.com/AEG-1/veyra-model/pull/64), stacked on PR #63, adds three distinct 1v1 decision roots under R188's exact solo boundary: one combatant per side, Oath=0 before Judgment Bash and +25 after. Roots vary acting side, HP, shield, tokens and opponent resource. R514 independently reproduces the single enemy-target sibling at each root: 3 exact matches, 0 missing/extra/duplicate/unverified. CI [run #831](https://github.com/AEG-1/veyra-model/actions/runs/47554329970) passed source integrity, all deterministic builds/output hashes, full smoke/equivalence, retained sibling audits and fail-closed release check. Tier 1 only; no statistical independence or 1v1 domain-completeness claim. PR #64 is ready for review and unmerged; it depends on PR #63.
+
+**R552 — R182 Death Mark / Speed Energy 5v5 sibling cohort**
+
+[PR #65](https://github.com/AEG-1/veyra-model/pull/65), stacked on PR #64 and PR #63, audits the R182 Death Mark pair: Assassin kit membership, Speed Energy=0 at action start, +25 after, max 100, 5v5 only. Three distinct 5v5 roots span both acting sides, distinct actors, HP, shields, tokens and initiative orders. Each root binds ten Tier 1 actor manifests and independently reconstructs all five living enemy target siblings through R514: 15 exact sibling matches, 0 missing/extra/duplicate/unverified. Wrong Oath and unsupported 1v1 controls remain excluded. CI [run #835](https://github.com/AEG-1/veyra-model/actions/runs/47554732301) passed source integrity, deterministic builds/output hashes, full smoke/equivalence and final fail-closed release check. Death Mark's separate poison/mark rider lifecycle is not proven by this candidate audit. Tier 1 only; no statistical independence or 5v5 domain-completeness claim. PR #65 is ready for review and unmerged; it depends on PR #64, which depends on PR #63.
+
 **Issue #5 — remaining root-provider work**
 
 1. Finish Engine-owned, actor-bound inventory/availability for arbitrary synthetic actors; never generalize viewer-only `me.skills` to teammates/opponents.
