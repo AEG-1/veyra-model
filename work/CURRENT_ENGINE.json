@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r543_killer_instinct_r182_audit_validated_merged_main",
+  "status": "phase1_r544_venom_rend_r182_audit_pr_open",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,10 +127,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R544 Venom Rend R182 audit: exact 5v5 Speed Energy scope (2 recorded pairs / 2 unique matches; zero→25; 8 token cost), three Tier 1 synthetic roots and independent living-enemy candidate sibling enumeration, wrong-resource / 1v1 quarantine, plus direct Engine formula probes for 3% target max HP unpoisoned and 6% when poisoned, confirming noBarBonus prevents the full-bar class bonus. Keep all claims confined to this small pair sample and Tier 1. In parallel, pursue canonical 174-row matrix evidence and root/provider actor provenance; leave Heal/Aegis trigger unknowns quarantined.",
+  "nextWorkItem": "R544 is active on work/r544-venom-rend-r182-audit. Validate the smoke-registered R182 Venom Rend test: exact 5v5 Speed Energy scope (two recorded pairs / two unique matches; zero→25; 8-token cost), three positive Tier 1 synthetic roots / 15 target siblings, wrong-resource and 1v1 quarantine, direct Engine 3% target-max-HP damage unpoisoned / 6% poisoned, and the noBarBonus full-resource boundary for Assassin's 2× class bar bonus with a false-flag positive control. Do not generalize the small R182 sample, infer class-to-resource mapping or qualify Tier 0. Parallel work: close only exact matrix rows supported by canonical evidence; strengthen actor provenance, native scheduler binding, root ancestry/independence and feature-boundary evidence; keep Heal/Aegis triggers quarantined.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_validated_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_r542_mirror_aegis_validated_merged_main_r543_killer_instinct_validated_merged_main_r544_venom_rend_in_progress",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -3147,6 +3147,62 @@
       "prHeadValidationRunId": 47547628674,
       "postMergeValidationRunId": 47547702223,
       "mergeCommitSha": "bcda20c114c7782b728062e29cfcc3e92be345c7"
+    },
+    "r182VenomRendAuditR544": {
+      "schema": "veyra.r544.venom_rend_r182_target_max_hp_audit.v1",
+      "status": "in_progress_validation_pending",
+      "branch": "work/r544-venom-rend-r182-audit",
+      "testPath": "tests/independent-sibling-audit-venom-rend-r182-r544.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "plannedExactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Venom Rend",
+        "className": "Assassin",
+        "resourceName": "Speed Energy",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 8,
+        "recordedPairs": 2,
+        "uniqueMatches": 2,
+        "evidence": "R182"
+      },
+      "wrongResourceRoot": {
+        "resource": "Focus",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "damageRider": {
+        "targetMaxHpDamage": 0.03,
+        "poisonedTargetMaxHpDamage": 0.06,
+        "noBarBonus": true
+      },
+      "noBarBonusBoundary": {
+        "className": "Assassin",
+        "barBonus": 2,
+        "fullResourceFormulaOnlyProbe": true,
+        "positiveControlOverridesNoBarBonus": false
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "classToResourceMappingInferred": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true,
+      "pullRequest": 57,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/57",
+      "featureBranchValidationRunId": 47548025857
     }
   }
 }
