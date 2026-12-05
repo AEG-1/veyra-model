@@ -1358,15 +1358,61 @@
         const rootClusters = new Set(rows.map(row => row.cluster)).size;
         const positives = rows.reduce((sum, row) => sum + row.y, 0);
         const negatives = rows.length - positives;
-        const metrics = summarizeWprMetricsV2(rows);
-        const rawMetrics = summarizeWprMetricsV2(rows.map((row,index) => ({
-          y: row.y, p: group.rows[index].rawP, cluster: row.cluster
-        })));
+        const prevalence = rows.length ? positives / rows.length : null;
         const eligible = rows.length >= 5000 && rootClusters >= 500;
-        if (!eligible) return Object.freeze({ stratumId: group.stratumId, status: 'descriptive_only',
-          eligible: false, qualified: null, outcomeCount: rows.length, rootClusterCount: rootClusters,
-          positives, negatives, prevalence: metrics.prevalence, metrics, rawMetrics, bootstrap: null,
-          reason: 'stratum is below the 5,000-outcome or 500-root-cluster qualification floor' });
+        const rawRows = rows.map((row,index) => ({
+          y: row.y, p: group.rows[index].rawP, cluster: row.cluster
+        }));
+        const describe = sourceRows => {
+          const fixed20 = summarizeRows(sourceRows, 20);
+          const fixed50 = summarizeRows(sourceRows, 50);
+          const adaptive20 = summarizeAdaptiveTieSafeBinsV2(sourceRows, 20);
+          const adaptive50 = summarizeAdaptiveTieSafeBinsV2(sourceRows, 50);
+          const logLossBaseline = prevalence > 0 && prevalence < 1
+            ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence)) : null;
+          return Object.freeze({
+            count: sourceRows.length, positives, negatives, prevalence,
+            eceFixed20: fixed20.ece, eceFixed50: fixed50.ece,
+            eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
+            brier: fixed50.brier, brierBaseline: fixed50.prevalenceBaselineBrier,
+            brierSkillScore: fixed50.brierSkillScore,
+            logLoss: fixed50.logLoss, logLossBaseline,
+            logLossSkillScore: logLossBaseline > 0 ? 1 - fixed50.logLoss / logLossBaseline : null,
+            rocAuc: fixed50.auc,
+            averagePrecision: fixed50.averagePrecision,
+            averagePrecisionSkill: prevalence < 1 && Number.isFinite(fixed50.averagePrecision)
+              ? (fixed50.averagePrecision - prevalence) / (1 - prevalence) : null,
+            calibrationSlope: Number.isFinite(fixed50.calibrationSlope) ? fixed50.calibrationSlope : null,
+            calibrationIntercept: Number.isFinite(fixed50.calibrationIntercept) ? fixed50.calibrationIntercept : null,
+            absCalibrationIntercept: Number.isFinite(fixed50.calibrationIntercept)
+              ? Math.abs(fixed50.calibrationIntercept) : null,
+            calibrationFitConverged: fixed50.calibrationFitConverged === true,
+            fixed20Reliability: fixed20.reliabilityBins,
+            fixed50Reliability: fixed50.reliabilityBins,
+            adaptive20Reliability: adaptive20.reliabilityBins,
+            adaptive50Reliability: adaptive50.reliabilityBins,
+            adaptive20Binning: adaptive20.binning,
+            adaptive50Binning: adaptive50.binning,
+            qualificationStatus: 'descriptive_only'
+          });
+        };
+        if (!eligible) {
+          let metrics, rawMetrics;
+          try {
+            metrics = describe(rows);
+            rawMetrics = describe(rawRows);
+          } catch (error) {
+            metrics = Object.freeze({ count: rows.length, positives, negatives, prevalence,
+              descriptiveMetricsUnavailable: true, reason: error?.code || error?.message || 'metric error' });
+            rawMetrics = Object.freeze({ ...metrics });
+          }
+          return Object.freeze({ stratumId: group.stratumId, status: 'descriptive_only',
+            eligible: false, qualified: null, outcomeCount: rows.length, rootClusterCount: rootClusters,
+            positives, negatives, prevalence, metrics, rawMetrics, bootstrap: null,
+            reason: 'stratum is below the 5,000-outcome or 500-root-cluster qualification floor' });
+        }
+        const metrics = summarizeWprMetricsV2(rows);
+        const rawMetrics = summarizeWprMetricsV2(rawRows);
         const aucApplicable = positives >= 500 && negatives >= 500;
         const bootstrap = clusterBootstrapWprV2(rows, { replicates: V2_WPR_THRESHOLDS.bootstrapReplicates,
           seed: `veyra-locked05-wpr-v2-subgroup-${group.stratumId}` });
