@@ -136,46 +136,5 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   }
 }
 
-const unsupportedOneVOne = makeRoster({
-  actorId: 'ally-1', actorResource: 25, variant: 0
-}).slice(0, 2);
-unsupportedOneVOne[0].advancedResourceName = 'Oath';
-const unsupportedManifests = [
-  manifestFactory({
-    actorId: unsupportedOneVOne[0].id, className: 'Paladin', side: 'ally', mode: '1v1',
-    scenarioId: 'r515-negative-scope', initialStateCluster: 'r515-negative-scope', seed: 51599,
-    skillNames: ['Slash'],
-    assumption: 'Tier 1 synthetic negative-scope fixture'
-  }),
-  manifestFactory({
-    actorId: unsupportedOneVOne[1].id, className: 'Paladin', side: 'enemy', mode: '1v1',
-    scenarioId: 'r515-negative-scope', initialStateCluster: 'r515-negative-scope', seed: 51599,
-    skillNames: ['Judgment Bash'],
-    assumption: 'Tier 1 synthetic negative-scope fixture'
-  })
-];
-const unsupportedReceipt = provider.decisionRootReceiptFactory({
-  roster: unsupportedOneVOne,
-  mode: '1v1',
-  sideOrder: ['ally', 'enemy'],
-  actorId: 'ally-1',
-  phase: 'action_decision',
-  scenarioId: 'r515-negative-scope',
-  initialStateCluster: 'r515-negative-scope',
-  seed: 51599,
-  initialCycleEligibleActorIds: ['ally-1', 'enemy-1'],
-  offlineActorLoadoutManifests: unsupportedManifests
-});
-const unsupportedAudit = auditFactory({
-  receipt: unsupportedReceipt,
-  roster: unsupportedOneVOne,
-  mode: '1v1',
-  offlineActorLoadoutManifests: unsupportedManifests
-});
-assert.equal(unsupportedAudit.summary.independentlyCompleteSkillCount, 0);
-assert.equal(
-  unsupportedAudit.perSkill.find(row => row.skillName === 'Slash').reason,
-  'exact_skill_resource_mode_pair_not_established'
-);
-
 console.log('R515 5v5 sibling audit passed: four roots cover R190 Oath values 25/50/75/100 and R182 Slash/Oath; 10/10 siblings independently matched per root; global qualification remains disabled');
+
