@@ -532,7 +532,30 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
   return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
 }
 
-function applyWprCalibration(function evaluateCalibratedWpr({ model, calibration, rollouts }) {
+function applyWprCalibration(rawProbability, calibration) {
+  const x = probabilityLogit(rawProbability);
+  if (calibration.kind === 'cluster_cross_fitted_identity_fallback'
+      || calibration.kind === 'cluster_heldout_identity_fallback') return rawProbability;
+  if (calibration.kind === 'cluster_cross_fitted_isotonic'
+      || calibration.kind === 'cluster_heldout_isotonic') {
+    const knots = calibration.knots;
+    if (!Array.isArray(knots) || !knots.length) fail('isotonic WPR calibration knots are missing');
+    if (x <= knots[0].x) return knots[0].p;
+    if (x >= knots[knots.length - 1].x) return knots[knots.length - 1].p;
+    let rightIndex = 1;
+    while (rightIndex < knots.length && knots[rightIndex].x < x) rightIndex++;
+    const left = knots[rightIndex - 1], right = knots[rightIndex];
+    const span = right.x - left.x;
+    const fraction = span > 0 ? (x - left.x) / span : 0;
+    return Math.min(1 - 1e-6, Math.max(1e-6, left.p + fraction * (right.p - left.p)));
+  }
+  if (!['cluster_cross_fitted_platt','cluster_heldout_platt'].includes(calibration.kind)) {
+    fail('unsupported WPR calibration kind');
+  }
+  return logisticSigmoid(calibration.coefficients.intercept + calibration.coefficients.slope * x);
+}
+
+function evaluateCalibratedWpr({ model, calibration, rollouts }) {
   // The existing evaluator remains the authority for policy identity, terminal
   // provenance, and train/evaluation root disjointness.
   const raw = Learning.evaluateWpr({ model, rollouts });
