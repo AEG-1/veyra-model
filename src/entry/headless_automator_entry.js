@@ -1408,38 +1408,83 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
       } else {
         const targetSpecs = targets.map(unit => ({ targetId: String(unit.id) }));
         const envelopes = [];
+        let callbackInvocation = 0;
+        const expectedBindingFields = [
+          'decisionKey', 'decisionStateSha256', 'invocation', 'providerId',
+          'providerConfigSha256', 'callbackKind', 'callbackInvocation', 'requestSha256'
+        ].sort();
+        const normalizeCallbackHashValue = (value, active = new WeakSet()) => {
+          if (value === undefined) return { $veyraType: 'undefined' };
+          if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+          if (typeof value === 'number') {
+            if (!Number.isFinite(value)) throw new TypeError('independent envelope request contains a non-finite number');
+            return value;
+          }
+          if (typeof value !== 'object') throw new TypeError('independent envelope request contains an unsupported value');
+          if (active.has(value)) throw new TypeError('independent envelope request contains a circular reference');
+          const prototype = Object.getPrototypeOf(value);
+          if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+            throw new TypeError('independent envelope request contains a non-plain object');
+          }
+          active.add(value);
+          const normalized = Array.isArray(value)
+            ? value.map(item => normalizeCallbackHashValue(item, active))
+            : Object.fromEntries(Object.keys(value).sort().map(key => [
+              key, normalizeCallbackHashValue(value[key], active)
+            ]));
+          active.delete(value);
+          return normalized;
+        };
         for (let index = 0; index < targetSpecs.length; index += 1) {
-          const targetSpec = targetSpecs[index];
-          const binding = {
-            callbackKind: 'actionEnvelopeProvider',
-            decisionKey: receipt.decisionBinding.decisionKey,
-            decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
-            invocation: index,
-            requestSha256: hashOfflineSelfPlayValueR500({
-              actorId, skillName, targetId: targetSpec.targetId,
-              decisionStateSha256: receipt.decisionBinding.decisionStateSha256
-            })
+          const target = targets[index];
+          const targetSpec = {
+            targetId: targetSpecs[index].targetId,
+            targetIds: [],
+            targetCount: undefined,
+            targetEvidence: 'R514 independent reconstruction: every living, non-vacant opponent in the complete roster is enumerated exactly once',
+            targetMetadata: undefined
           };
-          const envelope = actionEnvelopeProvider({
-            roster,
-            actor,
-            skill,
-            targetSpec: {
-              ...targetSpec,
-              targetIds: [],
-              targetCount: undefined,
-              targetMetadata: undefined
-            },
+          const envelopeRequest = {
+            roster: structuredClone(roster),
+            actor: structuredClone(actor),
+            skill: structuredClone(skill),
+            target: structuredClone(target),
+            targetSpec: structuredClone(targetSpec),
+            currentViewerSkillDescriptor: null
+          };
+          const callbackKind = 'actionEnvelopeProvider';
+          const canonicalRequest = normalizeCallbackHashValue({ callbackKind, request: envelopeRequest });
+          const binding = {
+            ...structuredClone(receipt.decisionBinding),
+            callbackKind,
+            callbackInvocation: callbackInvocation++,
+            requestSha256: hashOfflineSelfPlayValueR500(canonicalRequest)
+          };
+          const envelopeResult = actionEnvelopeProvider({
+            ...envelopeRequest,
             context: {
               mode: modeLabel === '1v1' ? 'solo' : 'team',
-              runtimeProviderCallbackBinding: binding
+              runtimeProviderCallbackBinding: structuredClone(binding)
             }
           });
+          const echoedBinding = envelopeResult?.decisionBinding;
+          const echoedKeys = echoedBinding && typeof echoedBinding === 'object' && !Array.isArray(echoedBinding)
+            ? Object.keys(echoedBinding).sort() : [];
+          const bindingMismatch = !echoedBinding
+            || JSON.stringify(echoedKeys) !== JSON.stringify(expectedBindingFields)
+            || expectedBindingFields.some(field => echoedBinding[field] !== binding[field]);
+          if (bindingMismatch) {
+            quarantineReason = 'canonical_action_envelope_decision_binding_echo_mismatch';
+            break;
+          }
+          const { decisionBinding: ignoredDecisionBinding, ...envelope } = envelopeResult;
           envelopes.push(envelope);
         }
         const unresolvedEnvelope = envelopes.find(envelope => envelope?.status === 'unresolved'
           || !envelope || typeof envelope !== 'object'
-          || !envelope.tokenTransition || typeof envelope.turnBonus !== 'number');
+          || !Object.hasOwn(envelope, 'resourceTransition')
+          || !Object.hasOwn(envelope, 'tokenTransition')
+          || !Number.isFinite(envelope.turnBonus));
         if (unresolvedEnvelope) {
           quarantineReason = 'canonical_action_envelope_has_unresolved_inputs';
         } else {
@@ -1491,16 +1536,19 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
         if (count > wanted) {
           const extraCount = count - wanted;
           for (let i = 0; i < extraCount; i += 1) {
-            const row = { skillName, signature: JSON.parse(key) };
-            extraCandidates.push(row);
-            if (count > 1 && wanted > 0) duplicateCandidates.push(row);
+            extraCandidates.push({ skillName, signature: JSON.parse(key) });
           }
+        }
+        const duplicateCount = Math.max(0, count - Math.max(1, wanted));
+        for (let i = 0; i < duplicateCount; i += 1) {
+          duplicateCandidates.push({ skillName, signature: JSON.parse(key) });
         }
       }
 
+      const signatureKeys = new Set([...expectedCounts.keys(), ...actualCounts.keys()]);
       matched = expected.length === actual.length
-        && expectedKeys.every(key => actualKeys.includes(key))
-        && actualKeys.every(key => expectedKeys.includes(key));
+        && [...signatureKeys].every(key =>
+          (expectedCounts.get(key) || 0) === (actualCounts.get(key) || 0));
     }
     if (quarantineReason) {
       // Quarantined domains are explicitly unverified, never counted as
@@ -1518,7 +1566,17 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
 
   const unexpectedSkillActions = receipt.legalActions.filter(action => !skillNames.includes(String(action.skill?.name ?? '')))
     .map(actionSignature);
-  for (const action of unexpectedSkillActions) extraCandidates.push({ skillName: action.skillName, signature: action });
+  const unexpectedActionCounts = new Map();
+  for (const action of unexpectedSkillActions) {
+    const key = signatureKey(action);
+    unexpectedActionCounts.set(key, (unexpectedActionCounts.get(key) || 0) + 1);
+    extraCandidates.push({ skillName: action.skillName, signature: action });
+  }
+  for (const [key, count] of unexpectedActionCounts) {
+    for (let duplicate = 1; duplicate < count; duplicate += 1) {
+      duplicateCandidates.push({ skillName: JSON.parse(key).skillName, signature: JSON.parse(key) });
+    }
+  }
   const payload = {
     schema: 'veyra.r514.independent_legal_sibling_audit.v1',
     evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
