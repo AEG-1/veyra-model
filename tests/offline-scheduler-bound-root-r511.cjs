@@ -97,9 +97,16 @@ assert.throws(() => receiptFactory({
 assert.throws(() => receiptFactory({
   ...rootArgs, phase: ''
 }), /explicit decision phase/);
-assert.throws(() => receiptFactory({
+const reversedSideOrder = receiptFactory({
   ...rootArgs, sideOrder: ['enemy', 'ally']
-}), /sideOrder/);
+});
+assert.deepEqual(reversedSideOrder.initiative.order, ['enemy-1', 'ally-1']);
+assert.notEqual(
+  reversedSideOrder.decisionBinding.decisionStateSha256,
+  receipt.decisionBinding.decisionStateSha256,
+  'explicit side order is included in the Engine decision-state digest'
+);
+assert.match(receipt.provenance.decisionPhaseEvidence, /not inferred/);
 assert.throws(() => receiptFactory({
   ...rootArgs, offlineActorLoadoutManifests: [manifests[0]]
 }), /exactly one manifest for every roster actor/);
