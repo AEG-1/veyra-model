@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r557_validated_pr70_draft_open_unmerged",
+  "status": "phase1_r558_validated_pr71_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by reconciling the remaining class × mode action-envelope rows and exact rider/target prerequisites, prioritizing unresolved Heal/support target identity and event-time outcome inputs, and any actor-bound availability or scheduler gaps. Do not repeat settled audits without a falsifiable question; retain R182/R188/R189/R190 pair receipts as Tier 1. R556 now has three separately named root clusters, six distinct decision-state receipts and 30 exact Warrior Aura/Rage siblings; R557 adds three Brand of Guilt/Zeal positive roots, 15 exact siblings and the source-defined applier-owned mark lifecycle. These are structural/synthetic diagnostics only, not statistical independence or canonical class/resource evidence. PRs #63–#70 remain open/unmerged. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by independently deriving only source-supported actor-bound recipient/target semantics and event-time outcome inputs for remaining Heal/support domains, while preserving unknowns when rule provenance is absent. R558 now pins nine synthetic Heal roots across Cleric/Inquisitor/Saint: R189 advanced-resource readiness is not_applicable and resourceTransition is null; event-time multiplier knownness and target-boundary canaries fail closed; R514 quarantines a plausible injected Heal candidate. It does not close any Heal rows. Next prioritize support recipient-set and event-trigger lifecycle gaps that can be reconstructed from canonical rules, rather than repeating routine attack/resource pairs. Keep the 174-row matrix at 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved, 0/960 complete domains, 0 Tier0 roots. No model training/calibration/qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Continue explicit actor-bound acceptance across exact supported domains; prioritize unresolved Heal/support recipient identity and event-time outcomes rather than repeating settled R182 pairs.",
+        "next": "Derive actor-bound support target/recipient rules only from canonical source; current-viewer me.skills target descriptors cannot establish teammate/opponent inventories or arbitrary-actor target semantics. Keep Heal inputs/targets unresolved absent independent provenance.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Keep the 174-row ledger at 0/6/90/78. Reconcile exact unresolved Heal/support target and effect prerequisites, and 1v1-specific mode/resource gaps; do not promote R182 Tier 1 receipts or reference kits."
+        "next": "Maintain 174-row baseline 0/6/90/78. All six Heal rows remain unresolved after R558; target-type/recipient policy and state-derived pre_poison Heal multiplier composition lack independent canonical derivation. Next inspect support recipient sets and event/lifecycle prerequisites."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3573,7 +3573,7 @@
     },
     "r556SeparatedRootClusterReceipts": {
       "schema": "veyra.r556.separated_root_cluster_receipts.v1",
-      "status": "validated_in_descendant_run_r557_859",
+      "status": "validated_descendant_ci_pr69_ready_open_unmerged",
       "pullRequest": 69,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/69",
       "branch": "work/phase1-r556-separate-root-cluster-receipts",
@@ -3612,11 +3612,12 @@
       "latestValidatedCommitSha": "c1aee2d344fa135ff3925977f58a803198b99290",
       "latestValidatedRunId": 47557453070,
       "latestValidatedRunNumber": 859,
-      "latestValidatedConclusion": "success_on_descendant_branch_with_R556_ancestry"
+      "latestValidatedConclusion": "success_on_descendant_branch_with_R556_ancestry",
+      "reviewStatus": "ready_for_review"
     },
     "r557BrandOfGuiltMarkLifecycle": {
       "schema": "veyra.r557.brand_of_guilt_r182_mark_lifecycle_audit.v1",
-      "status": "validated_code_head_pr_open_draft",
+      "status": "validated_latest_head_ci_pr70_ready_open_unmerged",
       "pullRequest": 70,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/70",
       "branch": "work/phase1-r557-brand-of-guilt-mark-lifecycle",
@@ -3660,6 +3661,74 @@
         "sourceHashes": "74/74 passed",
         "deterministicBuilds": "all targets passed",
         "smokeEquivalence": "passed including R556 and R557",
+        "releaseBuildFailClosed": "passed",
+        "legacyMonolith": "skipped_not_committed"
+      },
+      "reviewStatus": "ready_for_review"
+    },
+    "r558HealEventTimeBoundary": {
+      "schema": "veyra.r558.heal_event_time_boundary.v1",
+      "status": "validated_code_head_pr71_draft_pending_latest_head_ci",
+      "branch": "work/phase1-r558-heal-input-boundary",
+      "testPath": "tests/phase1-r558-heal-event-time-boundary.cjs",
+      "mode": "5v5",
+      "rootCount": 9,
+      "classes": [
+        "Cleric",
+        "Inquisitor",
+        "Saint"
+      ],
+      "actorSides": [
+        "ally",
+        "enemy"
+      ],
+      "cases": [
+        "missing_multiplier",
+        "explicit_null_multiplier",
+        "zero_multiplier",
+        "negative_multiplier",
+        "coercible_string_multiplier",
+        "incomplete_flag",
+        "wrong_multiplier_stage",
+        "missing_evidence",
+        "complete_shaped_caller_multiplier_without_target_rule"
+      ],
+      "r189": {
+        "tokenCost": 5,
+        "advancedResourceFormulaFields": false,
+        "matchingAdvancedResourceEvents": 0,
+        "resourceReadiness": "not_applicable",
+        "resourceTransition": null
+      },
+      "healMultiplier": {
+        "requiredType": "finite_positive_number",
+        "completeFlag": true,
+        "stage": "pre_poison",
+        "evidenceRequired": true,
+        "callerAssertionIsNotIndependentDerivation": true
+      },
+      "targetDomain": {
+        "targetTypeEstablished": false,
+        "recipientPolicyEstablished": false,
+        "adversarialSelfTargetInjected": true,
+        "r514Status": "quarantined",
+        "unverifiedCandidateCount": 1
+      },
+      "healActionCandidatesEmittedAcrossNineRoots": 0,
+      "healMatrixRowsClosed": 0,
+      "allSixHealRowsRemainUnresolved": true,
+      "classLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "codeHeadSha": "fa5394c14ee58977d6f87dbf34dad49de9fa07a6",
+      "validation": {
+        "runId": 47557942006,
+        "runNumber": 875,
+        "conclusion": "success",
+        "sourceHashes": "74/74 passed",
+        "deterministicBuilds": "all targets passed",
+        "smokeEquivalence": "passed including R558 and retained suites",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
       }
