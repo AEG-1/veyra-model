@@ -66,12 +66,34 @@ const offlineSelfPlaySkillRulesR500 = __require('src/core/skill_rules.js');
 const offlineSelfPlayAegisR500 = __require('src/actions/aegis_recipient_sets_shared_r448.js');
 const offlineSelfPlaySkillBookR500 = offlineSelfPlaySkillRulesR500.skillBook();
 const OFFLINE_SELFPLAY_PROVIDER_ID_R500 = 'veyra-r504-offline-selfplay-native-inventory-provider-v1';
+const OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500 = Object.freeze([
+  Object.freeze({ className: 'Cleric', skillName: 'Revive' }),
+  Object.freeze({ className: 'Saint', skillName: 'Revive' }),
+  Object.freeze({ className: 'Inquisitor', skillName: 'Revive' })
+]);
+const OFFLINE_SELFPLAY_CLASS_KIT_MEMBERSHIPS_R500 = Object.entries(offlineSelfPlaySkillBookR500.kits)
+  .flatMap(([className, skillNames]) => skillNames.map(skillName => ({ className, skillName })));
+const OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500 = Object.freeze({
+  schema: 'veyra.r508.offline_inventory_evidence_scope.v1',
+  source: 'data/skill_book.json',
+  classification: 'reference_only_mixed_capture_scope',
+  classCount: Object.keys(offlineSelfPlaySkillBookR500.kits).length,
+  classSkillMembershipCount: OFFLINE_SELFPLAY_CLASS_KIT_MEMBERSHIPS_R500.length,
+  captureAuditedMembershipCount: OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500.length,
+  referenceOnlyMembershipCount: OFFLINE_SELFPLAY_CLASS_KIT_MEMBERSHIPS_R500.length
+    - OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500.length,
+  captureAuditedMemberships: OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500,
+  actorLoadoutAuthenticated: false,
+  tier0Eligible: false,
+  note: 'The skill_book.json source note identifies only Cleric/Saint/Inquisitor Revive memberships as capture-audited; all other class/skill membership cells remain reference data unless separately audited.'
+});
 const OFFLINE_SELFPLAY_CONFIG_R500 = Object.freeze({
   schema: 'veyra.r504.offline_selfplay_native_inventory_provider_config.v1',
   providerId: OFFLINE_SELFPLAY_PROVIDER_ID_R500,
   engineLineage: 'R500 cumulative Engine plus R501 offline inventory, R502 canonical attack/Revive targets, R503 canonical Aegis recipient sets, and R504 R187/R443 Sanctified Breach support-envelope regression validation',
   activePlanId: 'VEYRA-OPERATING-PLAN-06',
-  inventoryRule: 'exact canonical skillBook.kits[actor.class]; Engine decisionKey and decisionStateSha256 bind each actor/roster invocation',
+  inventoryRule: 'complete enumeration of the embedded skill_book.json reference class kit only; 3 of 87 class/skill memberships are capture-audited (Cleric/Saint/Inquisitor Revive), 84 remain reference-only; not an authenticated actor loadout and not Tier 0 eligible',
+  inventoryEvidenceScope: OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500,
   resourceRule: 'no class-to-resource inference; exact native R182/R187/R188/R189/R190 pairs only; missing identity is unknown',
   targetingRule: 'canonical atk maps to enemy; revive maps to ally_dead; Aegis uses exact R448 recipient sets; Sanctified Breach count-only targetCount and five-recipient set are enforced by native R443 envelope under exact R187 5v5 Grace/Zeal resource-zero scope; Heal self-versus-ally remains descriptor-dependent and manifest-gated; no browser layout/button-derived targets',
   actionEnvelopeRule: 'R447/R453 native actor/roster/event-time envelope implementation; no viewer inventory or page identity input',
@@ -154,14 +176,17 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
     if (matches.length !== 1 || matches[0].class !== actor.class) {
       throw new TypeError('offline inventory actor/class must occur exactly once in the decision roster');
     }
+    // The catalog complete flag means this entire embedded reference list is enumerated.
+    // It does not authenticate the actor's actual known/equipped skills. The source note
+    // capture-audits only three membership cells; the other 84 remain reference-only.
     const kit = skillBook.kits[actor.class];
     if (!Array.isArray(kit) || kit.length === 0 || new Set(kit).size !== kit.length
         || kit.some(name => offlineSelfPlaySkillRulesR500.getSkill(name)?.name !== name)) {
-      throw new TypeError(`canonical skill kit is incomplete or invalid for ${String(actor.class)}`);
+      throw new TypeError(`embedded reference class kit is incomplete or invalid for ${String(actor.class)}`);
     }
     return {
       complete: true,
-      evidence: `R500 data/skill_book.json canonical class kit ${actor.class}; decisionKey=${decisionKey}; decisionStateSha256=${decisionStateSha256}; providerConfigSha256=${OFFLINE_SELFPLAY_CONFIG_SHA256_R500}`,
+      evidence: `R500 data/skill_book.json reference class kit ${actor.class}; complete=true means complete enumeration of this embedded reference list only, not an authenticated actor loadout; capture-audited memberships=3/87 (Cleric/Saint/Inquisitor Revive), reference-only memberships=84/87; tier0Eligible=false; decisionKey=${decisionKey}; decisionStateSha256=${decisionStateSha256}; providerConfigSha256=${OFFLINE_SELFPLAY_CONFIG_SHA256_R500}`,
       skillNames: kit.slice()
     };
   };
@@ -346,6 +371,7 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
     providerId: { value: OFFLINE_SELFPLAY_PROVIDER_ID_R500, enumerable: true },
     providerConfigSha256: { value: OFFLINE_SELFPLAY_CONFIG_SHA256_R500, enumerable: true },
     providerConfig: { value: OFFLINE_SELFPLAY_CONFIG_R500, enumerable: true },
+    inventoryEvidenceScope: { value: OFFLINE_SELFPLAY_INVENTORY_EVIDENCE_SCOPE_R500, enumerable: true },
     targetTypeManifestFactory: { value: createVeyraOfflineSelfPlayTargetTypeManifestR501, enumerable: true },
     nativeProvider: { value: native, enumerable: false },
     rootAdmission: { value: Object.freeze({ tier0RootsAdmitted: 0, rootAdmissionEnabled: false,

@@ -17,7 +17,7 @@ R508 is the latest locally verified cumulative Engine: 12,785,202 bytes, SHA-256
 
 The maintained source is organized as 74 checksum-pinned modules across `src/`, `runtime/`, `training/`, `research/`, `data/` and `ui/`. The compact R455 model is separated from training code; full R455/R457 audit receipts and generated build outputs stay outside the source tree. The browser decision kernel is a 907,353-byte library, **not** a finished userscript.
 
-This branch imports the modular source into canonical repository paths and adds CI checks for source integrity, builds and smoke tests. Do not treat the checkout as independently reproduced until those checks pass. The original 12.8 MB monolith is not committed as a competing Engine snapshot.
+The modular source is merged into canonical repository paths. GitHub Actions independently passed all 74 source hashes, all three deterministic build targets, output hash checks and the modular smoke/equivalence suite on `main`. The original 12.8 MB monolith is not committed as a competing Engine snapshot; its original 107/107 fast and 76/76 slow suites remain locally recorded and were not replayed in GitHub Actions. This is a reproducible modular build, not a complete userscript or production release.
 
 ## Permanent boundaries
 
