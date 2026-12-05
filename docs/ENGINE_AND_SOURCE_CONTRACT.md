@@ -1,6 +1,6 @@
-# VEYRA Engine architecture and source contract
+# VEYRA Engine architecture and deferred Gate D source contract
 
-**Authority:** root [Operating Plan 06](../PLAN.md), SHA-256 `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`, is the sole requirements and qualification authority. This page is a compact implementation reference; it does not alter the Plan or independently establish live-server behavior.
+**Authority:** root [Operating Plan 06](../PLAN.md), SHA-256 `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`, is the sole requirements and qualification authority. **Scheduling: deferred reference, not the current work queue.** This page records client/API and source-provenance contracts for later adapter hardening and Gate D. It must not be used to postpone Phase 1 offline synthetic work. Plan 06 §2.10 says synthetic work does not wait for captures; use fixed canonical rules and complete known synthetic state, label assumptions/unknowns, and continue independent rows. The pinned dataset is not opened until Gate D, which follows Gate P.
 
 ## Product and logical architecture
 
@@ -15,9 +15,9 @@ VEYRA is one deterministic-first, headless decision Engine. The logical boundari
 
 The Engine supports 1v1 and 5v5 and three distinct controller compositions: Engine vs game-managed Defense AI; Engine actor with game-managed teammates vs Defense AI; and Engine vs Engine. Strategic Move chooses actions; WPR predicts outcomes.
 
-## Source authority order
+## Live adapter / Gate D source authority order
 
-Use evidence in this order:
+Use evidence in this order when implementing the live adapter or Gate D source verification. This order does not make an authenticated live actor payload a prerequisite for synthetic Phase 1 roots:
 
 1. Canonical game rules and native Engine state/reducers/providers/schedulers define mechanics, legality, targets, costs and transitions.
 2. An authenticated, same-response state payload supplies the current actor identity, decision-time state and that actor's server-returned skill inventory.
@@ -26,7 +26,7 @@ Use evidence in this order:
 
 A test, UI affordance or historical action is not a substitute for the relevant canonical rule and complete decision-time state.
 
-## Recorded game API contract
+## Deferred reference: recorded game API contract (adapter / Gate D)
 
 The captured client source describes these endpoints. This is a source-derived contract, not evidence that a live endpoint was called or re-verified in this repository.
 
@@ -54,7 +54,7 @@ The recorded client requires a cryptographically generated 32-hex-character requ
 
 Preserve `match.auto_play`, `match.party_auto_play`, `viewer.can_act`, `viewer.can_toggle_auto`, `viewer.is_spectator` and `viewer.is_party_leader` with their response context. These fields have distinct presentation/control meanings; none except explicit team-leader true is a team request-authority input. Button state and autoplay state do not define canonical legality.
 
-## Cursor, event and capture provenance
+## Deferred reference: cursor, event and capture provenance (Gate D)
 
 - Bind a state GET to endpoint, `match_id`, `since_log_id`, `fresh=1`, side/mode and exact page `USER_ID` type/value.
 - Hash raw response bytes before parsing. Validate response match identity, roster identity and same-response `me`/roster reconciliation.
@@ -71,4 +71,4 @@ The preserved UI contract is interaction semantics: represented actor, turn owne
 
 - Original LOCKED-05 source plan SHA-256: `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
 - Operating Plan 06 SHA-256: `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`.
-- Game endpoint/API semantics and R496/R497 intake behavior are derived from the supplied source-contract records. The intake self-tests are synthetic; the recorded intake contains zero raw HAR/JSON captures, zero manifest-backed identity snapshots, zero cursor-linked source matches and zero Tier 0 roots.
+- Game endpoint/API semantics and R496/R497 intake behavior are derived from the supplied source-contract records. The intake self-tests are synthetic; the recorded intake contains zero raw HAR/JSON captures, zero manifest-backed identity snapshots and zero cursor-linked source matches. Those are Gate D/source-verification inputs, not a Phase 1 blocker. Tier 0 roots are currently zero because complete action-domain/root acceptance has not yet been completed; absence of live captures is not the reason to pause offline work.
