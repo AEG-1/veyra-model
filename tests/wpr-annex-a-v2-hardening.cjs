@@ -377,7 +377,7 @@ function makeEvidenceRow(index, overrides = {}) {
   const subgroupManifest = { ...subgroupCore, sha256: digest(subgroupCore) };
   const normalizedFinalRows = finalRows.map(row => ({ ...row, unclippedP: row.p }));
   const subgroup = gate.evaluateWprSubgroupsV2({
-    predeclaredStrataIds: ['all'],
+    predeclaredStrataIds: ['archer-class'],
     subgroups: [{ stratumId: 'archer-class', rows: finalRows }],
     subgroupManifest,
     finalHoldoutRows: normalizedFinalRows,
@@ -389,7 +389,7 @@ function makeEvidenceRow(index, overrides = {}) {
   const altered = finalRows.map(row => ({ ...row }));
   altered[0].p = 0.99;
   assert.throws(() => gate.evaluateWprSubgroupsV2({
-    predeclaredStrataIds: ['all'],
+    predeclaredStrataIds: ['archer-class'],
     subgroups: [{ stratumId: 'archer-class', rows: altered }],
     subgroupManifest,
     finalHoldoutRows: normalizedFinalRows,
