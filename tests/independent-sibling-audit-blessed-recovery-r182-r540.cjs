@@ -63,9 +63,18 @@ assert.equal(cluster.variationReport.advancedResources.varied,true);
 let emittedCandidateCount=0,graceConditionalRoots=0;
 for(let i=0;i<cluster.roots.length;i++){
  const c=configs[i],spec=specs[i],receipt=cluster.roots[i].receipt;
+ const actor=spec.roster.find(u=>u.id===c.actorId);
+ const actorSideOfThisRoot=String(actor.side);
  const actions=receipt.legalActions.filter(a=>a.skill.name===SKILL);
  const disposition=receipt.skillDispositionReport.find(d=>d.skillName===SKILL);
  assert.ok(disposition);
+ if(c.exact){
+  const eligibleEnemyTargets=spec.roster.filter(u=>u.side!==actorSideOfThisRoot&&u.alive===true&&u.hp>0);
+  assert.equal(eligibleEnemyTargets.length,5);
+  assert.ok(eligibleEnemyTargets.every(u=>u.targetMetadata?.blessedRecovery
+    && typeof u.targetMetadata.blessedRecovery.evidence==='string'));
+ }
+ emittedCandidateCount+=actions.length;
  assert.equal(actions.length,0);
  assert.notEqual(disposition.status,'legal_candidates');
  if(c.exact){
