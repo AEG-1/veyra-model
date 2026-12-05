@@ -1,0 +1,182 @@
+'use strict';
+const assert=require('node:assert/strict');
+const api=require('../dist/veyra-headless-runtime-r508.cjs');
+const R182=require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
+const book=require('../data/skill_book.json');
+const SKILL='Meteor Sigil';
+const provider=api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const manifestFactory=provider.actorLoadoutManifestFactory;
+const clusterFactory=provider.rootClusterReceiptFactory;
+const auditFactory=provider.legalSiblingAuditFactory;
+assert.equal(typeof auditFactory,'function');
+assert.equal(book.skills[SKILL].kind,'atk');
+assert.equal(book.skills[SKILL].cost,6);
+assert.equal(book.skills[SKILL].mult,9);
+assert.ok(book.kits['Grand Mage'].includes(SKILL));
+assert.deepEqual(R182.skills[SKILL].resourceNames,['Arcane Charge']);
+assert.equal(R182.skills[SKILL].fiveV5ActionPairs,39);
+assert.equal(R182.skills[SKILL].uniqueMatches,34);
+assert.deepEqual(R182.scope.pairRequirements,{before:0,consumedBeforeGain:0,after:25,max:100,actionKind:'attack'});
+
+const identity={scenarioId:'r535-meteor-sigil-r182-delayed-queue',initialStateCluster:'r535-arcane-charge-next-owner-start-and-full-meter-count'};
+const rosterIds=[...Array.from({length:5},(_,i)=>'ally-'+(i+1)),...Array.from({length:5},(_,i)=>'enemy-'+(i+1))];
+const configs=[
+ {actorId:'ally-1',resourceName:'Arcane Charge',exact:true},
+ {actorId:'enemy-2',resourceName:'Arcane Charge',exact:true},
+ {actorId:'ally-4',resourceName:'Arcane Charge',exact:true},
+ {actorId:'enemy-5',resourceName:'Focus',exact:false}
+];
+function makeRoster(c,v){return rosterIds.map((id,i)=>{
+ const side=id.startsWith('ally-')?'ally':'enemy',actor=id===c.actorId;
+ return {id,side,class:actor?'Grand Mage':'Paladin',position:Number(id.slice(-1))+(v%2),
+  alive:true,hp:100-v*2-(side==='enemy'?i%5:0),maxHP:100,shield:0,
+  tokens:100,tokensMax:100,advancedResourceName:actor?c.resourceName:'Oath',
+  resource:actor?0:25,resourceMax:100,stunTurns:0};
+});}
+function manifests(roster,c,seed){return roster.map(u=>manifestFactory({
+ actorId:u.id,className:u.class,side:u.side,mode:'5v5',...identity,seed,
+ skillNames:u.id===c.actorId?[SKILL]:['Judgment Bash'],
+ assumption:'Tier 1 synthetic R535 actor-bound inventory; source class/resource evidence is not an authenticated loadout'
+}));}
+const specs=configs.map((c,i)=>{const seed=53501+i,roster=makeRoster(c,i);return {
+ seed,actorId:c.actorId,phase:'action_decision',roster,
+ sideOrder:i%2===0?['ally','enemy']:['enemy','ally'],
+ initialCycleEligibleActorIds:roster.map(u=>u.id),
+ offlineActorLoadoutManifests:manifests(roster,c,seed)
+};});
+const cluster=clusterFactory({scenarioId:identity.scenarioId,initialStateCluster:identity.initialStateCluster,mode:'5v5',rootSpecs:specs});
+assert.equal(cluster.schema,'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
+assert.equal(cluster.summary.rootCount,4);
+assert.equal(cluster.summary.distinctSeedCount,4);
+assert.equal(cluster.summary.distinctDecisionStateCount,4);
+assert.equal(cluster.evidenceTier,'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(cluster.qualificationEligible,false);
+assert.equal(cluster.rootAdmissionEnabled,false);
+assert.equal(cluster.tier0Eligible,false);
+assert.equal(cluster.summary.allLegalSiblingsProven,false);
+assert.equal(cluster.variationReport.actorIds.varied,true);
+assert.equal(cluster.variationReport.actorSides.varied,true);
+assert.equal(cluster.variationReport.advancedResources.varied,true);
+let exactCandidates=0;
+for(let i=0;i<cluster.roots.length;i++){
+ const c=configs[i],spec=specs[i],receipt=cluster.roots[i].receipt;
+ const actor=spec.roster.find(u=>u.id===c.actorId);
+ const enemyIds=spec.roster.filter(u=>u.side!==actor.side&&u.alive===true&&u.hp>0).map(u=>String(u.id)).sort();
+ const actions=receipt.legalActions.filter(a=>a.skill.name===SKILL);
+ const disposition=receipt.skillDispositionReport.find(d=>d.skillName===SKILL);
+ assert.ok(disposition);
+ if(!c.exact){
+  assert.equal(actions.length,0);
+  assert.notEqual(disposition.status,'legal_candidates');
+  continue;
+ }
+ assert.equal(disposition.status,'legal_candidates');
+ assert.equal(actions.length,5);
+ const audit=auditFactory({receipt,roster:spec.roster,mode:'5v5',offlineActorLoadoutManifests:spec.offlineActorLoadoutManifests});
+ assert.equal(audit.schema,'veyra.r514.independent_legal_sibling_audit.v1');
+ assert.equal(audit.evidenceTier,'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+ assert.equal(audit.summary.allLegalSiblingsProven,false);
+ assert.deepEqual(audit.independentlyCompleteSkills,[SKILL]);
+ const row=audit.perSkill.find(item=>item.skillName===SKILL);
+ assert.ok(row);assert.equal(row.status,'exact');assert.equal(row.envelopeReevaluatedIndependently,true);
+ assert.equal(row.expected.length,5);assert.equal(row.actual.length,5);
+ assert.deepEqual(row.expected.map(item=>String(item.targetId)).sort(),enemyIds);
+ assert.deepEqual(actions.map(a=>String(a.targetId)).sort(),enemyIds);
+ for(const action of actions){
+  assert.equal(action.actorId,c.actorId);
+  assert.deepEqual(action.targetIds,[]);
+  assert.equal(action.tokenTransition.cost,6);
+  assert.equal(action.turnBonus,1);
+  assert.deepEqual(action.resourceTransition,{gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true});
+  assert.equal(action.procCatalogComplete,true);
+  assert.deepEqual(action.procConfig,[]);
+  assert.deepEqual(action.legalityEvidence.targetCoverage.eligibleUnitIds.slice().sort(),enemyIds);
+  assert.equal(action.legalityEvidence.targetCoverage.evaluatedUnitIds.length,10);
+ }
+ exactCandidates+=actions.length;
+}
+assert.equal(exactCandidates,15);
+
+// The R182 readiness evidence is 5v5-only.
+const soloRoster=[
+ {id:'solo-mage',side:'ally',class:'Grand Mage',position:1,alive:true,hp:100,maxHP:100,shield:0,tokens:100,tokensMax:100,advancedResourceName:'Arcane Charge',resource:0,resourceMax:100,stunTurns:0},
+ {id:'solo-target',side:'enemy',class:'Paladin',position:1,alive:true,hp:100,maxHP:100,shield:0,tokens:100,tokensMax:100,advancedResourceName:'Oath',resource:25,resourceMax:100,stunTurns:0}
+];
+const soloManifests=soloRoster.map(u=>manifestFactory({actorId:u.id,className:u.class,side:u.side,mode:'1v1',...identity,seed:53509,
+ skillNames:u.id==='solo-mage'?[SKILL]:['Judgment Bash'],assumption:'Tier 1 synthetic R535 wrong-mode canary'}));
+const solo=provider.decisionRootReceiptFactory({roster:soloRoster,mode:'1v1',sideOrder:['ally','enemy'],actorId:'solo-mage',
+ phase:'action_decision',...identity,seed:53509,offlineActorLoadoutManifests:soloManifests,
+ initialCycleEligibleActorIds:soloRoster.map(u=>u.id)});
+assert.equal(solo.legalActions.filter(a=>a.skill.name===SKILL).length,0);
+assert.notEqual(solo.skillDispositionReport.find(d=>d.skillName===SKILL).status,'legal_candidates');
+
+function fighter({id,side,className='Grand Mage',resource=0,attackCore=1000,attackEquipment=200,defenseCore=200,defenseEquipment=40,hp=100000000}){
+ return api.effects.makeCombatant({id,side,maxHP:hp,hp,shield:0,resource,resourceMax:100,
+  advancedResourceName:'Arcane Charge',class:className,attackCore,attackEquipment,defenseCore,defenseEquipment,
+  critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
+  tokens:100,tokensMax:100,chaosMarks:0});
+}
+const transition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
+function cast({seed,resource=0,attackAtCast=1000,attackAtResolve=attackAtCast}={}){
+ const owner=fighter({id:'grand-mage',side:'ally',resource,attackCore:attackAtCast,attackEquipment:attackAtCast*.2});
+ const target=fighter({id:'selected-target',side:'enemy',className:'Paladin',resource:25,attackCore:100,attackEquipment:20,defenseCore:150,defenseEquipment:30});
+ const result=api.engine.resolveAttack({attacker:owner,defender:target,skill:{name:SKILL},eventKey:'r535-'+seed,
+  rng:new api.triggers.RandomStream(seed),resourceTransition:transition,riderOutcomes:{},procConfig:[],
+  combatants:[owner,target]});
+ const queued=result.riderEvents.find(event=>event.effect==='meteor_sigil_queued');
+ owner.attackCore=attackAtResolve;
+ owner.attackEquipment=attackAtResolve*.2;
+ return {owner,target,result,queued};
+}
+
+const zero=cast({seed:53520,resource:0});
+assert.ok(zero.queued);
+assert.equal(zero.queued.queued,1);
+assert.equal(zero.queued.multiplier,3);
+assert.equal(zero.queued.due,'next_owner_turn_start');
+assert.equal(zero.queued.fullResourceAtActionStart,false);
+assert.equal(zero.owner.resource,25);
+assert.equal(zero.owner.meteorQueue.length,1);
+assert.deepEqual(zero.owner.meteorQueue,[{targetId:'selected-target',multiplier:3,due:'next_owner_turn_start'}]);
+
+const seventyFive=cast({seed:53521,resource:75});
+assert.equal(seventyFive.queued.queued,1);
+assert.equal(seventyFive.queued.fullResourceAtActionStart,false);
+assert.equal(seventyFive.owner.resource,100); // +25 fills the bar after the decision snapshot
+assert.equal(seventyFive.owner.meteorQueue.length,1);
+
+const full=cast({seed:53522,resource:100,attackAtCast:400,attackAtResolve:2200});
+assert.equal(full.queued.queued,2);
+assert.equal(full.queued.multiplier,3);
+assert.equal(full.queued.fullResourceAtActionStart,true);
+assert.equal(full.owner.resource,100); // R182's common transition does not consume full Arcane Charge
+assert.equal(full.owner.meteorQueue.length,2);
+assert.ok(full.owner.meteorQueue.every(item=>item.targetId==='selected-target'&&item.multiplier===3&&item.due==='next_owner_turn_start'));
+
+// Resolution uses the caster's current stats at next owner turn start, not a
+// cast-time snapshot. Match a caster that had the same stats from cast time.
+const currentStats=cast({seed:53523,resource:100,attackAtCast:2200,attackAtResolve:2200});
+const fullUnits=[full.target,fighter({id:'untargeted-enemy',side:'enemy',className:'Paladin',attackCore:100,attackEquipment:20})];
+const untouchedHp=fullUnits[1].hp;
+const fullEvents=api.effects.resolveMeteorAtTurnStart(full.owner,fullUnits);
+const currentEvents=api.effects.resolveMeteorAtTurnStart(currentStats.owner,[currentStats.target]);
+assert.equal(fullEvents.length,2);
+assert.equal(currentEvents.length,2);
+assert.deepEqual(fullEvents.map(event=>event.input),currentEvents.map(event=>event.input));
+assert.ok(fullEvents.every(event=>event.source==='Meteor Sigil'&&event.tag==='delayed_explosion'));
+assert.ok(fullEvents.every(event=>event.actorId==='grand-mage'&&event.targetId==='selected-target'));
+assert.equal(fullUnits[1].hp,untouchedHp); // selected-target only, not AoE
+assert.ok(full.target.hp<100000000);
+assert.equal(full.owner.meteorQueue.length,0);
+assert.equal(currentStats.owner.meteorQueue.length,0);
+
+// A dead or missing selected target is skipped and the queued item is drained.
+const dead=cast({seed:53524,resource:0});
+dead.target.hp=0;dead.target.alive=false;
+assert.deepEqual(api.effects.resolveMeteorAtTurnStart(dead.owner,[dead.target]),[]);
+assert.equal(dead.owner.meteorQueue.length,0);
+const missing=cast({seed:53525,resource:0});
+assert.deepEqual(api.effects.resolveMeteorAtTurnStart(missing.owner,[]),[]);
+assert.equal(missing.owner.meteorQueue.length,0);
+
+console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
