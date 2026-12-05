@@ -18,9 +18,9 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2057650,
+    "sourceBytes": 2058002,
     "moduleRegistryPath": "build/module-registry.json",
-    "integrityChecks": "74/74 passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
+    "integrityChecks": "74/74 passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
     "inferenceRefactorEquivalence": "passed"
   },
   "outputs": {
@@ -31,8 +31,8 @@
     },
     "browserDecisionKernel": {
       "path": "dist/veyra-player-decision-kernel-r508.js",
-      "bytes": 907314,
-      "sha256": "ebf47c0ed329d4edb2d9c4ea1ba7371c28187cf9db82b6ec288a6c220d2cb63d",
+      "bytes": 907666,
+      "sha256": "ad0389748c44382c4a76a29971fd6779e9b2ebc780339d0ff81c8c01b6513c63",
       "format": "browser_iife",
       "nodeBuiltins": false,
       "trainingPipelineIncluded": false,
@@ -42,8 +42,8 @@
     },
     "headlessRuntime": {
       "path": "dist/veyra-headless-runtime-r508.cjs",
-      "bytes": 1643425,
-      "sha256": "b8cd0dee484d5f9cc5dd3d6304ab371f6e6fd6a778e29e16786d9c955310fba9",
+      "bytes": 1643777,
+      "sha256": "9563080e79f7036e94f5351b3bd04289e3e658abe355c44e27966e10644ffbde",
       "format": "node_commonjs",
       "trainingPipelineIncluded": true,
       "offlineSelfPlayIncluded": true
@@ -79,11 +79,11 @@
     "originalR508Syntax": "passed",
     "originalR508Fast": "107/107",
     "originalR508Slow": "76/76",
-    "moduleIntegrity": "74/74 passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
-    "headlessSmoke": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
-    "browserDecisionSmoke": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
-    "modelInferenceEquivalence": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
-    "uiSafetySmoke": "passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress",
+    "moduleIntegrity": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "headlessSmoke": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "browserDecisionSmoke": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "modelInferenceEquivalence": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "uiSafetySmoke": "passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
     "productionUserscriptEmitted": false
   },
   "qualification": {
@@ -104,12 +104,12 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by broadening explicit synthetic root specs across classes, both modes and native-supported state/action axes; independently audit exhaustive legal sibling sets and unknown/private/future feature-boundary canaries. No capture prerequisite; pinned dataset remains closed until Gate D. Do not promote: complete domains 0/960; Tier 0 roots 0.",
+  "nextWorkItem": "Implement independent legal-sibling audit: reproduce decision binding, actor inventory, availability gates and scheduler identity; independently compare each expected action/target/recipient sibling against returned candidates and record both omissions and extras. Expand explicit roots across 5v5 and all native-supported state axes. Feature-boundary canaries now pass. No capture prerequisite; pinned dataset stays closed until Gate D. Complete domains 0/960; Tier 0 roots 0.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_matrix_actor_manifests_scheduler_roots_and_root_clusters_merged_main",
+    "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_and_feature_boundary_canaries_merged_main",
     "registeredModules": 74,
-    "registeredSourceBytes": 2057650,
+    "registeredSourceBytes": 2058002,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
@@ -118,13 +118,13 @@
     "sourceIntegrityCI": "passed on PR head; post-merge main revalidation in progress",
     "threeDeterministicBuilds": "passed on PR head; post-merge main revalidation in progress",
     "generatedOutputHashChecks": "passed on PR head; post-merge main revalidation in progress",
-    "modularSmokeAndEquivalenceTests": "passed on PR head including matrix, manifest, scheduler, root-cluster and provenance guards; post-merge main revalidation in progress",
+    "modularSmokeAndEquivalenceTests": "passed on PR head including matrix, manifest, scheduler, root-cluster, provenance and feature-boundary canaries; post-merge main revalidation in progress",
     "originalR508FastSlowReplayedFromGitHub": false,
     "completeUserscript": false,
     "productionSubmissionEnabled": false,
     "activationAuthorized": false,
     "verificationPullRequest": 17,
-    "postMergeWorkflowRunId": 47475336357,
+    "postMergeWorkflowRunId": 47478520743,
     "phase1PullRequest": {
       "number": 18,
       "url": "https://github.com/AEG-1/veyra-model/pull/18",
@@ -135,7 +135,16 @@
       "mergeCommitSha": "fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9",
       "postMergeValidationRunId": 47478033613
     },
-    "integrityChecks": "74/74 passed in PR #18 final-head run 47477893341; post-merge main run 47478033613 in progress"
+    "integrityChecks": "74/74 passed in PR #19 validation run 47478437984; post-merge main run 47478520743 in progress",
+    "phase1FeatureBoundaryPullRequest": {
+      "number": 19,
+      "url": "https://github.com/AEG-1/veyra-model/pull/19",
+      "state": "merged",
+      "merged": true,
+      "mergeCommitSha": "990f3c1bca3e1959af91f3b67f16351b193a8bd1",
+      "latestPassingValidationRunId": 47478437984,
+      "postMergeValidationRunId": 47478520743
+    }
   },
   "phase1InventoryEvidence": {
     "source": "data/skill_book.json",
@@ -261,9 +270,29 @@
       "implemented": false,
       "perSkillQuarantineRegressionTested": true,
       "testCase": "R188 Judgment Bash/Oath legal sibling retained; unresolved 1v1 Slash sibling quarantined",
-      "allLegalSiblingsProven": false
+      "allLegalSiblingsProven": false,
+      "nextImplementation": "Independent root-by-root sibling reconstruction and returned/omitted/extra candidate comparison; no same-provider replay presented as an independent completeness proof"
     },
     "completeDomains": 0,
-    "tier0RootsAdmitted": 0
+    "tier0RootsAdmitted": 0,
+    "featureBoundaryCanaries": {
+      "implemented": true,
+      "pullRequest": 19,
+      "mergeCommitSha": "990f3c1bca3e1959af91f3b67f16351b193a8bd1",
+      "validationRunId": 47478437984,
+      "configurableFieldListsMustBeDeclaredAllowlistSubsets": true,
+      "actorPrivateStatsRemainActorScoped": true,
+      "unknownPrivateFutureFieldsExcluded": true,
+      "testedBoundaries": [
+        "actor_policy_observation",
+        "scheduler_projection",
+        "legal_action_projection",
+        "public_turn_context",
+        "public_decision_context",
+        "public_history_context",
+        "value_feature_extraction"
+      ],
+      "productionFeatureBoundaryCanariesPassed": true
+    }
   }
 }
