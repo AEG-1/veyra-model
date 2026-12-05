@@ -397,6 +397,53 @@
       return { intercept: Number.isFinite(b0) ? b0 : null, slope: Number.isFinite(b1) ? b1 : null, converged };
     }
   
+    // The WPR score calibration regression uses logit(prediction) as its
+    // single predictor. Rows with an identical prediction have identical x
+    // values, so their sufficient statistics (count and positive count) can
+    // be combined exactly without changing the fitted likelihood.
+    function calibrationSlopeInterceptFromGroupsV2(groups, totalCount, positives) {
+      const negatives = totalCount - positives;
+      if (!positives || !negatives) return { intercept: null, slope: null, converged: false };
+      const xs = groups.map(group => logit(group.probability));
+      let minX = Infinity, maxX = -Infinity;
+      for (const x of xs) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+      if (maxX - minX < 1e-12) return { intercept: null, slope: null, converged: false };
+      const prevalence = positives / totalCount;
+      let b0 = logit(prevalence), b1 = 0, converged = false;
+      for (let iteration = 0; iteration < 80; iteration++) {
+        let g0 = 0, g1 = 0, h00 = 1e-8, h01 = 0, h11 = 1e-8;
+        for (let index = 0; index < groups.length; index++) {
+          const group = groups[index], x = xs[index];
+          const predicted = sigmoid(b0 + b1 * x);
+          const residual = group.positiveCount - group.count * predicted;
+          const weight = group.count * Math.max(1e-12, predicted * (1 - predicted));
+          g0 += residual;
+          g1 += residual * x;
+          h00 += weight;
+          h01 += weight * x;
+          h11 += weight * x * x;
+        }
+        const determinant = h00 * h11 - h01 * h01;
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-18) break;
+        const d0 = (h11 * g0 - h01 * g1) / determinant;
+        const d1 = (h00 * g1 - h01 * g0) / determinant;
+        if (!Number.isFinite(d0) || !Number.isFinite(d1)) break;
+        b0 += d0;
+        b1 += d1;
+        if (Math.max(Math.abs(d0), Math.abs(d1)) < 1e-8) { converged = true; break; }
+        b0 = Math.max(-30, Math.min(30, b0));
+        b1 = Math.max(-30, Math.min(30, b1));
+      }
+      return {
+        intercept: Number.isFinite(b0) ? b0 : null,
+        slope: Number.isFinite(b1) ? b1 : null,
+        converged
+      };
+    }
+
     function wilson(successes, total) {
       if (!total) return null;
       const z = 1.959963984540054, p = successes / total, z2 = z * z;
@@ -448,7 +495,7 @@
         adaptiveEce += part.length / n * Math.abs(confidence - observed);
         adaptiveBins.push({ bin: index, count: part.length, meanPrediction: confidence, observedRate: observed });
       }
-      const calibration = calibrationSlopeIntercept(rows);
+      const calibration = calibrationSlopeInterceptFromGroupsV2(groups, count, positives);
       return {
         count: n,
         positives,
