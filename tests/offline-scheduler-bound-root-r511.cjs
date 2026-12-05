@@ -203,21 +203,14 @@ function makeKnownnessReceipt(stunCase) {
   return { roster, receipt };
 }
 
-const stunCases = [
+const acceptedStunCases = [
   { label: 'absent', present: false, expectedGate: 'unknown', disposition: 'unresolved' },
+  { label: 'explicit-undefined', present: true, value: undefined, expectedGate: 'unknown', disposition: 'unresolved' },
   { label: 'explicit-null', present: true, value: null, expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'explicit-zero', present: true, value: 0, expectedGate: 'satisfied', disposition: 'legal_candidates' },
-  { label: 'boolean-false', present: true, value: false, expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'numeric-string-zero', present: true, value: '0', expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'unparsable-string', present: true, value: 'not-an-integer', expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'negative-integer', present: true, value: -1, expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'fractional-number', present: true, value: 0.5, expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'array', present: true, value: [], expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'object', present: true, value: {}, expectedGate: 'unknown', disposition: 'unresolved' },
-  { label: 'positive-integer', present: true, value: 1, expectedGate: 'blocked', disposition: 'excluded' }
+  { label: 'explicit-zero', present: true, value: 0, expectedGate: 'satisfied', disposition: 'legal_candidates' }
 ];
 
-const knownnessRows = stunCases.map(stunCase => {
+const knownnessRows = acceptedStunCases.map(stunCase => {
   const { roster, receipt } = makeKnownnessReceipt(stunCase);
   const disposition = receipt.skillDispositionReport.find(row => row.skillName === 'Judgment Bash');
   assert.ok(disposition, stunCase.label + ' must retain an explicit skill disposition');
@@ -235,27 +228,21 @@ const knownnessRows = stunCases.map(stunCase => {
     stunCase.present,
     stunCase.label + ' raw own-property presence'
   );
-  assert.equal(
-    disposition.status,
-    stunCase.disposition,
-    stunCase.label + ' must retain its expected skill disposition'
-  );
+  assert.equal(disposition.status, stunCase.disposition, stunCase.label + ' disposition');
+
   if (stunCase.expectedGate === 'satisfied') {
     assert.equal(disposition.legalActionCount, 1);
     const action = receipt.legalActions.find(row => row.skill.name === 'Judgment Bash');
     assert.ok(action, 'explicit zero Stun should permit the exact R188 solo action');
     assert.equal(action.legalityEvidence.availabilityGates.statusRestrictions.status, 'satisfied');
     assert.equal(action.legalityEvidence.availabilityGates.resourceReadiness.status, 'not_applicable');
-  } else if (stunCase.expectedGate === 'blocked') {
-    assert.equal(disposition.reasonCode, 'availability_gate_blocked');
-    assert.equal(disposition.evidence.gates.statusRestrictions.status, 'blocked');
-    assert.equal(receipt.legalActions.some(row => row.skill.name === 'Judgment Bash'), false);
   } else {
     assert.equal(disposition.reasonCode, 'unknown_availability_gate');
     assert.ok(disposition.unresolvedGates.includes('statusRestrictions'));
     assert.equal(disposition.evidence.gates.statusRestrictions.status, 'unknown');
     assert.equal(receipt.legalActions.some(row => row.skill.name === 'Judgment Bash'), false);
   }
+
   return {
     label: stunCase.label,
     decisionStateSha256: receipt.rootIdentity.decisionStateSha256,
@@ -264,21 +251,48 @@ const knownnessRows = stunCases.map(stunCase => {
     gate: stunCase.expectedGate
   };
 });
-assert.equal(new Set(knownnessRows.map(row => row.decisionStateSha256)).size, stunCases.length,
-  'absent, null, zero, false, malformed and positive Stun inputs must remain decision-state-distinct');
-assert.equal(new Set(knownnessRows.map(row => row.rosterSha256)).size, stunCases.length,
-  'each raw Stun representation must remain distinct in the full roster digest');
-assert.equal(
-  knownnessRows.find(row => row.label === 'explicit-zero').status,
-  'legal_candidates'
-);
-assert.equal(
-  knownnessRows.find(row => row.label === 'positive-integer').status,
-  'excluded'
-);
-assert.throws(() => makeKnownnessReceipt({
-  label: 'non-finite-number', present: true, value: Number.NaN
-}), error => error.code === 'STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
-'non-finite/parse-failure numeric state must be rejected before root admission or candidate generation');
+assert.equal(new Set(knownnessRows.map(row => row.decisionStateSha256)).size, acceptedStunCases.length,
+  'absent, explicit undefined, null and zero Stun inputs must have distinct decision digests');
+assert.equal(new Set(knownnessRows.map(row => row.rosterSha256)).size, acceptedStunCases.length,
+  'each accepted raw Stun representation must remain distinct in the full roster digest');
+assert.equal(knownnessRows.find(row => row.label === 'explicit-zero').status, 'legal_candidates');
+assert.equal(knownnessRows.filter(row => row.gate === 'unknown').length, 3);
 
-console.log('Issue #5 R546 knownness canaries passed: 11 actor Stun representations retain distinct decision/roster digests; only explicit zero satisfies; positive integer blocks; absent/null/false/string/malformed remain unknown; non-finite input fails closed; Tier 1 only');
+// Once stunTurns is explicitly supplied, malformed values fail at the native
+// actor boundary. They are not silently converted to zero or projected as a
+// callback "unknown" after the malformed actor state has entered the provider.
+const malformedStunCases = [
+  { label: 'boolean-false', value: false },
+  { label: 'numeric-string-zero', value: '0' },
+  { label: 'unparsable-string', value: 'not-an-integer' },
+  { label: 'negative-integer', value: -1 },
+  { label: 'fractional-number', value: 0.5 },
+  { label: 'array', value: [] },
+  { label: 'object', value: {} },
+  { label: 'non-finite-number', value: Number.NaN },
+  { label: 'positive-infinity', value: Number.POSITIVE_INFINITY }
+];
+for (const stunCase of malformedStunCases) {
+  assert.throws(
+    () => makeKnownnessReceipt({ label: stunCase.label, present: true, value: stunCase.value }),
+    error => error.code === 'STRATEGY_STUN_STATE_INVALID',
+    stunCase.label + ' must be rejected as malformed, not normalized'
+  );
+}
+
+// A positive integer is a known active Stun charge, not an availability
+// callback "blocked" disposition. Owner-start preparation must consume/skip
+// it before a new action-decision root can be constructed.
+assert.throws(
+  () => makeKnownnessReceipt({ label: 'positive-integer', present: true, value: 1 }),
+  error => error.code === 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+  'positive Stun must fail closed until native owner-start preparation runs'
+);
+assert.throws(
+  () => makeKnownnessReceipt({ label: 'multiple-positive-charges', present: true, value: 3 }),
+  error => error.code === 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+  'every positive Stun charge must be consumed/skipped at owner-start before action generation'
+);
+
+console.log('Issue #5 R546 knownness canaries passed: absent/undefined/null remain unknown and distinct; explicit zero satisfies; malformed supplied Stun is rejected; positive Stun requires owner-start preparation; Tier 1 only');
+
