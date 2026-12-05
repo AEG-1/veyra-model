@@ -112,4 +112,163 @@ assert.throws(() => clusterFactory({
   rootSpecs: [specs[0], { ...specs[1], seed: 1001, offlineActorLoadoutManifests: makeManifests(1001) }]
 }), /seeds must be unique/);
 
+
+const skillBookR536 = require('../data/skill_book.json');
+const classNamesR536 = Object.keys(skillBookR536.kits).sort();
+const classSkillMembershipCountR536 = Object.values(skillBookR536.kits)
+  .reduce((total, names) => total + names.length, 0);
+const resourceNamesR536 = [
+  'Oath', 'Grace', 'Focus', 'Arcane Charge',
+  'Rage', 'Runic Energy', 'Zeal', 'Speed Energy'
+];
+
+assert.equal(classNamesR536.length, 12);
+assert.equal(Object.keys(skillBookR536.skills).length, 43);
+assert.equal(classSkillMembershipCountR536, 87);
+assert.equal(classNamesR536.every(className =>
+  skillBookR536.kits[className].includes('Slash')), true);
+assert.equal(classNamesR536.every(className =>
+  skillBookR536.kits[className].every(skillName =>
+    Object.prototype.hasOwnProperty.call(skillBookR536.skills, skillName))), true);
+
+function makePopulationRosterR536({
+  mode, rootIndex, actorClassName, actorSide, actorPosition
+}) {
+  const teamSize = mode === '5v5' ? 5 : 1;
+  const roster = [];
+  for (const side of ['ally', 'enemy']) {
+    const sideOffset = side === 'enemy' ? 7 : 3;
+    for (let position = 1; position <= teamSize; position += 1) {
+      const isControlledActor = side === actorSide && position === actorPosition;
+      const classIndex = isControlledActor
+        ? classNamesR536.indexOf(actorClassName)
+        : (rootIndex * 5 + position + sideOffset) % classNamesR536.length;
+      const className = isControlledActor ? actorClassName : classNamesR536[classIndex];
+      const id = side + '-' + position + '-r' + rootIndex;
+      roster.push({
+        id,
+        side,
+        class: className,
+        position,
+        alive: true,
+        hp: isControlledActor
+          ? 100 - (rootIndex % 19)
+          : 55 + ((rootIndex * 7 + position * 11 + sideOffset) % 46),
+        maxHP: 100,
+        shield: ((rootIndex + position + sideOffset) % 4) * 5,
+        tokens: 25 + ((rootIndex * 9 + position * 5 + sideOffset) % 76),
+        tokensMax: 100,
+        resource: (rootIndex * 13 + position * 7 + sideOffset) % 101,
+        resourceMax: 100,
+        // Each resource is an explicit Tier 1 scenario input, not a class mapping.
+        advancedResourceName: resourceNamesR536[
+          (rootIndex * 3 + position * 2 + sideOffset) % resourceNamesR536.length
+        ],
+        stunTurns: isControlledActor
+          ? 0
+          : ((rootIndex + position + sideOffset) % 4 === 0 ? 1 : 0)
+      });
+    }
+  }
+  return roster;
+}
+
+function makePopulationRootSpecsR536(mode, seedStart) {
+  const scenarioId = 'r536-all-class-' + mode;
+  const initialStateCluster = 'r536-all-class-' + mode + '-root-cluster';
+  const teamSize = mode === '5v5' ? 5 : 1;
+  return classNamesR536.map((actorClassName, rootIndex) => {
+    const actorSide = rootIndex % 2 === 0 ? 'ally' : 'enemy';
+    const actorPosition = mode === '5v5' ? (rootIndex % teamSize) + 1 : 1;
+    const actorId = actorSide + '-' + actorPosition + '-r' + rootIndex;
+    const seed = seedStart + rootIndex;
+    const roster = makePopulationRosterR536({
+      mode, rootIndex, actorClassName, actorSide, actorPosition
+    });
+    const offlineActorLoadoutManifests = roster.map(unit => manifestFactory({
+      actorId: unit.id,
+      className: unit.class,
+      side: unit.side,
+      mode,
+      scenarioId,
+      initialStateCluster,
+      seed,
+      skillNames: skillBookR536.kits[unit.class].slice(),
+      assumption: 'Tier 1 synthetic full reference-kit assumption for ' + unit.class
+        + ' actor ' + unit.id + '; not authenticated'
+    }));
+    assert.equal(roster.find(unit => unit.id === actorId).class, actorClassName);
+    assert.equal(offlineActorLoadoutManifests.length, roster.length);
+    return {
+      seed,
+      actorId,
+      phase: 'action_decision',
+      roster,
+      sideOrder: actorSide === 'ally' ? ['ally', 'enemy'] : ['enemy', 'ally'],
+      initialCycleEligibleActorIds: roster.map(unit => unit.id),
+      offlineActorLoadoutManifests
+    };
+  });
+}
+
+function assertPopulationRootClusterR536(mode, seedStart) {
+  const scenarioId = 'r536-all-class-' + mode;
+  const initialStateCluster = 'r536-all-class-' + mode + '-root-cluster';
+  const rootSpecs = makePopulationRootSpecsR536(mode, seedStart);
+  const populationCluster = clusterFactory({
+    scenarioId,
+    initialStateCluster,
+    mode,
+    rootSpecs
+  });
+  const expectedAxes = [
+    'actorIds', 'actorSides', 'advancedResources', 'candidateActions', 'hitPoints',
+    'initiativeOrders', 'positions', 'shields', 'skillInventories', 'stunTurns',
+    'targetSets', 'tokens'
+  ];
+  assert.equal(populationCluster.schema, 'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
+  assert.equal(populationCluster.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+  assert.equal(populationCluster.qualificationEligible, false);
+  assert.equal(populationCluster.rootAdmissionEnabled, false);
+  assert.equal(populationCluster.tier0Eligible, false);
+  assert.equal(populationCluster.summary.rootCount, 12);
+  assert.equal(populationCluster.summary.distinctSeedCount, 12);
+  assert.equal(populationCluster.summary.distinctDecisionStateCount, 12);
+  assert.equal(populationCluster.summary.allLegalSiblingsProven, false);
+  assert.deepEqual(populationCluster.summary.variedAxes.slice().sort(), expectedAxes.slice().sort());
+  assert.equal(populationCluster.independence.status, 'distinct_seed_and_decision_state_signatures_verified');
+  assert.equal(populationCluster.independence.statisticalIndependenceClaimed, false);
+  assert.match(populationCluster.clusterReceiptSha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(
+    rootSpecs.map(spec => spec.roster.find(unit => unit.id === spec.actorId).class),
+    classNamesR536
+  );
+
+  populationCluster.roots.forEach((root, index) => {
+    const spec = rootSpecs[index];
+    const actor = spec.roster.find(unit => unit.id === spec.actorId);
+    const expectedSkills = skillBookR536.kits[actor.class].slice().sort();
+    assert.equal(root.receipt.rootIdentity.mode, mode);
+    assert.equal(root.receipt.rootIdentity.actorId, spec.actorId);
+    assert.equal(root.receipt.rootIdentity.actorSide, actor.side);
+    assert.deepEqual(root.receipt.inventory.evidence.skillNames.slice().sort(), expectedSkills);
+    assert.match(root.receipt.inventory.evidence.source, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
+    assert.equal(root.receipt.inventory.actorLoadoutAuthenticated, false);
+    assert.equal(root.receipt.inventory.tier0Eligible, false);
+    assert.equal(root.receipt.qualificationEligible, false);
+    assert.equal(root.receipt.rootAdmissionEnabled, false);
+    assert.equal(root.receipt.siblingEnumeration.allLegalSiblingsProven, false);
+    assert.equal(root.allLegalSiblingsProven, false);
+    assert.ok(root.actionCount > 0, mode + ' ' + actor.class + ' root should retain at least one candidate');
+  });
+
+  return populationCluster;
+}
+
+const allClassOneVOneClusterR536 = assertPopulationRootClusterR536('1v1', 536100);
+const allClassFiveVFiveClusterR536 = assertPopulationRootClusterR536('5v5', 536500);
+assert.equal(allClassOneVOneClusterR536.roots.length + allClassFiveVFiveClusterR536.roots.length, 24);
+
+console.log('R536 all-class/mode root coverage passed: 12 class kits in each mode, complete Tier 1 manifests for every roster actor, varied root states; no Tier 0 or legal-sibling completeness claim');
+
 console.log('synthetic root cluster tests passed; distinct states, exact R188 action, and independent sibling quarantine verified; no statistical/Tier 0 claim');
