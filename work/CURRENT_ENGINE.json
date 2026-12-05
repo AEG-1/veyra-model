@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r540_blessed_recovery_r182_r453_outcome_contract_audit_validated_merged_main",
+  "status": "phase1_r541_fireball_r182_splash_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -125,10 +125,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R541 should audit the exact R182 Grand Mage/Arcane Charge and Magic Knight/Runic Energy Fireball 5v5 pair scope, with the canonical 10% secondary splash lane. Reconstruct candidate target siblings for each exact resource pair; test direct Fireball splash amounts only against explicit secondary-target states, including evasion and target eligibility; do not infer unlisted pair scopes, proc rates, or global target completeness. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R541 audits the exact R182 Fireball/Arcane Charge and Fireball/Runic Energy 5v5 resource pairs, including the canonical 10% secondary splash lane. Three positive Tier 1 synthetic roots reproduce 15 living-enemy target siblings; Focus and 1v1 remain quarantined. Direct Engine fixtures verify each splash amount equals 10% of the primary post-crit Fireball damage, only other living enemies are hit, and an evaded primary cast suppresses splash. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_r536_black_sky_volley_r537_poison_bloom_r538_deadeye_release_r539_skullsplitter_r540_blessed_recovery_r541_fireball_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -943,6 +943,39 @@
       "prHeadValidationRunId": 47545668966,
       "postMergeValidationRunId": 47545796917,
       "mergeCommitSha": "ef952cdc6d4dd71c828fb5ef9c7d30d208e80330"
+    },
+    "r541FireballAudit": {
+      "branch": "work/r541-fireball-r182-splash-audit",
+      "testPath": "tests/independent-sibling-audit-fireball-r182-r541.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Fireball",
+        "resourceNames": [
+          "Arcane Charge",
+          "Runic Energy"
+        ],
+        "tokenCost": 6,
+        "resourceBefore": 0,
+        "resourceAfter": 25
+      },
+      "wrongResource": "Focus",
+      "oneVOneTested": true,
+      "splash": {
+        "rate": 0.1,
+        "base": "primary target post-crit damage",
+        "targets": "other living enemies",
+        "primaryTargetExcluded": true,
+        "alliesExcluded": true,
+        "deadEnemiesExcluded": true,
+        "evadeSuppressesAllSplash": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -2839,6 +2872,72 @@
       "prHeadValidationRunId": 47545668966,
       "postMergeValidationRunId": 47545796917,
       "mergeCommitSha": "ef952cdc6d4dd71c828fb5ef9c7d30d208e80330"
+    },
+    "r182FireballAuditR541": {
+      "schema": "veyra.r541.fireball_r182_secondary_splash_audit.v1",
+      "testPath": "tests/independent-sibling-audit-fireball-r182-r541.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Fireball",
+        "resourceNames": [
+          "Arcane Charge",
+          "Runic Energy"
+        ],
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 6,
+        "transition": "R182 +25 post-action gain"
+      },
+      "rootExamples": [
+        {
+          "className": "Grand Mage",
+          "resource": "Arcane Charge",
+          "candidates": 5
+        },
+        {
+          "className": "Magic Knight",
+          "resource": "Runic Energy",
+          "candidates": 5
+        },
+        {
+          "className": "Mage",
+          "resource": "Arcane Charge",
+          "candidates": 5
+        }
+      ],
+      "wrongResourceRoot": {
+        "resource": "Focus",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "splash": {
+        "rate": 0.1,
+        "base": "primary target post-crit damage",
+        "targets": "other living enemies",
+        "primaryTargetExcluded": true,
+        "alliesExcluded": true,
+        "deadEnemiesExcluded": true,
+        "evadeSuppressesAllSplash": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
