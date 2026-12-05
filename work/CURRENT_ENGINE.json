@@ -120,7 +120,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R536 should audit the next uncovered exact R182/R187 skill-resource pair only when the Engine has a source-backed mechanic suitable for independent sibling, effect, queue or fail-closed testing. Do not infer unsupported skill riders or broaden the mode/resource domain. Preserve matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R536 audits the exact R182 Archer/Focus 5v5 Black Sky Volley action plus its poison-sensitive immediate rain and two caster-owner-turn queue ticks. Test source-bound target identity, refresh behavior, target poison multiplier at tick time, the isolated native owner-start path, and fail-closed DOT/queue overlap or dead/missing target cases. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_merged_main",
