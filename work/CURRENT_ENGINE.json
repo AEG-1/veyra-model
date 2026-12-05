@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "product_architecture_and_gate_map_design_active_gate_b_research_stages_deferred",
+  "status": "product_architecture_and_gate_map_design_active_tier_0_1_2_evidence_work_deferred",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -14,7 +14,7 @@
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-06",
     "locked": true,
-    "sha256": "6db94ffce472abb3c5d96bb64e8a3973eb98def89b4e48772067b8ab7781b521"
+    "sha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
   },
   "modularSource": {
     "moduleCount": 74,
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Develop the implementation-facing Product Architecture and Gate Map from Plan 06 Sections 4–5. Specify the single cumulative Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact identity contracts; then map Gates A/B/C/Q/P/D/E/X with entry/exit criteria, dependencies, required evidence and exact blocked/deferred/not-run states. Gate B Stage 1 (synthetic tournament) and Gate B Stage 2 (source-backed Strategic Move Elo) are [SKIPPED — DEFERRED RESEARCH] for the present work cycle only: they are not passed, waived, removed or qualified, and their acceptance criteria/dependencies remain mandatory. Section 6 Phases 1 and 2 are unchanged and are not the stages marked skipped. Do not open pinned data, run live captures, train/qualify models, enable action submission or activate production as part of architecture/gate-map design.",
+  "nextWorkItem": "Develop the implementation-facing Product Architecture and Gate Map from Plan 06 Sections 4–5. Specify the single cumulative Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact identity contracts; then map Gates A/B/C/Q/P/D/E/X with entry/exit criteria, dependencies, required evidence and exact blocked/deferred/not-run states. Tier 0 evidence generation/admission and Tier 1/2 research are [SKIPPED — DEFERRED RESEARCH] for the present work cycle only: their definitions, permitted uses, qualification boundaries and gate dependencies remain unchanged. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped. No Tier 0-dependent qualification is claimed while Tier 0 evidence work is deferred. Do not open pinned data, run live captures, train/qualify models, enable action submission or activate production as part of architecture/gate-map design.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1111,21 +1111,27 @@
       "gate_map"
     ],
     "phase2": "defined_not_current_design_priority",
-    "deferredGateStages": [
+    "deferredEvidenceTiers": [
       {
-        "id": "B_STAGE_1",
+        "tier": 0,
         "label": "[SKIPPED — DEFERRED RESEARCH]",
-        "name": "synthetic tournament",
-        "qualificationEffect": "not passed or waived; Section 7.6 requirements remain mandatory for Gate Q"
+        "scope": "canonical/rule-derived evidence generation and admission",
+        "qualificationEffect": "no Tier 0 roots are admitted and no Tier 0-dependent qualification is claimed while deferred"
       },
       {
-        "id": "B_STAGE_2",
+        "tier": 1,
         "label": "[SKIPPED — DEFERRED RESEARCH]",
-        "name": "source-backed Strategic Move Elo",
-        "qualificationEffect": "not passed or waived; Gate D cannot close until this stage is completed"
+        "scope": "new synthetic-assumption sensitivity research",
+        "qualificationEffect": "existing Tier 1 diagnostics remain historical and non-qualifying; no new sensitivity work in this cycle"
+      },
+      {
+        "tier": 2,
+        "label": "[SKIPPED — DEFERRED RESEARCH]",
+        "scope": "alternative-mechanics hypothesis research",
+        "qualificationEffect": "research only; no new Tier 2 work in this cycle and no qualification effect"
       }
     ],
-    "stageSkipScope": "Gate B Stages 1 and 2 only. Section 6 Phases 1 and 2 are unchanged and are not skipped."
+    "evidenceTierSkipScope": "Tier 0, Tier 1 and Tier 2 evidence work only. Gate B Stages 1 and 2 remain defined and are not independently skipped; evidence tier definitions and gate requirements are unchanged."
   },
   "phase1Progress": {
     "actionDomainMatrix": {
