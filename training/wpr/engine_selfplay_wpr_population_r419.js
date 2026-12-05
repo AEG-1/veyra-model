@@ -1423,6 +1423,17 @@
           fail(`V2 subgroup ${group.stratumId} requires unique immutable observation IDs`, 'WPR_V2_SUBGROUP_ROW_ID_INVALID');
         }
         const definition = definitionsById.get(group.stratumId);
+        // Exact membership is required, not merely subset validity. Otherwise a
+        // caller could omit difficult final-holdout observations from a stratum
+        // while retaining an apparently eligible subgroup sample.
+        const expectedObservationIds = finalHoldoutRows
+          .filter(row => Object.entries(definition.equals).every(([dimension, expected]) =>
+            canonicalSha(row.subgroupDimensions?.[dimension]) === canonicalSha(expected)))
+          .map(row => row.observationId).sort();
+        if (!sameArray(rowIds.slice().sort(), expectedObservationIds)) {
+          fail(`V2 subgroup ${group.stratumId} does not contain the exact final-holdout membership for its predeclared filter`,
+            'WPR_V2_SUBGROUP_HOLDOUT_COVERAGE_MISMATCH');
+        }
         for (const row of group.rows) {
           const holdoutRow = finalRowsById.get(row.observationId);
           if (!holdoutRow || !isV2Sha256(row.rowSha256) || row.rowSha256 !== holdoutRow.rowSha256
