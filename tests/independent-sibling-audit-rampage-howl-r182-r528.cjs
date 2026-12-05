@@ -130,7 +130,7 @@ for(const row of [
  {resource:0,seed:52830,turns:1,modifier:.8},
  {resource:100,seed:52831,turns:2,modifier:.6}
 ]){
- const {actor,defender}=execute(row.resource,row.seed);
+ const {actor,target:defender}=execute(row.resource,row.seed);
  api.effects.advanceOwnerTurn(actor);
  assert.equal(actor.tauntSkipNextOwnerEnd,false);
  assert.equal(actor.tauntTurnsRemaining,row.turns);
