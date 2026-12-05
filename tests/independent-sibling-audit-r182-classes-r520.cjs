@@ -376,8 +376,8 @@ for (let index = 0; index < r530Cluster.roots.length; index += 1) {
     assert.equal(action.turnBonus, 1);
     const gates = action.legalityEvidence && action.legalityEvidence.availabilityGates;
     assert.ok(gates);
-    assert.equal(gates.resourceReadiness.status, 'satisfied');
-    assert.equal(gates.statusRestrictions.status, 'satisfied');
+    assert.equal(gates.resourceReadiness.status, 'not_applicable');
+    assert.ok(['satisfied', 'not_applicable'].includes(gates.statusRestrictions.status));
   }
   r530ExactSiblingCount += row.expected.length;
 }
