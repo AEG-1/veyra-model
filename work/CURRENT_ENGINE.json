@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r514_scoped_ordinary_attack_sibling_audit_merged",
+  "status": "phase1_r515_six_root_5v5_ordinary_attack_sibling_audit_validated",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -104,7 +104,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Broaden R514/R515 independent ordinary-attack sibling audits across the remaining exact R182 5v5 skill/resource pairs and classes whose canonical action envelopes are fully resolved. Then implement separate target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules determine exhaustive candidate sets. Expand explicit roots over supported state/action axes. Preserve quarantine. Complete domains 0/960; Tier 0 roots 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
+  "nextWorkItem": "Broaden independent 5v5 ordinary-attack sibling audits to additional exact R182 skill/resource pairs and classes where native rules and envelopes are complete. Preserve the six-root, 60-sibling R515 cohort and missing-sibling canary. Then implement separate exhaustive target/rider reconstruction for Heal, Revive, support and Aegis only where fixed native rules fully determine complete candidate sets. Expand roots across supported state/action axes. Complete domains remain 0/960; Tier 0 roots remain 0. No capture prerequisite; pinned dataset remains closed until Gate D.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_matrix_actor_manifests_scheduler_roots_clusters_feature_canaries_r514_audit_and_r515_5v5_fixture_validated_on_feature_branch",
@@ -391,18 +391,62 @@
         "unverifiedCandidates": 0,
         "axesVaried": [
           "actorIds",
-          "skillInventories",
           "advancedResources",
           "initiativeOrders",
           "positions",
           "hitPoints",
-          "shields"
+          "shields",
+          "skillInventories"
         ],
         "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
         "qualificationEligible": false,
         "rootAdmissionEnabled": false,
         "allLegalSiblingsProven": false,
-        "validationRunId": 47481149594
+        "validationRunId": 47481154797,
+        "actorClasses": [
+          "Paladin",
+          "Archer"
+        ],
+        "skills": [
+          {
+            "skill": "Judgment Bash",
+            "resource": "Oath",
+            "evidence": "R190",
+            "supportedCurrentResourceValues": [
+              25,
+              50,
+              75,
+              100
+            ]
+          },
+          {
+            "skill": "Slash",
+            "resource": "Oath",
+            "evidence": "R182",
+            "scope": "5v5"
+          },
+          {
+            "skill": "Back Stab",
+            "resource": "Focus",
+            "evidence": "R182",
+            "scope": "5v5"
+          },
+          {
+            "skill": "Power Slash",
+            "resource": "Focus",
+            "evidence": "R182",
+            "scope": "5v5"
+          }
+        ],
+        "skillsPerRoot": 2,
+        "exactMatches": 60,
+        "statisticalIndependenceClaimed": false,
+        "missingSiblingCanary": {
+          "tested": true,
+          "omittedCandidates": 1,
+          "detectedAsMissing": true,
+          "candidateComparison": "mismatch"
+        }
       }
     },
     "completeDomains": 0,
@@ -476,17 +520,67 @@
       "actorBoundManifestsPerRoot": 10,
       "axesVaried": [
         "actorIds",
-        "skillInventories",
         "advancedResources",
         "initiativeOrders",
         "positions",
         "hitPoints",
-        "shields"
+        "shields",
+        "skillInventories"
       ],
       "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
       "statisticalIndependenceClaimed": false,
       "allLegalSiblingsProven": false,
-      "validationRunId": 47481149594
+      "validationRunId": 47481154797,
+      "supportedOathValues": [
+        25,
+        50,
+        75,
+        100
+      ],
+      "exactResourcePairs": [
+        {
+          "skill": "Judgment Bash",
+          "resource": "Oath",
+          "source": "R190",
+          "supportedCurrentResourceValues": [
+            25,
+            50,
+            75,
+            100
+          ]
+        },
+        {
+          "skill": "Slash",
+          "resource": "Oath",
+          "source": "R182",
+          "scope": "5v5"
+        },
+        {
+          "skill": "Back Stab",
+          "resource": "Focus",
+          "source": "R182",
+          "scope": "5v5"
+        },
+        {
+          "skill": "Power Slash",
+          "resource": "Focus",
+          "source": "R182",
+          "scope": "5v5"
+        }
+      ],
+      "actorClasses": [
+        "Paladin",
+        "Archer"
+      ],
+      "missingCandidates": 0,
+      "extraCandidates": 0,
+      "duplicateCandidates": 0,
+      "unverifiedCandidates": 0,
+      "missingSiblingCanary": {
+        "tested": true,
+        "omittedCandidates": 1,
+        "detectedAsMissing": true
+      }
     }
   }
 }
