@@ -943,7 +943,8 @@
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
-      }      const calibrationArtifact = calibrationBinding?.calibration;
+      }
+      const calibrationArtifact = calibrationBinding?.calibration;
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
       const modelTrainingHashes = calibrationBinding?.modelTrainingInitialStateHashes;
       const calibrationClusters = sortedUnique(calibrationBinding?.calibrationInitialStateClusters || []);
@@ -976,6 +977,7 @@
           || !sameArray(calibrationClusters, sortedUnique(splitManifest?.calibrationClusters || []))
           || !sameArray(calibrationClusters, sortedUnique(calibrationArtifact.trainingClusters || []))
           || calibrationBinding.modelSha256 !== artifactHashes.wpr
+          || calibrationBinding.featureNamesSha256 !== artifactHashes.featureSchema
           || calibrationBinding.populationContractSha256 !== artifactHashes.populationContract
           || calibrationBinding.calibrationRowsSha256 !== calibrationArtifact.calibrationRowsSha256
           || calibrationBinding.calibrationSha256 !== calibrationArtifact.calibrationSha256
@@ -989,6 +991,7 @@
       if (!Array.isArray(rows) || !rows.length) fail('V2 final holdout rows are required', 'WPR_V2_ROWS_REQUIRED');
       const observationIds = new Set();
       const terminalOutcomeHashes = new Set();
+      const clusterByRootHash = new Map();
       const validatedRows = validateV2WprRows(rows).map((row, index) => {
         const original = rows[index];
         if (typeof original.observationId !== 'string' || !original.observationId.trim()
@@ -1012,6 +1015,12 @@
           fail('V2 final holdout contains a duplicated terminal-outcome evidence hash', 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
         }
         terminalOutcomeHashes.add(original.terminalOutcomeSha256);
+        const priorCluster = clusterByRootHash.get(original.rootSha256);
+        if (priorCluster && priorCluster !== row.cluster) {
+          fail('one initial-state root hash was represented by multiple independent clusters',
+            'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH');
+        }
+        clusterByRootHash.set(original.rootSha256, row.cluster);
         if (!isRecord(original.artifactHashes)
             || V2_REQUIRED_ARTIFACT_HASHES.some(key => original.artifactHashes[key] !== artifactHashes[key])) {
           fail(`V2 final holdout row ${index} artifact hashes do not match the frozen cell artifacts`,
