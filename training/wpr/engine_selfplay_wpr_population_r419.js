@@ -898,7 +898,8 @@
         method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
         missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
         seed, replicatesRequested: replicates, attemptedReplicates, validReplicates,
-        classDeficientReplicates, invalidReplicates: 0, independentRootClusters: clusters.length,
+        minimumValidReplicates: replicates, classDeficientReplicates, invalidReplicates: 0,
+        independentRootClusters: clusters.length,
         validReplicateRate: validReplicates / attemptedReplicates,
         oneSidedConfidenceLevel: 0.99, intervals: Object.freeze(intervals),
         samples: Object.freeze(Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, Object.freeze(values)])))
