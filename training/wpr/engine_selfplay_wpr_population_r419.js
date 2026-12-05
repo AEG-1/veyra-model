@@ -1101,6 +1101,19 @@
       });
     }
 
+    function buildWprModelSelectionSampleEvidenceV2(modelSelectionEvidence) {
+      if (!isRecord(modelSelectionEvidence)
+          || !isV2Sha256(modelSelectionEvidence.receiptSha256)
+          || !isV2Sha256(modelSelectionEvidence.rootRowsSha256)) {
+        fail('V2 WPR sample evidence requires the validated model-selection receipt and root-row digest',
+          'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
+      }
+      return Object.freeze({
+        modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
+        modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256
+      });
+    }
+
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, frozenModel,
       supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest,
       modelSelectionEvidence } = {}) {
@@ -1308,7 +1321,8 @@
       }
       return Object.freeze({ populationId, matchMode, outcomeCount: validatedRows.length,
         positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: clusters.length,
-        classEvidence: Object.freeze(classEvidence), splitManifest: split,
+        classEvidence: Object.freeze(classEvidence), modelSelectionEvidence: modelSelection,
+        splitManifest: split,
         artifactHashes: Object.freeze({ ...artifactHashes }),
         calibrationBindingSha256: calibrationBinding.bindingSha256,
         evaluationManifest: Object.freeze({ ...requiredManifestFlags }), rows: validatedRows });
@@ -1360,8 +1374,7 @@
           featureSchemaSha256: evidence.artifactHashes.featureSchema,
           splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
           calibrationBindingSha256: evidence.calibrationBindingSha256,
-          modelSelectionReceiptSha256: modelSelection.receiptSha256,
-          modelSelectionRootRowsSha256: modelSelection.rootRowsSha256,
+          ...buildWprModelSelectionSampleEvidenceV2(evidence.modelSelectionEvidence),
           observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
           rowDigestsSha256: canonicalSha(evidence.rows.map(row => row.rowSha256)),
           terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)) }),
@@ -1815,6 +1828,7 @@
       finalSplitManifestSha256V2,
       finalHoldoutRowSha256V2,
       modelSelectionEvidenceSha256V2,
+      buildWprModelSelectionSampleEvidenceV2,
       validateWprCellEvidenceV2,
       subgroupManifestSha256V2,
       evaluateWprSubgroupsV2,
