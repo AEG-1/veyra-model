@@ -863,12 +863,17 @@ function makeEvidenceRow(index, overrides = {}) {
     'class floors must be derived from row-level prediction evidence, not caller pass flags');
   assert.equal(classFloorMatrix.cells[0].classEvidencePass, false);
 
-  const tamperedRawMetrics = cells.map((cell, index) => index === 0 ? ({
-    ...cell, rawMetrics: { ...cell.rawMetrics, brier: cell.rawMetrics.brier + 0.01 }
-  }) : cell);
+  const tamperedRawMetrics = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const rawMetrics = { ...cell.rawMetrics, brier: cell.rawMetrics.brier + 0.01 };
+    const sampleEvidence = { ...cell.sampleEvidence, rawMetricsSha256: digest(rawMetrics) };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, rawMetrics, sampleEvidence };
+  });
   const rawMetricMatrix = gate.qualifyWprMatrixV2(tamperedRawMetrics);
   assert.equal(rawMetricMatrix.qualified, false,
-    'raw pre-calibration metrics must reproduce from the bound holdout audit');
+    're-hashed false raw metrics must fail when independently reproduced from the bound holdout audit');
   assert.equal(rawMetricMatrix.cells[0].rawCalibratedMetricsBindingPass, false);
 
   const missingRawMetrics = cells.map((cell, index) => index === 0 ? ({
