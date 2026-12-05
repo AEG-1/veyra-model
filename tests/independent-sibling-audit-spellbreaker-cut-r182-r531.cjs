@@ -64,13 +64,12 @@ for(let i=0;i<cluster.roots.length;i++){
  const disposition=receipt.skillDispositionReport.find(d=>d.skillName===SKILL);
  assert.ok(disposition);
  assert.equal(actions.length,0);
- assert.equal(disposition.legalActionCount,0);
- assert.notEqual(disposition.status,'legal_candidates');
+ assert.equal(disposition.status,'unresolved');
+ assert.equal(disposition.reasonCode,'action_envelope_input_unknown');
  if(c.exactPair){
-  assert.ok(JSON.stringify(disposition).includes('eventTimeSpellbreakerCutBonusAppliedOutcome'));
+  assert.ok(disposition.unresolvedInputs.includes('eventTimeSpellbreakerCutBonusAppliedOutcome'));
  }else{
-  assert.ok(!JSON.stringify(disposition).includes('eventTimeSpellbreakerCutBonusAppliedOutcome')
-    || disposition.status!=='legal_candidates');
+  assert.ok(disposition.unresolvedInputs.some(input=>/R182|resource/i.test(input)));
  }
 }
 // The exact R182 pair is 5v5-only; solo mode remains unresolved/quarantined.
