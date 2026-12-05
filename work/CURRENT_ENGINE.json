@@ -70,5 +70,22 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Complete source-backed class/resource/role provenance and remaining exact legal-action domains; recover raw R182/R187 captures where possible."
+  "nextWorkItem": "Complete source-backed class/resource/role provenance and remaining exact legal-action domains; recover raw R182/R187 captures where possible.",
+  "phase1ModeScopeAudit": {
+    "file": "R507_R182_R187_SCOPE_AUDIT_PACKAGE.zip",
+    "sha256": "00a000d1811078bf5dfc5d0b805dfec2ddf25fb4d0082d5d144ca38fa4556d58",
+    "pairs": 54,
+    "pairScopeChecks": "108/108 passed",
+    "oneVOneUnknown": 54,
+    "fiveVFiveResourceReadinessNotApplicable": 52,
+    "fiveVFiveEventTimeQuarantines": 2,
+    "rosterShapeCanaries": "8/8 passed",
+    "cleanExtractionChecksums": "10/10 passed",
+    "engineSyntax": "passed",
+    "r507Fast": "99/99 passed",
+    "r507Slow": "68/68 passed",
+    "tier": "TIER1_SYNTHETIC_ONLY",
+    "rawR182R187CapturesAvailable": false,
+    "tier0RootsAdmitted": 0
+  }
 }
