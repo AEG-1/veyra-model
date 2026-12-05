@@ -227,4 +227,89 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
 assert.equal(exactSiblingCount, 45);
 assert.equal(quarantinedSkillCount, 1);
 
+
+
+// R524: active-actor Stun availability is a fail-closed decision-root boundary.
+// Positive Stun cannot reach legal-action generation before owner-start preparation;
+// absent Stun remains unknown (never zero) and is excluded/quarantined per skill.
+const stunBoundaryConfig = configurations[0];
+function makeStunBoundaryFixture(stunState, seed) {
+  const roster = structuredClone(rootSpecs[0].roster);
+  const actor = roster.find(unit => unit.id === stunBoundaryConfig.actorId);
+  assert.ok(actor, 'R524 current actor must exist in the R521 source roster');
+  if (stunState === 'missing') delete actor.stunTurns;
+  else actor.stunTurns = stunState;
+  const manifests = makeManifests(
+    roster, seed, stunBoundaryConfig.actorId, stunBoundaryConfig.skills
+  );
+  return {
+    roster,
+    manifests,
+    rootArgs: {
+      roster,
+      mode: '5v5',
+      sideOrder: ['ally', 'enemy'],
+      actorId: stunBoundaryConfig.actorId,
+      phase: 'action_decision',
+      scenarioId: identity.scenarioId,
+      initialStateCluster: identity.initialStateCluster,
+      seed,
+      offlineActorLoadoutManifests: manifests,
+      initialCycleEligibleActorIds: rosterActorIds
+    }
+  };
+}
+
+const positiveStun = makeStunBoundaryFixture(1, 52401);
+assert.throws(
+  () => provider.decisionRootReceiptFactory(positiveStun.rootArgs),
+  error => error?.code === 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+  'positive active-actor Stun must block action-decision root creation before owner-start preparation'
+);
+
+const malformedStun = makeStunBoundaryFixture(-1, 52402);
+assert.throws(
+  () => provider.decisionRootReceiptFactory(malformedStun.rootArgs),
+  error => error?.code === 'STRATEGY_STUN_STATE_INVALID',
+  'malformed active-actor Stun must fail closed rather than normalize to zero'
+);
+
+const missingStun = makeStunBoundaryFixture('missing', 52403);
+const missingStunReceipt = provider.decisionRootReceiptFactory(missingStun.rootArgs);
+assert.equal(missingStunReceipt.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(missingStunReceipt.rootAdmissionEnabled, false);
+assert.deepEqual(missingStunReceipt.legalActions, [],
+  'missing active-actor Stun must not emit legal candidates');
+assert.equal(missingStunReceipt.siblingEnumeration.unresolvedSkillCount, stunBoundaryConfig.skills.length);
+for (const skillName of stunBoundaryConfig.skills) {
+  const disposition = missingStunReceipt.skillDispositionReport.find(row => row.skillName === skillName);
+  assert.ok(disposition, `missing-Stun disposition must include ${skillName}`);
+  assert.equal(disposition.status, 'unresolved');
+  assert.equal(disposition.reasonCode, 'unknown_availability_gate');
+  assert.deepEqual(disposition.unresolvedGates, ['statusRestrictions']);
+}
+
+const missingStunAudit = auditFactory({
+  receipt: missingStunReceipt,
+  roster: missingStun.roster,
+  mode: '5v5',
+  offlineActorLoadoutManifests: missingStun.manifests
+});
+assert.equal(missingStunAudit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(missingStunAudit.summary.independentlyCompleteSkillCount, 0);
+assert.equal(missingStunAudit.summary.quarantinedSkillCount, stunBoundaryConfig.skills.length);
+assert.equal(missingStunAudit.summary.unverifiedCandidateCount, 0);
+assert.equal(missingStunAudit.summary.allLegalSiblingsProven, false);
+for (const skillName of stunBoundaryConfig.skills) {
+  const row = missingStunAudit.perSkill.find(item => item.skillName === skillName);
+  assert.ok(row, `missing-Stun independent audit must include ${skillName}`);
+  assert.equal(row.status, 'quarantined');
+  assert.equal(row.reason, 'actor_stun_turn_state_unknown');
+  assert.deepEqual(row.expected, []);
+  assert.deepEqual(row.actual, []);
+  assert.equal(row.matched, null);
+}
+
+console.log('R524 active-actor Stun boundary passed: positive/malformed Stun block root creation; missing Stun remains unknown and both declared skills stay quarantined; Tier 1 only');
+
 console.log('R521 R182 5v5 pair audit passed: Cleric/Grace, Hunter/Focus, Magic Knight/Runic Energy and Saint/Grace exact; wrong Hunter/Rage keeps Back Stab quarantined while Power Slash remains complete; 45 exact siblings, Tier 1 only');
