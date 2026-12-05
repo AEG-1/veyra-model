@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r535_meteor_sigil_r182_delayed_queue_audit_validated_merged_main",
+  "status": "phase1_r536_black_sky_volley_r182_rain_queue_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -120,10 +120,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "R536 audits the exact R182 Archer/Focus 5v5 Black Sky Volley action plus its poison-sensitive immediate rain and two caster-owner-turn queue ticks. Test source-bound target identity, refresh behavior, target poison multiplier at tick time, the isolated native owner-start path, and fail-closed DOT/queue overlap or dead/missing target cases. Tier 1 synthetic only. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R536 tests exact R182 Archer/Focus 5v5 Black Sky Volley target siblings and the poison-sensitive rain lifecycle: 10% immediate rain, two caster-owner-turn ticks, target poison multiplier evaluated at cast/tick time, per-target queue refresh, native owner-start integration, and fail-closed DOT overlap/dead/missing targets. Focus-only 5v5 scope; Tier 1 synthetic. Preserve R522 matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_r535_meteor_sigil_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_r187_support_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_meteor_sigil_r536_black_sky_volley_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -736,6 +736,42 @@
       "prHeadValidationRunId": 47536816814,
       "postMergeValidationRunId": 47536912664,
       "mergeCommitSha": "b1b07fff4d0a4e1b99f287b5916319ca3da4de12"
+    },
+    "r536BlackSkyVolleyAudit": {
+      "branch": "work/r536-black-sky-volley-r182-rain-queue-audit",
+      "testPath": "tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "exactPair": {
+        "skill": "Black Sky Volley",
+        "className": "Archer",
+        "resource": "Focus",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 15
+      },
+      "wrongResource": "Oath",
+      "oneVOneTested": true,
+      "rain": {
+        "rate": 0.1,
+        "poisonedMultiplier": 1.5,
+        "immediate": true,
+        "ownerTurns": 2,
+        "refreshByTarget": true
+      },
+      "ownerStart": {
+        "nativeLifecycleIntegration": true,
+        "poisonMultiplierEvaluatedAtTick": true,
+        "deadTargetExpiryUnresolved": true,
+        "missingTargetRejected": true,
+        "poisonOverlapRejected": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -2336,6 +2372,62 @@
       "prHeadValidationRunId": 47536816814,
       "postMergeValidationRunId": 47536912664,
       "mergeCommitSha": "b1b07fff4d0a4e1b99f287b5916319ca3da4de12"
+    },
+    "r182BlackSkyVolleyAuditR536": {
+      "schema": "veyra.r536.black_sky_volley_r182_rain_queue_audit.v1",
+      "testPath": "tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Black Sky Volley",
+        "className": "Archer",
+        "resource": "Focus",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "tokenCost": 15,
+        "transition": "R182 +25 post-action gain"
+      },
+      "wrongResourceRoot": {
+        "resource": "Oath",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "rain": {
+        "rate": 0.1,
+        "poisonedMultiplier": 1.5,
+        "immediate": true,
+        "ownerTurns": 2,
+        "queuePerTarget": true,
+        "reapplication": "refresh existing target queue entry",
+        "storedBaseAmount": "10% of preCritTarget"
+      },
+      "tick": {
+        "ownerClock": "caster owner turn start",
+        "poisonMultiplierEvaluatedAtTick": true,
+        "nativeLifecycleIntegrated": true
+      },
+      "failClosed": {
+        "targetOwnedDotOverlap": true,
+        "deadTargetExpiryUnresolved": true,
+        "missingTargetRejected": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
