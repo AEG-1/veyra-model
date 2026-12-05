@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r534_purifying_flame_r182_buff_burn_audit_validated_merged_main",
+  "status": "phase1_r535_meteor_sigil_r182_delayed_queue_audit_pending",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -119,10 +119,10 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue offline Phase 1 with a remaining untested R182/R187 pair where a source-backed Engine mechanic (e.g. exact multi-target/queued effect, resource-conditioned rider, or explicit fail-closed boundary) can be tested independently. Keep uncertain triggers/resources/modes quarantined. Preserve R522 matrix baseline (0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved), complete domains 0/960, Tier 0 roots 0. No fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R535 tests the exact R182 Grand Mage/Arcane Charge 5v5 Meteor Sigil envelope, one queued target-only explosion when resource is below full at action start, two when already full, +25 no-consume resource transition, next-owner-turn-start resolution from current caster stats, and dead/missing target drain behavior. Tier 1 synthetic only; Focus and 1v1 quarantined. Preserve R522 matrix 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No fitting, qualification, captures, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
-    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_r526_radiant_guard_r527_taunt_r528_rampage_howl_r529_elemental_dominion_r530_blood_pact_r531_spellbreaker_cut_r532_mana_collapse_r533_arcane_sacrifice_r534_purifying_flame_merged_main",
+    "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_r187_support_r523_r524_r525_r526_r527_r528_r529_r530_r531_r532_r533_r534_r535_meteor_sigil_pending",
     "registeredModules": 74,
     "registeredSourceBytes": 2081727,
     "monolithicEngineImported": false,
@@ -698,6 +698,37 @@
       "prHeadValidationRunId": 47536134646,
       "postMergeValidationRunId": 47536234961,
       "mergeCommitSha": "7e90f9e26630a29c83974fd23d539581d4ed429d"
+    },
+    "r535MeteorSigilAudit": {
+      "branch": "work/r535-meteor-sigil-r182-delayed-queue-audit",
+      "testPath": "tests/independent-sibling-audit-meteor-sigil-r182-r535.cjs",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "exactPair": {
+        "skill": "Meteor Sigil",
+        "className": "Grand Mage",
+        "resource": "Arcane Charge",
+        "fiveV5ActionPairs": 39,
+        "uniqueMatches": 34
+      },
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "wrongResource": "Focus",
+      "oneVOneTested": true,
+      "queueBehavior": {
+        "belowFull": 1,
+        "fullAtStart": 2,
+        "resourceTransition": "gain25_consumeAtMax_false",
+        "multiplier": 3,
+        "due": "next_owner_turn_start",
+        "targetOnly": true,
+        "currentCasterStatsAtResolution": true,
+        "deadMissingTargetSkipped": true
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "phase1InventoryEvidence": {
@@ -2233,6 +2264,65 @@
       "prHeadValidationRunId": 47536134646,
       "postMergeValidationRunId": 47536234961,
       "mergeCommitSha": "7e90f9e26630a29c83974fd23d539581d4ed429d"
+    },
+    "r182MeteorSigilDelayedQueueR535": {
+      "schema": "veyra.r535.meteor_sigil_r182_delayed_queue_lifecycle.v1",
+      "testPath": "tests/independent-sibling-audit-meteor-sigil-r182-r535.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Meteor Sigil",
+        "className": "Grand Mage",
+        "resource": "Arcane Charge",
+        "fiveV5ActionPairs": 39,
+        "uniqueMatches": 34,
+        "tokenCost": 6,
+        "resourceBefore": 0,
+        "resourceAfter": 25
+      },
+      "wrongResourceRoot": {
+        "resource": "Focus",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true
+      },
+      "queueBehavior": {
+        "resourceAtActionStart0": {
+          "queued": 1,
+          "resourceAfter": 25,
+          "fullResourceAtActionStart": false
+        },
+        "resourceAtActionStart75": {
+          "queued": 1,
+          "resourceAfter": 100,
+          "fullResourceAtActionStart": false
+        },
+        "resourceAtActionStart100": {
+          "queued": 2,
+          "resourceAfter": 100,
+          "fullResourceAtActionStart": true
+        },
+        "explosionMultiplier": 3,
+        "due": "next_owner_turn_start",
+        "targetOnly": true,
+        "usesCurrentCasterStatsAtResolution": true,
+        "deadOrMissingTarget": "skip_and_drain_queue"
+      },
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
