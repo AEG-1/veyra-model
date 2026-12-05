@@ -12,7 +12,9 @@ R508 is the current cumulative Engine candidate. Its 74-module source tree is me
 2. `work/STATUS.md` records the current active deliverable and next implementation step. `work/CURRENT_ENGINE.json` is its machine-readable identity/status companion.
 3. Other documents are scoped references, not independent backlogs. An issue/comment or a source-contract document must not override the Plan or current status. When they conflict, correct the reference/issue; do not silently change the Plan.
 
-**Current order: Phase 0 is complete; Phase 1 is active.** Plan 06 §2.10 explicitly says synthetic work does not wait for captures. Continue offline rule-derived work using fixed canonical rules, complete known synthetic state and native reducers/schedulers. Label incomplete rows as `conditional`, `synthetic-assumption-only` or `unresolved` and continue independent classes, modes, actions and roots. Never promote reference data or a synthetic assumption to Tier 0.
+**Current design focus: Plan 06 Sections 4–5 — Product Architecture and Gate Map.** Gate B Stage 1 and Gate B Stage 2 are **[SKIPPED — DEFERRED RESEARCH]** for the present work cycle; this is not a pass, waiver or removal of either stage's criteria. Section 6 Phases 1 and 2 remain defined and unchanged; they are not the stages marked skipped. Use `work/STATUS.md` for the active design deliverable and the next handoff.
+
+When Section 6 implementation resumes, Plan 06 §2.10 still applies: synthetic work does not wait for captures. Use fixed canonical rules, complete known synthetic state and native reducers/schedulers. Label incomplete rows as `conditional`, `synthetic-assumption-only` or `unresolved`; never promote reference data or an assumption to Tier 0.
 
 The client API/HAR/source contract is deferred reference material for later adapter hardening and Gate D. Do not make live captures, authentic live-player identity, or opening the pinned dataset a prerequisite for Phase 1. Plan 06 places Gate D after Gate P and explicitly says not to open the pinned dataset before Gate D.
 
