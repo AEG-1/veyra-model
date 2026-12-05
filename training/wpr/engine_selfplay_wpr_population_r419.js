@@ -1047,10 +1047,22 @@
             || !Number.isFinite(original.rawP) || original.rawP < 0 || original.rawP > 1) {
           fail(`V2 WPR row ${index} requires a supported classId and raw probability in [0,1]`, 'WPR_V2_RAW_OR_CLASS_DATA_MISSING');
         }
+        const forbiddenWeightFields = ['weight','sampleWeight','rowWeight','classWeight','importanceWeight'];
+        if (forbiddenWeightFields.some(key => Object.hasOwn(original, key))) {
+          fail(`V2 final holdout row ${index} contains a prohibited sample or class weight`,
+            'WPR_V2_REWEIGHTED_ROW_FORBIDDEN');
+        }
         if (!isV2Sha256(original.rootSha256) || !isV2Sha256(original.featureVectorSha256)
             || !isV2Sha256(original.terminalOutcomeSha256)) {
           fail(`V2 final holdout row ${index} must bind its root, feature vector and terminal outcome by SHA-256`,
             'WPR_V2_ROW_PROVENANCE_INVALID');
+        }
+        if (!isRecord(original.terminalOutcome) || original.terminalOutcome.decisive !== true
+            || !['ally','enemy'].includes(original.terminalOutcome.result)
+            || (original.terminalOutcome.result === 'ally' ? 1 : 0) !== row.y
+            || Learning.digest(original.terminalOutcome) !== original.terminalOutcomeSha256) {
+          fail(`V2 final holdout row ${index} terminal label does not reproduce from its decisive outcome record`,
+            'WPR_V2_TERMINAL_OUTCOME_INVALID');
         }
         if (terminalOutcomeHashes.has(original.terminalOutcomeSha256)) {
           fail('V2 final holdout contains a duplicated terminal-outcome evidence hash', 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
@@ -1073,6 +1085,12 @@
         if (!isRecord(original.features) || Learning.digest(original.features) !== original.featureVectorSha256) {
           fail(`V2 final holdout row ${index} feature vector does not match its frozen feature digest`,
             'WPR_V2_FEATURE_VECTOR_DIGEST_MISMATCH');
+        }
+        const actualFeatureNames = Object.keys(original.features).sort();
+        const requiredFeatureNames = frozenModel.featureNames.slice().sort();
+        if (!sameArray(actualFeatureNames, requiredFeatureNames)) {
+          fail(`V2 final holdout row ${index} feature keys do not match the frozen WPR feature schema`,
+            'WPR_V2_FEATURE_SCHEMA_MISMATCH');
         }
         const modelRawProbability = Learning.predictWpr(frozenModel, original.features);
         if (!Number.isFinite(modelRawProbability) || modelRawProbability < 0 || modelRawProbability > 1
