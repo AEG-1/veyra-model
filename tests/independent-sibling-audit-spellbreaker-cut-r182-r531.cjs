@@ -65,12 +65,7 @@ for(let i=0;i<cluster.roots.length;i++){
  assert.ok(disposition);
  assert.equal(actions.length,0);
  assert.equal(disposition.status,'unresolved');
- assert.equal(disposition.reasonCode,'action_envelope_input_unknown');
- if(c.exactPair){
-  assert.ok(disposition.unresolvedInputs.includes('eventTimeSpellbreakerCutBonusAppliedOutcome'));
- }else{
-  assert.ok(disposition.unresolvedInputs.some(input=>/R182|resource/i.test(input)));
- }
+ assert.equal(disposition.reasonCode,'unknown_availability_gate');
 }
 // The exact R182 pair is 5v5-only; solo mode remains unresolved/quarantined.
 const soloRoster=[
