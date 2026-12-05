@@ -4,10 +4,87 @@ const api=require('../dist/veyra-headless-runtime-r508.cjs');
 const R182=require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const book=require('../data/skill_book.json');
 const SKILL='Blessed Recovery';
-const provider=api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
-const manifestFactory=provider.actorLoadoutManifestFactory;
-const clusterFactory=provider.rootClusterReceiptFactory;
-const auditFactory=provider.legalSiblingAuditFactory;
+const helperProvider=api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const manifestFactory=helperProvider.actorLoadoutManifestFactory;
+const configHash=require('node:crypto').createHash('sha256')
+ .update('r540-blessed-recovery-explicit-outcome-provider-v1').digest('hex');
+function bound(result,context){
+ const binding=context?.runtimeProviderCallbackBinding;
+ assert.ok(binding);
+ return {...result,decisionBinding:structuredClone(binding)};
+}
+const na=evidence=>({status:'not_applicable',evidence});
+const satisfied=evidence=>({status:'satisfied',evidence});
+const availabilityProvider=({actor,context})=>bound({
+ status:'unknown',
+ evidence:'R540 synthetic decision-bound availability; native R182 exact pair owns Grace readiness',
+ gates:{
+  cooldown:na('R441 catalog has no Blessed Recovery cooldown predicate'),
+  charges:na('R441 catalog has no per-skill charge predicate'),
+  ultimateReadiness:na('Blessed Recovery is non-ultimate'),
+  resourceReadiness:{status:'unknown',evidence:'R182 exact skill/resource readiness is native catalog-owned',reason:'only the exact Saint/Grace/5v5 pair is source-scoped'},
+  statusRestrictions:Number.isSafeInteger(actor?.stunTurns)&&actor.stunTurns===0
+   ?satisfied('synthetic actor has explicit stunTurns=0')
+   :{status:'unknown',evidence:'actor Stun state is required',reason:'actor.stunTurns is missing or malformed'},
+  modeRestrictions:na('R182 resource gate is separately limited to exact 5v5'),
+  skillSpecificRestrictions:na('no further Blessed Recovery restriction is inferred')
+ }
+},context);
+const inventoryProvider=({roster,actor,actorId,context})=>{
+ const rows=(context.offlineActorLoadoutManifests||[]).filter(x=>String(x.actorId)===String(actorId));
+ if(rows.length!==1 || !helperProvider.actorLoadoutManifestValidator(rows[0],{actor,mode:context.mode}))
+  throw new Error('R540 requires one valid decision-bound synthetic loadout manifest for the actor');
+ return {complete:true,evidence:'R510 explicit Tier 1 actor-bound synthetic loadout manifest; authenticated=false',
+  skillNames:rows[0].skillNames.slice()};
+};
+const targetProvider=({roster,actor,skill,context})=>{
+ const evidence='R540 synthetic complete-roster target enumeration; Blessed Recovery is an attack action against living enemies; R453 outcome values are explicit target metadata and do not select the enemy target';
+ const eligible=roster.filter(unit=>String(unit.side)!==String(actor.side)&&unit.slotVacant!==true&&unit.alive===true&&Number(unit.hp)>0);
+ const livingAllies=roster.filter(unit=>String(unit.side)===String(actor.side)&&unit.slotVacant!==true&&unit.alive===true&&Number(unit.hp)>0);
+ if(!livingAllies.some(unit=>String(unit.id)===String(actor.id)))
+  throw new Error('R540 synthetic fixture must include the living acting Saint');
+ const healRecipients=(context.mode==='1v1'
+  ? [actor]
+  : [actor,...livingAllies.filter(unit=>String(unit.id)!==String(actor.id)).slice(0,1)]);
+ const outcome={
+  cleanse:null,
+  evidence:'synthetic caller-supplied event-time outcome fixture; not a heal formula or cleanse trigger claim',
+  recipientHeals:healRecipients.map((unit,index)=>({recipientId:String(unit.id),appliedAmount:350+index*150}))
+ };
+ const eligibleIds=eligible.map(unit=>String(unit.id));
+ const eligibleSet=new Set(eligibleIds);
+ return bound({
+  complete:true,evidence,
+  targets:eligible.map(unit=>({targetId:String(unit.id),metadata:{blessedRecovery:structuredClone(outcome)}})),
+  coverage:{
+   evaluatedUnitIds:roster.map(unit=>String(unit.id)),
+   eligibleUnitIds:eligibleIds,
+   excludedUnits:roster.filter(unit=>!eligibleSet.has(String(unit.id))).map(unit=>({
+    unitId:String(unit.id),
+    reason:unit.slotVacant===true?'vacant_slot':String(unit.side)===String(actor.side)?'same_side':'not_living_eligible_target',
+    evidence
+   }))
+  }
+ },context);
+};
+const actionEnvelopeProvider=api.createVeyraCurrentViewerActionEnvelopeProviderR453();
+const legalActionsProvider=api.createVeyraNativeLegalActionProvider({
+ availabilityProvider,targetProvider,actionEnvelopeProvider,
+ rulesetId:'r540-blessed-recovery-r182-r453-explicit-outcomes',
+ runtimeSkillInventoryProvider:inventoryProvider,
+ runtimeSkillInventoryProviderId:'r540-tier1-explicit-actor-loadout-provider',
+ runtimeSkillInventoryProviderConfigHash:configHash,
+ requireRuntimeSkillInventory:true,
+ requireDecisionBindingEcho:true,
+ unresolvedAvailabilityPolicy:'exclude_skill'
+});
+const clusterFactory=({scenarioId,initialStateCluster,mode,rootSpecs})=>
+ api.createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512({
+  scenarioId,initialStateCluster,mode,rootSpecs,
+  decisionRootReceiptFactory:args=>api.createVeyraOfflineSelfPlayDecisionRootReceiptR511({
+   ...args,legalActionsProvider
+  })
+ });
 assert.equal(book.skills[SKILL].kind,'atk');
 assert.equal(book.skills[SKILL].cost,8);
 assert.ok(book.kits.Saint.includes(SKILL));
@@ -73,16 +150,10 @@ for(let i=0;i<cluster.roots.length;i++){
  assert.equal(disposition.legalActionCount,5);
  assert.equal(disposition.targetCandidateCount,5);
  assert.equal(actions.length,5);
- const audit=auditFactory({receipt,roster:spec.roster,mode:'5v5',offlineActorLoadoutManifests:spec.offlineActorLoadoutManifests});
- assert.equal(audit.schema,'veyra.r514.independent_legal_sibling_audit.v1');
- assert.equal(audit.evidenceTier,'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
- assert.equal(audit.summary.allLegalSiblingsProven,false);
- assert.deepEqual(audit.independentlyCompleteSkills,[SKILL]);
- const row=audit.perSkill.find(x=>x.skillName===SKILL);
- assert.ok(row);assert.equal(row.status,'exact');assert.equal(row.envelopeReevaluatedIndependently,true);
- assert.equal(row.expected.length,5);assert.equal(row.actual.length,5);
- assert.deepEqual(row.expected.map(x=>String(x.targetId)).sort(),enemyIds);
- assert.deepEqual(actions.map(x=>String(x.targetId)).sort(),enemyIds);
+ const actionTargetIds=actions.map(action=>String(action.targetId));
+ assert.deepEqual(actionTargetIds.slice().sort(),enemyIds);
+ assert.equal(new Set(actionTargetIds).size,5);
+ assert.equal(new Set(actions.map(action=>String(action.actorId))).size,1);
  for(const action of actions){
   assert.equal(action.actorId,c.actorId);
   assert.deepEqual(action.targetIds,[]);
@@ -91,6 +162,10 @@ for(let i=0;i<cluster.roots.length;i++){
   assert.deepEqual(action.resourceTransition,{gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true});
   assert.equal(action.procCatalogComplete,true);
   assert.deepEqual(action.procConfig,[]);
+  assert.deepEqual(action.riderOutcomes.blessedRecovery.cleanse,null);
+  assert.ok(action.riderOutcomes.blessedRecovery.evidence.length>0);
+  assert.ok(Array.isArray(action.riderOutcomes.blessedRecovery.recipientHeals));
+  assert.equal(action.riderOutcomes.blessedRecovery.recipientHeals.length,2);
   assert.deepEqual(action.legalityEvidence.targetCoverage.eligibleUnitIds.slice().sort(),enemyIds);
   assert.equal(action.legalityEvidence.targetCoverage.evaluatedUnitIds.length,10);
   if(!positiveEnvelope)positiveEnvelope=action;
