@@ -1,17 +1,18 @@
 # Current work status
 
-**Authority:** [Plan 06](../PLAN.md), locked SHA-256 `6db94ffce472abb3c5d96bb64e8a3973eb98def89b4e48772067b8ab7781b521`.
+**Authority:** [Plan 06](../PLAN.md), locked SHA-256 `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`.
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
 **Current deliverable:** turn the locked product architecture and gate map into an implementation-facing design. Define the Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact contracts. Then map Gates A, B, C, Q, P, D, E and X with entry criteria, required evidence/artifacts, dependencies, exit criteria, and explicit blocked/deferred/not-run states. These documents remain subordinate to Plan 06; they do not create competing requirements or relax acceptance.
 
-## Gate B research-stage scheduling
+## Evidence-tier scheduling
 
-- **[SKIPPED — DEFERRED RESEARCH] Gate B Stage 1 — synthetic tournament.** Return to it later. Its Section 7.6 criteria remain mandatory for Gate Q; no synthetic-strength qualification is claimed.
-- **[SKIPPED — DEFERRED RESEARCH] Gate B Stage 2 — source-backed Strategic Move Elo.** Return to it later, after the prescribed Gate P and Gate D admission/replay path. Gate D cannot close until Stage 2 is eventually completed.
+- **[SKIPPED — DEFERRED RESEARCH] Tier 0 — canonical/rule-derived evidence generation and admission.** Resume later; no Tier 0 roots are currently admitted, and no Tier 0-dependent qualification is claimed while this work is deferred.
+- **[SKIPPED — DEFERRED RESEARCH] Tier 1 — synthetic-assumption sensitivity research.** Resume later; existing Tier 1 diagnostic records are preserved as historical, non-qualifying evidence only.
+- **[SKIPPED — DEFERRED RESEARCH] Tier 2 — alternative-mechanics hypothesis research.** Resume later; alternatives remain separate hypotheses and no Tier 2 evidence qualifies a gate or changes production behavior.
 
-These are scheduling labels only: neither stage is passed, waived, removed or qualified. The dependency order and every stage-specific acceptance criterion remain in force. Section 6 Phases 1 and 2 are unchanged and are not the stages marked skipped. Existing Phase 1 implementation evidence below is preserved as history; it is not the current work queue.
+These are scheduling labels only: the evidence-tier definitions, permitted uses, qualification boundaries, gate acceptance criteria and dependency order remain unchanged. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped. Section 6 Phases 1 and 2 remain unchanged. Existing Phase 1 implementation evidence below is preserved as history; it is not the current work queue.
 
 Do not open the pinned dataset, run live captures, train or qualify a model, enable action submission, or activate production as part of this architecture/gate-map design task. Keep exact Plan 06 thresholds, evidence tiers, populations and release controls unchanged.
 
@@ -197,5 +198,5 @@ Heal's pre-poison multiplier/recipient map and Aegis activation/redirection/trig
 
 **Repository/plan controls**
 
-Plan 06 remains the sole requirements authority; its only current annotations mark Gate B Stages 1 and 2 `[SKIPPED — DEFERRED RESEARCH]` at the user's direction. Their requirements and dependencies remain unchanged. Keep `work/` to exactly `STATUS.md` and `CURRENT_ENGINE.json`; update in place. No duplicate plans, diaries or one-file-per-run artifacts. Tier 1 diagnostics, smoke tests and receipt immutability do not qualify Tier 0 roots, models or production.
+Plan 06 remains the sole requirements authority; its current scheduling annotations mark Tier 0, Tier 1 and Tier 2 evidence work `[SKIPPED — DEFERRED RESEARCH]` at the user's direction. Tier definitions and qualification rules remain unchanged; Gate B Stages 1 and 2 are not independently marked skipped. Keep `work/` to exactly `STATUS.md` and `CURRENT_ENGINE.json`; update in place. No duplicate plans, diaries or one-file-per-run artifacts. Tier 1 diagnostics, smoke tests and receipt immutability do not qualify Tier 0 roots, models or production.
 
