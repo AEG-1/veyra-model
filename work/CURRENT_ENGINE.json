@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r556_validated_pr69_final_status_validation_pending",
+  "status": "phase1_r557_validated_pr70_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -127,7 +127,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by extending explicit actor-bound root/provider receipts across remaining supported class × mode × action domains, concentrating on unresolved Heal/support target semantics, complete event-time outcome inputs, and any remaining native scheduler/availability gaps. Reconcile the 174-row matrix only from canonical/rule-derived evidence; keep Tier 1 resource pairs, synthetic actor manifests and reference kits bounded. R556 created three separate root-cluster identities, six distinct decision-state receipts and 30 exact Warrior Aura/Rage 5v5 siblings; this is structural ancestry evidence only, not statistical independence. PRs #63–#69 remain stacked/open/unmerged. R555 latest head passed #848; R556 code head passed #851 and metadata-updated head passed #853; final work-status-only head validation pending. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 by reconciling the remaining class × mode action-envelope rows and exact rider/target prerequisites, prioritizing unresolved Heal/support target identity and event-time outcome inputs, and any actor-bound availability or scheduler gaps. Do not repeat settled audits without a falsifiable question; retain R182/R188/R189/R190 pair receipts as Tier 1. R556 now has three separately named root clusters, six distinct decision-state receipts and 30 exact Warrior Aura/Rage siblings; R557 adds three Brand of Guilt/Zeal positive roots, 15 exact siblings and the source-defined applier-owned mark lifecycle. These are structural/synthetic diagnostics only, not statistical independence or canonical class/resource evidence. PRs #63–#70 remain open/unmerged. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1064,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Extend explicit actor-bound root receipts across unresolved Heal/support target domains and event-time inputs; continue separate ancestry cohorts without statistical-independence claims.",
+        "next": "Continue explicit actor-bound acceptance across exact supported domains; prioritize unresolved Heal/support recipient identity and event-time outcomes rather than repeating settled R182 pairs.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1079,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Preserve the 174-row 0/6/90/78 baseline. Reconcile remaining unresolved Heal/support target/effect requirements and exact actor-state availability gates; do not promote Tier 1 resource pairs or reference kit membership."
+        "next": "Keep the 174-row ledger at 0/6/90/78. Reconcile exact unresolved Heal/support target and effect prerequisites, and 1v1-specific mode/resource gaps; do not promote R182 Tier 1 receipts or reference kits."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -3473,7 +3473,19 @@
       "statisticalIndependenceClaimed": false,
       "domainCompletenessClaimed": false,
       "rootAdmissionEnabled": false,
-      "validationRunId": 47554732301
+      "validationRunId": 47554732301,
+      "companionRiderLifecycleProbe": {
+        "testPath": "tests/independent-sibling-audit-r182-classes-r520.cjs",
+        "section": "R540 Death Mark direct Engine probes",
+        "registeredInSmoke": true,
+        "poisonedCritDamageBonus": 0.5,
+        "applierOwnedMarkMultiplier": 1.25,
+        "survivesOtherActorAction": true,
+        "consumedOnOriginalApplierNextAction": true,
+        "captureTimingProven": false,
+        "evasionEligibilityProven": false,
+        "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
+      }
     },
     "r553PowerSlashRunicEnergy": {
       "schema": "veyra.r553.power_slash_r182_runic_energy_5v5_sibling_cohort.v1",
@@ -3561,7 +3573,7 @@
     },
     "r556SeparatedRootClusterReceipts": {
       "schema": "veyra.r556.separated_root_cluster_receipts.v1",
-      "status": "validated_code_and_prior_metadata_head_final_status_head_pending",
+      "status": "validated_in_descendant_run_r557_859",
       "pullRequest": 69,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/69",
       "branch": "work/phase1-r556-separate-root-cluster-receipts",
@@ -3597,10 +3609,60 @@
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
       },
-      "latestValidatedCommitSha": "a3649a1dcff30bc18dd9864d6c08749e856b0fc1",
-      "latestValidatedRunId": 47557093054,
-      "latestValidatedRunNumber": 853,
-      "latestValidatedConclusion": "success"
+      "latestValidatedCommitSha": "c1aee2d344fa135ff3925977f58a803198b99290",
+      "latestValidatedRunId": 47557453070,
+      "latestValidatedRunNumber": 859,
+      "latestValidatedConclusion": "success_on_descendant_branch_with_R556_ancestry"
+    },
+    "r557BrandOfGuiltMarkLifecycle": {
+      "schema": "veyra.r557.brand_of_guilt_r182_mark_lifecycle_audit.v1",
+      "status": "validated_code_head_pr_open_draft",
+      "pullRequest": 70,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/70",
+      "branch": "work/phase1-r557-brand-of-guilt-mark-lifecycle",
+      "testPath": "tests/independent-sibling-audit-brand-of-guilt-r182-r557.cjs",
+      "skill": "Brand of Guilt",
+      "actorKitAssumption": "Inquisitor reference kit; explicit Tier 1 fixture only",
+      "resource": "Zeal",
+      "mode": "5v5",
+      "rootCount": 4,
+      "positiveRoots": 3,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactSiblingMatches": 15,
+      "livingEnemyTargetsPerPositiveRoot": 5,
+      "negativeControls": [
+        "Speed_Energy_wrong_resource",
+        "1v1_unsupported_mode"
+      ],
+      "sourceRider": {
+        "applyNextCasterActionMark": 0.25
+      },
+      "lifecycle": {
+        "applierOwned": true,
+        "survivesOtherActorAction": true,
+        "appliesToOriginalApplierNextAction": true,
+        "consumedAfterThatAction": true
+      },
+      "captureTimingProven": false,
+      "evasionEligibilityProven": false,
+      "classResourceMappingInferred": false,
+      "actorLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "domainCompletenessClaimed": false,
+      "codeHeadSha": "ae690f810daa40d48ed36d39fdfd935e4b51c3ef",
+      "validation": {
+        "runId": 47557453070,
+        "runNumber": 859,
+        "conclusion": "success",
+        "sourceHashes": "74/74 passed",
+        "deterministicBuilds": "all targets passed",
+        "smokeEquivalence": "passed including R556 and R557",
+        "releaseBuildFailClosed": "passed",
+        "legacyMonolith": "skipped_not_committed"
+      }
     }
   }
 }
