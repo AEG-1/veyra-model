@@ -721,15 +721,14 @@ function makeEvidenceRow(index, overrides = {}) {
     const samples = {};
     for (const key of upperKeys) {
       metrics[key] = point[key] - 0.001;
-      intervals[key] = { lower99: metrics[key] - 0.0001, upper99: confidence[key] - 0.0001 };
+      intervals[key] = { lower99: metrics[key], upper99: metrics[key], validReplicates: 20000 };
     }
     for (const key of lowerKeys) {
       metrics[key] = point[key] + 0.001;
-      intervals[key] = { lower99: confidence[key] + 0.0001, upper99: metrics[key] + 0.0001 };
+      intervals[key] = { lower99: metrics[key], upper99: metrics[key], validReplicates: 20000 };
     }
     metrics.calibrationSlope = 1;
-    intervals.calibrationSlope = { lower99: confidence.calibrationSlopeMin + 0.0001,
-      upper99: confidence.calibrationSlopeMax - 0.0001 };
+    intervals.calibrationSlope = { lower99: 1, upper99: 1, validReplicates: 20000 };
     for (const key of testKeys) samples[key] = Array(20000).fill(metrics[key]);
     cells.push({
       populationId, matchMode, metrics,
@@ -750,7 +749,12 @@ function makeEvidenceRow(index, overrides = {}) {
       },
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap: {
-        replicatesRequested: 20000, validReplicates: 20000, minimumValidReplicates: 19900,
+        method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+        missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+        seed: 'matrix-fixture-' + populationId + '-' + matchMode,
+        replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
+        minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
+        independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
         intervals, samples
       }
     });
@@ -759,8 +763,39 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
   assert.equal(matrix.tests.length, 78);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
+  assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGap50'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
+
+  const underReplicated = cells.map(cell => ({
+    ...cell,
+    bootstrap: {
+      ...cell.bootstrap,
+      validReplicates: 19999,
+      minimumValidReplicates: 1,
+      samples: Object.fromEntries(Object.entries(cell.bootstrap.samples)
+        .map(([key, values]) => [key, values.slice(0, 19999)])),
+      intervals: Object.fromEntries(Object.entries(cell.bootstrap.intervals)
+        .map(([key, value]) => [key, { ...value, validReplicates: 19999 }]))
+    }
+  }));
+  const underReplicatedMatrix = gate.qualifyWprMatrixV2(underReplicated);
+  assert.equal(underReplicatedMatrix.qualified, false,
+    'a caller cannot lower the self-declared minimum and qualify with fewer than 20,000 accepted replicates');
+  assert.equal(underReplicatedMatrix.cells.every(cell => cell.bootstrapReceiptPass === false), true);
+
+  const mismatchedIntervals = cells.map((cell, index) => index === 0 ? ({
+    ...cell,
+    bootstrap: {
+      ...cell.bootstrap,
+      intervals: { ...cell.bootstrap.intervals,
+        eceFixed20: { ...cell.bootstrap.intervals.eceFixed20, upper99: cell.bootstrap.intervals.eceFixed20.upper99 + 0.01 } }
+    }
+  }) : cell);
+  const mismatchedIntervalMatrix = gate.qualifyWprMatrixV2(mismatchedIntervals);
+  assert.equal(mismatchedIntervalMatrix.qualified, false,
+    'reported confidence intervals must reproduce from their complete bootstrap samples');
+  assert.equal(mismatchedIntervalMatrix.cells[0].bootstrapReceiptPass, false);
 }
 
 
