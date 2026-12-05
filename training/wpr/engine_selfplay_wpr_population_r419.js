@@ -927,7 +927,8 @@
     }
 
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
-      expectedTrainingRootHashes, expectedCalibrationRootHashes) {
+      expectedTrainingRootHashes, expectedModelSelectionClusters, expectedModelSelectionRootHashes,
+      expectedCalibrationRootHashes) {
       if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
       if (!Array.isArray(observedFinalClusters) || !observedFinalClusters.length
           || observedFinalClusters.some(value => typeof value !== 'string' || !value.trim())) {
@@ -974,13 +975,18 @@
         }
       }
       const expectedTraining = sortedUnique(expectedTrainingRootHashes || []);
+      const expectedModelSelection = sortedUnique(expectedModelSelectionRootHashes || []);
+      const expectedModelSelectionClusterIds = sortedUnique(expectedModelSelectionClusters || []);
       const expectedCalibration = sortedUnique(expectedCalibrationRootHashes || []);
       const observedFinal = sortedUnique(observedFinalRootHashes || []);
-      if (!expectedTraining.length || !expectedCalibration.length || !observedFinal.length
+      if (!expectedTraining.length || !expectedModelSelection.length
+          || !expectedModelSelectionClusterIds.length || !expectedCalibration.length || !observedFinal.length
+          || !sameArray([...clusterSets.modelSelectionClusters].sort(), expectedModelSelectionClusterIds)
           || !sameArray([...rootSets.trainingRootHashes].sort(), expectedTraining)
+          || !sameArray([...rootSets.modelSelectionRootHashes].sort(), expectedModelSelection)
           || !sameArray([...rootSets.calibrationRootHashes].sort(), expectedCalibration)
           || !sameArray([...rootSets.finalTestRootHashes].sort(), observedFinal)) {
-        fail('V2 split root-hash manifests do not reproduce the exact training, calibration and final-test root inputs',
+        fail('V2 split root/cluster manifests do not reproduce the exact training, model-selection, calibration and final-test inputs',
           'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_MISMATCH');
       }
       const core = Object.fromEntries([
@@ -1010,8 +1016,94 @@
       return canonicalSha(core);
     }
 
+    const V2_MODEL_SELECTION_EVIDENCE_SCHEMA = 'veyra.wpr.v2.model_selection_evidence.v1';
+
+    function modelSelectionEvidenceSha256V2(evidence) {
+      if (!isRecord(evidence)) fail('V2 model-selection evidence must be an object', 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
+      const { receiptSha256, ...core } = evidence;
+      return canonicalSha(core);
+    }
+
+    function validateWprModelSelectionEvidenceV2(evidence, { populationId, matchMode, frozenModel, artifactHashes } = {}) {
+      if (!isRecord(evidence) || evidence.schema !== V2_MODEL_SELECTION_EVIDENCE_SCHEMA) {
+        fail('V2 WPR evaluation requires a content-addressed model-selection evidence receipt',
+          'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
+      }
+      if (evidence.populationId !== populationId || evidence.matchMode !== matchMode
+          || evidence.populationContractSha256 !== artifactHashes?.populationContract) {
+        fail('V2 model-selection evidence is not bound to this population cell and population contract',
+          'WPR_V2_MODEL_SELECTION_EVIDENCE_IDENTITY_MISMATCH');
+      }
+      if (!Array.isArray(evidence.rootRows) || !evidence.rootRows.length) {
+        fail('V2 model-selection evidence requires exact initial-state root rows',
+          'WPR_V2_MODEL_SELECTION_ROOTS_MISSING');
+      }
+      const rootRowsByHash = new Map();
+      const clusters = new Set();
+      const rootHashes = new Set();
+      for (const [index, row] of evidence.rootRows.entries()) {
+        if (!isRecord(row) || typeof row.initialStateCluster !== 'string' || !row.initialStateCluster.trim()
+            || !isV2Sha256(row.initialStateSha256)) {
+          fail(`V2 model-selection root row ${index} requires a cluster ID and initial-state SHA-256`,
+            'WPR_V2_MODEL_SELECTION_ROOT_ROW_INVALID');
+        }
+        const rootHash = row.initialStateSha256.toLowerCase();
+        const priorCluster = rootRowsByHash.get(rootHash);
+        if (priorCluster && priorCluster !== row.initialStateCluster) {
+          fail('one model-selection initial-state hash was assigned to multiple root clusters',
+            'WPR_V2_MODEL_SELECTION_ROOT_CLUSTER_IDENTITY_MISMATCH');
+        }
+        rootRowsByHash.set(rootHash, row.initialStateCluster);
+        rootHashes.add(rootHash);
+        clusters.add(row.initialStateCluster);
+      }
+      if (rootHashes.size !== evidence.rootRows.length) {
+        fail('V2 model-selection root rows must contain each initial-state hash exactly once',
+          'WPR_V2_MODEL_SELECTION_ROOT_ROW_DUPLICATED');
+      }
+      const expectedClusters = [...clusters].sort();
+      const expectedRootHashes = [...rootHashes].sort();
+      if (!sameArray(evidence.modelSelectionInitialStateClusters, expectedClusters)
+          || !sameArray(evidence.modelSelectionInitialStateHashes, expectedRootHashes)
+          || evidence.rootRowsSha256 !== canonicalSha(evidence.rootRows)) {
+        fail('V2 model-selection root rows do not reproduce the receipt inventories and row digest',
+          'WPR_V2_MODEL_SELECTION_ROOT_INVENTORY_MISMATCH');
+      }
+      const candidates = evidence.candidateModelSha256s;
+      if (!Array.isArray(candidates) || !candidates.length
+          || candidates.some(value => !isV2Sha256(value))
+          || !sameArray(candidates, sortedUnique(candidates.map(value => value.toLowerCase())))) {
+        fail('V2 model-selection candidate model hashes must be valid, unique and sorted',
+          'WPR_V2_MODEL_SELECTION_CANDIDATES_INVALID');
+      }
+      if (!isV2Sha256(evidence.selectedModelSha256)
+          || evidence.selectedModelSha256 !== frozenModel?.modelSha256
+          || !candidates.includes(evidence.selectedModelSha256)) {
+        fail('V2 model-selection receipt must select the exact frozen WPR model from its candidate set',
+          'WPR_V2_MODEL_SELECTION_SELECTED_MODEL_INVALID');
+      }
+      if (typeof evidence.selectionRuleId !== 'string' || !evidence.selectionRuleId.trim()
+          || !isV2Sha256(evidence.selectionResultSha256)) {
+        fail('V2 model-selection receipt must bind its selection rule and result artifact SHA-256',
+          'WPR_V2_MODEL_SELECTION_RESULT_INVALID');
+      }
+      if (evidence.receiptSha256 !== modelSelectionEvidenceSha256V2(evidence)) {
+        fail('V2 model-selection evidence receipt digest does not match its contents',
+          'WPR_V2_MODEL_SELECTION_RECEIPT_DIGEST_MISMATCH');
+      }
+      return Object.freeze({
+        modelSelectionInitialStateClusters: Object.freeze(expectedClusters),
+        modelSelectionInitialStateHashes: Object.freeze(expectedRootHashes),
+        rootRowsSha256: evidence.rootRowsSha256,
+        receiptSha256: evidence.receiptSha256,
+        selectedModelSha256: evidence.selectedModelSha256,
+        candidateModelSha256s: Object.freeze(candidates.slice())
+      });
+    }
+
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, frozenModel,
-      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest } = {}) {
+      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest,
+      modelSelectionEvidence } = {}) {
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
       ]);
@@ -1038,6 +1130,9 @@
         fail('V2 frozen WPR model identity or feature schema hash does not match the cell artifact manifest',
           'WPR_V2_FROZEN_MODEL_IDENTITY_MISMATCH');
       }
+      const modelSelection = validateWprModelSelectionEvidenceV2(modelSelectionEvidence, {
+        populationId, matchMode, frozenModel, artifactHashes
+      });
       const calibrationArtifact = calibrationBinding?.calibration;
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
       const modelTrainingHashes = calibrationBinding?.modelTrainingInitialStateHashes;
@@ -1103,6 +1198,11 @@
         observationIds.add(original.observationId);
         if (original.populationId !== populationId || original.matchMode !== matchMode) {
           fail(`V2 final holdout row ${index} is not bound to its declared population cell`, 'WPR_V2_ROW_POPULATION_MISMATCH');
+        }
+        if (Object.hasOwn(original, 'unclippedP')
+            && (!Number.isFinite(original.unclippedP) || original.unclippedP !== original.p)) {
+          fail(`V2 final holdout row ${index} has contradictory p and unclippedP values`,
+            'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
         }
         if (typeof original.classId !== 'string' || !supportedClassIds.includes(original.classId)
             || !Number.isFinite(original.rawP) || original.rawP < 0 || original.rawP > 1) {
@@ -1176,7 +1276,9 @@
       const clusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
       const finalRootHashes = sortedUnique(validatedRows.map(row => row.rootSha256));
       const split = validateFinalSplitManifestV2(
-        splitManifest, clusters, finalRootHashes, modelTrainingHashes, calibrationHashes
+        splitManifest, clusters, finalRootHashes, modelTrainingHashes,
+        modelSelection.modelSelectionInitialStateClusters, modelSelection.modelSelectionInitialStateHashes,
+        calibrationHashes
       );
       const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
       const negatives = validatedRows.length - positives;
@@ -1258,6 +1360,8 @@
           featureSchemaSha256: evidence.artifactHashes.featureSchema,
           splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
           calibrationBindingSha256: evidence.calibrationBindingSha256,
+          modelSelectionReceiptSha256: modelSelection.receiptSha256,
+          modelSelectionRootRowsSha256: modelSelection.rootRowsSha256,
           observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
           rowDigestsSha256: canonicalSha(evidence.rows.map(row => row.rowSha256)),
           terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)) }),
@@ -1710,6 +1814,7 @@
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       finalHoldoutRowSha256V2,
+      modelSelectionEvidenceSha256V2,
       validateWprCellEvidenceV2,
       subgroupManifestSha256V2,
       evaluateWprSubgroupsV2,

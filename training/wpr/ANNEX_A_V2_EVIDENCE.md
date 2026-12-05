@@ -31,10 +31,27 @@ The split manifest has exactly four nonempty, unique root-cluster lists:
   from the already-frozen WPR model.
 - \`finalTestClusters\`: untouched roots used for final metrics.
 
-No root cluster may occur in more than one partition. The final-test list must
-exactly equal the set of clusters observed in the final rows. Hash the sorted
-manifest core with \`finalSplitManifestSha256V2(core)\` and include the result as
-\`sha256\`.
+All four partitions carry exact initial-state SHA-256 inventories. Training
+roots are reproduced from the frozen model's training rows, calibration roots
+from the held-out calibration binding, and final-test roots from the
+integrity-protected holdout rows. Model-selection roots are reproduced from a
+separate \`modelSelectionEvidence\` receipt and its exact \`rootRows\`; they may
+not be supplied only as manifest declarations.
+
+The model-selection receipt binds the population cell and contract hash, the
+selected frozen model hash, the candidate-model hash set, a selection-rule ID,
+the selection-result artifact SHA-256, the root-row digest, and the sorted
+cluster/root-hash inventories. The evaluator checks that the selected model is
+the final frozen WPR model and that the exact root rows reproduce both manifest
+inventories. Retain the selection-result artifact identified by
+\`selectionResultSha256\` for independent review. This receipt closes the
+partition-provenance gap; it does not independently replay or qualify the
+candidate-selection algorithm.
+
+No root cluster or initial-state hash may occur in more than one partition.
+The final-test list must exactly equal the set of clusters observed in the final
+rows. Hash the sorted manifest core with \`finalSplitManifestSha256V2(core)\`
+and include the result as \`sha256\`.
 
 Use \`fitWprPopulationCalibration({ model, trainingRollouts,
 calibrationRollouts, domainContract })\` for the separate-root binding. The
@@ -54,7 +71,7 @@ Each final-holdout row must contain the following source evidence:
 | \`y\` | Decisive binary label: 1 for ally win, 0 for enemy win |
 | \`rawP\` | Raw probability replayed from the frozen WPR model |
 | \`p\` | Calibrated, pre-clipping probability replayed from the bound calibrator |
-| \`unclippedP\` | Optional explicit copy of the calibrated pre-clipping probability |
+| \`unclippedP\` | Optional explicit copy of `p`; when present it must be finite and exactly equal to `p` |
 | \`cluster\` | Independent initial-state root-cluster ID |
 | \`rootSha256\` | SHA-256 of the initial-state root identity |
 | \`features\` | Exact frozen-schema feature vector used for prediction |
