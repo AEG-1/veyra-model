@@ -888,7 +888,8 @@ function createVeyraOfflineSelfPlayDecisionRootReceiptR511({
   const actorRows = roster.filter(unit => String(unit?.id ?? '') === normalizedActorId);
   if (actorRows.length !== 1) throw new TypeError('scheduler-bound root actor must occur exactly once in the complete roster');
   const actor = actorRows[0];
-  if (actor.slotVacant === true || actor.alive !== true || !(Number(actor.hp) > 0)) {
+  if (actor.slotVacant === true || actor.alive !== true
+      || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp) || actor.hp <= 0) {
     throw new TypeError('scheduler-bound root actor must be a living, non-vacant combatant');
   }
   if (typeof phase !== 'string' || !phase.trim()) {
