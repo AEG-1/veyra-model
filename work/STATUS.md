@@ -1,26 +1,21 @@
 # Current work status
 
-**Authority:** [Plan 06](../PLAN.md), locked SHA-256 `611a8792b83405660409a12c8535b9a446a4b4f4af9054ba7c81d8038f8c9b96`.
+**Authority:** [Plan 06](../PLAN.md), locked SHA-256 `6db94ffce472abb3c5d96bb64e8a3973eb98def89b4e48772067b8ab7781b521`.
 
-## Active execution priority — Plan 06 Phase 1
+## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Phase 0 is complete. Phase 1 is the active workstream. Do not return to source capture as the next task.**
+**Current deliverable:** turn the locked product architecture and gate map into an implementation-facing design. Define the Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact contracts. Then map Gates A, B, C, Q, P, D, E and X with entry criteria, required evidence/artifacts, dependencies, exit criteria, and explicit blocked/deferred/not-run states. These documents remain subordinate to Plan 06; they do not create competing requirements or relax acceptance.
 
-Plan 06 §2.10 says synthetic work does not wait for captures. Phase 1 must proceed offline from fixed canonical rules, complete known synthetic decision-time state, native reducers and schedulers. Do not open the pinned dataset before Gate D (which follows Gate P).
+## Gate B research-stage scheduling
 
-Current acceptance sequence:
+- **[SKIPPED — DEFERRED RESEARCH] Gate B Stage 1 — synthetic tournament.** Return to it later. Its Section 7.6 criteria remain mandatory for Gate Q; no synthetic-strength qualification is claimed.
+- **[SKIPPED — DEFERRED RESEARCH] Gate B Stage 2 — source-backed Strategic Move Elo.** Return to it later, after the prescribed Gate P and Gate D admission/replay path. Gate D cannot close until Stage 2 is eventually completed.
 
-1. Complete the 12-class × 1v1/5v5 × action × resource/availability matrix. Classify each row `complete`, `conditional`, `synthetic-assumption-only` or `unresolved`, with exact scope and provenance.
-2. Complete and independently validate the Engine-owned arbitrary-actor offline inventory/availability provider. Use canonical/rule-derived synthetic actor state where established; keep reference-only rows explicitly Tier 1 or unresolved. Do not use current-viewer inventory as a substitute for other actors' inventory.
-3. Bind actor/side/decision identity, inventory, availability gates, complete decision-time state, native scheduler/initiative/phase and provenance to each decision root.
-4. Generate genuinely independent root clusters/seeds with varied actors, targets, roles, resources, positions, HP, shields, statuses/effects and action composition where canonical rules support those axes.
-5. Enumerate and prove every legal sibling at each selected root. Quarantine incomplete domains; never silently drop a sibling or let one unknown block independent rows/roots.
+These are scheduling labels only: neither stage is passed, waived, removed or qualified. The dependency order and every stage-specific acceptance criterion remain in force. Section 6 Phases 1 and 2 are unchanged and are not the stages marked skipped. Existing Phase 1 implementation evidence below is preserved as history; it is not the current work queue.
 
-**No live-capture prerequisite.** The current `skill_book.json` note (3 capture-audited of 87 class/skill cells; 84 reference-only) is a provenance boundary, not a new capture task. Use the 84 only as explicitly labelled Tier 1 reference assumptions or keep affected rows unresolved; continue implementing and testing the canonical portions. The incomplete `roleOf` helper and absence of a complete class-to-resource map prohibit heuristic Tier 0 claims, but do not stop independent Phase 1 work.
+Do not open the pinned dataset, run live captures, train or qualify a model, enable action submission, or activate production as part of this architecture/gate-map design task. Keep exact Plan 06 thresholds, evidence tiers, populations and release controls unchanged.
 
-**Acceptance:** an independent audit can reproduce each counted root's identity, inventory, native scheduler context and complete legal-action sibling set; verify coverage and independence; and show that unknown/private/future fields cannot enter decision features. Current complete domains remain 0/960 and Tier 0 roots admitted remain 0 until that acceptance is met.
-
-## Delivered on the active Phase 1 branch
+## Preserved Phase 1 implementation history
 
 PR #18 adds a rule/evidence-derived diagnostic matrix for all 12 classes × both modes (87 class/skill memberships × 2 = 174 rows). Each row carries the four Plan 06 classifications and exact evidence scopes. R182/R187 stay 5v5-only, R188 and R190 Judgment Bash/Oath remain separate 1v1/5v5 scopes, and R189 Heal/Revive no-advanced-resource readiness does not waive target/status/other gates. The matrix is Tier 1 diagnostic only: no class-to-resource inference, no authenticated actor loadouts, and no root qualification.
 
@@ -44,7 +39,7 @@ PR #19 merged to `main` as `990f3c1bca3e1959af91f3b67f16351b193a8bd1`. Validatio
 
 PR #18 was merged to `main` as `fdd9b5eba71c139e6357b8d3ef8ea0be2a8d90e9`. Its code validation [run #47477764650](https://github.com/AEG-1/veyra-model/actions/runs/47477764650) and latest full PR-head validation [run #47477893341](https://github.com/AEG-1/veyra-model/actions/runs/47477893341) passed all 74 source hashes, all three deterministic builds and output hashes, all smoke/equivalence checks, the 174-row matrix test, actor-bound manifest tests, scheduler-bound root tests, synthetic cluster tests, and the fail-closed release guard. Post-merge `main` validation [run #47478033613](https://github.com/AEG-1/veyra-model/actions/runs/47478033613) is in progress. This is validated Phase 1 progress, not Phase 1 completion or root qualification.
 
-## Current Phase 1 work remaining
+## Section 6 Phase 1 work remaining (not the current design priority)
 
 Expand explicit synthetic root specifications into independently audited clusters across the remaining classes, actors, resources, positions, HP/shields, status/effect states, targets and action compositions where native rules support them. The R512 assembler verifies distinct seeds and distinct decision-state signatures but does not claim statistical independence.
 
@@ -167,7 +162,7 @@ R541 validates Fireball's exact R182 5v5 resource pairs: Arcane Charge and Runic
 
 R542 validates the exact R182 Magic Knight / Runic Energy / 5v5 Mirror Aegis action scope. Three positive Tier 1 synthetic roots reproduce 15 exact living-enemy target siblings; Arcane Charge and 1v1 are quarantined. The standalone `mirrorAegisCounter` helper is verified with explicit formula inputs and decimal half-up rounding (including 5.5→6 and the scaled 1,320 case). The current attack Engine does not call the helper; activation, trigger probability, target selection and an integrated counter lifecycle remain unproven. PR #55 merged as 8b99c8e58a6dd697bede8e69a094025dd85f2f30; feature run #47546805593, PR-head run #47546947508 and post-merge main run #47547057551 passed 74/74 registered source/data identities, all three deterministic builds/output hashes, modular smoke/equivalence (including R542) and the fail-closed release guard. The legacy monolith job was skipped because the R508 monolith is not committed. Tier 1 synthetic only.
 
-## Current Phase 1 plan — parallel workstreams
+## Preserved Phase 1 workstreams (not the current design priority)
 
 **Completed, validated work on main**
 
@@ -202,5 +197,5 @@ Heal's pre-poison multiplier/recipient map and Aegis activation/redirection/trig
 
 **Repository/plan controls**
 
-Locked `PLAN.md` remains unchanged and is the sole requirements authority. Keep `work/` to exactly `STATUS.md` and `CURRENT_ENGINE.json`; update in place. No duplicate plans, diaries or one-file-per-run artifacts. Tier 1 diagnostics, smoke tests and receipt immutability do not qualify Tier 0 roots, models or production.
+Plan 06 remains the sole requirements authority; its only current annotations mark Gate B Stages 1 and 2 `[SKIPPED — DEFERRED RESEARCH]` at the user's direction. Their requirements and dependencies remain unchanged. Keep `work/` to exactly `STATUS.md` and `CURRENT_ENGINE.json`; update in place. No duplicate plans, diaries or one-file-per-run artifacts. Tier 1 diagnostics, smoke tests and receipt immutability do not qualify Tier 0 roots, models or production.
 
