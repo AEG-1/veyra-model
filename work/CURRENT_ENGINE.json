@@ -111,7 +111,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Inspect Radiant Guard R182 Paladin/Oath 5v5: independent living-enemy candidates, exact 8-token/+25 Oath/turn envelope and the fixed self 30% damage-taken modifier for one owner action. Separately test that the optional 12% max-HP shield outcome requires an explicit connected hit, living Paladin survival and a complete empty shield-source ledger; do not assume it is part of every Radiant Guard action. Keep Heal and generic support outside R187 Sanctified Breach quarantined. Matrix counts 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
+  "nextWorkItem": "R526 tests Radiant Guard's exact R182/R447 5v5 Oath candidate/envelope, fixed 30% self reduction for one owner action, and optional connected-hit/survival-gated 12% self shield as separate outcomes. Continue to any remaining fully source-backed skill/rule domains without merging optional riders into base envelopes. Heal and generic support outside exact R187 Sanctified Breach remain quarantined. Matrix counts remain 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; complete domains 0/960; Tier 0 roots 0. No model fitting/qualification, capture prerequisite, pinned dataset opening, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r514_r516_attacks_r517_revive_r518_heal_boundary_r519_r520_r521_pair_audits_r522_matrix_r523_r187_support_r524_aegis_r525_divine_barrier_merged_main",
@@ -306,6 +306,36 @@
       "testPath": "tests/independent-sibling-audit-divine-barrier-r525.cjs",
       "validationPending": false,
       "pullRequestPending": false
+    },
+    "r526RadiantGuardAudit": {
+      "branch": "work/r526-radiant-guard-r182-audit",
+      "validationPending": true,
+      "pullRequestPending": true,
+      "testPath": "tests/independent-sibling-audit-radiant-guard-r526.cjs",
+      "rootCount": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "wrongResourceRoot": 1,
+      "oneVOneNegativeScopeTested": true,
+      "fixedReduction": {
+        "reductionPct": 30,
+        "recipient": "acting Paladin",
+        "ownerActions": 1
+      },
+      "optionalShield": {
+        "rate": 0.12,
+        "amountBasis": "recipient maxHP",
+        "connectedNonEvadedHitRequired": true,
+        "surviveRetaliationRequired": true,
+        "expiryClock": "recipient_owner_turn_start"
+      },
+      "negativeCanaries": [
+        "wrong_resource",
+        "one_v_one_mode",
+        "evaded_optional_shield",
+        "wrong_reduction_recipient"
+      ],
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY"
     }
   },
   "phase1InventoryEvidence": {
@@ -1291,6 +1321,67 @@
       "pullRequest": 36,
       "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/36",
       "mergeCommitSha": "aef89c9b8c6a1593133c6c90f1b330d9844317cf"
+    },
+    "r182RadiantGuardAuditR526": {
+      "schema": "veyra.r526.radiant_guard_r182_candidate_and_effect_audit.v1",
+      "testPath": "tests/independent-sibling-audit-radiant-guard-r526.cjs",
+      "mode": "5v5",
+      "rootCount": 4,
+      "distinctSeeds": 4,
+      "distinctDecisionStates": 4,
+      "exactPositiveRoots": 3,
+      "exactCandidateCount": 15,
+      "candidatesPerPositiveRoot": 5,
+      "exactPair": {
+        "skill": "Radiant Guard",
+        "className": "Paladin",
+        "resource": "Oath",
+        "resourceBefore": 0,
+        "resourceAfter": 25,
+        "resourceMax": 100,
+        "tokenCost": 8,
+        "turnBonus": 1,
+        "source": "R182/R447"
+      },
+      "wrongResourceRoot": {
+        "resource": "Grace",
+        "candidates": 0,
+        "quarantined": true
+      },
+      "oneVOneMode": {
+        "tested": true,
+        "candidates": 0,
+        "quarantined": true,
+        "reason": "R182 5v5-only"
+      },
+      "fixedReduction": {
+        "reductionPct": 30,
+        "recipient": "acting Paladin",
+        "modifier": 0.7,
+        "ownerActions": 1,
+        "expiresAt": "Paladin next owner action"
+      },
+      "optionalShield": {
+        "rate": 0.12,
+        "amountBasis": "Paladin maxHP",
+        "explicitOutcomeRequired": true,
+        "connectedNonEvadedHitRequired": true,
+        "surviveRetaliationRequired": true,
+        "preexistingShieldLedgerMustBeEmpty": true,
+        "expiryClock": "recipient_owner_turn_start"
+      },
+      "negativeCanaries": [
+        "wrong_resource",
+        "one_v_one_mode",
+        "evaded_optional_shield",
+        "wrong_reduction_recipient"
+      ],
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutsAuthenticated": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "allLegalSiblingsProven": false,
+      "validationPending": true
     }
   }
 }
