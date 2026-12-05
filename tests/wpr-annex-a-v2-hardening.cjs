@@ -192,8 +192,53 @@ const artifactHashes = {
   opponentPolicy: '6'.repeat(64),
   populationContract: '7'.repeat(64),
   configuration: '8'.repeat(64),
-  dataManifest: '9'.repeat(64)
+  dataManifest: '9'.repeat(64),
+  calibration: 'd'.repeat(64)
 };
+const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
+const modelTrainingClusters = ['training-root-0'];
+const modelTrainingInitialStateHashes = ['c'.repeat(64)];
+const calibrationArtifact = {
+  kind: 'cluster_heldout_platt',
+  version: 1,
+  foldCount: 1,
+  trainingClusters: calibrationRootClusters,
+  calibrationCount: 20,
+  calibrationRowsSha256: 'a'.repeat(64),
+  calibrationOutcomesSha256: 'b'.repeat(64),
+  coefficients: { intercept: 0, slope: 1 },
+  regularization: 0.03,
+  calibrationSha256: artifactHashes.calibration
+};
+function makeCalibrationBinding() {
+  const core = {
+    schema: 'veyra.wpr.population_calibration_binding.r419.v2',
+    modelSha256: artifactHashes.wpr,
+    trainingRowsSha256: 'e'.repeat(64),
+    featureNamesSha256: 'f'.repeat(64),
+    populationContractSha256: artifactHashes.populationContract,
+    modelTrainingInitialStateClusters: modelTrainingClusters,
+    modelTrainingInitialStateHashes: modelTrainingInitialStateHashes,
+    calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
+    calibrationInitialStateClusters: calibrationRootClusters,
+    calibrationSha256: calibrationArtifact.calibrationSha256
+  };
+  return {
+    ...core,
+    calibration: calibrationArtifact,
+    bindingSha256: digest(core)
+  };
+}
+const calibrationBinding = makeCalibrationBinding();
+function makeSplitManifest(rows) {
+  const core = {
+    trainingClusters: modelTrainingClusters,
+    modelSelectionClusters: ['selection-root-0'],
+    calibrationClusters: calibrationRootClusters,
+    finalTestClusters: [...new Set(rows.map(row => row.cluster))].sort()
+  };
+  return { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
+}
 function makeEvidenceRow(index, overrides = {}) {
   const row = {
     observationId: 'observation-' + index,
@@ -203,7 +248,7 @@ function makeEvidenceRow(index, overrides = {}) {
     p: 0.2 + (index % 6) / 10,
     rawP: 0.15 + (index % 7) / 10,
     cluster: 'root-' + index,
-    classId: gate.v2Thresholds ? 'Archer' : 'Archer',
+    classId: 'Archer',
     rootSha256: digest({ root: index }),
     featureVectorSha256: digest({ features: index }),
     terminalOutcomeSha256: digest({ outcome: index }),
@@ -220,7 +265,8 @@ function makeEvidenceRow(index, overrides = {}) {
   ];
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: duplicateObservationRows, artifactHashes
+    rows: duplicateObservationRows, artifactHashes, calibrationBinding,
+    splitManifest: makeSplitManifest(duplicateObservationRows)
   }), error => error.code === 'WPR_V2_OBSERVATION_ID_INVALID');
 
   const duplicateOutcomeRows = [
@@ -230,14 +276,16 @@ function makeEvidenceRow(index, overrides = {}) {
   duplicateOutcomeRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(duplicateOutcomeRows[1]);
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: duplicateOutcomeRows, artifactHashes
+    rows: duplicateOutcomeRows, artifactHashes, calibrationBinding,
+    splitManifest: makeSplitManifest(duplicateOutcomeRows)
   }), error => error.code === 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
 
   const tampered = makeEvidenceRow(5);
   tampered.p = 0.99;
   assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [tampered], artifactHashes
+    rows: [tampered], artifactHashes, calibrationBinding,
+    splitManifest: makeSplitManifest([tampered])
   }), error => error.code === 'WPR_V2_ROW_DIGEST_MISMATCH');
 }
 
