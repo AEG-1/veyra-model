@@ -118,6 +118,7 @@ jobs:
           npm run build:headless
       - name: Verify generated output hashes and syntax
         run: |
+          sha256sum dist/veyra-engine-kernel-r508.cjs dist/veyra-player-decision-kernel-r508.js dist/veyra-headless-runtime-r508.cjs
           sha256sum -c build/SHA256SUMS_DIST.txt
           node --check dist/veyra-engine-kernel-r508.cjs
           node --check dist/veyra-player-decision-kernel-r508.js
