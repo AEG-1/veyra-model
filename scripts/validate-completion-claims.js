@@ -19,6 +19,7 @@ const CLAIM_NAMES = Object.freeze([
 const CLAIM_STATES = new Set(['PASS','BLOCKED','DEFERRED','NOT_RUN','INCOMPLETE','FAILED']);
 const SHA256 = /^[a-f0-9]{64}$/i;
 const COMPLETION_CLAIM_RECEIPT_SCHEMA = 'veyra.plan06.completion_claim_receipt.v1';
+const TRAINING_COMPLETION_EVIDENCE_SCHEMA = 'veyra.plan06.training_complete.evidence.v1';
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -38,9 +39,9 @@ function canonicalSha256(value) {
     .digest('hex');
 }
 
-function isSha256Map(value) {
+function isSha256Map(value, minimumEntries = 2) {
   return isRecord(value)
-    && Object.keys(value).length >= 2
+    && Object.keys(value).length >= minimumEntries
     && Object.entries(value).every(([key, hash]) =>
       typeof key === 'string' && key.length > 0 && typeof hash === 'string' && SHA256.test(hash));
 }
@@ -59,6 +60,90 @@ function isSafeReceiptPath(value) {
   const segments = value.split(/[\\/]+/);
   return segments.every(segment => segment && segment !== '.' && segment !== '..');
 }
+
+function resolveRepositoryFile(rootDir, relativePath) {
+  if (!isSafeReceiptPath(relativePath)) return { error: 'path' };
+  const absolutePath = path.resolve(rootDir, relativePath);
+  const relative = path.relative(rootDir, absolutePath);
+  if (!relative || relative.startsWith('..' + path.sep)
+      || relative === '..' || path.isAbsolute(relative)) return { error: 'path' };
+  try {
+    const rootRealPath = fs.realpathSync(rootDir);
+    const realPath = fs.realpathSync(absolutePath);
+    const relativeReal = path.relative(rootRealPath, realPath);
+    if (!relativeReal || relativeReal.startsWith('..' + path.sep)
+        || relativeReal === '..' || path.isAbsolute(relativeReal)
+        || !fs.statSync(realPath).isFile()) return { error: 'path' };
+    return { bytes: fs.readFileSync(realPath) };
+  } catch {
+    return { error: 'missing' };
+  }
+}
+
+function validateEvidenceArtifacts(evidenceArtifacts, rootDir, required) {
+  if (!Array.isArray(evidenceArtifacts)
+      || (required && evidenceArtifacts.length === 0)) return null;
+
+  const paths = new Set();
+  const digests = new Set();
+  for (const artifact of evidenceArtifacts) {
+    if (!isRecord(artifact)
+        || !isSafeReceiptPath(artifact.path)
+        || typeof artifact.sha256 !== 'string'
+        || !SHA256.test(artifact.sha256)
+        || paths.has(artifact.path)) return null;
+    paths.add(artifact.path);
+
+    const resolved = resolveRepositoryFile(rootDir, artifact.path);
+    if (resolved.error || resolved.bytes.length === 0
+        || crypto.createHash('sha256').update(resolved.bytes).digest('hex') !== artifact.sha256) {
+      return null;
+    }
+    digests.add(artifact.sha256);
+  }
+  return digests;
+}
+
+function validateTrainingCompletionEvidence(payload, claim, evidenceArtifacts, rootDir) {
+  if (!isRecord(payload)
+      || payload.schema !== TRAINING_COMPLETION_EVIDENCE_SCHEMA
+      || !sameArtifactHashes(payload.artifactHashes, claim.artifactHashes)
+      || !Array.isArray(payload.evidenceArtifacts)
+      || canonicalSha256(payload.evidenceArtifacts) !== canonicalSha256(evidenceArtifacts)) {
+    return false;
+  }
+
+  const digests = validateEvidenceArtifacts(evidenceArtifacts, rootDir, true);
+  if (!digests) return false;
+
+  const requiredDigests = [
+    payload.dataSplitManifestSha256,
+    payload.trainingConfigSha256,
+    payload.trainingLogSha256,
+    payload.checkpointSha256
+  ];
+  if (!requiredDigests.every(value => typeof value === 'string'
+      && SHA256.test(value) && digests.has(value))) return false;
+
+  const optimizerState = payload.optimizerSchedulerState;
+  if (!isRecord(optimizerState) || typeof optimizerState.applicable !== 'boolean') return false;
+  if (optimizerState.applicable) {
+    if (typeof optimizerState.sha256 !== 'string'
+        || !SHA256.test(optimizerState.sha256)
+        || !digests.has(optimizerState.sha256)) return false;
+  } else if (optimizerState.sha256 !== null) {
+    return false;
+  }
+
+  if (!isSha256Map(payload.finalArtifactHashes, 1)) return false;
+  return Object.values(payload.finalArtifactHashes).every(hash => digests.has(hash));
+}
+
+// A PASS is accepted only where this repository has an explicit, implemented
+// claim-specific evidence validator. Do not infer qualification from an envelope.
+const PASS_EVIDENCE_VALIDATORS = Object.freeze({
+  training_complete: validateTrainingCompletionEvidence
+});
 
 function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
   const errors = [];
@@ -88,7 +173,7 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
   return errors;
 }
 
-function verifyCompletionClaimReceiptBody(receipt, name, claim) {
+function verifyCompletionClaimReceiptBody(receipt, name, claim, rootDir) {
   if (!isRecord(receipt)
       || receipt.schema !== COMPLETION_CLAIM_RECEIPT_SCHEMA
       || receipt.claimName !== name
@@ -112,7 +197,16 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim) {
       || canonicalSha256(evidence.payload) !== evidence.payloadSha256) {
     return false;
   }
-  return true;
+
+  if (claim.status !== 'PASS') {
+    if (receipt.evidenceArtifacts === undefined) return true;
+    return validateEvidenceArtifacts(receipt.evidenceArtifacts, rootDir, false) !== null;
+  }
+
+  const validator = PASS_EVIDENCE_VALIDATORS[name];
+  if (!validator || !Array.isArray(receipt.evidenceArtifacts)
+      || receipt.evidenceArtifacts.length === 0) return false;
+  return validator(evidence.payload, claim, receipt.evidenceArtifacts, rootDir);
 }
 
 function verifyCompletionClaimReceipts(claims, rootDir) {
@@ -120,51 +214,34 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
   for (const name of CLAIM_NAMES) {
     const claim = claims?.[name];
     if (!claim || (claim.receiptPath === null && claim.receiptSha256 === null)) continue;
-    if (!isSafeReceiptPath(claim.receiptPath)) {
+
+    const receiptFile = resolveRepositoryFile(rootDir, claim.receiptPath);
+    if (receiptFile.error === 'path') {
       errors.push('completionClaimReceiptPathInvalid:' + name);
       continue;
     }
-    const absolutePath = path.resolve(rootDir, claim.receiptPath);
-    const relativePath = path.relative(rootDir, absolutePath);
-    if (!relativePath || relativePath.startsWith('..' + path.sep)
-        || relativePath === '..' || path.isAbsolute(relativePath)) {
-      errors.push('completionClaimReceiptPathInvalid:' + name);
-      continue;
-    }
-    try {
-      const rootRealPath = fs.realpathSync(rootDir);
-      const receiptRealPath = fs.realpathSync(absolutePath);
-      const relativeRealPath = path.relative(rootRealPath, receiptRealPath);
-      if (!relativeRealPath || relativeRealPath.startsWith('..' + path.sep)
-          || relativeRealPath === '..' || path.isAbsolute(relativeRealPath)
-          || !fs.statSync(receiptRealPath).isFile()) {
-        errors.push('completionClaimReceiptPathInvalid:' + name);
-        continue;
-      }
-
-      const receiptBytes = fs.readFileSync(receiptRealPath);
-      const digest = crypto.createHash('sha256').update(receiptBytes).digest('hex');
-      if (digest !== claim.receiptSha256) {
-        errors.push('completionClaimReceiptDigestMismatch:' + name);
-        continue;
-      }
-
-      let receipt;
-      try {
-        // Receipt bytes are content-addressed, so decoding must be unambiguous.
-        // Buffer#toString silently replaces malformed UTF-8 with U+FFFD; reject
-        // invalid byte sequences rather than validating a lossy interpretation.
-        const receiptText = new TextDecoder('utf-8', { fatal: true }).decode(receiptBytes);
-        receipt = JSON.parse(receiptText);
-      } catch {
-        errors.push('completionClaimReceiptContractInvalid:' + name);
-        continue;
-      }
-      if (!verifyCompletionClaimReceiptBody(receipt, name, claim)) {
-        errors.push('completionClaimReceiptContractInvalid:' + name);
-      }
-    } catch {
+    if (receiptFile.error === 'missing') {
       errors.push('completionClaimReceiptMissing:' + name);
+      continue;
+    }
+
+    const digest = crypto.createHash('sha256').update(receiptFile.bytes).digest('hex');
+    if (digest !== claim.receiptSha256) {
+      errors.push('completionClaimReceiptDigestMismatch:' + name);
+      continue;
+    }
+
+    let receipt;
+    try {
+      // Content-addressed receipts must have one unambiguous byte interpretation.
+      const receiptText = new TextDecoder('utf-8', { fatal: true }).decode(receiptFile.bytes);
+      receipt = JSON.parse(receiptText);
+    } catch {
+      errors.push('completionClaimReceiptContractInvalid:' + name);
+      continue;
+    }
+    if (!verifyCompletionClaimReceiptBody(receipt, name, claim, rootDir)) {
+      errors.push('completionClaimReceiptContractInvalid:' + name);
     }
   }
   return errors;
@@ -173,6 +250,7 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
 module.exports = {
   CLAIM_NAMES,
   COMPLETION_CLAIM_RECEIPT_SCHEMA,
+  TRAINING_COMPLETION_EVIDENCE_SCHEMA,
   validateCompletionClaims,
   verifyCompletionClaimReceiptBody,
   verifyCompletionClaimReceipts
