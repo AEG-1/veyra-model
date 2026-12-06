@@ -48,13 +48,15 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-The WPR cell receipt carries a versioned, content-addressed `nonBinaryOutcomeAudit` per cell. Draw and other non-binary outcomes remain outside binary metric, class-floor, subgroup and bootstrap inputs. The evaluator binds source outcome/category/reason, terminal-record digest, observation ID, root cluster/hash and all ten cell artifacts; it rejects duplicate observations/terminal digests, decisive records, category relabeling and root-hash/cluster aliases.
+PR #113 on the consolidated #104 branch establishes the explicit per-cell non-binary audit, source-result/category/reason consistency, decisive-record rejection, one-to-one root-hash/root-cluster identity, per-cell binary/non-binary matrix counts and adversarial canaries. Non-binary outcomes remain outside binary metric, class-floor, subgroup and bootstrap inputs.
 
-The matrix receipt carries exact final-test cluster/root-hash lists and an inventory digest. It reconstructs the union of decisive binary and non-binary roots and checks exact membership rather than just count. The synthetic matrix fixture contributes one draw and one other non-binary result on separate roots: the decisive binary denominator remains 200,000, the binary root count remains 20,000, and the complete final-test inventory is 20,002 roots/clusters. Re-signed tests reject classification, source reason, observation identity, root/cluster and inventory substitutions.
+Stacked PR #120 adds the final terminal-identity consistency check: the audit row's `observationId` must match the ID inside its content-addressed terminal record, just as its source reason must match the terminal record's reason. The relevant direct and matrix fixtures preserve semantic consistency before testing duplicate IDs, root aliases and re-signed attacks.
 
-This continuation also adds explicit controller ownership and actor-information boundaries for the three operating configurations across both modes. Game-managed teammates/Defense AI remain distinct from VEYRA decision ownership, while each side in Engine-vs-Engine retains its own frozen policy identity and trace.
+PR #113 also carries exact final-test cluster/root-hash lists plus an inventory digest. The six-cell matrix independently reconstructs the union of decisive binary and non-binary roots and requires exact list equality. The synthetic fixture reports one draw and one other non-binary outcome on distinct roots: decisive binary denominator 200,000, binary root count 20,000, complete final-test inventory 20,002.
 
-This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked.
+This continuation documents controller ownership and actor-information boundaries for all three operating configurations across both modes. Game-managed teammates/Defense AI remain distinct from VEYRA decision ownership; Engine-vs-Engine sides retain separate frozen policies, actor provenance and traces.
+
+This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked. PR #120 is stacked on PR #113; PR #104 remains the sole main-based integration lane.
 
 ## Evidence-tier scheduling
 
