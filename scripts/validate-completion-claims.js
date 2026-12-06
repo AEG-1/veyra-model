@@ -113,6 +113,7 @@ function validateTrainingCompletionEvidence(payload, claim, evidenceArtifacts, r
     return false;
   }
 
+  const artifactIdentityDigests = new Set(Object.values(claim.artifactHashes));
   const requiredDigests = [
     payload.dataSplitManifestSha256,
     payload.trainingConfigSha256,
@@ -120,20 +121,22 @@ function validateTrainingCompletionEvidence(payload, claim, evidenceArtifacts, r
     payload.checkpointSha256
   ];
   if (!requiredDigests.every(value => typeof value === 'string'
-      && SHA256.test(value) && digests.has(value))) return false;
+      && SHA256.test(value) && digests.has(value) && artifactIdentityDigests.has(value))) return false;
 
   const optimizerState = payload.optimizerSchedulerState;
   if (!isRecord(optimizerState) || typeof optimizerState.applicable !== 'boolean') return false;
   if (optimizerState.applicable) {
     if (typeof optimizerState.sha256 !== 'string'
         || !SHA256.test(optimizerState.sha256)
-        || !digests.has(optimizerState.sha256)) return false;
+        || !digests.has(optimizerState.sha256)
+        || !artifactIdentityDigests.has(optimizerState.sha256)) return false;
   } else if (optimizerState.sha256 !== null) {
     return false;
   }
 
   if (!isSha256Map(payload.finalArtifactHashes, 1)) return false;
-  return Object.values(payload.finalArtifactHashes).every(hash => digests.has(hash));
+  return Object.values(payload.finalArtifactHashes).every(hash =>
+    digests.has(hash) && artifactIdentityDigests.has(hash));
 }
 
 // A PASS is accepted only where this repository has an explicit, implemented
