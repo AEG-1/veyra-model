@@ -69,6 +69,12 @@ The following are logical minimum contracts derived from Plan 06 and the existin
 | Runtime/host contract | Current actor/turn identity; full state and actor inventory provenance; safe target/action envelope; request identity; expected turn; acceptance or ambiguity record | No submission unless the independent release authority permits it; ambiguous responses trigger fresh state reconciliation |
 | Production release manifest | Current Plan SHA-256; Engine/policy/WPR/config/package hashes; per-gate qualification flags; the ten independent Plan 06 §9 completion claims (`training_complete`, `policy_qualified`, `wpr_qualified`, `synthetic_strength_qualified`, `external_near_sota_qualified`, `source_verified`, `strategic_move_elo_qualified`, `production_ready`, `final_engine_qualified`, `production_activated`); each claim's status, exact artifact hashes and receipt SHA-256 | Any stale Plan or artifact identity, missing gate, missing host integration, absent required receipt or false authorization keeps release blocked; one claim never implies another |
 
+### Terminal-outcome accounting and binary-score eligibility
+
+Plan 06 §7.2 requires natural target-population prevalence and separate reporting of draws and other non-binary terminal outcomes. The final-test outcome inventory must therefore retain every observed terminal outcome, not only rows eligible for binary WPR metrics. Each non-binary record must bind its outcome classification and source reason, observation identity, population cell, split membership and independent root-cluster identity. A content-addressed audit and derived draw/other-non-binary counts must be bound to the final-test split receipt and the six-cell matrix receipt.
+
+Only decisive binary outcomes enter binary Brier/log-loss and related binary scoring. Draws and other non-binary outcomes are reported separately; they are never silently discarded, mapped to win/loss, or relabelled to satisfy a binary sample floor. The non-binary audit is a required schema/receipt prerequisite before any final-holdout evaluation. It does not change Plan 06 sample floors, natural-prevalence rules, or metric definitions.
+
 ### Evidence lineage and data flow
 
 A root's lineage must remain visible from the source or declared synthetic assumption through the final evaluator output. Root clusters represent shared initial-state ancestry, including paired seeds, mirrored seats and derived scenarios. Different row IDs do not create independent samples.
