@@ -165,6 +165,36 @@ const model = {
   assert.equal(summary.calibrationFitConverged, true,
     'the metric fixture must exercise a converged calibration slope/intercept fit');
 
+  // Missing optional fields and malformed explicit values remain distinct.
+  for (const malformed of [null, '0.4', NaN, Infinity, -0.01, 1.01]) {
+    assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+      index === 0 ? { ...row, unclippedP: malformed } : row)),
+    error => error.code === 'WPR_V2_UNCLIPPED_PROBABILITY_INVALID',
+    'explicit malformed unclippedP must not silently fall back to p');
+  }
+  assert.doesNotThrow(() => gate.summarizeWprMetricsV2(rows),
+    'missing unclippedP remains supported and uses p');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, unclippedP: row.p + 0.01 } : row)),
+  error => error.code === 'WPR_V2_UNCLIPPED_PROBABILITY_MISMATCH',
+  'an explicit duplicate probability must agree with p');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, probabilityWasClipped: 'false' } : row)),
+  error => error.code === 'WPR_V2_CLIPPING_FLAG_INVALID',
+  'a supplied clipping flag must be boolean');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, probabilityWasClipped: true } : row)),
+  error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
+  'a claimed clipping event must agree with the probability');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, p: 0, probabilityWasClipped: false } : row)),
+  error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
+  'explicit false must not hide a required clipping event');
+  const alreadyClipped = gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, p: 1e-6, unclippedP: 0, probabilityWasClipped: true } : row));
+  assert.equal(alreadyClipped.probabilityAudit.clippedPredictionCount, 1,
+    'a normalized row must preserve its unclipped value and derived clipping event');
+
   // Independent reference calculations for the principal WPR scoring rules.
   const epsilon = 1e-6;
   const scored = rows.map(row => ({ y: row.y, p: Math.min(1 - epsilon, Math.max(epsilon, row.p)) }));
