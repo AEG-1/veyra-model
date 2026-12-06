@@ -255,7 +255,7 @@ Each audit row binds:
 | `populationId`, `matchMode` | Exact six-cell identity |
 | `outcomeType` | `draw` or `non_binary`; classification must match the source result |
 | `sourceOutcome` | Exact source result string, matching `terminalOutcome.result` |
-| `reasonCode` | Non-empty source reason/classification code |
+| `reasonCode` | Non-empty source reason, matching `terminalOutcome.reasonCode` |
 | `terminalOutcome` | Original terminal record; `decisive` must be false |
 | `terminalOutcomeSha256` | Digest of the complete terminal outcome record |
 | `cluster`, `rootSha256` | Initial-state cluster and canonical root-byte identity |
@@ -263,21 +263,22 @@ Each audit row binds:
 | `rowSha256` | Digest from `nonBinaryOutcomeRowSha256V2(row)` |
 
 The evaluator rejects duplicate observation IDs and terminal-outcome digests,
-binary/non-binary identity collisions, source/category mismatches, decisive
-records in the audit, artifact mismatches, malformed row digests, and root
-hash/cluster aliases in the combined holdout. It sorts the normalized audit
-by observation ID and derives `binaryOutcomeCount`, `drawOutcomeCount`,
+binary/non-binary identity collisions, source/category/reason mismatches,
+decisive records in the audit, artifact mismatches, malformed row digests, and
+root hash/cluster aliases in the combined holdout. It sorts the normalized
+audit by observation ID and derives `binaryOutcomeCount`, `drawOutcomeCount`,
 `otherNonBinaryOutcomeCount`, `totalNonBinaryOutcomeCount`,
 `nonBinaryRootClusterCount`, and `auditSha256`.
 
-The final-test split manifest includes the union of binary and non-binary root
-clusters and root hashes. The cell receipt binds the complete audit and derived
-summary; the six-cell matrix independently recomputes them, checks the
-combined root inventory, and reports each cell's decisive binary denominator
-alongside draw and other non-binary counts. Binary denominator and binary root
-count remain decisive rows only; combined holdout root count is reported
-separately. A digest establishes content integrity, not source authenticity
-or proof that execution occurred.
+The cell receipt carries the exact normalized final-test inventory:
+`finalTestRootClusters`, `finalTestRootHashes`, and
+`finalTestRootInventorySha256`. These lists are the union of decisive binary
+and non-binary-only observations. The matrix independently reconstructs both
+lists from the two row sets and verifies exact membership and the inventory
+digest—not just the combined cluster count. The binary denominator and binary
+root count remain decisive rows only; the combined final-test root count can
+therefore be larger. A digest establishes content integrity, not source
+authenticity or proof that execution occurred.
 
 This is evaluator engineering only. It does not authorize opening or scoring
 the pinned final holdout, training or calibrating a confirmatory model, or
