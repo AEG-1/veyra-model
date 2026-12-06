@@ -533,7 +533,7 @@ function validateCellEvidence(input) {
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: mixedCaseAliasRows, artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest(mixedCaseAliasRows), evaluationManifest
+    splitManifest: makeSplitManifest(mixedCaseAliasRows, { finalTestRootHashes: ['b'.repeat(64)] }), evaluationManifest
   }), error => error.code === 'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH',
   'one initial-state hash cannot be assigned to multiple holdout clusters by changing hex casing');
 }
