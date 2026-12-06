@@ -46,11 +46,13 @@ No WPR model has been trained or calibrated for confirmatory use; no final holdo
 
 All of this remains **evaluator engineering only**. No pinned qualification dataset was opened; no model was trained or calibrated for confirmatory use; no final holdout was scored; no six-cell WPR qualification run was performed. Tier 0/1/2 remain deferred. Brier/log-loss/ECE/discrimination/calibration test coverage and synthetic CI metrics are not model qualification.
 
-## Remaining WPR Annex A evidence-schema gap
+## Non-binary terminal-outcome audit — implementation status
 
-Plan 06 §7.2 requires draws and other non-binary terminal outcomes to be reported separately and not silently discarded or relabelled. The current Annex A v2 row validator intentionally accepts only binary labels, but the cell receipt/matrix schema does not yet carry a separate non-binary outcome audit and count summary. Consequently, the current evaluator cannot by itself establish or report the number of draw/non-binary final-test outcomes excluded from binary Brier/log-loss scoring.
+The consolidated Annex A v2 evaluator now requires an explicit non-binary audit array for every cell (including `[]` when none occurred). It validates draw vs other-non-binary classification, source outcome/reason, observation identity, root-cluster identity, population/mode and artifact hashes; derives separate counts; includes non-binary roots in the final-test split inventory; and binds the audit digest and summary into cell evidence and the six-cell matrix boundary. The matrix independently revalidates the audit and its summary against the cell receipt.
 
-The implementation-facing architecture now specifies this contract, but the evaluator/cell/matrix receipt schema still does not implement it. Before any final-holdout evaluation, add a separate content-addressed non-binary outcome audit (including draw vs other non-binary classification, source outcome/reason, observation identity, population cell, split membership and root-cluster identity), derive counts from that audit, bind it to each cell's final-test split and six-cell matrix receipt, and publish the counts alongside the decisive-binary denominator. Keep those observations out of the binary metric/bootstrap rows; do not relabel them. This remains an implementation/schema prerequisite, not permission to read or score the pinned holdout while Tier 0/1/2 remain deferred.
+The current CI failure is in `tests/wpr-annex-a-v2-hardening.cjs`: older fixtures omit the now-required array, so the validator correctly rejects them before the tests reach their intended assertions. The fixture update supplies an explicit empty audit for zero-non-binary fixtures and adds a negative canary proving that a missing audit remains invalid. The full smoke/equivalence suite must pass before this evaluator contract can be treated as validated.
+
+This is evaluator/schema engineering only. It does not establish actual non-binary outcome counts from a target population, open the pinned dataset, score a final holdout, or qualify WPR. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain unchanged.
 
 ## Evidence-tier scheduling
 
