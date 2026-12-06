@@ -48,7 +48,7 @@ All PR work described here is evaluator, architecture, source-integrity or safet
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-PR #113 on the current main-based integration lane establishes the explicit per-cell non-binary audit, source-result/category/reason consistency, decisive-record rejection, one-to-one root-hash/root-cluster identity, per-cell binary/non-binary matrix counts and adversarial canaries. Non-binary outcomes remain outside binary metric, class-floor, subgroup and bootstrap inputs.
+PR #113 on the current main-based integration lane establishes the explicit per-cell non-binary audit, source-result/category/reason consistency, decisive-record rejection, exact root-hash-to-one-cluster uniqueness, per-cell binary/non-binary matrix counts and adversarial canaries. The current parent validator is still too strict because it also requires one cluster to contain only one exact root hash. Plan 06 §7.2 requires multiple distinct root hashes to be allowed within one shared mirrored/derived ancestry cluster; PR #124 carries that correction and its positive/negative canaries, but must be rebased onto the settled #122 head before integration. Non-binary outcomes remain outside binary metric, class-floor, subgroup and bootstrap inputs.
 
 Stacked PR #120 adds the final terminal-identity consistency check: the audit row's `observationId` must match the ID inside its content-addressed terminal record, just as its source reason must match the terminal record's reason. The relevant direct and matrix fixtures preserve semantic consistency before testing duplicate IDs, root aliases and re-signed attacks.
 
