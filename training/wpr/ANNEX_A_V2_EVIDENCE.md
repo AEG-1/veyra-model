@@ -325,17 +325,19 @@ through the following layers:
    do not infer it from reference-only \`skill_book.json\` membership.
 3. **Source outcome rows and prediction audit:** each input binary final-test
    row and each non-binary terminal row carries the complete artifact hash
-   bundle plus the normalized population-domain and class/roster bodies; its
-   row digest binds those fields. Cell validation compares each body/digest
-   with the frozen cell. To keep a 200,000-row prediction audit bounded, the
-   normalized binary prediction-audit projection carries
-   `artifactIdentitySha256` (the digest of the exact complete bundle),
-   `rowPopulationContractSha256`, and
-   `rowClassRosterContractSha256`, rather than repeating the large contract
-   bodies on every projected row. The matrix recomputes and checks these three
-   values for every row against the complete cell-level identities. The full
-   contract bodies remain in the split, cell sample, model-selection and
-   calibration receipts.
+   bundle plus the normalized population-domain and class/roster bodies, and
+   explicit `populationDomainContractSha256` /
+   `classRosterContractSha256` fields. Its row digest binds all of those
+   fields. Cell validation independently reproduces both contract digests and
+   compares them to the frozen cell identities. To keep a 200,000-row
+   prediction audit bounded, the derived binary prediction-audit projection
+   keeps the complete per-row `artifactHashes` map plus
+   `artifactIdentitySha256`, `rowPopulationContractSha256`, and
+   `rowClassRosterContractSha256`, but omits the repeated contract bodies.
+   The matrix recomputes and checks the full hash map and both contract digests
+   for every row against the single canonical contract bodies in cell/sample
+   evidence. The complete contract bodies remain in the split, cell sample,
+   model-selection and calibration receipts.
 4. **Model selection and calibration:** each nested receipt carries and
    validates the complete artifact bundle and both contract bodies. The
    calibration binding digest is recomputed from those fields and the disjoint
