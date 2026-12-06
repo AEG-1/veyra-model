@@ -403,7 +403,8 @@ assert.equal(caught?.code, 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE');
 function counterfactualSmokeCombatant(id, side) {
   return {
     id, side, class: 'Warrior',
-    maxHP: 100, hp: 100, alive: true, shield: 0, resource: 0, resourceMax: 100,
+    maxHP: 100, hp: 100, alive: true, dotOwnerStartTicksApplied: false,
+    shield: 0, resource: 0, resourceMax: 100,
     chaosMarks: 0, attackCore: 1, attackEquipment: 0, petAttackContribution: 0,
     defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
     critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
