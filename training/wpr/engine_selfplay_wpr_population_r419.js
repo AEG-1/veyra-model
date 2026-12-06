@@ -397,6 +397,49 @@
       return { intercept: Number.isFinite(b0) ? b0 : null, slope: Number.isFinite(b1) ? b1 : null, converged };
     }
   
+    function calibrationSlopeInterceptFromGroupsV2(groups, totalCount, positives) {
+      const negatives = totalCount - positives;
+      if (!positives || !negatives) return { intercept: null, slope: null, converged: false };
+      const xs = groups.map(group => logit(group.probability));
+      let minX = Infinity, maxX = -Infinity;
+      for (const x of xs) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+      if (maxX - minX < 1e-12) return { intercept: null, slope: null, converged: false };
+      const prevalence = positives / totalCount;
+      let b0 = logit(prevalence), b1 = 0, converged = false;
+      for (let iteration = 0; iteration < 80; iteration++) {
+        let g0 = 0, g1 = 0, h00 = 1e-8, h01 = 0, h11 = 1e-8;
+        for (let index = 0; index < groups.length; index++) {
+          const group = groups[index], x = xs[index];
+          const predicted = sigmoid(b0 + b1 * x);
+          const residual = group.positiveCount - group.count * predicted;
+          const weight = group.count * Math.max(1e-12, predicted * (1 - predicted));
+          g0 += residual;
+          g1 += residual * x;
+          h00 += weight;
+          h01 += weight * x;
+          h11 += weight * x * x;
+        }
+        const determinant = h00 * h11 - h01 * h01;
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-18) break;
+        const d0 = (h11 * g0 - h01 * g1) / determinant;
+        const d1 = (h00 * g1 - h01 * g0) / determinant;
+        if (!Number.isFinite(d0) || !Number.isFinite(d1)) break;
+        b0 += d0;
+        b1 += d1;
+        if (Math.max(Math.abs(d0), Math.abs(d1)) < 1e-8) { converged = true; break; }
+        b0 = Math.max(-30, Math.min(30, b0));
+        b1 = Math.max(-30, Math.min(30, b1));
+      }
+      return {
+        intercept: Number.isFinite(b0) ? b0 : null,
+        slope: Number.isFinite(b1) ? b1 : null,
+        converged
+      };
+    }
+
     function wilson(successes, total) {
       if (!total) return null;
       const z = 1.959963984540054, p = successes / total, z2 = z * z;
@@ -741,28 +784,8 @@
     // equal predictions across quantile bins makes ECE depend on input row order;
     // this implementation chooses cumulative-count cut points nearest the
     // equal-frequency targets while never separating an exact probability tie.
-    function summarizeAdaptiveTieSafeBinsV2(inputRows, requestedBins) {
-      if (!Array.isArray(inputRows) || !inputRows.length
-          || !Number.isSafeInteger(requestedBins) || requestedBins < 2) {
-        fail('V2 adaptive ECE requires rows and at least two requested bins', 'WPR_V2_ADAPTIVE_BINS_INVALID');
-      }
-      const sorted = inputRows.slice().sort((a, b) => a.p - b.p);
-      const groups = [];
-      for (const row of sorted) {
-        const prior = groups[groups.length - 1];
-        if (prior && prior.probability === row.p) {
-          prior.count++;
-          prior.positiveCount += row.y;
-        } else {
-          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
-        }
-      }
-      const totalCount = sorted.length;
+    function summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, totalCount, requestedBins) {
       const binCount = Math.min(requestedBins, groups.length);
-      const prefixCounts = new Array(groups.length + 1).fill(0);
-      for (let index = 0; index < groups.length; index++) {
-        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
-      }
       const reliabilityBins = [];
       let adaptiveEce = 0;
       let firstGroup = 0;
@@ -825,65 +848,169 @@
       });
     }
 
-    function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
-      const rows = validateV2WprRows(inputRows, epsilon);
-      const s20 = summarizeRows(rows, 20);
-      const s50 = summarizeRows(rows, 50);
-      const adaptive20 = summarizeAdaptiveTieSafeBinsV2(rows, 20);
-      const adaptive50 = summarizeAdaptiveTieSafeBinsV2(rows, 50);
-      const prevalence = s50.prevalence;
+    function summarizeAdaptiveTieSafeBinsV2(inputRows, requestedBins) {
+      if (!Array.isArray(inputRows) || !inputRows.length
+          || !Number.isSafeInteger(requestedBins) || requestedBins < 2) {
+        fail('V2 adaptive ECE requires rows and at least two requested bins', 'WPR_V2_ADAPTIVE_BINS_INVALID');
+      }
+      const sorted = inputRows.slice().sort((a, b) => a.p - b.p);
+      const groups = [];
+      for (const row of sorted) {
+        const prior = groups[groups.length - 1];
+        if (prior && prior.probability === row.p) {
+          prior.count++;
+          prior.positiveCount += row.y;
+        } else {
+          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
+        }
+      }
+      const prefixCounts = new Array(groups.length + 1).fill(0);
+      for (let index = 0; index < groups.length; index++) {
+        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
+      }
+      return summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, sorted.length, requestedBins);
+    }
+
+    function summarizeValidatedWprMetricsV2(rows, epsilon = 1e-6) {
+      if (!Array.isArray(rows) || !rows.length) fail('V2 WPR rows are required', 'WPR_V2_ROWS_REQUIRED');
+      const count = rows.length;
+      let positives = 0, brierSum = 0, logLossSum = 0;
+      let clippedPredictionCount = 0, minimumUnclippedPrediction = Infinity, maximumUnclippedPrediction = -Infinity;
+      const makeFixedBins = bins => Array.from({ length: bins }, (_, index) => ({
+        bin: index, count: 0, confidenceSum: 0, positiveCount: 0
+      }));
+      const fixed20Bins = makeFixedBins(20);
+      const fixed50Bins = makeFixedBins(50);
+      for (const row of rows) {
+        const y = row.y, p = row.p;
+        positives += y;
+        if (row.probabilityWasClipped) clippedPredictionCount++;
+        if (row.unclippedP < minimumUnclippedPrediction) minimumUnclippedPrediction = row.unclippedP;
+        if (row.unclippedP > maximumUnclippedPrediction) maximumUnclippedPrediction = row.unclippedP;
+        const error = y - p;
+        brierSum += error * error;
+        logLossSum -= y * Math.log(p) + (1 - y) * Math.log(1 - p);
+        const bin20 = fixed20Bins[Math.min(19, Math.floor(p * 20))];
+        bin20.count++;
+        bin20.confidenceSum += p;
+        bin20.positiveCount += y;
+        const bin50 = fixed50Bins[Math.min(49, Math.floor(p * 50))];
+        bin50.count++;
+        bin50.confidenceSum += p;
+        bin50.positiveCount += y;
+      }
+      const negatives = count - positives;
+      const prevalence = positives / count;
+      const brier = brierSum / count;
+      const brierBaseline = prevalence * (1 - prevalence);
+      const logLoss = logLossSum / count;
       const prevalenceLogLoss = prevalence > 0 && prevalence < 1
         ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence)) : null;
+      const makeFixedSummary = bins => {
+        let ece = 0;
+        const reliabilityBins = bins.map(bin => {
+          if (!bin.count) {
+            return { bin: bin.bin, count: 0, meanPrediction: null, observedRate: null, observedWilson95: null };
+          }
+          const meanPrediction = bin.confidenceSum / bin.count;
+          const observedRate = bin.positiveCount / bin.count;
+          ece += bin.count / count * Math.abs(meanPrediction - observedRate);
+          return { bin: bin.bin, count: bin.count, meanPrediction, observedRate,
+            observedWilson95: wilson(bin.positiveCount, bin.count) };
+        });
+        return { ece, reliabilityBins };
+      };
+      const fixed20 = makeFixedSummary(fixed20Bins);
+      const fixed50 = makeFixedSummary(fixed50Bins);
+
+      // One score sort now serves tie-aware AUC, average precision, and both
+      // adaptive-ECE resolutions. The previous path independently sorted the
+      // same rows for each metric and twice recomputed identical base metrics.
+      const sorted = rows.slice().sort((a, b) => a.p - b.p);
+      const groups = [];
+      for (const row of sorted) {
+        const prior = groups[groups.length - 1];
+        if (prior && prior.probability === row.p) {
+          prior.count++;
+          prior.positiveCount += row.y;
+        } else {
+          groups.push({ probability: row.p, count: 1, positiveCount: row.y });
+        }
+      }
+      const prefixCounts = new Array(groups.length + 1).fill(0);
+      for (let index = 0; index < groups.length; index++) {
+        prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
+      }
+      let rocAuc = null;
+      if (positives && negatives) {
+        let rank = 1, positiveRankSum = 0;
+        for (const group of groups) {
+          const averageRank = (rank + rank + group.count - 1) / 2;
+          for (let index = 0; index < group.positiveCount; index++) positiveRankSum += averageRank;
+          rank += group.count;
+        }
+        rocAuc = (positiveRankSum - positives * (positives + 1) / 2) / (positives * negatives);
+      }
+      let averagePrecision = null;
+      if (positives) {
+        let seenPositive = 0, seenTotal = 0, ap = 0;
+        for (let index = groups.length - 1; index >= 0; index--) {
+          const group = groups[index];
+          seenPositive += group.positiveCount;
+          seenTotal += group.count;
+          if (group.positiveCount) ap += (group.positiveCount / positives) * (seenPositive / seenTotal);
+        }
+        averagePrecision = ap;
+      }
+      const adaptive20 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 20);
+      const adaptive50 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 50);
+      const calibration = calibrationSlopeInterceptFromGroupsV2(groups, count, positives);
       const reliabilitySets = {
-        fixed20: s20.reliabilityBins,
-        fixed50: s50.reliabilityBins,
-        adaptive20: adaptive20.reliabilityBins,
-        adaptive50: adaptive50.reliabilityBins
+        fixed20: fixed20.reliabilityBins, fixed50: fixed50.reliabilityBins,
+        adaptive20: adaptive20.reliabilityBins, adaptive50: adaptive50.reliabilityBins
       };
       const calibrationGapBinCounts = Object.fromEntries(Object.entries(reliabilitySets)
         .map(([name, bins]) => [name, bins.filter(bin => bin.count >= 1000).length]));
       const reportableGapBins = Object.entries(reliabilitySets).flatMap(([binning, bins]) =>
         bins.filter(bin => bin.count >= 1000).map(bin => ({
-          binning, bin: bin.bin, count: bin.count,
-          meanPrediction: bin.meanPrediction, observedRate: bin.observedRate,
-          absoluteGap: Math.abs(bin.meanPrediction - bin.observedRate)
+          binning, bin: bin.bin, count: bin.count, meanPrediction: bin.meanPrediction,
+          observedRate: bin.observedRate, absoluteGap: Math.abs(bin.meanPrediction - bin.observedRate)
         })));
       const maxAbsCalibrationGapAnyPreregisteredBin = reportableGapBins.length
-        ? reportableGapBins.reduce((maximum, bin) => Math.max(maximum, bin.absoluteGap), 0)
-        : null;
+        ? reportableGapBins.reduce((maximum, bin) => Math.max(maximum, bin.absoluteGap), 0) : null;
       const reportableGapBins50 = reliabilitySets.fixed50.filter(bin => bin.count >= 1000);
       const maxAbsCalibrationGap50 = reportableGapBins50.length
         ? reportableGapBins50.reduce((maximum, bin) => Math.max(maximum, Math.abs(bin.meanPrediction - bin.observedRate)), 0)
         : null;
       const metric = {
-        count: s50.count, positives: s50.positives, negatives: s50.negatives, prevalence,
-        eceFixed20: s20.ece, eceFixed50: s50.ece,
+        count, positives, negatives, prevalence,
+        eceFixed20: fixed20.ece, eceFixed50: fixed50.ece,
         eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
         maxAbsCalibrationGapAnyPreregisteredBin,
         calibrationGapBinCounts: Object.freeze(calibrationGapBinCounts),
         calibrationGapBinCountAnyPreregisteredBin: reportableGapBins.length,
         maxAbsCalibrationGap50,
         calibrationGapBinCount50: reportableGapBins50.length,
-        brier: s50.brier, brierBaseline: s50.prevalenceBaselineBrier,
-        brierSkillScore: s50.brierSkillScore,
-        logLoss: s50.logLoss, logLossBaseline: prevalenceLogLoss,
-        logLossSkillScore: prevalenceLogLoss > 0 ? 1 - s50.logLoss / prevalenceLogLoss : null,
-        rocAuc: s50.auc,
-        averagePrecision: s50.averagePrecision,
-        averagePrecisionSkill: prevalence < 1 ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
-        calibrationSlope: s50.calibrationSlope,
-        calibrationIntercept: s50.calibrationIntercept,
-        absCalibrationIntercept: Number.isFinite(s50.calibrationIntercept) ? Math.abs(s50.calibrationIntercept) : null,
-        calibrationFitConverged: s50.calibrationFitConverged,
+        brier, brierBaseline,
+        brierSkillScore: brierBaseline > 0 ? 1 - brier / brierBaseline : null,
+        logLoss, logLossBaseline: prevalenceLogLoss,
+        logLossSkillScore: prevalenceLogLoss > 0 ? 1 - logLoss / prevalenceLogLoss : null,
+        rocAuc,
+        averagePrecision,
+        averagePrecisionSkill: prevalence < 1 ? (averagePrecision - prevalence) / (1 - prevalence) : null,
+        calibrationSlope: calibration.slope,
+        calibrationIntercept: calibration.intercept,
+        absCalibrationIntercept: Number.isFinite(calibration.intercept) ? Math.abs(calibration.intercept) : null,
+        calibrationFitConverged: calibration.converged,
         probabilityAudit: Object.freeze({
           epsilon,
           unclippedPredictionCount: rows.length,
-          clippedPredictionCount: rows.filter(row => row.probabilityWasClipped).length,
-          minimumUnclippedPrediction: rows.reduce((value, row) => Math.min(value, row.unclippedP), Infinity),
-          maximumUnclippedPrediction: rows.reduce((value, row) => Math.max(value, row.unclippedP), -Infinity)
+          clippedPredictionCount,
+          minimumUnclippedPrediction,
+          maximumUnclippedPrediction
         }),
-        fixed20Reliability: s20.reliabilityBins,
-        fixed50Reliability: s50.reliabilityBins,
+        fixed20Reliability: fixed20.reliabilityBins,
+        fixed50Reliability: fixed50.reliabilityBins,
         adaptive20Reliability: adaptive20.reliabilityBins,
         adaptive50Reliability: adaptive50.reliabilityBins,
         adaptive20Binning: adaptive20.binning,
@@ -894,6 +1021,10 @@
         if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
       }
       return Object.freeze(metric);
+    }
+
+    function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
+      return summarizeValidatedWprMetricsV2(validateV2WprRows(inputRows, epsilon), epsilon);
     }
 
     function clusterBootstrapWprV2(inputRows, { replicates = 20000, seed = 'veyra-locked05-wpr-v2-bootstrap', epsilon = 1e-6 } = {}) {
@@ -935,7 +1066,7 @@
         }
         let summary;
         try {
-          summary = summarizeWprMetricsV2(sampledRows, { epsilon });
+          summary = summarizeValidatedWprMetricsV2(sampledRows, epsilon);
         } catch (error) {
           fail(`V2 cluster-bootstrap replicate ${validReplicates + 1} failed: ${error?.code || error?.message || 'metric error'}`,
             'WPR_V2_BOOTSTRAP_REPLICATE_FAILED');
