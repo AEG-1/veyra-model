@@ -591,8 +591,10 @@ function makeEvidenceRow(index, overrides = {}) {
 function validateCellEvidence(input) {
   const modelSelectionEvidence = Object.hasOwn(input, 'modelSelectionEvidence')
     ? input.modelSelectionEvidence : makeModelSelectionEvidence();
-  const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
-  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
+  const nonBinaryOutcomeAudit = Object.hasOwn(input, 'nonBinaryOutcomeAudit')
+    ? input.nonBinaryOutcomeAudit : [];
+  const { modelSelectionEvidence: ignoredEvidence, nonBinaryOutcomeAudit: ignoredNonBinary, ...rest } = input;
+  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence, nonBinaryOutcomeAudit });
 }
 
 // Initial-state hashes identify bytes, not case-sensitive spellings. Every
