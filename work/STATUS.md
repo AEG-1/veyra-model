@@ -4,7 +4,7 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, controller topology and actor-information authority for all six population cells, data/control flows, trust boundaries, artifact contracts, terminal-outcome accounting, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
 ## Current implementation audit — Plan 06 §9 completion claims
 
@@ -50,7 +50,7 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 Plan 06 §7.2 requires draws and other non-binary terminal outcomes to be reported separately and not silently discarded or relabelled. The current Annex A v2 row validator intentionally accepts only binary labels, but the cell receipt/matrix schema does not yet carry a separate non-binary outcome audit and count summary. Consequently, the current evaluator cannot by itself establish or report the number of draw/non-binary final-test outcomes excluded from binary Brier/log-loss scoring.
 
-Before any final-holdout evaluation, add a separate content-addressed non-binary outcome audit (including draw vs other non-binary classification, source outcome/reason, observation identity and root-cluster identity), derive counts from that audit, bind it to each cell's final-test split and matrix receipt, and publish the counts alongside the binary outcome denominator. Keep those observations out of the binary metric/bootstrap rows; do not relabel them. This is an implementation/schema prerequisite, not permission to read or score the pinned holdout while Tier 0/1/2 remain deferred.
+The implementation-facing architecture now specifies this contract, but the evaluator/cell/matrix receipt schema still does not implement it. Before any final-holdout evaluation, add a separate content-addressed non-binary outcome audit (including draw vs other non-binary classification, source outcome/reason, observation identity, population cell, split membership and root-cluster identity), derive counts from that audit, bind it to each cell's final-test split and six-cell matrix receipt, and publish the counts alongside the decisive-binary denominator. Keep those observations out of the binary metric/bootstrap rows; do not relabel them. This remains an implementation/schema prerequisite, not permission to read or score the pinned holdout while Tier 0/1/2 remain deferred.
 
 ## Evidence-tier scheduling
 
