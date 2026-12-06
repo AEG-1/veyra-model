@@ -40,6 +40,20 @@ const GATE_DEPENDENCIES = Object.freeze({
 });
 
 const CLAIM_DEPENDENCIES = Object.freeze({
+  // Q's own final-engine claim is valid only after each direct A/B Stage 1/C result.
+  final_engine_qualified: Object.freeze({
+    gates: Object.freeze([]),
+    claims: Object.freeze([
+      'policy_qualified',
+      'synthetic_strength_qualified',
+      'wpr_qualified'
+    ])
+  }),
+  // P and E outcome claims cannot report PASS before their upstream gates.
+  production_ready: Object.freeze({
+    gates: Object.freeze(['gateQ']),
+    claims: Object.freeze([])
+  }),
   source_verified: Object.freeze({
     gates: Object.freeze(['gateP']),
     claims: Object.freeze([])
@@ -47,6 +61,10 @@ const CLAIM_DEPENDENCIES = Object.freeze({
   strategic_move_elo_qualified: Object.freeze({
     gates: Object.freeze(['gateP', 'gateDAdmission']),
     claims: Object.freeze(['source_verified'])
+  }),
+  production_activated: Object.freeze({
+    gates: Object.freeze(['gateQ', 'gateP', 'gateD']),
+    claims: Object.freeze([])
   })
 });
 
