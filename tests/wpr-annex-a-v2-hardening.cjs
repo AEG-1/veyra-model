@@ -850,6 +850,24 @@ function validateCellEvidence(input) {
     ), error => error.code === code);
   }
 
+  const splitWithoutRoster = { ...base };
+  delete splitWithoutRoster.classRosterContract;
+  const splitWithoutRosterManifest = {
+    ...splitWithoutRoster,
+    sha256: gate.finalSplitManifestSha256V2(splitWithoutRoster)
+  };
+  assert.throws(() => gate.validateFinalSplitManifestV2(
+    splitWithoutRosterManifest,
+    base.finalTestClusters,
+    base.finalTestRootHashes,
+    base.trainingRootHashes,
+    base.modelSelectionClusters,
+    base.modelSelectionRootHashes,
+    base.calibrationRootHashes,
+    classRosterContract
+  ), error => error.code === 'WPR_V2_SPLIT_CLASS_ROSTER_CONTRACT_MISSING',
+  'a split manifest must carry the class/roster body explicitly; an outer digest cannot supply it');
+
   const alias = 'a'.repeat(64);
   for (let left = 0; left < partitionNames.length; left++) {
     for (let right = left + 1; right < partitionNames.length; right++) {
