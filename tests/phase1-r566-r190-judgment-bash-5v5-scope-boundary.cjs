@@ -114,8 +114,9 @@ for (let index = 0; index < positiveCluster.roots.length; index += 1) {
   assert.equal(root.receipt.inventory.actorLoadoutAuthenticated, false);
   assert.equal(root.receipt.inventory.tier0Eligible, false);
   const candidates = root.receipt.legalActions.filter(row => row.skill.name === 'Judgment Bash');
-  assert.equal(candidates.length, 1,
-    'R190 exact 5v5 Oath=' + capturedValues[index] + ' must emit one Judgment Bash candidate');
+  assert.equal(candidates.length, 5,
+    'R190 exact 5v5 Oath=' + capturedValues[index] + ' must emit one candidate per opposing actor');
+  assert.equal(root.receipt.legalActions.length, 5);
   const audit = auditFactory({
     receipt: root.receipt, roster: spec.roster, mode: '5v5',
     offlineActorLoadoutManifests: spec.offlineActorLoadoutManifests
