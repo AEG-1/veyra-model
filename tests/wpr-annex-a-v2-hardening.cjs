@@ -1175,15 +1175,6 @@ function validateCellEvidence(input) {
     featureSchema: digest('matrix-feature-schema'), simulator: digest('matrix-simulator')
   };
   const cells = [];
-  const nonBinaryOutcomeAudit = [];
-  const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
-  const nonBinaryOutcomeSummary = {
-    drawOutcomeCount: 0,
-    otherNonBinaryOutcomeCount: 0,
-    totalNonBinaryOutcomeCount: 0,
-    nonBinaryRootClusterCount: 0,
-    auditSha256: nonBinaryOutcomeAuditSha256
-  };
   const populationIds = [
     'engine_vs_defense_ai',
     'engine_plus_game_ai_teammates_vs_defense_ai',
@@ -1217,6 +1208,61 @@ function validateCellEvidence(input) {
         rule: 'wpr-model-selection-fixture-v1'
       })
     });
+    const nonBinaryOutcomeAudit = [
+      { outcomeType: 'draw', id: populationId + '-' + matchMode + '-draw' },
+      { outcomeType: 'non_binary', id: populationId + '-' + matchMode + '-other' }
+    ].map(({ outcomeType, id }) => {
+      const terminalOutcome = {
+        result: outcomeType === 'draw' ? 'draw' : 'other_non_binary',
+        decisive: false,
+        outcomeId: id
+      };
+      const core = {
+        observationId: id,
+        cluster: id + '-root-cluster',
+        rootSha256: digest({ id, initialState: true }),
+        terminalOutcomeSha256: digest(terminalOutcome),
+        outcomeType,
+        sourceOutcome: outcomeType === 'draw' ? 'draw' : 'aborted_terminal',
+        reasonCode: outcomeType === 'draw' ? 'source_draw' : 'source_non_decisive_terminal',
+        populationId,
+        matchMode,
+        terminalOutcome,
+        artifactHashes: { ...cellArtifactHashes }
+      };
+      return { ...core, rowSha256: digest(core) };
+    }).sort((a, b) => a.observationId.localeCompare(b.observationId));
+    const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
+    const nonBinaryOutcomeSummary = {
+      drawOutcomeCount: 1,
+      otherNonBinaryOutcomeCount: 1,
+      totalNonBinaryOutcomeCount: 2,
+      nonBinaryRootClusterCount: 2,
+      auditSha256: nonBinaryOutcomeAuditSha256
+    };
+    const finalTestClusters = [...new Set([
+      ...predictionAudit.map(row => row.cluster),
+      ...nonBinaryOutcomeAudit.map(row => row.cluster)
+    ])].sort();
+    const finalTestRootHashes = [...new Set([
+      ...predictionAudit.map(row => row.rootSha256),
+      ...nonBinaryOutcomeAudit.map(row => row.rootSha256)
+    ].map(value => value.toLowerCase()))].sort();
+    const splitCore = {
+      trainingClusters: evidenceTrainingClusters,
+      modelSelectionClusters: modelSelectionInitialStateClusters,
+      calibrationClusters: calibrationRootClusters,
+      finalTestClusters,
+      trainingRootHashes: modelTrainingInitialStateHashes,
+      modelSelectionRootHashes: modelSelectionInitialStateHashes,
+      calibrationRootHashes: calibrationInitialStateHashes,
+      finalTestRootHashes
+    };
+    const splitManifest = {
+      ...splitCore,
+      sha256: gate.finalSplitManifestSha256V2(splitCore)
+    };
+
     const bootstrap = {
       schema: 'veyra.wpr.v2.bootstrap_receipt.v1',
       method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
@@ -1242,7 +1288,7 @@ function validateCellEvidence(input) {
       bootstrapSeed,
       outcomeCount: predictionAudit.length,
       rootClusterCount: 20000,
-      holdoutRootClusterCount: 20000,
+      holdoutRootClusterCount: finalTestClusters.length,
       nonBinaryOutcomeSummary,
       nonBinaryOutcomeAuditSha256,
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
@@ -1251,7 +1297,9 @@ function validateCellEvidence(input) {
       artifactHashes: cellArtifactHashes,
       frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
-      splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
+      splitManifestSha256: splitManifest.sha256,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256,
       calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
       modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
       modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
@@ -1269,7 +1317,8 @@ function validateCellEvidence(input) {
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
-      predictionAudit, nonBinaryOutcomeAudit, nonBinaryOutcomeSummary, nonBinaryOutcomeAuditSha256,
+      predictionAudit, splitManifest,
+      nonBinaryOutcomeAudit, nonBinaryOutcomeSummary, nonBinaryOutcomeAuditSha256,
       sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap
@@ -1288,6 +1337,62 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
   assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
+  assert.deepEqual(cells[0].nonBinaryOutcomeSummary, {
+    drawOutcomeCount: 1,
+    otherNonBinaryOutcomeCount: 1,
+    totalNonBinaryOutcomeCount: 2,
+    nonBinaryRootClusterCount: 2,
+    auditSha256: cells[0].nonBinaryOutcomeAuditSha256
+  }, 'draw and other non-binary outcomes must be separately counted outside the binary score denominator');
+
+  // Re-sign the non-binary audit and its outer receipt while moving both the
+  // cluster and initial-state root outside the frozen final-test partition.
+  // The six-cell verifier must still reject the forged membership.
+  const forgedNonBinarySplitMembership = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const nonBinaryOutcomeAudit = cell.nonBinaryOutcomeAudit.map((row, rowIndex) => {
+      if (rowIndex !== 0) return row;
+      const { rowSha256, ...rowCore } = row;
+      const forgedCore = {
+        ...rowCore,
+        cluster: row.cluster + '-not-in-final-split',
+        rootSha256: digest({ forgedFinalTestRoot: row.rootSha256 })
+      };
+      return { ...forgedCore, rowSha256: digest(forgedCore) };
+    });
+    const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
+    const nonBinaryOutcomeSummary = {
+      ...cell.nonBinaryOutcomeSummary,
+      auditSha256: nonBinaryOutcomeAuditSha256
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return {
+      ...cell,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256,
+      sampleEvidence
+    };
+  });
+  const forgedSplitMatrix = gate.qualifyWprMatrixV2(forgedNonBinarySplitMembership);
+  assert.equal(forgedSplitMatrix.qualified, false,
+    'matrix verification must reject re-signed non-binary roots/clusters absent from the frozen final-test split');
+  assert.equal(forgedSplitMatrix.cells[0].rawCalibratedMetricsBindingPass, false,
+    'the matrix must independently reproduce the complete terminal-outcome partition membership');
+
+  const missingSplitManifest = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { splitManifest: ignoredSplitManifest, ...rest } = cell;
+    return rest;
+  });
+  assert.equal(gate.qualifyWprMatrixV2(missingSplitManifest).qualified, false,
+    'a matrix cell without its exact final-test split manifest is invalid');
 
   const tamperedModelSelectionReceipt = cells.map((cell, index) => {
     if (index !== 0) return cell;
