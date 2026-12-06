@@ -668,6 +668,62 @@ function validateCellEvidence(input) {
   }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
   'matching calibration and split hashes should pass provenance checks before the expected sample-floor rejection');
 
+  // Non-binary-only roots are part of the final-test split, but not the binary denominator.
+  {
+    const binaryProbe = makeEvidenceRow(8101);
+    const makeSplitNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, cluster) => {
+      const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
+      const row = {
+        schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        observationId,
+        cluster,
+        rootSha256: digest({ nonBinaryOnlyRoot: cluster }),
+        terminalOutcome,
+        terminalOutcomeSha256: digest(terminalOutcome),
+        outcomeType,
+        sourceOutcome,
+        reasonCode,
+        artifactHashes: { ...artifactHashes },
+        rowSha256: null
+      };
+      row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
+      return row;
+    };
+    const splitDraw = makeSplitNonBinaryRow(
+      'split-draw-observation', 'draw', 'draw', 'terminal_draw', 'split-draw-only-root');
+    const splitOther = makeSplitNonBinaryRow(
+      'split-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', 'split-other-only-root');
+    const expectedClusters = [binaryProbe.cluster, splitDraw.cluster, splitOther.cluster].sort();
+    const expectedRoots = [binaryProbe.rootSha256, splitDraw.rootSha256, splitOther.rootSha256].sort();
+    const completeInput = {
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      rows: [binaryProbe],
+      nonBinaryOutcomeAudit: [splitDraw, splitOther],
+      artifactHashes,
+      calibrationBinding,
+      frozenModel,
+      splitManifest: makeSplitManifest([binaryProbe], {
+        finalTestClusters: expectedClusters,
+        finalTestRootHashes: expectedRoots
+      }),
+      evaluationManifest
+    };
+    assert.throws(() => validateCellEvidence(completeInput),
+      error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
+      'the split accepts binary plus two non-binary-only root identities before the binary sample floor is checked');
+    assert.throws(() => validateCellEvidence({
+      ...completeInput,
+      splitManifest: makeSplitManifest([binaryProbe], {
+        finalTestClusters: expectedClusters.slice(0, 2),
+        finalTestRootHashes: expectedRoots.slice(0, 2)
+      })
+    }), error => error.code === 'WPR_V2_FINAL_TEST_MANIFEST_MISMATCH',
+    'the final-test split must reject a manifest that omits a non-binary-only root cluster');
+  }
+
   const crossWiredCalibration = {
     ...calibrationBinding,
     modelSha256: 'f'.repeat(64)
@@ -1495,6 +1551,91 @@ function validateCellEvidence(input) {
   const tamperedNonBinaryAuditMatrix = gate.qualifyWprMatrixV2(tamperedNonBinaryAudit);
   assert.equal(tamperedNonBinaryAuditMatrix.qualified, false,
     'a changed non-binary source record without a matching row digest must be rejected');
+
+  function resignNonBinaryAuditCell(cell, audit) {
+    const auditSha256 = digest(audit);
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeAudit: audit,
+      nonBinaryOutcomeAuditSha256: auditSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return {
+      ...cell,
+      nonBinaryOutcomeAudit: audit,
+      nonBinaryOutcomeAuditSha256: auditSha256,
+      sampleEvidence
+    };
+  }
+  function rehashNonBinaryRow(row, changes) {
+    const changed = { ...row, ...changes, rowSha256: null };
+    changed.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(changed);
+    return changed;
+  }
+  const relabelledMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], { outcomeType: 'non_binary' });
+    return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
+      rowIndex === 0 ? changed : row));
+  });
+  const relabelledMatrixResult = gate.qualifyWprMatrixV2(relabelledMatrix);
+  assert.equal(relabelledMatrixResult.qualified, false,
+    're-hashing a draw as non_binary cannot bypass the terminal-result/category consistency check');
+
+  const reasonTamperedMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], { reasonCode: 'forged_reason' });
+    return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
+      rowIndex === 0 ? changed : row));
+  });
+  const reasonTamperedMatrixResult = gate.qualifyWprMatrixV2(reasonTamperedMatrix);
+  assert.equal(reasonTamperedMatrixResult.qualified, false,
+    're-hashing a changed reason cannot bypass the source terminal-record reason binding');
+
+  const observationTamperedMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], {
+      observationId: cell.predictionAudit[0].observationId
+    });
+    return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
+      rowIndex === 0 ? changed : row));
+  });
+  const observationTamperedMatrixResult = gate.qualifyWprMatrixV2(observationTamperedMatrix);
+  assert.equal(observationTamperedMatrixResult.qualified, false,
+    're-hashing a binary/non-binary observation-ID collision cannot bypass matrix verification');
+
+  const rootTamperedMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], {
+      cluster: 'forged-root-cluster-with-same-hash'
+    });
+    return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
+      rowIndex === 0 ? changed : row));
+  });
+  const rootTamperedMatrixResult = gate.qualifyWprMatrixV2(rootTamperedMatrix);
+  assert.equal(rootTamperedMatrixResult.qualified, false,
+    're-hashing a root hash under a second cluster identity cannot bypass matrix verification');
+
+  const splitInventoryTamperedMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const finalTestRootClusters = cell.sampleEvidence.finalTestRootClusters.slice();
+    finalTestRootClusters[finalTestRootClusters.length - 1] = 'forged-cluster-same-cardinality';
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      finalTestRootClusters,
+      finalTestRootInventorySha256: digest({
+        finalTestRootClusters,
+        finalTestRootHashes: cell.sampleEvidence.finalTestRootHashes
+      })
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  const splitInventoryTamperedResult = gate.qualifyWprMatrixV2(splitInventoryTamperedMatrix);
+  assert.equal(splitInventoryTamperedResult.qualified, false,
+    'changing one final-test root cluster while preserving list cardinality and recomputing the inventory/outer digests is rejected');
 
   const tamperedModelSelectionReceipt = cells.map((cell, index) => {
     if (index !== 0) return cell;
