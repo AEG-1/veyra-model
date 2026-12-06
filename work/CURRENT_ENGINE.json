@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "current_r508_identity_and_phase1_summary; not accepted as runnable or qualified",
+  "status": "product_architecture_and_gate_map_design_active_tier_0_1_2_evidence_work_deferred",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
