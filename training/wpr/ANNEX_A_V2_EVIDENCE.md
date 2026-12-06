@@ -240,15 +240,45 @@ The legacy R419 subgroup diagnostic helper retains its row-wise calibration fit 
 
 ## Non-binary terminal outcomes
 
-The V2 cell receipt now requires an explicit `nonBinaryOutcomeAudit` array; an empty array is the explicit declaration that no draws or other non-binary terminal outcomes occurred. Draws and other non-binary outcomes are retained separately from decisive binary prediction rows.
+Every V2 cell evaluation must supply `nonBinaryOutcomeAudit`, including an
+explicit empty array when no non-binary outcomes occurred. Draws and other
+non-binary outcomes are retained separately; they are never converted to
+wins/losses and never enter binary Brier, log-loss, calibration, discrimination,
+ECE, subgroup, class-floor, or whole-root bootstrap calculations.
 
-Each non-binary audit row binds:
-- Population ID and match mode.
-- Observation ID, root-cluster ID and initial-state root SHA-256.
-- Exact terminal-outcome object and its source digest.
-- A classification of `draw` or `non_binary`, the source outcome value and a reason code.
-- The ten cell artifact hashes and a canonical row SHA-256.
+Each audit row binds:
 
-The cell validator rejects missing audit arrays, malformed or non-content-addressed rows, duplicate observation IDs, overlap with decisive binary rows, and conflicting cluster/root identities. It combines binary and non-binary root inventories when validating the final-test split manifest, while keeping binary outcome/root counts separate for probability scoring and the whole-root bootstrap. The sample receipt carries the non-binary audit, its derived draw/other counts and its digest. The six-cell matrix independently recomputes the audit and summary and verifies both the cell-level and sample-level copies.
+| Field | Required meaning |
+| --- | --- |
+| `schema` | `veyra.wpr.v2.non_binary_outcome_row.v1` |
+| `observationId` | Unique immutable observation ID, disjoint from binary rows |
+| `populationId`, `matchMode` | Exact six-cell identity |
+| `outcomeType` | `draw` or `non_binary`; classification must match the source result |
+| `sourceOutcome` | Exact source result string, matching `terminalOutcome.result` |
+| `reasonCode` | Non-empty source reason/classification code |
+| `terminalOutcome` | Original terminal record; `decisive` must be false |
+| `terminalOutcomeSha256` | Digest of the complete terminal outcome record |
+| `cluster`, `rootSha256` | Initial-state cluster and canonical root-byte identity |
+| `artifactHashes` | All ten frozen cell artifact identities |
+| `rowSha256` | Digest from `nonBinaryOutcomeRowSha256V2(row)` |
 
-These rows are excluded from Brier score, log loss, calibration, discrimination, ECE and bootstrap calculations. They are not relabelled as wins/losses. The audit is a content-addressed record of caller-supplied source evidence; it does not by itself authenticate the live match source. Source authentication remains a separate Plan 06 gate and is not claimed here.
+The evaluator rejects duplicate observation IDs and terminal-outcome digests,
+binary/non-binary identity collisions, source/category mismatches, decisive
+records in the audit, artifact mismatches, malformed row digests, and root
+hash/cluster aliases in the combined holdout. It sorts the normalized audit
+by observation ID and derives `binaryOutcomeCount`, `drawOutcomeCount`,
+`otherNonBinaryOutcomeCount`, `totalNonBinaryOutcomeCount`,
+`nonBinaryRootClusterCount`, and `auditSha256`.
+
+The final-test split manifest includes the union of binary and non-binary root
+clusters and root hashes. The cell receipt binds the complete audit and derived
+summary; the six-cell matrix independently recomputes them, checks the
+combined root inventory, and reports each cell's decisive binary denominator
+alongside draw and other non-binary counts. Binary denominator and binary root
+count remain decisive rows only; combined holdout root count is reported
+separately. A digest establishes content integrity, not source authenticity
+or proof that execution occurred.
+
+This is evaluator engineering only. It does not authorize opening or scoring
+the pinned final holdout, training or calibrating a confirmatory model, or
+changing any Plan 06 sample floor or qualification gate.

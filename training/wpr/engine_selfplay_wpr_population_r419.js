@@ -779,14 +779,18 @@
       }
       const observationIds = new Set(binaryRows.map(row => row.observationId));
       const clusterRoots = new Map();
+      const rootClusters = new Map();
       for (const row of binaryRows) {
         const rootHash = normalizeV2Sha256(row.rootSha256);
         const priorRoot = clusterRoots.get(row.cluster);
-        if (priorRoot && priorRoot !== rootHash) {
-          fail('V2 binary rows assign one root cluster to multiple initial-state hashes',
+        const priorCluster = rootClusters.get(rootHash);
+        if ((priorRoot && priorRoot !== rootHash)
+            || (priorCluster && priorCluster !== row.cluster)) {
+          fail('V2 binary rows assign inconsistent root-cluster and initial-state hash identities',
             'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
         }
         clusterRoots.set(row.cluster, rootHash);
+        rootClusters.set(rootHash, row.cluster);
       }
       const audit = inputAudit.map((row, index) => {
         if (!isRecord(row)
@@ -799,6 +803,10 @@
             || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
             || row.populationId !== populationId || row.matchMode !== matchMode
             || !isRecord(row.terminalOutcome)
+            || row.terminalOutcome.decisive !== false
+            || typeof row.terminalOutcome.result !== 'string'
+            || row.sourceOutcome !== row.terminalOutcome.result
+            || ((row.outcomeType === 'draw') !== (row.sourceOutcome === 'draw'))
             || Learning.digest(row.terminalOutcome) !== row.terminalOutcomeSha256
             || !isRecord(row.artifactHashes)
             || V2_REQUIRED_ARTIFACT_HASHES.some(key => row.artifactHashes[key] !== artifactHashes?.[key])
@@ -815,11 +823,14 @@
         const outcomeHash = normalizeV2Sha256(row.terminalOutcomeSha256);
         const rootSha256 = normalizeV2Sha256(row.rootSha256);
         const priorRoot = clusterRoots.get(row.cluster);
-        if (priorRoot && priorRoot !== rootSha256) {
-          fail(`V2 final-test root cluster ${row.cluster} has conflicting binary/non-binary root hashes`,
+        const priorCluster = rootClusters.get(rootSha256);
+        if ((priorRoot && priorRoot !== rootSha256)
+            || (priorCluster && priorCluster !== row.cluster)) {
+          fail(`V2 final-test root cluster ${row.cluster} has conflicting binary/non-binary root identities`,
             'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
         }
         clusterRoots.set(row.cluster, rootSha256);
+        rootClusters.set(rootSha256, row.cluster);
         return Object.freeze({
           ...row,
           rootSha256,
@@ -2729,11 +2740,26 @@
         const bootstrapReceiptPass = bootstrapReceiptByCell.get(cell.populationId + ':' + cell.matchMode) === true;
         const matrixEvidence = matrixEvidenceByCell.get(cell.populationId + ':' + cell.matchMode)
           || { classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
-        return { populationId: cell.populationId, matchMode: cell.matchMode, sampleEvidencePass: evidencePass,
+        const nonBinarySummary = matrixEvidence.nonBinaryOutcomeSummary;
+        return {
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          binaryOutcomeCount: nonBinarySummary?.binaryOutcomeCount ?? cell.sampleEvidence?.outcomeCount ?? null,
+          positiveOutcomes: cell.sampleEvidence?.positiveOutcomes ?? null,
+          negativeOutcomes: cell.sampleEvidence?.negativeOutcomes ?? null,
+          binaryRootClusterCount: cell.sampleEvidence?.rootClusterCount ?? null,
+          holdoutRootClusterCount: cell.sampleEvidence?.holdoutRootClusterCount ?? null,
+          drawOutcomeCount: nonBinarySummary?.drawOutcomeCount ?? null,
+          otherNonBinaryOutcomeCount: nonBinarySummary?.otherNonBinaryOutcomeCount ?? null,
+          totalNonBinaryOutcomeCount: nonBinarySummary?.totalNonBinaryOutcomeCount ?? null,
+          nonBinaryRootClusterCount: nonBinarySummary?.nonBinaryRootClusterCount ?? null,
+          nonBinaryOutcomeAuditSha256: cell.nonBinaryOutcomeAuditSha256 ?? null,
+          sampleEvidencePass: evidencePass,
           classEvidencePass: matrixEvidence.classEvidencePass,
           rawCalibratedMetricsBindingPass: matrixEvidence.rawCalibratedMetricsBindingPass,
           bootstrapReceiptPass, calibrationGapPointPass, pointPass, confidencePass,
-          qualified: pointPass && confidencePass };
+          qualified: pointPass && confidencePass
+        };
       });
       return Object.freeze({
         schema: 'veyra.wpr.v2.matrix_qualification.v1',
