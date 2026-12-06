@@ -771,7 +771,7 @@
     }
 
     function summarizeNonBinaryOutcomeAuditV2(inputAudit, {
-      binaryRows = [], populationId, matchMode, artifactHashes, classRosterContract
+      binaryRows = [], populationId, matchMode, artifactHashes, classRosterContract, populationDomainContract
     } = {}) {
       if (!Array.isArray(inputAudit)) {
         fail('V2 WPR cell requires an explicit non-binary outcome audit (use [] when none occurred)',
@@ -780,6 +780,15 @@
       const expectedClassRosterContract = validateClassRosterContractV2(
         classRosterContract || binaryRows[0]?.classRosterContract || inputAudit[0]?.classRosterContract);
       const expectedClassRosterSha256 = canonicalSha(expectedClassRosterContract);
+      const expectedPopulationDomain = validatePopulationDomain(
+        populationDomainContract || binaryRows[0]?.populationDomainContract || inputAudit[0]?.populationDomainContract);
+      if (expectedPopulationDomain.contract.populationId !== populationId
+          || expectedPopulationDomain.contract.matchMode !== matchMode
+          || expectedPopulationDomain.sha256 !== artifactHashes?.populationContract) {
+        fail('V2 non-binary audit population-domain body does not reproduce the controller-population identity',
+          'WPR_V2_NONBINARY_POPULATION_CONTRACT_MISMATCH');
+      }
+      const expectedArtifactHashes = normalizeV2ArtifactHashBundle(artifactHashes);
       const observationIds = new Set(binaryRows.map(row => row.observationId));
       const terminalOutcomeHashes = new Set(binaryRows
         .map(row => normalizeV2Sha256(row.terminalOutcomeSha256))
@@ -806,9 +815,18 @@
           fail(`V2 non-binary outcome audit row ${index} has a missing or malformed class-roster contract`,
             'WPR_V2_NONBINARY_CLASS_ROSTER_CONTRACT_INVALID');
         }
+        let rowPopulationDomainContract;
+        try {
+          rowPopulationDomainContract = validatePopulationDomain(row?.populationDomainContract).contract;
+        } catch {
+          fail(`V2 non-binary outcome audit row ${index} has a missing or malformed population-domain body`,
+            'WPR_V2_NONBINARY_POPULATION_CONTRACT_INVALID');
+        }
         if (!isRecord(row)
             || canonicalSha(rowClassRosterContract) !== expectedClassRosterSha256
             || canonicalSha(rowClassRosterContract) !== artifactHashes?.classRosterContract
+            || canonicalSha(rowPopulationDomainContract) !== canonicalSha(expectedPopulationDomain.contract)
+            || canonicalSha(normalizeV2ArtifactHashBundle(row.artifactHashes)) !== canonicalSha(expectedArtifactHashes)
             || row.schema !== V2_NONBINARY_OUTCOME_ROW_SCHEMA
             || typeof row.observationId !== 'string' || !row.observationId.trim()
             || typeof row.cluster !== 'string' || !row.cluster.trim()
@@ -858,6 +876,8 @@
           rootSha256,
           terminalOutcomeSha256: outcomeHash,
           artifactHashes: Object.freeze({ ...row.artifactHashes }),
+          populationDomainContract: Object.freeze({ ...rowPopulationDomainContract }),
+          classRosterContract: Object.freeze({ ...rowClassRosterContract }),
           terminalOutcome: Object.freeze({ ...row.terminalOutcome })
         });
       }).sort((a, b) => a.observationId.localeCompare(b.observationId));
@@ -1504,7 +1524,8 @@
 
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
       expectedTrainingRootHashes, expectedModelSelectionClusters, expectedModelSelectionRootHashes,
-      expectedCalibrationRootHashes, expectedClassRosterContract) {
+      expectedCalibrationRootHashes, expectedClassRosterContract, expectedArtifactHashes,
+      expectedPopulationDomainContract) {
       if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
       if (!Array.isArray(observedFinalClusters) || !observedFinalClusters.length
           || observedFinalClusters.some(value => typeof value !== 'string' || !value.trim())) {
@@ -1576,11 +1597,25 @@
         fail('V2 final-test split manifest must bind the exact validated class/roster contract body',
           'WPR_V2_SPLIT_CLASS_ROSTER_CONTRACT_MISMATCH');
       }
+      const normalizedArtifactHashes = normalizeV2ArtifactHashBundle(splitManifest.artifactHashes);
+      const normalizedExpectedArtifactHashes = normalizeV2ArtifactHashBundle(expectedArtifactHashes);
+      if (canonicalSha(normalizedArtifactHashes) !== canonicalSha(normalizedExpectedArtifactHashes)) {
+        fail('V2 final-test split manifest must bind the complete per-cell Plan 06 identity bundle and calibration provenance',
+          'WPR_V2_SPLIT_ARTIFACT_IDENTITIES_MISMATCH');
+      }
+      const normalizedPopulationDomainContract = validatePopulationDomain(splitManifest.populationDomainContract).contract;
+      const normalizedExpectedPopulationDomainContract = validatePopulationDomain(expectedPopulationDomainContract).contract;
+      if (canonicalSha(normalizedPopulationDomainContract) !== canonicalSha(normalizedExpectedPopulationDomainContract)) {
+        fail('V2 final-test split manifest must bind the exact normalized controller-population contract body',
+          'WPR_V2_SPLIT_POPULATION_CONTRACT_MISMATCH');
+      }
       const core = {
         ...Object.fromEntries([
           ...clusterNames.map(name => [name, [...clusterSets[name]].sort()]),
           ...rootNames.map(name => [name, [...rootSets[name]].sort()])
         ]),
+        artifactHashes: normalizedArtifactHashes,
+        populationDomainContract: normalizedPopulationDomainContract,
         classRosterContract: normalizedClassRosterContract
       };
       const expectedSha = canonicalSha(core);
@@ -1593,6 +1628,15 @@
       for (const name of ['trainingRootHashes','modelSelectionRootHashes','calibrationRootHashes','finalTestRootHashes']) {
         if (Object.hasOwn(normalizedCore, name)) normalizedCore[name] = normalizeV2Sha256List(normalizedCore[name]);
       }
+      if (Object.hasOwn(normalizedCore, 'artifactHashes')) {
+        normalizedCore.artifactHashes = normalizeV2ArtifactHashBundle(normalizedCore.artifactHashes);
+      }
+      if (Object.hasOwn(normalizedCore, 'populationDomainContract')) {
+        normalizedCore.populationDomainContract = validatePopulationDomain(normalizedCore.populationDomainContract).contract;
+      }
+      if (Object.hasOwn(normalizedCore, 'classRosterContract')) {
+        normalizedCore.classRosterContract = validateClassRosterContractV2(normalizedCore.classRosterContract);
+      }
       return canonicalSha(normalizedCore);
     }
 
@@ -1600,24 +1644,49 @@
       'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
       'Mage','Magic Knight','Paladin','Saint','Warrior'
     ]);
-    const V2_REQUIRED_ARTIFACT_HASHES = Object.freeze([
+    const V2_PLAN_IDENTITY_HASHES = Object.freeze([
       'engine','policy','wpr','featureSchema','simulator','opponentPolicy',
-      'populationContract','classRosterContract',
-      'configuration','dataManifest','calibration'
+      'populationContract','classRosterContract','configuration','dataManifest'
     ]);
+    // Calibration is additional provenance, never a substitute for one of the
+    // ten independent Plan 06 §7.1 artifact identities.
+    const V2_REQUIRED_ARTIFACT_HASHES = Object.freeze([...V2_PLAN_IDENTITY_HASHES, 'calibration']);
     const V2_CLASS_ROSTER_CONTRACT_SCHEMA = 'veyra.wpr.v2.class_roster_contract.v1';
+    const V2_CLASS_ROSTER_SCOPE = 'global_supported_class_universe';
+    const V2_CLASS_ROSTER_PRODUCER = 'external_manifest_not_registered_in_repository';
+    const V2_CLASS_ROSTER_COMPOSITION_STATUS = 'NOT_IMPLEMENTED';
+    const V2_CLASS_ROSTER_SOURCE_AUTHENTICATION = 'unauthenticated_until_gate_d';
+
+    function normalizeV2ArtifactHashBundle(input) {
+      if (!isRecord(input) || !sameArray(Object.keys(input).sort(), V2_REQUIRED_ARTIFACT_HASHES.slice().sort())
+          || V2_REQUIRED_ARTIFACT_HASHES.some(key => !isV2Sha256(input[key]))) {
+        fail('V2 per-cell artifact bundle must bind all ten Plan 06 §7.1 identities plus separate calibration provenance',
+          'WPR_V2_ARTIFACT_HASH_BUNDLE_INVALID');
+      }
+      return Object.freeze(Object.fromEntries(V2_REQUIRED_ARTIFACT_HASHES.map(key =>
+        [key, input[key].toLowerCase()])));
+    }
 
     function validateClassRosterContractV2(input) {
-      if (!isRecord(input) || !sameArray(Object.keys(input).sort(),
-        ['schema','supportedClassIds','rosterManifestSha256'].sort())
+      const requiredKeys = ['schema','scope','producer','compositionStatus','sourceAuthentication',
+        'supportedClassIds','rosterManifestSha256'].sort();
+      if (!isRecord(input) || !sameArray(Object.keys(input).sort(), requiredKeys)
           || input.schema !== V2_CLASS_ROSTER_CONTRACT_SCHEMA
+          || input.scope !== V2_CLASS_ROSTER_SCOPE
+          || input.producer !== V2_CLASS_ROSTER_PRODUCER
+          || input.compositionStatus !== V2_CLASS_ROSTER_COMPOSITION_STATUS
+          || input.sourceAuthentication !== V2_CLASS_ROSTER_SOURCE_AUTHENTICATION
           || !sameArray(input.supportedClassIds, V2_REQUIRED_CLASS_IDS)
           || !isV2Sha256(input.rosterManifestSha256)) {
-        fail('V2 class/roster contract must bind the canonical twelve-class taxonomy and a roster-manifest SHA-256',
+        fail('V2 class/roster identity is the global supported-class universe only; external manifest producer is unregistered and actual roster composition is NOT_IMPLEMENTED/unauthenticated',
           'WPR_V2_CLASS_ROSTER_CONTRACT_INVALID');
       }
       return Object.freeze({
         schema: V2_CLASS_ROSTER_CONTRACT_SCHEMA,
+        scope: V2_CLASS_ROSTER_SCOPE,
+        producer: V2_CLASS_ROSTER_PRODUCER,
+        compositionStatus: V2_CLASS_ROSTER_COMPOSITION_STATUS,
+        sourceAuthentication: V2_CLASS_ROSTER_SOURCE_AUTHENTICATION,
         supportedClassIds: Object.freeze(input.supportedClassIds.slice()),
         rosterManifestSha256: input.rosterManifestSha256.toLowerCase()
       });
@@ -1638,7 +1707,7 @@
     }
 
     function validateWprModelSelectionEvidenceV2(evidence, {
-      populationId, matchMode, frozenModel, artifactHashes, classRosterContract
+      populationId, matchMode, frozenModel, artifactHashes, classRosterContract, populationDomainContract
     } = {}) {
       if (!isRecord(evidence) || evidence.schema !== V2_MODEL_SELECTION_EVIDENCE_SCHEMA) {
         fail('V2 WPR evaluation requires a content-addressed model-selection evidence receipt',
@@ -1656,6 +1725,19 @@
           || evidence.classRosterContractSha256 !== canonicalSha(modelSelectionClassRoster)) {
         fail('V2 model-selection evidence is not bound to the canonical class/roster contract body and digest',
           'WPR_V2_MODEL_SELECTION_CLASS_ROSTER_MISMATCH');
+      }
+      const selectionArtifactHashes = normalizeV2ArtifactHashBundle(evidence.artifactHashes);
+      const expectedArtifactHashes = normalizeV2ArtifactHashBundle(artifactHashes);
+      if (canonicalSha(selectionArtifactHashes) !== canonicalSha(expectedArtifactHashes)) {
+        fail('V2 model-selection receipt must independently bind the full Plan 06 identity bundle and calibration provenance',
+          'WPR_V2_MODEL_SELECTION_ARTIFACT_IDENTITIES_MISMATCH');
+      }
+      const selectionPopulationDomain = validatePopulationDomain(evidence.populationDomainContract);
+      const expectedPopulationDomain = validatePopulationDomain(populationDomainContract);
+      if (selectionPopulationDomain.sha256 !== expectedPopulationDomain.sha256
+          || selectionPopulationDomain.sha256 !== artifactHashes?.populationContract) {
+        fail('V2 model-selection receipt must independently bind the normalized controller-population contract',
+          'WPR_V2_MODEL_SELECTION_POPULATION_CONTRACT_MISMATCH');
       }
       if (!Array.isArray(evidence.rootRows) || !evidence.rootRows.length) {
         fail('V2 model-selection evidence requires exact initial-state root rows',
@@ -1794,7 +1876,9 @@
           'WPR_V2_FROZEN_MODEL_IDENTITY_MISMATCH');
       }
       const modelSelection = validateWprModelSelectionEvidenceV2(modelSelectionEvidence, {
-        populationId, matchMode, frozenModel, artifactHashes, classRosterContract: normalizedClassRosterContract
+        populationId, matchMode, frozenModel, artifactHashes,
+        classRosterContract: normalizedClassRosterContract,
+        populationDomainContract: verifiedPopulationDomain.contract
       });
       const calibrationArtifact = calibrationBinding?.calibration;
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
@@ -1812,7 +1896,10 @@
         calibrationRowsSha256: calibrationBinding?.calibrationRowsSha256,
         calibrationInitialStateClusters: calibrationBinding?.calibrationInitialStateClusters,
         calibrationInitialStateHashes: calibrationBinding?.calibrationInitialStateHashes,
-        calibrationSha256: calibrationBinding?.calibrationSha256
+        calibrationSha256: calibrationBinding?.calibrationSha256,
+        artifactHashes: calibrationBinding?.artifactHashes,
+        populationDomainContract: calibrationBinding?.populationDomainContract,
+        classRosterContract: calibrationBinding?.classRosterContract
       };
       if (!isRecord(calibrationBinding) || calibrationBinding.schema !== CALIBRATION_BINDING_SCHEMA
           || !isRecord(calibrationArtifact)
@@ -1839,6 +1926,12 @@
           || calibrationBinding.modelSha256 !== artifactHashes.wpr
           || calibrationBinding.featureNamesSha256 !== artifactHashes.featureSchema
           || calibrationBinding.populationContractSha256 !== artifactHashes.populationContract
+          || canonicalSha(normalizeV2ArtifactHashBundle(calibrationBinding.artifactHashes))
+             !== canonicalSha(normalizeV2ArtifactHashBundle(artifactHashes))
+          || canonicalSha(validatePopulationDomain(calibrationBinding.populationDomainContract).contract)
+             !== canonicalSha(verifiedPopulationDomain.contract)
+          || canonicalSha(validateClassRosterContractV2(calibrationBinding.classRosterContract))
+             !== canonicalSha(normalizedClassRosterContract)
           || calibrationBinding.calibrationRowsSha256 !== calibrationArtifact.calibrationRowsSha256
           || calibrationBinding.calibrationSha256 !== calibrationArtifact.calibrationSha256
           || calibrationBinding.calibrationSha256 !== artifactHashes.calibration
@@ -1904,6 +1997,17 @@
           fail(`V2 final holdout row ${index} artifact hashes do not match the frozen cell artifacts`,
             'WPR_V2_ROW_ARTIFACT_MISMATCH');
         }
+        let rowPopulationDomainContract;
+        try {
+          rowPopulationDomainContract = validatePopulationDomain(original.populationDomainContract).contract;
+        } catch {
+          fail(`V2 final holdout row ${index} population-domain contract is missing or malformed`,
+            'WPR_V2_ROW_POPULATION_CONTRACT_INVALID');
+        }
+        if (canonicalSha(rowPopulationDomainContract) !== canonicalSha(verifiedPopulationDomain.contract)) {
+          fail(`V2 final holdout row ${index} population-domain body does not reproduce the cell identity`,
+            'WPR_V2_ROW_POPULATION_CONTRACT_MISMATCH');
+        }
         let rowClassRosterContract;
         try {
           rowClassRosterContract = validateClassRosterContractV2(original.classRosterContract);
@@ -1948,10 +2052,15 @@
           rawProbabilityWasClipped: original.rawP < 1e-6 || original.rawP > 1 - 1e-6,
           rootSha256: normalizedRootSha256, featureVectorSha256: original.featureVectorSha256,
           terminalOutcomeSha256: original.terminalOutcomeSha256,
-          artifactHashes: Object.freeze({ ...original.artifactHashes }), rowSha256: original.rowSha256 };
+          artifactHashes: Object.freeze({ ...original.artifactHashes }),
+          populationDomainContract: Object.freeze({ ...rowPopulationDomainContract }),
+          classRosterContract: Object.freeze({ ...normalizedClassRosterContract }),
+          rowSha256: original.rowSha256 };
       });
       const nonBinaryEvidence = summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
-        binaryRows: validatedRows, populationId, matchMode, artifactHashes
+        binaryRows: validatedRows, populationId, matchMode, artifactHashes,
+        classRosterContract: normalizedClassRosterContract,
+        populationDomainContract: verifiedPopulationDomain.contract
       });
       const binaryClusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
       const binaryRootHashes = sortedUnique(normalizeV2Sha256List(validatedRows.map(row => row.rootSha256)));
@@ -1966,7 +2075,7 @@
       const split = validateFinalSplitManifestV2(
         splitManifest, clusters, finalRootHashes, modelTrainingHashes,
         modelSelection.modelSelectionInitialStateClusters, modelSelection.modelSelectionInitialStateHashes,
-        calibrationHashes, normalizedClassRosterContract
+        calibrationHashes, normalizedClassRosterContract, artifactHashes, verifiedPopulationDomain.contract
       );
       const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
       const negatives = validatedRows.length - positives;
@@ -2071,6 +2180,9 @@
         cluster: row.cluster,
         rootSha256: row.rootSha256,
         terminalOutcomeSha256: row.terminalOutcomeSha256,
+        artifactHashes: row.artifactHashes,
+        populationDomainContract: row.populationDomainContract,
+        classRosterContract: row.classRosterContract,
         rawUnclippedProbability: row.rawP,
         calibratedUnclippedProbability: row.unclippedP,
         calibratedEvaluatedProbability: row.p,
@@ -2095,8 +2207,14 @@
         classEvidence: evidence.classEvidence,
         frozenModelSha256: evidence.artifactHashes.wpr,
         featureSchemaSha256: evidence.artifactHashes.featureSchema,
-        splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
+        splitManifestSha256: evidence.splitManifest.sha256,
+        splitManifest: evidence.splitManifest,
+        artifactHashes: evidence.artifactHashes,
         calibrationBindingSha256: evidence.calibrationBindingSha256,
+        calibrationBinding: Object.freeze({
+          ...evidence.calibrationBinding,
+          calibration: structuredClone(calibrationArtifact)
+        }),
         ...buildWprModelSelectionSampleEvidenceV2(evidence.modelSelectionEvidence),
         bootstrapSeed: expectedBootstrapSeed,
         observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
@@ -2516,7 +2634,9 @@
         nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
         nonBinaryOutcomeAudit: sampleEvidence?.nonBinaryOutcomeAudit,
         splitManifestSha256: sampleEvidence?.splitManifestSha256,
+        splitManifest: sampleEvidence?.splitManifest,
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
+        calibrationBinding: sampleEvidence?.calibrationBinding,
         modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
         modelSelectionRootRowsSha256: sampleEvidence?.modelSelectionRootRowsSha256,
         modelSelectionEvidence: sampleEvidence?.modelSelectionEvidence,
