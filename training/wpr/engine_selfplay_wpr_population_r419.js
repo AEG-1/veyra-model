@@ -2381,8 +2381,7 @@
         holdoutRootClusterCount: sampleEvidence?.holdoutRootClusterCount,
         nonBinaryOutcomeSummary: sampleEvidence?.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
-        nonBinaryOutcomeSummary: sampleEvidence?.nonBinaryOutcomeSummary,
-        nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
+        nonBinaryOutcomeAudit: sampleEvidence?.nonBinaryOutcomeAudit,
         splitManifestSha256: sampleEvidence?.splitManifestSha256,
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
         modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
@@ -2409,6 +2408,7 @@
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
           || !isV2Sha256(sample.modelSelectionRootRowsSha256)
           || !Array.isArray(cell.nonBinaryOutcomeAudit)
+          || !Array.isArray(sample.nonBinaryOutcomeAudit)
           || !isRecord(sample.nonBinaryOutcomeSummary)
           || !isV2Sha256(sample.nonBinaryOutcomeAuditSha256)
           || !isRecord(sample.modelSelectionEvidence)
@@ -2504,6 +2504,7 @@
       if (nonBinaryEvidence.auditSha256 !== sample.nonBinaryOutcomeAuditSha256
           || canonicalSha(nonBinaryEvidence.summary) !== canonicalSha(sample.nonBinaryOutcomeSummary)
           || canonicalSha(nonBinaryEvidence.audit) !== canonicalSha(cell.nonBinaryOutcomeAudit)
+          || canonicalSha(nonBinaryEvidence.audit) !== canonicalSha(sample.nonBinaryOutcomeAudit)
           || canonicalSha(nonBinaryEvidence.summary) !== canonicalSha(cell.nonBinaryOutcomeSummary)
           || cell.nonBinaryOutcomeAuditSha256 !== nonBinaryEvidence.auditSha256) {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
