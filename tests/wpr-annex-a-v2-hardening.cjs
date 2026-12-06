@@ -2113,6 +2113,7 @@ function validateCellEvidence(input) {
     sampleEvidencePass: cell.sampleEvidencePass,
     classEvidencePass: cell.classEvidencePass,
     rawCalibratedMetricsBindingPass: cell.rawCalibratedMetricsBindingPass,
+    matrixEvidenceFailureReason: cell.matrixEvidenceFailureReason || null,
     bootstrapReceiptPass: cell.bootstrapReceiptPass,
     calibrationGapPointPass: cell.calibrationGapPointPass,
     pointPass: cell.pointPass,
