@@ -753,9 +753,14 @@
             'WPR_V2_ROW_INVALID');
         }
         const unclippedP = hasUnclippedProbability ? row.unclippedP : row.p;
+        const probabilityWasClipped = unclippedP < epsilon || unclippedP > 1 - epsilon;
+        if (Object.hasOwn(row, 'probabilityWasClipped')
+            && row.probabilityWasClipped !== probabilityWasClipped) {
+          fail(`V2 WPR row ${index} clipping flag does not match its unclipped probability`,
+            'WPR_V2_CLIPPING_AUDIT_MISMATCH');
+        }
         return { ...row, p: Math.min(1 - epsilon, Math.max(epsilon, unclippedP)),
-          unclippedP, probabilityWasClipped: row.probabilityWasClipped === true
-            || unclippedP < epsilon || unclippedP > 1 - epsilon, cluster: row.cluster };
+          unclippedP, probabilityWasClipped, cluster: row.cluster };
       });
     }
 
