@@ -1577,8 +1577,121 @@
     ]);
     const V2_REQUIRED_ARTIFACT_HASHES = Object.freeze([
       'engine','policy','wpr','featureSchema','simulator','opponentPolicy',
-      'populationContract','configuration','dataManifest','calibration'
+      'populationContract','controllerPopulation','classRoster',
+      'configuration','dataManifest','calibration'
     ]);
+    const V2_CONTROLLER_POPULATION_CONTRACT_SCHEMA = 'veyra.wpr.v2.controller_population_contract.v1';
+    const V2_CLASS_ROSTER_CONTRACT_SCHEMA = 'veyra.wpr.v2.class_roster_contract.v1';
+
+    function buildControllerPopulationContractV2(domainContract) {
+      const verified = validatePopulationDomain(domainContract);
+      const domain = verified.contract;
+      return Object.freeze({
+        schema: V2_CONTROLLER_POPULATION_CONTRACT_SCHEMA,
+        populationId: domain.populationId,
+        matchMode: domain.matchMode,
+        controllerCounts: {
+          ally: { ...domain.controllerCounts.ally },
+          enemy: { ...domain.controllerCounts.enemy }
+        },
+        startingAliveCounts: { ...domain.startingAliveCounts },
+        teammatePolicy: domain.teammatePolicyId === null ? null : {
+          id: domain.teammatePolicyId,
+          version: domain.teammatePolicyVersion,
+          configSha256: domain.teammatePolicyConfigSha256
+        }
+      });
+    }
+
+    function validateControllerPopulationContractV2(input, { populationId, matchMode } = {}) {
+      const invalid = () => fail('V2 controller-population contract is missing, malformed or inconsistent with its six-cell topology',
+        'WPR_V2_CONTROLLER_POPULATION_CONTRACT_INVALID');
+      const exactKeys = (value, keys) => isRecord(value)
+        && sameArray(Object.keys(value).sort(), keys.slice().sort());
+      if (!exactKeys(input, [
+        'schema','populationId','matchMode','controllerCounts','startingAliveCounts','teammatePolicy'
+      ]) || input.schema !== V2_CONTROLLER_POPULATION_CONTRACT_SCHEMA
+          || input.populationId !== populationId || input.matchMode !== matchMode
+          || !['engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'].includes(populationId)
+          || !['1v1','5v5'].includes(matchMode)) invalid();
+      const slots = matchMode === '1v1' ? 1 : 5;
+      const normalizeCounts = side => {
+        if (!exactKeys(side, ['engine','gameAi','player'])) invalid();
+        for (const key of ['engine','gameAi','player']) {
+          if (!Number.isSafeInteger(side[key]) || side[key] < 0) invalid();
+        }
+        return { engine: side.engine, gameAi: side.gameAi, player: side.player };
+      };
+      if (!exactKeys(input.controllerCounts, ['ally','enemy'])
+          || !exactKeys(input.startingAliveCounts, ['ally','enemy'])) invalid();
+      const controllerCounts = {
+        ally: normalizeCounts(input.controllerCounts.ally),
+        enemy: normalizeCounts(input.controllerCounts.enemy)
+      };
+      const startingAliveCounts = {
+        ally: input.startingAliveCounts.ally,
+        enemy: input.startingAliveCounts.enemy
+      };
+      if (['ally','enemy'].some(side => !Number.isSafeInteger(startingAliveCounts[side])
+          || startingAliveCounts[side] < 1 || startingAliveCounts[side] > slots)) invalid();
+      if (['ally','enemy'].some(side =>
+        controllerCounts[side].engine + controllerCounts[side].gameAi + controllerCounts[side].player !== slots)) invalid();
+
+      const expectedGameAiTeammates = slots - 1;
+      const a = controllerCounts.ally, e = controllerCounts.enemy;
+      const hybrid = populationId === 'engine_plus_game_ai_teammates_vs_defense_ai';
+      const engineMirror = populationId === 'engine_vs_engine';
+      const expectedAlly = hybrid
+        ? { engine: 1, gameAi: expectedGameAiTeammates, player: 0 }
+        : { engine: slots, gameAi: 0, player: 0 };
+      const expectedEnemy = engineMirror
+        ? { engine: slots, gameAi: 0, player: 0 }
+        : { engine: 0, gameAi: slots, player: 0 };
+      if (canonicalSha(a) !== canonicalSha(expectedAlly)
+          || canonicalSha(e) !== canonicalSha(expectedEnemy)) invalid();
+
+      let teammatePolicy = null;
+      if (hybrid) {
+        if (!exactKeys(input.teammatePolicy, ['id','version','configSha256'])
+            || typeof input.teammatePolicy.id !== 'string' || !input.teammatePolicy.id.trim()
+            || typeof input.teammatePolicy.version !== 'string' || !input.teammatePolicy.version.trim()
+            || !isV2Sha256(input.teammatePolicy.configSha256)) invalid();
+        teammatePolicy = {
+          id: input.teammatePolicy.id,
+          version: input.teammatePolicy.version,
+          configSha256: input.teammatePolicy.configSha256.toLowerCase()
+        };
+      } else if (input.teammatePolicy !== null) invalid();
+
+      return Object.freeze({
+        schema: V2_CONTROLLER_POPULATION_CONTRACT_SCHEMA,
+        populationId,
+        matchMode,
+        controllerCounts: Object.freeze({
+          ally: Object.freeze(controllerCounts.ally),
+          enemy: Object.freeze(controllerCounts.enemy)
+        }),
+        startingAliveCounts: Object.freeze(startingAliveCounts),
+        teammatePolicy: teammatePolicy && Object.freeze(teammatePolicy)
+      });
+    }
+
+    function validateClassRosterContractV2(input) {
+      if (!isRecord(input) || !sameArray(Object.keys(input).sort(),
+        ['schema','supportedClassIds','rosterManifestSha256'].sort())
+          || input.schema !== V2_CLASS_ROSTER_CONTRACT_SCHEMA
+          || !sameArray(input.supportedClassIds, V2_REQUIRED_CLASS_IDS)
+          || !isV2Sha256(input.rosterManifestSha256)) {
+        fail('V2 class/roster contract must bind the canonical twelve-class taxonomy and a roster-manifest SHA-256',
+          'WPR_V2_CLASS_ROSTER_CONTRACT_INVALID');
+      }
+      return Object.freeze({
+        schema: V2_CLASS_ROSTER_CONTRACT_SCHEMA,
+        supportedClassIds: Object.freeze(input.supportedClassIds.slice()),
+        rosterManifestSha256: input.rosterManifestSha256.toLowerCase()
+      });
+    }
+
     function finalHoldoutRowSha256V2(row) {
       if (!isRecord(row)) fail('V2 final holdout row must be an object', 'WPR_V2_ROW_PROVENANCE_INVALID');
       const { rowSha256, ...core } = row;
@@ -1699,21 +1812,39 @@
 
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, frozenModel,
       supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest,
-      modelSelectionEvidence, nonBinaryOutcomeAudit } = {}) {
+      modelSelectionEvidence, nonBinaryOutcomeAudit, populationDomainContract, classRosterContract } = {}) {
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
       ]);
       if (!requiredPopulationIds.has(populationId) || !['1v1','5v5'].includes(matchMode)) {
         fail('V2 WPR cell has an unsupported population or mode', 'WPR_V2_POPULATION_CELL_INVALID');
       }
-      if (!Array.isArray(supportedClassIds) || supportedClassIds.length !== 12
-          || new Set(supportedClassIds).size !== 12 || V2_REQUIRED_CLASS_IDS.some(id => !supportedClassIds.includes(id))) {
-        fail('V2 WPR cell must declare the complete 12-class supported roster', 'WPR_V2_CLASS_MATRIX_INCOMPLETE');
+      if (!sameArray(supportedClassIds, V2_REQUIRED_CLASS_IDS)) {
+        fail('V2 WPR cell must declare the complete canonical 12-class supported roster in canonical order',
+          'WPR_V2_CLASS_MATRIX_INCOMPLETE');
       }
       for (const key of V2_REQUIRED_ARTIFACT_HASHES) {
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
+      }
+      const verifiedPopulationDomain = validatePopulationDomain(populationDomainContract);
+      if (verifiedPopulationDomain.contract.populationId !== populationId
+          || verifiedPopulationDomain.contract.matchMode !== matchMode
+          || verifiedPopulationDomain.sha256 !== artifactHashes.populationContract) {
+        fail('V2 population-domain contract does not reproduce the separate populationContract artifact identity',
+          'WPR_V2_POPULATION_CONTRACT_IDENTITY_MISMATCH');
+      }
+      const controllerPopulation = buildControllerPopulationContractV2(verifiedPopulationDomain.contract);
+      if (canonicalSha(controllerPopulation) !== artifactHashes.controllerPopulation) {
+        fail('V2 controller-population contract does not reproduce its separate artifact identity',
+          'WPR_V2_CONTROLLER_POPULATION_IDENTITY_MISMATCH');
+      }
+      const normalizedClassRosterContract = validateClassRosterContractV2(classRosterContract);
+      if (!sameArray(normalizedClassRosterContract.supportedClassIds, supportedClassIds)
+          || canonicalSha(normalizedClassRosterContract) !== artifactHashes.classRoster) {
+        fail('V2 class/roster contract does not reproduce its separate artifact identity or twelve-class roster',
+          'WPR_V2_CLASS_ROSTER_IDENTITY_MISMATCH');
       }
       if (!isRecord(frozenModel)) {
         fail('V2 frozen WPR model artifact is required for holdout prediction replay',
@@ -1928,6 +2059,8 @@
         nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
         nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
         nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
+        controllerPopulationContract: controllerPopulation,
+        classRosterContract: normalizedClassRosterContract,
         classEvidence: Object.freeze(classEvidence), modelSelectionEvidence: modelSelection,
         splitManifest: split,
         artifactHashes: Object.freeze({ ...artifactHashes }),
@@ -2000,6 +2133,8 @@
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
+        controllerPopulationContract: evidence.controllerPopulationContract,
+        classRosterContract: evidence.classRosterContract,
         classEvidence: evidence.classEvidence,
         frozenModelSha256: evidence.artifactHashes.wpr,
         featureSchemaSha256: evidence.artifactHashes.featureSchema,
@@ -2406,6 +2541,8 @@
         schema: 'veyra.wpr.v2.matrix_cell_evidence_binding.v1',
         populationId, matchMode,
         artifactHashes: sampleEvidence?.artifactHashes,
+        controllerPopulationContract: sampleEvidence?.controllerPopulationContract,
+        classRosterContract: sampleEvidence?.classRosterContract,
         outcomeCount: sampleEvidence?.outcomeCount,
         positiveOutcomes: sampleEvidence?.positiveOutcomes,
         negativeOutcomes: sampleEvidence?.negativeOutcomes,
@@ -2441,6 +2578,20 @@
       const calibratedMetrics = cell?.calibratedMetrics;
       const invalidArtifactHashKeys = V2_REQUIRED_ARTIFACT_HASHES
         .filter(key => !isV2Sha256(sample?.artifactHashes?.[key]));
+      let controllerPopulationContract;
+      let classRosterContract;
+      try {
+        controllerPopulationContract = validateControllerPopulationContractV2(
+          sample?.controllerPopulationContract, { populationId: cell?.populationId, matchMode: cell?.matchMode });
+        classRosterContract = validateClassRosterContractV2(sample?.classRosterContract);
+      } catch {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+      if (canonicalSha(controllerPopulationContract) !== sample?.artifactHashes?.controllerPopulation
+          || canonicalSha(classRosterContract) !== sample?.artifactHashes?.classRoster) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+      const supportedClassIds = classRosterContract.supportedClassIds;
       if (!isRecord(sample) || sample.status !== 'valid'
           || !isV2Sha256(sample.bootstrapReceiptSha256)
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
@@ -2606,7 +2757,7 @@
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
-      const classCounts = new Map(V2_REQUIRED_CLASS_IDS.map(classId => [classId, {
+      const classCounts = new Map(supportedClassIds.map(classId => [classId, {
         outcomes: 0, clusters: new Set()
       }]));
       const observationIds = new Set();
@@ -2671,7 +2822,7 @@
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass };
       }
 
-      const expectedClassEvidence = V2_REQUIRED_CLASS_IDS.map(classId => {
+      const expectedClassEvidence = supportedClassIds.map(classId => {
         const value = classCounts.get(classId);
         return {
           classId,
@@ -2716,9 +2867,11 @@
       const sampleEvidenceByCell = new Map();
       const bootstrapReceiptByCell = new Map();
       const matrixEvidenceByCell = new Map();
-      const sharedArtifactKeys = ['engine','policy','featureSchema','simulator'];
+      const sharedArtifactKeys = ['engine','policy','featureSchema','simulator','classRoster'];
       const firstArtifacts = cellResults[0]?.sampleEvidence?.artifactHashes;
+      const controllerPopulationHashes = cellResults.map(cell => cell.sampleEvidence?.artifactHashes?.controllerPopulation);
       if (!isRecord(firstArtifacts) || sharedArtifactKeys.some(key => !isV2Sha256(firstArtifacts[key]))
+          || new Set(controllerPopulationHashes).size !== 6
           || cellResults.some(cell => !isRecord(cell.sampleEvidence?.artifactHashes)
             || sharedArtifactKeys.some(key => cell.sampleEvidence.artifactHashes[key] !== firstArtifacts[key]))) {
         return Object.freeze({ schema: 'veyra.wpr.v2.matrix_qualification.v1', status: 'not_qualified',
@@ -2888,6 +3041,9 @@
       v2Thresholds: V2_WPR_THRESHOLDS,
       v2BootstrapSeedProtocol: V2_WPR_BOOTSTRAP_SEED_PROTOCOL,
       v2BootstrapSeedForCell,
+      buildControllerPopulationContractV2,
+      validateControllerPopulationContractV2,
+      validateClassRosterContractV2,
       summarizeWprMetricsV2,
       clusterBootstrapWprV2,
       bootstrapInputRowsSha256V2,
