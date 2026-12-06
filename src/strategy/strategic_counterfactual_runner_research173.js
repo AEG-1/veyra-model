@@ -3128,6 +3128,9 @@ function runPairedCounterfactualSimulations({
   chaosOwnerStartProviderId = null,
   chaosOwnerStartProviderConfigHash = null
 } = {}) {
+  if (typeof opponentPolicy !== 'function') {
+    throw new TypeError('opponentPolicy is required; no hidden default continuation is selected');
+  }
   if (!Array.isArray(scenarios) || scenarios.length === 0) throw new TypeError('scenarios must be a nonempty array');
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required and must be caller-certified');
   requireText(opponentPolicyId, 'opponentPolicyId');
