@@ -49,9 +49,14 @@ partition-provenance gap; it does not independently replay or qualify the
 candidate-selection algorithm.
 
 No root cluster or initial-state hash may occur in more than one partition.
-The final-test list must exactly equal the set of clusters observed in the final
-rows. Hash the sorted manifest core with \`finalSplitManifestSha256V2(core)\`
-and include the result as \`sha256\`.
+Root SHA-256 values are hexadecimal byte identities and are compared
+case-insensitively: normalize accepted values to lowercase before duplicate
+detection, overlap checks, partition comparisons, and manifest hashing. A
+mixed-case alias is the same root, not a new independent root. Keep each
+manifest root-hash list unique and sorted in its lowercase canonical form. The
+final-test cluster list must exactly equal the set of clusters observed in the
+final rows. Hash the canonical sorted manifest core with
+\`finalSplitManifestSha256V2(core)\` and include the result as \`sha256\`.
 
 Use \`fitWprPopulationCalibration({ model, trainingRollouts,
 calibrationRollouts, domainContract })\` for the separate-root binding. The
