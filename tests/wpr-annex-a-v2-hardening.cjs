@@ -24,6 +24,17 @@ const Learning = {
   evaluateWpr() { return {}; },
   predictWpr(model, features) { return features.rawProbability; }
 };
+const pipelineSource = fs.readFileSync(
+  path.join(__dirname, '../training/pipeline/engine_learning_pipeline.js'), 'utf8'
+);
+const actualPipelineModule = { exports: {} };
+new Function('__require', 'module', 'exports', pipelineSource)(
+  name => name === 'training/pipeline/engine_selfplay_learning.js' ? Learning : {},
+  actualPipelineModule,
+  actualPipelineModule.exports
+);
+const actualPipeline = actualPipelineModule.exports;
+
 const Pipeline = {
   validateWprCalibrationArtifact() {},
   fitHeldOutWprCalibration({ model, rollouts }) {
@@ -31,11 +42,15 @@ const Pipeline = {
     const trainingClusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
     const body = {
       kind: 'cluster_heldout_platt',
-      version: 1,
+      version: 2,
       foldCount: 1,
       calibrationCount: rollouts.filter(row => row.outcome !== 'draw').length,
       trainingClusters,
-      calibrationInitialStateHashes: [...new Set(rollouts.map(row => row.initialStateSha256))].sort(),
+      calibrationInitialStateHashes: [...new Set(rollouts.map(row => row.initialStateSha256.toLowerCase()))].sort(),
+      calibrationRootClusterPairs: [...new Map(rollouts.map(row =>
+        [row.initialStateSha256.toLowerCase(), row.initialStateCluster])).entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([initialStateSha256, initialStateCluster]) => ({ initialStateSha256, initialStateCluster })),
       calibrationRowsSha256: digest(rollouts),
       calibrationOutcomesSha256: digest(rollouts.filter(row => row.outcome !== 'draw')),
       coefficients: { intercept: 0, slope: 1 },
@@ -252,6 +267,66 @@ const model = {
 };
 
 {
+  const actualCalibrationRows = calibrationRollouts.map((row, index) => ({
+    ...row,
+    features: { rawProbability: 0.1 + index * 0.04 },
+    outcome: index < 10 ? 'enemy' : 'ally'
+  }));
+  const actualArtifact = actualPipeline.fitHeldOutWprCalibration({
+    model, rollouts: actualCalibrationRows, method: 'isotonic'
+  });
+  assert.equal(actualArtifact.version, 2,
+    'held-out calibration artifact version 2 carries an explicit root/cluster mapping');
+  assert.deepEqual(actualArtifact.calibrationRootClusterPairs,
+    calibrationRollouts.map((row, index) => index)
+      .filter(index => index % 2 === 0)
+      .map(index => ({
+        initialStateSha256: actualCalibrationRows[index].initialStateSha256.toLowerCase(),
+        initialStateCluster: actualCalibrationRows[index].initialStateCluster
+      })).sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256)));
+  assert.doesNotThrow(() => actualPipeline.validateWprCalibrationArtifact(actualArtifact));
+
+  const manyRootsOneCluster = actualCalibrationRows.map((row, index) => index === 1
+    ? { ...row, initialStateSha256: digest({ prefix: 'calibration', clusterIndex: 0, alternateRoot: true }) }
+    : row);
+  const manyRootsArtifact = actualPipeline.fitHeldOutWprCalibration({
+    model, rollouts: manyRootsOneCluster, method: 'isotonic'
+  });
+  assert.equal(manyRootsArtifact.calibrationInitialStateHashes.length, 11);
+  assert.equal(manyRootsArtifact.trainingClusters.length, 10);
+  assert.equal(manyRootsArtifact.calibrationRootClusterPairs.length, 11);
+  assert.equal(manyRootsArtifact.calibrationRootClusterPairs.filter(pair =>
+    pair.initialStateCluster === actualCalibrationRows[0].initialStateCluster).length, 2,
+  'distinct exact roots may correctly share one independence cluster');
+  assert.doesNotThrow(() => actualPipeline.validateWprCalibrationArtifact(manyRootsArtifact));
+
+  const conflictingRootAssignment = actualCalibrationRows.map((row, index) => index === 1
+    ? { ...row, initialStateCluster: 'conflicting-calibration-cluster' }
+    : row);
+  assert.throws(() => actualPipeline.fitHeldOutWprCalibration({
+    model, rollouts: conflictingRootAssignment, method: 'isotonic'
+  }), error => error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
+  'the producer rejects one exact calibration root assigned to multiple clusters');
+
+  const forgedPairs = [
+    ...manyRootsArtifact.calibrationRootClusterPairs,
+    {
+      ...manyRootsArtifact.calibrationRootClusterPairs[0],
+      initialStateCluster: 'forged-second-cluster'
+    }
+  ].sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
+  const { calibrationSha256: ignoredCalibrationSha256, ...manyRootsBody } = manyRootsArtifact;
+  const forgedArtifactBody = { ...manyRootsBody, calibrationRootClusterPairs: forgedPairs };
+  const forgedArtifact = {
+    ...forgedArtifactBody,
+    calibrationSha256: digest(forgedArtifactBody)
+  };
+  assert.throws(() => actualPipeline.validateWprCalibrationArtifact(forgedArtifact),
+    error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'a re-signed forged artifact cannot reuse one root hash across multiple clusters');
+}
+
+{
   const calibration = gate.fitWprPopulationCalibration({
     model, trainingRollouts, calibrationRollouts, domainContract
   });
@@ -262,9 +337,63 @@ const model = {
     'held-out calibration fitting must receive calibration-only rows, not model-training rows');
   assert.equal(calibration.modelTrainingInitialStateClusters.length, 10);
   assert.equal(calibration.calibrationInitialStateClusters.length, 10);
+  assert.equal(calibration.calibrationRootClusterPairs.length, 10);
+  assert.doesNotThrow(() => gate.bindWprModelToPopulation({
+    model, trainingRollouts, domainContract, calibration
+  }));
   assert.equal(gate.bindWprModelToPopulation({
     model, trainingRollouts, domainContract, calibration
   }).calibrationBindingSha256, calibration.bindingSha256);
+
+  const manyRootsOneClusterRollouts = calibrationRollouts.map((row, index) => index === 1
+    ? { ...row, initialStateSha256: digest({ prefix: 'calibration', clusterIndex: 0, alternateRoot: true }) }
+    : row);
+  const manyRootsOneClusterBinding = gate.fitWprPopulationCalibration({
+    model, trainingRollouts, calibrationRollouts: manyRootsOneClusterRollouts, domainContract
+  });
+  assert.equal(manyRootsOneClusterBinding.calibrationInitialStateHashes.length, 11);
+  assert.equal(manyRootsOneClusterBinding.calibrationInitialStateClusters.length, 10);
+  assert.equal(manyRootsOneClusterBinding.calibrationRootClusterPairs.length, 11);
+  assert.doesNotThrow(() => gate.bindWprModelToPopulation({
+    model, trainingRollouts, domainContract, calibration: manyRootsOneClusterBinding
+  }), 'the binding verifier accepts distinct roots sharing one independence cluster');
+
+  const conflictingRootAssignment = calibrationRollouts.map((row, index) => index === 1
+    ? { ...row, initialStateCluster: 'conflicting-calibration-cluster' }
+    : row);
+  assert.throws(() => gate.fitWprPopulationCalibration({
+    model, trainingRollouts, calibrationRollouts: conflictingRootAssignment, domainContract
+  }), error => error.code === 'WPR_CALIBRATION_ROOT_CLUSTER_MAPPING_INVALID',
+  'the population calibration producer rejects one exact root assigned to multiple clusters');
+
+  const forgedRootClusterPairs = [
+    ...calibration.calibrationRootClusterPairs,
+    {
+      ...calibration.calibrationRootClusterPairs[0],
+      initialStateCluster: 'forged-second-cluster'
+    }
+  ].sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
+  const { calibrationSha256: ignoredArtifactDigest, ...originalArtifactBody } = calibration.calibration;
+  const forgedCalibrationArtifactBody = {
+    ...originalArtifactBody,
+    calibrationRootClusterPairs: forgedRootClusterPairs
+  };
+  const forgedCalibrationArtifact = {
+    ...forgedCalibrationArtifactBody,
+    calibrationSha256: digest(forgedCalibrationArtifactBody)
+  };
+  const forgedCalibrationBinding = {
+    ...calibration,
+    calibrationRootClusterPairs: forgedRootClusterPairs,
+    calibrationSha256: forgedCalibrationArtifact.calibrationSha256,
+    calibration: forgedCalibrationArtifact
+  };
+  const { bindingSha256: ignoredBindingDigest, ...forgedBindingCore } = forgedCalibrationBinding;
+  forgedCalibrationBinding.bindingSha256 = digest(forgedBindingCore);
+  assert.throws(() => gate.bindWprModelToPopulation({
+    model, trainingRollouts, domainContract, calibration: forgedCalibrationBinding
+  }), error => error.code === 'WPR_CALIBRATION_PROVENANCE_MISMATCH',
+  're-signing the artifact and binding cannot bypass one-root-to-one-cluster verification');
 
   // Runtime model binding must enforce byte-identity disjointness too. Re-sign
   // a forged calibration receipt whose root is the training root with hex

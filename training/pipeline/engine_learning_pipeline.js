@@ -414,6 +414,44 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
   return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
 }
 
+function isCanonicalCalibrationRootClusterPairs(pairs, expectedRootHashes, expectedClusters) {
+  if (!Array.isArray(pairs) || !pairs.length
+      || !Array.isArray(expectedRootHashes) || !expectedRootHashes.length
+      || !Array.isArray(expectedClusters) || !expectedClusters.length
+      || !expectedRootHashes.every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
+      || !expectedClusters.every(value => typeof value === 'string' && value.trim() === value && value.length > 0)) {
+    return false;
+  }
+  const canonicalRoots = [...expectedRootHashes].sort();
+  const canonicalClusters = [...expectedClusters].sort();
+  if (new Set(canonicalRoots).size !== canonicalRoots.length
+      || new Set(canonicalClusters).size !== canonicalClusters.length
+      || expectedRootHashes.some((value, index) => value !== canonicalRoots[index])
+      || expectedClusters.some((value, index) => value !== canonicalClusters[index])
+      || pairs.length !== canonicalRoots.length) return false;
+
+  const pairRoots = [];
+  const pairClusters = new Set();
+  let previousRoot = null;
+  for (const pair of pairs) {
+    if (!pair || typeof pair !== 'object' || Array.isArray(pair)
+        || Object.keys(pair).length !== 2
+        || typeof pair.initialStateSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/.test(pair.initialStateSha256)
+        || pair.initialStateCluster !== String(pair.initialStateCluster || '').trim()
+        || !pair.initialStateCluster
+        || (previousRoot !== null && previousRoot >= pair.initialStateSha256)) return false;
+    pairRoots.push(pair.initialStateSha256);
+    pairClusters.add(pair.initialStateCluster);
+    previousRoot = pair.initialStateSha256;
+  }
+  const sortedPairClusters = [...pairClusters].sort();
+  return pairRoots.length === canonicalRoots.length
+    && pairRoots.every((value, index) => value === canonicalRoots[index])
+    && sortedPairClusters.length === canonicalClusters.length
+    && sortedPairClusters.every((value, index) => value === canonicalClusters[index]);
+}
+
 function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
   if (!['platt', 'isotonic'].includes(method)) fail('WPR calibration method must be platt or isotonic');
   if (!model || !Array.isArray(rollouts) || !rollouts.length) {
@@ -440,7 +478,7 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
         'SELFPLAY_WPR_CALIBRATION_ROOT_LEAKAGE');
     }
     const priorCluster = rootClusterByHash.get(rootHash);
-    if (priorCluster && priorCluster !== row.initialStateCluster) {
+    if (rootClusterByHash.has(rootHash) && priorCluster !== row.initialStateCluster) {
       fail('one calibration initial state was assigned to multiple independent clusters',
         'SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
     }
@@ -473,11 +511,14 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
     weight: 1 / (perCluster.size * perCluster.get(row.cluster))
   }));
   const provenance = {
-    version: 1,
+    version: 2,
     foldCount: 1,
     trainingClusters: clusters,
     calibrationCount: outcomes.length,
     calibrationInitialStateHashes: [...new Set(rollouts.map(row => row.initialStateSha256.toLowerCase()))].sort(),
+    calibrationRootClusterPairs: [...rootClusterByHash.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([initialStateSha256, initialStateCluster]) => ({ initialStateSha256, initialStateCluster })),
     calibrationRowsSha256: Learning.digest(rollouts),
     calibrationOutcomesSha256: Learning.digest(outcomes)
   };
@@ -1356,10 +1397,13 @@ function validateWprCalibrationArtifact(calibration) {
     && calibration.calibrationInitialStateHashes.every(value => /^[a-f0-9]{64}$/i.test(value))
     && new Set(calibration.calibrationInitialStateHashes).size === calibration.calibrationInitialStateHashes.length
     && calibration.calibrationInitialStateHashes.every((value, index, values) => index === 0 || values[index - 1] < value)
+    && isCanonicalCalibrationRootClusterPairs(calibration.calibrationRootClusterPairs,
+      calibration.calibrationInitialStateHashes, calibration.trainingClusters)
     && Number.isInteger(calibration.calibrationCount) && calibration.calibrationCount >= 20
     && /^[a-f0-9]{64}$/i.test(calibration.calibrationRowsSha256 || '')
     && /^[a-f0-9]{64}$/i.test(calibration.calibrationOutcomesSha256 || '');
-  const calibrationKindValid = calibration?.version === 1 && (
+  const expectedCalibrationVersion = calibration?.kind?.startsWith('cluster_heldout_') ? 2 : 1;
+  const calibrationKindValid = calibration?.version === expectedCalibrationVersion && (
     (calibration.kind === 'cluster_cross_fitted_platt'
       && Number.isFinite(calibration.coefficients?.intercept)
       && Number.isFinite(calibration.coefficients?.slope)
