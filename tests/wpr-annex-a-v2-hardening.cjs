@@ -365,6 +365,40 @@ const model = {
         `weighted bootstrap ${key} must match expanded-row reference replicate ${replicate + 1}`);
     }
   }
+  assert.equal(gate.verifyWprBootstrapReplayV2(rows, first), true,
+    'the published bootstrap receipt must reproduce exactly from its bound rows, seed and epsilon');
+  const forgedSamples = { ...first.samples, brier: Array(24).fill(first.samples.brier[0] + 0.01) };
+  const forgedIntervals = { ...first.intervals, brier: {
+    lower99: forgedSamples.brier[0], upper99: forgedSamples.brier[0], validReplicates: 24
+  } };
+  const selfConsistentForgery = { ...first, samples: forgedSamples, intervals: forgedIntervals };
+  selfConsistentForgery.receiptSha256 = gate.bootstrapReceiptSha256V2(selfConsistentForgery);
+  assert.equal(gate.verifyWprBootstrapReplayV2(rows, selfConsistentForgery), false,
+    'even a fully re-hashed sample/interval forgery must fail deterministic replay');
+
+  const cellPopulation = 'engine_vs_defense_ai';
+  const cellMode = '1v1';
+  const cellSeed = gate.v2BootstrapSeedForCell(cellPopulation, cellMode);
+  const replayProbabilities = [0.15, 0.35, 0.65, 0.85];
+  const cellReplayRows = rows.map((row, index) => ({
+    ...row, p: replayProbabilities[index % replayProbabilities.length]
+  }));
+  const confirmatoryReceipt = gate.clusterBootstrapWprV2(cellReplayRows, {
+    replicates: gate.v2Thresholds.bootstrapReplicates,
+    seed: cellSeed
+  });
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    cellPopulation, cellMode, cellReplayRows, confirmatoryReceipt
+  ), true, 'cell replay must verify the full 20,000-replicate receipt and its exact canonical seed');
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    'engine_vs_engine', cellMode, cellReplayRows, confirmatoryReceipt
+  ), false, 'a valid receipt cannot be replayed as evidence for a different population cell');
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    cellPopulation, '5v5', cellReplayRows, confirmatoryReceipt
+  ), false, 'a valid receipt cannot be replayed as evidence for a different match mode');
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    cellPopulation, cellMode, cellReplayRows, first
+  ), false, 'a bounded development receipt cannot satisfy the full confirmatory replay contract');
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
   assert.throws(() => gate.clusterBootstrapWprV2(nonConvergent, { replicates: 8, seed: 'nonconvergent-seed' }),
     error => ['WPR_V2_BOOTSTRAP_CALIBRATION_NOT_CONVERGED','WPR_V2_BOOTSTRAP_REPLICATE_FAILED']
@@ -864,6 +898,14 @@ function validateCellEvidence(input) {
   assert.equal(subgroup.status, 'complete');
   assert.equal(subgroup.strata[0].stratumId, 'alive-standard');
   assert.equal(subgroup.strata[0].status, 'descriptive_only');
+  assert.equal(subgroup.strata.every(stratum =>
+    stratum.metrics?.descriptiveMetricsUnavailable !== true
+      && stratum.rawMetrics?.descriptiveMetricsUnavailable !== true), true,
+  'below-floor subgroup diagnostics must still produce descriptive score metrics');
+  assert.equal(Number.isFinite(subgroup.strata[0].metrics.brier), true,
+    'subgroup Brier diagnostics must remain available below qualification floors');
+  assert.equal(Number.isFinite(subgroup.strata[0].metrics.logLoss), true,
+    'subgroup log-loss diagnostics must remain available below qualification floors');
 
   // A stratum must include every matching final-holdout observation. A valid
   // subset is not enough: omission could hide poor subgroup predictions.
@@ -1129,9 +1171,30 @@ function validateCellEvidence(input) {
       samples[key] = Array(20000).fill(value);
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
+    const bootstrapSeed = gate.v2BootstrapSeedForCell(populationId, matchMode);
+    const bootstrap = {
+      schema: 'veyra.wpr.v2.bootstrap_receipt.v1',
+      method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+      computation: 'exact_integer_whole_root_multiplicity_score_groups_v1',
+      rngSchema: 'sha256_prefix_mulberry32_v1',
+      epsilon: calibratedMetrics.probabilityAudit.epsilon,
+      missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+      seed: bootstrapSeed,
+      replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
+      minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
+      independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
+      inputRowsSha256: gate.bootstrapInputRowsSha256V2(predictionAudit.map(row => ({
+        y: row.y, p: row.calibratedEvaluatedProbability,
+        unclippedP: row.calibratedUnclippedProbability,
+        probabilityWasClipped: row.calibratedProbabilityWasClipped,
+        cluster: row.cluster, rootSha256: row.rootSha256, rowSha256: row.rowSha256
+      })), calibratedMetrics.probabilityAudit.epsilon),
+      intervals, samples
+    };
+    bootstrap.receiptSha256 = gate.bootstrapReceiptSha256V2(bootstrap);
     const sampleEvidence = {
       status: 'valid',
-      bootstrapSeed: gate.v2BootstrapSeedForCell(populationId, matchMode),
+      bootstrapSeed,
       outcomeCount: predictionAudit.length,
       rootClusterCount: 20000,
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
@@ -1156,6 +1219,7 @@ function validateCellEvidence(input) {
       terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
       rawMetricsSha256: digest(rawMetrics),
       calibratedMetricsSha256: digest(calibratedMetrics),
+      bootstrapReceiptSha256: bootstrap.receiptSha256,
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
@@ -1165,15 +1229,7 @@ function validateCellEvidence(input) {
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
       predictionAudit, sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
-      bootstrap: {
-        method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
-        missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
-        seed: gate.v2BootstrapSeedForCell(populationId, matchMode),
-        replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
-        minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
-        independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
-        intervals, samples
-      }
+      bootstrap
     });
   }
   assert.equal(new Set(cells.map(cell => cell.bootstrap.seed)).size, 6,
