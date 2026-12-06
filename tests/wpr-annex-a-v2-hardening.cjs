@@ -86,6 +86,10 @@ const domainContract = {
 const domain = gate.validatePopulationDomain(domainContract);
 const classRosterContract = {
   schema: 'veyra.wpr.v2.class_roster_contract.v1',
+  scope: 'global_supported_class_universe',
+  producer: 'external_manifest_not_registered_in_repository',
+  compositionStatus: 'NOT_IMPLEMENTED',
+  sourceAuthentication: 'unauthenticated_until_gate_d',
   supportedClassIds: [
     'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
     'Mage','Magic Knight','Paladin','Saint','Warrior'
@@ -598,6 +602,8 @@ function makeModelSelectionEvidence(overrides = {}) {
     populationId: 'engine_vs_defense_ai',
     matchMode: '1v1',
     populationContractSha256: artifactHashes.populationContract,
+    populationDomainContract: domainContract,
+    artifactHashes: { ...artifactHashes },
     classRosterContract,
     classRosterContractSha256: digest(classRosterContract),
     selectedModelSha256: artifactHashes.wpr,
@@ -654,7 +660,10 @@ function makeCalibrationBinding() {
     calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
-    calibrationSha256: calibrationArtifact.calibrationSha256
+    calibrationSha256: calibrationArtifact.calibrationSha256,
+    artifactHashes: { ...artifactHashes },
+    populationDomainContract: domainContract,
+    classRosterContract
   };
   return {
     ...core,
@@ -666,7 +675,7 @@ const calibrationBinding = makeCalibrationBinding();
 
 
 
-function makeCellCalibrationBinding(cellArtifactHashes) {
+function makeCellCalibrationBinding(cellArtifactHashes, cellDomainContract = domainContract) {
   const core = {
     schema: calibrationBinding.schema,
     modelSha256: cellArtifactHashes.wpr,
@@ -678,7 +687,10 @@ function makeCellCalibrationBinding(cellArtifactHashes) {
     calibrationRowsSha256: calibrationBinding.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
-    calibrationSha256: cellArtifactHashes.calibration
+    calibrationSha256: cellArtifactHashes.calibration,
+    artifactHashes: { ...cellArtifactHashes },
+    populationDomainContract: cellDomainContract,
+    classRosterContract
   };
   return { ...core, bindingSha256: digest(core) };
 }
@@ -692,6 +704,9 @@ const evaluationManifest = {
   bootstrapSeedProtocol: 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 };
 function makeSplitManifest(rows, overrides = {}) {
+  const firstRow = rows[0] || {};
+  const splitArtifactHashes = firstRow.artifactHashes || artifactHashes;
+  const splitPopulationDomainContract = firstRow.populationDomainContract || domainContract;
   const core = {
     trainingClusters: evidenceTrainingClusters,
     modelSelectionClusters: modelSelectionInitialStateClusters,
@@ -701,6 +716,8 @@ function makeSplitManifest(rows, overrides = {}) {
     modelSelectionRootHashes: modelSelectionInitialStateHashes,
     calibrationRootHashes: calibrationInitialStateHashes,
     finalTestRootHashes: [...new Set(rows.map(row => row.rootSha256))].sort(),
+    artifactHashes: { ...splitArtifactHashes },
+    populationDomainContract: splitPopulationDomainContract,
     classRosterContract,
     ...overrides
   };
@@ -717,6 +734,7 @@ function makeEvidenceRow(index, overrides = {}) {
     cluster: 'root-' + index,
     classId: 'Archer',
     classRosterContract,
+    populationDomainContract: domainContract,
     subgroupDimensions: {
       classId: 'Archer',
       rosterSize: 1,
@@ -1539,7 +1557,9 @@ function validateCellEvidence(input) {
     missingRosterNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(missingRosterNonBinary);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([missingRosterNonBinary], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-      artifactHashes: nonBinaryArtifactHashes
+      artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_CLASS_ROSTER_CONTRACT_INVALID',
     're-signing a non-binary row cannot substitute an incomplete class/roster body');
     const nonBinary = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryRows, {
