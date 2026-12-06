@@ -56,9 +56,21 @@ PR #113 also carries exact final-test cluster/root-hash lists plus an inventory 
 
 This continuation documents controller ownership and actor-information boundaries for all three operating configurations across both modes. The architecture mirrors the WPR population-domain slot counts: Engine vs Defense AI is an all-Engine ally roster vs game-AI defenders; the hybrid is one Engine actor plus game-managed teammates vs game-AI defenders; Engine vs Engine has Engine-controlled actors on both sides. Controller-slot counts remain distinct from starting-alive counts. Game-managed teammates/Defense AI remain distinct from VEYRA decision ownership; Engine-vs-Engine sides retain separate frozen policies, actor provenance and traces.
 
+## Plan 06 §7.1 WPR artifact-identity closure
+
+PR #122 adds two WPR identities that were not represented independently in the prior V2 artifact manifest:
+
+- `controllerPopulation` is derived from the validated population-domain contract and separately hashes the exact population/mode, ally/enemy controller-slot counts, starting-alive counts and game-managed teammate-policy identity where applicable. The cell validator and six-cell matrix revalidate this body and require six distinct controller-population digests.
+- `classRoster` is a versioned contract for the exact canonical twelve-class taxonomy and the roster-manifest SHA-256. The evaluator verifies its digest, recomputes class evidence against its class list, and the matrix requires the same canonical class-roster identity across all six cells.
+- Both artifact hashes are required on decisive and non-binary rows. Cell sample evidence binds both canonical contract bodies and hashes; matrix validation repeats the semantic checks. Adversarial regressions re-sign a mixed 5v5 controller roster and a class roster missing a supported class and require matrix rejection.
+
+The architecture document records the §7.1 crosswalk and separates artifact identity from source authenticity. No threshold, population, evidence tier or qualification route changes. The roster-manifest SHA-256 is an identity binding only; source authenticity remains a separate Gate D concern.
+
+PR #122 is a focused child of the current PR #120 controller-topology/split-manifest/calibration-binding work. PR #104 remains the sole main-based integration lane. CI for the refreshed PR #122 head is pending. This is evaluator/architecture contract work only: no pinned dataset, final holdout, live capture, training or confirmatory calibration work was performed; Tier 0/1/2 remain deferred.
+
 This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked. PR #120 is stacked on PR #113; PR #104 remains the sole main-based integration lane.
 
-Latest validation for PR #120 head `e3b45a65214f2a20a993855dbdc955e44c3771c9`: [run #1531](https://github.com/AEG-1/veyra-model/actions/runs/47609904766) (in_progress); preflight running; source integrity not reached; deterministic builds not reached; generated outputs not reached; smoke/equivalence not reached; scale profile not reached; release guard not reached; legacy suite not reported.
+Latest validation recorded for the previous PR #120 head `e3b45a65214f2a20a993855dbdc955e44c3771c9`: [run #1531](https://github.com/AEG-1/veyra-model/actions/runs/47609904766) (in progress at last status update). The current PR #120 head has since advanced to `bed92063b7c2e8f97283e7ddcea33ae671b98203`; that newer head has not yet been validated in this status record.
 
 ## Evidence-tier scheduling
 
