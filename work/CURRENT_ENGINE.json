@@ -98,7 +98,7 @@
     "activationAuthorized": false,
     "gateDAdmission": false
   },
-  "nextWorkItem": "Complete final exact-head review of the consolidated Plan 06 §§4–5 Product Architecture and Gate Map, API ownership/maturity, evidence-lineage and runtime trust-flow contracts in PR #141. Keep WPR/§7.1/§7.2 tooling only as supporting contract validation; do not reopen qualification research. The external class/roster producer remains incomplete; pinned data stays closed and all gate/release flags remain false.",
+  "nextWorkItem": "Complete independent review and exact-head validation of the consolidated Plan 06 §§4–5 Product Architecture, API ownership/maturity, evidence-lineage and runtime-trust contracts in PR #141. Keep §7.1 INCOMPLETE because the class/roster producer, actual composition and source authentication are not independently reproduced; keep §7.2 INCOMPLETE until integrated exact-head checks and review pass. Tier 0/1/2 remain deferred. No pinned-data access, source capture, training/calibration, qualification, gate pass, submission or activation is authorized.",
   "repositoryImport": {
     "branch": "main",
     "state": "registered_modular_source_inventory_not_accepted_as_runnable_release",
@@ -144,15 +144,15 @@
     "parallelWorkstreams": [
       {
         "id": "product-architecture-and-gate-map",
-        "status": "active",
-        "pullRequest": 113,
-        "branch": "work/nonbinary-audit-contract-hardening",
-        "next": "Complete the implementation-facing architecture, API ownership/maturity map and dependency-aware gate map against locked Plan 06 §§4–5.",
+        "status": "active_consolidated_candidate_review",
+        "pullRequest": 141,
+        "branch": "work/plan06-final-integrated-architecture-wpr",
+        "next": "Complete exact-head validation and independent review of the consolidated §§4–5 candidate; keep all Plan gate claims false and Tier 0/1/2 deferred.",
         "guard": "No Plan requirements, thresholds, populations, evidence tiers, gate dependencies or release controls may change."
       },
       {
         "id": "stacked-contract-integration",
-        "status": "supporting-integration-and-review-only",
+        "status": "integrated_into_pr_141_review_only",
         "pullRequests": [
           120,
           122,
@@ -160,7 +160,7 @@
           121,
           130
         ],
-        "next": "The #120 → #122 → #131 → #121 → #130 source chain and counterfactual callback hardening are incorporated into consolidated PR #141. Keep source PRs frozen until #141 exact-head CI and independent review pass; then close as superseded without deleting history.",
+        "next": "The WPR identity, root-ancestry, gate-dependency and completion-receipt deltas from this source stack are integrated in draft PR #141. Do not extend parallel source branches; review the exact integrated candidate and preserve §7.1/§7.2 incomplete states.",
         "guard": "Supporting contract verification only; no evidence generation, pinned/final-holdout access, training, calibration, qualification or production permission."
       },
       {
@@ -168,7 +168,7 @@
         "status": "administrative-follow-up-blocked",
         "issue": 3,
         "next": "Repository owner/admin must configure main branch protection and required modular CI checks.",
-        "guard": "Connected identity reports admin/maintain permission, but the available integration has no branch-protection/ruleset write action and protection-detail read returns 403. Do not claim protection is active."
+        "guard": "Connected identity metadata reports admin/maintain, but the available GitHub integration exposes no branch-protection or ruleset write action. Do not mark complete until a repository owner applies the required controls and API verification confirms them."
       }
     ],
     "currentFocus": [
