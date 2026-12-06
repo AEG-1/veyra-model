@@ -781,18 +781,16 @@
       const terminalOutcomeHashes = new Set(binaryRows
         .map(row => normalizeV2Sha256(row.terminalOutcomeSha256))
         .filter(isV2Sha256));
-      const clusterRoots = new Map();
+      // One exact root has one ancestry-cluster assignment, but one ancestry
+      // cluster may contain multiple exact roots (for example mirrored or
+      // derived scenarios). Cluster IDs define independent split/bootstrap units.
       const rootClusters = new Map();
       for (const row of binaryRows) {
         const rootHash = normalizeV2Sha256(row.rootSha256);
-        const priorRoot = clusterRoots.get(row.cluster);
-        const priorCluster = rootClusters.get(rootHash);
-        if ((priorRoot && priorRoot !== rootHash)
-            || (priorCluster && priorCluster !== row.cluster)) {
-          fail('V2 binary rows assign inconsistent root-cluster and initial-state hash identities',
+        if (rootClusters.has(rootHash) && rootClusters.get(rootHash) !== row.cluster) {
+          fail('V2 binary rows assign one exact initial-state root to multiple ancestry clusters',
             'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
         }
-        clusterRoots.set(row.cluster, rootHash);
         rootClusters.set(rootHash, row.cluster);
       }
       const audit = inputAudit.map((row, index) => {
@@ -831,14 +829,10 @@
         }
         terminalOutcomeHashes.add(outcomeHash);
         const rootSha256 = normalizeV2Sha256(row.rootSha256);
-        const priorRoot = clusterRoots.get(row.cluster);
-        const priorCluster = rootClusters.get(rootSha256);
-        if ((priorRoot && priorRoot !== rootSha256)
-            || (priorCluster && priorCluster !== row.cluster)) {
-          fail(`V2 final-test root cluster ${row.cluster} has conflicting binary/non-binary root identities`,
+        if (rootClusters.has(rootSha256) && rootClusters.get(rootSha256) !== row.cluster) {
+          fail(`V2 final-test initial-state root ${rootSha256} is assigned to multiple ancestry clusters`,
             'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
         }
-        clusterRoots.set(row.cluster, rootSha256);
         rootClusters.set(rootSha256, row.cluster);
         return Object.freeze({
           ...row,

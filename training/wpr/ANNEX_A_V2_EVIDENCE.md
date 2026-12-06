@@ -55,7 +55,13 @@ detection, overlap checks, partition comparisons, and manifest hashing. A
 mixed-case alias is the same root, not a new independent root. Keep each
 manifest root-hash list unique and sorted in its lowercase canonical form. The
 final-test cluster list must exactly equal the set of clusters observed in the
-final rows. Hash the canonical sorted manifest core with
+final rows. The root-to-cluster mapping is functional but not injective: one exact
+root hash maps to one ancestry cluster, while multiple distinct root hashes may
+share a cluster when mirrored or derived from the same independent initial
+state. Cluster IDs, not root-hash or observation counts, define independent split
+and whole-root bootstrap units. Both cluster and exact-root inventories remain
+unique and disjoint across the four partitions. Hash the canonical sorted manifest
+core with
 \`finalSplitManifestSha256V2(core)\` and include the result as \`sha256\`.
 
 Use \`fitWprPopulationCalibration({ model, trainingRollouts,
@@ -92,8 +98,8 @@ The validator recomputes the feature digest, raw prediction from the frozen
 model, calibrated prediction from the bound calibration artifact, terminal
 label digest, and row digest. A supplied hash is not accepted as a substitute
 for replay. Duplicate observation IDs, duplicate terminal-outcome hashes,
-root-hash/cluster aliasing, row weights, sample weights, class weights, and
-importance weights are rejected.
+assignment of one exact root hash to multiple clusters, row weights, sample weights, class weights, and
+importance weights are rejected. Distinct exact root hashes may share one cluster; that cluster contributes only one independent unit to sample floors, subgroup floors, split checks, and bootstrap resampling.
 
 Draws and non-decisive outcomes are not binary holdout rows. Record their counts
 separately in the originating evaluation/report; do not silently convert them

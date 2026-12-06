@@ -1238,7 +1238,10 @@ function validateCellEvidence(input) {
       dataManifest: digest({ artifact: 'nonbinary-data' }),
       calibration: digest({ artifact: 'nonbinary-calibration' })
     };
-    const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
+    const makeNonBinaryRow = (
+      observationId, outcomeType, sourceOutcome, reasonCode,
+      rootSha256 = binaryRoot.rootSha256
+    ) => {
       const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
@@ -1246,7 +1249,7 @@ function validateCellEvidence(input) {
         matchMode: '1v1',
         observationId,
         cluster: binaryRoot.cluster,
-        rootSha256: binaryRoot.rootSha256,
+        rootSha256,
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
@@ -1259,8 +1262,10 @@ function validateCellEvidence(input) {
       return row;
     };
     const nonBinaryRows = [
-      makeNonBinaryRow('nonbinary-draw-probe', 'draw', 'draw', 'terminal-draw'),
-      makeNonBinaryRow('nonbinary-other-probe', 'non_binary', 'aborted_terminal', 'source-marked-non-decisive')
+      makeNonBinaryRow('nonbinary-draw-probe', 'draw', 'draw', 'terminal-draw',
+        digest({ root: 'derived-draw-root' })),
+      makeNonBinaryRow('nonbinary-other-probe', 'non_binary', 'aborted_terminal', 'source-marked-non-decisive',
+        digest({ root: 'derived-other-root' }))
     ];
     const nonBinary = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryRows, {
       binaryRows: [binaryRoot],
@@ -1273,6 +1278,9 @@ function validateCellEvidence(input) {
     assert.equal(nonBinary.summary.otherNonBinaryOutcomeCount, 1);
     assert.equal(nonBinary.summary.totalNonBinaryOutcomeCount, 2);
     assert.equal(nonBinary.summary.nonBinaryRootClusterCount, 1);
+    assert.equal(new Set([binaryRoot, ...nonBinary.audit].map(row => row.rootSha256)).size, 3,
+      'three distinct exact roots may share one ancestry cluster without creating three independent bootstrap units');
+    assert.equal(new Set([binaryRoot, ...nonBinary.audit].map(row => row.cluster)).size, 1);
     assert.equal(nonBinary.audit.length, 2);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2(undefined, {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
@@ -1353,7 +1361,7 @@ function validateCellEvidence(input) {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
     }), error => error.code === 'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH',
-    'one root hash cannot identify more than one root cluster');
+    'one exact root hash cannot be assigned to more than one ancestry cluster');
   }
 
   const cells = [];
@@ -1435,13 +1443,16 @@ function validateCellEvidence(input) {
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
-    const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, binaryRow) => {
+    const makeMatrixNonBinaryRow = (
+      observationId, outcomeType, sourceOutcome, reasonCode, binaryRow,
+      rootSha256 = binaryRow.rootSha256
+    ) => {
       const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId, matchMode, observationId,
         cluster: binaryRow.cluster,
-        rootSha256: binaryRow.rootSha256,
+        rootSha256,
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType, sourceOutcome, reasonCode,
@@ -1453,10 +1464,10 @@ function validateCellEvidence(input) {
     };
     const nonBinaryOutcomeAudit = populationId === 'engine_vs_defense_ai' && matchMode === '1v1'
       ? [
-        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw', {
-          cluster: 'matrix-draw-only-root',
-          rootSha256: digest({ root: 'matrix-draw-only-root' })
-        }),
+        makeMatrixNonBinaryRow(
+          'matrix-draw-observation', 'draw', 'draw', 'terminal_draw',
+          predictionAudit[0], digest({ root: 'derived-root-sharing-binary-cluster' })
+        ),
         makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', {
           cluster: 'matrix-other-only-root',
           rootSha256: digest({ root: 'matrix-other-only-root' })
@@ -1515,8 +1526,13 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells[0].drawOutcomeCount, 1);
   assert.equal(matrix.cells[0].otherNonBinaryOutcomeCount, 1);
   assert.equal(matrix.cells[0].totalNonBinaryOutcomeCount, 2);
-  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20002);
+  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20001,
+    'a distinct non-binary root sharing a binary root cluster adds no independent cluster');
   assert.equal(matrix.cells[0].binaryRootClusterCount, 20000);
+  assert.equal(cells[0].sampleEvidence.finalTestRootClusters.includes(predictionAudit[0].cluster), true);
+  assert.equal(cells[0].sampleEvidence.finalTestRootHashes.includes(
+    digest({ root: 'derived-root-sharing-binary-cluster' })
+  ), true, 'the exact root inventory retains derived root hashes even when their cluster is shared');
   assert.equal(matrix.cells[0].sampleEvidencePass, true);
   assert.equal(matrix.cells[0].nonBinaryRootClusterCount, 2);
   assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-draw-only-root'), true);
