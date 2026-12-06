@@ -2938,7 +2938,7 @@
           calibrationCore.calibrationInitialStateHashes,
           classRosterContract,
           sample.artifactHashes,
-          sample.populationDomainContract.contract
+          populationDomainContract.contract
         );
         if (verifiedSplit.sha256 !== sample.splitManifestSha256
             || !sameArray(verifiedSplit.finalTestClusters, completeHoldoutClusters)
