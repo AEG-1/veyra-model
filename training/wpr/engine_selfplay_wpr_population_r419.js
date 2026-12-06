@@ -831,6 +831,7 @@
       const auditSha256 = canonicalSha(audit);
       const summary = Object.freeze({
         schema: V2_NONBINARY_OUTCOME_AUDIT_SCHEMA,
+        binaryOutcomeCount: binaryRows.length,
         drawOutcomeCount: audit.filter(row => row.outcomeType === 'draw').length,
         otherNonBinaryOutcomeCount: audit.filter(row => row.outcomeType === 'non_binary').length,
         totalNonBinaryOutcomeCount: audit.length,
