@@ -1636,7 +1636,7 @@ function validateCellEvidence(input) {
   // probability rows or enter the Brier/log-loss/bootstrap denominator.
   {
     const binaryRoot = makeEvidenceRow(0);
-    const nonBinaryArtifactHashes = { ...artifactHashes };
+    const nonBinaryArtifactHashes = { ...baseArtifactHashes };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
       const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
