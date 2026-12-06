@@ -18,13 +18,13 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2190429,
+    "sourceBytes": 2194646,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed",
-    "registeredJavaScriptBytes": 2108093,
+    "registeredJavaScriptBytes": 2112310,
     "registeredJsonBytes": 82336,
-    "registryDeclaredBytes": 2190429
+    "registryDeclaredBytes": 2194646
   },
   "outputs": {
     "mechanicsKernel": {
@@ -135,7 +135,7 @@
     "branch": "main",
     "state": "product_architecture_and_gate_map_design_active_tier_0_1_2_evidence_work_deferred",
     "registeredModules": 74,
-    "registeredSourceBytes": 2190429,
+    "registeredSourceBytes": 2194646,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
