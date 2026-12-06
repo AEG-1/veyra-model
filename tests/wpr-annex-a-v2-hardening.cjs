@@ -240,6 +240,31 @@ const model = {
 }
 
 {
+  const validRows = Array.from({ length: 80 }, (_, index) => ({
+    y: index % 2,
+    p: 0.1 + (index % 70) / 100,
+    cluster: 'unclipped-validation-root-' + Math.floor(index / 4)
+  }));
+  const implicitUnclipped = gate.summarizeWprMetricsV2(validRows);
+  const explicitUnclipped = gate.summarizeWprMetricsV2(
+    validRows.map(row => ({ ...row, unclippedP: row.p }))
+  );
+  assert.equal(explicitUnclipped.brier, implicitUnclipped.brier,
+    'an explicitly supplied valid unclipped probability must preserve scoring');
+  assert.equal(explicitUnclipped.logLoss, implicitUnclipped.logLoss,
+    'an explicitly supplied valid unclipped probability must preserve log loss');
+
+  for (const malformed of [undefined, null, NaN, Infinity, -Infinity, '0.5', -0.01, 1.01]) {
+    const rows = validRows.map((row, index) => index === 0
+      ? { ...row, unclippedP: malformed }
+      : row);
+    assert.throws(() => gate.summarizeWprMetricsV2(rows),
+      error => error.code === 'WPR_V2_ROW_INVALID',
+      'an explicitly present malformed unclippedP must not silently fall back to p');
+  }
+}
+
+{
   const rows = Array.from({ length: 400 }, (_, index) => {
     const p = 0.08 + (index % 80) / 100;
     const pseudoRandom = ((index * 37) % 101) / 101;
