@@ -11,6 +11,7 @@ Section 6 Phases 1 and 2 remain defined and unchanged. When execution resumes, P
 ## Start here
 
 - [Operating Plan 06](PLAN.md)
+- [Product architecture and gate map](docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md)
 - [Engine architecture and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
 - [Modular build architecture](docs/MODULAR_BUILD_ARCHITECTURE.md)
 - [Evidence and qualification](docs/EVIDENCE_AND_QUALIFICATION.md)
