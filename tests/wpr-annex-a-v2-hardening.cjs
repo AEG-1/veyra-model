@@ -1616,11 +1616,17 @@ function validateCellEvidence(input) {
     sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
     sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
+    const splitManifest = makeSplitManifest([
+      ...predictionAudit,
+      ...nonBinaryEvidence.audit
+    ]);
+    sampleEvidence.splitManifestSha256 = splitManifest.sha256;
     sampleEvidence.metricEvidenceBindingSha256 =
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
       predictionAudit,
+      splitManifest,
       nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
       nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
       nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
@@ -1652,6 +1658,10 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells[0].nonBinaryRootClusterCount, 2);
   assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-draw-only-root'), true);
   assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-other-only-root'), true);
+  assert.equal(cells[0].splitManifest.finalTestClusters.length, 20002);
+  assert.equal(cells[0].splitManifest.finalTestRootHashes.length, 20002);
+  assert.equal(cells[0].sampleEvidence.splitManifestSha256, cells[0].splitManifest.sha256,
+    'the evaluated cell carries the exact split manifest validated against its terminal inventory');
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators beside per-cell non-binary counts');
 
@@ -1798,7 +1808,19 @@ function validateCellEvidence(input) {
   });
   const rootTamperedMatrixResult = gate.qualifyWprMatrixV2(rootTamperedMatrix);
   assert.equal(rootTamperedMatrixResult.qualified, false,
-    're-hashing a root hash under a second cluster identity cannot bypass matrix verification');
+    'a fully re-signed row/audit/summary/root inventory cannot move an observation outside the frozen final-test split');
+  assert.equal(rootTamperedMatrixResult.cells[0].rawCalibratedMetricsBindingPass, false,
+    'the split-manifest matrix revalidation, rather than stale receipt metadata, rejects the foreign root cluster');
+
+  const missingSplitManifest = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { splitManifest: ignoredSplitManifest, ...rest } = cell;
+    return rest;
+  });
+  const missingSplitManifestResult = gate.qualifyWprMatrixV2(missingSplitManifest);
+  assert.equal(missingSplitManifestResult.qualified, false,
+    'matrix qualification requires the exact validated cell split manifest');
+  assert.equal(missingSplitManifestResult.cells[0].rawCalibratedMetricsBindingPass, false);
 
   const splitInventoryTamperedMatrix = cells.map((cell, index) => {
     if (index !== 0) return cell;
