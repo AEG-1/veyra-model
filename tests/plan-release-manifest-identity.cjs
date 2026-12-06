@@ -212,7 +212,11 @@ try {
   receiptClaim.training_complete.value = true;
   receiptClaim.training_complete.status = 'PASS';
   receiptClaim.training_complete.receiptPath = receiptPath;
-  const receiptBytes = createCompletionReceiptBytes('training_complete', receiptClaim.training_complete);
+  const trainingEvidence = createTrainingEvidenceBundle(receiptRoot, receiptClaim.training_complete);
+  const receiptBytes = createCompletionReceiptBytes(
+    'training_complete', receiptClaim.training_complete,
+    trainingEvidence.payload, trainingEvidence.evidenceArtifacts
+  );
   fs.writeFileSync(absoluteReceiptPath, receiptBytes);
   receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(receiptBytes).digest('hex');
 
@@ -308,10 +312,11 @@ try {
   // A correctly re-hashed receipt must still reject malformed UTF-8. Buffer's
   // default decoder replaces invalid bytes, which could otherwise make distinct
   // byte sequences share one parsed/canonical interpretation.
-  const replacementBytes = Buffer.from('\uFFFD', 'utf8');
+  const replacementBytes = Buffer.from('\\uFFFD', 'utf8');
+  const replacementPayload = { ...trainingEvidence.payload, note: '\\uFFFD' };
   const validReplacementReceipt = createCompletionReceiptBytes(
     'training_complete', receiptClaim.training_complete,
-    { fixtureEvidenceId: '\uFFFD' }
+    replacementPayload, trainingEvidence.evidenceArtifacts
   );
   const replacementOffset = validReplacementReceipt.indexOf(replacementBytes);
   assert.notEqual(replacementOffset, -1, 'fixture must contain a UTF-8 replacement character');
