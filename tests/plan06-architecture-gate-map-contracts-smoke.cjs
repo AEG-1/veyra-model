@@ -286,6 +286,126 @@ assertOrderedFirstColumn(contractRows, [
   'Production release manifest'
 ], 'interface contract');
 
+const decisionRootContract = contractRows.find(row => row[0] === 'Decision root');
+assert.ok(decisionRootContract, 'Decision root contract row must exist');
+for (const requiredField of [
+  'Actor and side',
+  'decision/turn/phase identity',
+  'full roster and complete known state',
+  'actor inventory and availability evidence',
+  'eligible target set',
+  'complete legal-action sibling set',
+  'explicit known/unknown values',
+  'native scheduler context',
+  'root ancestry/cluster',
+  'seed and provenance',
+  'population context'
+]) {
+  assert.ok(
+    decisionRootContract[1].toLowerCase().includes(requiredField.toLowerCase()),
+    'Decision root contract is missing a Plan 06 §4 field: ' + requiredField
+  );
+}
+assert.match(
+  decisionRootContract[2],
+  /incomplete and outside qualifying denominators/i,
+  'incomplete decision roots must remain outside qualifying denominators'
+);
+
+// Validate the substantive Plan §4 fields for every published interface, not
+// just the table shape. These are durable bindings, not qualification claims.
+const interfaceRequirements = [
+  ['Engine identity', [
+    'Engine/source revision',
+    'canonical rules/data hashes',
+    'simulator/build identity',
+    'module registry identity'
+  ]],
+  ['Population contract', [
+    'one of the six exact population/mode cells',
+    'candidate, opponent and optional teammate policy identities',
+    'simulator version',
+    'controller counts and starting-alive counts'
+  ]],
+  ['Legal-action set', [
+    'root ID/digest',
+    'complete candidate inventory',
+    'per-action actor, skill/action kind, resource/cost',
+    'target/recipient set',
+    'evidence origin',
+    'completeness status'
+  ]],
+  ['Observation and feature vector', [
+    'actor-observable source fields only',
+    'feature schema/version/hash',
+    'value provenance',
+    'root/action binding'
+  ]],
+  ['Strategic Move result', [
+    'complete ranked alternatives',
+    'frozen policy/model/feature-schema identities',
+    'legitimate decision-time feature provenance',
+    'deterministic/no-luck evaluation identity',
+    'paired rule-defined stochastic/counterfactual branch identities and seeds',
+    'value/counterfactual trace'
+  ]],
+  ['WPR model and calibration', [
+    'cell identity',
+    'frozen model and feature hashes',
+    'all four root partitions are disjoint',
+    'each cell has an independent model/calibrator contract',
+    'calibration method/artifact'
+  ]],
+  ['WPR final evaluation', [
+    'final holdout rows',
+    'natural prevalence',
+    'raw and calibrated predictions',
+    'cluster-bootstrap evidence',
+    'eligible subgroup metrics'
+  ]],
+  ['Gate evidence receipt', [
+    'Gate and Plan identity',
+    'exact artifact hashes',
+    'input/output receipt digests',
+    'required point/interval/subgroup evidence',
+    'parent receipts'
+  ]],
+  ['Runtime/host contract', [
+    'Current actor/turn identity',
+    'full state and actor inventory provenance',
+    'safe target/action envelope',
+    'request identity',
+    'expected turn',
+    'acceptance or ambiguity record'
+  ]],
+  ['Production release manifest', [
+    'Current Plan SHA-256',
+    'Engine/policy/WPR/config/package hashes',
+    'ten independent Plan 06 §9 completion claims',
+    'receiptPath',
+    'receiptSha256'
+  ]]
+];
+
+for (const [contractName, requiredFragments] of interfaceRequirements) {
+  const row = contractRows.find(candidate => candidate[0] === contractName);
+  assert.ok(row, 'interface contract row must exist for ' + contractName);
+  const body = (row[1] + ' ' + row[2]).toLowerCase();
+  for (const fragment of requiredFragments) {
+    assert.ok(
+      body.includes(fragment.toLowerCase()),
+      contractName + ' contract is missing a required Plan 06 §4 binding: ' + fragment
+    );
+  }
+}
+
+const strategicMoveContract = contractRows.find(row => row[0] === 'Strategic Move result');
+assert.match(
+  strategicMoveContract[2],
+  /reject incomplete action domains, missing pair\/seed bindings or feature leakage/i,
+  'Strategic Move results must fail closed on incomplete action domains, unpaired branches or feature leakage'
+);
+
 const gateRows = parseMarkdownTable(
   architecture,
   '| Gate | Purpose and entry conditions | Required evidence and exit condition | Dependency / present state |',
@@ -376,6 +496,85 @@ assert.deepEqual(graphGateEdges, [
 ], 'gate diagram must retain the Plan 06 dependency edges and order');
 assert.ok(!gateGraph[1].includes('GateX'),
   'Gate X must remain independent of the internal qualification/activation chain');
+
+// Preserve the full upstream evidence lineage as well as its gate edges.
+// Root/action evaluation and simulator outcomes must remain distinct inputs;
+// WPR fitting, model selection, calibration and untouched evaluation retain
+// their separate stages before the Gate C/Q/P/D/B2/E progression.
+const evidenceLineageEdges = gateGraph[1]
+  .split(/\r?\n/)
+  .map(line => line.trim())
+  .map(line => {
+    const match = line.match(/^([A-Za-z][A-Za-z0-9]*)(?:\[[^\]]+\])?\s+-->\s+([A-Za-z][A-Za-z0-9]*)(?:\[[^\]]+\])?$/);
+    return match ? match[1] + ' --> ' + match[2] : null;
+  })
+  .filter(Boolean);
+assert.deepEqual(evidenceLineageEdges, [
+  'Rules --> Root',
+  'Root --> Domain',
+  'Domain --> Move',
+  'Move --> Result',
+  'Rules --> Sim',
+  'Sim --> Outcomes',
+  'Outcomes --> Tier',
+  'Tier --> Data',
+  'Data --> Train',
+  'Data --> Select',
+  'Train --> Frozen',
+  'Select --> Frozen',
+  'Frozen --> Cal',
+  'Frozen --> Eval',
+  'Cal --> Eval',
+  'Eval --> GateC',
+  'Result --> GateA',
+  'Tier --> GateB1',
+  'Outcomes --> GateB1',
+  'GateA --> GateQ',
+  'GateB1 --> GateQ',
+  'GateC --> GateQ',
+  'GateQ --> GateP',
+  'GateP --> GateD',
+  'GateD --> GateB2',
+  'GateB2 --> GateD2',
+  'GateD2 --> GateE'
+], 'evidence lineage must preserve the distinct root, simulator, tier, WPR, evaluation and gate dependency edges');
+
+// The decision-flow diagram is a separate Plan §4 control/data contract.
+// Enforce every path, including accepted, ambiguous/reconcile and locked outcomes,
+// so a visual refactor cannot accidentally introduce a transport bypass.
+const runtimeGraph = architecture.match(/\x60{3}mermaid\s*\nflowchart LR\n([\s\S]*?)\n\x60{3}/);
+assert.ok(runtimeGraph, 'architecture document must contain the runtime decision/trust flow');
+const runtimeEdges = runtimeGraph[1]
+  .split(/\r?\n/)
+  .map(line => line.trim())
+  .filter(Boolean);
+assert.deepEqual(runtimeEdges, [
+  'Host[Host observation] --> Adapter[Read-only state adapter]',
+  'Adapter --> Snapshot[Authenticated decision-time snapshot]',
+  'Snapshot --> Root[Root and scheduler binding]',
+  'Root --> Actions[Native complete action domain]',
+  'Actions --> Selector[Strategic Move selector]',
+  'Selector --> Review[Selected action and trace]',
+  'Review --> Guard[Independent release and turn guard]',
+  'Guard -->|authorized only after Gate E| Transport[Action transport]',
+  'Transport --> Accepted[Accepted response / committed event]',
+  'Transport -->|ambiguous| Reconcile[Fresh state read and reconciliation]',
+  'Reconcile --> Snapshot',
+  'Accepted --> Journal[Redacted provenance journal]',
+  'Guard -->|not authorized| Locked[No submission; remain stopped]'
+], 'runtime decision/trust flow must retain authenticated state, guard-before-transport and all three terminal/recovery paths');
+assert.ok(
+  runtimeEdges.some(edge => edge.includes('-->|authorized only after Gate E|')),
+  'live transport must remain reachable only through the Gate E-authorized guard edge'
+);
+assert.ok(
+  runtimeEdges.some(edge => edge.includes('-->|not authorized|') && edge.includes('Locked[')),
+  'non-authorized decisions must terminate in the locked/no-submission path'
+);
+assert.ok(
+  runtimeEdges.some(edge => edge.includes('-->|ambiguous|') && edge.includes('Reconcile[')),
+  'ambiguous transport outcomes must reconcile instead of retrying blindly'
+);
 
 requireText(
   plan,
