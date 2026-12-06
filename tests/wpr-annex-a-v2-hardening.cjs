@@ -270,7 +270,7 @@ const model = {
   assert.equal(clippingSummary.probabilityAudit.clippedPredictionCount, 1,
     'clipping count must be derived from unclipped probabilities');
 
-  for (const forgedFlag of [true, null, 1, 'true']) {
+  for (const forgedFlag of [undefined, true, null, 1, 'true']) {
     const rows = validRows.map((row, index) => index === 0
       ? { ...row, unclippedP: 0.5, probabilityWasClipped: forgedFlag }
       : row);
