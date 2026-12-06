@@ -207,7 +207,7 @@ incompleteRoster.offlineActorLoadoutManifests = incompleteRoster.roster.map(unit
   assumption: 'Tier 1 synthetic incomplete 5v5 roster control; not authenticated'
 }));
 assert.throws(() => evaluate(incompleteRoster, '5v5'),
-  error => typeof error.code === 'string',
+  /scheduler-bound root receipt requires a complete 1v1 or 5v5 ally\/enemy roster/,
   'incomplete 5v5 roster must be rejected before it creates a decision root');
 
 console.log('R566 R190 Judgment Bash scope boundary passed: 5v5 Oath=25/50/75/100 exact; R188 solo Oath=0 remains separate; 5v5 zero, solo nonzero, wrong resource, unsupported value/max and incomplete roster do not leak; Tier 1 synthetic only, no class-resource mapping or qualification claim');
