@@ -512,7 +512,7 @@
         adaptiveEce += part.length / n * Math.abs(confidence - observed);
         adaptiveBins.push({ bin: index, count: part.length, meanPrediction: confidence, observedRate: observed });
       }
-      const calibration = calibrationSlopeInterceptFromGroupsV2(groups, count, positives);
+      const calibration = calibrationSlopeIntercept(rows);
       return {
         count: n,
         positives,
@@ -800,6 +800,35 @@
             'WPR_V2_CLIPPED_PROBABILITY_MISMATCH');
         }
         return { ...row, p: clippedP, unclippedP, probabilityWasClipped: shouldBeClipped, cluster: row.cluster };
+      });
+    }
+
+    const V2_WPR_BOOTSTRAP_INPUT_SCHEMA = 'veyra.wpr.v2.bootstrap_input.v1';
+    const V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA = 'veyra.wpr.v2.bootstrap_receipt.v1';
+    const V2_WPR_BOOTSTRAP_RNG_SCHEMA = 'sha256_prefix_mulberry32_v1';
+
+    function bootstrapInputRowsSha256V2(inputRows, epsilon = 1e-6) {
+      const rows = validateV2WprRows(inputRows, epsilon).map(row => ({
+        y: row.y, p: row.p, unclippedP: row.unclippedP,
+        probabilityWasClipped: row.probabilityWasClipped === true, cluster: row.cluster,
+        rootSha256: typeof row.rootSha256 === 'string' ? row.rootSha256 : null,
+        rowSha256: typeof row.rowSha256 === 'string' ? row.rowSha256 : null
+      }));
+      return canonicalSha({ schema: V2_WPR_BOOTSTRAP_INPUT_SCHEMA, epsilon, rowCount: rows.length, rows });
+    }
+
+    function bootstrapReceiptSha256V2(bootstrap) {
+      if (!isRecord(bootstrap)) fail('V2 bootstrap receipt must be an object', 'WPR_V2_BOOTSTRAP_RECEIPT_INVALID');
+      return canonicalSha({
+        schema: V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA, method: bootstrap.method,
+        computation: bootstrap.computation, rngSchema: bootstrap.rngSchema, epsilon: bootstrap.epsilon,
+        missingClassMethod: bootstrap.missingClassMethod, seed: bootstrap.seed,
+        replicatesRequested: bootstrap.replicatesRequested, attemptedReplicates: bootstrap.attemptedReplicates,
+        validReplicates: bootstrap.validReplicates, minimumValidReplicates: bootstrap.minimumValidReplicates,
+        classDeficientReplicates: bootstrap.classDeficientReplicates, invalidReplicates: bootstrap.invalidReplicates,
+        independentRootClusters: bootstrap.independentRootClusters, validReplicateRate: bootstrap.validReplicateRate,
+        oneSidedConfidenceLevel: bootstrap.oneSidedConfidenceLevel, inputRowsSha256: bootstrap.inputRowsSha256,
+        samplesSha256: canonicalSha(bootstrap.samples), intervalsSha256: canonicalSha(bootstrap.intervals)
       });
     }
 
@@ -1168,6 +1197,7 @@
 
     function clusterBootstrapWprV2(inputRows, { replicates = 20000, seed = 'veyra-locked05-wpr-v2-bootstrap', epsilon = 1e-6 } = {}) {
       const rows = validateV2WprRows(inputRows, epsilon);
+      const inputRowsSha256 = bootstrapInputRowsSha256V2(rows, epsilon);
       if (!Number.isInteger(replicates) || replicates < 1 || replicates > 20000) {
         fail('V2 bootstrap replicates must be an integer from 1 through 20000 per bounded batch', 'WPR_V2_BOOTSTRAP_REPLICATES_INVALID');
       }
@@ -1298,7 +1328,8 @@
         intervals[key] = { lower99: percentile(samples[key], 0.01), upper99: percentile(samples[key], 0.99),
           validReplicates: samples[key].length };
       }
-      return Object.freeze({
+      const receipt = Object.freeze({
+        schema: V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA,
         method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
         computation: 'exact_integer_whole_root_multiplicity_score_groups_v1',
         missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
@@ -1306,9 +1337,56 @@
         minimumValidReplicates: replicates, classDeficientReplicates, invalidReplicates: 0,
         independentRootClusters: clusters.length,
         validReplicateRate: validReplicates / attemptedReplicates,
-        oneSidedConfidenceLevel: 0.99, intervals: Object.freeze(intervals),
+        oneSidedConfidenceLevel: 0.99, rngSchema: V2_WPR_BOOTSTRAP_RNG_SCHEMA, epsilon, inputRowsSha256,
+        intervals: Object.freeze(intervals),
         samples: Object.freeze(Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, Object.freeze(values)])))
       });
+      return Object.freeze({ ...receipt, receiptSha256: bootstrapReceiptSha256V2(receipt) });
+    }
+
+    function verifyWprBootstrapReplayV2(inputRows, bootstrap) {
+      if (!isRecord(bootstrap)
+          || bootstrap.computation !== 'exact_integer_whole_root_multiplicity_score_groups_v1'
+          || bootstrap.schema !== V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA
+          || bootstrap.rngSchema !== V2_WPR_BOOTSTRAP_RNG_SCHEMA
+          || typeof bootstrap.seed !== 'string' || !bootstrap.seed.trim()
+          || !Number.isSafeInteger(bootstrap.replicatesRequested)
+          || bootstrap.replicatesRequested < 1
+          || bootstrap.replicatesRequested > V2_WPR_THRESHOLDS.bootstrapReplicates
+          || !Number.isFinite(bootstrap.epsilon) || bootstrap.epsilon <= 0
+          || bootstrap.epsilon > V2_WPR_THRESHOLDS.epsilonMax
+          || !isV2Sha256(bootstrap.receiptSha256)) return false;
+      try {
+        const replay = clusterBootstrapWprV2(inputRows, {
+          replicates: bootstrap.replicatesRequested,
+          seed: bootstrap.seed,
+          epsilon: bootstrap.epsilon
+        });
+        return replay.receiptSha256 === bootstrap.receiptSha256
+          && replay.inputRowsSha256 === bootstrap.inputRowsSha256
+          && canonicalSha(replay.samples) === canonicalSha(bootstrap.samples)
+          && canonicalSha(replay.intervals) === canonicalSha(bootstrap.intervals);
+      } catch (error) {
+        return false;
+      }
+    }
+
+    // Confirmatory cell audit: bind replay to the canonical cell seed and the
+    // full Annex A receipt contract before deterministically recomputing outputs.
+    function verifyWprBootstrapCellReplayV2(populationId, matchMode, inputRows, bootstrap) {
+      try {
+        const expectedSeed = v2BootstrapSeedForCell(populationId, matchMode);
+        if (!isRecord(bootstrap) || !Array.isArray(inputRows)
+            || bootstrap.replicatesRequested !== V2_WPR_THRESHOLDS.bootstrapReplicates) return false;
+        const normalizedRows = validateV2WprRows(inputRows, bootstrap.epsilon);
+        const expectedRootClusters = new Set(normalizedRows.map(row => row.cluster)).size;
+        const expectedInputRowsSha256 = bootstrapInputRowsSha256V2(normalizedRows, bootstrap.epsilon);
+        if (!verifyWprBootstrapReceiptV2(bootstrap, expectedRootClusters,
+          expectedInputRowsSha256, bootstrap.receiptSha256, expectedSeed)) return false;
+        return verifyWprBootstrapReplayV2(normalizedRows, bootstrap);
+      } catch (error) {
+        return false;
+      }
     }
 
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
@@ -1786,6 +1864,7 @@
         terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)),
         rawMetricsSha256: canonicalSha(rawMetrics),
         calibratedMetricsSha256: canonicalSha(calibratedMetrics),
+        bootstrapReceiptSha256: bootstrap.receiptSha256,
         predictionAuditSha256: canonicalSha(predictionAudit),
         classEvidenceSha256: canonicalSha(evidence.classEvidence)
       };
@@ -2108,9 +2187,20 @@
       return adjusted;
     }
 
-    function verifyWprBootstrapReceiptV2(bootstrap, expectedIndependentRootClusters, expectedSeed) {
+    function verifyWprBootstrapReceiptV2(bootstrap, expectedIndependentRootClusters,
+      expectedInputRowsSha256, expectedReceiptSha256, expectedSeed) {
       const requiredReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates;
       if (!isRecord(bootstrap) || bootstrap.seed !== expectedSeed
+          || bootstrap.computation !== 'exact_integer_whole_root_multiplicity_score_groups_v1'
+          || bootstrap.schema !== V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA
+          || bootstrap.rngSchema !== V2_WPR_BOOTSTRAP_RNG_SCHEMA
+          || !Number.isFinite(bootstrap.epsilon) || bootstrap.epsilon <= 0
+          || bootstrap.epsilon > V2_WPR_THRESHOLDS.epsilonMax
+          || !isV2Sha256(expectedInputRowsSha256)
+          || bootstrap.inputRowsSha256 !== expectedInputRowsSha256
+          || !isV2Sha256(expectedReceiptSha256)
+          || bootstrap.receiptSha256 !== expectedReceiptSha256
+          || bootstrap.receiptSha256 !== bootstrapReceiptSha256V2(bootstrap)
           || bootstrap.method !== 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2'
           || bootstrap.missingClassMethod !== 'reject_and_redraw_whole_root_clusters_until_both_classes'
           || typeof bootstrap.seed !== 'string' || !bootstrap.seed.trim()
@@ -2168,7 +2258,8 @@
         classEvidenceSha256: sampleEvidence?.classEvidenceSha256,
         predictionAuditSha256: sampleEvidence?.predictionAuditSha256,
         rawMetricsSha256: sampleEvidence?.rawMetricsSha256,
-        calibratedMetricsSha256: sampleEvidence?.calibratedMetricsSha256
+        calibratedMetricsSha256: sampleEvidence?.calibratedMetricsSha256,
+        bootstrapReceiptSha256: sampleEvidence?.bootstrapReceiptSha256
       });
     }
 
@@ -2178,6 +2269,7 @@
       const rawMetrics = cell?.rawMetrics;
       const calibratedMetrics = cell?.calibratedMetrics;
       if (!isRecord(sample) || sample.status !== 'valid'
+          || !isV2Sha256(sample.bootstrapReceiptSha256)
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
           || !isV2Sha256(sample.modelSelectionRootRowsSha256)
           || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
@@ -2377,8 +2469,22 @@
       };
       for (const cell of cellResults) {
         const cellKey = cell.populationId + ':' + cell.matchMode;
+        let expectedBootstrapInputSha256 = null;
+        try {
+          const epsilon = cell.rawMetrics?.probabilityAudit?.epsilon;
+          const bootstrapRows = cell.predictionAudit.map(row => ({
+            y: row.y, p: row.calibratedEvaluatedProbability,
+            unclippedP: row.calibratedUnclippedProbability,
+            probabilityWasClipped: row.calibratedProbabilityWasClipped,
+            cluster: row.cluster, rootSha256: row.rootSha256, rowSha256: row.rowSha256
+          }));
+          expectedBootstrapInputSha256 = bootstrapInputRowsSha256V2(bootstrapRows, epsilon);
+        } catch (error) {
+          expectedBootstrapInputSha256 = null;
+        }
         bootstrapReceiptByCell.set(cellKey,
           verifyWprBootstrapReceiptV2(cell.bootstrap, cell.sampleEvidence?.rootClusterCount,
+            expectedBootstrapInputSha256, cell.sampleEvidence?.bootstrapReceiptSha256,
             v2BootstrapSeedForCell(cell.populationId, cell.matchMode)));
         const matrixEvidence = verifyWprMatrixCellEvidenceV2(cell);
         matrixEvidenceByCell.set(cellKey, matrixEvidence);
@@ -2482,6 +2588,10 @@
       v2BootstrapSeedForCell,
       summarizeWprMetricsV2,
       clusterBootstrapWprV2,
+      bootstrapInputRowsSha256V2,
+      bootstrapReceiptSha256V2,
+      verifyWprBootstrapReplayV2,
+      verifyWprBootstrapCellReplayV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       finalHoldoutRowSha256V2,
