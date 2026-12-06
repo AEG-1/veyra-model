@@ -116,12 +116,6 @@ jobs:
           npm run build:kernel
           npm run build:decision
           npm run build:headless
-      - name: Capture generated headless bundle for R459 digest calculation
-        uses: actions/upload-artifact@v4
-        with:
-          name: plan06-final-r459-headless-bundle
-          path: dist/veyra-headless-runtime-r508.cjs
-          if-no-files-found: error
       - name: Verify generated output hashes and syntax
         run: |
           sha256sum dist/veyra-engine-kernel-r508.cjs dist/veyra-player-decision-kernel-r508.js dist/veyra-headless-runtime-r508.cjs
