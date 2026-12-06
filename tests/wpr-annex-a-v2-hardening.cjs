@@ -1173,6 +1173,7 @@ function validateCellEvidence(input) {
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
       const terminalOutcome = { observationId, sourceOutcome, decisive: false };
       const row = {
+        schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId: 'engine_vs_defense_ai',
         matchMode: '1v1',
         observationId,
