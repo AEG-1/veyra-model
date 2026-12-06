@@ -28,8 +28,24 @@ requireFunctions(headless, [
   'createGameClientRuntimeSkillInventoryProvider',
   'createGameClientActionTransport',
   'runGameClientEngineTurnResearch245',
+  'chooseStrategicMoveR455Runtime',
+  'r455RuntimeActionFeatures',
+  'assertR455ActorTokenKnownness',
   'getCompactPolicyInfo'
 ], 'headless');
+
+const adapter244 = require(path.join(root, 'runtime/adapters/game_client_state_adapter_research244.js'));
+requireFunctions(adapter244, [
+  'normalizeGameClientBattleState',
+  'createGameClientRuntimeSkillInventoryProvider'
+], 'adapter244');
+
+const adapter245 = require(path.join(root, 'runtime/adapters/game_client_action_transport_research245.js'));
+requireFunctions(adapter245, [
+  'createGameClientActionTransportResearch245',
+  'runGameClientEngineTurnResearch245'
+], 'adapter245');
+assert.equal(adapter245.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
 
 const policyInfo = headless.getCompactPolicyInfo();
 assert.equal(policyInfo.status, 'frozen_synthetic_research_policy');
