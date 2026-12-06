@@ -580,8 +580,9 @@ function makeEvidenceRow(index, overrides = {}) {
   const selectionEvidence = makeModelSelectionEvidence();
   assert.deepEqual(gate.buildWprModelSelectionSampleEvidenceV2(selectionEvidence), {
     modelSelectionReceiptSha256: selectionEvidence.receiptSha256,
-    modelSelectionRootRowsSha256: selectionEvidence.rootRowsSha256
-  }, 'the validated model-selection receipt must be handed through to WPR sample evidence');
+    modelSelectionRootRowsSha256: selectionEvidence.rootRowsSha256,
+    modelSelectionEvidence: selectionEvidence
+  }, 'the complete validated model-selection receipt must be handed through to WPR sample evidence');
   assert.throws(() => gate.buildWprModelSelectionSampleEvidenceV2({
     receiptSha256: selectionEvidence.receiptSha256
   }), error => error.code === 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING',
