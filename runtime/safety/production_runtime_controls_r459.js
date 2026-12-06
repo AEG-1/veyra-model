@@ -213,7 +213,7 @@
       if (manifest.schema !== ROLLBACK_SCHEMA || manifest.status !== 'rollback_target_pinned'
           || manifest.activationEnabled !== false || !Array.isArray(manifest.rollbackProcedure)
           || manifest.rollbackProcedure.length !== ROLLBACK_PROCEDURE.length
-          || manifest.rollbackProcedure.some((step, index) => step !== ROLLBACK_PROCEDURE[index])) return false;
+          || ROLLBACK_PROCEDURE.some((step, index) => manifest.rollbackProcedure[index] !== step)) return false;
       for (const [name, row] of [['candidate', manifest.candidate], ['rollbackTarget', manifest.rollbackTarget]]) {
         assertRecord(row, name);
         if (!String(row.version || '')) return false;
@@ -470,6 +470,10 @@
         [reorderedProcedure.rollbackProcedure[1], reorderedProcedure.rollbackProcedure[0]];
       assert(!verifyRollbackManifestR459(reorderedProcedure),
         'rollback verification must reject reordered recovery steps');
+      const sparseProcedure = structuredClone(manifest);
+      sparseProcedure.rollbackProcedure = new Array(ROLLBACK_PROCEDURE.length);
+      assert(!verifyRollbackManifestR459(sparseProcedure),
+        'rollback verification must reject sparse procedures with missing steps');
       const forged = structuredClone(manifest); forged.rollbackTarget.engineSha256 = 'not-a-sha256';
       assert(!verifyRollbackManifestR459(forged), 'malformed rollback target hash must be rejected');
     });
