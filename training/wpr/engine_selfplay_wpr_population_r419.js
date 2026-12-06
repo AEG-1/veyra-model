@@ -2899,7 +2899,7 @@
           fail('Matrix cell must carry the exact calibration/split partition binding',
             'WPR_V2_MATRIX_CALIBRATION_BINDING_MISSING');
         }
-        const { bindingSha256, ...calibrationCore } = calibrationBinding;
+        const { bindingSha256, calibration: ignoredCalibrationArtifact, ...calibrationCore } = calibrationBinding;
         if (canonicalSha(calibrationCore) !== bindingSha256
             || bindingSha256 !== sample.calibrationBindingSha256
             || calibrationCore.modelSha256 !== sample.artifactHashes.wpr
@@ -2925,7 +2925,9 @@
           sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
           sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
           calibrationCore.calibrationInitialStateHashes,
-          classRosterContract
+          classRosterContract,
+          sample.artifactHashes,
+          sample.populationDomainContract
         );
         if (verifiedSplit.sha256 !== sample.splitManifestSha256
             || !sameArray(verifiedSplit.finalTestClusters, completeHoldoutClusters)
