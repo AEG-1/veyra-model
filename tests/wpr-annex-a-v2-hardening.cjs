@@ -122,6 +122,51 @@ const model = {
 };
 
 {
+  const boundModel = gate.bindWprModelToPopulation({
+    model, trainingRollouts, domainContract
+  });
+  const legacyEvaluationRows = Array.from({ length: 120 }, (_, index) => {
+    const withinRoot = index % 6;
+    const probability = 0.15 + ((index * 17) % 70) / 100;
+    return {
+      initialStateCluster: 'legacy-evaluation-root-' + Math.floor(index / 6),
+      initialStateSha256: digest({ legacyEvaluationRoot: Math.floor(index / 6) }),
+      populationContractSha256: domain.sha256,
+      populationId: domainContract.populationId,
+      matchMode: domainContract.matchMode,
+      controllerCounts: domainContract.controllerCounts,
+      startingAliveCounts: domainContract.startingAliveCounts,
+      policyId: domainContract.policyId,
+      policyVersion: domainContract.policyVersion,
+      policyConfigSha256: domainContract.policyConfigSha256,
+      simulatorVersion: domainContract.simulatorVersion,
+      outcome: withinRoot < 3 ? 'ally' : 'enemy',
+      features: { rawProbability: probability }
+    };
+  });
+  const legacyEvaluation = gate.evaluateWprPopulation({
+    boundModel,
+    rollouts: legacyEvaluationRows,
+    bootstrapReplicates: 200,
+    eceBins: 10,
+    maximumEce: 0.99,
+    minimumIndependentClusters: 10,
+    minimumEvaluationOutcomes: 100,
+    minimumClusterBootstrapReplicates: 200
+  });
+  assert.equal(legacyEvaluation.rawMetrics.count, 120);
+  assert.equal(legacyEvaluation.rawMetrics.calibrationFitConverged, true,
+    'the legacy Gate C summary must complete its grouped calibration fit');
+  assert.ok(Number.isFinite(legacyEvaluation.rawMetrics.calibrationSlope));
+  assert.equal(legacyEvaluation.metrics.calibrationFitConverged, true);
+  assert.equal(legacyEvaluation.clusterBootstrap.replicatesCompleted, 200,
+    'legacy cluster bootstrap must continue through the grouped calibration summary');
+  assert.equal(legacyEvaluation.gates.populationWprQualified, false,
+    'an uncalibrated diagnostic run must not acquire WPR qualification');
+}
+
+
+{
   const calibration = gate.fitWprPopulationCalibration({
     model, trainingRollouts, calibrationRollouts, domainContract
   });
