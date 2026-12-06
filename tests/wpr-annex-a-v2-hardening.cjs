@@ -1104,6 +1104,83 @@ function validateCellEvidence(input) {
       'split-draw-observation', 'draw', 'draw', 'terminal_draw', 'split-draw-only-root');
     const splitOther = makeSplitNonBinaryRow(
       'split-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', 'split-other-only-root');
+
+    // Plan 06 §7.2: distinct exact initial-state hashes may share one
+    // independent cluster when they are mirrored/derived from common ancestry.
+    // The complete root inventory must retain all hashes while all sample and
+    // bootstrap independence counts remain based on the single cluster ID.
+    const sharedCluster = 'shared-derived-root-cluster';
+    const sharedBinaryRows = [
+      makeEvidenceRow(8201, {
+        cluster: sharedCluster,
+        rootSha256: digest({ sharedClusterRoot: 'binary-a' })
+      }),
+      makeEvidenceRow(8202, {
+        cluster: sharedCluster,
+        rootSha256: digest({ sharedClusterRoot: 'binary-b' })
+      })
+    ];
+    const sharedNonBinary = makeSplitNonBinaryRow(
+      'shared-cluster-nonbinary-a', 'non_binary', 'aborted_terminal',
+      'match_abandoned', sharedCluster);
+    sharedNonBinary.rootSha256 = digest({ sharedClusterRoot: 'non-binary-a' });
+    sharedNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(sharedNonBinary);
+    const sharedNonBinarySecond = makeSplitNonBinaryRow(
+      'shared-cluster-nonbinary-b', 'non_binary', 'aborted_terminal',
+      'match_abandoned', sharedCluster);
+    sharedNonBinarySecond.rootSha256 = digest({ sharedClusterRoot: 'non-binary-b' });
+    sharedNonBinarySecond.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(sharedNonBinarySecond);
+    const sharedAuditEvidence = gate.summarizeNonBinaryOutcomeAuditV2(
+      [sharedNonBinary, sharedNonBinarySecond], {
+        binaryRows: sharedBinaryRows,
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        artifactHashes,
+        classRosterContract,
+        populationDomainContract: domainContract
+      });
+    assert.equal(sharedAuditEvidence.summary.nonBinaryRootClusterCount, 1,
+      'distinct binary and non-binary root hashes in one declared cluster remain one independent cluster');
+    assert.equal(sharedAuditEvidence.summary.totalNonBinaryOutcomeCount, 2);
+    const sharedRootHashes = [...new Set([
+      ...sharedBinaryRows.map(row => row.rootSha256),
+      sharedNonBinary.rootSha256,
+      sharedNonBinarySecond.rootSha256
+    ])].sort();
+    assert.throws(() => validateCellEvidence({
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      rows: sharedBinaryRows,
+      nonBinaryOutcomeAudit: [sharedNonBinary, sharedNonBinarySecond],
+      artifactHashes,
+      calibrationBinding,
+      frozenModel,
+      splitManifest: makeSplitManifest(sharedBinaryRows, {
+        finalTestClusters: [sharedCluster],
+        finalTestRootHashes: sharedRootHashes
+      }),
+      evaluationManifest
+    }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
+    'distinct initial-state hashes within one shared root cluster must pass provenance and split checks before the expected binary sample-floor rejection');
+
+    // Inverse alias remains forbidden: one exact initial-state hash cannot be
+    // assigned to two different independent clusters.
+    const crossClusterRootAlias = {
+      ...sharedNonBinary,
+      cluster: sharedCluster + '-forged',
+      rootSha256: sharedBinaryRows[0].rootSha256,
+      rowSha256: null
+    };
+    crossClusterRootAlias.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossClusterRootAlias);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossClusterRootAlias], {
+      binaryRows: [sharedBinaryRows[0]],
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      artifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
+    }), error => error.code === 'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH',
+    'the non-binary audit must still reject one exact root hash assigned to a different cluster');
     const expectedClusters = [binaryProbe.cluster, splitDraw.cluster, splitOther.cluster].sort();
     const expectedRoots = [binaryProbe.rootSha256, splitDraw.rootSha256, splitOther.rootSha256].sort();
     const completeInput = {

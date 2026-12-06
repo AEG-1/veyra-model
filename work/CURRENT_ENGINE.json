@@ -18,13 +18,13 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2217495,
+    "sourceBytes": 2217346,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed",
-    "registeredJavaScriptBytes": 2135159,
+    "registeredJavaScriptBytes": 2135010,
     "registeredJsonBytes": 82336,
-    "registryDeclaredBytes": 2217495
+    "registryDeclaredBytes": 2217346
   },
   "outputs": {
     "mechanicsKernel": {
@@ -135,7 +135,7 @@
     "branch": "main",
     "state": "product_architecture_and_gate_map_design_active_tier_0_1_2_evidence_work_deferred",
     "registeredModules": 74,
-    "registeredSourceBytes": 2217495,
+    "registeredSourceBytes": 2217346,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
@@ -1028,7 +1028,7 @@
     },
     "latestPostMergeValidationStatus": "success",
     "latestMergedMainMessage": "Issue #5: prove private roster state is bound but not observable (#61)",
-    "registeredJavaScriptBytes": 2135159,
+    "registeredJavaScriptBytes": 2135010,
     "registeredJsonBytes": 82336
   },
   "phase1InventoryEvidence": {
