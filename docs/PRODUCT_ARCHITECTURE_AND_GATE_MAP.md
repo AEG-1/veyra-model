@@ -183,8 +183,8 @@ The release manifest carries ten independent fields under `completionClaims`, on
 - `value`: a boolean claim value; it remains `false` until that specific requirement is fully satisfied.
 - `status`: one of `PASS`, `BLOCKED`, `DEFERRED`, `NOT_RUN`, `INCOMPLETE` or `FAILED`.
 - `artifactHashes`: exact Plan and Engine identities to which the status applies (expanded to the relevant policy, WPR, simulator, schema and package hashes when those artifacts exist).
-- `receiptPath`: a repository-relative path to the immutable receipt file; it remains `null` when no qualifying receipt exists.
-- `receiptSha256`: the SHA-256 of the receipt bytes; it remains `null` when no qualifying receipt exists. The release guard resolves the path inside the repository, rejects path/symlink escapes and non-files, and recomputes the digest before accepting a true claim.
+- `receiptPath` and `receiptSha256` are a paired repository-relative receipt path and SHA-256 digest; both remain `null` when no receipt exists. A failed/incomplete claim may retain its own receipt without becoming a pass.
+- The release guard resolves every supplied receipt inside the repository, rejects path/symlink escapes and non-files, and recomputes the digest from the actual bytes. A true claim additionally requires `PASS` and its own verified receipt.
 
 A false value with `NOT_RUN` is not a failed test; `DEFERRED` records scheduling only; `BLOCKED` records unmet prerequisites. A status may become `PASS` only with its own complete, reproducible receipt and exact artifact identities. The ten fields are deliberately not derived from one another: in particular, training completion cannot imply policy/WPR qualification, Gate Q cannot imply source verification or Stage 2, and no technical status can imply activation.
 
