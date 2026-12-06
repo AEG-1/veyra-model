@@ -2010,9 +2010,10 @@
       checkInitial(isV2Sha256(sample?.modelSelectionReceiptSha256), 'model-selection-receipt-digest-missing');
       checkInitial(isV2Sha256(sample?.modelSelectionRootRowsSha256), 'model-selection-root-row-digest-missing');
       checkInitial(isRecord(sample?.artifactHashes), 'cell-artifact-hashes-missing');
-      checkInitial(isRecord(sample?.artifactHashes)
-        && V2_REQUIRED_ARTIFACT_HASHES.every(key => isV2Sha256(sample.artifactHashes[key])),
-      'cell-artifact-hash-invalid');
+      const invalidArtifactHashKeys = V2_REQUIRED_ARTIFACT_HASHES
+        .filter(key => !isV2Sha256(sample?.artifactHashes?.[key]));
+      checkInitial(invalidArtifactHashKeys.length === 0,
+        'cell-artifact-hash-invalid:' + invalidArtifactHashKeys.join(','));
       checkInitial(sample?.frozenModelSha256 === sample?.artifactHashes?.wpr, 'frozen-model-hash-alias-mismatch');
       checkInitial(sample?.featureSchemaSha256 === sample?.artifactHashes?.featureSchema, 'feature-schema-hash-alias-mismatch');
       checkInitial(Array.isArray(audit) && audit.length === sample?.outcomeCount, 'prediction-audit-outcome-count-mismatch');
