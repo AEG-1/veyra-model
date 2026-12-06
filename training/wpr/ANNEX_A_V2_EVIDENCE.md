@@ -323,9 +323,19 @@ through the following layers:
    authenticate actual roster composition, class prevalence, equipment, or
    class/resource mappings. The class/roster source must be admitted at Gate D;
    do not infer it from reference-only \`skill_book.json\` membership.
-3. **Binary and non-binary rows:** each row carries the complete artifact
-   hash bundle plus the normalized population-domain and class/roster bodies.
-   Cell validation compares each body and digest with the frozen cell.
+3. **Source outcome rows and prediction audit:** each input binary final-test
+   row and each non-binary terminal row carries the complete artifact hash
+   bundle plus the normalized population-domain and class/roster bodies; its
+   row digest binds those fields. Cell validation compares each body/digest
+   with the frozen cell. To keep a 200,000-row prediction audit bounded, the
+   normalized binary prediction-audit projection carries
+   `artifactIdentitySha256` (the digest of the exact complete bundle),
+   `rowPopulationContractSha256`, and
+   `rowClassRosterContractSha256`, rather than repeating the large contract
+   bodies on every projected row. The matrix recomputes and checks these three
+   values for every row against the complete cell-level identities. The full
+   contract bodies remain in the split, cell sample, model-selection and
+   calibration receipts.
 4. **Model selection and calibration:** each nested receipt carries and
    validates the complete artifact bundle and both contract bodies. The
    calibration binding digest is recomputed from those fields and the disjoint
