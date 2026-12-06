@@ -1724,6 +1724,19 @@ function validateCellEvidence(input) {
   assert.equal(reasonTamperedMatrixResult.qualified, false,
     're-hashing a changed reason cannot bypass the source terminal-record reason binding');
 
+  const sourceOutcomeTamperedMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], {
+      sourceOutcome: 'contradictory_source_result'
+    });
+    return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
+      rowIndex === 0 ? changed : row));
+  });
+  const sourceOutcomeTamperedMatrixResult =
+    gate.qualifyWprMatrixV2(sourceOutcomeTamperedMatrix);
+  assert.equal(sourceOutcomeTamperedMatrixResult.qualified, false,
+    're-signing a sourceOutcome that conflicts with the terminal record result must still fail matrix verification');
+
   const observationTamperedMatrix = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const original = cell.nonBinaryOutcomeAudit[0];
