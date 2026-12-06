@@ -12,6 +12,7 @@ const actualPlanSha256 = createHash('sha256')
   .digest('hex');
 const release = readJson('qualification/production-release.json');
 const registry = readJson('build/module-registry.json');
+const engineManifest = readJson('work/CURRENT_ENGINE.json');
 
 assert.equal(release.planSha256, actualPlanSha256,
   'production release manifest must bind the exact checked-in Plan 06 bytes');
@@ -41,8 +42,8 @@ for (const name of completionClaims) {
     name + ' must use the documented gate-state vocabulary');
   assert.equal(claim.artifactHashes.plan, actualPlanSha256,
     name + ' must bind the exact checked-in Plan 06 bytes');
-  assert.match(claim.artifactHashes.engine, /^[a-f0-9]{64}$/,
-    name + ' must bind an exact Engine identity');
+  assert.equal(claim.artifactHashes.engine, engineManifest.engine.sha256,
+    name + ' must bind the exact current Engine manifest identity');
   assert.equal(claim.receiptSha256, null,
     name + ' must not invent a completion receipt');
 }
