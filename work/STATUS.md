@@ -60,6 +60,10 @@ PR #117 exports the canonical row-hash and audit-summary helpers used by evidenc
 
 This remains evaluator/schema engineering only. No pinned final holdout was opened or scored, no confirmatory model fitting/calibration was performed, and no WPR qualification is claimed. Tier 0/1/2 remain [SKIPPED — DEFERRED RESEARCH]; this implementation work does not authorize resuming them.
 
+## Remaining WPR Plan 06 §7.1 artifact-identity crosswalk
+
+Before any confirmatory WPR evaluation, complete an explicit crosswalk from the evaluator's per-cell `artifactHashes` bundle to all ten identities named in Plan 06 §7.1. The current `V2_REQUIRED_ARTIFACT_HASHES` list contains `populationContract` and `calibration`; the population-domain contract binds population/mode, controller counts and starting-alive counts, while the evaluator separately validates the twelve supported class IDs. The list does not currently expose a separately named class/roster-contract digest. Confirm that the canonical population-contract payload and the bound artifacts satisfy both the Plan's controller-population and class/roster identity requirements; otherwise add the missing explicit identity before model qualification. Do not treat the additional calibration digest as a substitute for either required identity. This is contract review only and does not authorize final-holdout access or model fitting while evidence tiers remain deferred.
+
 ## Evidence-tier scheduling
 
 - **[SKIPPED — DEFERRED RESEARCH] Tier 0 — canonical/rule-derived evidence generation and admission.** Resume later; no Tier 0 roots are currently admitted, and no Tier 0-dependent qualification is claimed while this work is deferred.
