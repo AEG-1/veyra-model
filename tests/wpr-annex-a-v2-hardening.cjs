@@ -672,7 +672,7 @@ function validateCellEvidence(input) {
   {
     const binaryProbe = makeEvidenceRow(8101);
     const makeSplitNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, cluster) => {
-      const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
+      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId: 'engine_vs_defense_ai',
@@ -1239,7 +1239,7 @@ function validateCellEvidence(input) {
       calibration: digest({ artifact: 'nonbinary-calibration' })
     };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
-      const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
+      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId: 'engine_vs_defense_ai',
@@ -1281,8 +1281,15 @@ function validateCellEvidence(input) {
     'the cell evidence boundary must require an explicit non-binary audit, even when empty');
     const duplicateObservation = {
       ...nonBinaryRows[0],
-      observationId: binaryRoot.observationId
+      observationId: binaryRoot.observationId,
+      terminalOutcome: {
+        ...nonBinaryRows[0].terminalOutcome,
+        observationId: binaryRoot.observationId
+      },
+      terminalOutcomeSha256: null,
+      rowSha256: null
     };
+    duplicateObservation.terminalOutcomeSha256 = digest(duplicateObservation.terminalOutcome);
     duplicateObservation.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateObservation);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
       duplicateObservation
@@ -1299,19 +1306,20 @@ function validateCellEvidence(input) {
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'the non-binary receipt must bind the exact source outcome and reason');
 
-    const duplicateTerminal = {
+    const mismatchedTerminalIdentity = {
       ...nonBinaryRows[0],
-      observationId: 'nonbinary-duplicate-terminal',
+      observationId: 'nonbinary-mismatched-terminal-id',
       rowSha256: null
     };
-    duplicateTerminal.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateTerminal);
+    mismatchedTerminalIdentity.rowSha256 =
+      gate.nonBinaryOutcomeRowSha256V2(mismatchedTerminalIdentity);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
-      nonBinaryRows[0], duplicateTerminal
+      mismatchedTerminalIdentity
     ], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
-    }), error => error.code === 'WPR_V2_NONBINARY_TERMINAL_OUTCOME_DUPLICATED',
-    'a terminal outcome cannot be counted twice under different observation IDs');
+    }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
+    'audit observation ID must match the immutable terminal record identity');
 
     const relabelledDraw = {
       ...nonBinaryRows[0],
@@ -1345,9 +1353,15 @@ function validateCellEvidence(input) {
     const crossWiredRoot = {
       ...nonBinaryRows[0],
       observationId: 'nonbinary-cross-wired-root',
+      terminalOutcome: {
+        ...nonBinaryRows[0].terminalOutcome,
+        observationId: 'nonbinary-cross-wired-root'
+      },
+      terminalOutcomeSha256: null,
       cluster: 'different-root-cluster',
       rowSha256: null
     };
+    crossWiredRoot.terminalOutcomeSha256 = digest(crossWiredRoot.terminalOutcome);
     crossWiredRoot.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossWiredRoot);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossWiredRoot], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
@@ -1595,8 +1609,13 @@ function validateCellEvidence(input) {
 
   const observationTamperedMatrix = cells.map((cell, index) => {
     if (index !== 0) return cell;
-    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], {
-      observationId: cell.predictionAudit[0].observationId
+    const original = cell.nonBinaryOutcomeAudit[0];
+    const nextObservationId = cell.predictionAudit[0].observationId;
+    const terminalOutcome = { ...original.terminalOutcome, observationId: nextObservationId };
+    const changed = rehashNonBinaryRow(original, {
+      observationId: nextObservationId,
+      terminalOutcome,
+      terminalOutcomeSha256: digest(terminalOutcome)
     });
     return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
       rowIndex === 0 ? changed : row));
