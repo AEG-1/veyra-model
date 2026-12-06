@@ -15,6 +15,10 @@ function canonical(value) {
 function digest(value) {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 }
+function nonBinaryRowDigest(row) {
+  const { rowSha256, ...core } = row;
+  return digest(core);
+}
 
 let calibrationFitInput = null;
 const Learning = {
@@ -1186,7 +1190,7 @@ function validateCellEvidence(input) {
         artifactHashes,
         rowSha256: null
       };
-      row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
+      row.rowSha256 = nonBinaryRowDigest(row);
       return row;
     };
     const nonBinaryRows = [
@@ -1213,7 +1217,7 @@ function validateCellEvidence(input) {
       ...nonBinaryRows[0],
       observationId: binaryRoot.observationId
     };
-    duplicateObservation.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateObservation);
+    duplicateObservation.rowSha256 = nonBinaryRowDigest(duplicateObservation);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
       duplicateObservation
     ], {
@@ -1237,7 +1241,7 @@ function validateCellEvidence(input) {
       rowSha256: null
     };
     relabelledDraw.terminalOutcomeSha256 = digest(relabelledDraw.terminalOutcome);
-    relabelledDraw.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(relabelledDraw);
+    relabelledDraw.rowSha256 = nonBinaryRowDigest(relabelledDraw);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([relabelledDraw], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes
@@ -1251,7 +1255,7 @@ function validateCellEvidence(input) {
       rowSha256: null
     };
     decisiveNonBinary.terminalOutcomeSha256 = digest(decisiveNonBinary.terminalOutcome);
-    decisiveNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(decisiveNonBinary);
+    decisiveNonBinary.rowSha256 = nonBinaryRowDigest(decisiveNonBinary);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([decisiveNonBinary], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes
@@ -1264,7 +1268,7 @@ function validateCellEvidence(input) {
       cluster: 'different-root-cluster',
       rowSha256: null
     };
-    crossWiredRoot.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossWiredRoot);
+    crossWiredRoot.rowSha256 = nonBinaryRowDigest(crossWiredRoot);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossWiredRoot], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes
@@ -1363,7 +1367,7 @@ function validateCellEvidence(input) {
         artifactHashes: sampleEvidence.artifactHashes,
         rowSha256: null
       };
-      row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
+      row.rowSha256 = nonBinaryRowDigest(row);
       return row;
     };
     const nonBinaryOutcomeAudit = populationId === 'engine_vs_defense_ai' && matchMode === '1v1'
@@ -1455,7 +1459,7 @@ function validateCellEvidence(input) {
         cluster: row.cluster + '-not-in-final-test',
         rootSha256: digest({ forgedFinalTestRoot: row.rootSha256 })
       };
-      return { ...forgedCore, rowSha256: gate.nonBinaryOutcomeRowSha256V2(forgedCore) };
+      return { ...forgedCore, rowSha256: nonBinaryRowDigest(forgedCore) };
     });
     const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
       binaryRows: cell.predictionAudit,
