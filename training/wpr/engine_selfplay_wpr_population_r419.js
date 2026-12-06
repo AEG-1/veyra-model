@@ -2190,17 +2190,28 @@
     function verifyWprBootstrapReceiptV2(bootstrap, expectedIndependentRootClusters,
       expectedInputRowsSha256, expectedReceiptSha256, expectedSeed) {
       const requiredReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates;
-      if (!isRecord(bootstrap) || bootstrap.seed !== expectedSeed
+      // Validate container shapes before canonical hashing. A malformed receipt
+      // is an ordinary invalid-evidence result, never an exception escaping the
+      // matrix qualification boundary.
+      if (!isRecord(bootstrap) || !isRecord(bootstrap.samples) || !isRecord(bootstrap.intervals)
+          || !isV2Sha256(expectedInputRowsSha256) || !isV2Sha256(expectedReceiptSha256)) {
+        return false;
+      }
+      let computedReceiptSha256;
+      try {
+        computedReceiptSha256 = bootstrapReceiptSha256V2(bootstrap);
+      } catch (error) {
+        return false;
+      }
+      if (bootstrap.receiptSha256 !== computedReceiptSha256
+          || bootstrap.receiptSha256 !== expectedReceiptSha256
+          || bootstrap.seed !== expectedSeed
           || bootstrap.computation !== 'exact_integer_whole_root_multiplicity_score_groups_v1'
           || bootstrap.schema !== V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA
           || bootstrap.rngSchema !== V2_WPR_BOOTSTRAP_RNG_SCHEMA
           || !Number.isFinite(bootstrap.epsilon) || bootstrap.epsilon <= 0
           || bootstrap.epsilon > V2_WPR_THRESHOLDS.epsilonMax
-          || !isV2Sha256(expectedInputRowsSha256)
           || bootstrap.inputRowsSha256 !== expectedInputRowsSha256
-          || !isV2Sha256(expectedReceiptSha256)
-          || bootstrap.receiptSha256 !== expectedReceiptSha256
-          || bootstrap.receiptSha256 !== bootstrapReceiptSha256V2(bootstrap)
           || bootstrap.method !== 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2'
           || bootstrap.missingClassMethod !== 'reject_and_redraw_whole_root_clusters_until_both_classes'
           || typeof bootstrap.seed !== 'string' || !bootstrap.seed.trim()
