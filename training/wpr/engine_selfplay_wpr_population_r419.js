@@ -1344,6 +1344,14 @@
       const observationIds = new Set();
       const terminalOutcomeHashes = new Set();
       const clusterByRootHash = new Map();
+      for (let index = 0; index < rows.length; index++) {
+        const original = rows[index];
+        if (isRecord(original) && Object.hasOwn(original, 'unclippedP')
+            && (!Number.isFinite(original.unclippedP) || original.unclippedP !== original.p)) {
+          fail(`V2 final holdout row ${index} has contradictory p and unclippedP values`,
+            'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
+        }
+      }
       const validatedRows = validateV2WprRows(rows).map((row, index) => {
         const original = rows[index];
         if (typeof original.observationId !== 'string' || !original.observationId.trim()
