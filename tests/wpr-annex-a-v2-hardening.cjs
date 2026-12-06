@@ -443,6 +443,56 @@ function validateCellEvidence(input) {
   const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
   return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
 }
+
+// Root identity is a byte digest, not a case-sensitive text label. Exercise
+// every pair of split partitions with the same digest represented in opposite
+// hex casing, and duplicate aliases within each individual partition.
+{
+  const partitionNames = [
+    'trainingRootHashes',
+    'modelSelectionRootHashes',
+    'calibrationRootHashes',
+    'finalTestRootHashes'
+  ];
+  const base = {
+    trainingClusters: ['training-root'],
+    modelSelectionClusters: ['model-selection-root'],
+    calibrationClusters: ['calibration-root'],
+    finalTestClusters: ['final-test-root'],
+    trainingRootHashes: ['1'.repeat(64)],
+    modelSelectionRootHashes: ['2'.repeat(64)],
+    calibrationRootHashes: ['3'.repeat(64)],
+    finalTestRootHashes: ['4'.repeat(64)]
+  };
+  function rejectSplit(core, code) {
+    const manifest = { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
+    assert.throws(() => gate.validateFinalSplitManifestV2(
+      manifest,
+      core.finalTestClusters,
+      core.finalTestRootHashes,
+      core.trainingRootHashes,
+      core.modelSelectionClusters,
+      core.modelSelectionRootHashes,
+      core.calibrationRootHashes
+    ), error => error.code === code);
+  }
+
+  const alias = 'a'.repeat(64);
+  for (let left = 0; left < partitionNames.length; left++) {
+    for (let right = left + 1; right < partitionNames.length; right++) {
+      const core = { ...base };
+      core[partitionNames[left]] = [alias];
+      core[partitionNames[right]] = [alias.toUpperCase()];
+      rejectSplit(core, 'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE');
+    }
+  }
+
+  for (const name of partitionNames) {
+    const core = { ...base, [name]: [alias, alias.toUpperCase()] };
+    rejectSplit(core, 'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_INVALID');
+  }
+}
+
 {
   const validBindingProbe = makeEvidenceRow(0);
   assert.throws(() => validateCellEvidence({
