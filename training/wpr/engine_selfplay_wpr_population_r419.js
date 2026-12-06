@@ -2407,7 +2407,14 @@
         }
         const epsilon = rawMetrics.probabilityAudit?.epsilon;
         const expectedCalibrated = Math.min(1 - epsilon, Math.max(epsilon, row.calibratedUnclippedProbability));
-        if (!Number.isFinite(epsilon) || Math.abs(expectedCalibrated - row.calibratedEvaluatedProbability) > 1e-12) {
+        const rawWasClipped = row.rawUnclippedProbability < epsilon
+          || row.rawUnclippedProbability > 1 - epsilon;
+        const calibratedWasClipped = row.calibratedUnclippedProbability < epsilon
+          || row.calibratedUnclippedProbability > 1 - epsilon;
+        if (!Number.isFinite(epsilon)
+            || Math.abs(expectedCalibrated - row.calibratedEvaluatedProbability) > 1e-12
+            || row.rawProbabilityWasClipped !== rawWasClipped
+            || row.calibratedProbabilityWasClipped !== calibratedWasClipped) {
           auditValid = false;
           break;
         }
