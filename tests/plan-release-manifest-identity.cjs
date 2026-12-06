@@ -319,6 +319,23 @@ try {
   wrongTrainingPayloadSchema.evidence.payloadSha256 = canonicalSha256(wrongTrainingPayloadSchema.evidence.payload);
   writeAndVerifyReceipt(wrongTrainingPayloadSchema);
 
+  const originalTrainingArtifactHashes = structuredClone(receiptClaim.training_complete.artifactHashes);
+  delete receiptClaim.training_complete.artifactHashes.trainingConfig;
+  const missingArtifactIdentity = structuredClone(validReceipt);
+  delete missingArtifactIdentity.artifactHashes.trainingConfig;
+  delete missingArtifactIdentity.evidence.artifactHashes.trainingConfig;
+  delete missingArtifactIdentity.evidence.payload.artifactHashes.trainingConfig;
+  missingArtifactIdentity.evidence.payloadSha256 = canonicalSha256(missingArtifactIdentity.evidence.payload);
+  writeAndVerifyReceipt(missingArtifactIdentity);
+  receiptClaim.training_complete.artifactHashes = originalTrainingArtifactHashes;
+
+  const escapingEvidencePath = structuredClone(validReceipt);
+  const escapingRef = { ...escapingEvidencePath.evidenceArtifacts[0], path: '../../outside-evidence.bin' };
+  escapingEvidencePath.evidenceArtifacts = [escapingRef];
+  escapingEvidencePath.evidence.payload.evidenceArtifacts = [escapingRef];
+  escapingEvidencePath.evidence.payloadSha256 = canonicalSha256(escapingEvidencePath.evidence.payload);
+  writeAndVerifyReceipt(escapingEvidencePath);
+
   // A non-empty, correctly hashed payload is not sufficient for a claim that
   // has no implemented gate-specific PASS evidence validator.
   const unsupportedPassClaims = structuredClone(release.completionClaims);
