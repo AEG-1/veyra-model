@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
 const {
-  CLAIM_NAMES, COMPLETION_CLAIM_RECEIPT_SCHEMA,
+  CLAIM_NAMES, COMPLETION_CLAIM_RECEIPT_SCHEMA, TRAINING_COMPLETION_EVIDENCE_SCHEMA,
   validateCompletionClaims, verifyCompletionClaimReceipts
 } = require('../scripts/validate-completion-claims');
 
@@ -29,7 +29,9 @@ function canonicalValue(value) {
 function canonicalSha256(value) {
   return createHash('sha256').update(JSON.stringify(canonicalValue(value))).digest('hex');
 }
-function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId: name + '-fixture-1' }) {
+function createCompletionReceiptBytes(
+  name, claim, payload = { fixtureEvidenceId: name + '-fixture-1' }, evidenceArtifacts = []
+) {
   const evidence = {
     schema: 'veyra.plan06.completion_evidence.' + name + '.v1',
     claimName: name,
@@ -45,9 +47,47 @@ function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId
     planSha256: claim.artifactHashes.plan,
     engineSha256: claim.artifactHashes.engine,
     artifactHashes: structuredClone(claim.artifactHashes),
+    evidenceArtifacts,
     evidence
   };
   return Buffer.from(JSON.stringify(receipt));
+}
+
+function createTrainingEvidenceBundle(evidenceRoot, claim, note = 'synthetic structural fixture') {
+  const sourceBytes = {
+    dataSplitManifest: Buffer.from('immutable data/split manifest fixture'),
+    trainingConfig: Buffer.from('training configuration fixture'),
+    trainingLog: Buffer.from('training log fixture'),
+    checkpoint: Buffer.from('checkpoint fixture'),
+    optimizerSchedulerState: Buffer.from('optimizer/scheduler state fixture'),
+    finalModel: Buffer.from('final model artifact fixture')
+  };
+  const refs = [];
+  const digests = {};
+  for (const [kind, bytes] of Object.entries(sourceBytes)) {
+    const relativePath = 'evidence/training-' + kind + '.bin';
+    const absolutePath = path.join(evidenceRoot, relativePath);
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, bytes);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    refs.push({ path: relativePath, sha256 });
+    digests[kind] = sha256;
+  }
+  return {
+    evidenceArtifacts: refs,
+    payload: {
+      schema: TRAINING_COMPLETION_EVIDENCE_SCHEMA,
+      artifactHashes: structuredClone(claim.artifactHashes),
+      evidenceArtifacts: refs,
+      dataSplitManifestSha256: digests.dataSplitManifest,
+      trainingConfigSha256: digests.trainingConfig,
+      trainingLogSha256: digests.trainingLog,
+      checkpointSha256: digests.checkpoint,
+      optimizerSchedulerState: { applicable: true, sha256: digests.optimizerSchedulerState },
+      finalArtifactHashes: { trainedModel: digests.finalModel },
+      note
+    }
+  };
 }
 
 const javascriptRows = registry.modules.filter(row => row.type === 'js');
