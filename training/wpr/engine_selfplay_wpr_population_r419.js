@@ -800,6 +800,10 @@
             || row.populationId !== populationId || row.matchMode !== matchMode
             || !isRecord(row.terminalOutcome)
             || row.terminalOutcome.decisive !== false
+            || typeof row.terminalOutcome.observationId !== 'string'
+            || row.terminalOutcome.observationId !== row.observationId
+            || typeof row.terminalOutcome.reasonCode !== 'string'
+            || row.terminalOutcome.reasonCode !== row.reasonCode
             || typeof row.terminalOutcome.result !== 'string'
             || row.sourceOutcome !== row.terminalOutcome.result
             || ((row.outcomeType === 'draw') !== (row.sourceOutcome === 'draw'))
