@@ -110,6 +110,8 @@ The WPR cell evaluator treats these identities as separate artifacts rather than
 - `classRoster` is independently recomputed from a versioned contract containing the canonical twelve supported class IDs and the SHA-256 identity of the roster manifest. Its class list must be exact and ordered; class-evidence receipts are separately recomputed from observed final-test rows. The roster-manifest hash is an identity binding, not source authentication.
 - The distinct hashes are bound into each decisive row and non-binary terminal-outcome row; both canonical contract bodies and their hashes are carried in the cell sample receipt and metric-evidence binding. The six-cell matrix validates the contract bodies again, requires six distinct controller-population identities and one shared canonical class-roster contract, and recomputes class evidence against that roster.
 
+The V2 artifact-hash manifest now has twelve entries: it represents all ten identities named by Plan 06 §7.1 and retains the evaluator's pre-existing `populationContract` and `calibration` bindings as supplemental provenance. Those supplemental bindings do not substitute for either `controllerPopulation` or `classRoster`.
+
 This closes a code-level §7.1 artifact-identity gap without changing Plan 06 populations, thresholds, evidence tiers or qualification routes. The evaluator verifies identity, schema and consistency; it does not establish that the roster source is authoritative. Source authenticity remains a later, read-only Gate D concern. This work is evaluator-contract engineering only and does not authorize training, calibration or final-holdout access.
 
 ### Terminal-outcome accounting and binary-score eligibility
