@@ -58,6 +58,17 @@ for (const name of moduleNamespaces) {
   assert.ok(api[name] && typeof api[name] === 'object' && !Array.isArray(api[name]),
     'headless component namespace must remain an object: ' + name);
 }
+
+const counterfactualNamespaceExports = [
+  [api.strategicCounterfactualRunnerResearch173, 'runPairedCounterfactualSimulations'],
+  [api.strategicCounterfactualRunnerResearch173, 'runCounterfactualActionComparison'],
+  [api.strategicObservableCounterfactualResearch267, 'runActorObservableCounterfactualRobustness'],
+  [api.nativeCounterfactualAdapterResearch236, 'createNativeCounterfactualLegalActionsProvider']
+];
+for (const [namespace, name] of counterfactualNamespaceExports) {
+  assert.equal(typeof namespace?.[name], 'function',
+    'counterfactual API map must resolve its documented namespace export: ' + name);
+}
 const callableExports = [
   'createVeyraHeadlessAutomator', 'createVeyraNativeLegalActionProvider',
   'createVeyraCurrentViewerNativeLegalActionProvider',
