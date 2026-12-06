@@ -743,6 +743,40 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.ok(calibrationGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.01,
     'a fixed-20 bin with at least 1,000 outcomes must be considered even when its fixed-50 sub-bins are individually below the count floor');
 
+  // Adaptive bins are independent preregistered partitions: construct paired
+  // probability groups inside the same fixed-50 and fixed-20 bins. Their
+  // opposite residuals cancel in both fixed partitions, while each 1,000-row
+  // tie-safe adaptive bin retains a reportable 0.05 calibration gap.
+  const adaptiveGapProbeRows = [];
+  for (const fixed50Bin of [10, 11, 13, 14, 15, 16, 18, 19, 20, 21]) {
+    const lowerProbability = fixed50Bin / 50 + 0.005;
+    const upperProbability = fixed50Bin / 50 + 0.015;
+    const groups = [
+      { probability: lowerProbability, observedRate: lowerProbability + 0.05, label: 'under' },
+      { probability: upperProbability, observedRate: upperProbability - 0.05, label: 'over' }
+    ];
+    for (const group of groups) {
+      const positives = Math.round(group.observedRate * 1000);
+      for (let index = 0; index < 1000; index++) {
+        adaptiveGapProbeRows.push({
+          y: index < positives ? 1 : 0,
+          p: group.probability,
+          cluster: 'adaptive-gap-' + fixed50Bin + '-' + group.label + '-' + index
+        });
+      }
+    }
+  }
+  const adaptiveGapProbe = gate.summarizeWprMetricsV2(adaptiveGapProbeRows);
+  assert.equal(adaptiveGapProbe.count, 20000);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed20 > 0, true);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed50 > 0, true);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive20, 20);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive50, 20);
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.049,
+    'a reportable adaptive bin must contribute even when paired residuals cancel inside fixed-width bins');
+  assert.ok(adaptiveGapProbe.eceAdaptive20 > 0.049);
+  assert.ok(adaptiveGapProbe.eceAdaptive50 > 0.049);
+
   const predictionAudit = [];
   const classAccumulator = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
   for (let bin = 0; bin < 50; bin++) {
