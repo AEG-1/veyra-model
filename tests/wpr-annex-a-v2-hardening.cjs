@@ -136,6 +136,32 @@ const model = {
     model, trainingRollouts, domainContract, calibration
   }).calibrationBindingSha256, calibration.bindingSha256);
 
+  // Runtime model binding must enforce byte-identity disjointness too. Re-sign
+  // a forged calibration receipt whose root is the training root with hex
+  // casing changed; the artifact and outer binding agree textually, but not
+  // semantically, so the runtime verifier must still reject it.
+  {
+    const forgedCalibrationHashes = [
+      modelTrainingHashes[0].toUpperCase(),
+      ...calibration.calibrationInitialStateHashes.slice(1)
+    ];
+    const forgedArtifact = {
+      ...calibration.calibration,
+      calibrationInitialStateHashes: forgedCalibrationHashes
+    };
+    const forgedBinding = {
+      ...calibration,
+      calibrationInitialStateHashes: forgedCalibrationHashes,
+      calibration: forgedArtifact
+    };
+    const { calibration: ignoredArtifact, bindingSha256: ignoredBindingSha, ...forgedCore } = forgedBinding;
+    forgedBinding.bindingSha256 = digest(forgedCore);
+    assert.throws(() => gate.bindWprModelToPopulation({
+      model, trainingRollouts, domainContract, calibration: forgedBinding
+    }), error => error.code === 'WPR_CALIBRATION_PROVENANCE_MISMATCH',
+    'runtime calibration binding must reject a mixed-case alias of a training root');
+  }
+
   const overlappingCalibration = calibrationRollouts.map((row, index) => index === 0
     ? { ...row, initialStateCluster: trainingRollouts[0].initialStateCluster }
     : row);
