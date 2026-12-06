@@ -809,6 +809,28 @@ function validateCellEvidence(input) {
 
 {
   const validBindingProbe = makeEvidenceRow(0);
+  const wrongPopulationRowDigest = {
+    ...validBindingProbe,
+    populationDomainContractSha256: '0'.repeat(64)
+  };
+  wrongPopulationRowDigest.rowSha256 = gate.finalHoldoutRowSha256V2(wrongPopulationRowDigest);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [wrongPopulationRowDigest], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([wrongPopulationRowDigest]), evaluationManifest
+  }), error => error.code === 'WPR_V2_ROW_POPULATION_CONTRACT_MISMATCH',
+  'a re-signed binary source row must still reproduce the normalized population-domain digest');
+  const wrongRosterRowDigest = {
+    ...validBindingProbe,
+    classRosterContractSha256: 'f'.repeat(64)
+  };
+  wrongRosterRowDigest.rowSha256 = gate.finalHoldoutRowSha256V2(wrongRosterRowDigest);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [wrongRosterRowDigest], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([wrongRosterRowDigest]), evaluationManifest
+  }), error => error.code === 'WPR_V2_ROW_CLASS_ROSTER_CONTRACT_MISMATCH',
+  'a re-signed binary source row must still reproduce the canonical class-roster digest');
   const alteredSelectionBundle = makeModelSelectionEvidence({
     artifactHashes: { ...artifactHashes, simulator: '0'.repeat(64) }
   });
@@ -1664,11 +1686,18 @@ function validateCellEvidence(input) {
     assert.equal(publicCell.rootClusterCount, 20000);
     assert.equal(publicCell.classEvidence.length, 12);
     assert.equal(publicCell.classEvidence.every(row => row.pass), true);
-    assert.equal(publicCell.splitManifest.artifactHashes.populationContract, baseArtifactHashes.populationContract);
+    assert.deepEqual(publicCell.artifactHashes, baseArtifactHashes);
+    assert.deepEqual(publicCell.populationDomainContract, domainContract);
+    assert.deepEqual(publicCell.classRosterContract, classRosterContract);
+    assert.deepEqual(publicCell.splitManifest.artifactHashes, baseArtifactHashes);
     assert.equal(publicCell.splitManifest.populationDomainContract.populationId, 'engine_vs_defense_ai');
-    assert.equal(publicCell.calibrationBinding.classRosterContract.scope, 'global_supported_class_universe');
-    assert.equal(publicCell.modelSelectionEvidence.receiptEvidence.artifactHashes.dataManifest,
-      baseArtifactHashes.dataManifest);
+    assert.deepEqual(publicCell.modelSelectionEvidence.receiptEvidence.artifactHashes, baseArtifactHashes);
+    assert.deepEqual(publicCell.calibrationBinding.artifactHashes, baseArtifactHashes);
+    assert.deepEqual(publicCell.calibrationBinding.populationDomainContract, domainContract);
+    assert.deepEqual(publicCell.calibrationBinding.classRosterContract, classRosterContract);
+    assert.equal(publicCell.rows[0].artifactHashes.dataManifest, baseArtifactHashes.dataManifest);
+    assert.equal(publicCell.rows[0].rowPopulationContractSha256, domainContractSha256);
+    assert.equal(publicCell.rows[0].rowClassRosterContractSha256, classRosterContractSha256);
     assert.equal(publicCell.rows.length, 200000);
   }
 
