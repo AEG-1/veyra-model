@@ -761,6 +761,86 @@
     const normalizeV2Sha256 = value => typeof value === 'string' ? value.toLowerCase() : value;
     const normalizeV2Sha256List = values => Array.isArray(values) ? values.map(normalizeV2Sha256) : values;
 
+    function nonBinaryOutcomeRowSha256V2(row) {
+      if (!isRecord(row)) fail('V2 non-binary outcome audit row must be an object', 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID');
+      const { rowSha256, ...core } = row;
+      return canonicalSha(core);
+    }
+
+    function summarizeNonBinaryOutcomeAuditV2(inputAudit, {
+      binaryRows = [], populationId, matchMode, artifactHashes
+    } = {}) {
+      if (!Array.isArray(inputAudit)) {
+        fail('V2 WPR cell requires an explicit non-binary outcome audit (use [] when none occurred)',
+          'WPR_V2_NONBINARY_AUDIT_MISSING');
+      }
+      const observationIds = new Set(binaryRows.map(row => row.observationId));
+      const terminalOutcomeHashes = new Set(binaryRows.map(row => normalizeV2Sha256(row.terminalOutcomeSha256)));
+      const clusterRoots = new Map();
+      for (const row of binaryRows) {
+        const rootHash = normalizeV2Sha256(row.rootSha256);
+        const priorRoot = clusterRoots.get(row.cluster);
+        if (priorRoot && priorRoot !== rootHash) {
+          fail('V2 binary rows assign one root cluster to multiple initial-state hashes',
+            'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
+        }
+        clusterRoots.set(row.cluster, rootHash);
+      }
+      const audit = inputAudit.map((row, index) => {
+        if (!isRecord(row)
+            || typeof row.observationId !== 'string' || !row.observationId.trim()
+            || typeof row.cluster !== 'string' || !row.cluster.trim()
+            || !isV2Sha256(row.rootSha256) || !isV2Sha256(row.terminalOutcomeSha256)
+            || !['draw','non_binary'].includes(row.outcomeType)
+            || typeof row.sourceOutcome !== 'string' || !row.sourceOutcome.trim()
+            || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
+            || row.populationId !== populationId || row.matchMode !== matchMode
+            || !isRecord(row.terminalOutcome)
+            || Learning.digest(row.terminalOutcome) !== row.terminalOutcomeSha256
+            || !isRecord(row.artifactHashes)
+            || V2_REQUIRED_ARTIFACT_HASHES.some(key => row.artifactHashes[key] !== artifactHashes?.[key])
+            || !isV2Sha256(row.rowSha256)
+            || nonBinaryOutcomeRowSha256V2(row) !== row.rowSha256) {
+          fail(`V2 non-binary outcome audit row ${index} is missing valid source, cell, row or root provenance`,
+            'WPR_V2_NONBINARY_AUDIT_ROW_INVALID');
+        }
+        if (observationIds.has(row.observationId)) {
+          fail(`V2 non-binary observation ${row.observationId} is duplicated or also appears in binary rows`,
+            'WPR_V2_NONBINARY_OBSERVATION_DUPLICATED');
+        }
+        observationIds.add(row.observationId);
+        const outcomeHash = normalizeV2Sha256(row.terminalOutcomeSha256);
+        if (terminalOutcomeHashes.has(outcomeHash)) {
+          fail('V2 non-binary terminal-outcome digest is duplicated or aliases a decisive binary outcome',
+            'WPR_V2_NONBINARY_TERMINAL_OUTCOME_DUPLICATED');
+        }
+        terminalOutcomeHashes.add(outcomeHash);
+        const rootSha256 = normalizeV2Sha256(row.rootSha256);
+        const priorRoot = clusterRoots.get(row.cluster);
+        if (priorRoot && priorRoot !== rootSha256) {
+          fail(`V2 final-test root cluster ${row.cluster} has conflicting binary/non-binary root hashes`,
+            'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
+        }
+        clusterRoots.set(row.cluster, rootSha256);
+        return Object.freeze({
+          ...row,
+          rootSha256,
+          terminalOutcomeSha256: outcomeHash,
+          artifactHashes: Object.freeze({ ...row.artifactHashes }),
+          terminalOutcome: Object.freeze({ ...row.terminalOutcome })
+        });
+      }).sort((a, b) => a.observationId.localeCompare(b.observationId));
+      const auditSha256 = canonicalSha(audit);
+      const summary = Object.freeze({
+        drawOutcomeCount: audit.filter(row => row.outcomeType === 'draw').length,
+        otherNonBinaryOutcomeCount: audit.filter(row => row.outcomeType === 'non_binary').length,
+        totalNonBinaryOutcomeCount: audit.length,
+        nonBinaryRootClusterCount: new Set(audit.map(row => row.cluster)).size,
+        auditSha256
+      });
+      return Object.freeze({ audit: Object.freeze(audit), auditSha256, summary });
+    }
+
     function validateV2WprRows(inputRows, epsilon = 1e-6) {
       if (!Array.isArray(inputRows) || !inputRows.length) fail('V2 WPR rows are required', 'WPR_V2_ROWS_REQUIRED');
       if (!(Number.isFinite(epsilon) && epsilon > 0 && epsilon <= V2_WPR_THRESHOLDS.epsilonMax)) {
@@ -1598,7 +1678,7 @@
 
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, frozenModel,
       supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, calibrationBinding, evaluationManifest,
-      modelSelectionEvidence } = {}) {
+      modelSelectionEvidence, nonBinaryOutcomeAudit } = {}) {
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
       ]);
@@ -1770,8 +1850,19 @@
           terminalOutcomeSha256: original.terminalOutcomeSha256,
           artifactHashes: Object.freeze({ ...original.artifactHashes }), rowSha256: original.rowSha256 };
       });
-      const clusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
-      const finalRootHashes = sortedUnique(normalizeV2Sha256List(validatedRows.map(row => row.rootSha256)));
+      const nonBinaryEvidence = summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
+        binaryRows: validatedRows, populationId, matchMode, artifactHashes
+      });
+      const binaryClusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
+      const binaryRootHashes = sortedUnique(normalizeV2Sha256List(validatedRows.map(row => row.rootSha256)));
+      const clusters = [...new Set([
+        ...binaryClusters,
+        ...nonBinaryEvidence.audit.map(row => row.cluster)
+      ])].sort();
+      const finalRootHashes = sortedUnique([
+        ...binaryRootHashes,
+        ...nonBinaryEvidence.audit.map(row => row.rootSha256)
+      ]);
       const split = validateFinalSplitManifestV2(
         splitManifest, clusters, finalRootHashes, modelTrainingHashes,
         modelSelection.modelSelectionInitialStateClusters, modelSelection.modelSelectionInitialStateHashes,
@@ -1780,7 +1871,7 @@
       const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
       const negatives = validatedRows.length - positives;
       if (validatedRows.length < V2_WPR_THRESHOLDS.minOutcomes
-          || clusters.length < V2_WPR_THRESHOLDS.minClusters
+          || binaryClusters.length < V2_WPR_THRESHOLDS.minClusters
           || positives < V2_WPR_THRESHOLDS.minPositive || negatives < V2_WPR_THRESHOLDS.minNegative) {
         fail('V2 WPR cell misses the total outcome, root-cluster, or binary-class sample floor', 'WPR_V2_SAMPLE_FLOOR_NOT_MET');
       }
@@ -1805,7 +1896,11 @@
         if (evaluationManifest?.[key] !== expected) fail(`V2 evaluation manifest flag ${key} must equal ${expected}`, 'WPR_V2_EVALUATION_MANIFEST_INVALID');
       }
       return Object.freeze({ populationId, matchMode, outcomeCount: validatedRows.length,
-        positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: clusters.length,
+        positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: binaryClusters.length,
+        holdoutRootClusterCount: clusters.length,
+        nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
+        nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
+        nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
         classEvidence: Object.freeze(classEvidence), modelSelectionEvidence: modelSelection,
         splitManifest: split,
         artifactHashes: Object.freeze({ ...artifactHashes }),
