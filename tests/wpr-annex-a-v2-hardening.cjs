@@ -598,6 +598,8 @@ function makeModelSelectionEvidence(overrides = {}) {
     populationId: 'engine_vs_defense_ai',
     matchMode: '1v1',
     populationContractSha256: artifactHashes.populationContract,
+    classRosterContract,
+    classRosterContractSha256: digest(classRosterContract),
     selectedModelSha256: artifactHashes.wpr,
     candidateModelSha256s: [artifactHashes.wpr],
     selectionRuleId: 'wpr-model-selection-fixture-v1',
