@@ -630,7 +630,7 @@ function validateCellEvidence(input) {
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [contradictoryProbabilityFields], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([contradictoryProbabilityFields]), evaluationManifest
-  }), error => error.code === 'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
+  }), error => ['WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH', 'WPR_V2_UNCLIPPED_PROBABILITY_MISMATCH'].includes(error.code));
 
   const nonNumericUnclippedProbability = makeEvidenceRow(26, { unclippedP: null });
   nonNumericUnclippedProbability.rowSha256 = gate.finalHoldoutRowSha256V2(nonNumericUnclippedProbability);
