@@ -76,6 +76,7 @@ function makeTeamRoot({ seed, rootIndex, resource, resourceName = 'Oath',
   }));
   return {
     seed, actorId, phase: 'action_decision', roster,
+    scenarioId: identity.scenarioId, initialStateCluster: identity.initialStateCluster,
     sideOrder: actorSide === 'ally' ? ['ally', 'enemy'] : ['enemy', 'ally'],
     initialCycleEligibleActorIds: roster.map(unit => unit.id),
     offlineActorLoadoutManifests
