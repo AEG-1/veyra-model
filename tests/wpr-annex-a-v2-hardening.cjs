@@ -855,6 +855,12 @@ function makeEvidenceRow(index, overrides = {}) {
       }
     });
   }
+  assert.equal(new Set(cells.map(cell => cell.bootstrap.seed)).size, 6,
+    'each canonical population cell must have its own preregistered deterministic bootstrap seed');
+  assert.equal(cells.every(cell => cell.sampleEvidence.bootstrapSeed === cell.bootstrap.seed), true,
+    'the exact bootstrap seed must be included in the cell evidence binding');
+  assert.equal(gate.v2BootstrapSeedProtocol, 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1');
+
   const matrix = gate.qualifyWprMatrixV2(cells);
   assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
   assert.equal(matrix.tests.length, 78);
