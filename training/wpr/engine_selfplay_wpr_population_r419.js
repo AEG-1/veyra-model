@@ -2381,6 +2381,8 @@
         holdoutRootClusterCount: sampleEvidence?.holdoutRootClusterCount,
         nonBinaryOutcomeSummary: sampleEvidence?.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
+        nonBinaryOutcomeSummary: sampleEvidence?.nonBinaryOutcomeSummary,
+        nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
         splitManifestSha256: sampleEvidence?.splitManifestSha256,
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
         modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
@@ -2406,6 +2408,9 @@
           || !isV2Sha256(sample.bootstrapReceiptSha256)
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
           || !isV2Sha256(sample.modelSelectionRootRowsSha256)
+          || !Array.isArray(cell.nonBinaryOutcomeAudit)
+          || !isRecord(sample.nonBinaryOutcomeSummary)
+          || !isV2Sha256(sample.nonBinaryOutcomeAuditSha256)
           || !isRecord(sample.modelSelectionEvidence)
           || sample.modelSelectionEvidence.receiptSha256 !== sample.modelSelectionReceiptSha256
           || sample.modelSelectionEvidence.rootRowsSha256 !== sample.modelSelectionRootRowsSha256
@@ -2483,6 +2488,37 @@
         } catch (error) {
           rawCalibratedMetricsBindingPass = false;
         }
+      }
+
+      let nonBinaryEvidence;
+      try {
+        nonBinaryEvidence = summarizeNonBinaryOutcomeAuditV2(cell.nonBinaryOutcomeAudit, {
+          binaryRows: audit,
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          artifactHashes: sample.artifactHashes
+        });
+      } catch {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+      if (nonBinaryEvidence.auditSha256 !== sample.nonBinaryOutcomeAuditSha256
+          || canonicalSha(nonBinaryEvidence.summary) !== canonicalSha(sample.nonBinaryOutcomeSummary)
+          || canonicalSha(nonBinaryEvidence.audit) !== canonicalSha(cell.nonBinaryOutcomeAudit)
+          || canonicalSha(nonBinaryEvidence.summary) !== canonicalSha(cell.nonBinaryOutcomeSummary)
+          || cell.nonBinaryOutcomeAuditSha256 !== nonBinaryEvidence.auditSha256) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+      const binaryObservationIds = new Set(audit.map(row => row.observationId));
+      if (nonBinaryEvidence.audit.some(row => binaryObservationIds.has(row.observationId))) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+      const completeHoldoutClusters = new Set([
+        ...audit.map(row => row.cluster),
+        ...nonBinaryEvidence.audit.map(row => row.cluster)
+      ]);
+      if (completeHoldoutClusters.size !== sample.holdoutRootClusterCount
+          || sample.holdoutRootClusterCount < sample.rootClusterCount) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
       const classCounts = new Map(V2_REQUIRED_CLASS_IDS.map(classId => [classId, {
@@ -2573,7 +2609,8 @@
       return {
         valid: rawCalibratedMetricsBindingPass && classEvidencePass,
         classEvidencePass,
-        rawCalibratedMetricsBindingPass
+        rawCalibratedMetricsBindingPass,
+        nonBinaryOutcomeSummary: nonBinaryEvidence.summary
       };
     }
 
