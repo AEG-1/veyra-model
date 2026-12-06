@@ -156,7 +156,9 @@ and rejects caller-lowered minimums, incomplete samples or mismatched intervals.
 The matrix boundary does not trust a caller-supplied class summary or metric
 object. The cell result carries an immutable prediction audit and a
 `metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence)`
-digest. The matrix validator independently checks:
+digest. That binding includes the model-selection receipt SHA-256 and its
+root-row digest as well as the final prediction-audit, metric, subgroup, split
+and artifact identities. The matrix validator independently checks:
 
 - Exactly the six expected population/mode cells and consistent shared Engine,
   policy, feature-schema and simulator identities.
