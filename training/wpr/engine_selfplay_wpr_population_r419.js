@@ -2851,6 +2851,8 @@
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       finalHoldoutRowSha256V2,
+      nonBinaryOutcomeRowSha256V2,
+      summarizeNonBinaryOutcomeAuditV2,
       modelSelectionEvidenceSha256V2,
       buildWprModelSelectionSampleEvidenceV2,
       validateWprCellEvidenceV2,
