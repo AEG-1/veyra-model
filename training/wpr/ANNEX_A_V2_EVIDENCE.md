@@ -219,3 +219,20 @@ not used for qualification.
 A qualified evaluator result is still only offline WPR evidence. Source
 authentication, Strategic Move qualification, Gate Q, Gate P, Gate D, and
 Gate E remain separate Plan 06 requirements.
+
+## Strict probability-audit fields
+
+`unclippedP` is optional only when absent. If the property is present, null,
+nonnumeric, non-finite or out-of-range values are invalid and must not fall
+back to `p`. When an external row supplies both `p` and `unclippedP`, the
+two source probabilities must agree. A supplied `probabilityWasClipped` flag
+must be boolean and agree with the clipping decision derived from the unclipped
+probability; it cannot override that decision. The normalized internal row may
+then carry clipped `p` alongside retained `unclippedP` and the derived flag.
+
+The final-holdout evaluation manifest binds the bootstrap-seed protocol
+`veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1`. The six cells receive
+distinct deterministic seeds derived from that protocol and their canonical
+population ID and match mode. Caller-selected seed alternatives and re-hashed
+post-hoc seeds fail the matrix gate; no seed sweep or favorable-bootstrap
+selection is permitted.
