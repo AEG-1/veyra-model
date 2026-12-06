@@ -1812,6 +1812,19 @@ function validateCellEvidence(input) {
   assert.equal(rootTamperedMatrixResult.cells[0].rawCalibratedMetricsBindingPass, false,
     'the split-manifest matrix revalidation, rather than stale receipt metadata, rejects the foreign root cluster');
 
+  const rootHashTamperedMatrix = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], {
+      rootSha256: digest({ initialState: 'outside-frozen-final-test-split' })
+    });
+    return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
+      rowIndex === 0 ? changed : row));
+  });
+  const rootHashTamperedMatrixResult = gate.qualifyWprMatrixV2(rootHashTamperedMatrix);
+  assert.equal(rootHashTamperedMatrixResult.qualified, false,
+    're-signing a new initial-state root cannot bypass the exact final-test root-hash split membership');
+  assert.equal(rootHashTamperedMatrixResult.cells[0].rawCalibratedMetricsBindingPass, false);
+
   const missingSplitManifest = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const { splitManifest: ignoredSplitManifest, ...rest } = cell;
