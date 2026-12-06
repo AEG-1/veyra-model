@@ -213,8 +213,11 @@
         method: method || (domain.contract.matchMode === '5v5' ? 'isotonic' : 'platt')
       });
       Pipeline.validateWprCalibrationArtifact(calibration);
-      if (!sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)
-          || !sameArray(sortedUnique(calibration.calibrationInitialStateHashes || []), calibrationInitialStateHashes)) {
+      const calibrationArtifactRootHashes = normalizeV2Sha256List(calibration.calibrationInitialStateHashes || []);
+      if (!Array.isArray(calibration.calibrationInitialStateHashes)
+          || sortedUnique(calibrationArtifactRootHashes).length !== calibration.calibrationInitialStateHashes.length
+          || !sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)
+          || !sameArray(sortedUnique(calibrationArtifactRootHashes), calibrationInitialStateHashes)) {
         fail('held-out calibration did not use every exact calibration-only root cluster and initial-state hash',
           'WPR_CALIBRATION_PROVENANCE_MISMATCH');
       }
@@ -241,10 +244,27 @@
       }
       Pipeline.validateWprCalibrationArtifact(binding.calibration);
       const modelTrainingClusters = sortedUnique(model.trainingInitialStateClusters);
-      const modelTrainingRoots = sortedUnique(model.trainingInitialStateHashes.map(value => value.toLowerCase()));
+      const modelTrainingHashValues = model.trainingInitialStateHashes;
+      const modelTrainingRoots = sortedUnique(normalizeV2Sha256List(modelTrainingHashValues || []));
+      const bindingTrainingHashValues = binding.modelTrainingInitialStateHashes;
+      const bindingTrainingRoots = sortedUnique(normalizeV2Sha256List(bindingTrainingHashValues || []));
       const calibrationClusters = sortedUnique(binding.calibrationInitialStateClusters || []);
-      const calibrationHashes = sortedUnique(binding.calibrationInitialStateHashes || []);
-      const artifactCalibrationHashes = sortedUnique(binding.calibration?.calibrationInitialStateHashes || []);
+      const calibrationHashValues = binding.calibrationInitialStateHashes;
+      const calibrationHashes = sortedUnique(normalizeV2Sha256List(calibrationHashValues || []));
+      const artifactCalibrationHashValues = binding.calibration?.calibrationInitialStateHashes;
+      const artifactCalibrationHashes = sortedUnique(normalizeV2Sha256List(artifactCalibrationHashValues || []));
+      const trainingHashManifestInvalid = !Array.isArray(modelTrainingHashValues) || !modelTrainingHashValues.length
+        || modelTrainingRoots.length !== modelTrainingHashValues.length
+        || modelTrainingRoots.some(value => !isV2Sha256(value))
+        || !Array.isArray(bindingTrainingHashValues)
+        || bindingTrainingRoots.length !== bindingTrainingHashValues.length
+        || !sameArray(bindingTrainingRoots, modelTrainingRoots);
+      const calibrationHashManifestInvalid = !Array.isArray(calibrationHashValues) || !calibrationHashValues.length
+        || calibrationHashes.length !== calibrationHashValues.length
+        || calibrationHashes.some(value => !isV2Sha256(value))
+        || !Array.isArray(artifactCalibrationHashValues)
+        || artifactCalibrationHashes.length !== artifactCalibrationHashValues.length
+        || !sameArray(calibrationHashes, artifactCalibrationHashes);
       const overlap = calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster));
       const rootHashOverlap = calibrationHashes.some(rootHash => modelTrainingRoots.includes(rootHash));
       const core = {
@@ -265,13 +285,10 @@
           || binding.featureNamesSha256 !== Learning.digest(model.featureNames)
           || binding.populationContractSha256 !== domain.sha256
           || !sameArray(binding.modelTrainingInitialStateClusters, modelTrainingClusters)
-          || !sameArray(binding.modelTrainingInitialStateHashes, modelTrainingRoots)
+          || trainingHashManifestInvalid
           || !isV2Sha256(binding.calibrationRowsSha256)
           || calibrationClusters.length < 10
-          || !Array.isArray(binding.calibrationInitialStateHashes)
-          || calibrationHashes.length !== binding.calibrationInitialStateHashes.length
-          || calibrationHashes.some(rootHash => !isV2Sha256(rootHash))
-          || !sameArray(calibrationHashes, artifactCalibrationHashes)
+          || calibrationHashManifestInvalid
           || rootHashOverlap
           || overlap
           || binding.calibrationSha256 !== binding.calibration.calibrationSha256
