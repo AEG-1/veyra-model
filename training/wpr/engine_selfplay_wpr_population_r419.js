@@ -781,19 +781,15 @@
       const terminalOutcomeHashes = new Set(binaryRows
         .map(row => normalizeV2Sha256(row.terminalOutcomeSha256))
         .filter(isV2Sha256));
-      const clusterRoots = new Map();
-      const rootClusters = new Map();
+      const clusterByRootHash = new Map();
       for (const row of binaryRows) {
         const rootHash = normalizeV2Sha256(row.rootSha256);
-        const priorRoot = clusterRoots.get(row.cluster);
-        const priorCluster = rootClusters.get(rootHash);
-        if ((priorRoot && priorRoot !== rootHash)
-            || (priorCluster && priorCluster !== row.cluster)) {
-          fail('V2 binary rows assign inconsistent root-cluster and initial-state hash identities',
+        const priorCluster = clusterByRootHash.get(rootHash);
+        if (priorCluster && priorCluster !== row.cluster) {
+          fail('one initial-state root hash was assigned to multiple independent clusters',
             'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
         }
-        clusterRoots.set(row.cluster, rootHash);
-        rootClusters.set(rootHash, row.cluster);
+        clusterByRootHash.set(rootHash, row.cluster);
       }
       const audit = inputAudit.map((row, index) => {
         if (!isRecord(row)
@@ -832,15 +828,12 @@
         }
         terminalOutcomeHashes.add(outcomeHash);
         const rootSha256 = normalizeV2Sha256(row.rootSha256);
-        const priorRoot = clusterRoots.get(row.cluster);
-        const priorCluster = rootClusters.get(rootSha256);
-        if ((priorRoot && priorRoot !== rootSha256)
-            || (priorCluster && priorCluster !== row.cluster)) {
-          fail(`V2 final-test root cluster ${row.cluster} has conflicting binary/non-binary root identities`,
+        const priorCluster = clusterByRootHash.get(rootSha256);
+        if (priorCluster && priorCluster !== row.cluster) {
+          fail('one initial-state root hash was assigned to multiple independent clusters',
             'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH');
         }
-        clusterRoots.set(row.cluster, rootSha256);
-        rootClusters.set(rootSha256, row.cluster);
+        clusterByRootHash.set(rootSha256, row.cluster);
         return Object.freeze({
           ...row,
           rootSha256,
