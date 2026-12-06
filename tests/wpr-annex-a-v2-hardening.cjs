@@ -1650,7 +1650,9 @@ function validateCellEvidence(input) {
         cluster: row.cluster,
         classId: row.classId,
         classRosterContract,
+        classRosterContractSha256,
         populationDomainContract: domainContract,
+        populationDomainContractSha256: domainContractSha256,
         subgroupDimensions: {
           classId: row.classId,
           rosterSize: 1,
