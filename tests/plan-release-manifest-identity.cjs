@@ -50,6 +50,7 @@ function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId
 
     if (name === 'training_complete') {
       const trainingEvidence = {
+        status: 'completed',
         dataSplitManifest: addArtifact('data-split-manifest', { immutable: true, fixture: name }),
         trainingConfiguration: addArtifact('training-configuration', { fixture: name }),
         trainingLog: addArtifact('training-log', { completed: true, fixture: name }),
@@ -252,6 +253,27 @@ try {
     ['completionClaimReceiptContractInvalid:training_complete'],
     'the verifier reads and hashes the referenced evidence bytes, not only the outer receipt');
   fs.writeFileSync(tamperedEvidencePath, originalEvidenceBytes);
+
+  const outsideEvidenceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-evidence-'));
+  try {
+    const outsideBytes = Buffer.from('outside evidence bytes\\n');
+    const outsidePath = path.join(outsideEvidenceRoot, 'outside.json');
+    fs.writeFileSync(outsidePath, outsideBytes);
+    const linkPath = path.join(receiptRoot, 'evidence', 'outside-evidence.json');
+    fs.symlinkSync(outsidePath, linkPath);
+    const escapedEvidence = structuredClone(validReceipt);
+    const escapedRef = {
+      path: 'evidence/outside-evidence.json',
+      sha256: createHash('sha256').update(outsideBytes).digest('hex')
+    };
+    escapedEvidence.evidenceArtifacts[0] = escapedRef;
+    escapedEvidence.evidence.payload.evidenceArtifacts[0] = escapedRef;
+    escapedEvidence.evidence.payload.trainingEvidence.dataSplitManifest = escapedRef;
+    escapedEvidence.evidence.payloadSha256 = canonicalSha256(escapedEvidence.evidence.payload);
+    writeAndVerifyReceipt(escapedEvidence);
+  } finally {
+    fs.rmSync(outsideEvidenceRoot, { recursive: true, force: true });
+  }
 
   // Correct outer bytes are not sufficient: a non-receipt file must fail.
   writeAndVerifyReceipt({ claim: 'training_complete' });
