@@ -42,7 +42,7 @@ The architecture/release/WPR parent is PR #113, based on `main`. The current rev
 - #122 head `26c0c524` passed source/build/output checks; exact-head run #47669593674 is still running smoke/equivalence. Its §7.1 receipt chain remains **INCOMPLETE** pending full validation, the complete nested ten-identity binding and positive public cell-to-matrix propagation tests.
 - #131 head `c3f97667` is based on stale #122 head `b823e485` and failed exact-head smoke in run #47617834702. Rebase after the corrected #122 head is green; carry only the many-roots-to-one-cluster correction and positive/negative canaries.
 - #121 head `ea7440e9` passed run #47610783849 only on its pre-crosswalk base. Rebase after #122/#131 and retain the cleaned CURRENT_ENGINE summary; do not restore per-run Phase 1 history.
-- #130 head `d925dacd` passed run #47615588352 only on its old base; later attempts were cancelled and review remains CHANGES_REQUESTED. Add digest-verified evidence-artifact references and claim-specific validation before permitting any PASS receipt.
+- #130 has added typed evidence-artifact references and claim-specific payload contracts; latest observed exact-head run #47672271847 is still in progress. Review remains CHANGES_REQUESTED: split PASS evidence validation from typed non-PASS failure/incomplete receipts. Rebase onto the final #121 integration and rerun all checks; a green old-base run does not validate that rebased stack.
 
 A tooling/CI pass validates only the exercised software paths. It is not a Plan gate pass, a WPR model qualification, source authentication or production readiness.
 
