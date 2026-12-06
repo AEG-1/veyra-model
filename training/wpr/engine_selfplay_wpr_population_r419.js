@@ -2074,12 +2074,13 @@
         rowDigests.push(row.rowSha256);
         terminalDigests.push(row.terminalOutcomeSha256);
         allClusters.add(row.cluster);
-        const priorCluster = rootToCluster.get(row.rootSha256);
+        const normalizedAuditRootSha256 = normalizeV2Sha256(row.rootSha256);
+        const priorCluster = rootToCluster.get(normalizedAuditRootSha256);
         if (priorCluster && priorCluster !== row.cluster) {
           auditValid = false;
           break;
         }
-        rootToCluster.set(row.rootSha256, row.cluster);
+        rootToCluster.set(normalizedAuditRootSha256, row.cluster);
         const classCount = classCounts.get(row.classId);
         classCount.outcomes++;
         classCount.clusters.add(row.cluster);
