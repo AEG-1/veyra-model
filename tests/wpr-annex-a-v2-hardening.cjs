@@ -2037,6 +2037,28 @@ function validateCellEvidence(input) {
   assert.equal(gate.qualifyWprMatrixV2(forgedControllerComposition).qualified, false,
     're-signing a mixed-controller roster cannot bypass the canonical controller-population topology');
 
+  const forgedStartingAliveDomain = cells.map((cell, index) => {
+    if (index !== 1) return cell;
+    const populationDomainContract = {
+      ...cell.sampleEvidence.populationDomainContract,
+      startingAliveCounts: { ally: 4, enemy: 5 }
+    };
+    const verifiedDomain = gate.validatePopulationDomain(populationDomainContract);
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      populationDomainContract: verifiedDomain.contract,
+      artifactHashes: {
+        ...cell.sampleEvidence.artifactHashes,
+        populationContract: verifiedDomain.sha256
+      }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedStartingAliveDomain).qualified, false,
+    'a re-signed, valid-shape starting-alive change must fail nested population/receipt replay at matrix boundary');
+
   const forgedClassRoster = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const classRosterContract = {
