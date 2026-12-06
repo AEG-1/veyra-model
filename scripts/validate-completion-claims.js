@@ -193,26 +193,23 @@ function validateEvidenceArtifactList(evidenceArtifacts) {
   return true;
 }
 
-function validateEvidenceArtifactReferences(payload, evidenceArtifacts, requiredKinds = [], allowEmpty = false) {
+function validateEvidenceArtifactReferences(
+  payload, evidenceArtifacts, requiredKinds = [], allowEmpty = false, allowedKinds = []
+) {
   const minimumEntries = allowEmpty ? 0 : 1;
   if (!isRecord(payload)
       || !isRecord(payload.evidenceArtifactHashes)
       || !Array.isArray(evidenceArtifacts)
       || (!allowEmpty && evidenceArtifacts.length === 0)
+      || !validateEvidenceArtifactList(evidenceArtifacts)
       || Object.keys(payload.evidenceArtifactHashes).length !== evidenceArtifacts.length) return false;
 
-  const actualEvidenceHashes = {};
-  const artifactKinds = new Set();
-  const artifactPaths = new Set();
-  for (const artifact of evidenceArtifacts) {
-    if (!isRecord(artifact)
-        || typeof artifact.kind !== 'string' || !artifact.kind.trim()
-        || typeof artifact.path !== 'string' || !isSafeReceiptPath(artifact.path)
-        || typeof artifact.sha256 !== 'string' || !SHA256.test(artifact.sha256)
-        || artifactKinds.has(artifact.kind) || artifactPaths.has(artifact.path)) return false;
-    artifactKinds.add(artifact.kind);
-    artifactPaths.add(artifact.path);
-    actualEvidenceHashes[artifact.kind] = artifact.sha256;
+  const actualEvidenceHashes = Object.fromEntries(
+    evidenceArtifacts.map(artifact => [artifact.kind, artifact.sha256])
+  );
+  const artifactKinds = new Set(evidenceArtifacts.map(artifact => artifact.kind));
+  if (allowedKinds.length && evidenceArtifacts.some(artifact => !allowedKinds.includes(artifact.kind))) {
+    return false;
   }
   return sameArtifactHashes(payload.evidenceArtifactHashes, actualEvidenceHashes, minimumEntries)
     && requiredKinds.every(kind => artifactKinds.has(kind));
@@ -220,8 +217,14 @@ function validateEvidenceArtifactReferences(payload, evidenceArtifacts, required
 
 function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
   const contract = CLAIM_EVIDENCE_CONTRACTS[name];
+  const allowedArtifactKinds = [
+    ...(contract?.requiredArtifactKinds || []),
+    ...(contract?.optionalArtifactKinds || [])
+  ];
   if (!contract || !isRecord(payload)
-      || !validateEvidenceArtifactReferences(payload, evidenceArtifacts, contract.requiredArtifactKinds || [])) {
+      || !validateEvidenceArtifactReferences(
+        payload, evidenceArtifacts, contract.requiredArtifactKinds || [], false, allowedArtifactKinds
+      )) {
     return false;
   }
 
@@ -245,6 +248,13 @@ function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
   for (const [field, kind] of Object.entries(contract.payloadArtifactBindings || {})) {
     if (payload[field] !== payload.evidenceArtifactHashes[kind]) return false;
   }
+  for (const [field, kind] of Object.entries(contract.optionalArtifactBindings || {})) {
+    const hasPayloadHash = Object.hasOwn(payload, field);
+    const hasArtifactReference = Object.hasOwn(payload.evidenceArtifactHashes, kind);
+    if (hasPayloadHash !== hasArtifactReference
+        || (hasPayloadHash && payload[field] !== payload.evidenceArtifactHashes[kind])) return false;
+  }
+  if (name === 'training_complete' && payload.dataSplitManifestImmutable !== true) return false;
 
   if (name === 'policy_qualified') {
     if (!payload.criteriaResults.every(row => isRecord(row)
@@ -253,7 +263,7 @@ function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
         && typeof row.resultSha256 === 'string' && SHA256.test(row.resultSha256))) return false;
     if (new Set(payload.criteriaResults.map(row => row.criterionId)).size !== payload.criteriaResults.length) return false;
   } else if (name === 'wpr_qualified' || name === 'final_engine_qualified') {
-    const rows = name === 'wpr_qualified' ? payload.populationResults : payload.populationResults;
+    const rows = payload.populationResults;
     if (rows.length !== 6
         || !rows.every(row => isRecord(row)
           && typeof row.populationId === 'string' && row.populationId.trim()
@@ -380,6 +390,12 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim) {
       || !SHA256.test(evidence.payloadSha256)
       || canonicalSha256(evidence.payload) !== evidence.payloadSha256
       || evidence.evidenceArtifacts.some(artifact => artifact.path === claim.receiptPath)) return false;
+  if (isPassingClaim && name === 'training_complete') {
+    const finalHashes = evidence.payload.finalArtifactHashes;
+    if (finalHashes.plan !== claim.artifactHashes.plan
+        || finalHashes.engine !== claim.artifactHashes.engine
+        || finalHashes.checkpoint !== evidence.payload.checkpointSha256) return false;
+  }
   return true;
 }
 
