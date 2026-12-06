@@ -2867,7 +2867,9 @@
           return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
         }
         const expectedRowArtifactIdentitySha256 = canonicalSha(normalizeV2ArtifactHashBundle(sample.artifactHashes));
-        if (audit.some(row => row.artifactIdentitySha256 !== expectedRowArtifactIdentitySha256
+        if (audit.some(row => canonicalSha(normalizeV2ArtifactHashBundle(row.artifactHashes))
+              !== canonicalSha(normalizeV2ArtifactHashBundle(sample.artifactHashes))
+            || row.artifactIdentitySha256 !== expectedRowArtifactIdentitySha256
             || row.rowPopulationContractSha256 !== populationDomainContract.sha256
             || row.rowClassRosterContractSha256 !== canonicalSha(classRosterContract))) {
           return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
