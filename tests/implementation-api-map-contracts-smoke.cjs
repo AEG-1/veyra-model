@@ -32,6 +32,7 @@ const expectedBoundaries = [
   'Scheduler-bound decision root',
   'Independent legal-sibling audit',
   'Strategic Move selector',
+  'Strategic Move counterfactual evaluation',
   'WPR population contract',
   'WPR cell, calibration and matrix evaluation',
   'Headless orchestration',
@@ -100,7 +101,7 @@ for (const sourcePath of documentedSourcePaths) {
 }
 
 function sourcePathsFrom(entryCell) {
-  const pattern = /(?:src|runtime|training)\/[A-Za-z0-9_./-]+\.js/g;
+  const pattern = /(?:src|runtime|training|research)\/[A-Za-z0-9_./-]+\.js/g;
   return [...entryCell.matchAll(pattern)].map(match => match[0]);
 }
 
@@ -189,6 +190,10 @@ const apiOwnership = new Map([
     supporting: []
   }],
   ['Strategic Move selector', { primary: 'Strategic Move', supporting: [] }],
+  ['Strategic Move counterfactual evaluation', {
+    primary: 'Strategic Move',
+    supporting: ['Canonical mechanics and state', 'Decision-root and legal-action boundary']
+  }],
   ['WPR population contract', { primary: 'WPR', supporting: [] }],
   ['WPR cell, calibration and matrix evaluation', {
     primary: 'WPR',
