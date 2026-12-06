@@ -582,6 +582,7 @@ const artifactHashes = {
   calibration: 'd'.repeat(64)
 };
 const frozenModel = { modelSha256: artifactHashes.wpr, featureNames: ['rawProbability'] };
+const baseArtifactHashes = artifactHashes;
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
 const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
@@ -1549,7 +1550,7 @@ function validateCellEvidence(input) {
         featureVectorSha256: digest(features),
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
-        artifactHashes: { ...artifactHashes }
+        artifactHashes: { ...baseArtifactHashes }
       };
       fullRow.rowSha256 = gate.finalHoldoutRowSha256V2(fullRow);
       return fullRow;
@@ -1560,7 +1561,7 @@ function validateCellEvidence(input) {
       rows: publicRows,
       splitManifest: makeSplitManifest(publicRows),
       frozenModel,
-      artifactHashes,
+      artifactHashes: baseArtifactHashes,
       calibrationBinding,
       evaluationManifest,
       modelSelectionEvidence: makeModelSelectionEvidence(),
