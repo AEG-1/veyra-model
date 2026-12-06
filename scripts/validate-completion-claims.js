@@ -151,7 +151,11 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
 
       let receipt;
       try {
-        receipt = JSON.parse(receiptBytes.toString('utf8'));
+        // Receipt bytes are content-addressed, so decoding must be unambiguous.
+        // Buffer#toString silently replaces malformed UTF-8 with U+FFFD; reject
+        // invalid byte sequences rather than validating a lossy interpretation.
+        const receiptText = new TextDecoder('utf-8', { fatal: true }).decode(receiptBytes);
+        receipt = JSON.parse(receiptText);
       } catch {
         errors.push('completionClaimReceiptContractInvalid:' + name);
         continue;
