@@ -761,6 +761,9 @@
     const normalizeV2Sha256 = value => typeof value === 'string' ? value.toLowerCase() : value;
     const normalizeV2Sha256List = values => Array.isArray(values) ? values.map(normalizeV2Sha256) : values;
 
+    const V2_NONBINARY_OUTCOME_ROW_SCHEMA = 'veyra.wpr.v2.non_binary_outcome_row.v1';
+    const V2_NONBINARY_OUTCOME_AUDIT_SCHEMA = 'veyra.wpr.v2.non_binary_outcome_audit.v1';
+
     function nonBinaryOutcomeRowSha256V2(row) {
       if (!isRecord(row)) fail('V2 non-binary outcome audit row must be an object', 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID');
       const { rowSha256, ...core } = row;
@@ -787,6 +790,7 @@
       }
       const audit = inputAudit.map((row, index) => {
         if (!isRecord(row)
+            || row.schema !== V2_NONBINARY_OUTCOME_ROW_SCHEMA
             || typeof row.observationId !== 'string' || !row.observationId.trim()
             || typeof row.cluster !== 'string' || !row.cluster.trim()
             || !isV2Sha256(row.rootSha256) || !isV2Sha256(row.terminalOutcomeSha256)
@@ -826,6 +830,7 @@
       }).sort((a, b) => a.observationId.localeCompare(b.observationId));
       const auditSha256 = canonicalSha(audit);
       const summary = Object.freeze({
+        schema: V2_NONBINARY_OUTCOME_AUDIT_SCHEMA,
         drawOutcomeCount: audit.filter(row => row.outcomeType === 'draw').length,
         otherNonBinaryOutcomeCount: audit.filter(row => row.outcomeType === 'non_binary').length,
         totalNonBinaryOutcomeCount: audit.length,
@@ -1904,7 +1909,11 @@
 
     function evaluateWprCellV2(input, { bootstrapReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates,
       bootstrapSeed, nonBinaryOutcomeAudit } = {}) {
-      const evidence = validateWprCellEvidenceV2({ ...input, nonBinaryOutcomeAudit });
+      const resolvedNonBinaryAudit = nonBinaryOutcomeAudit === undefined
+        ? input?.nonBinaryOutcomeAudit : nonBinaryOutcomeAudit;
+      const evidence = validateWprCellEvidenceV2({
+        ...input, nonBinaryOutcomeAudit: resolvedNonBinaryAudit
+      });
       const expectedBootstrapSeed = v2BootstrapSeedForCell(evidence.populationId, evidence.matchMode);
       if (bootstrapSeed !== undefined && bootstrapSeed !== expectedBootstrapSeed) {
         fail('V2 final WPR bootstrap seed must match the preregistered cell-scoped seed protocol',
