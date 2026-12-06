@@ -14,7 +14,7 @@
     "test:inference": "node tests/model-inference-equivalence.cjs",
     "test:ui": "node tests/ui-panel-smoke.cjs",
     "test:architecture": "node tests/architecture-runtime-contracts-smoke.cjs",
-    "test:gate-map": "node tests/plan06-architecture-gate-map-contracts-smoke.cjs",
+    "test:gate-map": "node tests/plan06-architecture-gate-map-contracts-smoke.cjs && node tests/plan06-runtime-trust-flow-contracts-smoke.cjs",
     "test:api-map": "node tests/implementation-api-map-contracts-smoke.cjs",
     "test:evidence-lineage": "node tests/plan06-evidence-lineage-contracts-smoke.cjs",
     "test:wpr-contracts": "node tests/wpr-v2-exact-calibration-canary.cjs && node tests/wpr-v2-reportable-gap-canary.cjs && node tests/wpr-annex-a-v2-hardening.cjs"
