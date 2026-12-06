@@ -382,30 +382,7 @@ function createReleaseGuardFixture() {
     receiptPath: null,
     receiptSha256: null
   }]));
-  const requiredPassingClaims = [
-    'policy_qualified',
-    'synthetic_strength_qualified',
-    'wpr_qualified',
-    'final_engine_qualified',
-    'production_ready',
-    'source_verified',
-    'strategic_move_elo_qualified',
-    'production_activated'
-  ];
   fs.mkdirSync(path.join(fixtureRoot, 'receipts'), { recursive: true });
-  for (const name of requiredPassingClaims) {
-    Object.assign(claims[name], { value: true, status: 'PASS' });
-    const receiptPath = `receipts/${name}.json`;
-    const receiptBytes = createCompletionReceiptBytes(name, claims[name], {
-      fixtureEvidenceId: name + '-release-guard-fixture',
-      independentlyVerified: true
-    });
-    fs.writeFileSync(path.join(fixtureRoot, receiptPath), receiptBytes);
-    Object.assign(claims[name], {
-      receiptPath,
-      receiptSha256: createHash('sha256').update(receiptBytes).digest('hex')
-    });
-  }
   const manifest = {
     planSha256,
     qualification: {
@@ -481,10 +458,9 @@ runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0; }
 runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0.5; }, 2, 'tier0RootsAdmitted');
 runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = Number.MAX_SAFE_INTEGER + 1; }, 2, 'tier0RootsAdmitted');
 
-// A fully satisfied internal dependency chain clears only the release guard; the
-// incomplete package still returns the documented "assembler not implemented"
-// status and emits nothing. Gate X remains independent and is intentionally false.
-runReleaseGuardFixture(null, 3, null);
+// The dependency flags alone cannot authorize release: the gate-specific PASS
+// evidence validators are not implemented for qualification/activation claims.
+runReleaseGuardFixture(null, 2, 'gateDependencyMissing:gateQ:policy_qualified');
 
 // A downstream gate flag cannot bypass its upstream gate and independently receipted claim.
 function markClaimNotPassed(fixture, claimName) {
@@ -507,7 +483,8 @@ for (const prerequisite of [
 
 // §9 training_complete remains independent; it is not an extra Gate Q prerequisite
 // beyond Plan 06 §5's A + B Stage 1 + C sequence.
-runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 3, null);
+runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 2,
+  'gateDependencyMissing:gateQ:policy_qualified');
 
 // A completed D admission is a valid intermediate state before Stage 2 and D closeout.
 {
@@ -609,6 +586,12 @@ runReleaseGuardFixture(f => {
 }, 2, 'gateDependencyMissing:gateE:production_activated');
 
 // External near-SOTA is Gate X: it is never an internal activation prerequisite.
-runReleaseGuardFixture(f => {
-  markClaimNotPassed(f, 'external_near_sota_qualified');
-}, 3, null);
+{
+  const withoutExternal = {
+    ...allClaimsPassing,
+    external_near_sota_qualified: { value: false, status: 'NOT_RUN' }
+  };
+  assert.deepEqual(collectGateDependencyBlockers({
+    gateQ: true, gateP: true, gateDAdmission: true, gateD: true, gateE: true
+  }, withoutExternal), [], 'Gate X does not become an internal activation prerequisite');
+}
