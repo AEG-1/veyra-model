@@ -1171,7 +1171,7 @@ function validateCellEvidence(input) {
   {
     const binaryRoot = makeEvidenceRow(0);
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
-      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, decisive: false };
+      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         populationId: 'engine_vs_defense_ai',
         matchMode: '1v1',
@@ -1261,9 +1261,15 @@ function validateCellEvidence(input) {
     const crossWiredRoot = {
       ...nonBinaryRows[0],
       observationId: 'nonbinary-cross-wired-root',
+      terminalOutcome: {
+        ...nonBinaryRows[0].terminalOutcome,
+        observationId: 'nonbinary-cross-wired-root'
+      },
+      terminalOutcomeSha256: null,
       cluster: 'different-root-cluster',
       rowSha256: null
     };
+    crossWiredRoot.terminalOutcomeSha256 = digest(crossWiredRoot.terminalOutcome);
     crossWiredRoot.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossWiredRoot);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossWiredRoot], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
@@ -1352,7 +1358,7 @@ function validateCellEvidence(input) {
       classEvidenceSha256: digest(classEvidence)
     };
     const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
-      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, decisive: false };
+      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         populationId, matchMode, observationId,
         cluster: observationId + '-root-cluster',
@@ -1544,6 +1550,122 @@ function validateCellEvidence(input) {
   const tamperedNonBinaryAuditMatrix = gate.qualifyWprMatrixV2(tamperedNonBinaryAudit);
   assert.equal(tamperedNonBinaryAuditMatrix.qualified, false,
     'a changed non-binary source record without its canonical row digest cannot enter the matrix');
+
+  // Re-sign a row after changing its source reason, leaving the terminal
+  // record's immutable reason intact. The matrix must reject the semantic
+  // mismatch even though the row, audit, summary and outer binding are validly
+  // re-hashed.
+  const forgedSourceReason = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const nonBinaryOutcomeAudit = cell.nonBinaryOutcomeAudit.map((row, rowIndex) => {
+      if (rowIndex !== 0) return row;
+      const forged = { ...row, reasonCode: row.reasonCode + '-forged', rowSha256: null };
+      forged.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(forged);
+      return forged;
+    });
+    const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
+    const nonBinaryOutcomeSummary = {
+      drawOutcomeCount: nonBinaryOutcomeAudit.filter(row => row.outcomeType === 'draw').length,
+      otherNonBinaryOutcomeCount: nonBinaryOutcomeAudit.filter(row => row.outcomeType === 'non_binary').length,
+      totalNonBinaryOutcomeCount: nonBinaryOutcomeAudit.length,
+      nonBinaryRootClusterCount: new Set(nonBinaryOutcomeAudit.map(row => row.cluster)).size,
+      auditSha256: nonBinaryOutcomeAuditSha256
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return {
+      ...cell,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256,
+      sampleEvidence
+    };
+  });
+  const forgedSourceReasonMatrix = gate.qualifyWprMatrixV2(forgedSourceReason);
+  assert.equal(forgedSourceReasonMatrix.qualified, false,
+    'matrix must reject re-signed row-level source reasons that contradict the terminal record');
+  assert.equal(forgedSourceReasonMatrix.cells[0].rawCalibratedMetricsBindingPass, false);
+
+  // Likewise, a newly unique observation ID must still match the exact ID
+  // inside the content-addressed terminal record.
+  const forgedObservationIdentity = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const nonBinaryOutcomeAudit = cell.nonBinaryOutcomeAudit.map((row, rowIndex) => {
+      if (rowIndex !== 0) return row;
+      const forged = { ...row, observationId: row.observationId + '-forged', rowSha256: null };
+      forged.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(forged);
+      return forged;
+    });
+    const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
+    const nonBinaryOutcomeSummary = {
+      drawOutcomeCount: nonBinaryOutcomeAudit.filter(row => row.outcomeType === 'draw').length,
+      otherNonBinaryOutcomeCount: nonBinaryOutcomeAudit.filter(row => row.outcomeType === 'non_binary').length,
+      totalNonBinaryOutcomeCount: nonBinaryOutcomeAudit.length,
+      nonBinaryRootClusterCount: new Set(nonBinaryOutcomeAudit.map(row => row.cluster)).size,
+      auditSha256: nonBinaryOutcomeAuditSha256
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return {
+      ...cell,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256,
+      sampleEvidence
+    };
+  });
+  const forgedObservationIdentityMatrix = gate.qualifyWprMatrixV2(forgedObservationIdentity);
+  assert.equal(forgedObservationIdentityMatrix.qualified, false,
+    'matrix must reject a re-signed observation ID that contradicts the terminal record');
+
+  // Re-sign a classification/source-result mismatch at the matrix boundary.
+  const forgedOutcomeClassification = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const nonBinaryOutcomeAudit = cell.nonBinaryOutcomeAudit.map((row, rowIndex) => {
+      if (rowIndex !== 0) return row;
+      const forged = { ...row, outcomeType: 'non_binary', rowSha256: null };
+      forged.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(forged);
+      return forged;
+    });
+    const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
+    const nonBinaryOutcomeSummary = {
+      drawOutcomeCount: nonBinaryOutcomeAudit.filter(row => row.outcomeType === 'draw').length,
+      otherNonBinaryOutcomeCount: nonBinaryOutcomeAudit.filter(row => row.outcomeType === 'non_binary').length,
+      totalNonBinaryOutcomeCount: nonBinaryOutcomeAudit.length,
+      nonBinaryRootClusterCount: new Set(nonBinaryOutcomeAudit.map(row => row.cluster)).size,
+      auditSha256: nonBinaryOutcomeAuditSha256
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return {
+      ...cell,
+      nonBinaryOutcomeAudit,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256,
+      sampleEvidence
+    };
+  });
+  const forgedOutcomeClassificationMatrix = gate.qualifyWprMatrixV2(forgedOutcomeClassification);
+  assert.equal(forgedOutcomeClassificationMatrix.qualified, false,
+    'matrix must reject a re-signed classification inconsistent with the immutable terminal result');
 
   const tamperedModelSelectionReceipt = cells.map((cell, index) => {
     if (index !== 0) return cell;
