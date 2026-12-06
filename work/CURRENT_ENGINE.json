@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r565_validated_pr105_draft_open_unmerged",
+  "status": "phase1_r566_validated_pr107_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -117,6 +117,16 @@
       "evidenceTier": "TIER1_SYNTHETIC_ENGINE_BOUNDARY_ONLY",
       "qualificationEligible": false,
       "rootAdmissionEnabled": false
+    },
+    "r566R190JudgmentBash5v5ScopeBoundary": {
+      "status": "passed_exact_pr107_head_ci",
+      "pullRequest": 107,
+      "headSha": "b49b947ee973a108df52dd72a1828804c0810a96",
+      "validationRunId": 47605092976,
+      "testPath": "tests/phase1-r566-r190-judgment-bash-5v5-scope-boundary.cjs",
+      "evidenceTier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
     }
   },
   "qualification": {
@@ -137,7 +147,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 with evidence-led class × mode × action × resource/availability accounting, then arbitrary-actor root coverage. Keep the 174-row action matrix at 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved until an exact class, mode, skill, resource and availability rule is supported by canonical or capture-derived evidence. The 72 rows without mode-scoped resource pairs remain unresolved, all six Heal rows remain unresolved, the three Sanctified Breach 1v1 rows remain unresolved, and the six Revive rows remain conditional. Do not infer class-resource mappings from reference kits or Tier 1 manifests. R565 bounds only explicit Heaven Mercy event-time applied amounts; it does not add a heal formula or target policy. Tier 0 roots remain 0; no pinned dataset, training, calibration, promotion, final-holdout qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 with evidence-led class × mode × action × resource/availability accounting, prioritizing the still-unresolved mode-scoped pairs and Heal rows. Preserve the locked 174-row classification at 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved until exact class, mode, skill, resource and availability rules are supported by canonical or capture-derived evidence. R188 solo Judgment Bash remains Oath=0 only; R190 team Judgment Bash remains Oath=25/50/75/100 on complete 5v5 only. Do not infer class-resource mappings from reference kits or Tier 1 synthetic manifests. R565 covers explicit Heaven Mercy event-time applied amounts only. Tier 0 roots remain 0; no pinned dataset, training, calibration, promotion, final-holdout qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1089,7 +1099,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Maintain the 174-row 0/6/90/78 baseline. After R565's explicit Heaven Mercy event-time boundary, inspect remaining rows for exact canonical/capture-derived class × mode × skill × resource/availability evidence. The 72 rows without mode-scoped resource pairs, six Heal rows and three Sanctified Breach 1v1 rows stay unresolved; six Revive rows stay conditional. Reference-kit membership and Tier 1 manifests do not establish mappings."
+        "next": "R566 now verifies the captured R190 Judgment Bash 5v5 Oath=25/50/75/100 boundary and keeps R188 solo Oath=0 separate. Continue exact evidence-led handling of remaining unresolved mode-scoped resource pairs and Heal rows; keep all unsupported pairs unresolved."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -4143,6 +4153,59 @@
         "smokeAndEquivalence": "passed including R565",
         "failClosedReleaseBuild": "passed",
         "legacyMonolith": "not part of committed repository workflow"
+      }
+    },
+    "r566R190JudgmentBash5v5ScopeBoundary": {
+      "schema": "veyra.phase1.r566_r190_judgment_bash_5v5_scope_boundary.v1",
+      "status": "validated_exact_pr107_head_ci",
+      "pullRequest": 107,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/107",
+      "branch": "work/phase1-r566-r190-judgment-bash-5v5-scope-boundary",
+      "testPath": "tests/phase1-r566-r190-judgment-bash-5v5-scope-boundary.cjs",
+      "capturedRule": {
+        "skill": "Judgment Bash",
+        "mode": "team/5v5",
+        "resource": "Oath",
+        "resourceMax": 100,
+        "supportedCurrentValues": [
+          25,
+          50,
+          75,
+          100
+        ],
+        "exactFiveCombatantsPerSide": true,
+        "fiveOpposingTargetCandidatesPerRoot": true
+      },
+      "separateR188SoloRule": {
+        "mode": "solo/1v1",
+        "resource": "Oath",
+        "before": 0,
+        "after": 25
+      },
+      "negativeControls": [
+        "5v5 Oath=0",
+        "1v1 Oath=25",
+        "wrong resource name",
+        "unsupported current value",
+        "wrong resource maximum",
+        "incomplete 4v5 roster"
+      ],
+      "tier": "TIER1_SYNTHETIC_ASSUMPTION_ONLY",
+      "actorLoadoutAuthenticated": false,
+      "classResourceMappingInferred": false,
+      "matrixClassificationChanged": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "codeHeadSha": "b49b947ee973a108df52dd72a1828804c0810a96",
+      "validation": {
+        "runId": 47605092976,
+        "conclusion": "success",
+        "repositoryPreflight": "passed",
+        "sourceHashes": "passed",
+        "deterministicBuilds": "passed",
+        "generatedHashesAndSyntax": "passed",
+        "smokeAndEquivalence": "passed including R566",
+        "failClosedReleaseBuild": "passed"
       }
     }
   }
