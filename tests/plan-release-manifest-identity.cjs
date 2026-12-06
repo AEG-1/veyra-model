@@ -234,6 +234,25 @@ try {
   }
   const validReceipt = JSON.parse(receiptBytes.toString('utf8'));
 
+  const missingTrainingArtifact = structuredClone(validReceipt);
+  delete missingTrainingArtifact.evidence.payload.trainingEvidence.checkpoint;
+  missingTrainingArtifact.evidence.payloadSha256 = canonicalSha256(missingTrainingArtifact.evidence.payload);
+  writeAndVerifyReceipt(missingTrainingArtifact);
+
+  const missingEvidenceFile = structuredClone(validReceipt);
+  missingEvidenceFile.evidenceArtifacts[0].path = 'evidence/not-present.json';
+  missingEvidenceFile.evidence.payload.evidenceArtifacts = structuredClone(missingEvidenceFile.evidenceArtifacts);
+  missingEvidenceFile.evidence.payloadSha256 = canonicalSha256(missingEvidenceFile.evidence.payload);
+  writeAndVerifyReceipt(missingEvidenceFile);
+
+  const tamperedEvidencePath = path.join(receiptRoot, validReceipt.evidenceArtifacts[0].path);
+  const originalEvidenceBytes = fs.readFileSync(tamperedEvidencePath);
+  fs.writeFileSync(tamperedEvidencePath, Buffer.from('tampered evidence bytes\\n'));
+  assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
+    ['completionClaimReceiptContractInvalid:training_complete'],
+    'the verifier reads and hashes the referenced evidence bytes, not only the outer receipt');
+  fs.writeFileSync(tamperedEvidencePath, originalEvidenceBytes);
+
   // Correct outer bytes are not sufficient: a non-receipt file must fail.
   writeAndVerifyReceipt({ claim: 'training_complete' });
 
@@ -460,7 +479,7 @@ runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = Numb
 // A fully satisfied internal dependency chain clears only the release guard; the
 // incomplete package still returns the documented "assembler not implemented"
 // status and emits nothing. Gate X remains independent and is intentionally false.
-runReleaseGuardFixture(null, 3, null);
+runReleaseGuardFixture(null, 2, 'completionClaimEvidenceValidatorUnavailable:policy_qualified');
 
 // A downstream gate flag cannot bypass its upstream gate and independently receipted claim.
 function markClaimNotPassed(fixture, claimName) {
