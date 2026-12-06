@@ -13,7 +13,7 @@ Complete and review the implementation-facing Product Architecture and Gate Map,
 
 ## Consolidated integration candidate
 
-**PR #141** is the single integration candidate, based on the current architecture/API/trust-flow head. It combines the WPR identity/receipt/release contracts, architecture/API/runtime trust-flow contracts, and the separate action-counterfactual versus terminal-match outcome path.
+**PR #141** is the single integration candidate, based directly on `main`. It combines the WPR identity/receipt/release contracts, architecture/API/runtime trust-flow contracts, and the separate action-counterfactual versus terminal-match outcome path.
 
 ```
 main
@@ -37,7 +37,7 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and the former c
 
 ## Current PR/CI handoff
 
-- **#141** — sole consolidated integration candidate on `work/plan06-final-integrated-architecture-wpr`, based on #132. It carries the complete §§4–5 architecture/API/evidence-lineage/runtime-trust work, WPR identity/receipt/gate contracts, and explicit counterfactual opponent-policy callback requirement. The current handoff commit also corrects `CURRENT_ENGINE.json` to keep active architecture priority, current next-work item and actual connected permission/tooling facts while preserving updated source registry and headless output identities. Live PR #141 metadata is the exact-head/CI authority; this file is a handoff, not a self-referential SHA ledger.
+- **#141** — sole consolidated integration candidate on `work/plan06-final-integrated-architecture-wpr`, now targeted directly at `main`. It carries the complete §§4–5 architecture/API/evidence-lineage/runtime-trust work, WPR identity/receipt/gate contracts, explicit counterfactual opponent-policy callback requirement and positive/negative synthetic-only callback canaries. Live PR #141 metadata is the exact-head/CI authority; this file is a handoff, not a self-referential SHA ledger.
 - Exact-head run [#47710083050](https://github.com/AEG-1/veyra-model/actions/runs/47710083050) passed preflight, 74-source integrity, deterministic builds and output hashes, then exposed the split-D gate overview. That was corrected to one Plan-level `D — source verification` row; D admission and closeout remain staged states in the machine-enforced dependency table.
 - Follow-up exact-head run [#47710816661](https://github.com/AEG-1/veyra-model/actions/runs/47710816661) passed preflight, source integrity and deterministic builds/output hashes, and the corrected single-D assertion passed. Smoke then found the WPR API-map table row had only three columns because inputs and outputs had been combined. The API row is now restored to four columns. Run [#47711089270](https://github.com/AEG-1/veyra-model/actions/runs/47711089270) passed gate-map, runtime-trust, architecture and API table parsing, then found the browser decision source entry `src/entry/player_decision_kernel_r508.js` missing from the UI/build component surface. The actual source path is now included in that component's inventory; the ownership test remains strict.
 - **#142** — closed as superseded after its callback-hardening delta was integrated into #141. The consolidated candidate rejects a missing/null `opponentPolicy` even when plausible policy ID/version/configuration and legal-provider metadata are supplied. Registered headless smoke now covers both rejection and a positive synthetic-only run that proves the explicit callback is invoked on the opponent continuation path. The source branch/history is retained; #141's exact-head CI is the sole validation target.
@@ -45,7 +45,7 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and the former c
 - **#138/#139/#132** — benchmark scope, runtime trust flow and API map source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 - **#120/#122/#131/#121/#130** — WPR identity, ancestry, gate-closure and receipt source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 
-All PRs remain drafts until #141 passes preflight, registered source/data integrity, deterministic builds/output hashes, full modular smoke/equivalence and fail-closed release check. Do not merge source PRs independently or reuse green ancestor runs.
+All PRs remain drafts until #141 passes preflight, registered source/data integrity, deterministic builds/output hashes and byte counts against `work/CURRENT_ENGINE.json`, full modular smoke/equivalence and fail-closed release check. Do not merge source PRs independently or reuse green ancestor runs.
 
 ## Qualification and governance blockers
 
