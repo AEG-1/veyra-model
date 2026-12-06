@@ -340,7 +340,8 @@ const evaluationManifest = {
   calibrationTouchedFinalTest: false,
   postHocBinSelection: false,
   rawAndCalibratedMetricsBothRequired: true,
-  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
+  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+  bootstrapSeedProtocol: 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 };
 function makeSplitManifest(rows, overrides = {}) {
   const core = {
@@ -811,6 +812,7 @@ function makeEvidenceRow(index, overrides = {}) {
     }
     const sampleEvidence = {
       status: 'valid',
+      bootstrapSeed: gate.bootstrapSeedForCell(populationId, matchMode),
       outcomeCount: predictionAudit.length,
       rootClusterCount: 20000,
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
@@ -845,7 +847,7 @@ function makeEvidenceRow(index, overrides = {}) {
       bootstrap: {
         method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
         missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
-        seed: 'matrix-fixture-' + populationId + '-' + matchMode,
+        seed: gate.bootstrapSeedForCell(populationId, matchMode),
         replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
         minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
         independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
@@ -862,6 +864,29 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
   assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGapAnyPreregisteredBin'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
+
+  const unregisteredBootstrapSeed = cells.map((cell, index) => index === 0 ? ({
+    ...cell,
+    bootstrap: { ...cell.bootstrap, seed: 'post-hoc-alternate-seed' }
+  }) : cell);
+  const unregisteredSeedMatrix = gate.qualifyWprMatrixV2(unregisteredBootstrapSeed);
+  assert.equal(unregisteredSeedMatrix.qualified, false,
+    'a nonempty but non-preregistered bootstrap seed must not support WPR confidence bounds');
+  assert.equal(unregisteredSeedMatrix.cells[0].bootstrapReceiptPass, false,
+    'the matrix gate must verify the exact cell-scoped seed rather than accepting any nonempty seed');
+
+  const rehashedUnregisteredSeed = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = { ...cell.sampleEvidence, bootstrapSeed: 'post-hoc-alternate-seed' };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence,
+      bootstrap: { ...cell.bootstrap, seed: 'post-hoc-alternate-seed' } };
+  });
+  const rehashedUnregisteredSeedMatrix = gate.qualifyWprMatrixV2(rehashedUnregisteredSeed);
+  assert.equal(rehashedUnregisteredSeedMatrix.qualified, false,
+    're-hashing caller-controlled evidence must not authorize a post-hoc bootstrap seed');
+  assert.equal(rehashedUnregisteredSeedMatrix.cells[0].bootstrapReceiptPass, false);
 
   const classFloorAttack = cells.map((cell, index) => {
     if (index !== 0) return cell;
