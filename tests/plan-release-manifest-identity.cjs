@@ -29,13 +29,55 @@ function canonicalValue(value) {
 function canonicalSha256(value) {
   return createHash('sha256').update(JSON.stringify(canonicalValue(value))).digest('hex');
 }
-function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId: name + '-fixture-1' }) {
+function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId: name + '-fixture-1' }, evidenceRoot = null) {
+  const evidenceArtifacts = [];
+  let evidencePayload = structuredClone(payload);
+
+  if (claim.value && claim.status === 'PASS' && evidenceRoot) {
+    const evidenceDirectory = path.join(evidenceRoot, 'evidence');
+    fs.mkdirSync(evidenceDirectory, { recursive: true });
+    const addArtifact = (key, body) => {
+      const artifactPath = 'evidence/' + name + '-' + key + '.json';
+      const bytes = Buffer.from(JSON.stringify(body) + '\\n');
+      fs.writeFileSync(path.join(evidenceRoot, artifactPath), bytes);
+      const artifact = {
+        path: artifactPath,
+        sha256: createHash('sha256').update(bytes).digest('hex')
+      };
+      evidenceArtifacts.push(artifact);
+      return artifact;
+    };
+
+    if (name === 'training_complete') {
+      const trainingEvidence = {
+        dataSplitManifest: addArtifact('data-split-manifest', { immutable: true, fixture: name }),
+        trainingConfiguration: addArtifact('training-configuration', { fixture: name }),
+        trainingLog: addArtifact('training-log', { completed: true, fixture: name }),
+        checkpoint: addArtifact('checkpoint', { checkpointFixture: name }),
+        optimizerState: null,
+        schedulerState: null
+      };
+      evidencePayload = {
+        ...evidencePayload,
+        trainingEvidence,
+        finalArtifactHashes: structuredClone(claim.artifactHashes),
+        evidenceArtifacts: structuredClone(evidenceArtifacts)
+      };
+    } else {
+      addArtifact('unqualified-fixture', { fixture: name });
+      evidencePayload = {
+        ...evidencePayload,
+        evidenceArtifacts: structuredClone(evidenceArtifacts)
+      };
+    }
+  }
+
   const evidence = {
     schema: 'veyra.plan06.completion_evidence.' + name + '.v1',
     claimName: name,
     artifactHashes: structuredClone(claim.artifactHashes),
-    payload,
-    payloadSha256: canonicalSha256(payload)
+    payload: evidencePayload,
+    payloadSha256: canonicalSha256(evidencePayload)
   };
   const receipt = {
     schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
@@ -45,6 +87,7 @@ function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId
     planSha256: claim.artifactHashes.plan,
     engineSha256: claim.artifactHashes.engine,
     artifactHashes: structuredClone(claim.artifactHashes),
+    evidenceArtifacts,
     evidence
   };
   return Buffer.from(JSON.stringify(receipt));
@@ -172,7 +215,7 @@ try {
   receiptClaim.training_complete.value = true;
   receiptClaim.training_complete.status = 'PASS';
   receiptClaim.training_complete.receiptPath = receiptPath;
-  const receiptBytes = createCompletionReceiptBytes('training_complete', receiptClaim.training_complete);
+  const receiptBytes = createCompletionReceiptBytes('training_complete', receiptClaim.training_complete, undefined, receiptRoot);
   fs.writeFileSync(absoluteReceiptPath, receiptBytes);
   receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(receiptBytes).digest('hex');
 
@@ -239,7 +282,7 @@ try {
   failedReceiptClaim.training_complete.receiptPath = receiptPath;
   const failedReceiptBytes = createCompletionReceiptBytes(
     'training_complete', failedReceiptClaim.training_complete,
-    { failureCode: 'prerequisite_missing', diagnosticId: 'training-fixture-failure-1' }
+    { failureCode: 'prerequisite_missing', diagnosticId: 'training-fixture-failure-1' }, receiptRoot
   );
   fs.writeFileSync(absoluteReceiptPath, failedReceiptBytes);
   failedReceiptClaim.training_complete.receiptSha256 =
@@ -332,7 +375,7 @@ function createReleaseGuardFixture() {
     const receiptBytes = createCompletionReceiptBytes(name, claims[name], {
       fixtureEvidenceId: name + '-release-guard-fixture',
       independentlyVerified: true
-    });
+    }, fixtureRoot);
     fs.writeFileSync(path.join(fixtureRoot, receiptPath), receiptBytes);
     Object.assign(claims[name], {
       receiptPath,
