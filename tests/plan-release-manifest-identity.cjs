@@ -559,20 +559,46 @@ function markClaimNotPassed(fixture, claimName) {
     receiptSha256: null
   });
 }
-for (const prerequisite of [
+
+function markClaimsPassing(fixture, claimNames) {
+  for (const name of claimNames) {
+    Object.assign(fixture.manifest.completionClaims[name], {
+      value: true,
+      status: 'PASS'
+    });
+  }
+}
+const gateQClaims = [
   'policy_qualified',
   'synthetic_strength_qualified',
   'wpr_qualified',
   'final_engine_qualified'
-]) {
-  runReleaseGuardFixture(f => markClaimNotPassed(f, prerequisite), 2,
-    'gateDependencyMissing:gateQ:' + prerequisite);
+];
+for (const prerequisite of gateQClaims) {
+  runReleaseGuardFixture(f => {
+    markClaimsPassing(f, gateQClaims.filter(name => name !== prerequisite));
+    markClaimNotPassed(f, prerequisite);
+  }, 2, 'gateDependencyMissing:gateQ:' + prerequisite);
 }
 
 // §9 training_complete remains independent; it is not an extra Gate Q prerequisite
 // beyond Plan 06 §5's A + B Stage 1 + C sequence.
-runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 2,
-  'gateDependencyMissing:gateQ:policy_qualified');
+{
+  const claimsWithoutTraining = {
+    training_complete: { value: false, status: 'NOT_RUN' },
+    policy_qualified: { value: true, status: 'PASS' },
+    synthetic_strength_qualified: { value: true, status: 'PASS' },
+    wpr_qualified: { value: true, status: 'PASS' },
+    final_engine_qualified: { value: true, status: 'PASS' },
+    production_ready: { value: true, status: 'PASS' },
+    source_verified: { value: true, status: 'PASS' },
+    strategic_move_elo_qualified: { value: true, status: 'PASS' },
+    production_activated: { value: true, status: 'PASS' }
+  };
+  assert.deepEqual(collectGateDependencyBlockers({
+    gateQ: true, gateP: true, gateDAdmission: true, gateD: true, gateE: true
+  }, claimsWithoutTraining), [], 'training_complete is not an additional Q/P/D/E dependency');
+}
 
 // A completed D admission is a valid intermediate state before Stage 2 and D closeout.
 {
@@ -650,6 +676,7 @@ runReleaseGuardFixture(f => {
   f.manifest.qualification.gateQ = false;
 }, 2, 'gateDependencyMissing:gateP:gateQ');
 runReleaseGuardFixture(f => {
+  markClaimsPassing(f, gateQClaims);
   markClaimNotPassed(f, 'production_ready');
 }, 2, 'gateDependencyMissing:gateP:production_ready');
 
@@ -659,9 +686,12 @@ runReleaseGuardFixture(f => {
   f.manifest.qualification.gateP = false;
 }, 2, 'gateDependencyMissing:gateDAdmission:gateP');
 runReleaseGuardFixture(f => {
+  markClaimsPassing(f, [...gateQClaims, 'production_ready']);
   markClaimNotPassed(f, 'source_verified');
 }, 2, 'gateDependencyMissing:gateDAdmission:source_verified');
 runReleaseGuardFixture(f => {
+  markClaimsPassing(f, [...gateQClaims, 'production_ready', 'source_verified',
+    'strategic_move_elo_qualified']);
   f.manifest.qualification.gateDAdmission = false;
 }, 2, 'claimDependencyMissing:strategic_move_elo_qualified:gateDAdmission');
 runReleaseGuardFixture(f => {
@@ -669,6 +699,7 @@ runReleaseGuardFixture(f => {
   markClaimNotPassed(f, 'strategic_move_elo_qualified');
 }, 2, 'gateDependencyMissing:gateD:gateDAdmission');
 runReleaseGuardFixture(f => {
+  markClaimsPassing(f, [...gateQClaims, 'production_ready', 'source_verified']);
   markClaimNotPassed(f, 'strategic_move_elo_qualified');
 }, 2, 'gateDependencyMissing:gateD:strategic_move_elo_qualified');
 
