@@ -278,6 +278,49 @@ try {
   wrongStatus.status = 'FAILED';
   writeAndVerifyReceipt(wrongStatus);
 
+  const missingEvidenceArtifacts = structuredClone(validReceipt);
+  missingEvidenceArtifacts.evidenceArtifacts = [];
+  writeAndVerifyReceipt(missingEvidenceArtifacts);
+
+  const missingSplitManifest = structuredClone(validReceipt);
+  delete missingSplitManifest.evidence.payload.dataSplitManifestSha256;
+  missingSplitManifest.evidence.payloadSha256 = canonicalSha256(missingSplitManifest.evidence.payload);
+  writeAndVerifyReceipt(missingSplitManifest);
+
+  const wrongTrainingPayloadSchema = structuredClone(validReceipt);
+  wrongTrainingPayloadSchema.evidence.payload.schema = 'veyra.plan06.training_complete.evidence.v0';
+  wrongTrainingPayloadSchema.evidence.payloadSha256 = canonicalSha256(wrongTrainingPayloadSchema.evidence.payload);
+  writeAndVerifyReceipt(wrongTrainingPayloadSchema);
+
+  // A non-empty, correctly hashed payload is not sufficient for a claim that
+  // has no implemented gate-specific PASS evidence validator.
+  const unsupportedPassClaims = structuredClone(release.completionClaims);
+  const policyClaim = unsupportedPassClaims.policy_qualified;
+  policyClaim.value = true;
+  policyClaim.status = 'PASS';
+  policyClaim.receiptPath = 'receipts/policy-qualified.json';
+  const policyEvidencePath = 'evidence/policy-qualified.bin';
+  const policyEvidenceBytes = Buffer.from('policy evidence fixture');
+  fs.writeFileSync(path.join(receiptRoot, policyEvidencePath), policyEvidenceBytes);
+  const policyEvidenceRef = {
+    path: policyEvidencePath,
+    sha256: createHash('sha256').update(policyEvidenceBytes).digest('hex')
+  };
+  const policyPayload = {
+    schema: 'veyra.plan06.policy_qualified.evidence.v1',
+    artifactHashes: structuredClone(policyClaim.artifactHashes),
+    evidenceArtifacts: [policyEvidenceRef],
+    fixtureEvidenceId: 'not-a-gate-verifier'
+  };
+  const policyReceiptBytes = createCompletionReceiptBytes(
+    'policy_qualified', policyClaim, policyPayload, [policyEvidenceRef]
+  );
+  fs.writeFileSync(path.join(receiptRoot, policyClaim.receiptPath), policyReceiptBytes);
+  policyClaim.receiptSha256 = createHash('sha256').update(policyReceiptBytes).digest('hex');
+  assert.deepEqual(verifyCompletionClaimReceipts(unsupportedPassClaims, receiptRoot),
+    ['completionClaimReceiptContractInvalid:policy_qualified'],
+    'unsupported gate claims cannot pass on a generic evidence envelope');
+
   const failedReceiptClaim = structuredClone(release.completionClaims);
   failedReceiptClaim.training_complete.status = 'FAILED';
   failedReceiptClaim.training_complete.receiptPath = receiptPath;
@@ -331,6 +374,32 @@ try {
   assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
     ['completionClaimReceiptContractInvalid:training_complete'],
     'malformed UTF-8 must fail even when the raw receipt digest matches');
+
+  // Re-signing the outer receipt cannot conceal evidence-file tampering.
+  fs.writeFileSync(path.join(receiptRoot, validReceipt.evidenceArtifacts[0].path), 'tampered evidence bytes');
+  writeAndVerifyReceipt(validReceipt);
+
+  // A referenced evidence file must remain inside the repository tree, even
+  // when its outer receipt and payload are both re-signed.
+  const outsideEvidenceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-evidence-'));
+  try {
+    const outsideEvidencePath = path.join(outsideEvidenceRoot, 'outside.bin');
+    const outsideEvidenceBytes = Buffer.from('outside evidence');
+    fs.writeFileSync(outsideEvidencePath, outsideEvidenceBytes);
+    const evidenceSymlink = path.join(receiptRoot, 'evidence', 'outside.bin');
+    fs.symlinkSync(outsideEvidencePath, evidenceSymlink);
+    const escapingEvidence = structuredClone(validReceipt);
+    const outsideRef = {
+      path: 'evidence/outside.bin',
+      sha256: createHash('sha256').update(outsideEvidenceBytes).digest('hex')
+    };
+    escapingEvidence.evidenceArtifacts = [outsideRef];
+    escapingEvidence.evidence.payload.evidenceArtifacts = [outsideRef];
+    escapingEvidence.evidence.payloadSha256 = canonicalSha256(escapingEvidence.evidence.payload);
+    writeAndVerifyReceipt(escapingEvidence);
+  } finally {
+    fs.rmSync(outsideEvidenceRoot, { recursive: true, force: true });
+  }
 
   const outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-receipt-'));
   try {
