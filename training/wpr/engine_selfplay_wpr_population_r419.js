@@ -806,6 +806,7 @@
             || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
             || row.populationId !== populationId || row.matchMode !== matchMode
             || !isRecord(row.terminalOutcome)
+            || row.terminalOutcome.observationId !== row.observationId
             || row.terminalOutcome.reasonCode !== row.reasonCode
             || row.terminalOutcome.decisive !== false
             || typeof row.terminalOutcome.result !== 'string'
