@@ -872,6 +872,8 @@ function validateCellEvidence(input) {
     'finalTestRootHashes'
   ];
   const base = {
+    artifactHashes: { ...artifactHashes },
+    populationDomainContract: domainContract,
     classRosterContract,
     trainingClusters: ['training-root'],
     modelSelectionClusters: ['model-selection-root'],
