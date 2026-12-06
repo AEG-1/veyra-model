@@ -70,7 +70,7 @@ PR #122 is a focused child of the current PR #120 controller-topology/split-mani
 
 This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked. PR #120 is stacked on PR #113; PR #104 remains the sole main-based integration lane.
 
-Latest CI validation for PR #120 head `423c8dad8960d58e3f081b2e412a472d35d5fd54` is [run #1526](https://github.com/AEG-1/veyra-model/actions/runs/47609860028) (queued). Job summary: [].
+Latest validation recorded for the previous PR #120 head `e3b45a65214f2a20a993855dbdc955e44c3771c9`: [run #1531](https://github.com/AEG-1/veyra-model/actions/runs/47609904766) (in progress at last status update). The current PR #120 head has since advanced to `bed92063b7c2e8f97283e7ddcea33ae671b98203`; that newer head has not yet been validated in this status record.
 
 ## Evidence-tier scheduling
 
