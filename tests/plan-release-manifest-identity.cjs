@@ -628,4 +628,4 @@ runReleaseGuardFixture(f => {
 // External near-SOTA is Gate X: it is never an internal activation prerequisite.
 runReleaseGuardFixture(f => {
   markClaimNotPassed(f, 'external_near_sota_qualified');
-}, 3, null);
+}, 2, 'completionClaimEvidenceValidatorUnavailable:policy_qualified');
