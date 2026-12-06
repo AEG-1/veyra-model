@@ -69,7 +69,7 @@ The WPR population-domain contract fixes the roster-controller composition by mo
 | Engine + game-managed teammates vs Defense AI | 1 Engine + 0 game-managed teammates vs 1 game-managed defender; the teammate-controller identity remains bound even with no teammate slots | 1 Engine + 4 game-managed teammates vs 5 game-managed defenders |
 | Engine vs Engine | 1 Engine vs 1 Engine | 5 Engine vs 5 Engine |
 
-These are controller-slot counts, not alive-unit counts. The starting-alive counts are bound separately and may describe a partial-alive state without changing the roster/controller contract. WPR must reject a population receipt whose counts, mode or controller identities do not match its declared cell.
+These are controller-slot counts, not alive-unit counts. The starting-alive counts are bound separately and may describe a partial-alive state without changing the roster/controller contract. Player-controlled slots are excluded from all three canonical populations; human choices remain observations, not Engine-policy decisions or optimal-action labels. WPR must reject a population receipt whose counts, mode or controller identities do not match its declared cell. The game-managed teammate policy identity is bound as a complete ID/version/configuration-hash tuple, including the hybrid 1v1 cell where there are zero teammate slots.
 
 Each configuration applies independently in 1v1 and 5v5. The population contract must identify the controller assignment for every actor relevant to the match; generic labels such as `Engine`, `AI` or `teammate` are insufficient to reconstruct provenance.
 
