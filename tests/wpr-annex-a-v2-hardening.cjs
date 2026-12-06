@@ -1755,6 +1755,34 @@ function validateCellEvidence(input) {
       populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_CLASS_ROSTER_CONTRACT_INVALID',
     're-signing a non-binary row cannot substitute an incomplete class/roster body');
+
+    const wrongPopulationNonBinary = {
+      ...nonBinaryRows[0],
+      populationDomainContractSha256: '0'.repeat(64),
+      rowSha256: null
+    };
+    wrongPopulationNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(wrongPopulationNonBinary);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([wrongPopulationNonBinary], {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+      artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
+    }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
+    're-signing a non-binary row cannot substitute its population-domain digest');
+
+    const wrongArtifactNonBinary = {
+      ...nonBinaryRows[0],
+      artifactHashes: { ...nonBinaryRows[0].artifactHashes, dataManifest: '9'.repeat(64) },
+      rowSha256: null
+    };
+    wrongArtifactNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(wrongArtifactNonBinary);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([wrongArtifactNonBinary], {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+      artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
+    }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
+    're-signing a non-binary row cannot substitute a Plan §7.1 data-manifest identity');
     const nonBinary = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryRows, {
       binaryRows: [binaryRoot],
       populationId: 'engine_vs_defense_ai',
