@@ -778,6 +778,9 @@
           'WPR_V2_NONBINARY_AUDIT_MISSING');
       }
       const observationIds = new Set(binaryRows.map(row => row.observationId));
+      const terminalOutcomeHashes = new Set(binaryRows
+        .map(row => normalizeV2Sha256(row.terminalOutcomeSha256))
+        .filter(isV2Sha256));
       const clusterRoots = new Map();
       const rootClusters = new Map();
       for (const row of binaryRows) {
@@ -821,6 +824,11 @@
         }
         observationIds.add(row.observationId);
         const outcomeHash = normalizeV2Sha256(row.terminalOutcomeSha256);
+        if (terminalOutcomeHashes.has(outcomeHash)) {
+          fail(`V2 non-binary terminal outcome digest ${outcomeHash} is duplicated across binary/non-binary rows`,
+            'WPR_V2_NONBINARY_TERMINAL_OUTCOME_DUPLICATED');
+        }
+        terminalOutcomeHashes.add(outcomeHash);
         const rootSha256 = normalizeV2Sha256(row.rootSha256);
         const priorRoot = clusterRoots.get(row.cluster);
         const priorCluster = rootClusters.get(rootSha256);
