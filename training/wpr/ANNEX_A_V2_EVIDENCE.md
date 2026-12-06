@@ -109,13 +109,20 @@ Pass these exact declarations in \`evaluationManifest\`:
   postHocBinSelection: false,
   rawAndCalibratedMetricsBothRequired: true,
   bootstrapMissingClassMethod:
-    'reject_and_redraw_whole_root_clusters_until_both_classes'
+    'reject_and_redraw_whole_root_clusters_until_both_classes',
+  bootstrapSeedProtocol:
+    'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 }
 \`\`\`
 
 The final bootstrap is a deterministic, whole-root-cluster resample with
-20,000 accepted replicates. A draw that lacks either outcome class is rejected
-and redrawn as a whole-root sample. A replicate with nonconvergent calibration
+20,000 accepted replicates. Its seed is fixed before final-holdout evaluation by
+the declared protocol: `veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1:<populationId>:<matchMode>`.
+The six cells therefore receive six distinct, reproducible seeds. The evaluator
+rejects caller-selected alternate seeds, stores the seed in the cell evidence
+binding, and the matrix gate verifies the exact cell-scoped seed. Do not sweep
+seeds or select a favorable bootstrap realization. A draw that lacks either
+outcome class is rejected and redrawn as a whole-root sample. A replicate with nonconvergent calibration
 diagnostics or an undefined metric fails the interval computation rather than
 being silently discarded. The bootstrap output records its seed, attempted
 draws, class-deficient redraws, accepted replicates, and intervals. The six-cell
