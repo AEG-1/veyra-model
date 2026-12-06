@@ -728,6 +728,15 @@
       'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
       'averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
     ]);
+    const V2_WPR_BOOTSTRAP_SEED_PROTOCOL = 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1';
+    function v2BootstrapSeedForCell(populationId, matchMode) {
+      if (!['engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'].includes(populationId)
+          || !['1v1','5v5'].includes(matchMode)) {
+        fail('V2 bootstrap seed requires one of the six canonical WPR population cells',
+          'WPR_V2_BOOTSTRAP_SEED_DOMAIN_INVALID');
+      }
+      return `${V2_WPR_BOOTSTRAP_SEED_PROTOCOL}:${populationId}:${matchMode}`;
+    }
     const isV2Sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
     function validateV2WprRows(inputRows, epsilon = 1e-6) {
@@ -742,13 +751,33 @@
         if (typeof row.cluster !== 'string' || !row.cluster.trim()) {
           fail(`V2 WPR row ${index} requires an independent root-cluster identity`, 'WPR_V2_CLUSTER_MISSING');
         }
-        const unclippedP = Number.isFinite(row.unclippedP) ? row.unclippedP : row.p;
-        if (unclippedP < 0 || unclippedP > 1) {
-          fail(`V2 WPR row ${index} unclipped prediction must be in [0,1]`, 'WPR_V2_ROW_INVALID');
+        const hasUnclippedProbability = Object.hasOwn(row, 'unclippedP');
+        if (hasUnclippedProbability
+            && (!Number.isFinite(row.unclippedP) || row.unclippedP < 0 || row.unclippedP > 1)) {
+          fail(`V2 WPR row ${index} has an explicitly supplied unclipped probability that is not finite in [0,1]`,
+            'WPR_V2_UNCLIPPED_PROBABILITY_INVALID');
         }
-        return { ...row, p: Math.min(1 - epsilon, Math.max(epsilon, unclippedP)),
-          unclippedP, probabilityWasClipped: row.probabilityWasClipped === true
-            || unclippedP < epsilon || unclippedP > 1 - epsilon, cluster: row.cluster };
+        const unclippedP = hasUnclippedProbability ? row.unclippedP : row.p;
+        const clippedP = Math.min(1 - epsilon, Math.max(epsilon, unclippedP));
+        const shouldBeClipped = unclippedP < epsilon || unclippedP > 1 - epsilon;
+        const hasClippingFlag = Object.hasOwn(row, 'probabilityWasClipped');
+        if (hasClippingFlag && typeof row.probabilityWasClipped !== 'boolean') {
+          fail(`V2 WPR row ${index} clipping flag must be boolean when supplied`,
+            'WPR_V2_CLIPPING_FLAG_INVALID');
+        }
+        if (hasClippingFlag && row.probabilityWasClipped !== shouldBeClipped) {
+          fail(`V2 WPR row ${index} clipping flag does not agree with its unclipped probability`,
+            'WPR_V2_CLIPPING_AUDIT_MISMATCH');
+        }
+        if (hasUnclippedProbability && !hasClippingFlag && row.p !== unclippedP) {
+          fail(`V2 WPR row ${index} p and explicit unclippedP values disagree`,
+            'WPR_V2_UNCLIPPED_PROBABILITY_MISMATCH');
+        }
+        if (hasUnclippedProbability && hasClippingFlag && row.p !== clippedP) {
+          fail(`V2 WPR row ${index} normalized p does not match its unclipped probability and clipping flag`,
+            'WPR_V2_CLIPPED_PROBABILITY_MISMATCH');
+        }
+        return { ...row, p: clippedP, unclippedP, probabilityWasClipped: shouldBeClipped, cluster: row.cluster };
       });
     }
 
@@ -1305,6 +1334,14 @@
       }
       Pipeline.validateWprCalibrationArtifact(calibrationArtifact);
       if (!Array.isArray(rows) || !rows.length) fail('V2 final holdout rows are required', 'WPR_V2_ROWS_REQUIRED');
+      for (let index = 0; index < rows.length; index++) {
+        const original = rows[index];
+        if (isRecord(original) && Object.hasOwn(original, 'unclippedP')
+            && (!Number.isFinite(original.unclippedP) || original.unclippedP !== original.p)) {
+          fail(`V2 final holdout row ${index} has contradictory p and unclippedP values`,
+            'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
+        }
+      }
       const observationIds = new Set();
       const terminalOutcomeHashes = new Set();
       const clusterByRootHash = new Map();
@@ -1374,7 +1411,8 @@
             'WPR_V2_RAW_PREDICTION_MISMATCH');
         }
         const expectedCalibratedProbability = applyCalibration(modelRawProbability, calibrationArtifact);
-        const recordedCalibratedProbability = Number.isFinite(original.unclippedP) ? original.unclippedP : original.p;
+        const recordedCalibratedProbability = Object.hasOwn(original, 'unclippedP')
+          ? original.unclippedP : original.p;
         if (!Number.isFinite(expectedCalibratedProbability)
             || Math.abs(expectedCalibratedProbability - recordedCalibratedProbability) > 1e-12) {
           fail(`V2 final holdout row ${index} calibrated probability does not reproduce from the bound calibrator`,
@@ -1413,7 +1451,8 @@
         calibrationTouchedFinalTest: false,
         postHocBinSelection: false,
         rawAndCalibratedMetricsBothRequired: true,
-        bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
+        bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+        bootstrapSeedProtocol: V2_WPR_BOOTSTRAP_SEED_PROTOCOL
       };
       for (const [key, expected] of Object.entries(requiredManifestFlags)) {
         if (evaluationManifest?.[key] !== expected) fail(`V2 evaluation manifest flag ${key} must equal ${expected}`, 'WPR_V2_EVALUATION_MANIFEST_INVALID');
@@ -1427,8 +1466,13 @@
     }
 
     function evaluateWprCellV2(input, { bootstrapReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates,
-      bootstrapSeed = 'veyra-locked05-wpr-v2-final-holdout' } = {}) {
+      bootstrapSeed } = {}) {
       const evidence = validateWprCellEvidenceV2(input);
+      const expectedBootstrapSeed = v2BootstrapSeedForCell(evidence.populationId, evidence.matchMode);
+      if (bootstrapSeed !== undefined && bootstrapSeed !== expectedBootstrapSeed) {
+        fail('V2 final WPR bootstrap seed must match the preregistered cell-scoped seed protocol',
+          'WPR_V2_BOOTSTRAP_SEED_NOT_PREREGISTERED');
+      }
       const subgroupEvidence = evaluateWprSubgroupsV2({ predeclaredStrataIds: input.predeclaredStrataIds,
         subgroups: input.subgroups, subgroupManifest: input.subgroupManifest,
         finalHoldoutRows: evidence.rows, finalHoldoutSplitSha256: evidence.splitManifest.sha256 });
@@ -1449,7 +1493,9 @@
         fail('V2 final holdout must support all 20/50 adaptive equal-frequency bins without splitting equal predictions',
           'WPR_V2_ADAPTIVE_BIN_COUNT_INSUFFICIENT');
       }
-      const bootstrap = clusterBootstrapWprV2(evidence.rows, { replicates: bootstrapReplicates, seed: bootstrapSeed });
+      const bootstrap = clusterBootstrapWprV2(evidence.rows, {
+        replicates: bootstrapReplicates, seed: expectedBootstrapSeed
+      });
       const bootstrapComplete = bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
         && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
         && V2_WPR_METRIC_KEYS.every(key => bootstrap.intervals[key]
@@ -1477,6 +1523,7 @@
         featureSchemaSha256: evidence.artifactHashes.featureSchema,
         splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
         calibrationBindingSha256: evidence.calibrationBindingSha256,
+        bootstrapSeed: expectedBootstrapSeed,
         observationIdsSha256: canonicalSha(evidence.rows.map(row => row.observationId)),
         rowDigestsSha256: canonicalSha(evidence.rows.map(row => row.rowSha256)),
         terminalOutcomeDigestsSha256: canonicalSha(evidence.rows.map(row => row.terminalOutcomeSha256)),
@@ -1806,9 +1853,9 @@
     }
 
     function verifyWprBootstrapReceiptV2(bootstrap, expectedIndependentRootClusters,
-      expectedInputRowsSha256, expectedReceiptSha256) {
+      expectedInputRowsSha256, expectedReceiptSha256, expectedSeed) {
       const requiredReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates;
-      if (!isRecord(bootstrap)
+      if (!isRecord(bootstrap) || bootstrap.seed !== expectedSeed
           || bootstrap.schema !== V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA
           || bootstrap.rngSchema !== V2_WPR_BOOTSTRAP_RNG_SCHEMA
           || !Number.isFinite(bootstrap.epsilon) || bootstrap.epsilon <= 0
@@ -1873,7 +1920,8 @@
         predictionAuditSha256: sampleEvidence?.predictionAuditSha256,
         rawMetricsSha256: sampleEvidence?.rawMetricsSha256,
         calibratedMetricsSha256: sampleEvidence?.calibratedMetricsSha256,
-        bootstrapReceiptSha256: sampleEvidence?.bootstrapReceiptSha256
+        bootstrapReceiptSha256: sampleEvidence?.bootstrapReceiptSha256,
+        bootstrapSeed: sampleEvidence?.bootstrapSeed
       });
     }
 
@@ -1882,8 +1930,9 @@
       const audit = cell?.predictionAudit;
       const rawMetrics = cell?.rawMetrics;
       const calibratedMetrics = cell?.calibratedMetrics;
-      if (!isRecord(sample) || sample.status !== 'valid' || !Array.isArray(audit)
-          || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
+      if (!isRecord(sample) || sample.status !== 'valid'
+          || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
+          || !Array.isArray(audit) || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
           || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
           || canonicalSha(cell.metrics) !== canonicalSha(calibratedMetrics)
           || canonicalSha(rawMetrics) !== sample.rawMetricsSha256
@@ -2093,7 +2142,8 @@
         }
         bootstrapReceiptByCell.set(cellKey,
           verifyWprBootstrapReceiptV2(cell.bootstrap, cell.sampleEvidence?.rootClusterCount,
-            expectedBootstrapInputSha256, cell.sampleEvidence?.bootstrapReceiptSha256));
+            expectedBootstrapInputSha256, cell.sampleEvidence?.bootstrapReceiptSha256,
+            v2BootstrapSeedForCell(cell.populationId, cell.matchMode)));
         const matrixEvidence = verifyWprMatrixCellEvidenceV2(cell);
         matrixEvidenceByCell.set(cellKey, matrixEvidence);
         const sampleEvidenceValid = matrixEvidence.valid
@@ -2192,6 +2242,8 @@
       evaluateWprPopulation,
       createWprPopulationEvaluator,
       v2Thresholds: V2_WPR_THRESHOLDS,
+      v2BootstrapSeedProtocol: V2_WPR_BOOTSTRAP_SEED_PROTOCOL,
+      v2BootstrapSeedForCell,
       summarizeWprMetricsV2,
       clusterBootstrapWprV2,
       bootstrapInputRowsSha256V2,
