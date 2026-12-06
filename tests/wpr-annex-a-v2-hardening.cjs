@@ -583,6 +583,8 @@ const artifactHashes = {
 };
 const frozenModel = { modelSha256: artifactHashes.wpr, featureNames: ['rawProbability'] };
 const baseArtifactHashes = artifactHashes;
+const domainContractSha256 = domain.sha256;
+const classRosterContractSha256 = digest(classRosterContract);
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
 const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
@@ -739,7 +741,9 @@ function makeEvidenceRow(index, overrides = {}) {
     cluster: 'root-' + index,
     classId: 'Archer',
     classRosterContract,
+    classRosterContractSha256,
     populationDomainContract: domainContract,
+    populationDomainContractSha256: domainContractSha256,
     subgroupDimensions: {
       classId: 'Archer',
       rosterSize: 1,
@@ -1059,7 +1063,9 @@ function validateCellEvidence(input) {
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
         classRosterContract,
+        classRosterContractSha256,
         populationDomainContract: domainContract,
+        populationDomainContractSha256: domainContractSha256,
         sourceOutcome,
         reasonCode,
         artifactHashes: { ...artifactHashes },
@@ -1689,7 +1695,9 @@ function validateCellEvidence(input) {
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
         classRosterContract,
+        classRosterContractSha256,
         populationDomainContract: domainContract,
+        populationDomainContractSha256: domainContractSha256,
         sourceOutcome,
         reasonCode,
         artifactHashes: nonBinaryArtifactHashes,
@@ -1951,7 +1959,9 @@ function validateCellEvidence(input) {
         outcomeType, sourceOutcome, reasonCode,
         artifactHashes: sampleEvidence.artifactHashes,
         populationDomainContract: sampleEvidence.populationDomainContract,
+        populationDomainContractSha256: digest(sampleEvidence.populationDomainContract),
         classRosterContract,
+        classRosterContractSha256: digest(classRosterContract),
         rowSha256: null
       };
       row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
