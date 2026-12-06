@@ -1245,6 +1245,23 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
   assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
+
+  const missingReceiptSamples = cells.map((cell, index) => index === 0 ? ({
+    ...cell, bootstrap: { ...cell.bootstrap, samples: undefined }
+  }) : cell);
+  let missingSamplesMatrix;
+  assert.doesNotThrow(() => { missingSamplesMatrix = gate.qualifyWprMatrixV2(missingReceiptSamples); },
+    'a malformed receipt with no sample container must fail closed without throwing');
+  assert.equal(missingSamplesMatrix.qualified, false);
+  assert.equal(missingSamplesMatrix.cells[0].bootstrapReceiptPass, false);
+  const missingReceiptIntervals = cells.map((cell, index) => index === 0 ? ({
+    ...cell, bootstrap: { ...cell.bootstrap, intervals: undefined }
+  }) : cell);
+  let missingIntervalsMatrix;
+  assert.doesNotThrow(() => { missingIntervalsMatrix = gate.qualifyWprMatrixV2(missingReceiptIntervals); },
+    'a malformed receipt with no interval container must fail closed without throwing');
+  assert.equal(missingIntervalsMatrix.qualified, false);
+  assert.equal(missingIntervalsMatrix.cells[0].bootstrapReceiptPass, false);
   assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGapAnyPreregisteredBin'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
 
