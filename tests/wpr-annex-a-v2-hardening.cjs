@@ -285,6 +285,61 @@ const model = {
   assert.deepEqual(first.intervals, second.intervals, 'cluster bootstrap must be deterministic for a frozen seed');
   assert.equal(first.replicatesRequested, 24);
   assert.equal(first.independentRootClusters, 20);
+  assert.equal(first.computation, 'exact_integer_whole_root_multiplicity_score_groups_v1');
+
+  // Reference the pre-optimization algorithm directly: draw whole roots in
+  // the same sorted order, materialize their duplicated rows, and score each
+  // accepted replicate with the ordinary row-wise summary. Integer root
+  // multiplicity aggregation must reproduce those same bootstrap samples.
+  function makeReferenceRng(seedText) {
+    const hex = digest(String(seedText)).slice(0, 8);
+    let state = parseInt(hex, 16) >>> 0;
+    return function random() {
+      state = (state + 0x6D2B79F5) >>> 0;
+      let value = state;
+      value = Math.imul(value ^ (value >>> 15), value | 1);
+      value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const referenceClusters = new Map();
+  for (const row of rows) {
+    if (!referenceClusters.has(row.cluster)) referenceClusters.set(row.cluster, []);
+    referenceClusters.get(row.cluster).push(row);
+  }
+  const orderedReferenceClusters = [...referenceClusters.keys()].sort();
+  const referenceRandom = makeReferenceRng('test-seed');
+  const referenceSamples = Object.fromEntries(Object.keys(first.samples).map(key => [key, []]));
+  let referenceAttempts = 0, referenceClassDeficient = 0, referenceValid = 0;
+  while (referenceValid < 24 && referenceAttempts < 24000) {
+    referenceAttempts++;
+    const expandedRows = [];
+    let referencePositives = 0, referenceNegatives = 0;
+    for (let draw = 0; draw < orderedReferenceClusters.length; draw++) {
+      const selected = orderedReferenceClusters[Math.floor(referenceRandom() * orderedReferenceClusters.length)];
+      for (const row of referenceClusters.get(selected)) {
+        expandedRows.push(row);
+        if (row.y === 1) referencePositives++;
+        else referenceNegatives++;
+      }
+    }
+    if (!referencePositives || !referenceNegatives) { referenceClassDeficient++; continue; }
+    const referenceSummary = gate.summarizeWprMetricsV2(expandedRows);
+    assert.equal(referenceSummary.calibrationFitConverged, true);
+    for (const key of Object.keys(referenceSamples)) referenceSamples[key].push(referenceSummary[key]);
+    referenceValid++;
+  }
+  assert.equal(referenceValid, 24);
+  assert.equal(first.attemptedReplicates, referenceAttempts,
+    'multiplicity aggregation must preserve the exact seeded root draws and conditional redraw count');
+  assert.equal(first.classDeficientReplicates, referenceClassDeficient);
+  for (const key of Object.keys(referenceSamples)) {
+    for (let replicate = 0; replicate < 24; replicate++) {
+      const tolerance = key === 'calibrationSlope' || key === 'absCalibrationIntercept' ? 1e-10 : 1e-12;
+      assert.ok(Math.abs(first.samples[key][replicate] - referenceSamples[key][replicate]) <= tolerance,
+        `weighted bootstrap ${key} must match expanded-row reference replicate ${replicate + 1}`);
+    }
+  }
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
   assert.throws(() => gate.clusterBootstrapWprV2(nonConvergent, { replicates: 8, seed: 'nonconvergent-seed' }),
     error => ['WPR_V2_BOOTSTRAP_CALIBRATION_NOT_CONVERGED','WPR_V2_BOOTSTRAP_REPLICATE_FAILED']
