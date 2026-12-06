@@ -2002,24 +2002,35 @@
       const audit = cell?.predictionAudit;
       const rawMetrics = cell?.rawMetrics;
       const calibratedMetrics = cell?.calibratedMetrics;
-      if (!isRecord(sample) || sample.status !== 'valid'
-          || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
-          || !isV2Sha256(sample.modelSelectionReceiptSha256)
-          || !isV2Sha256(sample.modelSelectionRootRowsSha256)
-          || !isRecord(sample.artifactHashes)
-          || V2_REQUIRED_ARTIFACT_HASHES.some(key => !isV2Sha256(sample.artifactHashes[key]))
-          || sample.frozenModelSha256 !== sample.artifactHashes.wpr
-          || sample.featureSchemaSha256 !== sample.artifactHashes.featureSchema
-          || !Array.isArray(audit) || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
-          || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
-          || canonicalSha(cell.metrics) !== canonicalSha(calibratedMetrics)
-          || canonicalSha(rawMetrics) !== sample.rawMetricsSha256
-          || canonicalSha(calibratedMetrics) !== sample.calibratedMetricsSha256
-          || canonicalSha(audit) !== sample.predictionAuditSha256
-          || canonicalSha(sample.classEvidence) !== sample.classEvidenceSha256
-          || metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample)
-            !== sample.metricEvidenceBindingSha256) {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      const initialFailures = [];
+      const expectedSeed = isRecord(cell) ? v2BootstrapSeedForCell(cell.populationId, cell.matchMode) : null;
+      const checkInitial = (condition, name) => { if (!condition) initialFailures.push(name); };
+      checkInitial(isRecord(sample) && sample.status === 'valid', 'sample-status-invalid');
+      checkInitial(sample?.bootstrapSeed === expectedSeed, 'cell-bootstrap-seed-mismatch');
+      checkInitial(isV2Sha256(sample?.modelSelectionReceiptSha256), 'model-selection-receipt-digest-missing');
+      checkInitial(isV2Sha256(sample?.modelSelectionRootRowsSha256), 'model-selection-root-row-digest-missing');
+      checkInitial(isRecord(sample?.artifactHashes), 'cell-artifact-hashes-missing');
+      checkInitial(isRecord(sample?.artifactHashes)
+        && V2_REQUIRED_ARTIFACT_HASHES.every(key => isV2Sha256(sample.artifactHashes[key])),
+      'cell-artifact-hash-invalid');
+      checkInitial(sample?.frozenModelSha256 === sample?.artifactHashes?.wpr, 'frozen-model-hash-alias-mismatch');
+      checkInitial(sample?.featureSchemaSha256 === sample?.artifactHashes?.featureSchema, 'feature-schema-hash-alias-mismatch');
+      checkInitial(Array.isArray(audit) && audit.length === sample?.outcomeCount, 'prediction-audit-outcome-count-mismatch');
+      checkInitial(isRecord(rawMetrics), 'raw-metrics-missing');
+      checkInitial(isRecord(calibratedMetrics), 'calibrated-metrics-missing');
+      checkInitial(isRecord(cell?.metrics), 'metrics-alias-missing');
+      checkInitial(isRecord(calibratedMetrics) && isRecord(cell?.metrics)
+        && canonicalSha(cell.metrics) === canonicalSha(calibratedMetrics), 'metrics-alias-mismatch');
+      checkInitial(isRecord(rawMetrics) && canonicalSha(rawMetrics) === sample?.rawMetricsSha256, 'raw-metrics-digest-mismatch');
+      checkInitial(isRecord(calibratedMetrics)
+        && canonicalSha(calibratedMetrics) === sample?.calibratedMetricsSha256, 'calibrated-metrics-digest-mismatch');
+      checkInitial(Array.isArray(audit) && canonicalSha(audit) === sample?.predictionAuditSha256, 'prediction-audit-digest-mismatch');
+      checkInitial(canonicalSha(sample?.classEvidence) === sample?.classEvidenceSha256, 'class-evidence-digest-mismatch');
+      checkInitial(isRecord(sample) && metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample)
+        === sample.metricEvidenceBindingSha256, 'metric-evidence-binding-digest-mismatch');
+      if (initialFailures.length) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false,
+          reasons: Object.freeze(initialFailures) };
       }
 
       const completeSummary = summary => V2_WPR_METRIC_KEYS.every(key => Number.isFinite(summary[key]))
@@ -2035,18 +2046,19 @@
         && Number.isSafeInteger(summary.probabilityAudit.clippedPredictionCount)
         && summary.probabilityAudit.clippedPredictionCount >= 0
         && summary.probabilityAudit.clippedPredictionCount <= sample.outcomeCount;
-      let rawCalibratedMetricsBindingPass = completeSummary(rawMetrics)
-        && completeSummary(calibratedMetrics)
-        && Number.isFinite(calibratedMetrics.maxAbsCalibrationGapAnyPreregisteredBin)
-        && Number.isFinite(rawMetrics.maxAbsCalibrationGapAnyPreregisteredBin)
-        && rawMetrics.count === sample.outcomeCount
-        && calibratedMetrics.count === sample.outcomeCount
-        && rawMetrics.positives === sample.positiveOutcomes
-        && calibratedMetrics.positives === sample.positiveOutcomes
-        && rawMetrics.negatives === sample.negativeOutcomes
-        && calibratedMetrics.negatives === sample.negativeOutcomes
-        && Math.abs(rawMetrics.prevalence - calibratedMetrics.prevalence) <= 1e-12
-        && rawMetrics.probabilityAudit.epsilon === calibratedMetrics.probabilityAudit.epsilon;
+      const metricFailures = [];
+      if (!completeSummary(rawMetrics)) metricFailures.push('raw-summary-incomplete');
+      if (!completeSummary(calibratedMetrics)) metricFailures.push('calibrated-summary-incomplete');
+      if (!Number.isFinite(calibratedMetrics.maxAbsCalibrationGapAnyPreregisteredBin)
+          || !Number.isFinite(rawMetrics.maxAbsCalibrationGapAnyPreregisteredBin)) metricFailures.push('reportable-calibration-gap-unavailable');
+      if (rawMetrics.count !== sample.outcomeCount || calibratedMetrics.count !== sample.outcomeCount) metricFailures.push('metric-outcome-count-mismatch');
+      if (rawMetrics.positives !== sample.positiveOutcomes || calibratedMetrics.positives !== sample.positiveOutcomes
+          || rawMetrics.negatives !== sample.negativeOutcomes || calibratedMetrics.negatives !== sample.negativeOutcomes) {
+        metricFailures.push('metric-class-count-mismatch');
+      }
+      if (Math.abs(rawMetrics.prevalence - calibratedMetrics.prevalence) > 1e-12) metricFailures.push('raw-calibrated-prevalence-mismatch');
+      if (rawMetrics.probabilityAudit.epsilon !== calibratedMetrics.probabilityAudit.epsilon) metricFailures.push('raw-calibrated-epsilon-mismatch');
+      let rawCalibratedMetricsBindingPass = metricFailures.length === 0;
       if (rawCalibratedMetricsBindingPass) {
         try {
           const epsilon = rawMetrics.probabilityAudit.epsilon;
@@ -2062,8 +2074,10 @@
           })), { epsilon });
           rawCalibratedMetricsBindingPass = canonicalSha(reproducedRawMetrics) === canonicalSha(rawMetrics)
             && canonicalSha(reproducedCalibratedMetrics) === canonicalSha(calibratedMetrics);
+          if (!rawCalibratedMetricsBindingPass) metricFailures.push('raw-or-calibrated-metric-replay-mismatch');
         } catch (error) {
           rawCalibratedMetricsBindingPass = false;
+          metricFailures.push('metric-replay-threw:' + (error?.code || error?.message || 'unknown'));
         }
       }
 
@@ -2150,10 +2164,20 @@
         && expectedClassEvidence.every(row => row.pass === true)
         && expectedClassEvidence.reduce((sum,row) => sum + row.outcomes, 0) === sample.outcomeCount;
 
+      const reasons = metricFailures.slice();
+      if (!auditValid) reasons.push('prediction-audit-row-invalid');
+      if (observationIds.size !== sample.outcomeCount) reasons.push('observation-inventory-mismatch');
+      if (positives !== sample.positiveOutcomes || negatives !== sample.negativeOutcomes) reasons.push('prediction-audit-class-count-mismatch');
+      if (allClusters.size !== sample.rootClusterCount) reasons.push('root-cluster-count-mismatch');
+      if (canonicalSha(audit.map(row => row.observationId)) !== sample.observationIdsSha256) reasons.push('observation-id-digest-mismatch');
+      if (canonicalSha(rowDigests) !== sample.rowDigestsSha256) reasons.push('row-digest-inventory-mismatch');
+      if (canonicalSha(terminalDigests) !== sample.terminalOutcomeDigestsSha256) reasons.push('terminal-outcome-digest-inventory-mismatch');
+      if (!classEvidencePass) reasons.push('derived-class-evidence-mismatch');
       return {
-        valid: rawCalibratedMetricsBindingPass && classEvidencePass,
+        valid: rawCalibratedMetricsBindingPass && classEvidencePass && auditValid,
         classEvidencePass,
-        rawCalibratedMetricsBindingPass
+        rawCalibratedMetricsBindingPass,
+        reasons: Object.freeze([...new Set(reasons)])
       };
     }
 
@@ -2256,6 +2280,7 @@
         return { populationId: cell.populationId, matchMode: cell.matchMode, sampleEvidencePass: evidencePass,
           classEvidencePass: matrixEvidence.classEvidencePass,
           rawCalibratedMetricsBindingPass: matrixEvidence.rawCalibratedMetricsBindingPass,
+          evidenceReasons: matrixEvidence.reasons || [],
           bootstrapReceiptPass, calibrationGapPointPass, pointPass, confidencePass,
           qualified: pointPass && confidencePass };
       });
