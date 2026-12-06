@@ -171,3 +171,102 @@ try {
 }
 
 console.log('Plan/release/module-registry identity passed; release flags remain separately fail-closed');
+
+
+// Exercise the release-builder trust boundary with otherwise-valid isolated fixtures.
+const { runReleaseGuard } = require('../scripts/build-release');
+
+function createReleaseGuardFixture() {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-release-guard-'));
+  const planBytes = Buffer.from('locked test plan bytes\\n');
+  const planSha256 = createHash('sha256').update(planBytes).digest('hex');
+  const engineSha256 = 'a'.repeat(64);
+  const engineManifest = {
+    engine: { sha256: engineSha256 },
+    plan: { sha256: planSha256 }
+  };
+  const registry = { planSha256 };
+  const claims = Object.fromEntries(completionClaims.map(name => [name, {
+    value: false,
+    status: name === 'source_verified' ? 'DEFERRED' : 'NOT_RUN',
+    artifactHashes: { plan: planSha256, engine: engineSha256 },
+    receiptPath: null,
+    receiptSha256: null
+  }]));
+  const manifest = {
+    planSha256,
+    qualification: {
+      tier0RootsAdmitted: 1,
+      gateQ: true,
+      gateP: true,
+      gateD: true,
+      gateE: true
+    },
+    release: {
+      userscriptBuildAuthorized: true,
+      productionSubmissionEnabled: true,
+      activationAuthorized: true
+    },
+    completionClaims: claims
+  };
+
+  fs.writeFileSync(path.join(fixtureRoot, 'PLAN.md'), planBytes);
+  for (const directory of [
+    'qualification', 'build', 'work', 'runtime/browser', 'ui/src'
+  ]) fs.mkdirSync(path.join(fixtureRoot, directory), { recursive: true });
+  fs.writeFileSync(path.join(fixtureRoot, 'qualification/production-release.json'), JSON.stringify(manifest));
+  fs.writeFileSync(path.join(fixtureRoot, 'build/module-registry.json'), JSON.stringify(registry));
+  fs.writeFileSync(path.join(fixtureRoot, 'work/CURRENT_ENGINE.json'), JSON.stringify(engineManifest));
+  fs.writeFileSync(path.join(fixtureRoot, 'runtime/browser/host_adapter.js'), '// fixture');
+  fs.writeFileSync(path.join(fixtureRoot, 'ui/src/panel.mjs'), '// fixture');
+
+  return {
+    rootDir: fixtureRoot,
+    manifest,
+    registry,
+    engineManifest,
+    persist() {
+      fs.writeFileSync(path.join(fixtureRoot, 'qualification/production-release.json'), JSON.stringify(manifest));
+      fs.writeFileSync(path.join(fixtureRoot, 'build/module-registry.json'), JSON.stringify(registry));
+      fs.writeFileSync(path.join(fixtureRoot, 'work/CURRENT_ENGINE.json'), JSON.stringify(engineManifest));
+    },
+    cleanup() {
+      fs.rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  };
+}
+
+function runReleaseGuardFixture(mutator, expectedExitCode, expectedBlocker) {
+  const fixture = createReleaseGuardFixture();
+  try {
+    if (mutator) mutator(fixture);
+    fixture.persist();
+    const output = [];
+    const exitCode = runReleaseGuard({
+      rootDir: fixture.rootDir,
+      stderr: { write: chunk => output.push(chunk) }
+    });
+    assert.equal(exitCode, expectedExitCode);
+    if (expectedBlocker) assert.ok(output.join('').includes(expectedBlocker), output.join(''));
+    assert.equal(fs.existsSync(path.join(fixture.rootDir, 'dist')), false,
+      'the release guard must not create a release artifact or output directory');
+  } finally {
+    fixture.cleanup();
+  }
+}
+
+// Each Plan identity source is independently required to match the checked-in bytes.
+runReleaseGuardFixture(f => { f.manifest.planSha256 = 'b'.repeat(64); }, 2, 'planIdentityMismatch');
+runReleaseGuardFixture(f => { f.registry.planSha256 = 'b'.repeat(64); }, 2, 'planIdentityMismatch');
+runReleaseGuardFixture(f => { f.engineManifest.plan.sha256 = 'b'.repeat(64); }, 2, 'planIdentityMismatch');
+
+// Missing, malformed, zero, fractional and unsafe Tier 0 counts all fail closed.
+runReleaseGuardFixture(f => { delete f.manifest.qualification.tier0RootsAdmitted; }, 2, 'tier0RootsAdmitted');
+runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 'NaN'; }, 2, 'tier0RootsAdmitted');
+runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0; }, 2, 'tier0RootsAdmitted');
+runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0.5; }, 2, 'tier0RootsAdmitted');
+runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = Number.MAX_SAFE_INTEGER + 1; }, 2, 'tier0RootsAdmitted');
+
+// A positive safe-integer boundary clears only this guard; the incomplete package
+// still returns the documented "assembler not implemented" status and emits nothing.
+runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 1; }, 3, null);
