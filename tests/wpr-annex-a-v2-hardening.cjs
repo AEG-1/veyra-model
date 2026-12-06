@@ -972,19 +972,36 @@ function validateCellEvidence(input) {
       })
     ];
     const sharedNonBinary = makeSplitNonBinaryRow(
-      'shared-cluster-nonbinary', 'non_binary', 'aborted_terminal',
+      'shared-cluster-nonbinary-a', 'non_binary', 'aborted_terminal',
       'match_abandoned', sharedCluster);
-    sharedNonBinary.rootSha256 = digest({ sharedClusterRoot: 'non-binary' });
+    sharedNonBinary.rootSha256 = digest({ sharedClusterRoot: 'non-binary-a' });
     sharedNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(sharedNonBinary);
+    const sharedNonBinarySecond = makeSplitNonBinaryRow(
+      'shared-cluster-nonbinary-b', 'non_binary', 'aborted_terminal',
+      'match_abandoned', sharedCluster);
+    sharedNonBinarySecond.rootSha256 = digest({ sharedClusterRoot: 'non-binary-b' });
+    sharedNonBinarySecond.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(sharedNonBinarySecond);
+    const sharedAuditEvidence = gate.summarizeNonBinaryOutcomeAuditV2(
+      [sharedNonBinary, sharedNonBinarySecond], {
+        binaryRows: sharedBinaryRows,
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        artifactHashes,
+        classRosterContract
+      });
+    assert.equal(sharedAuditEvidence.summary.nonBinaryRootClusterCount, 1,
+      'distinct binary and non-binary root hashes in one declared cluster remain one independent cluster');
+    assert.equal(sharedAuditEvidence.summary.totalNonBinaryOutcomeCount, 2);
     const sharedRootHashes = [...new Set([
       ...sharedBinaryRows.map(row => row.rootSha256),
-      sharedNonBinary.rootSha256
+      sharedNonBinary.rootSha256,
+      sharedNonBinarySecond.rootSha256
     ])].sort();
     assert.throws(() => validateCellEvidence({
       populationId: 'engine_vs_defense_ai',
       matchMode: '1v1',
       rows: sharedBinaryRows,
-      nonBinaryOutcomeAudit: [sharedNonBinary],
+      nonBinaryOutcomeAudit: [sharedNonBinary, sharedNonBinarySecond],
       artifactHashes,
       calibrationBinding,
       frozenModel,
