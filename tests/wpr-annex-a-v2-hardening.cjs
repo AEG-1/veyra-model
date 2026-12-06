@@ -1048,6 +1048,26 @@ function makeEvidenceRow(index, overrides = {}) {
       samples[key] = Array(20000).fill(value);
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
+    const cellArtifactHashes = {
+      ...artifactHashes,
+      wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+      opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
+      populationContract: digest({ populationId, matchMode, artifact: 'population' }),
+      configuration: digest({ populationId, matchMode, artifact: 'config' }),
+      dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
+      calibration: digest({ populationId, matchMode, artifact: 'calibration' })
+    };
+    const modelSelectionEvidence = makeModelSelectionEvidence({
+      populationId,
+      matchMode,
+      populationContractSha256: cellArtifactHashes.populationContract,
+      selectedModelSha256: cellArtifactHashes.wpr,
+      candidateModelSha256s: [cellArtifactHashes.wpr],
+      selectionResultSha256: digest({
+        selectedModelSha256: cellArtifactHashes.wpr,
+        rule: 'wpr-model-selection-fixture-v1'
+      })
+    });
     const sampleEvidence = {
       status: 'valid',
       bootstrapSeed: gate.v2BootstrapSeedForCell(populationId, matchMode),
@@ -1056,21 +1076,14 @@ function makeEvidenceRow(index, overrides = {}) {
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
       negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
       classEvidence,
-      artifactHashes: {
-        ...artifactHashes,
-        wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
-        opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
-        populationContract: digest({ populationId, matchMode, artifact: 'population' }),
-        configuration: digest({ populationId, matchMode, artifact: 'config' }),
-        dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
-        calibration: digest({ populationId, matchMode, artifact: 'calibration' })
-      },
-      frozenModelSha256: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+      artifactHashes: cellArtifactHashes,
+      frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
       splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
       calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
-      modelSelectionReceiptSha256: digest({ populationId, matchMode, artifact: 'model-selection-receipt' }),
-      modelSelectionRootRowsSha256: digest({ populationId, matchMode, artifact: 'model-selection-roots' }),
+      modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
+      modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
+      modelSelectionEvidence,
       observationIdsSha256: digest(predictionAudit.map(row => row.observationId)),
       rowDigestsSha256: digest(predictionAudit.map(row => row.rowSha256)),
       terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
