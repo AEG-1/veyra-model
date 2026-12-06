@@ -1974,6 +1974,8 @@
         terminalOutcomeDigestsSha256: sampleEvidence?.terminalOutcomeDigestsSha256,
         splitManifestSha256: sampleEvidence?.splitManifestSha256,
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
+        modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
+        modelSelectionRootRowsSha256: sampleEvidence?.modelSelectionRootRowsSha256,
         bootstrapSeed: sampleEvidence?.bootstrapSeed,
         classEvidenceSha256: sampleEvidence?.classEvidenceSha256,
         predictionAuditSha256: sampleEvidence?.predictionAuditSha256,
@@ -1989,6 +1991,8 @@
       const calibratedMetrics = cell?.calibratedMetrics;
       if (!isRecord(sample) || sample.status !== 'valid'
           || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
+          || !isV2Sha256(sample.modelSelectionReceiptSha256)
+          || !isV2Sha256(sample.modelSelectionRootRowsSha256)
           || !isRecord(sample.artifactHashes)
           || V2_REQUIRED_ARTIFACT_HASHES.some(key => !isV2Sha256(sample.artifactHashes[key]))
           || sample.frozenModelSha256 !== sample.artifactHashes.wpr
