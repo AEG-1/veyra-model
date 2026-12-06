@@ -125,6 +125,23 @@ rule, the 99% confidence level, and interval endpoints that reproduce from the
 submitted samples; a caller cannot lower a self-declared minimum to bypass the
 20,000-replicate floor.
 
+The V2 scoring path performs one shared score sort and groups exact tied
+predictions for tie-aware ROC-AUC, average precision, and both adaptive ECE
+resolutions. Brier, log loss, fixed-bin reliability and clipping audits are
+accumulated in one pass. Logistic calibration uses grouped sufficient
+statistics, which are exactly equivalent to the row-wise likelihood when all
+rows in a group share the same prediction. Independent row-wise reference
+fixtures and known-probability identity-calibration canaries protect the
+estimands. The legacy subgroup diagnostic helper deliberately retains its
+separate row-wise path and is tested for descriptive output below eligibility
+floors.
+
+A deterministic in-memory scale profile is available through
+`npm run benchmark:wpr:v2`. It reports metric sanity values and a cautious
+planning projection from smaller synthetic fixtures to the Annex A per-cell
+outcome/cluster/replicate floors. It is non-qualifying and never reads the
+pinned dataset, fits a model, or evaluates a final holdout.
+
 Each bootstrap receipt also commits to the exact normalized calibrated holdout
 input rows: binary outcomes, clipped and unclipped calibrated probabilities,
 clipping flags, root-cluster IDs, root hashes and row hashes. Its content digest
