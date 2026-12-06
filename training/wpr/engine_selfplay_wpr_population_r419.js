@@ -1559,26 +1559,40 @@
         fail('V2 model-selection evidence receipt digest does not match its contents',
           'WPR_V2_MODEL_SELECTION_RECEIPT_DIGEST_MISMATCH');
       }
+      const receiptEvidence = Object.freeze({
+        ...evidence,
+        rootRows: Object.freeze(evidence.rootRows.map(row => Object.freeze({ ...row }))),
+        modelSelectionInitialStateClusters: Object.freeze(evidence.modelSelectionInitialStateClusters.slice()),
+        modelSelectionInitialStateHashes: Object.freeze(evidence.modelSelectionInitialStateHashes.slice()),
+        candidateModelSha256s: Object.freeze(candidates.slice())
+      });
       return Object.freeze({
         modelSelectionInitialStateClusters: Object.freeze(expectedClusters),
         modelSelectionInitialStateHashes: Object.freeze(expectedRootHashes),
         rootRowsSha256: evidence.rootRowsSha256,
         receiptSha256: evidence.receiptSha256,
         selectedModelSha256: evidence.selectedModelSha256,
-        candidateModelSha256s: Object.freeze(candidates.slice())
+        candidateModelSha256s: Object.freeze(candidates.slice()),
+        receiptEvidence
       });
     }
 
     function buildWprModelSelectionSampleEvidenceV2(modelSelectionEvidence) {
-      if (!isRecord(modelSelectionEvidence)
+      const receiptEvidence = isRecord(modelSelectionEvidence?.receiptEvidence)
+        ? modelSelectionEvidence.receiptEvidence : modelSelectionEvidence;
+      if (!isRecord(modelSelectionEvidence) || !isRecord(receiptEvidence)
           || !isV2Sha256(modelSelectionEvidence.receiptSha256)
-          || !isV2Sha256(modelSelectionEvidence.rootRowsSha256)) {
-        fail('V2 WPR sample evidence requires the validated model-selection receipt and root-row digest',
+          || !isV2Sha256(modelSelectionEvidence.rootRowsSha256)
+          || receiptEvidence.receiptSha256 !== modelSelectionEvidence.receiptSha256
+          || receiptEvidence.rootRowsSha256 !== modelSelectionEvidence.rootRowsSha256
+          || receiptEvidence.receiptSha256 !== modelSelectionEvidenceSha256V2(receiptEvidence)) {
+        fail('V2 WPR sample evidence requires the complete, digest-verified model-selection receipt and root-row digest',
           'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
       }
       return Object.freeze({
         modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
-        modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256
+        modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
+        modelSelectionEvidence: receiptEvidence
       });
     }
 
@@ -2265,6 +2279,7 @@
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
         modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
         modelSelectionRootRowsSha256: sampleEvidence?.modelSelectionRootRowsSha256,
+        modelSelectionEvidence: sampleEvidence?.modelSelectionEvidence,
         bootstrapSeed: sampleEvidence?.bootstrapSeed,
         classEvidenceSha256: sampleEvidence?.classEvidenceSha256,
         predictionAuditSha256: sampleEvidence?.predictionAuditSha256,
@@ -2279,10 +2294,18 @@
       const audit = cell?.predictionAudit;
       const rawMetrics = cell?.rawMetrics;
       const calibratedMetrics = cell?.calibratedMetrics;
+      const invalidArtifactHashKeys = V2_REQUIRED_ARTIFACT_HASHES
+        .filter(key => !isV2Sha256(sample?.artifactHashes?.[key]));
       if (!isRecord(sample) || sample.status !== 'valid'
           || !isV2Sha256(sample.bootstrapReceiptSha256)
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
           || !isV2Sha256(sample.modelSelectionRootRowsSha256)
+          || !isRecord(sample.modelSelectionEvidence)
+          || sample.modelSelectionEvidence.receiptSha256 !== sample.modelSelectionReceiptSha256
+          || sample.modelSelectionEvidence.rootRowsSha256 !== sample.modelSelectionRootRowsSha256
+          || invalidArtifactHashKeys.length > 0
+          || sample.frozenModelSha256 !== sample.artifactHashes?.wpr
+          || sample.featureSchemaSha256 !== sample.artifactHashes?.featureSchema
           || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
           || !Array.isArray(audit) || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
           || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
@@ -2293,6 +2316,21 @@
           || canonicalSha(sample.classEvidence) !== sample.classEvidenceSha256
           || metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample)
             !== sample.metricEvidenceBindingSha256) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
+      try {
+        const verifiedModelSelection = validateWprModelSelectionEvidenceV2(sample.modelSelectionEvidence, {
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          frozenModel: { modelSha256: sample.artifactHashes.wpr },
+          artifactHashes: sample.artifactHashes
+        });
+        if (verifiedModelSelection.receiptSha256 !== sample.modelSelectionReceiptSha256
+            || verifiedModelSelection.rootRowsSha256 !== sample.modelSelectionRootRowsSha256) {
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        }
+      } catch {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
