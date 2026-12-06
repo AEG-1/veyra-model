@@ -73,6 +73,14 @@ function createTrainingEvidenceBundle(evidenceRoot, claim, note = 'synthetic str
     refs.push({ path: relativePath, sha256 });
     digests[kind] = sha256;
   }
+  Object.assign(claim.artifactHashes, {
+    trainingDataSplitManifest: digests.dataSplitManifest,
+    trainingConfig: digests.trainingConfig,
+    trainingLog: digests.trainingLog,
+    trainingCheckpoint: digests.checkpoint,
+    optimizerSchedulerState: digests.optimizerSchedulerState,
+    trainedModel: digests.finalModel
+  });
   return {
     evidenceArtifacts: refs,
     payload: {
