@@ -11,9 +11,10 @@
 The architecture/release branch now closes a concrete machine-readable contract gap: `qualification/production-release.json` previously carried coarse qualification/release booleans but omitted Plan 06 §9's ten independent completion labels and their artifact/receipt bindings.
 
 - Added all ten labels under `completionClaims`: `training_complete`, `policy_qualified`, `wpr_qualified`, `synthetic_strength_qualified`, `external_near_sota_qualified`, `source_verified`, `strategic_move_elo_qualified`, `production_ready`, `final_engine_qualified` and `production_activated`.
-- Each entry carries a boolean value, a documented state, exact Plan 06 and current Engine SHA-256 identities, and a receipt SHA-256 field. All values remain false and all receipts remain null; no completion or release claim is made.
+- Each entry carries a boolean value, a documented state, exact Plan 06 and current Engine SHA-256 identities, and explicit receipt path/SHA-256 fields. All values remain false and all receipt paths/digests remain null; no completion or release claim is made.
+- The release guard now verifies that any future true claim points to an existing regular receipt file inside the repository and recomputes its SHA-256; path traversal, symlink escape, missing files and digest mismatch fail closed.
 - `scripts/build-release.js` now rejects missing/extra claims, unknown states, mismatched Plan/Engine identities, malformed receipts, true claims without a PASS status and receipt, and PASS statuses without a true claim.
-- `tests/plan-release-manifest-identity.cjs` checks the exact ten-label set, false values, valid states, exact Plan/Engine binding and absent receipts.
+- `tests/plan-release-manifest-identity.cjs` checks the exact ten-label set, false values, valid states, exact Plan/Engine binding, absent receipts, receipt-file existence, tampering, and path containment.
 - The architecture document now specifies this contract and records that future policy/WPR/simulator/schema/package identities must be added when those artifacts exist.
 
 This is a release-manifest integrity improvement, not a gate pass. The production userscript build remains blocked and live submission/activation remain disabled.
