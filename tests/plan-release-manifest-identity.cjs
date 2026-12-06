@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
 const {
-  CLAIM_NAMES, COMPLETION_CLAIM_RECEIPT_SCHEMA,
+  CLAIM_NAMES, CLAIM_EVIDENCE_CONTRACTS, COMPLETION_CLAIM_RECEIPT_SCHEMA,
   validateCompletionClaims, verifyCompletionClaimReceipts
 } = require('../scripts/validate-completion-claims');
 
@@ -29,13 +29,165 @@ function canonicalValue(value) {
 function canonicalSha256(value) {
   return createHash('sha256').update(JSON.stringify(canonicalValue(value))).digest('hex');
 }
-function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId: name + '-fixture-1' }) {
+function fixtureSha256(label) {
+  return createHash('sha256').update('plan06-receipt-fixture:' + label).digest('hex');
+}
+function createClaimEvidencePayload(name, evidenceArtifactHashes) {
+  const h = field => fixtureSha256(name + ':' + field);
+  const payload = { evidenceArtifactHashes };
+  switch (name) {
+    case 'training_complete':
+      Object.assign(payload, {
+        dataSplitManifestSha256: evidenceArtifactHashes.data_split_manifest,
+        trainingConfigurationSha256: evidenceArtifactHashes.training_configuration,
+        trainingLogSha256: evidenceArtifactHashes.training_log,
+        checkpointSha256: evidenceArtifactHashes.checkpoint,
+        optimizerStateSha256: h('optimizer-state'),
+        schedulerStateSha256: h('scheduler-state'),
+        finalArtifactManifestSha256: evidenceArtifactHashes.final_artifact_manifest,
+        finalArtifactHashes: { engine: h('final-engine'), model: h('final-model') }
+      });
+      break;
+    case 'policy_qualified':
+      Object.assign(payload, {
+        policyArtifactSha256: evidenceArtifactHashes.policy_artifact,
+        strategicMoveQualificationReportSha256: evidenceArtifactHashes.strategic_move_qualification_report,
+        criteriaResults: [
+          { criterionId: 'annex-a-decision-quality', status: 'PASS', resultSha256: h('criterion-a') },
+          { criterionId: 'annex-a-legal-action-domain', status: 'PASS', resultSha256: h('criterion-b') }
+        ]
+      });
+      break;
+    case 'wpr_qualified': {
+      const populationIds = [
+        'engine_vs_defense_ai',
+        'engine_plus_game_managed_teammates_vs_defense_ai',
+        'engine_vs_engine'
+      ];
+      Object.assign(payload, {
+        wprModelSha256: evidenceArtifactHashes.wpr_model,
+        annexAWprQualificationReportSha256: evidenceArtifactHashes.annex_a_wpr_qualification_report,
+        populationResultsSha256: evidenceArtifactHashes.population_results,
+        populationResults: populationIds.flatMap(populationId =>
+          ['1v1','5v5'].map(mode => ({
+            populationId, mode, resultSha256: h(populationId + ':' + mode)
+          })))
+      });
+      break;
+    }
+    case 'synthetic_strength_qualified':
+      Object.assign(payload, {
+        pairedTournamentPanelSha256: evidenceArtifactHashes.paired_tournament_panel,
+        tournamentResultsSha256: evidenceArtifactHashes.tournament_results,
+        configurationResults: [
+          'engine_vs_defense_ai',
+          'engine_plus_game_managed_teammates_vs_defense_ai',
+          'engine_vs_engine'
+        ].flatMap(configuration =>
+          ['1v1','5v5'].map(mode => ({
+            configuration, mode, resultSha256: h(configuration + ':' + mode)
+          })))
+      });
+      break;
+    case 'external_near_sota_qualified':
+      Object.assign(payload, {
+        benchmarkProtocolSha256: evidenceArtifactHashes.benchmark_protocol,
+        comparisonReportSha256: evidenceArtifactHashes.external_comparison_report,
+        comparatorResultsSha256: evidenceArtifactHashes.comparator_results,
+        comparators: Array.from({ length: 5 }, (_, index) => ({
+          systemId: 'external-system-' + (index + 1),
+          resultSha256: h('external-system-' + (index + 1))
+        }))
+      });
+      break;
+    case 'source_verified':
+      Object.assign(payload, {
+        sourceScenarioManifestSha256: evidenceArtifactHashes.source_scenario_manifest,
+        replayReportSha256: evidenceArtifactHashes.replay_report,
+        reconciliationReportSha256: evidenceArtifactHashes.reconciliation_report
+      });
+      break;
+    case 'strategic_move_elo_qualified':
+      Object.assign(payload, {
+        admittedSourceScenarioManifestSha256: evidenceArtifactHashes.admitted_source_scenario_manifest,
+        controllerProvenanceSha256: evidenceArtifactHashes.controller_provenance,
+        actionProvenanceSha256: evidenceArtifactHashes.action_provenance,
+        eloEvaluationSha256: evidenceArtifactHashes.elo_evaluation
+      });
+      break;
+    case 'production_ready':
+      Object.assign(payload, {
+        releasePackageSha256: evidenceArtifactHashes.release_package_manifest,
+        offlineAdapterTestSha256: evidenceArtifactHashes.offline_adapter_test_report,
+        offlineOperationsTestSha256: evidenceArtifactHashes.offline_operations_test_report,
+        liveActionTransportDisabled: true
+      });
+      break;
+    case 'final_engine_qualified': {
+      const populationIds = [
+        'engine_vs_defense_ai',
+        'engine_plus_game_managed_teammates_vs_defense_ai',
+        'engine_vs_engine'
+      ];
+      Object.assign(payload, {
+        annexAFinalEngineQualificationSha256: evidenceArtifactHashes.annex_a_final_engine_qualification_report,
+        populationResultsSha256: evidenceArtifactHashes.annex_a_population_results,
+        populationResults: populationIds.flatMap(populationId =>
+          ['1v1','5v5'].map(mode => ({
+            populationId, mode, resultSha256: h(populationId + ':' + mode)
+          }))),
+        finalArtifactHashes: { engine: h('final-engine'), package: h('final-package') }
+      });
+      break;
+    }
+    case 'production_activated':
+      Object.assign(payload, {
+        releaseAuthorizationSha256: evidenceArtifactHashes.release_authorization,
+        activationRecordSha256: evidenceArtifactHashes.activation_record,
+        authorizedBy: 'synthetic-fixture-authority',
+        authorizedAt: '2026-12-06T12:00:00.000Z'
+      });
+      break;
+    default:
+      throw new Error('No Plan 06 evidence fixture for claim: ' + name);
+  }
+  return payload;
+}
+function createCompletionReceiptBytes(name, claim, evidenceRoot, payloadOverrides = {}) {
+  const contract = CLAIM_EVIDENCE_CONTRACTS[name];
+  assert.ok(contract, 'every completion claim has a versioned evidence contract');
+  const evidenceArtifacts = contract.requiredArtifactKinds.map(kind => {
+    const relativePath = `evidence/${name}/${kind}.json`;
+    const absolutePath = path.join(evidenceRoot, relativePath);
+    const bytes = Buffer.from(JSON.stringify({
+      fixture: true,
+      claimName: name,
+      kind,
+      fixtureEvidenceId: name + ':' + kind
+    }) + '\\n');
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, bytes);
+    return {
+      kind,
+      path: relativePath,
+      sha256: createHash('sha256').update(bytes).digest('hex')
+    };
+  });
+  const evidenceArtifactHashes = Object.fromEntries(
+    evidenceArtifacts.map(artifact => [artifact.kind, artifact.sha256])
+  );
+  const payload = {
+    ...createClaimEvidencePayload(name, evidenceArtifactHashes),
+    ...payloadOverrides,
+    evidenceArtifactHashes
+  };
   const evidence = {
     schema: 'veyra.plan06.completion_evidence.' + name + '.v1',
     claimName: name,
     artifactHashes: structuredClone(claim.artifactHashes),
     payload,
-    payloadSha256: canonicalSha256(payload)
+    payloadSha256: canonicalSha256(payload),
+    evidenceArtifacts
   };
   const receipt = {
     schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
@@ -172,7 +324,7 @@ try {
   receiptClaim.training_complete.value = true;
   receiptClaim.training_complete.status = 'PASS';
   receiptClaim.training_complete.receiptPath = receiptPath;
-  const receiptBytes = createCompletionReceiptBytes('training_complete', receiptClaim.training_complete);
+  const receiptBytes = createCompletionReceiptBytes('training_complete', receiptClaim.training_complete, receiptRoot);
   fs.writeFileSync(absoluteReceiptPath, receiptBytes);
   receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(receiptBytes).digest('hex');
 
@@ -226,6 +378,12 @@ try {
   delete missingEvidence.evidence;
   writeAndVerifyReceipt(missingEvidence);
 
+  const mismatchedPayloadArtifact = structuredClone(validReceipt);
+  mismatchedPayloadArtifact.evidence.payload.dataSplitManifestSha256 = 'e'.repeat(64);
+  mismatchedPayloadArtifact.evidence.payloadSha256 =
+    canonicalSha256(mismatchedPayloadArtifact.evidence.payload);
+  writeAndVerifyReceipt(mismatchedPayloadArtifact);
+
   const wrongEvidenceDigest = structuredClone(validReceipt);
   wrongEvidenceDigest.evidence.payload = { fixtureEvidenceId: 'substituted-after-signing' };
   writeAndVerifyReceipt(wrongEvidenceDigest);
@@ -234,11 +392,71 @@ try {
   wrongStatus.status = 'FAILED';
   writeAndVerifyReceipt(wrongStatus);
 
+  const incompleteClaimPayload = structuredClone(validReceipt);
+  incompleteClaimPayload.evidence.payload = { fixtureEvidenceId: 'generic-payload-is-not-claim-evidence' };
+  incompleteClaimPayload.evidence.payloadSha256 = canonicalSha256(incompleteClaimPayload.evidence.payload);
+  writeAndVerifyReceipt(incompleteClaimPayload);
+
+  const missingEvidenceFile = structuredClone(validReceipt);
+  missingEvidenceFile.evidence.evidenceArtifacts[0].path = 'evidence/training_complete/not-present.json';
+  writeAndVerifyReceipt(missingEvidenceFile, 'completionClaimReceiptEvidenceMissing:training_complete');
+
+  const wrongEvidenceArtifactDigest = structuredClone(validReceipt);
+  const wrongArtifact = wrongEvidenceArtifactDigest.evidence.evidenceArtifacts[0];
+  wrongArtifact.sha256 = 'f'.repeat(64);
+  wrongEvidenceArtifactDigest.evidence.payload.evidenceArtifactHashes[wrongArtifact.kind] = wrongArtifact.sha256;
+  wrongEvidenceArtifactDigest.evidence.payload.dataSplitManifestSha256 = wrongArtifact.sha256;
+  wrongEvidenceArtifactDigest.evidence.payloadSha256 =
+    canonicalSha256(wrongEvidenceArtifactDigest.evidence.payload);
+  writeAndVerifyReceipt(wrongEvidenceArtifactDigest,
+    'completionClaimReceiptEvidenceDigestMismatch:training_complete');
+
+  const tamperedEvidencePath = validReceipt.evidence.evidenceArtifacts[0].path;
+  const tamperedEvidenceAbsolutePath = path.join(receiptRoot, tamperedEvidencePath);
+  const originalEvidenceBytes = fs.readFileSync(tamperedEvidenceAbsolutePath);
+  try {
+    fs.writeFileSync(tamperedEvidenceAbsolutePath, Buffer.from('changed evidence bytes\\n'));
+    writeAndVerifyReceipt(validReceipt,
+      'completionClaimReceiptEvidenceDigestMismatch:training_complete');
+  } finally {
+    fs.writeFileSync(tamperedEvidenceAbsolutePath, originalEvidenceBytes);
+  }
+
+  const outsideEvidenceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-evidence-'));
+  const outsideEvidenceLink = path.join(receiptRoot, 'evidence/training_complete/outside.json');
+  try {
+    const outsideEvidenceFile = path.join(outsideEvidenceRoot, 'outside.json');
+    const outsideEvidenceBytes = Buffer.from('outside evidence bytes\\n');
+    fs.writeFileSync(outsideEvidenceFile, outsideEvidenceBytes);
+    fs.symlinkSync(outsideEvidenceFile, outsideEvidenceLink);
+    const symlinkedEvidenceReceipt = structuredClone(validReceipt);
+    symlinkedEvidenceReceipt.evidence.evidenceArtifacts[0].path =
+      'evidence/training_complete/outside.json';
+    symlinkedEvidenceReceipt.evidence.evidenceArtifacts[0].sha256 =
+      createHash('sha256').update(outsideEvidenceBytes).digest('hex');
+    symlinkedEvidenceReceipt.evidence.payload.evidenceArtifactHashes[
+      symlinkedEvidenceReceipt.evidence.evidenceArtifacts[0].kind
+    ] = symlinkedEvidenceReceipt.evidence.evidenceArtifacts[0].sha256;
+    symlinkedEvidenceReceipt.evidence.payload.dataSplitManifestSha256 =
+      symlinkedEvidenceReceipt.evidence.evidenceArtifacts[0].sha256;
+    symlinkedEvidenceReceipt.evidence.payloadSha256 =
+      canonicalSha256(symlinkedEvidenceReceipt.evidence.payload);
+    writeAndVerifyReceipt(symlinkedEvidenceReceipt,
+      'completionClaimReceiptEvidencePathInvalid:training_complete');
+  } finally {
+    fs.rmSync(outsideEvidenceRoot, { recursive: true, force: true });
+    fs.rmSync(outsideEvidenceLink, { force: true });
+  }
+
+  const traversalEvidenceReceipt = structuredClone(validReceipt);
+  traversalEvidenceReceipt.evidence.evidenceArtifacts[0].path = '../../outside.json';
+  writeAndVerifyReceipt(traversalEvidenceReceipt);
+
   const failedReceiptClaim = structuredClone(release.completionClaims);
   failedReceiptClaim.training_complete.status = 'FAILED';
   failedReceiptClaim.training_complete.receiptPath = receiptPath;
   const failedReceiptBytes = createCompletionReceiptBytes(
-    'training_complete', failedReceiptClaim.training_complete,
+    'training_complete', failedReceiptClaim.training_complete, receiptRoot,
     { failureCode: 'prerequisite_missing', diagnosticId: 'training-fixture-failure-1' }
   );
   fs.writeFileSync(absoluteReceiptPath, failedReceiptBytes);
@@ -329,7 +547,7 @@ function createReleaseGuardFixture() {
   for (const name of requiredPassingClaims) {
     Object.assign(claims[name], { value: true, status: 'PASS' });
     const receiptPath = `receipts/${name}.json`;
-    const receiptBytes = createCompletionReceiptBytes(name, claims[name], {
+    const receiptBytes = createCompletionReceiptBytes(name, claims[name], fixtureRoot, {
       fixtureEvidenceId: name + '-release-guard-fixture',
       independentlyVerified: true
     });
