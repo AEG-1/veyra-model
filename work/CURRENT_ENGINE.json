@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "phase1_r564_validated_pr79_draft_open_unmerged",
+  "status": "phase1_r565_validated_pr105_draft_open_unmerged",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -107,7 +107,17 @@
     "skullsplitterR182FullBar": "passed: 4 Tier 1 synthetic 5v5 roots, 15 exact Rage candidates; Oath and 1v1 quarantined; R182 pair Rage 0→25; direct Engine probes verify fullBarMultiplier factor 1 at Rage 0/75 and 1.4 at full Rage 100 with full-HP Berserker; feature test-file commit run 47543450079 passed pre-registration, final PR-head run 47543987378 and post-merge main run 47544131404 passed; registered feature push run 47543508989 remained pending before job steps",
     "blessedRecoveryR182R453": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Saint/Grace candidate target siblings; Zeal and 1v1 quarantined; R453 missing/malformed outcome rejected; connected explicit caller-supplied same-side heal amounts and named Poison cleanse applied post-exchange; evaded applied-outcome claim rejected without state mutation; no heal formula or trigger/recipient-selection inference; feature run 47545565718, PR-head run 47545668966, post-merge main run 47545796917",
     "fireballR182Splash": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Fireball target candidates across explicit Arcane Charge and Runic Energy pairs; Focus and 1v1 quarantined; direct Engine confirms 10% secondary splash from primary post-crit damage to other living enemies only, excluding primary target/allies/dead enemies and suppressing splash on evasion; feature run 47546192875, PR-head run 47546318305, post-merge main run 47546427930",
-    "mirrorAegisR182CounterPrimitive": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Magic Knight/Runic Energy target candidates; Arcane Charge and 1v1 quarantined; standalone mirrorAegisCounter helper reproduces explicit 10× balanced base × outgoing × target-taken ×0.5 with decimal half-up rounding; engine integration/activation/trigger/target selection explicitly not proven; feature run 47546805593, PR-head run 47546947508, post-merge main run 47547057551"
+    "mirrorAegisR182CounterPrimitive": "passed: 4 distinct Tier 1 synthetic 5v5 roots; 15 exact Magic Knight/Runic Energy target candidates; Arcane Charge and 1v1 quarantined; standalone mirrorAegisCounter helper reproduces explicit 10× balanced base × outgoing × target-taken ×0.5 with decimal half-up rounding; engine integration/activation/trigger/target selection explicitly not proven; feature run 47546805593, PR-head run 47546947508, post-merge main run 47547057551",
+    "r565HeavenMercyEventTimeBoundary": {
+      "status": "passed_exact_pr105_head_ci",
+      "pullRequest": 105,
+      "headSha": "d9af092f7123cd40c0f6a6b9a971e70b871f66f0",
+      "validationRunId": 47603837617,
+      "testPath": "tests/phase1-r565-heaven-mercy-event-time-boundary.cjs",
+      "evidenceTier": "TIER1_SYNTHETIC_ENGINE_BOUNDARY_ONLY",
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false
+    }
   },
   "qualification": {
     "tier": "TIER1_DIAGNOSTIC_MATRIX_ONLY",
@@ -127,7 +137,7 @@
     "productionSubmissionEnabled": false,
     "activationAuthorized": false
   },
-  "nextWorkItem": "Continue Plan 06 Phase 1 by independently bounding the remaining conditional event-time support outcome (Heaven Mercy caster/recipient applied-heal amounts), then continue class × mode × action × resource/availability accounting and arbitrary-actor root coverage. R564 pins the two R182 conditional envelopes: Blessed Recovery's missing cleanse/applied-heal outcome and Spellbreaker Cut's missing buff-removal outcome each quarantine only their own skill; five Slash siblings per root stay emitted and independently exact. Do not synthesize post-action outcomes from pre-action state or feed them into decision features. Existing class kits/resource choices are Tier1 assumptions, not canonical mappings. Heal's six rows and Sanctified Breach 1v1 rows remain unresolved; Revive six rows remain conditional. Matrix stays 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved; 0/960 complete domains; Tier 0 roots 0. No training/calibration/promotion, model qualification, Gate Q/P/D/E, production submission or activation.",
+  "nextWorkItem": "Continue Plan 06 Phase 1 with evidence-led class × mode × action × resource/availability accounting, then arbitrary-actor root coverage. Keep the 174-row action matrix at 0 complete / 6 conditional / 90 synthetic-assumption-only / 78 unresolved until an exact class, mode, skill, resource and availability rule is supported by canonical or capture-derived evidence. The 72 rows without mode-scoped resource pairs remain unresolved, all six Heal rows remain unresolved, the three Sanctified Breach 1v1 rows remain unresolved, and the six Revive rows remain conditional. Do not infer class-resource mappings from reference kits or Tier 1 manifests. R565 bounds only explicit Heaven Mercy event-time applied amounts; it does not add a heal formula or target policy. Tier 0 roots remain 0; no pinned dataset, training, calibration, promotion, final-holdout qualification, Gate Q/P/D/E, production submission or activation.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1064,7 +1074,7 @@
         "id": "issue5-root-provider",
         "status": "active_phase1",
         "issue": 5,
-        "next": "Keep event-time outcomes separate from decision-time input. R564 shows missing Blessed Recovery/Spellbreaker Cut outcomes quarantine only those skills while independent Slash candidates survive. Continue enumerating source-supported actor-bound roots without synthetic outcome substitution.",
+        "next": "R564 and R565 now keep missing post-action rider/heal outcomes quarantined to their exact skills. Continue source-supported arbitrary-actor roots and decision-time inventory/availability binding; do not infer viewer inventory for teammates/opponents or synthesize post-action outcomes.",
         "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
       },
       {
@@ -1079,7 +1089,7 @@
         "id": "action-domain-matrix",
         "status": "active_phase1",
         "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "Maintain 174-row 0/6/90/78 baseline. Blessed Recovery and Spellbreaker Cut remain conditional due post-action outcome inputs; Heal six unresolved; Sanctified Breach 1v1 unresolved; Revive six conditional. Next inspect Heaven Mercy caster/recipient applied-heal event outcome."
+        "next": "Maintain the 174-row 0/6/90/78 baseline. After R565's explicit Heaven Mercy event-time boundary, inspect remaining rows for exact canonical/capture-derived class × mode × skill × resource/availability evidence. The 72 rows without mode-scoped resource pairs, six Heal rows and three Sanctified Breach 1v1 rows stay unresolved; six Revive rows stay conditional. Reference-kit membership and Tier 1 manifests do not establish mappings."
       },
       {
         "id": "off_target_skill_audit_cleanup",
@@ -4087,6 +4097,52 @@
         "smokeEquivalence": "passed including R564 and R509 exhaustive matrix",
         "releaseBuildFailClosed": "passed",
         "legacyMonolith": "skipped_not_committed"
+      }
+    },
+    "r565HeavenMercyEventTimeBoundary": {
+      "schema": "veyra.phase1.r565_heaven_mercy_event_time_boundary.v1",
+      "status": "validated_exact_pr105_head_ci",
+      "pullRequest": 105,
+      "pullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/105",
+      "branch": "work/phase1-r565-heaven-mercy-event-time-boundary",
+      "testPath": "tests/phase1-r565-heaven-mercy-event-time-boundary.cjs",
+      "skill": "Heaven Mercy",
+      "positiveCases": [
+        "connected_5v5_explicit_caster_and_same_side_recipient_applied_amounts",
+        "solo_1v1_caster_only_recipient"
+      ],
+      "boundaries": [
+        "explicit_finite_positive_caster_applied_amount",
+        "explicit_finite_positive_recipient_applied_amount",
+        "complete_5v5_or_bounded_1v1_roster",
+        "unique_living_same_side_recipient_ids",
+        "actual_heal_capped_at_max_hp",
+        "already_applied_amount_not_reduced_again_for_poison",
+        "missing_and_malformed_outcome_quarantined",
+        "duplicate_cross_side_dead_and_unknown_recipients_rejected",
+        "wrong_actor_or_skill_rejected",
+        "evaded_cast_cannot_carry_applied_heal_outcome",
+        "rejected_inputs_atomic_no_combatant_mutation"
+      ],
+      "healFormulaDefined": false,
+      "recipientSelectionPolicyDefined": false,
+      "classResourceMappingInferred": false,
+      "actorLoadoutsAuthenticated": false,
+      "evidenceTier": "TIER1_SYNTHETIC_ENGINE_BOUNDARY_ONLY",
+      "matrixClassificationChanged": false,
+      "qualificationEligible": false,
+      "rootAdmissionEnabled": false,
+      "codeHeadSha": "d9af092f7123cd40c0f6a6b9a971e70b871f66f0",
+      "validation": {
+        "runId": 47603837617,
+        "conclusion": "success",
+        "repositoryPreflight": "passed",
+        "sourceHashes": "all registered source/data identities passed",
+        "deterministicBuilds": "passed",
+        "generatedOutputHashesAndSyntax": "passed",
+        "smokeAndEquivalence": "passed including R565",
+        "failClosedReleaseBuild": "passed",
+        "legacyMonolith": "not part of committed repository workflow"
       }
     }
   }
