@@ -22,7 +22,7 @@ main
       └─ #141 (consolidated architecture + WPR + counterfactual integration)
 ```
 
-The source WPR chain (#120 → #122 → #131 → #121 → #130) and counterfactual lineage PR #140 are incorporated into #141 by exact-file integration. Keep source PRs draft until #141 exact-head validation and review pass; then close duplicate source PRs as superseded while preserving branch history.
+The source WPR chain (#120 → #122 → #131 → #121 → #130) and the former counterfactual lineage source PR #140 are incorporated into #141 by exact-file integration. PR #140 is closed as superseded; its branch/history is retained. Keep the remaining source PRs draft until #141 exact-head validation and review pass.
 
 ## Integrated contributions
 
@@ -36,10 +36,10 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and counterfactu
 
 ## Current PR/CI handoff
 
-- **#141** — current head `b7d645990ee5e576f6baef985389569d283c20bf`, based on #132 head `a293fa09857631a43196dfe0bfb42943e1c50d8a`; three commits, 15 paths, 3 ahead / 0 behind, mergeable. Plan blob unchanged (`bb1a1fd3782543ec54ba69adbed11f3ec15e8f20`).
+- **#141** — consolidated integration candidate on `work/plan06-final-integrated-architecture-wpr`, based on #132 head `a293fa09857631a43196dfe0bfb42943e1c50d8a`. Last source-change commit `f441e887f4bb25e77061c006295c72d962a3cb9d`; seven commits, 17 changed paths, 7 ahead / 0 behind, mergeable. Exact-head workflow [#47711800574](https://github.com/AEG-1/veyra-model/actions/runs/47711800574) passed preflight, source/data integrity, deterministic builds and generated-output verification; modular smoke/equivalence was still running at this handoff snapshot. A following status-only commit refreshes this file; the live branch tip and latest exact-head checks remain authoritative on PR #141. Plan blob unchanged (`bb1a1fd3782543ec54ba69adbed11f3ec15e8f20`).
 - Exact-head run [#47710083050](https://github.com/AEG-1/veyra-model/actions/runs/47710083050) passed preflight, 74-source integrity, deterministic builds and output hashes, then exposed the split-D gate overview. That was corrected to one Plan-level `D — source verification` row; D admission and closeout remain staged states in the machine-enforced dependency table.
 - Follow-up exact-head run [#47710816661](https://github.com/AEG-1/veyra-model/actions/runs/47710816661) passed preflight, source integrity and deterministic builds/output hashes, and the corrected single-D assertion passed. Smoke then found the WPR API-map table row had only three columns because inputs and outputs had been combined. The API row is now restored to four columns. Run [#47711089270](https://github.com/AEG-1/veyra-model/actions/runs/47711089270) passed gate-map, runtime-trust, architecture and API table parsing, then found the browser decision source entry `src/entry/player_decision_kernel_r508.js` missing from the UI/build component surface. The actual source path is now included in that component's inventory; the ownership test remains strict.
-- **#140** — action-counterfactual versus terminal-match lineage source PR; exact-head run [#47708276372](https://github.com/AEG-1/veyra-model/actions/runs/47708276372) passed all enabled checks. Its three intended file deltas are carried in #141. Gate X is explicitly excluded from internal reachability and remains independently tested.
+- **#140** — closed as superseded by #141 after all unique deltas were integrated: action-counterfactual versus terminal-match lineage, Gate X exclusion from internal reachability, and the concrete R173/R267/R236 API/ownership mapping with drift and namespace smoke tests. Its source branch/history is retained; no unique changes were discarded.
 - **#138/#139/#132** — benchmark scope, runtime trust flow and API map source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 - **#120/#122/#131/#121/#130** — WPR identity, ancestry, gate-closure and receipt source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 
