@@ -486,11 +486,14 @@ try {
   incompleteReceiptClaim.training_complete.status = 'INCOMPLETE';
   incompleteReceiptClaim.training_complete.receiptPath = 'receipts/training-incomplete.json';
   const incompletePayload = {
-    failureCode: 'training_interrupted',
-    diagnosticId: 'training-fixture-incomplete-1'
+    status: 'INCOMPLETE',
+    reasonCode: 'training_interrupted',
+    summary: 'Training ended before all required completion artifacts were produced',
+    missingEvidence: ['checkpoint', 'final_artifact_manifest'],
+    evidenceArtifactHashes: {}
   };
   const incompleteEvidence = {
-    schema: 'veyra.plan06.completion_evidence.training_complete.v1',
+    schema: 'veyra.plan06.completion_status_evidence.training_complete.incomplete.v1',
     claimName: 'training_complete',
     artifactHashes: structuredClone(incompleteReceiptClaim.training_complete.artifactHashes),
     payload: incompletePayload,
@@ -516,13 +519,55 @@ try {
   assert.deepEqual(verifyCompletionClaimReceipts(incompleteReceiptClaim, receiptRoot), [],
     'non-PASS diagnostics remain valid without fabricated success evidence');
 
+  // The identical incomplete status payload cannot be relabelled as a successful
+  // training receipt, even when the outer identities and receipt digest are refreshed.
+  const relabelledPass = JSON.parse(incompleteBytes.toString('utf8'));
+  relabelledPass.value = true;
+  relabelledPass.status = 'PASS';
+  relabelledPass.evidence.schema = 'veyra.plan06.completion_evidence.training_complete.v1';
+  const relabelledPassBytes = Buffer.from(JSON.stringify(relabelledPass));
+  fs.writeFileSync(path.join(receiptRoot, incompleteReceiptClaim.training_complete.receiptPath), relabelledPassBytes);
+  const relabelledPassClaim = structuredClone(incompleteReceiptClaim);
+  relabelledPassClaim.training_complete.value = true;
+  relabelledPassClaim.training_complete.status = 'PASS';
+  relabelledPassClaim.training_complete.receiptSha256 =
+    createHash('sha256').update(relabelledPassBytes).digest('hex');
+  assert.deepEqual(validateCompletionClaims(relabelledPassClaim, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }), [], 'the false-to-true canary keeps claim identities and receipt pairing valid');
+  assert.deepEqual(verifyCompletionClaimReceipts(relabelledPassClaim, receiptRoot),
+    ['completionClaimReceiptContractInvalid:training_complete'],
+    'an INCOMPLETE payload cannot be relabelled as PASS');
+
   const failedReceiptClaim = structuredClone(release.completionClaims);
   failedReceiptClaim.training_complete.status = 'FAILED';
   failedReceiptClaim.training_complete.receiptPath = receiptPath;
-  const failedReceiptBytes = createCompletionReceiptBytes(
-    'training_complete', failedReceiptClaim.training_complete, receiptRoot,
-    { failureCode: 'prerequisite_missing', diagnosticId: 'training-fixture-failure-1' }
-  );
+  const failedPayload = {
+    status: 'FAILED',
+    reasonCode: 'prerequisite_missing',
+    summary: 'Training could not start because its required prerequisite was unavailable',
+    failureCode: 'prerequisite_missing',
+    diagnosticId: 'training-fixture-failure-1',
+    evidenceArtifactHashes: {}
+  };
+  const failedReceiptBytes = Buffer.from(JSON.stringify({
+    schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
+    claimName: 'training_complete',
+    value: false,
+    status: 'FAILED',
+    planSha256: failedReceiptClaim.training_complete.artifactHashes.plan,
+    engineSha256: failedReceiptClaim.training_complete.artifactHashes.engine,
+    artifactHashes: structuredClone(failedReceiptClaim.training_complete.artifactHashes),
+    evidence: {
+      schema: 'veyra.plan06.completion_status_evidence.training_complete.failed.v1',
+      claimName: 'training_complete',
+      artifactHashes: structuredClone(failedReceiptClaim.training_complete.artifactHashes),
+      payload: failedPayload,
+      payloadSha256: canonicalSha256(failedPayload),
+      evidenceArtifacts: []
+    }
+  }));
   fs.writeFileSync(absoluteReceiptPath, failedReceiptBytes);
   failedReceiptClaim.training_complete.receiptSha256 =
     createHash('sha256').update(failedReceiptBytes).digest('hex');
