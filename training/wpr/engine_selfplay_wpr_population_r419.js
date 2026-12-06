@@ -2672,6 +2672,8 @@
       }
       const supportedClassIds = classRosterContract.supportedClassIds;
       if (!isRecord(sample) || sample.status !== 'valid'
+          || !isRecord(sample.splitManifest)
+          || !isRecord(sample.calibrationBinding)
           || !isV2Sha256(sample.bootstrapReceiptSha256)
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
           || !isV2Sha256(sample.modelSelectionRootRowsSha256)
@@ -2704,7 +2706,8 @@
           matchMode: cell.matchMode,
           frozenModel: { modelSha256: sample.artifactHashes.wpr },
           artifactHashes: sample.artifactHashes,
-          classRosterContract: sample.classRosterContract
+          classRosterContract: sample.classRosterContract,
+          populationDomainContract: sample.populationDomainContract
         });
         if (verifiedModelSelection.receiptSha256 !== sample.modelSelectionReceiptSha256
             || verifiedModelSelection.rootRowsSha256 !== sample.modelSelectionRootRowsSha256) {
@@ -2765,7 +2768,9 @@
           binaryRows: audit,
           populationId: cell.populationId,
           matchMode: cell.matchMode,
-          artifactHashes: sample.artifactHashes
+          artifactHashes: sample.artifactHashes,
+          classRosterContract: sample.classRosterContract,
+          populationDomainContract: sample.populationDomainContract
         });
       } catch {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
@@ -2790,6 +2795,77 @@
         ...audit.map(row => row.rootSha256),
         ...nonBinaryEvidence.audit.map(row => row.rootSha256)
       ]));
+      // Independently replay the nested split, model-selection and calibration
+      // receipts at the six-cell boundary. A caller cannot replace a nested
+      // identity and merely recompute the outer metricEvidenceBinding digest.
+      try {
+        const calibration = sample.calibrationBinding;
+        const selection = validateWprModelSelectionEvidenceV2(sample.modelSelectionEvidence, {
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          frozenModel: { modelSha256: sample.artifactHashes.wpr },
+          artifactHashes: sample.artifactHashes,
+          classRosterContract: classRosterContract,
+          populationDomainContract: populationDomainContract.contract
+        });
+        const calibrationArtifact = calibration.calibration;
+        const calibrationArtifactHashes = normalizeV2ArtifactHashBundle(calibration.artifactHashes);
+        const calibrationPopulationDomain = validatePopulationDomain(calibration.populationDomainContract);
+        const calibrationClassRoster = validateClassRosterContractV2(calibration.classRosterContract);
+        const calibrationCore = {
+          schema: calibration.schema,
+          modelSha256: calibration.modelSha256,
+          trainingRowsSha256: calibration.trainingRowsSha256,
+          featureNamesSha256: calibration.featureNamesSha256,
+          populationContractSha256: calibration.populationContractSha256,
+          modelTrainingInitialStateClusters: calibration.modelTrainingInitialStateClusters,
+          modelTrainingInitialStateHashes: calibration.modelTrainingInitialStateHashes,
+          calibrationRowsSha256: calibration.calibrationRowsSha256,
+          calibrationInitialStateClusters: calibration.calibrationInitialStateClusters,
+          calibrationInitialStateHashes: calibration.calibrationInitialStateHashes,
+          calibrationSha256: calibration.calibrationSha256,
+          artifactHashes: calibrationArtifactHashes,
+          populationDomainContract: calibrationPopulationDomain.contract,
+          classRosterContract: calibrationClassRoster
+        };
+        if (canonicalSha(calibrationCore) !== calibration.bindingSha256
+            || calibration.bindingSha256 !== sample.calibrationBindingSha256
+            || calibration.modelSha256 !== sample.artifactHashes.wpr
+            || calibration.featureNamesSha256 !== sample.artifactHashes.featureSchema
+            || calibration.populationContractSha256 !== sample.artifactHashes.populationContract
+            || canonicalSha(calibrationArtifactHashes) !== canonicalSha(sample.artifactHashes)
+            || calibrationPopulationDomain.sha256 !== populationDomainContract.sha256
+            || canonicalSha(calibrationClassRoster) !== canonicalSha(classRosterContract)) {
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        }
+        Pipeline.validateWprCalibrationArtifact(calibrationArtifact);
+        const replayedSplit = validateFinalSplitManifestV2(
+          sample.splitManifest,
+          completeHoldoutClusters,
+          completeHoldoutRootHashes,
+          calibration.modelTrainingInitialStateHashes,
+          selection.modelSelectionInitialStateClusters,
+          selection.modelSelectionInitialStateHashes,
+          calibration.calibrationInitialStateHashes,
+          classRosterContract,
+          sample.artifactHashes,
+          populationDomainContract.contract
+        );
+        if (replayedSplit.sha256 !== sample.splitManifestSha256
+            || canonicalSha(replayedSplit) !== canonicalSha(sample.splitManifest)) {
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        }
+        if (audit.some(row => canonicalSha(normalizeV2ArtifactHashBundle(row.artifactHashes))
+            !== canonicalSha(sample.artifactHashes)
+            || canonicalSha(validatePopulationDomain(row.populationDomainContract).contract)
+              !== canonicalSha(populationDomainContract.contract)
+            || canonicalSha(validateClassRosterContractV2(row.classRosterContract))
+              !== canonicalSha(classRosterContract))) {
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        }
+      } catch {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
       if (!Array.isArray(sample.finalTestRootClusters)
           || sample.finalTestRootClusters.some(value => typeof value !== 'string' || !value.trim())
           || !Array.isArray(sample.finalTestRootHashes)
