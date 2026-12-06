@@ -807,6 +807,10 @@
             || row.populationId !== populationId || row.matchMode !== matchMode
             || !isRecord(row.terminalOutcome)
             || row.terminalOutcome.decisive !== false
+            || typeof row.terminalOutcome.observationId !== 'string'
+            || row.terminalOutcome.observationId !== row.observationId
+            || typeof row.terminalOutcome.reasonCode !== 'string'
+            || row.terminalOutcome.reasonCode !== row.reasonCode
             || typeof row.terminalOutcome.result !== 'string'
             || row.sourceOutcome !== row.terminalOutcome.result
             || ((row.outcomeType === 'draw') !== (row.sourceOutcome === 'draw'))
@@ -2010,6 +2014,7 @@
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
+        splitManifest: evidence.splitManifest,
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
@@ -2536,6 +2541,42 @@
       if (nonBinaryEvidence.audit.some(row => binaryObservationIds.has(row.observationId))) {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
+
+      // Revalidate the exact final-test partition at the six-cell matrix
+      // boundary. A digest or matching root count alone cannot prove that the
+      // complete binary/non-binary terminal inventory belongs to the frozen
+      // final-test cluster/root lists.
+      try {
+        if (!isRecord(cell.splitManifest)
+            || cell.splitManifest.sha256 !== sample.splitManifestSha256) {
+          fail('Matrix cell is missing the exact validated final-test split manifest',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISSING');
+        }
+        const observedFinalClusters = [...new Set([
+          ...audit.map(row => row.cluster),
+          ...nonBinaryEvidence.audit.map(row => row.cluster)
+        ])].sort();
+        const observedFinalRootHashes = sortedUnique([
+          ...audit.map(row => row.rootSha256),
+          ...nonBinaryEvidence.audit.map(row => row.rootSha256)
+        ]);
+        const split = validateFinalSplitManifestV2(
+          cell.splitManifest,
+          observedFinalClusters,
+          observedFinalRootHashes,
+          cell.splitManifest.trainingRootHashes,
+          sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
+          sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
+          cell.splitManifest.calibrationRootHashes
+        );
+        if (split.sha256 !== sample.splitManifestSha256) {
+          fail('Matrix cell final-test split digest does not match its sample evidence binding',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISMATCH');
+        }
+      } catch {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
       const completeHoldoutClusters = new Set([
         ...audit.map(row => row.cluster),
         ...nonBinaryEvidence.audit.map(row => row.cluster)
