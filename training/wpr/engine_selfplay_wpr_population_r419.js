@@ -806,6 +806,7 @@
             || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
             || row.populationId !== populationId || row.matchMode !== matchMode
             || !isRecord(row.terminalOutcome)
+            || row.terminalOutcome.reasonCode !== row.reasonCode
             || row.terminalOutcome.decisive !== false
             || typeof row.terminalOutcome.result !== 'string'
             || row.sourceOutcome !== row.terminalOutcome.result
@@ -1917,6 +1918,12 @@
       return Object.freeze({ populationId, matchMode, outcomeCount: validatedRows.length,
         positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: binaryClusters.length,
         holdoutRootClusterCount: clusters.length,
+        finalTestRootClusters: Object.freeze(split.finalTestClusters.slice()),
+        finalTestRootHashes: Object.freeze(split.finalTestRootHashes.slice()),
+        finalTestRootInventorySha256: canonicalSha({
+          finalTestRootClusters: split.finalTestClusters,
+          finalTestRootHashes: split.finalTestRootHashes
+        }),
         nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
         nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
         nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
@@ -1986,6 +1993,9 @@
         positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
         rootClusterCount: evidence.rootClusterCount,
         holdoutRootClusterCount: evidence.holdoutRootClusterCount,
+        finalTestRootClusters: evidence.finalTestRootClusters,
+        finalTestRootHashes: evidence.finalTestRootHashes,
+        finalTestRootInventorySha256: evidence.finalTestRootInventorySha256,
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
@@ -2402,6 +2412,9 @@
         rowDigestsSha256: sampleEvidence?.rowDigestsSha256,
         terminalOutcomeDigestsSha256: sampleEvidence?.terminalOutcomeDigestsSha256,
         holdoutRootClusterCount: sampleEvidence?.holdoutRootClusterCount,
+        finalTestRootClusters: sampleEvidence?.finalTestRootClusters,
+        finalTestRootHashes: sampleEvidence?.finalTestRootHashes,
+        finalTestRootInventorySha256: sampleEvidence?.finalTestRootInventorySha256,
         nonBinaryOutcomeSummary: sampleEvidence?.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
         nonBinaryOutcomeAudit: sampleEvidence?.nonBinaryOutcomeAudit,
@@ -2536,12 +2549,27 @@
       if (nonBinaryEvidence.audit.some(row => binaryObservationIds.has(row.observationId))) {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
-      const completeHoldoutClusters = new Set([
+      const completeHoldoutClusters = [...new Set([
         ...audit.map(row => row.cluster),
         ...nonBinaryEvidence.audit.map(row => row.cluster)
-      ]);
-      if (completeHoldoutClusters.size !== sample.holdoutRootClusterCount
-          || sample.holdoutRootClusterCount < sample.rootClusterCount) {
+      ])].sort();
+      const completeHoldoutRootHashes = sortedUnique(normalizeV2Sha256List([
+        ...audit.map(row => row.rootSha256),
+        ...nonBinaryEvidence.audit.map(row => row.rootSha256)
+      ]));
+      if (!Array.isArray(sample.finalTestRootClusters)
+          || sample.finalTestRootClusters.some(value => typeof value !== 'string' || !value.trim())
+          || !Array.isArray(sample.finalTestRootHashes)
+          || sample.finalTestRootHashes.some(value => !isV2Sha256(value))
+          || !isV2Sha256(sample.finalTestRootInventorySha256)
+          || completeHoldoutClusters.length !== sample.holdoutRootClusterCount
+          || sample.holdoutRootClusterCount < sample.rootClusterCount
+          || !sameArray(sample.finalTestRootClusters, completeHoldoutClusters)
+          || !sameArray(normalizeV2Sha256List(sample.finalTestRootHashes), completeHoldoutRootHashes)
+          || sample.finalTestRootInventorySha256 !== canonicalSha({
+            finalTestRootClusters: completeHoldoutClusters,
+            finalTestRootHashes: completeHoldoutRootHashes
+          })) {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
@@ -2757,6 +2785,9 @@
           negativeOutcomes: cell.sampleEvidence?.negativeOutcomes ?? null,
           binaryRootClusterCount: cell.sampleEvidence?.rootClusterCount ?? null,
           holdoutRootClusterCount: cell.sampleEvidence?.holdoutRootClusterCount ?? null,
+          finalTestRootClusters: cell.sampleEvidence?.finalTestRootClusters ?? null,
+          finalTestRootHashes: cell.sampleEvidence?.finalTestRootHashes ?? null,
+          finalTestRootInventorySha256: cell.sampleEvidence?.finalTestRootInventorySha256 ?? null,
           drawOutcomeCount: nonBinarySummary?.drawOutcomeCount ?? null,
           otherNonBinaryOutcomeCount: nonBinarySummary?.otherNonBinaryOutcomeCount ?? null,
           totalNonBinaryOutcomeCount: nonBinarySummary?.totalNonBinaryOutcomeCount ?? null,
