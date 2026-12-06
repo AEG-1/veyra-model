@@ -1,16 +1,352 @@
 'use strict';
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const moduleNamespaces = [
+  'combat', 'engine', 'advancedResource', 'effects', 'shieldLedger', 'triggers',
+  'deterministicForecast', 'strategicPolicy', 'strategicObservation',
+  'strategicValueObservation', 'strategicValueFeatures', 'strategicPublicHistoryBranch',
+  'strategicMoveElo', 'strategicDecisionBenchmark',
+  'strategicCounterfactualRunnerResearch173', 'strategicObservableCounterfactualResearch267',
+  'turnScheduler', 'rosterSlots', 'nativeTransition', 'nativeActionCatalog',
+  'nativeAvailabilityAdapterR385', 'nativeAvailabilityInstrumentationR386',
+  'nativeCounterfactualAdapterResearch236', 'gameClientStateAdapterResearch244',
+  'gameClientActionTransportResearch245', 'gameClientLogObservationResearch246',
+  'liveCombatStatObservationResearch246', 'captureObservationAdapterResearch247',
+  'captureTickReconcilerResearch430', 'turnCycleObservationResearch439',
+  'liveDecisionObservationResearch248', 'gameClientObservationTransportResearch249',
+  'nativeTurnPreparation', 'policyWinFeatures', 'terminalState'
+];
+const explicitExports = [
+  'version', 'product', 'createVeyraHeadlessAutomator',
+  'createVeyraNativeLegalActionProvider', 'createVeyraCurrentViewerNativeLegalActionProvider',
+  'createVeyraOfflineSelfPlayNativeLegalActionProviderR501',
+  'inspectVeyraOfflineSelfPlayActionDomainMatrixR509',
+  'createVeyraOfflineSelfPlayDecisionRootReceiptR511',
+  'createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512',
+  'auditVeyraOfflineSelfPlayLegalActionSiblingsR514',
+  'createVeyraOfflineSelfPlayNativeLegalActionProviderR503',
+  'createVeyraOfflineSelfPlayNativeLegalActionProviderR504',
+  'createVeyraOfflineSelfPlayTargetTypeManifestR501',
+  'createVeyraCurrentViewerActionEnvelopeProviderR442',
+  'createVeyraCurrentViewerActionEnvelopeProviderR443',
+  'createVeyraCurrentViewerActionEnvelopeProviderR445',
+  'createVeyraCurrentViewerActionEnvelopeProviderR447',
+  'createVeyraCurrentViewerActionEnvelopeProviderR453',
+  'inspectCurrentViewerActionEnvelopeCoverageR445',
+  'inspectCurrentViewerActionEnvelopeCoverageR447',
+  'inspectCurrentViewerActionEnvelopeCoverageR453',
+  'createVeyraCurrentViewerStatusNativeLegalActionProvider',
+  'createVeyraCurrentViewerStateClockNativeLegalActionProvider',
+  'createVeyraCurrentViewerRuntimeStateNativeLegalActionProvider',
+  'createVeyraCurrentViewerRuntimeHeadlessAutomator',
+  'createVeyraRuntimeSkillInventoryProvider',
+  'createGameClientActionTransport', 'createGameClientAutoPlayer',
+  'runGameClientEngineTurnResearch245', 'productionSubmissionStatus',
+  'createGameClientRuntimeSkillInventoryProvider', 'normalizeGameClientBattleState',
+  'createVeyraCurrentViewerAvailabilityEvidenceProviderR385', 'defaults',
+  'chooseStrategicMoveR455Runtime', 'assertR455ActorTokenKnownness',
+  'r455RuntimeActionFeatures', 'getCompactPolicyInfo', 'buildInfo'
+];
+function assertExactOwnKeys(value, expected, message) {
+  assert.deepEqual(Object.getOwnPropertySymbols(value), [], message + ' (no symbol-keyed exports)');
+  assert.deepEqual(Object.getOwnPropertyNames(value).sort(), expected.slice().sort(), message);
+}
+assertExactOwnKeys(api, moduleNamespaces.concat(explicitExports),
+  'headless runtime must expose exactly its documented own properties');
+assert.equal(Object.isFrozen(api), true, 'headless runtime root export must remain frozen');
+for (const name of moduleNamespaces) {
+  assert.ok(api[name] && typeof api[name] === 'object' && !Array.isArray(api[name]),
+    'headless component namespace must remain an object: ' + name);
+}
+const callableExports = [
+  'createVeyraHeadlessAutomator', 'createVeyraNativeLegalActionProvider',
+  'createVeyraCurrentViewerNativeLegalActionProvider',
+  'createVeyraOfflineSelfPlayNativeLegalActionProviderR501',
+  'inspectVeyraOfflineSelfPlayActionDomainMatrixR509',
+  'createVeyraOfflineSelfPlayDecisionRootReceiptR511',
+  'createVeyraOfflineSelfPlaySyntheticRootClusterReceiptR512',
+  'auditVeyraOfflineSelfPlayLegalActionSiblingsR514',
+  'createVeyraOfflineSelfPlayNativeLegalActionProviderR503',
+  'createVeyraOfflineSelfPlayNativeLegalActionProviderR504',
+  'createVeyraOfflineSelfPlayTargetTypeManifestR501',
+  'createVeyraCurrentViewerActionEnvelopeProviderR442',
+  'createVeyraCurrentViewerActionEnvelopeProviderR443',
+  'createVeyraCurrentViewerActionEnvelopeProviderR445',
+  'createVeyraCurrentViewerActionEnvelopeProviderR447',
+  'createVeyraCurrentViewerActionEnvelopeProviderR453',
+  'inspectCurrentViewerActionEnvelopeCoverageR445',
+  'inspectCurrentViewerActionEnvelopeCoverageR447',
+  'inspectCurrentViewerActionEnvelopeCoverageR453',
+  'createVeyraCurrentViewerStatusNativeLegalActionProvider',
+  'createVeyraCurrentViewerStateClockNativeLegalActionProvider',
+  'createVeyraCurrentViewerRuntimeStateNativeLegalActionProvider',
+  'createVeyraCurrentViewerRuntimeHeadlessAutomator',
+  'createVeyraRuntimeSkillInventoryProvider',
+  'createGameClientActionTransport', 'createGameClientAutoPlayer',
+  'runGameClientEngineTurnResearch245', 'createGameClientRuntimeSkillInventoryProvider',
+  'normalizeGameClientBattleState', 'createVeyraCurrentViewerAvailabilityEvidenceProviderR385',
+  'chooseStrategicMoveR455Runtime', 'assertR455ActorTokenKnownness',
+  'r455RuntimeActionFeatures', 'getCompactPolicyInfo'
+];
+for (const name of callableExports) {
+  assert.equal(typeof api[name], 'function', 'documented headless export must be callable: ' + name);
+}
+assert.equal(api.version, '4.3.0-headless-automator');
+assert.equal(api.product, 'headless_pvp_automator');
+assertExactOwnKeys(api.defaults, ['journalLimit', 'pollIntervalMs'], 'headless defaults must expose exactly their documented fields');
+assert.equal(Object.isFrozen(api.defaults), true);
+assert.equal(api.defaults.pollIntervalMs, 650);
+assert.equal(api.defaults.journalLimit, 2000);
+assertExactOwnKeys(api.buildInfo, [
+  'product', 'baseEngineVersion', 'compactModelVersion', 'embeddedTrainingReceipt',
+  'embeddedWprQualificationReceipt', 'sourceModules', 'trainingPipelineIncluded',
+  'offlineSelfPlayIncluded'
+], 'headless build metadata must expose exactly its documented fields');
+assert.equal(Object.isFrozen(api.buildInfo), true);
+assert.equal(api.buildInfo.product, 'VEYRA modular headless runtime');
+assert.equal(api.buildInfo.baseEngineVersion, 'R508');
+assert.equal(api.buildInfo.compactModelVersion, 'R455');
+assert.equal(api.buildInfo.embeddedTrainingReceipt, false);
+assert.equal(api.buildInfo.embeddedWprQualificationReceipt, false);
+assert.equal(api.buildInfo.sourceModules, true);
+assert.equal(api.buildInfo.trainingPipelineIncluded, true);
+assert.equal(api.buildInfo.offlineSelfPlayIncluded, true);
+assertExactOwnKeys(api.productionSubmissionStatus, [
+  'enabled', 'code', 'reason', 'sourceAdmissionRegistryEntries',
+  'canonicalActionDomainTrusted', 'serverExportedLegalActionSetRequired',
+  'acceptedActionEvidenceComplete', 'realMatchQualification', 'modelQualification',
+  'reconciliationQualification'
+], 'headless production lock must expose exactly its documented fields');
+assert.equal(Object.isFrozen(api.productionSubmissionStatus), true);
+assert.equal(api.productionSubmissionStatus.enabled, false);
+assert.equal(api.productionSubmissionStatus.code, 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED');
+assert.equal(api.productionSubmissionStatus.sourceAdmissionRegistryEntries, 0);
+assert.equal(api.productionSubmissionStatus.canonicalActionDomainTrusted, true);
+assert.equal(api.productionSubmissionStatus.serverExportedLegalActionSetRequired, false);
+assert.equal(api.productionSubmissionStatus.acceptedActionEvidenceComplete, false);
+assert.equal(api.productionSubmissionStatus.realMatchQualification, false);
+assert.equal(api.productionSubmissionStatus.modelQualification, false);
+assert.equal(api.productionSubmissionStatus.reconciliationQualification, false);
+assert.equal(api.createVeyraOfflineSelfPlayNativeLegalActionProviderR503,
+  api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501);
+assert.equal(api.createVeyraOfflineSelfPlayNativeLegalActionProviderR504,
+  api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501);
+for (const name of [
+  'createVeyraCurrentViewerActionEnvelopeProviderR445',
+  'createVeyraCurrentViewerActionEnvelopeProviderR453'
+]) assert.equal(api[name], api.createVeyraCurrentViewerActionEnvelopeProviderR447);
+assert.equal(api.inspectCurrentViewerActionEnvelopeCoverageR447,
+  api.inspectCurrentViewerActionEnvelopeCoverageR445);
+assert.equal(api.inspectCurrentViewerActionEnvelopeCoverageR453,
+  api.inspectCurrentViewerActionEnvelopeCoverageR445);
 assert.equal(typeof api.createVeyraHeadlessAutomator, 'function');
 assert.equal(typeof api.createVeyraCurrentViewerRuntimeHeadlessAutomator, 'function');
 assert.equal(typeof api.strategicPolicy?.chooseStrategicMove, 'function');
 assert.equal(api.productionSubmissionStatus?.enabled, false);
 const info = api.getCompactPolicyInfo();
+assertExactOwnKeys(info, [
+  'id', 'version', 'modelSha256', 'featureCount', 'featureNames', 'status',
+  'sourceDomainAuthenticated', 'productionSubmissionEligible',
+  'productionSubmissionEnabled', 'activationAuthorized'
+], 'R455 compact-policy metadata must expose exactly its documented fields');
+assert.equal(Object.isFrozen(info), true);
+assert.equal(info.status, 'frozen_synthetic_research_policy');
+assert.equal(info.sourceDomainAuthenticated, false);
+assert.equal(info.productionSubmissionEligible, false);
+assert.equal(info.productionSubmissionEnabled, false);
+assert.equal(info.activationAuthorized, false);
 assert.equal(info.version, 'R455');
 assert.equal(info.featureCount, 66);
 assert.equal(info.featureNames.length, 66);
 assert.equal(new Set(info.featureNames).size, 66);
 assert.equal(info.productionSubmissionEligible, false);
+
+const controllerEffects = {
+  reads: 0, submits: 0, fetches: 0, timers: 0, clears: 0, observerCalls: 0
+};
+function headlessFactoryOptions(overrides = {}) {
+  return {
+    matchId: 42,
+    pageUserId: 'viewer-42',
+    myBattleSide: 'ally',
+    engineInputProvider: () => ({ roster: [] }),
+    legalActionsProvider: () => [],
+    transport: {
+      async readBattleState() { controllerEffects.reads += 1; return {}; },
+      async submit() { controllerEffects.submits += 1; return { status: 'disabled' }; }
+    },
+    fetchImpl: async () => { controllerEffects.fetches += 1; throw new Error('unexpected fetch'); },
+    setTimeoutImpl: () => { controllerEffects.timers += 1; return 1; },
+    clearTimeoutImpl: () => { controllerEffects.clears += 1; },
+    onTick: () => { controllerEffects.observerCalls += 1; },
+    onAction: () => { controllerEffects.observerCalls += 1; },
+    onError: () => { controllerEffects.observerCalls += 1; },
+    onResult: () => { controllerEffects.observerCalls += 1; },
+    initialSinceLogId: 7,
+    journalLimit: 10,
+    ...overrides
+  };
+}
+const controller = api.createVeyraHeadlessAutomator(headlessFactoryOptions());
+assertExactOwnKeys(controller, [
+  'version', 'product', 'mode', 'start', 'stop', 'tickNow',
+  'retryCurrentTurn', 'resetLogCursor', 'getStatus', 'getJournal', 'clearJournal'
+], 'headless orchestrator controller must expose exactly its documented own properties');
+assert.equal(Object.isFrozen(controller), true);
+assert.equal(controller.version, '4.3.0-headless-automator');
+assert.equal(controller.product, 'headless_pvp_automator');
+assert.equal(controller.mode, 'live_action_transport');
+for (const name of [
+  'start', 'stop', 'tickNow', 'retryCurrentTurn', 'resetLogCursor',
+  'getStatus', 'getJournal', 'clearJournal'
+]) assert.equal(typeof controller[name], 'function', 'controller method must be callable: ' + name);
+let controllerStatus = controller.getStatus();
+assertExactOwnKeys(controllerStatus, [
+  'version', 'product', 'mode', 'player', 'counters', 'lastObserved',
+  'lastSubmission', 'lastDecision', 'lastError', 'journalEntries'
+], 'headless controller status must expose exactly its documented fields');
+assert.equal(Object.isFrozen(controllerStatus), true);
+assertExactOwnKeys(controllerStatus.player, [
+  'running', 'inFlight', 'matchId', 'lastLogId', 'blockedTurnNo',
+  'lastResult', 'lastError'
+], 'headless player status must expose exactly its documented fields');
+assert.deepEqual(controllerStatus.player, {
+  running: false, inFlight: false, matchId: '42', lastLogId: 7,
+  blockedTurnNo: null, lastResult: null, lastError: null
+});
+assertExactOwnKeys(controllerStatus.counters, [
+  'pollTicks', 'acceptedActions', 'actionAttempts', 'rejectedActions', 'ambiguousActions'
+], 'headless controller counters must expose exactly their documented fields');
+assert.equal(Object.isFrozen(controllerStatus.counters), true);
+assert.deepEqual(controllerStatus.counters, {
+  pollTicks: 0, acceptedActions: 0, actionAttempts: 0, rejectedActions: 0, ambiguousActions: 0
+});
+assert.equal(controllerStatus.lastObserved, null);
+assert.equal(controllerStatus.lastSubmission, null);
+assert.equal(controllerStatus.lastDecision, null);
+assert.equal(controllerStatus.lastError, null);
+assert.equal(controllerStatus.journalEntries, 0);
+assert.equal(controller.stop(), false, 'a stopped, idle controller remains stopped');
+assert.equal(controller.tickNow(), false, 'a stopped controller does not poll on tickNow');
+assert.equal(controller.retryCurrentTurn(), false, 'a stopped controller cannot retry or poll');
+assert.deepEqual(controller.resetLogCursor(0), { lastLogId: 0, fullHistoryReplayRequired: true });
+const cursor = controller.resetLogCursor(23);
+assert.deepEqual(cursor, { lastLogId: 23, fullHistoryReplayRequired: false });
+assert.equal(Object.isFrozen(cursor), true);
+assert.deepEqual(controller.getJournal(), []);
+assert.equal(controller.clearJournal(), true);
+controllerStatus = controller.getStatus();
+assert.equal(controllerStatus.player.lastLogId, 23);
+assert.equal(controllerStatus.journalEntries, 0);
+assert.deepEqual(controllerEffects, {
+  reads: 0, submits: 0, fetches: 0, timers: 0, clears: 0, observerCalls: 0
+}, 'construction and passive controller methods must not poll, fetch, schedule or submit');
+
+const currentViewerOptions = headlessFactoryOptions();
+delete currentViewerOptions.legalActionsProvider;
+const currentViewerFacade = api.createVeyraCurrentViewerRuntimeHeadlessAutomator({
+  ...currentViewerOptions,
+  nativeLegalActionOptions: {}
+});
+assertExactOwnKeys(currentViewerFacade, [
+  'product', 'mode', 'provider', 'qualification', 'agent',
+  'start', 'stop', 'tickNow', 'retryCurrentTurn', 'getStatus'
+], 'current-viewer headless facade must expose exactly its documented own properties');
+assert.equal(Object.isFrozen(currentViewerFacade), true);
+assert.equal(currentViewerFacade.product, 'headless_pvp_automator');
+assert.equal(currentViewerFacade.mode, 'r244_current_viewer_native_provider');
+assertExactOwnKeys(currentViewerFacade.provider, [
+  'id', 'runtimeStateFields', 'excludedFields', 'runtimeStateEvidence',
+  'stateClockFields', 'stateClockEvidence'
+], 'current-viewer provider descriptor must expose exactly its documented fields');
+assert.equal(Object.isFrozen(currentViewerFacade.provider), true);
+assert.equal(currentViewerFacade.provider.id, 'veyra-r345-current-viewer-runtime-decision-state-v1');
+assert.deepEqual(currentViewerFacade.provider.runtimeStateFields, [
+  'hp', 'maxHP', 'alive', 'role', 'advancedClassName',
+  'tokens', 'resource', 'resourceMax', 'advancedResourceName'
+]);
+assert.deepEqual(currentViewerFacade.provider.excludedFields, [
+  'aggregateShield', 'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'critChance',
+  'retaliationCritChance', 'evadeChance'
+]);
+assert.deepEqual(currentViewerFacade.provider.stateClockFields, [
+  'stunTurns', 'poisonTurns', 'oathShieldCooldown', 'tauntTurnsRemaining'
+]);
+assert.equal(Object.isFrozen(currentViewerFacade.provider.stateClockFields), true);
+assertExactOwnKeys(currentViewerFacade.qualification, [
+  'status', 'currentViewerStateBinding', 'ownSkillInventory', 'backendLegalActionParity',
+  'opponentPrivateSkillInventory', 'combatStats', 'automaticRootConstruction', 'productionQualified'
+], 'current-viewer qualification descriptor must expose exactly its documented fields');
+assert.equal(Object.isFrozen(currentViewerFacade.qualification), true);
+assert.deepEqual(currentViewerFacade.qualification, {
+  status: 'research_candidate_only',
+  currentViewerStateBinding: 'same_response_client_fields_strictly_checked',
+  ownSkillInventory: 'current_viewer_me_skills_only',
+  backendLegalActionParity: 'not_authenticated',
+  opponentPrivateSkillInventory: 'not_available',
+  combatStats: 'partial_unknown_fields_fail_closed',
+  automaticRootConstruction: false,
+  productionQualified: false
+});
+assertExactOwnKeys(currentViewerFacade.agent, [
+  'version', 'product', 'mode', 'start', 'stop', 'tickNow',
+  'retryCurrentTurn', 'resetLogCursor', 'getStatus', 'getJournal', 'clearJournal'
+], 'current-viewer facade must contain the documented full headless controller');
+for (const name of ['start', 'stop', 'tickNow', 'retryCurrentTurn', 'getStatus']) {
+  assert.equal(typeof currentViewerFacade[name], 'function',
+    'current-viewer facade method must be callable: ' + name);
+}
+assert.deepEqual(currentViewerFacade.getStatus(), currentViewerFacade.agent.getStatus());
+assert.equal(currentViewerFacade.agent.getStatus().player.lastLogId, 7);
+assert.throws(
+  () => api.createVeyraCurrentViewerRuntimeHeadlessAutomator({
+    ...headlessFactoryOptions(),
+    nativeLegalActionOptions: {}
+  }),
+  error => error.code === 'VEYRA_CURRENT_VIEWER_AUTOMATOR_PROVIDER_OVERRIDE'
+);
+assert.throws(
+  () => api.createVeyraCurrentViewerRuntimeHeadlessAutomator(currentViewerOptions),
+  error => error instanceof TypeError && /nativeLegalActionOptions/.test(error.message)
+);
+assert.deepEqual(controllerEffects, {
+  reads: 0, submits: 0, fetches: 0, timers: 0, clears: 0, observerCalls: 0
+}, 'current-viewer facade construction must not poll, fetch, schedule, call observers or submit');
+
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ matchId: 0 })),
+  error => error.code === 'VEYRA_AUTOMATOR_MATCH_ID_INVALID'
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ pageUserId: null })),
+  error => error.code === 'VEYRA_AUTOMATOR_PAGE_USER_REQUIRED'
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ myBattleSide: 'spectator' })),
+  error => error.code === 'VEYRA_AUTOMATOR_SIDE_INVALID'
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ engineInputProvider: null })),
+  error => error.code === 'VEYRA_AUTOMATOR_CONFIG_INVALID' && error.field === 'engineInputProvider'
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ journalLimit: 9 })),
+  error => error.code === 'VEYRA_AUTOMATOR_JOURNAL_LIMIT_INVALID'
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ transport: { readBattleState() {} } })),
+  error => error.code === 'VEYRA_AUTOMATOR_TRANSPORT_INVALID'
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ pollIntervalMs: 249 })),
+  error => error instanceof RangeError
+);
+assert.throws(
+  () => api.createVeyraHeadlessAutomator(headlessFactoryOptions({ setTimeoutImpl: null })),
+  error => error instanceof TypeError
+);
+
 const observation = { perspective: { actorRef: 'self-1' }, units: [
   { ref: 'self-1', side: 'self', public: { class: 'Archer', alive: true, hp: 100, maxHP: 100, shield: 0, resource: 25, resourceMax: 100, tokens: 0, tokensMax: 100 } },
   { ref: 'opp-1', side: 'opponent', public: { alive: true, hp: 100, maxHP: 100 } }
