@@ -649,6 +649,22 @@ function makeCalibrationBinding() {
   };
 }
 const calibrationBinding = makeCalibrationBinding();
+function makeCellCalibrationBinding(cellArtifactHashes) {
+  const core = {
+    schema: calibrationBinding.schema,
+    modelSha256: cellArtifactHashes.wpr,
+    trainingRowsSha256: calibrationBinding.trainingRowsSha256,
+    featureNamesSha256: cellArtifactHashes.featureSchema,
+    populationContractSha256: cellArtifactHashes.populationContract,
+    modelTrainingInitialStateClusters: evidenceTrainingClusters,
+    modelTrainingInitialStateHashes: modelTrainingInitialStateHashes,
+    calibrationRowsSha256: calibrationBinding.calibrationRowsSha256,
+    calibrationInitialStateClusters: calibrationRootClusters,
+    calibrationInitialStateHashes,
+    calibrationSha256: cellArtifactHashes.calibration
+  };
+  return { ...core, bindingSha256: digest(core) };
+}
 const evaluationManifest = {
   finalTestNaturalPrevalence: true,
   finalTestReweighted: false,
@@ -1510,6 +1526,7 @@ function validateCellEvidence(input) {
       dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
       calibration: digest({ populationId, matchMode, artifact: 'calibration' })
     };
+    const cellCalibrationBinding = makeCellCalibrationBinding(cellArtifactHashes);
     const modelSelectionEvidence = makeModelSelectionEvidence({
       populationId,
       matchMode,
@@ -1553,7 +1570,7 @@ function validateCellEvidence(input) {
       frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
       splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
-      calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
+      calibrationBindingSha256: null,
       modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
       modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
       modelSelectionEvidence,
@@ -1616,6 +1633,7 @@ function validateCellEvidence(input) {
     sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
     sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
+    sampleEvidence.calibrationBindingSha256 = cellCalibrationBinding.bindingSha256;
     const splitManifest = makeSplitManifest([
       ...predictionAudit,
       ...nonBinaryEvidence.audit
@@ -1627,6 +1645,7 @@ function validateCellEvidence(input) {
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
       predictionAudit,
       splitManifest,
+      calibrationBinding: cellCalibrationBinding,
       nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
       nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
       nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
