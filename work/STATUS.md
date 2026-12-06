@@ -249,6 +249,14 @@ Adds `tests/phase1-r565-heaven-mercy-event-time-boundary.cjs` and registers it i
 
 CI [run #47603837617](https://github.com/AEG-1/veyra-model/actions/runs/47603837617) passed repository preflight, all registered source/data hashes, deterministic builds, generated-output hashes/syntax, the complete smoke/equivalence suite including R565, and the fail-closed release build. [PR #105](https://github.com/AEG-1/veyra-model/pull/105) is stacked on [PR #79](https://github.com/AEG-1/veyra-model/pull/79), open/draft/unmerged.
 
+**R566 — R190 Judgment Bash 5v5 Oath scope boundary**
+
+Adds `tests/phase1-r566-r190-judgment-bash-5v5-scope-boundary.cjs` and registers it in the full smoke suite. Four Tier 1 synthetic decision roots exercise only the captured 5v5/team Judgment Bash rule with an actor-bound Paladin manifest, explicit Oath, max 100, and observed pre-action values 25/50/75/100. Each root independently audits the five opposing targets. Negative controls reject 5v5 Oath=0, 1v1 Oath=25, wrong resource name, unsupported Oath value, wrong resource maximum, and incomplete 4v5 roster; the separate R188 1v1 Oath=0 positive control remains valid.
+
+The test reads the exact R188/R190 data schemas and does not infer any other class-resource mapping, authenticated inventory, Tier 0 admission, or qualification evidence. It does not change the 174-row action matrix classification.
+
+CI [run #47605092976](https://github.com/AEG-1/veyra-model/actions/runs/47605092976) passed repository preflight, registered source/data hashes, deterministic builds, generated-output hashes/syntax, the full smoke/equivalence suite including R566, and the fail-closed release build. [PR #107](https://github.com/AEG-1/veyra-model/pull/107) is stacked on [PR #105](https://github.com/AEG-1/veyra-model/pull/105), open/draft/unmerged.
+
 **Issue #5 — remaining root-provider work**
 
 1. Finish Engine-owned, actor-bound inventory/availability for arbitrary synthetic actors; never generalize viewer-only `me.skills` to teammates/opponents.
