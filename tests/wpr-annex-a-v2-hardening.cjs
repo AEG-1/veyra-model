@@ -592,7 +592,9 @@ function validateCellEvidence(input) {
   const modelSelectionEvidence = Object.hasOwn(input, 'modelSelectionEvidence')
     ? input.modelSelectionEvidence : makeModelSelectionEvidence();
   const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
-  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
+  const nonBinaryOutcomeAudit = Object.hasOwn(input, 'nonBinaryOutcomeAudit')
+    ? input.nonBinaryOutcomeAudit : [];
+  return gate.validateWprCellEvidenceV2({ ...rest, nonBinaryOutcomeAudit, modelSelectionEvidence });
 }
 
 // Initial-state hashes identify bytes, not case-sensitive spellings. Every
@@ -662,9 +664,18 @@ function validateCellEvidence(input) {
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    nonBinaryOutcomeAudit: undefined
+  }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_MISSING',
+  'a missing non-binary audit must be rejected rather than inferred to mean zero non-binary outcomes');
+
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    nonBinaryOutcomeAudit: []
   }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
-  'matching calibration and split hashes should pass provenance checks before the expected sample-floor rejection');
+  'an explicit empty non-binary audit should pass provenance checks before the expected binary sample-floor rejection');
 
   const crossWiredCalibration = {
     ...calibrationBinding,
@@ -1164,6 +1175,15 @@ function validateCellEvidence(input) {
     featureSchema: digest('matrix-feature-schema'), simulator: digest('matrix-simulator')
   };
   const cells = [];
+  const nonBinaryOutcomeAudit = [];
+  const nonBinaryOutcomeAuditSha256 = digest(nonBinaryOutcomeAudit);
+  const nonBinaryOutcomeSummary = {
+    drawOutcomeCount: 0,
+    otherNonBinaryOutcomeCount: 0,
+    totalNonBinaryOutcomeCount: 0,
+    nonBinaryRootClusterCount: 0,
+    auditSha256: nonBinaryOutcomeAuditSha256
+  };
   const populationIds = [
     'engine_vs_defense_ai',
     'engine_plus_game_ai_teammates_vs_defense_ai',
@@ -1222,6 +1242,9 @@ function validateCellEvidence(input) {
       bootstrapSeed,
       outcomeCount: predictionAudit.length,
       rootClusterCount: 20000,
+      holdoutRootClusterCount: 20000,
+      nonBinaryOutcomeSummary,
+      nonBinaryOutcomeAuditSha256,
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
       negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
       classEvidence,
@@ -1246,7 +1269,8 @@ function validateCellEvidence(input) {
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
-      predictionAudit, sampleEvidence,
+      predictionAudit, nonBinaryOutcomeAudit, nonBinaryOutcomeSummary, nonBinaryOutcomeAuditSha256,
+      sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap
     });
