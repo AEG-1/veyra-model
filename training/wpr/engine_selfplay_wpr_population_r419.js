@@ -495,7 +495,20 @@
         adaptiveEce += part.length / n * Math.abs(confidence - observed);
         adaptiveBins.push({ bin: index, count: part.length, meanPrediction: confidence, observedRate: observed });
       }
-      const calibration = calibrationSlopeInterceptFromGroupsV2(groups, count, positives);
+      // The legacy population evaluator also uses the exact grouped
+      // sufficient-statistics fit. Every row sharing a probability has the
+      // same logit predictor, so grouping preserves its likelihood exactly.
+      const calibrationGroups = [];
+      for (const row of sorted) {
+        const prior = calibrationGroups[calibrationGroups.length - 1];
+        if (prior && prior.probability === row.p) {
+          prior.count++;
+          prior.positiveCount += row.y;
+        } else {
+          calibrationGroups.push({ probability: row.p, count: 1, positiveCount: row.y });
+        }
+      }
+      const calibration = calibrationSlopeInterceptFromGroupsV2(calibrationGroups, n, positives);
       return {
         count: n,
         positives,
