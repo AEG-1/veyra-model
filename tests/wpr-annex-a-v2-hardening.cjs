@@ -1244,11 +1244,26 @@ function validateCellEvidence(input) {
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
+    const nonBinaryOutcomeAudit = [];
+    const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
+      binaryRows: predictionAudit,
+      populationId,
+      matchMode,
+      artifactHashes: sampleEvidence.artifactHashes
+    });
+    sampleEvidence.holdoutRootClusterCount = sampleEvidence.rootClusterCount;
+    sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
+    sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
+    sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
     sampleEvidence.metricEvidenceBindingSha256 =
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
-      predictionAudit, sampleEvidence,
+      predictionAudit,
+      nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
+      nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
+      nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
+       sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap
     });
