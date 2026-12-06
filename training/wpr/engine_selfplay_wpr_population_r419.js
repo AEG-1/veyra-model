@@ -754,6 +754,7 @@
 
     const V2_WPR_BOOTSTRAP_INPUT_SCHEMA = 'veyra.wpr.v2.bootstrap_input.v1';
     const V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA = 'veyra.wpr.v2.bootstrap_receipt.v1';
+    const V2_WPR_BOOTSTRAP_RNG_SCHEMA = 'sha256_prefix_mulberry32_v1';
 
     function bootstrapInputRowsSha256V2(inputRows, epsilon = 1e-6) {
       const rows = validateV2WprRows(inputRows, epsilon).map(row => ({
@@ -769,6 +770,7 @@
       if (!isRecord(bootstrap)) fail('V2 bootstrap receipt must be an object', 'WPR_V2_BOOTSTRAP_RECEIPT_INVALID');
       return canonicalSha({
         schema: V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA, method: bootstrap.method,
+        rngSchema: bootstrap.rngSchema, epsilon: bootstrap.epsilon,
         missingClassMethod: bootstrap.missingClassMethod, seed: bootstrap.seed,
         replicatesRequested: bootstrap.replicatesRequested, attemptedReplicates: bootstrap.attemptedReplicates,
         validReplicates: bootstrap.validReplicates, minimumValidReplicates: bootstrap.minimumValidReplicates,
@@ -1101,11 +1103,41 @@
         minimumValidReplicates: replicates, classDeficientReplicates, invalidReplicates: 0,
         independentRootClusters: clusters.length,
         validReplicateRate: validReplicates / attemptedReplicates,
-        oneSidedConfidenceLevel: 0.99, inputRowsSha256,
+        oneSidedConfidenceLevel: 0.99, rngSchema: V2_WPR_BOOTSTRAP_RNG_SCHEMA, epsilon, inputRowsSha256,
         intervals: Object.freeze(intervals),
         samples: Object.freeze(Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, Object.freeze(values)])))
       });
       return Object.freeze({ ...receipt, receiptSha256: bootstrapReceiptSha256V2(receipt) });
+    }
+
+    // Independently replay a published receipt from its exact input rows,
+    // declared epsilon, seed and RNG schema. Unlike digest-only validation this
+    // proves the submitted samples/intervals reproduce under the implementation.
+    // The final confirmatory audit should call this for every population cell.
+    function verifyWprBootstrapReplayV2(inputRows, bootstrap) {
+      if (!isRecord(bootstrap)
+          || bootstrap.schema !== V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA
+          || bootstrap.rngSchema !== V2_WPR_BOOTSTRAP_RNG_SCHEMA
+          || typeof bootstrap.seed !== 'string' || !bootstrap.seed.trim()
+          || !Number.isSafeInteger(bootstrap.replicatesRequested)
+          || bootstrap.replicatesRequested < 1
+          || bootstrap.replicatesRequested > V2_WPR_THRESHOLDS.bootstrapReplicates
+          || !Number.isFinite(bootstrap.epsilon) || bootstrap.epsilon <= 0
+          || bootstrap.epsilon > V2_WPR_THRESHOLDS.epsilonMax
+          || !isV2Sha256(bootstrap.receiptSha256)) return false;
+      try {
+        const replay = clusterBootstrapWprV2(inputRows, {
+          replicates: bootstrap.replicatesRequested,
+          seed: bootstrap.seed,
+          epsilon: bootstrap.epsilon
+        });
+        return replay.receiptSha256 === bootstrap.receiptSha256
+          && replay.inputRowsSha256 === bootstrap.inputRowsSha256
+          && canonicalSha(replay.samples) === canonicalSha(bootstrap.samples)
+          && canonicalSha(replay.intervals) === canonicalSha(bootstrap.intervals);
+      } catch (error) {
+        return false;
+      }
     }
 
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
@@ -1778,6 +1810,9 @@
       const requiredReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates;
       if (!isRecord(bootstrap)
           || bootstrap.schema !== V2_WPR_BOOTSTRAP_RECEIPT_SCHEMA
+          || bootstrap.rngSchema !== V2_WPR_BOOTSTRAP_RNG_SCHEMA
+          || !Number.isFinite(bootstrap.epsilon) || bootstrap.epsilon <= 0
+          || bootstrap.epsilon > V2_WPR_THRESHOLDS.epsilonMax
           || !isV2Sha256(expectedInputRowsSha256)
           || bootstrap.inputRowsSha256 !== expectedInputRowsSha256
           || !isV2Sha256(expectedReceiptSha256)
@@ -2161,6 +2196,7 @@
       clusterBootstrapWprV2,
       bootstrapInputRowsSha256V2,
       bootstrapReceiptSha256V2,
+      verifyWprBootstrapReplayV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       finalHoldoutRowSha256V2,
