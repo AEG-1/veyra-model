@@ -1170,7 +1170,7 @@ function validateCellEvidence(input) {
   // probability rows or enter the Brier/log-loss/bootstrap denominator.
   {
     const binaryRoot = makeEvidenceRow(0);
-    const nonBinaryArtifactHashes = {
+    const artifactHashes = {
       engine: digest({ artifact: 'nonbinary-engine' }),
       policy: digest({ artifact: 'nonbinary-policy' }),
       wpr: digest({ artifact: 'nonbinary-wpr' }),
@@ -1196,7 +1196,7 @@ function validateCellEvidence(input) {
         outcomeType,
         sourceOutcome,
         reasonCode,
-        nonBinaryArtifactHashes,
+        artifactHashes,
         rowSha256: null
       };
       row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
@@ -1334,17 +1334,6 @@ function validateCellEvidence(input) {
     sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
     sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
-    const nonBinaryOutcomeAudit = [];
-    const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
-      binaryRows: predictionAudit,
-      populationId,
-      matchMode,
-      artifactHashes: sampleEvidence.artifactHashes
-    });
-    sampleEvidence.holdoutRootClusterCount = sampleEvidence.rootClusterCount;
-    sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
-    sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
-    sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
     sampleEvidence.metricEvidenceBindingSha256 =
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
@@ -1353,10 +1342,7 @@ function validateCellEvidence(input) {
       nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
       nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
       nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
-      nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
-      nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
-      nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
-       sampleEvidence,
+      sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap
     });
