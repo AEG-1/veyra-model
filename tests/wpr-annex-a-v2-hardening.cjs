@@ -1062,7 +1062,8 @@ function makeEvidenceRow(index, overrides = {}) {
         opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
         populationContract: digest({ populationId, matchMode, artifact: 'population' }),
         configuration: digest({ populationId, matchMode, artifact: 'config' }),
-        dataManifest: digest({ populationId, matchMode, artifact: 'data' })
+        dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
+        calibration: digest({ populationId, matchMode, artifact: 'calibration' })
       },
       frozenModelSha256: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
       featureSchemaSha256: artifactHashes.featureSchema,
