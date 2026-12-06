@@ -207,7 +207,8 @@ Plan 06 controls each gate's full acceptance criteria. The summary below identif
 | **C — WPR** | Frozen separate WPR candidate and complete population-specific training, model-selection, calibration and final-test splits | Every six-cell Annex A v2 sample floor, point metric, confidence-bound, subgroup, natural-prevalence and reproducibility requirement | Upstream of Q. **BLOCKED / NOT QUALIFIED:** evaluator tooling exists, but no six-cell Annex A model qualification is claimed |
 | **Q — final Engine quality** | Same exact frozen Engine/policy/WPR/config artifact hashes; applicable A, B Stage 1 and C evidence present | All applicable Plan 06 quality, runtime, correctness, lifecycle and six-population requirements pass conjunctively | Requires A/B Stage 1/C. **BLOCKED:** upstream gates are not qualified |
 | **P — production readiness** | Q passed; package, host integration, operational controls and rollback are complete | Deployable and reversible package; offline/browser/transport tests; security and operations evidence; live action submission remains disabled | After Q, before D. **BLOCKED:** current browser decision output is a library, not a complete userscript; required host adapter/release evidence is absent |
-| **D — source verification** | P passed; only then may the designated read-only source-verification work begin | Source integrity/admission, authenticated actor and action provenance, accepted-action evidence, replay and reconciliation; exact cohort admission | After P; cannot close before B Stage 2. **DEFERRED / NOT RUN:** do not open the pinned dataset or capture live data in this design cycle |
+| **D admission/replay** | P passed; only then may designated read-only source-verification work begin | Source integrity/admission, authenticated actor and action provenance, accepted-action evidence, replay and reconciliation; exact cohort admission | First D stage after P. **DEFERRED / NOT RUN:** do not open the pinned dataset or capture live data in this design cycle |
+| **D closeout** | P, D admission/replay and B Stage 2 complete | Reconciled source-backed evidence and final source-verification closeout receipt | After B Stage 2. **BLOCKED:** Stage 2 and D prerequisites are not complete |
 | **E — activation** | Q, P, D closeout and B Stage 2 complete; explicit release decision for exact final hashes | Explicit, auditable activation authorization and final artifact identity; only this gate can lift the submission hard lock | Last internal gate. **BLOCKED:** no release authorization |
 | **X — external comparison** | Independent external systems/benchmark protocol and fair comparison setup | Separate externally reproducible comparison evidence for a near-state-of-the-art claim | Independent of internal gate sequence. **NOT RUN / NOT CLAIMED** |
 
@@ -223,6 +224,26 @@ Use states consistently in manifests and reports:
 - **FAILED:** a required executed criterion did not pass. Do not use FAILED for work that was simply deferred or never run.
 
 A green CI workflow means only the registered jobs passed. It does not mean a gate passed unless those jobs actually exercised the gate's full criteria and produced the required evidence receipt.
+
+### Machine-enforced dependency closure
+
+The release guard enforces the Plan 06 dependency order whenever a downstream gate flag or completion claim is asserted. A boolean alone is insufficient: direct prerequisite claims must independently have `value: true`, `status: PASS`, and receipt bytes that pass the existing path and SHA-256 checks.
+
+| Gate/state being asserted | Required gate flags | Required independently passing completion claims |
+|---|---|---|
+| **Q — final Engine quality** | None | `policy_qualified` (A), `synthetic_strength_qualified` (B Stage 1), `wpr_qualified` (C), plus `final_engine_qualified` as Q's own outcome receipt |
+| **P — production readiness** | `gateQ` | `production_ready` as P's own outcome receipt |
+| **D admission/replay** | `gateP` | `source_verified` as the admission outcome receipt |
+| **D closeout** | `gateP`, `gateDAdmission` | `source_verified` and `strategic_move_elo_qualified` (B Stage 2) |
+| **E — activation** | `gateQ`, `gateP`, `gateD` | `production_activated` as E's own outcome receipt |
+
+The executable sequence is A + B Stage 1 + C → Q → P → D admission/replay → B Stage 2 → D closeout → E. The Stage 2 claim itself cannot PASS before P, D admission and source verification. The independent §9 `training_complete` claim remains separate; Plan 06 §5 does not add it as a further Gate Q prerequisite. Gate X's `external_near_sota_qualified` is independent and not required for internal activation. Missing prerequisites produce deterministic blockers; receipt-byte failures are reported separately.
+
+This enforces existing Plan 06 §§4–5 requirements without adding a gate, evidence tier, numeric threshold or permission to run deferred work.
+
+### Outstanding Plan 06 §7.1 identity crosswalk
+
+Plan 06 §7.1 requires ten independently reproducible identities: Engine, policy, WPR model, feature schema, simulator, opponent policy, controller population, class/roster contract, configuration and data manifest. The current WPR `populationContract` contains controller-count and starting-alive information, while supported-class IDs and row-level class validation are separate checks. Those do **not yet prove** two distinct hashed identities: controller-population and class/roster contract. Calibration is additional provenance, not a substitute. [Issue #118](https://github.com/AEG-1/veyra-model/issues/118) owns the field-by-field crosswalk, canonical payloads, cell/matrix binding and independent tamper tests. This remains a qualification blocker; no holdout access is authorized.
 
 ### Plan 06 §9 completion-claim contract
 
@@ -245,10 +266,11 @@ This is a snapshot of the repository state associated with this design, not a ne
 | Mechanics and scheduler | Canonical core modules own reducers, effects, resources, targeting primitives and turn scheduling | Only exact rule-backed scopes are complete; unsupported/unknown domains remain quarantined |
 | Root and legal-action coverage | Actor-bound manifests, scheduler-bound receipts, synthetic root clusters and scoped sibling audits exist | Recorded matrix baseline is 0/960 complete candidate domains and zero Tier 0 roots admitted; Tier 1 diagnostics do not satisfy canonical admission |
 | Strategic Move | Frozen R455 policy/runtime and decision/feature/evaluation modules are present | Existing R455 remains synthetic-only and not source-authenticated or production-eligible; no Gate A pass is claimed |
-| WPR | Consolidated Annex A v2 evaluator and Plan 06 release architecture are under one current-main review in PR #104. It includes Brier/Brier Skill, Log Loss/Log-Loss Skill, fixed/adaptive ECE, discrimination, calibration, class/subgroup evidence, all-bin-set calibration gap, four-way split/root identity, strict clipping provenance, exact whole-root multiplicity bootstrap, expanded-row equivalence and independent model-selection receipt-body revalidation at the six-cell matrix boundary | Current PR-head run #47604531799 passed all enabled source-integrity, deterministic-build, output, modular smoke/equivalence, synthetic scale and fail-closed release steps. The legacy monolith suite is skipped because its source is absent. This is evaluator engineering only: no six-cell model fitting/calibration/final-holdout result or WPR qualification is claimed; CI and synthetic timing are not model evidence |
+| WPR | PRs #113/#120 carry the versioned non-binary audit, exact final-test inventory, terminal-record identity, controller topology, split/calibration binding and re-signed matrix adversarial tests; PR #121 enforces the Plan 06 gate dependencies | The latest #120 run on head `bed92063` stopped at source identity verification. CI measured the WPR file at 176,425 bytes / `9d3c462e…c82c3b3`; #121 carries that exact registry/checksum correction plus aggregate manifest checks. Full current-head smoke, scale and fail-closed checks remain pending. This is evaluator engineering only; no model fit, calibration, holdout score or WPR qualification is claimed |
 | Browser decision build | Browser-portable decision kernel is generated without Node built-ins or training pipeline | It is a library, not a complete userscript; the required `runtime/browser/host_adapter.js` is not present |
 | Runtime safety | Default controls keep action submission disabled and the kill switch engaged; UI controls remain unavailable unless independently authorized | These controls are safety boundaries, not evidence that Gate P/D/E have passed |
 | Release manifest | Current gate and authorization flags are fail-closed; the ten Plan 06 §9 completion claims are separately represented with false values, explicit states, Plan/Engine hashes and null receipts | Extend each claim's artifact binding as its policy/WPR/simulator/schema/package artifacts are created; a claim cannot pass without its own immutable receipt. The release builder still checks exact Plan identity before evaluating release blockers |
+| Plan §7.1 artifact identity | Ten receipt fields cover Engine, policy, WPR, feature schema, simulator, opponent policy, population contract, configuration, data manifest and calibration | Controller-population and class/roster contract are not yet separately represented by independently reproducible canonical payloads; Issue #118 owns this crosswalk and tamper tests |
 
 ### Release identity
 

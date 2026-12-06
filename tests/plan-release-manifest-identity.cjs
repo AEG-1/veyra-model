@@ -16,6 +16,33 @@ const release = readJson('qualification/production-release.json');
 const registry = readJson('build/module-registry.json');
 const engineManifest = readJson('work/CURRENT_ENGINE.json');
 
+const javascriptRows = registry.modules.filter(row => row.type === 'js');
+const nonJavaScriptRows = registry.modules.filter(row => row.type !== 'js');
+const sumModuleBytes = rows => rows.reduce((sum, row) => sum + row.bytes, 0);
+const javascriptBytes = sumModuleBytes(javascriptRows);
+const nonJavaScriptBytes = sumModuleBytes(nonJavaScriptRows);
+const registeredModuleBytes = sumModuleBytes(registry.modules);
+assert.equal(engineManifest.modularSource.moduleCount, registry.modules.length);
+assert.equal(engineManifest.modularSource.javascriptModuleCount, javascriptRows.length);
+assert.equal(engineManifest.modularSource.nonJavaScriptModuleCount, nonJavaScriptRows.length);
+assert.equal(engineManifest.modularSource.sourceBytes, javascriptBytes,
+  'CURRENT_ENGINE sourceBytes is the JS-only registry total');
+assert.equal(engineManifest.modularSource.nonJavaScriptBytes, nonJavaScriptBytes);
+assert.equal(engineManifest.modularSource.registeredBytes, registeredModuleBytes);
+assert.equal(engineManifest.repositoryImport.registeredModules, registry.modules.length);
+assert.equal(engineManifest.repositoryImport.registeredSourceBytes, registeredModuleBytes,
+  'repositoryImport registeredSourceBytes is the all-row registry total');
+assert.equal(engineManifest.repositoryImport.registeredJavaScriptBytes, javascriptBytes);
+assert.equal(engineManifest.repositoryImport.registeredNonJavaScriptBytes, nonJavaScriptBytes);
+assert.equal(engineManifest.modularSource.sourceBytesDefinition,
+  "sum of build/module-registry.json modules[].bytes where type === 'js'");
+assert.equal(engineManifest.repositoryImport.registeredSourceBytesDefinition,
+  "sum of build/module-registry.json modules[].bytes across all module rows, including JavaScript and non-JavaScript data");
+assert.equal(Object.hasOwn(engineManifest, 'localValidation'), false,
+  'historical local validation details do not belong in the current Engine identity manifest');
+assert.equal(engineManifest.qualification.gateDAdmission, false,
+  'Gate D admission remains explicitly fail-closed');
+
 assert.equal(release.planSha256, actualPlanSha256,
   'production release manifest must bind the exact checked-in Plan 06 bytes');
 assert.equal(registry.planSha256, actualPlanSha256,
@@ -175,6 +202,7 @@ console.log('Plan/release/module-registry identity passed; release flags remain 
 
 // Exercise the release-builder trust boundary with otherwise-valid isolated fixtures.
 const { runReleaseGuard } = require('../scripts/build-release');
+const { collectGateDependencyBlockers } = require('../scripts/release-manifest-guard');
 
 function createReleaseGuardFixture() {
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-release-guard-'));
@@ -193,12 +221,40 @@ function createReleaseGuardFixture() {
     receiptPath: null,
     receiptSha256: null
   }]));
+  const requiredPassingClaims = [
+    'policy_qualified',
+    'synthetic_strength_qualified',
+    'wpr_qualified',
+    'final_engine_qualified',
+    'production_ready',
+    'source_verified',
+    'strategic_move_elo_qualified',
+    'production_activated'
+  ];
+  fs.mkdirSync(path.join(fixtureRoot, 'receipts'), { recursive: true });
+  for (const name of requiredPassingClaims) {
+    const receiptPath = `receipts/${name}.json`;
+    const receiptBytes = Buffer.from(JSON.stringify({
+      schema: 'veyra.plan06.completion_receipt.test.v1',
+      claim: name,
+      planSha256,
+      engineSha256
+    }) + '\\n');
+    fs.writeFileSync(path.join(fixtureRoot, receiptPath), receiptBytes);
+    Object.assign(claims[name], {
+      value: true,
+      status: 'PASS',
+      receiptPath,
+      receiptSha256: createHash('sha256').update(receiptBytes).digest('hex')
+    });
+  }
   const manifest = {
     planSha256,
     qualification: {
       tier0RootsAdmitted: 1,
       gateQ: true,
       gateP: true,
+      gateDAdmission: true,
       gateD: true,
       gateE: true
     },
@@ -267,6 +323,102 @@ runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0; }
 runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0.5; }, 2, 'tier0RootsAdmitted');
 runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = Number.MAX_SAFE_INTEGER + 1; }, 2, 'tier0RootsAdmitted');
 
-// A positive safe-integer boundary clears only this guard; the incomplete package
-// still returns the documented "assembler not implemented" status and emits nothing.
-runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 1; }, 3, null);
+// A fully satisfied internal dependency chain clears only the release guard; the
+// incomplete package still returns the documented "assembler not implemented"
+// status and emits nothing. Gate X remains independent and is intentionally false.
+runReleaseGuardFixture(null, 3, null);
+
+// A downstream gate flag cannot bypass its upstream gate and independently receipted claim.
+function markClaimNotPassed(fixture, claimName) {
+  Object.assign(fixture.manifest.completionClaims[claimName], {
+    value: false,
+    status: 'NOT_RUN',
+    receiptPath: null,
+    receiptSha256: null
+  });
+}
+for (const prerequisite of [
+  'policy_qualified',
+  'synthetic_strength_qualified',
+  'wpr_qualified',
+  'final_engine_qualified'
+]) {
+  runReleaseGuardFixture(f => markClaimNotPassed(f, prerequisite), 2,
+    'gateDependencyMissing:gateQ:' + prerequisite);
+}
+
+// §9 training_complete remains independent; it is not an extra Gate Q prerequisite
+// beyond Plan 06 §5's A + B Stage 1 + C sequence.
+runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 3, null);
+
+// A completed D admission is a valid intermediate state before Stage 2 and D closeout.
+{
+  const qualification = {
+    gateQ: true, gateP: true, gateDAdmission: true, gateD: false, gateE: false
+  };
+  const claims = {
+    training_complete: { value: false, status: 'NOT_RUN' },
+    policy_qualified: { value: true, status: 'PASS' },
+    synthetic_strength_qualified: { value: true, status: 'PASS' },
+    wpr_qualified: { value: true, status: 'PASS' },
+    final_engine_qualified: { value: true, status: 'PASS' },
+    production_ready: { value: true, status: 'PASS' },
+    source_verified: { value: true, status: 'PASS' },
+    strategic_move_elo_qualified: { value: false, status: 'NOT_RUN' },
+    production_activated: { value: false, status: 'NOT_RUN' }
+  };
+  assert.deepEqual(collectGateDependencyBlockers(qualification, claims), [],
+    'D admission may be complete while B Stage 2 and D closeout remain not run');
+
+  const prematureStage2 = {
+    ...claims,
+    strategic_move_elo_qualified: { value: true, status: 'PASS' }
+  };
+  const beforeAdmission = {
+    ...qualification,
+    gateDAdmission: false
+  };
+  assert.ok(collectGateDependencyBlockers(beforeAdmission, prematureStage2)
+    .includes('claimDependencyMissing:strategic_move_elo_qualified:gateDAdmission'),
+    'B Stage 2 cannot pass before D admission');
+}
+
+// Gate P is downstream of Q and requires its own receipt.
+runReleaseGuardFixture(f => {
+  f.manifest.qualification.gateQ = false;
+}, 2, 'gateDependencyMissing:gateP:gateQ');
+runReleaseGuardFixture(f => {
+  markClaimNotPassed(f, 'production_ready');
+}, 2, 'gateDependencyMissing:gateP:production_ready');
+
+// Gate D is intentionally two-stage: admission/replay after P, then B Stage 2,
+// then D closeout. The Stage 2 claim itself cannot pass before D admission.
+runReleaseGuardFixture(f => {
+  f.manifest.qualification.gateP = false;
+}, 2, 'gateDependencyMissing:gateDAdmission:gateP');
+runReleaseGuardFixture(f => {
+  markClaimNotPassed(f, 'source_verified');
+}, 2, 'gateDependencyMissing:gateDAdmission:source_verified');
+runReleaseGuardFixture(f => {
+  f.manifest.qualification.gateDAdmission = false;
+}, 2, 'claimDependencyMissing:strategic_move_elo_qualified:gateDAdmission');
+runReleaseGuardFixture(f => {
+  f.manifest.qualification.gateDAdmission = false;
+  markClaimNotPassed(f, 'strategic_move_elo_qualified');
+}, 2, 'gateDependencyMissing:gateD:gateDAdmission');
+runReleaseGuardFixture(f => {
+  markClaimNotPassed(f, 'strategic_move_elo_qualified');
+}, 2, 'gateDependencyMissing:gateD:strategic_move_elo_qualified');
+
+// Gate E cannot skip D closeout or its own explicit activation receipt.
+runReleaseGuardFixture(f => {
+  f.manifest.qualification.gateD = false;
+}, 2, 'gateDependencyMissing:gateE:gateD');
+runReleaseGuardFixture(f => {
+  markClaimNotPassed(f, 'production_activated');
+}, 2, 'gateDependencyMissing:gateE:production_activated');
+
+// External near-SOTA is Gate X: it is never an internal activation prerequisite.
+runReleaseGuardFixture(f => {
+  markClaimNotPassed(f, 'external_near_sota_qualified');
+}, 3, null);

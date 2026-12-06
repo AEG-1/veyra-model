@@ -10,7 +10,8 @@
     "gateQ": false,
     "gateP": false,
     "gateD": false,
-    "gateE": false
+    "gateE": false,
+    "gateDAdmission": false
   },
   "release": {
     "userscriptBuildAuthorized": false,
