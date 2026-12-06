@@ -1051,6 +1051,121 @@
       return summarizeValidatedWprMetricsV2(validateV2WprRows(inputRows, epsilon), epsilon);
     }
 
+    function summarizeWeightedWprGroupsV2(groups, prefixCounts, count, positives,
+      brierSum, logLossSum, clippedPredictionCount, minimumUnclippedPrediction,
+      maximumUnclippedPrediction, epsilon) {
+      const negatives = count - positives;
+      const prevalence = positives / count;
+      const brier = brierSum / count;
+      const brierBaseline = prevalence * (1 - prevalence);
+      const logLoss = logLossSum / count;
+      const prevalenceLogLoss = prevalence > 0 && prevalence < 1
+        ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence)) : null;
+      const makeFixedBins = bins => Array.from({ length: bins }, (_, index) => ({
+        bin: index, count: 0, confidenceSum: 0, positiveCount: 0
+      }));
+      const fixed20Bins = makeFixedBins(20);
+      const fixed50Bins = makeFixedBins(50);
+      for (const group of groups) {
+        const probability = group.probability;
+        const bin20 = fixed20Bins[Math.min(19, Math.floor(probability * 20))];
+        bin20.count += group.count;
+        bin20.confidenceSum += probability * group.count;
+        bin20.positiveCount += group.positiveCount;
+        const bin50 = fixed50Bins[Math.min(49, Math.floor(probability * 50))];
+        bin50.count += group.count;
+        bin50.confidenceSum += probability * group.count;
+        bin50.positiveCount += group.positiveCount;
+      }
+      const makeFixedSummary = bins => {
+        let ece = 0;
+        const reliabilityBins = bins.map(bin => {
+          if (!bin.count) return { bin: bin.bin, count: 0, meanPrediction: null, observedRate: null, observedWilson95: null };
+          const meanPrediction = bin.confidenceSum / bin.count;
+          const observedRate = bin.positiveCount / bin.count;
+          ece += bin.count / count * Math.abs(meanPrediction - observedRate);
+          return { bin: bin.bin, count: bin.count, meanPrediction, observedRate,
+            observedWilson95: wilson(bin.positiveCount, bin.count) };
+        });
+        return { ece, reliabilityBins };
+      };
+      const fixed20 = makeFixedSummary(fixed20Bins);
+      const fixed50 = makeFixedSummary(fixed50Bins);
+      let rocAuc = null;
+      if (positives && negatives) {
+        let rank = 1, positiveRankSum = 0;
+        for (const group of groups) {
+          const averageRank = (rank + rank + group.count - 1) / 2;
+          positiveRankSum += averageRank * group.positiveCount;
+          rank += group.count;
+        }
+        rocAuc = (positiveRankSum - positives * (positives + 1) / 2) / (positives * negatives);
+      }
+      let averagePrecision = null;
+      if (positives) {
+        let seenPositive = 0, seenTotal = 0, ap = 0;
+        for (let index = groups.length - 1; index >= 0; index--) {
+          const group = groups[index];
+          seenPositive += group.positiveCount;
+          seenTotal += group.count;
+          if (group.positiveCount) ap += (group.positiveCount / positives) * (seenPositive / seenTotal);
+        }
+        averagePrecision = ap;
+      }
+      const adaptive20 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 20);
+      const adaptive50 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 50);
+      const reliabilitySets = {
+        fixed20: fixed20.reliabilityBins, fixed50: fixed50.reliabilityBins,
+        adaptive20: adaptive20.reliabilityBins, adaptive50: adaptive50.reliabilityBins
+      };
+      const calibrationGapBinCounts = Object.fromEntries(Object.entries(reliabilitySets)
+        .map(([name, bins]) => [name, bins.filter(bin => bin.count >= 1000).length]));
+      const reportableGapBins = Object.entries(reliabilitySets).flatMap(([binning, bins]) =>
+        bins.filter(bin => bin.count >= 1000).map(bin => ({
+          binning, bin: bin.bin, count: bin.count, meanPrediction: bin.meanPrediction,
+          observedRate: bin.observedRate, absoluteGap: Math.abs(bin.meanPrediction - bin.observedRate)
+        })));
+      const maxAbsCalibrationGapAnyPreregisteredBin = reportableGapBins.length
+        ? reportableGapBins.reduce((maximum, bin) => Math.max(maximum, bin.absoluteGap), 0) : null;
+      const reportableGapBins50 = reliabilitySets.fixed50.filter(bin => bin.count >= 1000);
+      const maxAbsCalibrationGap50 = reportableGapBins50.length
+        ? reportableGapBins50.reduce((maximum, bin) => Math.max(maximum, Math.abs(bin.meanPrediction - bin.observedRate)), 0)
+        : null;
+      const calibration = calibrationSlopeInterceptFromGroupsV2(groups, count, positives);
+      const metric = {
+        count, positives, negatives, prevalence,
+        eceFixed20: fixed20.ece, eceFixed50: fixed50.ece,
+        eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
+        maxAbsCalibrationGapAnyPreregisteredBin,
+        calibrationGapBinCounts: Object.freeze(calibrationGapBinCounts),
+        calibrationGapBinCountAnyPreregisteredBin: reportableGapBins.length,
+        maxAbsCalibrationGap50,
+        calibrationGapBinCount50: reportableGapBins50.length,
+        brier, brierBaseline,
+        brierSkillScore: brierBaseline > 0 ? 1 - brier / brierBaseline : null,
+        logLoss, logLossBaseline: prevalenceLogLoss,
+        logLossSkillScore: prevalenceLogLoss > 0 ? 1 - logLoss / prevalenceLogLoss : null,
+        rocAuc, averagePrecision,
+        averagePrecisionSkill: prevalence < 1 ? (averagePrecision - prevalence) / (1 - prevalence) : null,
+        calibrationSlope: calibration.slope,
+        calibrationIntercept: calibration.intercept,
+        absCalibrationIntercept: Number.isFinite(calibration.intercept) ? Math.abs(calibration.intercept) : null,
+        calibrationFitConverged: calibration.converged,
+        probabilityAudit: Object.freeze({
+          epsilon, unclippedPredictionCount: count, clippedPredictionCount,
+          minimumUnclippedPrediction, maximumUnclippedPrediction
+        }),
+        fixed20Reliability: fixed20.reliabilityBins, fixed50Reliability: fixed50.reliabilityBins,
+        adaptive20Reliability: adaptive20.reliabilityBins, adaptive50Reliability: adaptive50.reliabilityBins,
+        adaptive20Binning: adaptive20.binning, adaptive50Binning: adaptive50.binning
+      };
+      for (const key of V2_WPR_METRIC_KEYS) {
+        if (key === 'maxAbsCalibrationGap50' && metric[key] === null) continue;
+        if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
+      }
+      return Object.freeze(metric);
+    }
+
     function clusterBootstrapWprV2(inputRows, { replicates = 20000, seed = 'veyra-locked05-wpr-v2-bootstrap', epsilon = 1e-6 } = {}) {
       const rows = validateV2WprRows(inputRows, epsilon);
       if (!Number.isInteger(replicates) || replicates < 1 || replicates > 20000) {
@@ -1063,33 +1178,100 @@
       }
       const clusters = [...byCluster.keys()].sort();
       if (clusters.length < 2) fail('V2 cluster bootstrap requires at least two independent root clusters', 'WPR_V2_BOOTSTRAP_CLUSTERS_INSUFFICIENT');
+
+      // Sort distinct calibrated scores once for the whole bootstrap. A root
+      // draw is represented by an integer multiplicity, so every observation
+      // in that root receives the same number of copies without allocating
+      // duplicate row arrays or sorting the full resample on every replicate.
+      const scoreProbabilities = [...new Set(rows.map(row => row.p))].sort((a, b) => a - b);
+      const scoreIndex = new Map(scoreProbabilities.map((probability, index) => [probability, index]));
+      const clusterStats = clusters.map(cluster => {
+        const scoreGroups = new Map();
+        const stat = { count: 0, positives: 0, brierSum: 0, logLossSum: 0,
+          clippedPredictionCount: 0, minimumUnclippedPrediction: Infinity,
+          maximumUnclippedPrediction: -Infinity };
+        for (const row of byCluster.get(cluster)) {
+          stat.count++;
+          stat.positives += row.y;
+          const error = row.y - row.p;
+          stat.brierSum += error * error;
+          stat.logLossSum -= row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p);
+          if (row.probabilityWasClipped) stat.clippedPredictionCount++;
+          stat.minimumUnclippedPrediction = Math.min(stat.minimumUnclippedPrediction, row.unclippedP);
+          stat.maximumUnclippedPrediction = Math.max(stat.maximumUnclippedPrediction, row.unclippedP);
+          const index = scoreIndex.get(row.p);
+          const group = scoreGroups.get(index) || { count: 0, positiveCount: 0 };
+          group.count++;
+          group.positiveCount += row.y;
+          scoreGroups.set(index, group);
+        }
+        stat.scoreGroups = [...scoreGroups].map(([index, group]) => ({
+          index, count: group.count, positiveCount: group.positiveCount
+        }));
+        return stat;
+      });
       const random = makeRng(seed);
       const samples = Object.fromEntries(V2_WPR_METRIC_KEYS.map(key => [key, []]));
       const maxAttempts = replicates * 1000;
+      const clusterMultiplicity = new Uint32Array(clusters.length);
+      const sampledScoreCounts = new Float64Array(scoreProbabilities.length);
+      const sampledScorePositives = new Float64Array(scoreProbabilities.length);
       let validReplicates = 0, classDeficientReplicates = 0, attemptedReplicates = 0;
       while (validReplicates < replicates && attemptedReplicates < maxAttempts) {
         attemptedReplicates++;
-        const sampledRows = [];
-        let positives = 0, negatives = 0;
+        clusterMultiplicity.fill(0);
         for (let draw = 0; draw < clusters.length; draw++) {
-          const selected = clusters[Math.floor(random() * clusters.length)];
-          const clusterRows = byCluster.get(selected);
-          for (const row of clusterRows) {
-            sampledRows.push(row);
-            if (row.y === 1) positives++;
-            else negatives++;
+          const selected = Math.floor(random() * clusters.length);
+          clusterMultiplicity[selected]++;
+        }
+        sampledScoreCounts.fill(0);
+        sampledScorePositives.fill(0);
+        let count = 0, positives = 0, brierSum = 0, logLossSum = 0;
+        let clippedPredictionCount = 0;
+        let minimumUnclippedPrediction = Infinity, maximumUnclippedPrediction = -Infinity;
+        for (let clusterIndex = 0; clusterIndex < clusterStats.length; clusterIndex++) {
+          const multiplicity = clusterMultiplicity[clusterIndex];
+          if (!multiplicity) continue;
+          const stat = clusterStats[clusterIndex];
+          count += stat.count * multiplicity;
+          positives += stat.positives * multiplicity;
+          brierSum += stat.brierSum * multiplicity;
+          logLossSum += stat.logLossSum * multiplicity;
+          clippedPredictionCount += stat.clippedPredictionCount * multiplicity;
+          minimumUnclippedPrediction = Math.min(minimumUnclippedPrediction, stat.minimumUnclippedPrediction);
+          maximumUnclippedPrediction = Math.max(maximumUnclippedPrediction, stat.maximumUnclippedPrediction);
+          for (const group of stat.scoreGroups) {
+            sampledScoreCounts[group.index] += group.count * multiplicity;
+            sampledScorePositives[group.index] += group.positiveCount * multiplicity;
           }
         }
-        // Preregistered conditional whole-root bootstrap: root clusters are
-        // resampled intact until both outcome classes occur in the replicate.
-        // No within-root observation is independently sampled or reweighted.
+        const negatives = count - positives;
+        // Conditional whole-root bootstrap: redraw only the entire cluster
+        // sample until both terminal-outcome classes occur. Multiplicity is
+        // the integer number of whole-root draws, never an observation weight
+        // chosen independently or an analytic reweighting of the population.
         if (positives === 0 || negatives === 0) {
           classDeficientReplicates++;
           continue;
         }
+        const groups = [];
+        const prefixCounts = [0];
+        for (let index = 0; index < scoreProbabilities.length; index++) {
+          const groupCount = sampledScoreCounts[index];
+          if (!groupCount) continue;
+          groups.push({ probability: scoreProbabilities[index], count: groupCount,
+            positiveCount: sampledScorePositives[index] });
+          prefixCounts.push(prefixCounts[prefixCounts.length - 1] + groupCount);
+        }
+        if (prefixCounts[prefixCounts.length - 1] !== count) {
+          fail('V2 weighted bootstrap score-group count does not match its whole-root sample',
+            'WPR_V2_BOOTSTRAP_WEIGHTED_COUNT_MISMATCH');
+        }
         let summary;
         try {
-          summary = summarizeValidatedWprMetricsV2(sampledRows, epsilon);
+          summary = summarizeWeightedWprGroupsV2(groups, prefixCounts, count, positives,
+            brierSum, logLossSum, clippedPredictionCount, minimumUnclippedPrediction,
+            maximumUnclippedPrediction, epsilon);
         } catch (error) {
           fail(`V2 cluster-bootstrap replicate ${validReplicates + 1} failed: ${error?.code || error?.message || 'metric error'}`,
             'WPR_V2_BOOTSTRAP_REPLICATE_FAILED');
@@ -1118,6 +1300,7 @@
       }
       return Object.freeze({
         method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+        computation: 'exact_integer_whole_root_multiplicity_score_groups_v1',
         missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
         seed, replicatesRequested: replicates, attemptedReplicates, validReplicates,
         minimumValidReplicates: replicates, classDeficientReplicates, invalidReplicates: 0,

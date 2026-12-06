@@ -222,3 +222,9 @@ Gate E remain separate Plan 06 requirements.
 ## Strict probability-audit fields
 
 `unclippedP` is optional only when absent. If the property is present, null, nonnumeric, non-finite or out-of-range values are invalid and must not fall back to `p`. When an external row supplies both `p` and `unclippedP`, the two source probabilities must agree. A supplied `probabilityWasClipped` flag must be boolean and agree with the clipping decision derived from the unclipped probability; it cannot override that decision. The normalized internal row may then carry the clipped `p` alongside the retained `unclippedP` and derived flag.
+
+## Exact weighted implementation of whole-root bootstrap draws
+
+The v2 bootstrap may compute a resample using integer root-cluster multiplicities rather than materializing duplicate outcome rows. The random stream still makes exactly one draw for each independent root-cluster slot; selected roots remain whole, and a root selected `m` times contributes every one of its original outcomes exactly `m` times. The implementation pre-aggregates outcome counts by calibrated probability tie, retains the same sorted score support, and computes weighted sufficient statistics for the unchanged metrics.
+
+This is an exact computational representation of the same empirical cluster-bootstrap resample, not analytic observation weighting, within-root resampling, case-control reweighting, or a change to the conditional redraw rule. A seeded regression test compares every metric sample and the conditional redraw count against the expanded-row reference algorithm. The method, seed protocol, 20,000 valid-replicate requirement, percentile intervals, class-deficiency rejection rule, and Annex A thresholds remain unchanged.
