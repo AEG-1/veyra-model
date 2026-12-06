@@ -120,6 +120,25 @@ try {
   assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot), [],
     'a PASS claim must resolve to receipt bytes matching its SHA-256');
 
+  const failedReceiptClaim = structuredClone(release.completionClaims);
+  failedReceiptClaim.training_complete.status = 'FAILED';
+  failedReceiptClaim.training_complete.receiptPath = receiptPath;
+  failedReceiptClaim.training_complete.receiptSha256 = receiptClaim.training_complete.receiptSha256;
+  assert.deepEqual(validateCompletionClaims(failedReceiptClaim, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }), [], 'a non-passing claim may retain a verified failure receipt');
+  assert.deepEqual(verifyCompletionClaimReceipts(failedReceiptClaim, receiptRoot), [],
+    'failure receipts must also be byte-verified');
+
+  const unpairedReceipt = structuredClone(release.completionClaims);
+  unpairedReceipt.training_complete.receiptPath = receiptPath;
+  assert.ok(validateCompletionClaims(unpairedReceipt, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }).includes('completionClaimInvalid:training_complete'),
+  'receipt paths and digests must be supplied together');
+
   fs.writeFileSync(absoluteReceiptPath, '{"claim":"tampered"}\\n');
   assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
     ['completionClaimReceiptDigestMismatch:training_complete'],
