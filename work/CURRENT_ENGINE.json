@@ -18,7 +18,7 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2105991,
+    "sourceBytes": 2106066,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed"
