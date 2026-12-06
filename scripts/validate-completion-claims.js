@@ -88,7 +88,71 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
   return errors;
 }
 
-function verifyCompletionClaimReceiptBody(receipt, name, claim) {
+function resolveRepositoryEvidence(rootDir, artifactPath) {
+  if (!isSafeReceiptPath(artifactPath)) return null;
+  const absolutePath = path.resolve(rootDir, artifactPath);
+  const relativePath = path.relative(rootDir, absolutePath);
+  if (!relativePath || relativePath.startsWith('..' + path.sep)
+      || relativePath === '..' || path.isAbsolute(relativePath)) return null;
+  try {
+    const rootRealPath = fs.realpathSync(rootDir);
+    const artifactRealPath = fs.realpathSync(absolutePath);
+    const relativeRealPath = path.relative(rootRealPath, artifactRealPath);
+    if (!relativeRealPath || relativeRealPath.startsWith('..' + path.sep)
+        || relativeRealPath === '..' || path.isAbsolute(relativeRealPath)
+        || !fs.statSync(artifactRealPath).isFile()) return null;
+    const bytes = fs.readFileSync(artifactRealPath);
+    if (bytes.length === 0) return null;
+    return { bytes, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  } catch {
+    return null;
+  }
+}
+
+function sameEvidenceArtifactList(actual, expected) {
+  if (!Array.isArray(actual) || !Array.isArray(expected) || actual.length !== expected.length) return false;
+  const normalize = rows => rows.map(row => {
+    if (!isRecord(row) || !isSafeReceiptPath(row.path) || !SHA256.test(row.sha256 || '')) return null;
+    return { path: row.path, sha256: row.sha256 };
+  });
+  const left = normalize(actual);
+  const right = normalize(expected);
+  if (left.some(row => row === null) || right.some(row => row === null)) return false;
+  left.sort((a, b) => a.path.localeCompare(b.path));
+  right.sort((a, b) => a.path.localeCompare(b.path));
+  return left.every((row, index) => row.path === right[index].path && row.sha256 === right[index].sha256);
+}
+
+function isTrainingEvidenceReference(value, evidenceArtifacts) {
+  return isRecord(value)
+    && typeof value.path === 'string'
+    && SHA256.test(value.sha256 || '')
+    && evidenceArtifacts.some(item => item.path === value.path && item.sha256 === value.sha256);
+}
+
+function validateTrainingCompletePayload(payload, evidenceArtifacts, claim) {
+  if (!isRecord(payload) || !isRecord(payload.trainingEvidence)
+      || !sameArtifactHashes(payload.finalArtifactHashes, claim.artifactHashes)
+      || !sameEvidenceArtifactList(payload.evidenceArtifacts, evidenceArtifacts)) return false;
+
+  const training = payload.trainingEvidence;
+  const required = ['dataSplitManifest', 'trainingConfiguration', 'trainingLog', 'checkpoint'];
+  if (!required.every(key => isTrainingEvidenceReference(training[key], evidenceArtifacts))) return false;
+
+  for (const key of ['optimizerState', 'schedulerState']) {
+    if (!Object.hasOwn(training, key)) return false;
+    if (training[key] !== null && !isTrainingEvidenceReference(training[key], evidenceArtifacts)) return false;
+  }
+  const referenced = required.map(key => training[key].path);
+  for (const key of ['optimizerState', 'schedulerState']) {
+    if (training[key] !== null) referenced.push(training[key].path);
+  }
+  const artifactPaths = evidenceArtifacts.map(item => item.path).sort();
+  return referenced.sort().length === artifactPaths.length
+    && referenced.sort().every((value, index) => value === artifactPaths[index]);
+}
+
+function verifyCompletionClaimReceiptBody(receipt, name, claim, rootDir) {
   if (!isRecord(receipt)
       || receipt.schema !== COMPLETION_CLAIM_RECEIPT_SCHEMA
       || receipt.claimName !== name
@@ -109,8 +173,22 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim) {
       || Object.keys(evidence.payload).length === 0
       || typeof evidence.payloadSha256 !== 'string'
       || !SHA256.test(evidence.payloadSha256)
-      || canonicalSha256(evidence.payload) !== evidence.payloadSha256) {
+      || canonicalSha256(evidence.payload) !== evidence.payloadSha256
+      || !Array.isArray(receipt.evidenceArtifacts)) {
     return false;
+  }
+
+  if (claim.value && claim.status === 'PASS' && receipt.evidenceArtifacts.length === 0) return false;
+  for (const artifact of receipt.evidenceArtifacts) {
+    if (!isRecord(artifact) || !isSafeReceiptPath(artifact.path) || !SHA256.test(artifact.sha256 || '')) return false;
+    const actual = resolveRepositoryEvidence(rootDir, artifact.path);
+    if (!actual || actual.sha256 !== artifact.sha256) return false;
+  }
+
+  if (claim.value && claim.status === 'PASS') {
+    if (name !== 'training_complete') return false;
+    if (!sameEvidenceArtifactList(evidence.payload.evidenceArtifacts, receipt.evidenceArtifacts)) return false;
+    return validateTrainingCompletePayload(evidence.payload, receipt.evidenceArtifacts, claim);
   }
   return true;
 }
@@ -156,7 +234,11 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
         errors.push('completionClaimReceiptContractInvalid:' + name);
         continue;
       }
-      if (!verifyCompletionClaimReceiptBody(receipt, name, claim)) {
+      if (claim.value === true && claim.status === 'PASS' && name !== 'training_complete') {
+        errors.push('completionClaimEvidenceValidatorUnavailable:' + name);
+        continue;
+      }
+      if (!verifyCompletionClaimReceiptBody(receipt, name, claim, rootDir)) {
         errors.push('completionClaimReceiptContractInvalid:' + name);
       }
     } catch {
