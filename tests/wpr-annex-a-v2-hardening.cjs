@@ -743,37 +743,35 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.ok(calibrationGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.01,
     'a fixed-20 bin with at least 1,000 outcomes must be considered even when its fixed-50 sub-bins are individually below the count floor');
 
-  // Adaptive bins are independent preregistered partitions: construct paired
-  // probability groups inside the same fixed-50 and fixed-20 bins. Their
-  // opposite residuals cancel in both fixed partitions, while each 1,000-row
-  // tie-safe adaptive bin retains a reportable 0.05 calibration gap.
+  // Keep 20 distinct prediction-tie groups so adaptive-20 and adaptive-50
+  // each retain 20 bins, but only two bins meet the 1,000-outcome floor. The
+  // two reportable groups sit inside one fixed-width bin and have opposite
+  // residuals, so fixed bins cancel while adaptive bins expose both gaps.
   const adaptiveGapProbeRows = [];
-  for (const fixed50Bin of [10, 11, 13, 14, 15, 16, 18, 19, 20, 21]) {
-    const lowerProbability = fixed50Bin / 50 + 0.005;
-    const upperProbability = fixed50Bin / 50 + 0.015;
-    const groups = [
-      { probability: lowerProbability, observedRate: lowerProbability + 0.05, label: 'under' },
-      { probability: upperProbability, observedRate: upperProbability - 0.05, label: 'over' }
-    ];
-    for (const group of groups) {
-      const positives = Math.round(group.observedRate * 1000);
-      for (let index = 0; index < 1000; index++) {
-        adaptiveGapProbeRows.push({
-          y: index < positives ? 1 : 0,
-          p: group.probability,
-          cluster: 'adaptive-gap-' + fixed50Bin + '-' + group.label + '-' + index
-        });
-      }
+  for (let group = 0; group < 20; group++) {
+    const probability = 0.205 + group * 0.0005;
+    const count = group < 2 ? 1000 : 1;
+    const observedRate = group === 0 ? probability + 0.05
+      : group === 1 ? probability - 0.05 : probability;
+    const positives = Math.round(observedRate * count);
+    for (let index = 0; index < count; index++) {
+      adaptiveGapProbeRows.push({
+        y: index < positives ? 1 : 0,
+        p: probability,
+        cluster: 'adaptive-gap-' + group + '-' + index
+      });
     }
   }
   const adaptiveGapProbe = gate.summarizeWprMetricsV2(adaptiveGapProbeRows);
-  assert.equal(adaptiveGapProbe.count, 20000);
-  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed20 > 0, true);
-  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed50 > 0, true);
-  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive20, 20);
-  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive50, 20);
+  assert.equal(adaptiveGapProbe.count, 2018);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed20, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed50, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive20, 2);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive50, 2);
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGap50 < 0.01,
+    'the fixed-width reportable bin must cancel the paired residuals');
   assert.ok(adaptiveGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.049,
-    'a reportable adaptive bin must contribute even when paired residuals cancel inside fixed-width bins');
+    'a reportable adaptive bin must contribute even when fixed-width bins cancel it');
   assert.ok(adaptiveGapProbe.eceAdaptive20 > 0.049);
   assert.ok(adaptiveGapProbe.eceAdaptive50 > 0.049);
 
