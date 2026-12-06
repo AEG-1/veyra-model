@@ -1778,7 +1778,7 @@ function validateCellEvidence(input) {
 
     const wrongArtifactNonBinary = {
       ...nonBinaryRows[0],
-      artifactHashes: { ...nonBinaryRows[0].artifactHashes, dataManifest: '9'.repeat(64) },
+      artifactHashes: { ...nonBinaryRows[0].artifactHashes, dataManifest: '8'.repeat(64) },
       rowSha256: null
     };
     wrongArtifactNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(wrongArtifactNonBinary);
