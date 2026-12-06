@@ -403,6 +403,8 @@ assert.equal(caught?.code, 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE');
 function counterfactualSmokeCombatant(id, side) {
   return {
     id, side, class: 'Warrior',
+    // Initial decision roots have not yet consumed the actor owner-start DOT phase.
+    dotOwnerStartTicksApplied: false,
     maxHP: 100, hp: 100, alive: true, shield: 0, resource: 0, resourceMax: 100,
     chaosMarks: 0, attackCore: 1, attackEquipment: 0, petAttackContribution: 0,
     defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
