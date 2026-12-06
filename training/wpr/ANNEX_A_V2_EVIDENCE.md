@@ -156,8 +156,14 @@ the deterministic bootstrap. A digest is an integrity check, not a cryptographic
 signature or proof by itself that execution occurred. The evaluator exposes
 `verifyWprBootstrapReplayV2(rows, receipt)`, which reruns the conditional
 whole-root bootstrap and requires exact equality of the full sample arrays,
-intervals and receipt digest. Confirmatory audit must run this replay for every
-population cell using the exact final-holdout rows.
+intervals and receipt digest. The cell-aware
+`verifyWprBootstrapCellReplayV2(populationId, matchMode, rows, receipt)`
+additionally requires the canonical seed for that exact population/mode,
+the full 20,000-replicate Annex A receipt contract, the exact input digest and
+root-cluster count, and then performs deterministic replay. Confirmatory audit
+must call the cell-aware verifier for each of the six cells using the exact
+final-holdout rows; the generic verifier remains useful for bounded, non-qualifying
+development fixtures.
 
 At the matrix boundary, class floors are recomputed from the complete prediction
 audit: every one of the twelve supported classes must have at least 5,000
