@@ -1,5 +1,9 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
 const CLAIM_NAMES = Object.freeze([
   'training_complete',
   'policy_qualified',
@@ -31,7 +35,9 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
         || claim.artifactHashes?.plan !== planSha256
         || claim.artifactHashes?.engine !== engineSha256
         || (claim.receiptSha256 !== null && (typeof claim.receiptSha256 !== 'string' || !SHA256.test(claim.receiptSha256)))
-        || (claim.value && (claim.status !== 'PASS' || !SHA256.test(claim.receiptSha256 || '')))
+        || (claim.value && (claim.status !== 'PASS' || !SHA256.test(claim.receiptSha256 || '')
+          || !isSafeReceiptPath(claim.receiptPath)))
+        || (!claim.value && claim.receiptPath !== null)
         || (claim.status === 'PASS' && claim.value !== true)) {
       errors.push('completionClaimInvalid:' + name);
     }
@@ -39,4 +45,35 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
   return errors;
 }
 
-module.exports = { CLAIM_NAMES, validateCompletionClaims };
+function isSafeReceiptPath(value) {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\\0') || path.isAbsolute(value)) return false;
+  const segments = value.split(/[\\/]+/);
+  return segments.every(segment => segment && segment !== '.' && segment !== '..');
+}
+
+function verifyCompletionClaimReceipts(claims, rootDir) {
+  const errors = [];
+  for (const name of CLAIM_NAMES) {
+    const claim = claims?.[name];
+    if (!claim?.value) continue;
+    if (!isSafeReceiptPath(claim.receiptPath)) {
+      errors.push('completionClaimReceiptPathInvalid:' + name);
+      continue;
+    }
+    const absolutePath = path.resolve(rootDir, claim.receiptPath);
+    const relativePath = path.relative(rootDir, absolutePath);
+    if (!relativePath || relativePath.startsWith('..' + path.sep) || relativePath === '..' || path.isAbsolute(relativePath)) {
+      errors.push('completionClaimReceiptPathInvalid:' + name);
+      continue;
+    }
+    try {
+      const digest = crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
+      if (digest !== claim.receiptSha256) errors.push('completionClaimReceiptDigestMismatch:' + name);
+    } catch {
+      errors.push('completionClaimReceiptMissing:' + name);
+    }
+  }
+  return errors;
+}
+
+module.exports = { CLAIM_NAMES, validateCompletionClaims, verifyCompletionClaimReceipts };
