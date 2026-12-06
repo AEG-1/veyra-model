@@ -548,6 +548,13 @@ runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 2,
   assert.ok(collectGateDependencyBlockers(noGates, allClaimsPassing)
     .includes('claimDependencyMissing:production_activated:gateD'),
     'the production-activated claim cannot pass before D closeout');
+  const withoutExternal = {
+    ...allClaimsPassing,
+    external_near_sota_qualified: { value: false, status: 'NOT_RUN' }
+  };
+  assert.deepEqual(collectGateDependencyBlockers({
+    gateQ: true, gateP: true, gateDAdmission: true, gateD: true, gateE: true
+  }, withoutExternal), [], 'Gate X does not become an internal activation prerequisite');
 }
 
 // Gate P is downstream of Q and requires its own receipt.
@@ -585,13 +592,3 @@ runReleaseGuardFixture(f => {
   markClaimNotPassed(f, 'production_activated');
 }, 2, 'gateDependencyMissing:gateE:production_activated');
 
-// External near-SOTA is Gate X: it is never an internal activation prerequisite.
-{
-  const withoutExternal = {
-    ...allClaimsPassing,
-    external_near_sota_qualified: { value: false, status: 'NOT_RUN' }
-  };
-  assert.deepEqual(collectGateDependencyBlockers({
-    gateQ: true, gateP: true, gateDAdmission: true, gateD: true, gateE: true
-  }, withoutExternal), [], 'Gate X does not become an internal activation prerequisite');
-}
