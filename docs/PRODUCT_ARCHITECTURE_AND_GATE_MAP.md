@@ -67,7 +67,7 @@ The following are logical minimum contracts derived from Plan 06 and the existin
 | WPR final evaluation | Frozen artifact hashes; final holdout rows with observation/root/feature/outcome digests; natural prevalence; raw and calibrated predictions; reliability tables; point metrics; cluster-bootstrap evidence; eligible subgroup metrics | Annex A v2 is conjunctive. Small fixtures and CI smoke tests validate code paths, not sample floors or model qualification |
 | Gate evidence receipt | Gate and Plan identity; exact artifact hashes; input/output receipt digests; counts and eligibility; required point/interval/subgroup evidence; parent receipts; explicit status | Gate status is derived only from its own complete required evidence and dependencies; no retroactive pass from a different artifact hash |
 | Runtime/host contract | Current actor/turn identity; full state and actor inventory provenance; safe target/action envelope; request identity; expected turn; acceptance or ambiguity record | No submission unless the independent release authority permits it; ambiguous responses trigger fresh state reconciliation |
-| Production release manifest | Current Plan SHA-256; Engine/policy/WPR/config/package hashes; per-gate qualification flags; release authorization and activation/submission flags | Any stale Plan or artifact identity, missing gate, missing host integration or false authorization keeps release blocked |
+| Production release manifest | Current Plan SHA-256; Engine/policy/WPR/config/package hashes; per-gate qualification flags; the ten independent Plan 06 §9 completion claims (`training_complete`, `policy_qualified`, `wpr_qualified`, `synthetic_strength_qualified`, `external_near_sota_qualified`, `source_verified`, `strategic_move_elo_qualified`, `production_ready`, `final_engine_qualified`, `production_activated`); each claim's status, exact artifact hashes and receipt SHA-256 | Any stale Plan or artifact identity, missing gate, missing host integration, absent required receipt or false authorization keeps release blocked; one claim never implies another |
 
 ### Evidence lineage and data flow
 
@@ -177,6 +177,16 @@ Use states consistently in manifests and reports:
 
 A green CI workflow means only the registered jobs passed. It does not mean a gate passed unless those jobs actually exercised the gate's full criteria and produced the required evidence receipt.
 
+### Plan 06 §9 completion-claim contract
+
+The release manifest carries ten independent fields under `completionClaims`, one for each Plan 06 §9 label. Each entry contains:
+- `value`: a boolean claim value; it remains `false` until that specific requirement is fully satisfied.
+- `status`: one of `PASS`, `BLOCKED`, `DEFERRED`, `NOT_RUN`, `INCOMPLETE` or `FAILED`.
+- `artifactHashes`: exact Plan and Engine identities to which the status applies (expanded to the relevant policy, WPR, simulator, schema and package hashes when those artifacts exist).
+- `receiptSha256`: the immutable evidence receipt digest; it remains `null` when no qualifying receipt exists.
+
+A false value with `NOT_RUN` is not a failed test; `DEFERRED` records scheduling only; `BLOCKED` records unmet prerequisites. A status may become `PASS` only with its own complete, reproducible receipt and exact artifact identities. The ten fields are deliberately not derived from one another: in particular, training completion cannot imply policy/WPR qualification, Gate Q cannot imply source verification or Stage 2, and no technical status can imply activation.
+
 ## 6. Current implementation and gap register
 
 This is a snapshot of the repository state associated with this design, not a new qualification authority.
@@ -190,7 +200,7 @@ This is a snapshot of the repository state associated with this design, not a ne
 | WPR | Annex A v2 evaluator includes Brier/Brier Skill, Log Loss/Log-Loss Skill, fixed/adaptive ECE, discrimination, calibration, bootstrap and subgroup logic; PR #62 hardens split/calibration evidence | This validates tooling only. No full six-cell model fit/calibration/holdout results or Annex A qualification are claimed. Current PR #81 is a separate draft hardening model-selection root provenance; its green CI is not a model result |
 | Browser decision build | Browser-portable decision kernel is generated without Node built-ins or training pipeline | It is a library, not a complete userscript; the required `runtime/browser/host_adapter.js` is not present |
 | Runtime safety | Default controls keep action submission disabled and the kill switch engaged; UI controls remain unavailable unless independently authorized | These controls are safety boundaries, not evidence that Gate P/D/E have passed |
-| Release manifest | Current gate and authorization flags are fail-closed | The manifest's Plan SHA must match the exact current Plan 06 bytes and module registry; the release builder now checks this identity before evaluating release blockers |
+| Release manifest | Current gate and authorization flags are fail-closed; the ten Plan 06 §9 completion claims are separately represented with false values, explicit states, Plan/Engine hashes and null receipts | Extend each claim's artifact binding as its policy/WPR/simulator/schema/package artifacts are created; a claim cannot pass without its own immutable receipt. The release builder still checks exact Plan identity before evaluating release blockers |
 
 ### Release identity
 
