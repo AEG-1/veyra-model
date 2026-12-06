@@ -265,6 +265,28 @@ try {
     ['completionClaimReceiptDigestMismatch:training_complete'],
     'changed receipt bytes must invalidate the raw receipt digest');
 
+  // A correctly re-hashed receipt must still reject malformed UTF-8. Buffer's
+  // default decoder replaces invalid bytes, which could otherwise make distinct
+  // byte sequences share one parsed/canonical interpretation.
+  const replacementBytes = Buffer.from('\\uFFFD', 'utf8');
+  const validReplacementReceipt = createCompletionReceiptBytes(
+    'training_complete', receiptClaim.training_complete,
+    { fixtureEvidenceId: '\\uFFFD' }
+  );
+  const replacementOffset = validReplacementReceipt.indexOf(replacementBytes);
+  assert.notEqual(replacementOffset, -1, 'fixture must contain a UTF-8 replacement character');
+  const malformedUtf8Receipt = Buffer.concat([
+    validReplacementReceipt.subarray(0, replacementOffset),
+    Buffer.from([0xff]),
+    validReplacementReceipt.subarray(replacementOffset + replacementBytes.length)
+  ]);
+  fs.writeFileSync(absoluteReceiptPath, malformedUtf8Receipt);
+  receiptClaim.training_complete.receiptSha256 =
+    createHash('sha256').update(malformedUtf8Receipt).digest('hex');
+  assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
+    ['completionClaimReceiptContractInvalid:training_complete'],
+    'malformed UTF-8 must fail even when the raw receipt digest matches');
+
   const outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-receipt-'));
   try {
     const outsideReceipt = path.join(outsideRoot, 'receipt.json');
