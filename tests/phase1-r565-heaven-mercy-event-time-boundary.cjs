@@ -33,7 +33,7 @@ function makeFiveVFive({ evaded = false, casterClass = 'Saint' } = {}) {
     fighter({ id: 'ally-3', side: 'ally', className: 'Paladin', hp: 75000, poisonTurns: 3 }),
     fighter({ id: 'ally-4', side: 'ally', className: 'Paladin', hp: 90000 }),
     fighter({ id: 'ally-5', side: 'ally', className: 'Paladin', hp: 88000 }),
-    fighter({ id: 'enemy-1', side: 'enemy', className: 'Paladin', hp: 90000,
+    fighter({ id: 'enemy-1', side: 'enemy', className: evaded ? null : 'Paladin', hp: 90000,
       attackCore: 100, attackEquipment: 20, evadeChance: evaded ? 1 : 0 }),
     fighter({ id: 'enemy-2', side: 'enemy', className: 'Paladin' }),
     fighter({ id: 'enemy-3', side: 'enemy', className: 'Paladin' }),
