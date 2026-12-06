@@ -741,6 +741,8 @@
       return `${V2_WPR_BOOTSTRAP_SEED_PROTOCOL}:${populationId}:${matchMode}`;
     }
     const isV2Sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
+    const normalizeV2Sha256 = value => typeof value === 'string' ? value.toLowerCase() : value;
+    const normalizeV2Sha256List = values => Array.isArray(values) ? values.map(normalizeV2Sha256) : values;
 
     function validateV2WprRows(inputRows, epsilon = 1e-6) {
       if (!Array.isArray(inputRows) || !inputRows.length) fail('V2 WPR rows are required', 'WPR_V2_ROWS_REQUIRED');
@@ -1144,12 +1146,13 @@
       const rootSets = {};
       for (const name of rootNames) {
         const values = splitManifest[name];
+        const normalizedValues = normalizeV2Sha256List(values);
         if (!Array.isArray(values) || !values.length || values.some(value => !isV2Sha256(value))
-            || new Set(values).size !== values.length) {
-          fail(`V2 split manifest ${name} must be a nonempty array of unique initial-state SHA-256 hashes`,
+            || new Set(normalizedValues).size !== values.length) {
+          fail(`V2 split manifest ${name} must be a nonempty array of unique initial-state SHA-256 hashes (case-insensitive)`,
             'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_INVALID');
         }
-        rootSets[name] = new Set(values);
+        rootSets[name] = new Set(normalizedValues);
       }
       for (let i = 0; i < rootNames.length; i++) for (let j = i + 1; j < rootNames.length; j++) {
         for (const value of rootSets[rootNames[i]]) if (rootSets[rootNames[j]].has(value)) {
@@ -1157,11 +1160,11 @@
             'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE');
         }
       }
-      const expectedTraining = sortedUnique(expectedTrainingRootHashes || []);
-      const expectedModelSelection = sortedUnique(expectedModelSelectionRootHashes || []);
+      const expectedTraining = sortedUnique(normalizeV2Sha256List(expectedTrainingRootHashes || []));
+      const expectedModelSelection = sortedUnique(normalizeV2Sha256List(expectedModelSelectionRootHashes || []));
       const expectedModelSelectionClusterIds = sortedUnique(expectedModelSelectionClusters || []);
-      const expectedCalibration = sortedUnique(expectedCalibrationRootHashes || []);
-      const observedFinal = sortedUnique(observedFinalRootHashes || []);
+      const expectedCalibration = sortedUnique(normalizeV2Sha256List(expectedCalibrationRootHashes || []));
+      const observedFinal = sortedUnique(normalizeV2Sha256List(observedFinalRootHashes || []));
       if (!expectedTraining.length || !expectedModelSelection.length
           || !expectedModelSelectionClusterIds.length || !expectedCalibration.length || !observedFinal.length
           || !sameArray([...clusterSets.modelSelectionClusters].sort(), expectedModelSelectionClusterIds)
@@ -1182,7 +1185,11 @@
     }
     function finalSplitManifestSha256V2(core) {
       if (!isRecord(core)) fail('V2 split manifest core must be an object', 'WPR_V2_SPLIT_MANIFEST_INVALID');
-      return canonicalSha(core);
+      const normalizedCore = { ...core };
+      for (const name of ['trainingRootHashes','modelSelectionRootHashes','calibrationRootHashes','finalTestRootHashes']) {
+        if (Object.hasOwn(normalizedCore, name)) normalizedCore[name] = normalizeV2Sha256List(normalizedCore[name]);
+      }
+      return canonicalSha(normalizedCore);
     }
 
     const V2_REQUIRED_CLASS_IDS = Object.freeze([
@@ -1247,7 +1254,7 @@
       const expectedClusters = [...clusters].sort();
       const expectedRootHashes = [...rootHashes].sort();
       if (!sameArray(evidence.modelSelectionInitialStateClusters, expectedClusters)
-          || !sameArray(evidence.modelSelectionInitialStateHashes, expectedRootHashes)
+          || !sameArray(normalizeV2Sha256List(evidence.modelSelectionInitialStateHashes), expectedRootHashes)
           || evidence.rootRowsSha256 !== canonicalSha(evidence.rootRows)) {
         fail('V2 model-selection root rows do not reproduce the receipt inventories and row digest',
           'WPR_V2_MODEL_SELECTION_ROOT_INVENTORY_MISMATCH');
@@ -1331,9 +1338,9 @@
       });
       const calibrationArtifact = calibrationBinding?.calibration;
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
-      const modelTrainingHashes = calibrationBinding?.modelTrainingInitialStateHashes;
+      const modelTrainingHashes = normalizeV2Sha256List(calibrationBinding?.modelTrainingInitialStateHashes);
       const calibrationClusters = sortedUnique(calibrationBinding?.calibrationInitialStateClusters || []);
-      const calibrationHashes = calibrationBinding?.calibrationInitialStateHashes || [];
+      const calibrationHashes = normalizeV2Sha256List(calibrationBinding?.calibrationInitialStateHashes || []);
       const calibrationCore = {
         schema: CALIBRATION_BINDING_SCHEMA,
         modelSha256: calibrationBinding?.modelSha256,
@@ -1363,7 +1370,7 @@
           || sortedUnique(calibrationHashes).length !== calibrationHashes.length
           || calibrationHashes.some(value => !isV2Sha256(value))
           || calibrationHashes.some(value => modelTrainingHashes.includes(value))
-          || !sameArray(calibrationHashes, sortedUnique(calibrationArtifact.calibrationInitialStateHashes || []))
+          || !sameArray(calibrationHashes, sortedUnique(normalizeV2Sha256List(calibrationArtifact.calibrationInitialStateHashes || [])))
           || calibrationClusters.length !== calibrationBinding.calibrationInitialStateClusters.length
           || calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster))
           || !sameArray(modelTrainingClusters, sortedUnique(splitManifest?.trainingClusters || []))
@@ -1425,12 +1432,13 @@
           fail('V2 final holdout contains a duplicated terminal-outcome evidence hash', 'WPR_V2_DUPLICATE_TERMINAL_OUTCOME');
         }
         terminalOutcomeHashes.add(original.terminalOutcomeSha256);
-        const priorCluster = clusterByRootHash.get(original.rootSha256);
+        const normalizedRootSha256 = normalizeV2Sha256(original.rootSha256);
+        const priorCluster = clusterByRootHash.get(normalizedRootSha256);
         if (priorCluster && priorCluster !== row.cluster) {
-          fail('one initial-state root hash was represented by multiple independent clusters',
+          fail('one initial-state root hash was represented by multiple independent clusters (case-insensitive)',
             'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH');
         }
-        clusterByRootHash.set(original.rootSha256, row.cluster);
+        clusterByRootHash.set(normalizedRootSha256, row.cluster);
         if (!isRecord(original.artifactHashes)
             || V2_REQUIRED_ARTIFACT_HASHES.some(key => original.artifactHashes[key] !== artifactHashes[key])) {
           fail(`V2 final holdout row ${index} artifact hashes do not match the frozen cell artifacts`,
@@ -1466,12 +1474,12 @@
         return { ...row, observationId: original.observationId, populationId, matchMode,
           classId: original.classId, rawP: original.rawP,
           rawProbabilityWasClipped: original.rawP < 1e-6 || original.rawP > 1 - 1e-6,
-          rootSha256: original.rootSha256, featureVectorSha256: original.featureVectorSha256,
+          rootSha256: normalizedRootSha256, featureVectorSha256: original.featureVectorSha256,
           terminalOutcomeSha256: original.terminalOutcomeSha256,
           artifactHashes: Object.freeze({ ...original.artifactHashes }), rowSha256: original.rowSha256 };
       });
       const clusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
-      const finalRootHashes = sortedUnique(validatedRows.map(row => row.rootSha256));
+      const finalRootHashes = sortedUnique(normalizeV2Sha256List(validatedRows.map(row => row.rootSha256)));
       const split = validateFinalSplitManifestV2(
         splitManifest, clusters, finalRootHashes, modelTrainingHashes,
         modelSelection.modelSelectionInitialStateClusters, modelSelection.modelSelectionInitialStateHashes,
