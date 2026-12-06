@@ -1040,6 +1040,34 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(aliasMatrix.qualified, false,
     'the legacy metrics alias must equal the final calibrated metric object');
 
+  const forgedClippingAudit = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const predictionAudit = cell.predictionAudit.map((row, rowIndex) => rowIndex === 0
+      ? { ...row, rawProbabilityWasClipped: !row.rawProbabilityWasClipped } : row);
+    const sampleEvidence = { ...cell.sampleEvidence, predictionAuditSha256: digest(predictionAudit) };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, predictionAudit, sampleEvidence };
+  });
+  const forgedClippingMatrix = gate.qualifyWprMatrixV2(forgedClippingAudit);
+  assert.equal(forgedClippingMatrix.qualified, false,
+    're-hashing a forged clipping flag cannot override the underlying unclipped probability');
+  assert.equal(forgedClippingMatrix.cells[0].classEvidencePass, false);
+
+  const malformedArtifactIdentity = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      artifactHashes: { ...cell.sampleEvidence.artifactHashes, wpr: 'not-a-sha256' }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  const malformedArtifactMatrix = gate.qualifyWprMatrixV2(malformedArtifactIdentity);
+  assert.equal(malformedArtifactMatrix.qualified, false,
+    'the matrix boundary independently requires all ten cell artifact hashes');
+
   const underReplicated = cells.map(cell => ({
     ...cell,
     bootstrap: {
