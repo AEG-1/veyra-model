@@ -41,6 +41,18 @@ The client API/HAR/source contract is deferred reference material for later adap
 - Keep `work/` to exactly two current files: `STATUS.md` and `CURRENT_ENGINE.json`. Update them in place; never create a run-numbered work log.
 - Use one focused work branch per deliverable. After a change is merged, close or remove superseded branches when the repository maintainer can do so; do not use old branches as a second workspace.
 
+## Parallel worker coordination
+
+The repository has one maintainer-led execution queue. Parallelism is for independent deliverables, not parallel copies of the same work.
+
+1. **Check before branching.** Before creating a branch, read Plan 06, this file, `work/STATUS.md`, relevant open issues and open PRs. Confirm that the exact deliverable is active, not deferred, already owned, superseded or covered by another PR. The queue owner records one accountable worker/branch per deliverable.
+2. **One branch, one reviewable outcome.** Use `work/<issue-or-plan-step>-<short-scope>`. Keep one coherent Plan-mapped deliverable per branch. Do not create branches for individual files, tests, run numbers or speculative follow-ups. Do not push to another worker's branch or take over its commits without an explicit handoff.
+3. **Base and stacking.** Base on current `main` by default. Stack on another work branch only when a concrete prerequisite makes an independent diff impossible; name the prerequisite PR and exact merge order in the PR body. Keep stacks short and linear. Do not stack unrelated work or create competing integration PRs for the same deliverable. Once a prerequisite merges, retarget/rebase the dependent work to `main` and verify its diff contains only its own change.
+4. **No branch-specific governance debris.** All workers follow this file and the shared PR template. Do not add duplicate plans, branch-specific cleanup guides, progress diaries, run-numbered status files, copied receipts or extra `work/` files. Put review discussion in the PR, current handoff in `work/STATUS.md`, and durable requirements in Plan 06 only through an explicitly authorized plan change.
+5. **Required PR description.** State the exact Plan 06 section/requirement, objective, included and excluded scope, observable acceptance criteria, affected files/interfaces, branch dependency, verification commands and results at the exact head SHA, and any remaining gaps. List exact CI run URLs; do not cite an earlier green commit as validation of a newer head.
+6. **Review and merge discipline.** The queue owner checks scope, architecture, tests, artifact hashes, source registry/checksum synchronization, status accuracy and release/evidence claims. A change is not complete until current-head CI passes all applicable jobs and the review finds no unresolved blocker. Close superseded PRs as superseded, not as completed work. Remove merged/superseded branches when permissions allow; never delete a branch still used by an open dependent PR.
+7. **Priority lock.** Current scheduling is Plan 06 §§4–5. Tier 0, Tier 1 and Tier 2 evidence work are deferred. Do not start new Phase 1 evidence audits, WPR model fitting/calibration, pinned-dataset access, live captures or Gate D work under the guise of parallel progress. Do not weaken gates, thresholds, evidence requirements or production locks.
+
 ## Required change workflow
 
 - Map the change to a Plan 06 requirement and state its acceptance test before implementation.
