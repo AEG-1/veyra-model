@@ -1450,7 +1450,7 @@ function validateCellEvidence(input) {
       classEvidenceSha256: digest(classEvidence)
     };
     const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, binaryRow) => {
-      const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
+      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId, matchMode, observationId,
