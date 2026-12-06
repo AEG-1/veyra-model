@@ -676,6 +676,10 @@ const calibrationBinding = makeCalibrationBinding();
 
 
 function makeCellCalibrationBinding(cellArtifactHashes, cellDomainContract = domainContract) {
+  const cellCalibrationArtifact = {
+    ...calibrationArtifact,
+    calibrationSha256: cellArtifactHashes.calibration
+  };
   const core = {
     schema: calibrationBinding.schema,
     modelSha256: cellArtifactHashes.wpr,
@@ -687,12 +691,12 @@ function makeCellCalibrationBinding(cellArtifactHashes, cellDomainContract = dom
     calibrationRowsSha256: calibrationBinding.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
-    calibrationSha256: cellArtifactHashes.calibration,
+    calibrationSha256: cellCalibrationArtifact.calibrationSha256,
     artifactHashes: { ...cellArtifactHashes },
     populationDomainContract: cellDomainContract,
     classRosterContract
   };
-  return { ...core, bindingSha256: digest(core) };
+  return { ...core, calibration: cellCalibrationArtifact, bindingSha256: digest(core) };
 }
 const evaluationManifest = {
   finalTestNaturalPrevalence: true,
