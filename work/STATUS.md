@@ -4,7 +4,45 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** turn the locked product architecture and gate map into an implementation-facing design. Define the Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact contracts. Then map Gates A, B, C, Q, P, D, E and X with entry criteria, required evidence/artifacts, dependencies, exit criteria, and explicit blocked/deferred/not-run states. These documents remain subordinate to Plan 06; they do not create competing requirements or relax acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
+
+## Current implementation audit — Plan 06 §9 completion claims
+
+The architecture/release branch now closes a concrete machine-readable contract gap: `qualification/production-release.json` previously carried coarse qualification/release booleans but omitted Plan 06 §9's ten independent completion labels and their artifact/receipt bindings.
+
+- Added all ten labels under `completionClaims`: `training_complete`, `policy_qualified`, `wpr_qualified`, `synthetic_strength_qualified`, `external_near_sota_qualified`, `source_verified`, `strategic_move_elo_qualified`, `production_ready`, `final_engine_qualified` and `production_activated`.
+- Each entry carries a boolean value, a documented state, exact Plan 06 and current Engine SHA-256 identities, and explicit receipt path/SHA-256 fields. All values remain false and all receipt paths/digests remain null; no completion or release claim is made.
+- The release guard now verifies every supplied receipt (including failed/incomplete claims) as an existing regular file inside the repository and recomputes its SHA-256; path traversal, symlink escape, missing files and digest mismatch fail closed. A true claim additionally requires its own PASS status and verified receipt.
+- `scripts/build-release.js` now rejects missing/extra claims, unknown states, mismatched Plan/Engine identities, malformed receipts, true claims without a PASS status and receipt, and PASS statuses without a true claim.
+- `tests/plan-release-manifest-identity.cjs` checks the exact ten-label set, false values, valid states, exact Plan/Engine binding, absent receipts, verified PASS/failure receipts, tampering, unpaired metadata and path containment.
+- The architecture document now specifies this contract and records that future policy/WPR/simulator/schema/package identities must be added when those artifacts exist.
+
+This is a release-manifest integrity improvement, not a gate pass. The production userscript build remains blocked and live submission/activation remain disabled.
+
+## WPR Annex A v2 evaluator-hardening status (tooling only)
+
+The parallel WPR work is being kept separate from the current architecture deliverable and from any model qualification:
+
+- PRs #80, #84 and #87 harden exact subgroup coverage, bootstrap receipts and independently derived raw/calibrated class evidence.
+- PR #91 closes the Annex A §7.3 maximum calibration-gap interpretation across all four preregistered bin sets; its PR-head workflow passed.
+- PR #94 adds a versioned, cell-scoped preregistered bootstrap-seed protocol on top of #91. PR #97 stacks an adaptive-bin reportability canary on #94; its final-head workflow [#47600150693](https://github.com/AEG-1/veyra-model/actions/runs/47600150693) passed the full registered smoke/equivalence and fail-closed release checks.
+- PRs #81/#83/#86/#93 form a separate model-selection provenance, bootstrap optimization and metric-input validation chain. PR #93 rejects malformed explicit unclipped probabilities and forged/contradictory clipping flags; it derives clipping counts from the actual unclipped values. Its last fully validated head passed CI run [#47599739543](https://github.com/AEG-1/veyra-model/actions/runs/47599739543), including all 74 registered identities, deterministic builds, generated-output checks, modular smoke/equivalence and the fail-closed release check. A final test-only follow-up adds the explicitly-undefined clipping-flag case; its current head passed CI run [#47600321520](https://github.com/AEG-1/veyra-model/actions/runs/47600321520).
+- PRs #89/#92 add exact-calibration and reportable-gap-floor canaries; PR #90 profiles synthetic bootstrap scaling. These are code-path tests and synthetic performance measurements, not model results.
+
+No WPR model has been trained or calibrated for confirmatory use; no final holdout has been scored; no 20,000-replicate six-cell qualification run has been performed. Brier, log-loss, ECE, discrimination and calibration code/test coverage must not be reported as a WPR pass. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain locked.
+
+## WPR branch-integration status
+
+The WPR Annex A v2 evaluator and Plan 06 architecture/release guard are being consolidated in one clean branch from current `main`, to remove stale Plan ancestry and prevent multiple overlapping WPR integrations from being merged separately.
+
+- WPR source/evidence/test stack is taken from the latest integrated evaluator head `f2a20f3111f71d747f87566dce372d9b4e797190`, which includes the model-selection receipt/handoff, one-pass metrics, all class/subgroup/raw-calibrated matrix checks, bootstrap receipts and cell seeds, all-four-bin-set reportable calibration gap, strict probability/clipping provenance, canonical root-hash identity, runtime calibration-binding guard, and exact whole-root multiplicity bootstrap with expanded-row reference equivalence.
+- That head passed [CI run #47603024068](https://github.com/AEG-1/veyra-model/actions/runs/47603024068): all 74 source/data identities, deterministic builds, generated-output hashes/syntax, registered modular smoke/equivalence tests, synthetic scale profile and fail-closed production-release check. Legacy R508 monolith suite remains skipped because that monolith is not committed.
+- Current integrated synthetic profile versus PR #85 same-runner baseline: 20,000 outcomes 13.836 ms/rep versus 83.159 ms (6.01×); 40,000 outcomes 20.864 ms/rep versus 164.041 ms (7.86×). At 200,000 outcomes / 20,000 independent roots / 20,000 replicates, planning projections are 0.30 h/cell (two-point empirical scaling) and 0.58 h/cell (linear reference), or 1.81 h and 3.48 h across six cells. These are synthetic in-memory projections, not full-scale observations or qualification evidence.
+- The clean consolidation carries forward the current Plan 06 digest `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a` and updates only the two WPR-affected module registry entries plus their source checksum rows. The current release manifest is bound to that same Plan digest; all completion claims, gates and release permissions remain false/not-run/deferred as appropriate.
+- Previous proposals #99/#101/#103 are the source history for this merged stack, not separate instructions to merge every lower-level branch. Alternative #102 failed its synthetic six-cell matrix-evidence canary in run #47601693748, and #98 is another overlapping integration proposal; do not merge either as a competing mainline evaluator.
+- No Plan 06 Annex A threshold, six-cell population definition, sample floor, class floor, split rule, calibration protocol, whole-root bootstrap law, confidence level, Holm adjustment or release control is changed.
+
+All of this remains **evaluator engineering only**. No pinned qualification dataset was opened; no model was trained or calibrated for confirmatory use; no final holdout was scored; no six-cell qualification run was performed. Tier 0/1/2 remain deferred. Brier/log-loss/ECE/discrimination/calibration test coverage and synthetic CI metrics are not model qualification.
 
 ## Evidence-tier scheduling
 

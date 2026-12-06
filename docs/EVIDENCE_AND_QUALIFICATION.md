@@ -16,6 +16,8 @@ A sweep grid is not an observed probability distribution. Preserve absent, expli
 
 ## Gate interpretation
 
+See the implementation-facing [Product Architecture and Gate Map](PRODUCT_ARCHITECTURE_AND_GATE_MAP.md) for component boundaries, artifact contracts, trust boundaries, gate dependencies and current implementation gaps. Plan 06 remains the sole requirements authority.
+
 - **Gate A — Strategic Move:** complete canonical legal-action roots, counterfactual/rollout outcomes and independent decision-quality evaluation.
 - **Gate B Stage 1 — synthetic tournament:** paired held-out Engine-generated roots; simulator-relative evidence only.
 - **Gate B Stage 2 — source-backed Strategic Move Elo:** only source-admitted evidence after Gate D provenance, replay and reconciliation requirements are satisfied. Gate D cannot close before Stage 2 is completed.
