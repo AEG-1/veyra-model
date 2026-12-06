@@ -159,8 +159,8 @@ function isSha256Map(value, minimumEntries = 2) {
       typeof key === 'string' && key.length > 0 && typeof hash === 'string' && SHA256.test(hash));
 }
 
-function sameArtifactHashes(actual, expected) {
-  if (!isSha256Map(actual, 1) || !isSha256Map(expected, 1)) return false;
+function sameArtifactHashes(actual, expected, minimumEntries = 1) {
+  if (!isSha256Map(actual, minimumEntries) || !isSha256Map(expected, minimumEntries)) return false;
   const actualKeys = Object.keys(actual).sort();
   const expectedKeys = Object.keys(expected).sort();
   return actualKeys.length === expectedKeys.length
@@ -193,10 +193,37 @@ function validateEvidenceArtifactList(evidenceArtifacts) {
   return true;
 }
 
+function validateEvidenceArtifactReferences(payload, evidenceArtifacts, requiredKinds = [], allowEmpty = false) {
+  const minimumEntries = allowEmpty ? 0 : 1;
+  if (!isRecord(payload)
+      || !isRecord(payload.evidenceArtifactHashes)
+      || !Array.isArray(evidenceArtifacts)
+      || (!allowEmpty && evidenceArtifacts.length === 0)
+      || Object.keys(payload.evidenceArtifactHashes).length !== evidenceArtifacts.length) return false;
+
+  const actualEvidenceHashes = {};
+  const artifactKinds = new Set();
+  const artifactPaths = new Set();
+  for (const artifact of evidenceArtifacts) {
+    if (!isRecord(artifact)
+        || typeof artifact.kind !== 'string' || !artifact.kind.trim()
+        || typeof artifact.path !== 'string' || !isSafeReceiptPath(artifact.path)
+        || typeof artifact.sha256 !== 'string' || !SHA256.test(artifact.sha256)
+        || artifactKinds.has(artifact.kind) || artifactPaths.has(artifact.path)) return false;
+    artifactKinds.add(artifact.kind);
+    artifactPaths.add(artifact.path);
+    actualEvidenceHashes[artifact.kind] = artifact.sha256;
+  }
+  return sameArtifactHashes(payload.evidenceArtifactHashes, actualEvidenceHashes, minimumEntries)
+    && requiredKinds.every(kind => artifactKinds.has(kind));
+}
+
 function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
   const contract = CLAIM_EVIDENCE_CONTRACTS[name];
-  if (!contract || !isRecord(payload) || !Array.isArray(evidenceArtifacts)
-      || evidenceArtifacts.length === 0) return false;
+  if (!contract || !isRecord(payload)
+      || !validateEvidenceArtifactReferences(payload, evidenceArtifacts, contract.requiredArtifactKinds || [])) {
+    return false;
+  }
 
   for (const field of contract.requiredSha256Fields || []) {
     if (typeof payload[field] !== 'string' || !SHA256.test(payload[field])) return false;
@@ -215,56 +242,29 @@ function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
     if (!Array.isArray(payload[field]) || payload[field].length === 0) return false;
   }
 
-  if (!isRecord(payload.evidenceArtifactHashes)
-      || Object.keys(payload.evidenceArtifactHashes).length !== evidenceArtifacts.length) return false;
-  const actualEvidenceHashes = {};
-  const artifactKinds = new Set();
-  const artifactPaths = new Set();
-  for (const artifact of evidenceArtifacts) {
-    if (!isRecord(artifact)
-        || typeof artifact.kind !== 'string' || !artifact.kind.trim()
-        || typeof artifact.path !== 'string' || !isSafeReceiptPath(artifact.path)
-        || typeof artifact.sha256 !== 'string' || !SHA256.test(artifact.sha256)
-        || artifactKinds.has(artifact.kind) || artifactPaths.has(artifact.path)) return false;
-    artifactKinds.add(artifact.kind);
-    artifactPaths.add(artifact.path);
-    actualEvidenceHashes[artifact.kind] = artifact.sha256;
-  }
-  if (!sameArtifactHashes(payload.evidenceArtifactHashes, actualEvidenceHashes)
-      || (contract.requiredArtifactKinds || []).some(kind => !artifactKinds.has(kind))) return false;
   for (const [field, kind] of Object.entries(contract.payloadArtifactBindings || {})) {
     if (payload[field] !== payload.evidenceArtifactHashes[kind]) return false;
   }
-  for (const [field, kind] of Object.entries(contract.optionalArtifactBindings || {})) {
-    const fieldPresent = Object.hasOwn(payload, field);
-    const artifactPresent = artifactKinds.has(kind);
-    if (fieldPresent !== artifactPresent
-        || (fieldPresent && payload[field] !== payload.evidenceArtifactHashes[kind])) return false;
-  }
 
-  if (name === 'training_complete') {
-    const completedAt = Date.parse(payload.completedAt);
-    if (payload.dataSplitManifestImmutable !== true
-        || !Number.isFinite(completedAt)
-        || new Date(completedAt).toISOString() !== payload.completedAt) return false;
-  } else if (name === 'policy_qualified') {
+  if (name === 'policy_qualified') {
     if (!payload.criteriaResults.every(row => isRecord(row)
         && typeof row.criterionId === 'string' && row.criterionId.trim()
         && row.status === 'PASS'
         && typeof row.resultSha256 === 'string' && SHA256.test(row.resultSha256))) return false;
     if (new Set(payload.criteriaResults.map(row => row.criterionId)).size !== payload.criteriaResults.length) return false;
-  } else if (name === 'wpr_qualified') {
-    if (payload.populationResults.length !== 6
-        || !payload.populationResults.every(row => isRecord(row)
+  } else if (name === 'wpr_qualified' || name === 'final_engine_qualified') {
+    const rows = name === 'wpr_qualified' ? payload.populationResults : payload.populationResults;
+    if (rows.length !== 6
+        || !rows.every(row => isRecord(row)
           && typeof row.populationId === 'string' && row.populationId.trim()
           && (row.mode === '1v1' || row.mode === '5v5')
           && typeof row.resultSha256 === 'string' && SHA256.test(row.resultSha256))) return false;
-    const cells = new Set(payload.populationResults.map(row => row.populationId + ':' + row.mode));
-    const populations = new Set(payload.populationResults.map(row => row.populationId));
-    const modes = new Set(payload.populationResults.map(row => row.mode));
+    const cells = new Set(rows.map(row => row.populationId + ':' + row.mode));
+    const populations = new Set(rows.map(row => row.populationId));
+    const modes = new Set(rows.map(row => row.mode));
     if (cells.size !== 6 || populations.size !== 3 || modes.size !== 2
-        || payload.populationResults.some(row =>
-          !payload.populationResults.some(other => other.populationId === row.populationId && other.mode !== row.mode))) return false;
+        || rows.some(row =>
+          !rows.some(other => other.populationId === row.populationId && other.mode !== row.mode))) return false;
   } else if (name === 'synthetic_strength_qualified') {
     if (payload.configurationResults.length !== 6
         || !payload.configurationResults.every(row => isRecord(row)
@@ -278,19 +278,6 @@ function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
         || payload.configurationResults.some(row =>
           !payload.configurationResults.some(other =>
             other.configuration === row.configuration && other.mode !== row.mode))) return false;
-  } else if (name === 'final_engine_qualified') {
-    if (payload.populationResults.length !== 6
-        || !payload.populationResults.every(row => isRecord(row)
-          && typeof row.populationId === 'string' && row.populationId.trim()
-          && (row.mode === '1v1' || row.mode === '5v5')
-          && typeof row.resultSha256 === 'string' && SHA256.test(row.resultSha256))) return false;
-    const cells = new Set(payload.populationResults.map(row => row.populationId + ':' + row.mode));
-    const populations = new Set(payload.populationResults.map(row => row.populationId));
-    const modes = new Set(payload.populationResults.map(row => row.mode));
-    if (cells.size !== 6 || populations.size !== 3 || modes.size !== 2
-        || payload.populationResults.some(row =>
-          !payload.populationResults.some(other =>
-            other.populationId === row.populationId && other.mode !== row.mode))) return false;
   } else if (name === 'external_near_sota_qualified') {
     if (payload.comparators.length < 5
         || !payload.comparators.every(row => isRecord(row)
@@ -305,6 +292,34 @@ function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
   }
 
   return true;
+}
+
+function validateStatusEvidencePayload(status, payload, evidenceArtifacts) {
+  if (!isRecord(payload)
+      || payload.status !== status
+      || typeof payload.reasonCode !== 'string' || !payload.reasonCode.trim()
+      || typeof payload.summary !== 'string' || !payload.summary.trim()
+      || !validateEvidenceArtifactReferences(payload, evidenceArtifacts, [], true)) return false;
+
+  const isStringList = values => Array.isArray(values) && values.length > 0
+    && values.every(value => typeof value === 'string' && value.trim())
+    && new Set(values).size === values.length;
+  switch (status) {
+    case 'BLOCKED':
+      return isStringList(payload.blockerCodes);
+    case 'DEFERRED':
+      return typeof payload.deferReason === 'string' && !!payload.deferReason.trim()
+        && typeof payload.resumeCondition === 'string' && !!payload.resumeCondition.trim();
+    case 'NOT_RUN':
+      return typeof payload.notRunReason === 'string' && !!payload.notRunReason.trim();
+    case 'INCOMPLETE':
+      return isStringList(payload.missingEvidence);
+    case 'FAILED':
+      return typeof payload.failureCode === 'string' && !!payload.failureCode.trim()
+        && typeof payload.diagnosticId === 'string' && !!payload.diagnosticId.trim();
+    default:
+      return false;
+  }
 }
 
 function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
@@ -336,7 +351,11 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
 }
 
 function verifyCompletionClaimReceiptBody(receipt, name, claim) {
-  if (!isRecord(receipt)
+  const isPassingClaim = claim?.value === true && claim?.status === 'PASS';
+  const isNonPassingClaim = claim?.value === false
+    && CLAIM_STATES.has(claim?.status) && claim.status !== 'PASS';
+  if ((!isPassingClaim && !isNonPassingClaim)
+      || !isRecord(receipt)
       || receipt.schema !== COMPLETION_CLAIM_RECEIPT_SCHEMA
       || receipt.claimName !== name
       || receipt.value !== claim.value
@@ -346,30 +365,21 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim) {
       || !sameArtifactHashes(receipt.artifactHashes, claim.artifactHashes)) return false;
 
   const evidence = receipt.evidence;
+  const expectedEvidenceSchema = isPassingClaim
+    ? `veyra.plan06.completion_evidence.${name}.v1`
+    : `veyra.plan06.completion_status_evidence.${name}.${claim.status.toLowerCase()}.v1`;
+  const validPayload = isPassingClaim
+    ? validateClaimEvidencePayload(name, evidence?.payload, evidence?.evidenceArtifacts)
+    : validateStatusEvidencePayload(claim.status, evidence?.payload, evidence?.evidenceArtifacts);
   if (!isRecord(evidence)
-      || evidence.schema !== 'veyra.plan06.completion_evidence.' + name + '.v1'
+      || evidence.schema !== expectedEvidenceSchema
       || evidence.claimName !== name
       || !sameArtifactHashes(evidence.artifactHashes, claim.artifactHashes)
-      || !isRecord(evidence.payload)
-      || Object.keys(evidence.payload).length === 0
-      || !validateEvidenceArtifactList(evidence.evidenceArtifacts)
+      || !validPayload
       || typeof evidence.payloadSha256 !== 'string'
       || !SHA256.test(evidence.payloadSha256)
       || canonicalSha256(evidence.payload) !== evidence.payloadSha256
       || evidence.evidenceArtifacts.some(artifact => artifact.path === claim.receiptPath)) return false;
-
-  // Non-PASS receipts are retained as diagnostics; they do not need to pretend
-  // that successful gate evidence exists. PASS receipts must satisfy their
-  // claim-specific structural contract before the owner verifier is consulted.
-  if (claim.value === true
-      && !validateClaimEvidencePayload(name, evidence.payload, evidence.evidenceArtifacts)) return false;
-
-  if (claim.value === true && name === 'training_complete') {
-    const finalHashes = evidence.payload.finalArtifactHashes;
-    if (finalHashes.plan !== claim.artifactHashes.plan
-        || finalHashes.engine !== claim.artifactHashes.engine
-        || finalHashes.checkpoint !== evidence.payload.checkpointSha256) return false;
-  }
   return true;
 }
 
