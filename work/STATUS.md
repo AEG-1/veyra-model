@@ -24,8 +24,8 @@ The parallel WPR work is being kept separate from the current architecture deliv
 
 - PRs #80, #84 and #87 harden exact subgroup coverage, bootstrap receipts and independently derived raw/calibrated class evidence.
 - PR #91 closes the Annex A §7.3 maximum calibration-gap interpretation across all four preregistered bin sets; its PR-head workflow passed.
-- PR #94 adds a versioned, cell-scoped preregistered bootstrap-seed protocol on top of #91. It is open; no workflow run was returned for its current head at this status update.
-- PRs #81/#83/#86/#93 form a separate model-selection provenance, bootstrap optimization and metric-input validation chain. PR #93 now rejects malformed explicit unclipped probabilities and forged/contradictory clipping flags; it derives clipping counts from the actual unclipped values. Its final head passed CI run [#47599739543](https://github.com/AEG-1/veyra-model/actions/runs/47599739543), including all 74 registered identities, deterministic builds, generated-output checks, modular smoke/equivalence (including the new clipping-flag canaries) and the fail-closed release check.
+- PR #94 adds a versioned, cell-scoped preregistered bootstrap-seed protocol on top of #91. PR #97 stacks an adaptive-bin reportability canary on #94; its final-head workflow [#47600150693](https://github.com/AEG-1/veyra-model/actions/runs/47600150693) passed the full registered smoke/equivalence and fail-closed release checks.
+- PRs #81/#83/#86/#93 form a separate model-selection provenance, bootstrap optimization and metric-input validation chain. PR #93 rejects malformed explicit unclipped probabilities and forged/contradictory clipping flags; it derives clipping counts from the actual unclipped values. Its last fully validated head passed CI run [#47599739543](https://github.com/AEG-1/veyra-model/actions/runs/47599739543), including all 74 registered identities, deterministic builds, generated-output checks, modular smoke/equivalence and the fail-closed release check. A final test-only follow-up adds the explicitly-undefined clipping-flag case; its current head is awaiting CI run [#47600321520](https://github.com/AEG-1/veyra-model/actions/runs/47600321520).
 - PRs #89/#92 add exact-calibration and reportable-gap-floor canaries; PR #90 profiles synthetic bootstrap scaling. These are code-path tests and synthetic performance measurements, not model results.
 
 No WPR model has been trained or calibrated for confirmatory use; no final holdout has been scored; no 20,000-replicate six-cell qualification run has been performed. Brier, log-loss, ECE, discrimination and calibration code/test coverage must not be reported as a WPR pass. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain locked.
@@ -52,7 +52,7 @@ Before either stack is treated as complete for integration, reconcile them into 
 4. exact 20,000-replicate receipts and cell-scoped preregistered seeds;
 5. fail-closed explicit unclipped-probability and clipping-count audits.
 
-Do not merge one branch over the other or accept a green test on one stack as proof that the combined implementation is valid. PR #97 adds an adaptive-bin reportability canary to the second stack; its CI is still pending at this update. No model training or holdout evaluation is authorized by this integration work.
+Do not merge one branch over the other or accept a green test on one stack as proof that the combined implementation is valid. PR #97 adds an adaptive-bin reportability canary to the second stack; the final-head CI run passed. No model training or holdout evaluation is authorized by this integration work.
 
 ## Evidence-tier scheduling
 
