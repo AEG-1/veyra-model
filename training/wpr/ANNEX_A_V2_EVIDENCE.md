@@ -109,7 +109,9 @@ Pass these exact declarations in \`evaluationManifest\`:
   postHocBinSelection: false,
   rawAndCalibratedMetricsBothRequired: true,
   bootstrapMissingClassMethod:
-    'reject_and_redraw_whole_root_clusters_until_both_classes'
+    'reject_and_redraw_whole_root_clusters_until_both_classes',
+  bootstrapSeedProtocol:
+    'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 }
 \`\`\`
 
