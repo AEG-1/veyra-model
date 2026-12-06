@@ -806,7 +806,7 @@ function validateCellEvidence(input) {
 {
   const validBindingProbe = makeEvidenceRow(0);
   const alteredSelectionBundle = makeModelSelectionEvidence({
-    artifactHashes: { ...artifactHashes, configuration: '0'.repeat(64) }
+    artifactHashes: { ...artifactHashes, simulator: '0'.repeat(64) }
   });
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
@@ -819,7 +819,7 @@ function validateCellEvidence(input) {
   const { bindingSha256: ignoredCalibrationDigest, calibration: boundCalibrationArtifact, ...calibrationCore } = calibrationBinding;
   const alteredCalibrationCore = {
     ...calibrationCore,
-    artifactHashes: { ...calibrationCore.artifactHashes, dataManifest: '1'.repeat(64) }
+    artifactHashes: { ...calibrationCore.artifactHashes, simulator: '1'.repeat(64) }
   };
   const alteredCalibrationBinding = {
     ...alteredCalibrationCore,
@@ -837,7 +837,7 @@ function validateCellEvidence(input) {
   const { sha256: ignoredSplitDigest, ...originalSplitCore } = originalSplit;
   const alteredSplitCore = {
     ...originalSplitCore,
-    artifactHashes: { ...originalSplitCore.artifactHashes, engine: '2'.repeat(64) }
+    artifactHashes: { ...originalSplitCore.artifactHashes, dataManifest: '2'.repeat(64) }
   };
   const alteredSplitManifest = {
     ...alteredSplitCore,
@@ -1834,6 +1834,7 @@ function validateCellEvidence(input) {
       const { classRosterContract: ignoredClassRosterContract, ...rowAudit } = row;
       return {
         ...rowAudit,
+        artifactHashes: { ...cellArtifactHashes },
         artifactIdentitySha256: digest(cellArtifactHashes),
         rowPopulationContractSha256: verifiedCellDomain.sha256,
         rowClassRosterContractSha256: digest(classRosterContract)
