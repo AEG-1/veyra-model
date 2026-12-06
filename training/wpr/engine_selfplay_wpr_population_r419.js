@@ -971,7 +971,7 @@
       }
       const adaptive20 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 20);
       const adaptive50 = summarizeAdaptiveTieSafeGroupsV2(groups, prefixCounts, count, 50);
-      const calibration = calibrationSlopeIntercept(rows);
+      const calibration = calibrationSlopeInterceptFromGroupsV2(groups, count, positives);
       const reliabilitySets = {
         fixed20: fixed20.reliabilityBins,
         fixed50: fixed50.reliabilityBins,
