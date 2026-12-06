@@ -2057,7 +2057,7 @@
         metricFailures.push('metric-class-count-mismatch');
       }
       if (Math.abs(rawMetrics.prevalence - calibratedMetrics.prevalence) > 1e-12) metricFailures.push('raw-calibrated-prevalence-mismatch');
-      if (rawMetrics.probabilityAudit.epsilon !== calibratedMetrics.probabilityAudit.epsilon) metricFailures.push('raw-calibrated-epsilon-mismatch');
+      if (rawMetrics.probabilityAudit?.epsilon !== calibratedMetrics.probabilityAudit?.epsilon) metricFailures.push('raw-calibrated-epsilon-mismatch');
       let rawCalibratedMetricsBindingPass = metricFailures.length === 0;
       if (rawCalibratedMetricsBindingPass) {
         try {
