@@ -192,8 +192,9 @@ const model = {
   'explicit false must not hide a required clipping event');
   const alreadyClipped = gate.summarizeWprMetricsV2(rows.map((row, index) =>
     index === 0 ? { ...row, p: 1e-6, unclippedP: 0, probabilityWasClipped: true } : row));
-  assert.equal(alreadyClipped.probabilityAudit.clippedPredictionCount, 1,
-    'a normalized row must preserve its unclipped value and derived clipping event');
+  assert.equal(alreadyClipped.probabilityAudit.clippedPredictionCount,
+    summary.probabilityAudit.clippedPredictionCount,
+    'normalizing an already-clipped row must not double-count its clipping event');
 
   // Independent reference calculations for the principal WPR scoring rules.
   const epsilon = 1e-6;
