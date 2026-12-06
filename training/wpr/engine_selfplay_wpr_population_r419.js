@@ -1637,7 +1637,9 @@
       return canonicalSha(core);
     }
 
-    function validateWprModelSelectionEvidenceV2(evidence, { populationId, matchMode, frozenModel, artifactHashes } = {}) {
+    function validateWprModelSelectionEvidenceV2(evidence, {
+      populationId, matchMode, frozenModel, artifactHashes, classRosterContract
+    } = {}) {
       if (!isRecord(evidence) || evidence.schema !== V2_MODEL_SELECTION_EVIDENCE_SCHEMA) {
         fail('V2 WPR evaluation requires a content-addressed model-selection evidence receipt',
           'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
@@ -1646,6 +1648,14 @@
           || evidence.populationContractSha256 !== artifactHashes?.populationContract) {
         fail('V2 model-selection evidence is not bound to this population cell and population contract',
           'WPR_V2_MODEL_SELECTION_EVIDENCE_IDENTITY_MISMATCH');
+      }
+      const modelSelectionClassRoster = validateClassRosterContractV2(evidence.classRosterContract);
+      if (!classRosterContract
+          || canonicalSha(modelSelectionClassRoster) !== canonicalSha(validateClassRosterContractV2(classRosterContract))
+          || evidence.classRosterContractSha256 !== artifactHashes?.classRosterContract
+          || evidence.classRosterContractSha256 !== canonicalSha(modelSelectionClassRoster)) {
+        fail('V2 model-selection evidence is not bound to the canonical class/roster contract body and digest',
+          'WPR_V2_MODEL_SELECTION_CLASS_ROSTER_MISMATCH');
       }
       if (!Array.isArray(evidence.rootRows) || !evidence.rootRows.length) {
         fail('V2 model-selection evidence requires exact initial-state root rows',
@@ -1784,7 +1794,7 @@
           'WPR_V2_FROZEN_MODEL_IDENTITY_MISMATCH');
       }
       const modelSelection = validateWprModelSelectionEvidenceV2(modelSelectionEvidence, {
-        populationId, matchMode, frozenModel, artifactHashes
+        populationId, matchMode, frozenModel, artifactHashes, classRosterContract: normalizedClassRosterContract
       });
       const calibrationArtifact = calibrationBinding?.calibration;
       const modelTrainingClusters = sortedUnique(calibrationBinding?.modelTrainingInitialStateClusters || []);
@@ -2573,7 +2583,8 @@
           populationId: cell.populationId,
           matchMode: cell.matchMode,
           frozenModel: { modelSha256: sample.artifactHashes.wpr },
-          artifactHashes: sample.artifactHashes
+          artifactHashes: sample.artifactHashes,
+          classRosterContract: sample.classRosterContract
         });
         if (verifiedModelSelection.receiptSha256 !== sample.modelSelectionReceiptSha256
             || verifiedModelSelection.rootRowsSha256 !== sample.modelSelectionRootRowsSha256) {
