@@ -1566,11 +1566,13 @@
         fail('V2 split root/cluster manifests do not reproduce the exact training, model-selection, calibration and final-test inputs',
           'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_MISMATCH');
       }
-      const normalizedClassRosterContract = validateClassRosterContractV2(
-        splitManifest.classRosterContract || expectedClassRosterContract);
-      if (!expectedClassRosterContract
-          || canonicalSha(normalizedClassRosterContract)
-            !== canonicalSha(validateClassRosterContractV2(expectedClassRosterContract))) {
+      if (!Object.hasOwn(splitManifest, 'classRosterContract') || !expectedClassRosterContract) {
+        fail('V2 final-test split manifest must carry the class/roster contract body explicitly',
+          'WPR_V2_SPLIT_CLASS_ROSTER_CONTRACT_MISSING');
+      }
+      const normalizedClassRosterContract = validateClassRosterContractV2(splitManifest.classRosterContract);
+      if (canonicalSha(normalizedClassRosterContract)
+          !== canonicalSha(validateClassRosterContractV2(expectedClassRosterContract))) {
         fail('V2 final-test split manifest must bind the exact validated class/roster contract body',
           'WPR_V2_SPLIT_CLASS_ROSTER_CONTRACT_MISMATCH');
       }
