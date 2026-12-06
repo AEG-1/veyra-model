@@ -183,7 +183,7 @@ const model = {
   error => error.code === 'WPR_V2_CLIPPING_FLAG_INVALID',
   'a supplied clipping flag must be boolean');
   assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
-    index === 0 ? { ...row, probabilityWasClipped: true } : row)),
+    index === 1 ? { ...row, probabilityWasClipped: true } : row)),
   error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
   'a claimed clipping event must agree with the probability');
   assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
