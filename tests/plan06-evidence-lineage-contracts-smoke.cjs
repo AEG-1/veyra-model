@@ -73,8 +73,10 @@ const expectedLabels = {
   Domain: 'Complete legal-action domain',
   Move: 'Strategic Move ranking',
   Result: 'Decision result and trace',
-  Sim: 'Deterministic simulator and native reducers',
-  Outcomes: 'Paired outcomes and terminal labels',
+  Sim: 'Deterministic match simulator and native reducers',
+  CounterSim: 'Action counterfactual and rollout simulator',
+  Counterfactual: 'Engine-generated paired action counterfactual and rollout outcomes',
+  Outcomes: 'Paired match outcomes and terminal labels',
   Tier: 'Evidence-tier and root-lineage receipts',
   Data: 'Population-specific datasets',
   Train: 'WPR model fit',
@@ -107,7 +109,9 @@ for (const [id, label] of Object.entries(expectedLabels)) {
 const expectedInbound = {
   Root: ['Rules'],
   Domain: ['Root'],
-  Move: ['Domain'],
+  CounterSim: ['Domain', 'Rules'],
+  Counterfactual: ['CounterSim'],
+  Move: ['Counterfactual', 'Domain'],
   Result: ['Move'],
   Sim: ['Rules'],
   Outcomes: ['Sim'],
@@ -128,7 +132,7 @@ const expectedInbound = {
   GateD2: ['GateB2'],
   GateE: ['GateD2']
 };
-assert.equal(Object.keys(expectedInbound).length, 22);
+assert.equal(Object.keys(expectedInbound).length, 24);
 for (const [target, expected] of Object.entries(expectedInbound)) {
   assert.deepEqual(inboundSources(evidence, target), expected,
     target + ' must receive only its Plan 06 predecessor evidence');
@@ -173,5 +177,5 @@ assert.match(architecture,
   'architecture must preserve the four-way root-independence invariant');
 
 console.log(
-  'Plan 06 evidence-lineage semantic contract passed: 23 labelled nodes, 22 exact predecessor sets, acyclic provenance and full reachability from canonical Rules'
+  'Plan 06 evidence-lineage semantic contract passed: 25 labelled nodes, 24 exact predecessor sets, acyclic provenance and full reachability from canonical Rules'
 );

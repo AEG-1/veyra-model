@@ -94,16 +94,20 @@ The following are logical minimum contracts derived from Plan 06 and the existin
 
 ### Evidence lineage and data flow
 
-A root's lineage must remain visible from the source or declared synthetic assumption through the final evaluator output. Root clusters represent shared initial-state ancestry, including paired seeds, mirrored seats and derived scenarios. Different row IDs do not create independent samples.
+A root's lineage must remain visible from the source or declared synthetic assumption through the final evaluator output. Root clusters represent shared initial-state ancestry, including paired seeds, mirrored seats and derived scenarios. Different row IDs do not create independent samples. Action-level decision-quality counterfactuals and terminal match outcomes are separate evidence products. The complete legal-action domain and canonical rules/state feed an action-counterfactual/rollout simulator; its Engine-generated paired candidate outcomes feed Strategic Move ranking alongside the same complete legal-action domain. A separate match simulator emits terminal match outcomes for tiered datasets, WPR and Gate B Stage 1. Neither evidence product substitutes for the other: a terminal match result is not an action-utility label, and an action counterfactual is not a terminal match outcome.
 
 ```mermaid
 flowchart TD
   Rules[Canonical rules, state and scheduler] --> Root[Decision root and provenance]
   Root --> Domain[Complete legal-action domain]
   Domain --> Move[Strategic Move ranking]
+  Rules --> CounterSim[Action counterfactual and rollout simulator]
+  Domain --> CounterSim
+  CounterSim --> Counterfactual[Engine-generated paired action counterfactual and rollout outcomes]
+  Counterfactual --> Move
   Move --> Result[Decision result and trace]
-  Rules --> Sim[Deterministic simulator and native reducers]
-  Sim --> Outcomes[Paired outcomes and terminal labels]
+  Rules --> Sim[Deterministic match simulator and native reducers]
+  Sim --> Outcomes[Paired match outcomes and terminal labels]
   Outcomes --> Tier[Evidence-tier and root-lineage receipts]
   Tier --> Data[Population-specific datasets]
   Data --> Train[WPR model fit]
