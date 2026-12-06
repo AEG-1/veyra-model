@@ -28,6 +28,23 @@ See the implementation-facing [Product Architecture and Gate Map](PRODUCT_ARCHIT
 - **Gate E — activation:** explicit final release authorization after all required gates and exact-hash checks pass.
 - **Gate X — external comparison:** separate evidence for a near-state-of-the-art claim; not a substitute for internal qualification.
 
+## WPR architecture contracts and non-qualifying verification
+
+Plan 06 §4 keeps WPR separate from Strategic Move: WPR estimates outcomes for one frozen population/policy/simulator identity and is calibrated and evaluated independently in each of the six population cells. Plan 06 §4 also requires training, model-selection, calibration and final-test root clusters to be disjoint. Section 5 assigns those responsibilities to Gate C and requires the full Annex A v2 standard; none of those requirements is relaxed here.
+
+The WPR implementation surfaces in the architecture integration are retained only as offline contract plumbing for those §4 boundaries:
+
+| Plan 06 contract | Implementation surface | Contract check |
+|---|---|---|
+| Frozen model and calibration identity; disjoint training/calibration roots | `fitWprPopulationCalibration` in `training/wpr/engine_selfplay_wpr_population_r419.js`, backed by `fitHeldOutWprCalibration` in `training/pipeline/engine_learning_pipeline.js` | The calibration helper accepts an already-frozen model and an explicit calibration partition, checks policy/simulator identity and rejects cluster or initial-state-hash overlap with model training before producing a bound calibration artifact |
+| Per-cell WPR identity and six-cell separation | `validateWprCellEvidenceV2`, `evaluateWprCellV2` and `qualifyWprMatrixV2` in `training/wpr/engine_selfplay_wpr_population_r419.js` | Cell and matrix contracts bind the frozen population and artifact identities; six cell results remain separate rather than being pooled |
+| Untouched final evaluation and reproducible uncertainty | `validateFinalSplitManifestV2`, `verifyWprBootstrapCellReplayV2` and `verifyWprMatrixCellEvidenceV2` | Split inventories, root ancestry, cell-scoped bootstrap settings and replayed evidence are checked at the evaluator boundary |
+| Separate treatment of decisive and non-binary terminal outcomes | `summarizeNonBinaryOutcomeAuditV2` and the WPR cell validator | Draw/non-binary records remain in their separate audit and are not coerced into binary metric denominators |
+
+The dedicated `test:wpr-contracts` suite runs the exact-calibration canary, reportable-gap canary and Annex A v2 hardening regressions using in-memory test fixtures. The positive matrix fixture deliberately supplies 200,000 synthetic outcome rows, 20,000 synthetic cluster labels per cell, and 20,000-element bootstrap sample arrays, then verifies that the validator accepts the constructed six-cell shape. Those counts are test inputs, not admitted Tier 0 roots: the harness stubs the learning/calibration dependencies, generates root and terminal digests from fixture values, supplies bootstrap samples/intervals directly, and does not obtain predictions or outcomes from a qualifying Engine run or untouched final holdout. A `qualified: true` value observed inside that unit test is therefore only a positive validator-contract assertion; it is not a Gate C result, a qualification receipt, or a `wpr_qualified` completion claim. No confirmatory model was trained or calibrated, no final holdout was opened or scored, and no Gate C result is claimed.
+
+The 40,000-row scale benchmark has been removed from this architecture integration and its required CI path. It is not needed to establish a §4–5 interface or evidence contract. No benchmark or smoke result substitutes for Gate C, Gate Q or any other Plan 06 gate.
+
 ## Evidence integrity
 
 Every root, action set, rollout, match, model and receipt binds to the exact Engine/rule data, simulator, policy, feature schema, configuration, seed and assumptions applicable to it. Holdout independence is based on root ancestry and clusters, not merely unique row IDs. A test proves only the behavior it exercises. Historical player actions and winners are observations, not optimal labels.
