@@ -126,16 +126,54 @@ Pass these exact declarations in \`evaluationManifest\`:
   postHocBinSelection: false,
   rawAndCalibratedMetricsBothRequired: true,
   bootstrapMissingClassMethod:
-    'reject_and_redraw_whole_root_clusters_until_both_classes'
+    'reject_and_redraw_whole_root_clusters_until_both_classes',
+  bootstrapSeedProtocol:
+    'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 }
 \`\`\`
 
 The final bootstrap is a deterministic, whole-root-cluster resample with
-20,000 accepted replicates. A draw that lacks either outcome class is rejected
-and redrawn as a whole-root sample. A replicate with nonconvergent calibration
-diagnostics or an undefined metric fails the interval computation rather than
-being silently discarded. The bootstrap output records its seed, attempted
-draws, class-deficient redraws, accepted replicates, and intervals.
+20,000 accepted replicates. Its seed is fixed before final-holdout evaluation by
+the declared protocol:
+`veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1:<populationId>:<matchMode>`.
+The six cells therefore receive six distinct, reproducible seeds. The evaluator
+rejects caller-selected alternate seeds, stores the seed in the cell evidence
+binding, and the matrix gate verifies the exact cell-scoped seed. Do not sweep
+seeds or select a favorable bootstrap realization. A draw that lacks either
+outcome class is rejected and redrawn as a whole-root sample. A replicate with
+nonconvergent calibration diagnostics or an undefined metric fails the interval
+computation rather than being silently discarded.
+
+The bootstrap output records its method, missing-class redraw rule, seed,
+attempted draws, class-deficient redraws, accepted replicates, independent root
+count, confidence level, all 20,000 finite samples for every primary metric, and
+the 99% interval endpoints. The six-cell matrix gate independently verifies
+this receipt, recomputes the 1st/99th percentile endpoints from the full samples,
+and rejects caller-lowered minimums, incomplete samples or mismatched intervals.
+
+### Matrix-bound evidence receipt
+
+The matrix boundary does not trust a caller-supplied class summary or metric
+object. The cell result carries an immutable prediction audit and a
+`metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence)`
+digest. The matrix validator independently checks:
+
+- Exactly the six expected population/mode cells and consistent shared Engine,
+  policy, feature-schema and simulator identities.
+- The class, outcome, root-cluster, observation-ID, row-digest and terminal
+  outcome inventories against the prediction audit.
+- All twelve supported class counts and their distinct root clusters; each
+  class must have at least 5,000 outcomes and 500 independent roots, and class
+  counts must sum to the complete cell denominator.
+- Raw pre-calibration and final calibrated metric summaries by re-running the
+  optimized metric evaluator against the exact prediction audit. The
+  `metrics` alias must equal `calibratedMetrics`.
+- The per-cell seed binding and complete whole-root bootstrap receipt.
+
+Any missing audit field, changed metric, altered class assignment, stale digest,
+post-hoc seed or incomplete receipt fails closed. This matrix-bound check
+revalidates evaluator outputs; it does not authenticate the original game
+source or substitute for source/Tier 0 evidence.
 
 ## Required subgroup strata
 
@@ -176,8 +214,13 @@ gate verifies the six-cell structure and shared Engine, policy, feature-schema,
 and simulator identities; checks the point estimates and the 99% one-sided
 bootstrap bounds; and applies Holm step-down adjustment at family-wise alpha
 0.01 across the six cells and primary metric families. The maximum absolute
-50-bin calibration gap is a point-estimate gate only, as specified by Annex A;
-it is not part of the bootstrap confidence-bound family.
+calibration gap is computed across every preregistered reliability-bin set:
+fixed-width 20, fixed-width 50, tie-safe adaptive 20, and tie-safe adaptive 50.
+Every bin with at least 1,000 outcomes contributes to the maximum, regardless of
+which binning scheme it belongs to. This is a point-estimate gate only, as
+specified by Annex A; it is not part of the bootstrap confidence-bound family.
+The legacy `maxAbsCalibrationGap50` remains a fixed-50 diagnostic only and is
+not used for qualification.
 
 A qualified evaluator result is still only offline WPR evidence. Source
 authentication, Strategic Move qualification, Gate Q, Gate P, Gate D, and
