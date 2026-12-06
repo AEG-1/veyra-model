@@ -1165,6 +1165,66 @@ function validateCellEvidence(input) {
     engine: digest('matrix-engine'), policy: digest('matrix-policy'),
     featureSchema: digest('matrix-feature-schema'), simulator: digest('matrix-simulator')
   };
+  // Annex A reports draws and other non-binary terminal outcomes separately.
+  // They are content-addressed, split-bound evidence and never become binary
+  // probability rows or enter the Brier/log-loss/bootstrap denominator.
+  {
+    const binaryRoot = makeEvidenceRow(0);
+    const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
+      const terminalOutcome = { observationId, sourceOutcome, decisive: false };
+      const row = {
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        observationId,
+        cluster: binaryRoot.cluster,
+        rootSha256: binaryRoot.rootSha256,
+        terminalOutcome,
+        terminalOutcomeSha256: digest(terminalOutcome),
+        outcomeType,
+        sourceOutcome,
+        reasonCode,
+        artifactHashes,
+        rowSha256: null
+      };
+      row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
+      return row;
+    };
+    const nonBinaryRows = [
+      makeNonBinaryRow('nonbinary-draw-probe', 'draw', 'draw', 'terminal-draw'),
+      makeNonBinaryRow('nonbinary-other-probe', 'non_binary', 'aborted_terminal', 'source-marked-non-decisive')
+    ];
+    const nonBinary = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryRows, {
+      binaryRows: [binaryRoot],
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      artifactHashes
+    });
+    assert.equal(nonBinary.summary.drawOutcomeCount, 1);
+    assert.equal(nonBinary.summary.otherNonBinaryOutcomeCount, 1);
+    assert.equal(nonBinary.summary.totalNonBinaryOutcomeCount, 2);
+    assert.equal(nonBinary.summary.nonBinaryRootClusterCount, 1);
+    assert.equal(nonBinary.audit.length, 2);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2(undefined, {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1', artifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_MISSING',
+    'the cell evidence boundary must require an explicit non-binary audit, even when empty');
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
+      { ...nonBinaryRows[0], observationId: binaryRoot.observationId }
+    ], {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1', artifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_OBSERVATION_DUPLICATED',
+    'non-binary observations must not be silently counted alongside binary rows');
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
+      { ...nonBinaryRows[0], reasonCode: 'changed-without-row-rehash' }
+    ], {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1', artifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
+    'the non-binary receipt must bind the exact source outcome and reason');
+  }
+
   const cells = [];
   const populationIds = [
     'engine_vs_defense_ai',
