@@ -485,8 +485,9 @@ function makeModelSelectionEvidence(overrides = {}) {
   const selectionEvidence = makeModelSelectionEvidence();
   assert.deepEqual(gate.buildWprModelSelectionSampleEvidenceV2(selectionEvidence), {
     modelSelectionReceiptSha256: selectionEvidence.receiptSha256,
-    modelSelectionRootRowsSha256: selectionEvidence.rootRowsSha256
-  }, 'the validated model-selection receipt must be handed through to WPR sample evidence');
+    modelSelectionRootRowsSha256: selectionEvidence.rootRowsSha256,
+    modelSelectionEvidence: selectionEvidence
+  }, 'the complete validated model-selection receipt must be handed through to WPR sample evidence');
   assert.throws(() => gate.buildWprModelSelectionSampleEvidenceV2({
     receiptSha256: selectionEvidence.receiptSha256
   }), error => error.code === 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING',
@@ -1172,6 +1173,26 @@ function validateCellEvidence(input) {
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
     const bootstrapSeed = gate.v2BootstrapSeedForCell(populationId, matchMode);
+    const cellArtifactHashes = {
+      ...artifactHashes,
+      wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+      opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
+      populationContract: digest({ populationId, matchMode, artifact: 'population' }),
+      configuration: digest({ populationId, matchMode, artifact: 'config' }),
+      dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
+      calibration: digest({ populationId, matchMode, artifact: 'calibration' })
+    };
+    const modelSelectionEvidence = makeModelSelectionEvidence({
+      populationId,
+      matchMode,
+      populationContractSha256: cellArtifactHashes.populationContract,
+      selectedModelSha256: cellArtifactHashes.wpr,
+      candidateModelSha256s: [cellArtifactHashes.wpr],
+      selectionResultSha256: digest({
+        selectedModelSha256: cellArtifactHashes.wpr,
+        rule: 'wpr-model-selection-fixture-v1'
+      })
+    });
     const bootstrap = {
       schema: 'veyra.wpr.v2.bootstrap_receipt.v1',
       method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
@@ -1200,20 +1221,14 @@ function validateCellEvidence(input) {
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
       negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
       classEvidence,
-      artifactHashes: {
-        ...artifactHashes,
-        wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
-        opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
-        populationContract: digest({ populationId, matchMode, artifact: 'population' }),
-        configuration: digest({ populationId, matchMode, artifact: 'config' }),
-        dataManifest: digest({ populationId, matchMode, artifact: 'data' })
-      },
-      frozenModelSha256: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+      artifactHashes: cellArtifactHashes,
+      frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
       splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
       calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
-      modelSelectionReceiptSha256: digest({ populationId, matchMode, artifact: 'model-selection-receipt' }),
-      modelSelectionRootRowsSha256: digest({ populationId, matchMode, artifact: 'model-selection-root-rows' }),
+      modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
+      modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
+      modelSelectionEvidence,
       observationIdsSha256: digest(predictionAudit.map(row => row.observationId)),
       rowDigestsSha256: digest(predictionAudit.map(row => row.rowSha256)),
       terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
@@ -1240,6 +1255,27 @@ function validateCellEvidence(input) {
 
   const matrix = gate.qualifyWprMatrixV2(cells);
   assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
+
+  const tamperedModelSelectionReceipt = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const modelSelectionEvidence = {
+      ...cell.sampleEvidence.modelSelectionEvidence,
+      selectionRuleId: cell.sampleEvidence.modelSelectionEvidence.selectionRuleId + '-post-hoc'
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      modelSelectionEvidence,
+      modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  const tamperedReceiptMatrix = gate.qualifyWprMatrixV2(tamperedModelSelectionReceipt);
+  assert.equal(tamperedReceiptMatrix.qualified, false,
+    're-hashing the outer evidence binding cannot legitimize a changed model-selection receipt body');
+  assert.equal(tamperedReceiptMatrix.cells[0].sampleEvidencePass, false,
+    'the matrix must independently revalidate the nested model-selection receipt');
   assert.equal(matrix.tests.length, 78);
   assert.equal(matrix.cells.every(cell => cell.classEvidencePass), true);
   assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
