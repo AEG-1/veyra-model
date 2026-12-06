@@ -774,23 +774,43 @@ function validateCellEvidence(input) {
   }), error => error.code === 'WPR_V2_CLASS_ROSTER_IDENTITY_MISMATCH',
   'class/roster digest must independently reproduce from the canonical roster contract');
 
-  const fiveVsFiveControllerPopulation = gate.buildControllerPopulationContractV2(
-    makePopulationContract('engine_vs_defense_ai', '5v5'));
-  assert.throws(() => gate.validateControllerPopulationContractV2({
-    ...fiveVsFiveControllerPopulation,
+  const invalidControllerDomain = {
+    ...makePopulationContract('engine_vs_defense_ai', '5v5'),
     controllerCounts: {
       ally: { engine: 4, gameAi: 1, player: 0 },
       enemy: { engine: 0, gameAi: 5, player: 0 }
     }
-  }, { populationId: 'engine_vs_defense_ai', matchMode: '5v5' }),
-  error => error.code === 'WPR_V2_CONTROLLER_POPULATION_CONTRACT_INVALID',
-  'invalid re-signed 5v5 controller composition must be rejected');
+  };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '5v5',
+    rows: [validBindingProbe],
+    populationDomainContract: invalidControllerDomain,
+    artifactHashes: { ...artifactHashes, populationContract: digest(invalidControllerDomain) },
+    calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), /engine_vs_defense_ai 5v5 must be an all-Engine ally roster/,
+  're-signing controller counts does not bypass the canonical population-domain topology');
 
   assert.throws(() => gate.validateClassRosterContractV2({
     ...classRosterContract,
     supportedClassIds: classRosterContract.supportedClassIds.slice(1)
   }), error => error.code === 'WPR_V2_CLASS_ROSTER_CONTRACT_INVALID',
   'the class/roster contract must include exactly all twelve supported classes');
+
+  const missingClassRow = {
+    ...validBindingProbe,
+    classRosterContract: {
+      ...classRosterContract,
+      supportedClassIds: classRosterContract.supportedClassIds.slice(1)
+    }
+  };
+  missingClassRow.rowSha256 = gate.finalHoldoutRowSha256V2(missingClassRow);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [missingClassRow], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), error => error.code === 'WPR_V2_ROW_CLASS_ROSTER_CONTRACT_INVALID',
+  're-signing a binary row cannot substitute an incomplete class/roster body');
 }
 
 // Initial-state hashes identify bytes, not case-sensitive spellings. Every
@@ -804,6 +824,7 @@ function validateCellEvidence(input) {
     'finalTestRootHashes'
   ];
   const base = {
+    classRosterContract,
     trainingClusters: ['training-root'],
     modelSelectionClusters: ['model-selection-root'],
     calibrationClusters: ['calibration-root'],
@@ -822,7 +843,8 @@ function validateCellEvidence(input) {
       core.trainingRootHashes,
       core.modelSelectionClusters,
       core.modelSelectionRootHashes,
-      core.calibrationRootHashes
+      core.calibrationRootHashes,
+      classRosterContract
     ), error => error.code === code);
   }
 
@@ -1462,6 +1484,20 @@ function validateCellEvidence(input) {
       makeNonBinaryRow('nonbinary-draw-probe', 'draw', 'draw', 'terminal-draw'),
       makeNonBinaryRow('nonbinary-other-probe', 'non_binary', 'aborted_terminal', 'source-marked-non-decisive')
     ];
+    const missingRosterNonBinary = {
+      ...nonBinaryRows[0],
+      classRosterContract: {
+        ...classRosterContract,
+        supportedClassIds: classRosterContract.supportedClassIds.slice(1)
+      },
+      rowSha256: null
+    };
+    missingRosterNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(missingRosterNonBinary);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([missingRosterNonBinary], {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+      artifactHashes: nonBinaryArtifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_CLASS_ROSTER_CONTRACT_INVALID',
+    're-signing a non-binary row cannot substitute an incomplete class/roster body');
     const nonBinary = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryRows, {
       binaryRows: [binaryRoot],
       populationId: 'engine_vs_defense_ai',
