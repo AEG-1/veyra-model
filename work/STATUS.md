@@ -6,6 +6,18 @@
 
 **Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, all six controller-composition cells and actor-information authority, data/control flows, trust boundaries, artifact contracts, terminal-outcome accounting, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
+## Plan 06 §7.1 WPR artifact-identity closure
+
+PR #122 adds two identities that the previous evaluator did not represent independently:
+
+- `controllerPopulation` is derived from the validated population-domain contract and separately hashes the exact population/mode, ally/enemy controller-slot counts, starting-alive counts and game-managed teammate-policy identity where applicable. The cell validator and six-cell matrix revalidate this body and require six distinct controller-population digests.
+- `classRoster` is a versioned contract for the exact canonical twelve-class taxonomy and the roster-manifest SHA-256. The evaluator verifies its digest, recomputes class evidence against its class list, and the matrix requires the same canonical class-roster identity across all six cells.
+- Both artifact hashes are required on decisive and non-binary rows. Cell sample evidence binds both canonical contract bodies and hashes; matrix validation repeats the semantic checks. Adversarial regressions re-sign a mixed 5v5 controller roster and a class roster missing a supported class and require matrix rejection.
+
+The architecture document records the §7.1 crosswalk and separates artifact identity from source authenticity. No threshold, population, evidence tier or qualification route changes. The roster-manifest SHA-256 is an identity binding only; source authenticity remains a separate Gate D concern.
+
+PR #122 is a focused child of the current PR #120 controller-topology/split-manifest/calibration-binding work. PR #104 remains the sole main-based integration lane. CI for the refreshed PR #122 head is pending. This is evaluator/architecture contract work only: no pinned dataset, final holdout, live capture, training or confirmatory calibration work was performed; Tier 0/1/2 remain deferred.
+
 ## Current implementation audit — Plan 06 §9 completion claims
 
 The architecture/release branch now closes a concrete machine-readable contract gap: `qualification/production-release.json` previously carried coarse qualification/release booleans but omitted Plan 06 §9's ten independent completion labels and their artifact/receipt bindings.
@@ -58,7 +70,7 @@ This continuation documents controller ownership and actor-information boundarie
 
 This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked. PR #120 is stacked on PR #113; PR #104 remains the sole main-based integration lane.
 
-Latest full validation for PR #120 head `d8f8abd6cc6ed5459a333a4d11bbbd7995d47fc0` is run [#47608448819](https://github.com/AEG-1/veyra-model/actions/runs/47608448819). Repository preflight, all registered source/data hashes, deterministic builds and generated-output verification have passed. The modular smoke/equivalence suite is still running; synthetic scale and fail-closed release checks have not yet run. The legacy monolith syntax/retained-suite job is skipped because the monolith source is absent from the repository.
+Recorded validation for an earlier PR #120 head `d8f8abd6cc6ed5459a333a4d11bbbd7995d47fc0` is run [#47608448819](https://github.com/AEG-1/veyra-model/actions/runs/47608448819). Repository preflight, all registered source/data hashes, deterministic builds and generated-output verification have passed. The modular smoke/equivalence suite is still running; synthetic scale and fail-closed release checks have not yet run. The legacy monolith syntax/retained-suite job is skipped because the monolith source is absent from the repository.
 
 ## Evidence-tier scheduling
 
