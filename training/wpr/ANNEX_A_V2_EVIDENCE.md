@@ -1,10 +1,10 @@
 # WPR Annex A v2 evidence contract
 
 This document describes the offline evidence expected by
-\`engine_selfplay_wpr_population_r419.js\`. It does not authorize training,
+`engine_selfplay_wpr_population_r419.js`. It does not authorize training,
 calibration runs on qualification populations, candidate promotion, any Plan 06
 gate, production submission, or activation. The thresholds and gates remain
-defined only by \`PLAN.md\` Plan 06 / Annex A v2.
+defined only by `PLAN.md` Plan 06 / Annex A v2.
 
 ## Required six-cell matrix
 
@@ -13,9 +13,9 @@ cells:
 
 | Population ID | Match mode |
 | --- | --- |
-| \`engine_vs_defense_ai\` | \`1v1\`, \`5v5\` |
-| \`engine_plus_game_ai_teammates_vs_defense_ai\` | \`1v1\`, \`5v5\` |
-| \`engine_vs_engine\` | \`1v1\`, \`5v5\` |
+| `engine_vs_defense_ai` | `1v1`, `5v5` |
+| `engine_plus_game_ai_teammates_vs_defense_ai` | `1v1`, `5v5` |
+| `engine_vs_engine` | `1v1`, `5v5` |
 
 Every cell is evaluated against its own natural-prevalence final holdout. The
 model, opponent, Engine, simulator, configuration, and data identities must be
@@ -25,28 +25,28 @@ frozen and reported by SHA-256.
 
 The split manifest has exactly four nonempty, unique root-cluster lists:
 
-- \`trainingClusters\`: roots used to fit the WPR model.
-- \`modelSelectionClusters\`: roots used for model selection.
-- \`calibrationClusters\`: roots used to fit the calibrator against predictions
+- `trainingClusters`: roots used to fit the WPR model.
+- `modelSelectionClusters`: roots used for model selection.
+- `calibrationClusters`: roots used to fit the calibrator against predictions
   from the already-frozen WPR model.
-- \`finalTestClusters\`: untouched roots used for final metrics.
+- `finalTestClusters`: untouched roots used for final metrics.
 
 All four partitions carry exact initial-state SHA-256 inventories. Training
 roots are reproduced from the frozen model's training rows, calibration roots
 from the held-out calibration binding, and final-test roots from the
 integrity-protected holdout rows. Model-selection roots are reproduced from a
-separate \`modelSelectionEvidence\` receipt and its exact \`rootRows\`; they may
+separate `modelSelectionEvidence` receipt and its exact `rootRows`; they may
 not be supplied only as manifest declarations.
 
 The model-selection receipt binds the population cell, normalized
-\`populationDomainContract\` body and digest, the complete per-cell artifact
-hash bundle, the explicit \`classRosterContract\` body/digest, selected frozen
+`populationDomainContract` body and digest, the complete per-cell artifact
+hash bundle, the explicit `classRosterContract` body/digest, selected frozen
 model hash, candidate-model hash set, selection-rule ID, selection-result
 artifact SHA-256, root-row digest, and sorted cluster/root-hash inventories.
 The evaluator independently revalidates that receipt at the cell and matrix
 boundaries. The selected model must be the final frozen WPR model and exact
 root rows must reproduce both manifest inventories. Retain the selection-result
-artifact identified by \`selectionResultSha256\` for independent review.
+artifact identified by `selectionResultSha256` for independent review.
 This receipt binds what was selected; it does not independently replay or
 qualify the candidate-selection algorithm.
 
@@ -60,15 +60,15 @@ hexadecimal byte identities and are compared case-insensitively. The final-test
 cluster/root-hash inventories must exactly equal the observed binary plus
 non-binary terminal inventory. Hash the canonical split core, including the
 complete artifact bundle and both normalized contract bodies, with
-\`finalSplitManifestSha256V2(core)\` and include the result as \`sha256\`.
+`finalSplitManifestSha256V2(core)` and include the result as `sha256`.
 
 The parent WPR audit currently retains a stricter cluster-to-one-root check;
 child PR #124 carries the required many-roots-to-one-cluster correction and
 regression canaries. Do not mark that specific §7.2 implementation complete
 until #124 is rebased into this branch and its exact integrated head passes CI.
 
-Use \`fitWprPopulationCalibration({ model, trainingRollouts,
-calibrationRollouts, domainContract })\` for the separate-root binding. The
+Use `fitWprPopulationCalibration({ model, trainingRollouts,
+calibrationRollouts, domainContract })` for the separate-root binding. The
 calibration rollouts must match the frozen model's policy and simulator identity,
 and neither their cluster IDs nor initial-state hashes may overlap model-training
 roots. The fitted artifact records the held-out calibration rows digest and
@@ -80,22 +80,22 @@ Each final-holdout row must contain the following source evidence:
 
 | Field | Required meaning |
 | --- | --- |
-| \`observationId\` | Unique immutable observation identifier within the cell |
-| \`populationId\`, \`matchMode\` | Exact cell identity |
-| \`y\` | Decisive binary label: 1 for ally win, 0 for enemy win |
-| \`rawP\` | Raw probability replayed from the frozen WPR model |
-| \`p\` | Calibrated, pre-clipping probability replayed from the bound calibrator |
-| \`unclippedP\` | Optional explicit copy of `p`; when present it must be finite and exactly equal to `p` |
-| \`cluster\` | Independent initial-state root-cluster ID |
-| \`rootSha256\` | SHA-256 of the initial-state root identity |
-| \`features\` | Exact frozen-schema feature vector used for prediction |
-| \`featureVectorSha256\` | SHA-256 digest of \`features\` |
-| \`classId\` | One of the twelve supported classes |
-| \`terminalOutcome\` | Outcome record with \`decisive: true\`, \`result: ally\` or \`enemy\`, and immutable outcome identity |
-| \`terminalOutcomeSha256\` | SHA-256 digest of \`terminalOutcome\` |
-| \`subgroupDimensions\` | Class, roster size, alive counts, controller counts, supported state |
-| \`artifactHashes\` | Cell artifact identities, matching the cell-level values below |
-| \`rowSha256\` | Integrity digest from \`finalHoldoutRowSha256V2(row)\` |
+| `observationId` | Unique immutable observation identifier within the cell |
+| `populationId`, `matchMode` | Exact cell identity |
+| `y` | Decisive binary label: 1 for ally win, 0 for enemy win |
+| `rawP` | Raw probability replayed from the frozen WPR model |
+| `p` | Calibrated, pre-clipping probability replayed from the bound calibrator |
+| `unclippedP` | Optional explicit copy of `p`; when present it must be finite and exactly equal to `p` |
+| `cluster` | Independent initial-state root-cluster ID |
+| `rootSha256` | SHA-256 of the initial-state root identity |
+| `features` | Exact frozen-schema feature vector used for prediction |
+| `featureVectorSha256` | SHA-256 digest of `features` |
+| `classId` | One of the twelve supported classes |
+| `terminalOutcome` | Outcome record with `decisive: true`, `result: ally` or `enemy`, and immutable outcome identity |
+| `terminalOutcomeSha256` | SHA-256 digest of `terminalOutcome` |
+| `subgroupDimensions` | Class, roster size, alive counts, controller counts, supported state |
+| `artifactHashes` | Cell artifact identities, matching the cell-level values below |
+| `rowSha256` | Integrity digest from `finalHoldoutRowSha256V2(row)` |
 
 The validator recomputes the feature digest, raw prediction from the frozen
 model, calibrated prediction from the bound calibration artifact, terminal
@@ -110,22 +110,22 @@ to wins or losses or include them in the decisive-outcome denominator.
 
 ### Cell artifact hashes
 
-The \`artifactHashes\` object binds the ten independent Plan 06 §7.1 identities:
+The `artifactHashes` object binds the ten independent Plan 06 §7.1 identities:
 
-\`engine\`, \`policy\`, \`wpr\`, \`featureSchema\`, \`simulator\`,
-\`opponentPolicy\`, \`populationContract\`, \`classRosterContract\`,
-\`configuration\`, and \`dataManifest\`.
+`engine`, `policy`, `wpr`, `featureSchema`, `simulator`,
+`opponentPolicy`, `populationContract`, `classRosterContract`,
+`configuration`, and `dataManifest`.
 
-\`calibration\` is also bound as additional calibration provenance; it is not a
-substitute for any of the ten Plan identities. The \`populationContract\`
-hash is the canonical \`validatePopulationDomain\` digest. The separate
-\`classRosterContract\` digest is reproduced from the explicit contract body
+`calibration` is also bound as additional calibration provenance; it is not a
+substitute for any of the ten Plan identities. The `populationContract`
+hash is the canonical `validatePopulationDomain` digest. The separate
+`classRosterContract` digest is reproduced from the explicit contract body
 described below.
 
-The \`wpr\` hash must equal the frozen model's \`modelSha256\`; the
-\`featureSchema\` hash must equal the digest of the frozen model's ordered
-\`featureNames\`; \`populationContract\` must match the population-domain
-contract; and \`calibration\` must equal the bound held-out calibration artifact
+The `wpr` hash must equal the frozen model's `modelSha256`; the
+`featureSchema` hash must equal the digest of the frozen model's ordered
+`featureNames`; `populationContract` must match the population-domain
+contract; and `calibration` must equal the bound held-out calibration artifact
 digest. Every row-level artifact hash map must match the cell-level map.
 
 The following minimums are checked per cell: 200,000 decisive final outcomes,
@@ -136,9 +136,9 @@ cell passes the metric thresholds.
 
 ## Evaluation manifest
 
-Pass these exact declarations in \`evaluationManifest\`:
+Pass these exact declarations in `evaluationManifest`:
 
-\`\`\`js
+```js
 {
   finalTestNaturalPrevalence: true,
   finalTestReweighted: false,
@@ -150,7 +150,7 @@ Pass these exact declarations in \`evaluationManifest\`:
   bootstrapSeedProtocol:
     'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 }
-\`\`\`
+```
 
 The final bootstrap is a deterministic, whole-root-cluster resample with
 20,000 accepted replicates. Its seed is fixed before final-holdout evaluation by
@@ -183,20 +183,20 @@ metric objects cannot qualify a cell.
 ## Required subgroup strata
 
 Every holdout row must bind all five dimensions in its integrity-protected
-\`subgroupDimensions\` object:
+`subgroupDimensions` object:
 
-- \`classId\`: one of the twelve supported classes.
-- \`rosterSize\`: positive integer; one-player rosters are valid for 1v1.
-- \`aliveCount\`: nonempty tree of nonnegative integer counts.
-- \`controllerCounts\`: nonempty tree of nonnegative integer counts.
-- \`supportedState\`: string or structured state value.
+- `classId`: one of the twelve supported classes.
+- `rosterSize`: positive integer; one-player rosters are valid for 1v1.
+- `aliveCount`: nonempty tree of nonnegative integer counts.
+- `controllerCounts`: nonempty tree of nonnegative integer counts.
+- `supportedState`: string or structured state value.
 
 The subgroup manifest predeclares one equality-filter stratum for every
-observed value in each dimension. Each definition has a unique \`stratumId\`
-and a one-key \`equals\` object, for example
-\`{ stratumId: 'roster-one', equals: { rosterSize: 1 } }\`. Definitions and IDs
-are sorted by \`stratumId\`; the manifest digest is computed with
-\`subgroupManifestSha256V2(core)\`. The evaluator derives the observed strata
+observed value in each dimension. Each definition has a unique `stratumId`
+and a one-key `equals` object, for example
+`{ stratumId: 'roster-one', equals: { rosterSize: 1 } }`. Definitions and IDs
+are sorted by `stratumId`; the manifest digest is computed with
+`subgroupManifestSha256V2(core)`. The evaluator derives the observed strata
 from the actual holdout and rejects omitted, invented, merged, or misassigned
 strata. For each stratum, the submitted observation-ID set must equal the full
 set of final-holdout rows matching its predeclared filter (not a subset); omission
@@ -211,12 +211,12 @@ missingness are not inferred from a caller-supplied stratum label alone.
 
 ## Reading the output
 
-\`evaluateWprCellV2(input)\` returns the raw and calibrated point metrics,
+`evaluateWprCellV2(input)` returns the raw and calibrated point metrics,
 reliability tables, probability clipping audit, split/artifact receipt,
 subgroup results, and bootstrap intervals. It deliberately does not set
-\`wprQualified\` true at the individual-cell layer.
+`wprQualified` true at the individual-cell layer.
 
-Pass the six cell results to \`qualifyWprMatrixV2(cellResults)\`. The matrix
+Pass the six cell results to `qualifyWprMatrixV2(cellResults)`. The matrix
 gate verifies the six-cell structure and shared Engine, policy, feature-schema,
 and simulator identities; checks the point estimates and the 99% one-sided
 bootstrap bounds; and applies Holm step-down adjustment at family-wise alpha
@@ -306,23 +306,23 @@ Every cell-level receipt must bind the same ten Plan 06 identities, not only
 the outer metric digest. The normalized WPR cell carries these identities
 through the following layers:
 
-1. **Population/controller identity:** \`populationContract\` is the
-   \`validatePopulationDomain\` digest over population and mode, candidate,
+1. **Population/controller identity:** `populationContract` is the
+   `validatePopulationDomain` digest over population and mode, candidate,
    opponent and optional teammate policy identities, simulator, seed/label
    protocol, controller counts and starting-alive counts. The normalized
-   \`populationDomainContract\` body is also carried so the cell and matrix
+   `populationDomainContract` body is also carried so the cell and matrix
    can independently reproduce that digest.
-2. **Class/roster identity:** \`classRosterContract\` is a separate identity.
+2. **Class/roster identity:** `classRosterContract` is a separate identity.
    The current declared schema scopes it only to the global twelve-class
    supported universe. The repository has no canonical roster-composition
-   manifest or producer: \`producer\` is explicitly
-   \`external_manifest_not_registered_in_repository\`,
-   \`compositionStatus\` is \`NOT_IMPLEMENTED\`, and
-   \`sourceAuthentication\` is \`unauthenticated_until_gate_d\`. The
+   manifest or producer: `producer` is explicitly
+   `external_manifest_not_registered_in_repository`,
+   `compositionStatus` is `NOT_IMPLEMENTED`, and
+   `sourceAuthentication` is `unauthenticated_until_gate_d`. The
    supplied manifest SHA-256 is an external content identity only. It does not
    authenticate actual roster composition, class prevalence, equipment, or
    class/resource mappings. The class/roster source must be admitted at Gate D;
-   do not infer it from reference-only \`skill_book.json\` membership.
+   do not infer it from reference-only `skill_book.json` membership.
 3. **Source outcome rows and prediction audit:** each input binary final-test
    row and each non-binary terminal row carries the complete artifact hash
    bundle plus the normalized population-domain and class/roster bodies, and
@@ -355,8 +355,8 @@ through the following layers:
    matrix revalidates each nested receipt. Re-signing an outer metric digest
    cannot repair a changed or omitted nested identity.
 
-\`tests/wpr-annex-a-v2-hardening.cjs\` exercises the public
-\`validateWprCellEvidenceV2\` boundary with a deterministic synthetic fixture
+`tests/wpr-annex-a-v2-hardening.cjs` exercises the public
+`validateWprCellEvidenceV2` boundary with a deterministic synthetic fixture
 at the 200,000-outcome / 20,000-root sample floors, including all twelve
 per-class floors and receipt replay. That is evaluator contract coverage only:
 it is not a WPR qualification run, model training/calibration, source
