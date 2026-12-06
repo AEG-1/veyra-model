@@ -20,4 +20,36 @@ assert.equal(registry.planSha256, actualPlanSha256,
 assert.equal(typeof release.qualification, 'object');
 assert.equal(typeof release.release, 'object');
 
+const completionClaims = [
+  'training_complete',
+  'policy_qualified',
+  'wpr_qualified',
+  'synthetic_strength_qualified',
+  'external_near_sota_qualified',
+  'source_verified',
+  'strategic_move_elo_qualified',
+  'production_ready',
+  'final_engine_qualified',
+  'production_activated'
+];
+assert.deepEqual(Object.keys(release.completionClaims || {}).sort(), [...completionClaims].sort(),
+  'Plan 06 §9 completion claims must remain separate machine-readable fields');
+for (const name of completionClaims) {
+  const claim = release.completionClaims[name];
+  assert.equal(claim.value, false, name + ' must remain false until its own full gate passes');
+  assert.ok(['PASS', 'BLOCKED', 'DEFERRED', 'NOT_RUN', 'INCOMPLETE', 'FAILED'].includes(claim.status),
+    name + ' must use the documented gate-state vocabulary');
+  assert.equal(claim.artifactHashes.plan, actualPlanSha256,
+    name + ' must bind the exact checked-in Plan 06 bytes');
+  assert.match(claim.artifactHashes.engine, /^[a-f0-9]{64}$/,
+    name + ' must bind an exact Engine identity');
+  assert.equal(claim.receiptSha256, null,
+    name + ' must not invent a completion receipt');
+}
+assert.equal(release.completionClaims.training_complete.status, 'NOT_RUN');
+assert.equal(release.completionClaims.policy_qualified.status, 'BLOCKED');
+assert.equal(release.completionClaims.wpr_qualified.status, 'NOT_RUN');
+assert.equal(release.completionClaims.source_verified.status, 'DEFERRED');
+assert.equal(release.completionClaims.production_activated.status, 'BLOCKED');
+
 console.log('Plan/release/module-registry identity passed; release flags remain separately fail-closed');
