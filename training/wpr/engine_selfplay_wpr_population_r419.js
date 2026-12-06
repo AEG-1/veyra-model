@@ -826,6 +826,8 @@
             || canonicalSha(rowClassRosterContract) !== expectedClassRosterSha256
             || canonicalSha(rowClassRosterContract) !== artifactHashes?.classRosterContract
             || canonicalSha(rowPopulationDomainContract) !== canonicalSha(expectedPopulationDomain.contract)
+            || row.populationDomainContractSha256 !== expectedPopulationDomain.sha256
+            || row.classRosterContractSha256 !== expectedClassRosterSha256
             || canonicalSha(normalizeV2ArtifactHashBundle(row.artifactHashes)) !== canonicalSha(expectedArtifactHashes)
             || row.schema !== V2_NONBINARY_OUTCOME_ROW_SCHEMA
             || typeof row.observationId !== 'string' || !row.observationId.trim()
@@ -2004,8 +2006,9 @@
           fail(`V2 final holdout row ${index} population-domain contract is missing or malformed`,
             'WPR_V2_ROW_POPULATION_CONTRACT_INVALID');
         }
-        if (canonicalSha(rowPopulationDomainContract) !== canonicalSha(verifiedPopulationDomain.contract)) {
-          fail(`V2 final holdout row ${index} population-domain body does not reproduce the cell identity`,
+        if (canonicalSha(rowPopulationDomainContract) !== canonicalSha(verifiedPopulationDomain.contract)
+            || original.populationDomainContractSha256 !== verifiedPopulationDomain.sha256) {
+          fail(`V2 final holdout row ${index} population-domain body/digest does not reproduce the cell identity`,
             'WPR_V2_ROW_POPULATION_CONTRACT_MISMATCH');
         }
         let rowClassRosterContract;
@@ -2016,7 +2019,8 @@
             'WPR_V2_ROW_CLASS_ROSTER_CONTRACT_INVALID');
         }
         if (canonicalSha(rowClassRosterContract) !== canonicalSha(normalizedClassRosterContract)
-            || canonicalSha(rowClassRosterContract) !== artifactHashes.classRosterContract) {
+            || canonicalSha(rowClassRosterContract) !== artifactHashes.classRosterContract
+            || original.classRosterContractSha256 !== canonicalSha(normalizedClassRosterContract)) {
           fail(`V2 final holdout row ${index} class/roster contract does not reproduce the cell identity`,
             'WPR_V2_ROW_CLASS_ROSTER_CONTRACT_MISMATCH');
         }
@@ -2060,8 +2064,8 @@
           // calibration provenance, without allocating 200,000 duplicate maps.
           artifactHashes,
           artifactIdentitySha256: canonicalSha(normalizeV2ArtifactHashBundle(original.artifactHashes)),
-          rowPopulationContractSha256: verifiedPopulationDomain.sha256,
-          rowClassRosterContractSha256: canonicalSha(normalizedClassRosterContract),
+          rowPopulationContractSha256: original.populationDomainContractSha256,
+          rowClassRosterContractSha256: original.classRosterContractSha256,
           rowSha256: original.rowSha256 };
       });
       const nonBinaryEvidence = summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
