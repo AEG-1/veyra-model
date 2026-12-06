@@ -469,6 +469,41 @@ try {
   assert.deepEqual(verifyCompletionClaimReceipts(failedReceiptClaim, receiptRoot), [],
     'failed/incomplete receipts also require exact claim and artifact identities');
 
+  const externalReceiptClaim = structuredClone(release.completionClaims);
+  externalReceiptClaim.external_near_sota_qualified.value = true;
+  externalReceiptClaim.external_near_sota_qualified.status = 'PASS';
+  externalReceiptClaim.external_near_sota_qualified.receiptPath = 'receipts/external-near-sota.json';
+  const externalReceiptPath = path.join(receiptRoot, externalReceiptClaim.external_near_sota_qualified.receiptPath);
+  const externalReceiptBytes = createCompletionReceiptBytes(
+    'external_near_sota_qualified',
+    externalReceiptClaim.external_near_sota_qualified,
+    receiptRoot
+  );
+  fs.writeFileSync(externalReceiptPath, externalReceiptBytes);
+  externalReceiptClaim.external_near_sota_qualified.receiptSha256 =
+    createHash('sha256').update(externalReceiptBytes).digest('hex');
+  assert.deepEqual(validateCompletionClaims(externalReceiptClaim, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }), [], 'Gate X may retain its own independent, fully receipted claim');
+  assert.deepEqual(verifyCompletionClaimReceipts(externalReceiptClaim, receiptRoot), [],
+    'an external comparison receipt must include at least five distinct external systems');
+
+  const insufficientExternalReceipt = JSON.parse(externalReceiptBytes.toString('utf8'));
+  insufficientExternalReceipt.evidence.payload.comparators =
+    insufficientExternalReceipt.evidence.payload.comparators.slice(0, 4);
+  insufficientExternalReceipt.evidence.payloadSha256 =
+    canonicalSha256(insufficientExternalReceipt.evidence.payload);
+  const insufficientExternalBytes = Buffer.from(JSON.stringify(insufficientExternalReceipt));
+  fs.writeFileSync(externalReceiptPath, insufficientExternalBytes);
+  externalReceiptClaim.external_near_sota_qualified.receiptSha256 =
+    createHash('sha256').update(insufficientExternalBytes).digest('hex');
+  assert.deepEqual(verifyCompletionClaimReceipts(externalReceiptClaim, receiptRoot),
+    ['completionClaimReceiptContractInvalid:external_near_sota_qualified'],
+    'four external comparators cannot satisfy the near-SOTA receipt contract');
+
+
+
   const unpairedReceipt = structuredClone(release.completionClaims);
   unpairedReceipt.training_complete.receiptPath = receiptPath;
   assert.ok(validateCompletionClaims(unpairedReceipt, {
