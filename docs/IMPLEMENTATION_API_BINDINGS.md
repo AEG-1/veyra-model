@@ -37,12 +37,12 @@ Plan 06 §7.2 also requires root ancestry to survive mirrored and derived scenar
 
 The architecture/release/WPR parent is PR #113, based on `main`. The current review topology is #113 → #120, followed by the #122 → #131 identity/ancestry path and the #121 → #130 gate/receipt path. These are currently forked branches, not a validated linear stack. Do not merge #121 and #122 independently: both modify source pins, the module registry, architecture/status documents and the current-engine manifest. Serialize integration as #113 → rebase/validate #120 → #122 → rebase/validate #131 → rebase #121 → #130.
 
-- #113 head `2ddee247` passed exact-head modular CI in run #47672643007; this status refresh is a new parent commit and requires a fresh run.
+- #113 head `1d31e42c` contains the refreshed current handoff; exact-head workflow #47673868469 was launched for this head. The preceding `2ddee247` head passed run #47672643007.
 - #120 head `390e6a6f` passed run #47667596728 but is still based on older #113 head `c8a0c212`; rebase and rerun.
 - #122 head `e84ab30d` passed preflight, source integrity, deterministic builds and generated-output checks; exact-head run #47673484546 remains in smoke/equivalence. The previous head timed out at 30 minutes on the six-cell 200,000-row fixture; the current commit hoists cell-constant digest work without changing identities or sample floors. §7.1 remains **INCOMPLETE** until full CI and nested receipt reproduction pass.
 - #131 head `c3f97667` is still based on superseded #122 head `b823e485` and failed exact-head smoke in run #47617834702. Rebase only after #120 and optimized #122 are green; carry only the many-roots-to-one-cluster correction and positive/negative canaries.
-- #121 head `ea7440e9` passed run #47610783849 only on its pre-crosswalk base. Rebase after #122/#131 and retain the cleaned CURRENT_ENGINE summary; do not restore per-run Phase 1 history.
-- #130 current head `3a5073cd` adds canonical population/mode validation; exact-head run #47673790102 is queued. Previous head `f2dc2154` passed full modular CI in run #47672966344. Non-PASS diagnostics use a separate typed schema; the gate-verifier registry remains empty, so every PASS receipt stays fail-closed until an owning verifier is implemented. Rebase onto final #121 integration and rerun all checks.
+- #121 head `ea7440e9` passed run #47610783849 only on its old base. The manifest still contains a 48,855-byte `phase1Progress` revision-history object; remove it under Plan §2.15, retain durable summaries, and recompute registry byte aggregates before rebasing.
+- #130 current head `86725e65` has exact-head run #47673987450 queued at last inspection. Earlier head `f2dc2154` passed run #47672966344 but does not validate the current population/configuration/mode/final-engine adversarial tests. Keep PASS blocked until an owning verifier exists; rebase onto final #121 integration and rerun.
 
 A tooling/CI pass validates only the exercised software paths. It is not a Plan gate pass, a WPR model qualification, source authentication or production readiness.
 
