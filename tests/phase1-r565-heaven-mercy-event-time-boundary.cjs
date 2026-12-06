@@ -148,7 +148,7 @@ assertAtomicFailure(makeFiveVFive({ casterClass: 'Paladin' }), {
   casterHealApplied: 100, recipientHeals: [{ recipientId: 'ally-2', appliedAmount: 50 }]
 }, 56520, 'STRATEGY_HEAVEN_MERCY_OUTCOME_UNRESOLVED');
 assertAtomicFailure(makeFiveVFive(), { casterHealApplied: 100, recipientHeals: [] },
-  56521, 'STRATEGY_HEAVEN_MERCY_OUTCOME_INVALID', 'Slash');
+  56521, 'STRATEGY_HEAVEN_MERCY_OUTCOME_UNRESOLVED', 'Slash');
 
 // Explicit applied outcomes cannot be committed for an evaded cast.
 assertAtomicFailure(makeFiveVFive({ evaded: true }), supplied, 56522,
