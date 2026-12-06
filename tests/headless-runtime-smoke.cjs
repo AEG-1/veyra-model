@@ -507,6 +507,11 @@ const counterfactualSmokeResult =
   });
 assert.ok(counterfactualSmokeOpponentCalls > 0,
   'explicit opponentPolicy callback must be invoked by paired simulation');
+assert.deepEqual(counterfactualSmokeResult.metadata.opponentPolicy, {
+  id: 'explicit-smoke-opponent',
+  version: '1',
+  configHash: '0'.repeat(64)
+}, 'positive callback smoke must preserve the declared opponent-policy identity');
 assert.ok(counterfactualSmokeResult.rows.length > 0,
   'positive callback smoke must complete a bounded synthetic paired run');
 assert.ok(counterfactualSmokeResult.rows.every(row => row.sourceEvidenceRef === null
