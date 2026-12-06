@@ -92,7 +92,7 @@ const classRosterContract = {
   ],
   rosterManifestSha256: 'f'.repeat(64)
 };
-const controllerPopulationContract = gate.buildControllerPopulationContractV2(domainContract);
+
 
 // The six Plan 06 population cells must retain their exact controller-slot
 // topology. Starting-alive counts are state attributes, not substitutes for
@@ -572,8 +572,7 @@ const artifactHashes = {
   simulator: '5'.repeat(64),
   opponentPolicy: '6'.repeat(64),
   populationContract: domain.sha256,
-  controllerPopulation: digest(controllerPopulationContract),
-  classRoster: digest(classRosterContract),
+  classRosterContract: digest(classRosterContract),
   configuration: '8'.repeat(64),
   dataManifest: '9'.repeat(64),
   calibration: 'd'.repeat(64)
@@ -695,6 +694,7 @@ function makeSplitManifest(rows, overrides = {}) {
     modelSelectionRootHashes: modelSelectionInitialStateHashes,
     calibrationRootHashes: calibrationInitialStateHashes,
     finalTestRootHashes: [...new Set(rows.map(row => row.rootSha256))].sort(),
+    classRosterContract,
     ...overrides
   };
   return { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
@@ -709,6 +709,7 @@ function makeEvidenceRow(index, overrides = {}) {
     rawP: 0.5,
     cluster: 'root-' + index,
     classId: 'Archer',
+    classRosterContract,
     subgroupDimensions: {
       classId: 'Archer',
       rosterSize: 1,
@@ -758,16 +759,16 @@ function validateCellEvidence(input) {
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe],
-    artifactHashes: { ...artifactHashes, controllerPopulation: '0'.repeat(64) },
+    artifactHashes: { ...artifactHashes, populationContract: '0'.repeat(64) },
     calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
-  }), error => error.code === 'WPR_V2_CONTROLLER_POPULATION_IDENTITY_MISMATCH',
-  'controller-population digest must independently reproduce from the canonical controller contract');
+  }), error => error.code === 'WPR_V2_POPULATION_CONTRACT_IDENTITY_MISMATCH',
+  'populationContract remains the independently recomputed controller-population identity');
 
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe],
-    artifactHashes: { ...artifactHashes, classRoster: '0'.repeat(64) },
+    artifactHashes: { ...artifactHashes, classRosterContract: '0'.repeat(64) },
     calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
   }), error => error.code === 'WPR_V2_CLASS_ROSTER_IDENTITY_MISMATCH',
@@ -878,6 +879,7 @@ function validateCellEvidence(input) {
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
+        classRosterContract,
         sourceOutcome,
         reasonCode,
         artifactHashes: { ...artifactHashes },
@@ -1386,7 +1388,8 @@ function validateCellEvidence(input) {
           calibratedEvaluatedProbability: probability,
           rawProbabilityWasClipped: false,
           calibratedProbabilityWasClipped: false,
-          rowSha256: digest({ observationId, classId, y, cluster, rootSha256 })
+          rowSha256: digest({ observationId, classId, y, cluster, rootSha256 }),
+          classRosterContract
         });
         classCount.outcomes++;
       }
@@ -1429,8 +1432,7 @@ function validateCellEvidence(input) {
       simulator: digest({ artifact: 'nonbinary-simulator' }),
       opponentPolicy: digest({ artifact: 'nonbinary-opponent' }),
       populationContract: digest({ artifact: 'nonbinary-population' }),
-      controllerPopulation: digest({ artifact: 'nonbinary-controller-population' }),
-      classRoster: digest({ artifact: 'nonbinary-class-roster' }),
+      classRosterContract: digest(classRosterContract),
       configuration: digest({ artifact: 'nonbinary-configuration' }),
       dataManifest: digest({ artifact: 'nonbinary-data' }),
       calibration: digest({ artifact: 'nonbinary-calibration' })
@@ -1447,6 +1449,7 @@ function validateCellEvidence(input) {
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
+        classRosterContract,
         sourceOutcome,
         reasonCode,
         artifactHashes: nonBinaryArtifactHashes,
@@ -1583,12 +1586,10 @@ function validateCellEvidence(input) {
     const bootstrapSeed = gate.v2BootstrapSeedForCell(populationId, matchMode);
     const cellDomainContract = makePopulationContract(populationId, matchMode);
     const verifiedCellDomain = gate.validatePopulationDomain(cellDomainContract);
-    const cellControllerPopulationContract = gate.buildControllerPopulationContractV2(cellDomainContract);
     const cellArtifactHashes = {
       ...artifactHashes,
       populationContract: verifiedCellDomain.sha256,
-      controllerPopulation: digest(cellControllerPopulationContract),
-      classRoster: digest(classRosterContract),
+      classRosterContract: digest(classRosterContract),
       wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
       opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
       configuration: digest({ populationId, matchMode, artifact: 'config' }),
@@ -1636,7 +1637,7 @@ function validateCellEvidence(input) {
       negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
       classEvidence,
       artifactHashes: cellArtifactHashes,
-      controllerPopulationContract: cellControllerPopulationContract,
+      populationDomainContract: verifiedCellDomain.contract,
       classRosterContract,
       frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
@@ -1665,6 +1666,7 @@ function validateCellEvidence(input) {
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType, sourceOutcome, reasonCode,
         artifactHashes: sampleEvidence.artifactHashes,
+        classRosterContract,
         rowSha256: null
       };
       row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
@@ -1752,17 +1754,17 @@ function validateCellEvidence(input) {
   assert.equal(cells[0].splitManifest.finalTestRootHashes.length, 20002);
   assert.equal(cells[0].sampleEvidence.splitManifestSha256, cells[0].splitManifest.sha256,
     'the evaluated cell carries the exact split manifest validated against its terminal inventory');
-  assert.equal(new Set(cells.map(cell => cell.sampleEvidence.artifactHashes.controllerPopulation)).size, 6,
-    'each Plan 06 mode/controller cell must have a distinct controller-population artifact hash');
-  assert.equal(new Set(cells.map(cell => cell.sampleEvidence.artifactHashes.classRoster)).size, 1,
+  assert.equal(new Set(cells.map(cell => cell.sampleEvidence.artifactHashes.populationContract)).size, 6,
+    'each Plan 06 cell carries its own validated controller-population contract digest');
+  assert.equal(new Set(cells.map(cell => cell.sampleEvidence.artifactHashes.classRosterContract)).size, 1,
     'all six cells must bind the same canonical twelve-class roster contract');
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators beside per-cell non-binary counts');
 
   const forgedControllerComposition = cells.map((cell, index) => {
     if (index !== 1) return cell;
-    const controllerPopulationContract = {
-      ...cell.sampleEvidence.controllerPopulationContract,
+    const populationDomainContract = {
+      ...cell.sampleEvidence.populationDomainContract,
       controllerCounts: {
         ally: { engine: 4, gameAi: 1, player: 0 },
         enemy: { engine: 0, gameAi: 5, player: 0 }
@@ -1770,10 +1772,10 @@ function validateCellEvidence(input) {
     };
     const sampleEvidence = {
       ...cell.sampleEvidence,
-      controllerPopulationContract,
+      populationDomainContract,
       artifactHashes: {
         ...cell.sampleEvidence.artifactHashes,
-        controllerPopulation: digest(controllerPopulationContract)
+        populationContract: digest(populationDomainContract)
       }
     };
     sampleEvidence.metricEvidenceBindingSha256 =
@@ -1794,7 +1796,7 @@ function validateCellEvidence(input) {
       classRosterContract,
       artifactHashes: {
         ...cell.sampleEvidence.artifactHashes,
-        classRoster: digest(classRosterContract)
+        classRosterContract: digest(classRosterContract)
       }
     };
     sampleEvidence.metricEvidenceBindingSha256 =
