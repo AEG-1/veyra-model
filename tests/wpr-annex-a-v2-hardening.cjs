@@ -1354,6 +1354,7 @@ function validateCellEvidence(input) {
       ...nonBinaryRows[0],
       observationId: 'nonbinary-cross-wired-root',
       cluster: 'different-root-cluster',
+      rootSha256: binaryRoot.rootSha256,
       rowSha256: null
     };
     crossWiredRoot.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossWiredRoot);
@@ -1624,7 +1625,8 @@ function validateCellEvidence(input) {
   const rootTamperedMatrix = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const changed = rehashNonBinaryRow(cell.nonBinaryOutcomeAudit[0], {
-      cluster: 'forged-root-cluster-with-same-hash'
+      cluster: 'forged-root-cluster-with-same-hash',
+      rootSha256: cell.predictionAudit[0].rootSha256
     });
     return resignNonBinaryAuditCell(cell, cell.nonBinaryOutcomeAudit.map((row, rowIndex) =>
       rowIndex === 0 ? changed : row));
