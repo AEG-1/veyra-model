@@ -511,8 +511,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "oldId": "src/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 172208,
-      "sha256": "787597ba3a2b4e7896e1894da0d3686a47b43a90c4db09bd314f26daf1f3ba92"
+      "bytes": 176425,
+      "sha256": "9d3c462e6b8026fb5ba634ab6ff6cf07227d1c862cccad2b22f8dd3c3c82c3b3"
     },
     {
       "id": "training/wpr/policy_win_features.js",

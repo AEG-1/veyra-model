@@ -4,7 +4,7 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, all six controller-composition cells and actor-information authority, data/control flows, trust boundaries, artifact contracts, terminal-outcome accounting, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
 ## Current implementation audit — Plan 06 §9 completion claims
 
@@ -48,20 +48,17 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-The WPR cell receipt carries a versioned, content-addressed
-`nonBinaryOutcomeAudit` per cell. Draw and other non-binary results stay out
-of binary metric, class-floor, subgroup and bootstrap inputs. The evaluator
-binds source outcome/category/reason, terminal record digest, observation ID,
-root cluster/hash and all ten cell artifacts; it also rejects duplicate
-terminal digests and root-hash/cluster aliases.
+PR #113 on the consolidated #104 branch establishes the explicit per-cell non-binary audit, source-result/category/reason consistency, decisive-record rejection, one-to-one root-hash/root-cluster identity, per-cell binary/non-binary matrix counts and adversarial canaries. Non-binary outcomes remain outside binary metric, class-floor, subgroup and bootstrap inputs.
 
-The matrix receipt now carries exact final-test cluster and root-hash lists
-plus an inventory digest. It reconstructs the union of binary and non-binary
-roots and compares exact membership, not merely a count. Synthetic regression
-coverage adds two non-binary-only roots to the holdout inventory while keeping
-the decisive binary denominator and binary root count unchanged. This remains
-evaluator engineering only: no pinned dataset or final holdout was opened or
-scored, and no qualification is claimed.
+Stacked PR #120 adds the final terminal-identity consistency check: the audit row's `observationId` must match the ID inside its content-addressed terminal record, just as its source reason must match the terminal record's reason. The relevant direct and matrix fixtures preserve semantic consistency before testing duplicate IDs, root aliases and re-signed attacks.
+
+PR #113 also carries exact final-test cluster/root-hash lists plus an inventory digest. PR #120 preserves both the validated split-manifest body and the calibration binding in each cell evaluation artifact. The six-cell matrix reruns split validation against the combined decisive-binary/non-binary cluster/root union, cross-checks training/calibration partitions against the calibration binding, and checks model-selection partitions against their validated receipt. It requires exact final-test cluster/root membership, not only a digest or count. The synthetic fixture reports one draw and one other non-binary outcome on distinct roots: decisive binary denominator 200,000, binary root count 20,000, complete final-test inventory 20,002. Re-signed tests move a non-binary observation to a foreign cluster or initial-state root while recomputing row, audit, summary, inventory and outer digests; matrix validation must still reject against the preserved split/calibration contracts.
+
+This continuation documents controller ownership and actor-information boundaries for all three operating configurations across both modes. The architecture mirrors the WPR population-domain slot counts: Engine vs Defense AI is an all-Engine ally roster vs game-AI defenders; the hybrid is one Engine actor plus game-managed teammates vs game-AI defenders; Engine vs Engine has Engine-controlled actors on both sides. Controller-slot counts remain distinct from starting-alive counts. Game-managed teammates/Defense AI remain distinct from VEYRA decision ownership; Engine-vs-Engine sides retain separate frozen policies, actor provenance and traces.
+
+This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked. PR #120 is stacked on PR #113; PR #104 remains the sole main-based integration lane.
+
+Latest validation for PR #120 head `e3b45a65214f2a20a993855dbdc955e44c3771c9`: [run #1531](https://github.com/AEG-1/veyra-model/actions/runs/47609904766) (in_progress); preflight running; source integrity not reached; deterministic builds not reached; generated outputs not reached; smoke/equivalence not reached; scale profile not reached; release guard not reached; legacy suite not reported.
 
 ## Evidence-tier scheduling
 

@@ -806,6 +806,7 @@
             || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
             || row.populationId !== populationId || row.matchMode !== matchMode
             || !isRecord(row.terminalOutcome)
+            || row.terminalOutcome.observationId !== row.observationId
             || row.terminalOutcome.reasonCode !== row.reasonCode
             || row.terminalOutcome.decisive !== false
             || typeof row.terminalOutcome.result !== 'string'
@@ -1928,6 +1929,14 @@
         nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
         nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
         classEvidence: Object.freeze(classEvidence), modelSelectionEvidence: modelSelection,
+        calibrationBinding: Object.freeze({
+          ...calibrationCore,
+          modelTrainingInitialStateClusters: Object.freeze([...calibrationCore.modelTrainingInitialStateClusters]),
+          modelTrainingInitialStateHashes: Object.freeze([...calibrationCore.modelTrainingInitialStateHashes]),
+          calibrationInitialStateClusters: Object.freeze([...calibrationCore.calibrationInitialStateClusters]),
+          calibrationInitialStateHashes: Object.freeze([...calibrationCore.calibrationInitialStateHashes]),
+          bindingSha256: calibrationBinding.bindingSha256
+        }),
         splitManifest: split,
         artifactHashes: Object.freeze({ ...artifactHashes }),
         calibrationBindingSha256: calibrationBinding.bindingSha256,
@@ -2020,6 +2029,8 @@
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
+        splitManifest: evidence.splitManifest,
+        calibrationBinding: evidence.calibrationBinding,
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
@@ -2570,6 +2581,60 @@
             finalTestRootClusters: completeHoldoutClusters,
             finalTestRootHashes: completeHoldoutRootHashes
           })) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
+      // The cell evaluation result carries the exact split manifest that the
+      // cell validator checked. Re-run that validation at the six-cell matrix
+      // boundary against the binary+non-binary observation union. A root
+      // inventory digest by itself can be re-signed with the same receipt; it
+      // is not a substitute for the split's exact final-test membership lists.
+      try {
+        if (!isRecord(cell.splitManifest)
+            || !isV2Sha256(cell.splitManifest.sha256)
+            || cell.splitManifest.sha256 !== sample.splitManifestSha256) {
+          fail('Matrix cell must carry the exact validated final-test split manifest',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISSING');
+        }
+        const calibrationBinding = cell.calibrationBinding;
+        if (!isRecord(calibrationBinding) || !isV2Sha256(calibrationBinding.bindingSha256)) {
+          fail('Matrix cell must carry the exact calibration/split partition binding',
+            'WPR_V2_MATRIX_CALIBRATION_BINDING_MISSING');
+        }
+        const { bindingSha256, ...calibrationCore } = calibrationBinding;
+        if (canonicalSha(calibrationCore) !== bindingSha256
+            || bindingSha256 !== sample.calibrationBindingSha256
+            || calibrationCore.modelSha256 !== sample.artifactHashes.wpr
+            || calibrationCore.featureNamesSha256 !== sample.artifactHashes.featureSchema
+            || calibrationCore.populationContractSha256 !== sample.artifactHashes.populationContract
+            || calibrationCore.calibrationSha256 !== sample.artifactHashes.calibration
+            || !sameArray(sortedUnique(calibrationCore.modelTrainingInitialStateClusters || []),
+              cell.splitManifest.trainingClusters)
+            || !sameArray(sortedUnique(normalizeV2Sha256List(calibrationCore.modelTrainingInitialStateHashes || [])),
+              normalizeV2Sha256List(cell.splitManifest.trainingRootHashes))
+            || !sameArray(sortedUnique(calibrationCore.calibrationInitialStateClusters || []),
+              cell.splitManifest.calibrationClusters)
+            || !sameArray(sortedUnique(normalizeV2Sha256List(calibrationCore.calibrationInitialStateHashes || [])),
+              normalizeV2Sha256List(cell.splitManifest.calibrationRootHashes))) {
+          fail('Matrix calibration binding does not reproduce the frozen training/calibration split partitions',
+            'WPR_V2_MATRIX_CALIBRATION_BINDING_MISMATCH');
+        }
+        const verifiedSplit = validateFinalSplitManifestV2(
+          cell.splitManifest,
+          completeHoldoutClusters,
+          completeHoldoutRootHashes,
+          calibrationCore.modelTrainingInitialStateHashes,
+          sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
+          sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
+          calibrationCore.calibrationInitialStateHashes
+        );
+        if (verifiedSplit.sha256 !== sample.splitManifestSha256
+            || !sameArray(verifiedSplit.finalTestClusters, completeHoldoutClusters)
+            || !sameArray(normalizeV2Sha256List(verifiedSplit.finalTestRootHashes), completeHoldoutRootHashes)) {
+          fail('Matrix cell binary/non-binary outcome union does not reproduce its frozen final-test split',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISMATCH');
+        }
+      } catch {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
