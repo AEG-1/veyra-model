@@ -30,6 +30,24 @@ The parallel WPR work is being kept separate from the current architecture deliv
 
 No WPR model has been trained or calibrated for confirmatory use; no final holdout has been scored; no 20,000-replicate six-cell qualification run has been performed. Brier, log-loss, ECE, discrimination and calibration code/test coverage must not be reported as a WPR pass. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain locked.
 
+## WPR branch-integration risk
+
+The open WPR evaluator PRs currently form two separate stacks that fork from PR #62 and modify the same evaluator source/test files:
+
+- **Provenance/optimization stack:** #62 → #81 → #83 → #86 → #93 (with #89/#90 as separate #86 follow-ups).
+- **Class-evidence/reportable-gap/bootstrap-receipt stack:** #62 → #80 → #84 → #87 → #91 → #94 → #97 (with #92 on the separate #89 line).
+
+These are not independent merge-to-main lanes. The second stack does not contain the #86 optimized metric/bootstrap path; the first does not contain the later class-evidence, reportable-any-bin-gap and preregistered cell-seed changes. Both modify `training/wpr/engine_selfplay_wpr_population_r419.js` and `tests/wpr-annex-a-v2-hardening.cjs`.
+
+Before either stack is treated as complete for integration, reconcile them into one tested evaluator lineage. Preserve the optimized one-pass metric/bootstrap implementation while porting and revalidating:
+1. model-selection root provenance and the evaluation handoff fix;
+2. exact subgroup coverage and all 12 class floors;
+3. raw/calibrated metric reproduction and the all-four-bin-set reportable-gap rule;
+4. exact 20,000-replicate receipts and cell-scoped preregistered seeds;
+5. fail-closed explicit unclipped-probability and clipping-count audits.
+
+Do not merge one branch over the other or accept a green test on one stack as proof that the combined implementation is valid. PR #97 adds an adaptive-bin reportability canary to the second stack; its CI is still pending at this update. No model training or holdout evaluation is authorized by this integration work.
+
 ## Evidence-tier scheduling
 
 - **[SKIPPED — DEFERRED RESEARCH] Tier 0 — canonical/rule-derived evidence generation and admission.** Resume later; no Tier 0 roots are currently admitted, and no Tier 0-dependent qualification is claimed while this work is deferred.
