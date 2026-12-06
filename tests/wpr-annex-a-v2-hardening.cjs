@@ -164,6 +164,10 @@ const model = {
   assert.equal(summary.probabilityAudit.maximumUnclippedPrediction, 1);
   assert.equal(summary.calibrationFitConverged, true,
     'the metric fixture must exercise a converged calibration slope/intercept fit');
+  assert.ok(Math.abs(summary.calibrationSlope - (-0.1929287608911001)) < 1e-12,
+    'grouped-score calibration slope must preserve the reference row-wise fit');
+  assert.ok(Math.abs(summary.calibrationIntercept - (-0.7723281904341979)) < 1e-12,
+    'grouped-score calibration intercept must preserve the reference row-wise fit');
 
   // Independent reference calculations for the principal WPR scoring rules.
   const epsilon = 1e-6;
@@ -215,6 +219,10 @@ const model = {
   const tied = rows.map((row, index) => ({ ...row, p: [0.2, 0.4, 0.6, 0.8][index % 4] }));
   const a = gate.summarizeWprMetricsV2(tied);
   const b = gate.summarizeWprMetricsV2(tied.slice().reverse());
+  assert.ok(Math.abs(a.calibrationSlope - 0.021732370456538003) < 1e-12,
+    'tied-score sufficient statistics must reproduce the reference calibration slope');
+  assert.ok(Math.abs(a.calibrationIntercept - (-0.674535102335501)) < 1e-12,
+    'tied-score sufficient statistics must reproduce the reference calibration intercept');
   assert.equal(a.eceAdaptive20, b.eceAdaptive20, 'adaptive ECE must not depend on row ordering');
   assert.deepEqual(a.adaptive20Binning, b.adaptive20Binning);
   assert.equal(a.adaptive20Binning.tiesPreserved, true);
@@ -584,6 +592,14 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(subgroup.status, 'complete');
   assert.equal(subgroup.strata[0].stratumId, 'alive-standard');
   assert.equal(subgroup.strata[0].status, 'descriptive_only');
+  assert.equal(subgroup.strata.every(stratum =>
+    stratum.metrics?.descriptiveMetricsUnavailable !== true
+      && stratum.rawMetrics?.descriptiveMetricsUnavailable !== true), true,
+  'below-floor subgroup diagnostics must still produce descriptive score metrics');
+  assert.equal(Number.isFinite(subgroup.strata[0].metrics.brier), true,
+    'subgroup Brier diagnostics must remain available below qualification floors');
+  assert.equal(Number.isFinite(subgroup.strata[0].metrics.logLoss), true,
+    'subgroup log-loss diagnostics must remain available below qualification floors');
 
   // A stratum must include every matching final-holdout observation. A valid
   // subset is not enough: omission could hide poor subgroup predictions.
