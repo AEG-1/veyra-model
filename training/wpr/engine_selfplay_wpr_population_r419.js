@@ -255,7 +255,6 @@
         fail('calibration initial-state hashes must be disjoint from model-training initial-state hashes',
           'WPR_CALIBRATION_ROOT_HASH_OVERLAP');
       }
-      const calibrationRootClusterPairs = calibrationRootClusterPairsFromRollouts(calibrationRollouts);
       if (calibrationInitialStateClusters.length < 10) {
         fail('separate calibration fitting requires at least ten independent root clusters', 'WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
       }
@@ -263,6 +262,7 @@
       if (calibrationInitialStateClusters.some(cluster => trainingClusterSet.has(cluster))) {
         fail('calibration fitting roots must be disjoint from model-training roots', 'WPR_CALIBRATION_CLUSTER_OVERLAP');
       }
+      const calibrationRootClusterPairs = calibrationRootClusterPairsFromRollouts(calibrationRollouts);
       const calibrationRowsSha256 = Learning.digest(calibrationRollouts);
       const calibration = Pipeline.fitHeldOutWprCalibration({
         model,
