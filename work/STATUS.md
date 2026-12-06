@@ -6,6 +6,30 @@
 
 **Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
+## Current implementation audit — Plan 06 §9 completion claims
+
+The architecture/release branch now closes a concrete machine-readable contract gap: `qualification/production-release.json` previously carried coarse qualification/release booleans but omitted Plan 06 §9's ten independent completion labels and their artifact/receipt bindings.
+
+- Added all ten labels under `completionClaims`: `training_complete`, `policy_qualified`, `wpr_qualified`, `synthetic_strength_qualified`, `external_near_sota_qualified`, `source_verified`, `strategic_move_elo_qualified`, `production_ready`, `final_engine_qualified` and `production_activated`.
+- Each entry carries a boolean value, a documented state, exact Plan 06 and current Engine SHA-256 identities, and a receipt SHA-256 field. All values remain false and all receipts remain null; no completion or release claim is made.
+- `scripts/build-release.js` now rejects missing/extra claims, unknown states, mismatched Plan/Engine identities, malformed receipts, true claims without a PASS status and receipt, and PASS statuses without a true claim.
+- `tests/plan-release-manifest-identity.cjs` checks the exact ten-label set, false values, valid states, exact Plan/Engine binding and absent receipts.
+- The architecture document now specifies this contract and records that future policy/WPR/simulator/schema/package identities must be added when those artifacts exist.
+
+This is a release-manifest integrity improvement, not a gate pass. The production userscript build remains blocked and live submission/activation remain disabled.
+
+## WPR Annex A v2 evaluator-hardening status (tooling only)
+
+The parallel WPR work is being kept separate from the current architecture deliverable and from any model qualification:
+
+- PRs #80, #84 and #87 harden exact subgroup coverage, bootstrap receipts and independently derived raw/calibrated class evidence.
+- PR #91 closes the Annex A §7.3 maximum calibration-gap interpretation across all four preregistered bin sets; its PR-head workflow passed.
+- PR #94 adds a versioned, cell-scoped preregistered bootstrap-seed protocol on top of #91. It is open; no workflow run was returned for its current head at this status update.
+- PRs #81/#83/#86/#93 form a separate model-selection provenance, bootstrap optimization and explicit unclipped-probability validation chain. PR #93's final head passed CI run [#47599114878](https://github.com/AEG-1/veyra-model/actions/runs/47599114878), including all 74 registered identities, deterministic builds, generated-output checks, modular smoke/equivalence (including WPR hardening) and the fail-closed release check.
+- PRs #89/#92 add exact-calibration and reportable-gap-floor canaries; PR #90 profiles synthetic bootstrap scaling. These are code-path tests and synthetic performance measurements, not model results.
+
+No WPR model has been trained or calibrated for confirmatory use; no final holdout has been scored; no 20,000-replicate six-cell qualification run has been performed. Brier, log-loss, ECE, discrimination and calibration code/test coverage must not be reported as a WPR pass. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain locked.
+
 ## Evidence-tier scheduling
 
 - **[SKIPPED — DEFERRED RESEARCH] Tier 0 — canonical/rule-derived evidence generation and admission.** Resume later; no Tier 0 roots are currently admitted, and no Tier 0-dependent qualification is claimed while this work is deferred.
