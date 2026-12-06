@@ -46,6 +46,12 @@ No WPR model has been trained or calibrated for confirmatory use; no final holdo
 
 All of this remains **evaluator engineering only**. No pinned qualification dataset was opened; no model was trained or calibrated for confirmatory use; no final holdout was scored; no six-cell WPR qualification run was performed. Tier 0/1/2 remain deferred. Brier/log-loss/ECE/discrimination/calibration test coverage and synthetic CI metrics are not model qualification.
 
+## Remaining WPR Annex A evidence-schema gap
+
+Plan 06 §7.2 requires draws and other non-binary terminal outcomes to be reported separately and not silently discarded or relabelled. The current Annex A v2 row validator intentionally accepts only binary labels, but the cell receipt/matrix schema does not yet carry a separate non-binary outcome audit and count summary. Consequently, the current evaluator cannot by itself establish or report the number of draw/non-binary final-test outcomes excluded from binary Brier/log-loss scoring.
+
+Before any final-holdout evaluation, add a separate content-addressed non-binary outcome audit (including draw vs other non-binary classification, source outcome/reason, observation identity and root-cluster identity), derive counts from that audit, bind it to each cell's final-test split and matrix receipt, and publish the counts alongside the binary outcome denominator. Keep those observations out of the binary metric/bootstrap rows; do not relabel them. This is an implementation/schema prerequisite, not permission to read or score the pinned holdout while Tier 0/1/2 remain deferred.
+
 ## Evidence-tier scheduling
 
 - **[SKIPPED — DEFERRED RESEARCH] Tier 0 — canonical/rule-derived evidence generation and admission.** Resume later; no Tier 0 roots are currently admitted, and no Tier 0-dependent qualification is claimed while this work is deferred.
