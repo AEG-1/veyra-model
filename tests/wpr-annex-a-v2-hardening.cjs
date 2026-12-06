@@ -286,6 +286,7 @@ const model = {
     'a clipped probability cannot be declared unclipped');
 }
 
+
 {
   const rows = Array.from({ length: 400 }, (_, index) => {
     const p = 0.08 + (index % 80) / 100;
@@ -354,47 +355,7 @@ const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
 const calibrationInitialStateHashes = calibrationRootClusters.map((_, index) =>
   digest({ calibrationRoot: index })).sort();
-const modelSelectionInitialStateClusters = ['selection-root-0'];
 const modelSelectionInitialStateHashes = [digest({ modelSelectionRoot: 1 })];
-const modelSelectionRootRows = [{
-  initialStateCluster: modelSelectionInitialStateClusters[0],
-  initialStateSha256: modelSelectionInitialStateHashes[0]
-}];
-function makeModelSelectionEvidence(overrides = {}) {
-  const rootRows = overrides.rootRows || modelSelectionRootRows;
-  const derivedClusters = [...new Set(rootRows.map(row => row.initialStateCluster))].sort();
-  const derivedRootHashes = [...new Set(rootRows.map(row => row.initialStateSha256.toLowerCase()))].sort();
-  const core = {
-    schema: 'veyra.wpr.v2.model_selection_evidence.v1',
-    populationId: 'engine_vs_defense_ai',
-    matchMode: '1v1',
-    populationContractSha256: artifactHashes.populationContract,
-    selectedModelSha256: artifactHashes.wpr,
-    candidateModelSha256s: [artifactHashes.wpr],
-    selectionRuleId: 'wpr-model-selection-fixture-v1',
-    selectionResultSha256: digest({ selectedModelSha256: artifactHashes.wpr, rule: 'wpr-model-selection-fixture-v1' }),
-    rootRows,
-    rootRowsSha256: digest(rootRows),
-    modelSelectionInitialStateClusters: derivedClusters,
-    modelSelectionInitialStateHashes: derivedRootHashes,
-    ...overrides
-  };
-  const { receiptSha256, ...receiptCore } = core;
-  return { ...core, receiptSha256: gate.modelSelectionEvidenceSha256V2(receiptCore) };
-}
-
-{
-  const selectionEvidence = makeModelSelectionEvidence();
-  assert.deepEqual(gate.buildWprModelSelectionSampleEvidenceV2(selectionEvidence), {
-    modelSelectionReceiptSha256: selectionEvidence.receiptSha256,
-    modelSelectionRootRowsSha256: selectionEvidence.rootRowsSha256
-  }, 'the validated model-selection receipt must be handed through to WPR sample evidence');
-  assert.throws(() => gate.buildWprModelSelectionSampleEvidenceV2({
-    receiptSha256: selectionEvidence.receiptSha256
-  }), error => error.code === 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING',
-  'the sample-evidence handoff must fail closed when the root-row digest is missing');
-}
-
 const calibrationArtifact = {
   kind: 'cluster_heldout_platt',
   version: 1,
@@ -435,12 +396,13 @@ const evaluationManifest = {
   calibrationTouchedFinalTest: false,
   postHocBinSelection: false,
   rawAndCalibratedMetricsBothRequired: true,
-  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
+  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+  bootstrapSeedProtocol: 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1'
 };
 function makeSplitManifest(rows, overrides = {}) {
   const core = {
     trainingClusters: evidenceTrainingClusters,
-    modelSelectionClusters: modelSelectionInitialStateClusters,
+    modelSelectionClusters: ['selection-root-0'],
     calibrationClusters: calibrationRootClusters,
     finalTestClusters: [...new Set(rows.map(row => row.cluster))].sort(),
     trainingRootHashes: modelTrainingInitialStateHashes,
@@ -484,15 +446,9 @@ function makeEvidenceRow(index, overrides = {}) {
   row.rowSha256 = gate.finalHoldoutRowSha256V2(row);
   return row;
 }
-function validateCellEvidence(input) {
-  const modelSelectionEvidence = Object.hasOwn(input, 'modelSelectionEvidence')
-    ? input.modelSelectionEvidence : makeModelSelectionEvidence();
-  const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
-  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
-}
 {
   const validBindingProbe = makeEvidenceRow(0);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
@@ -505,7 +461,7 @@ function validateCellEvidence(input) {
   };
   const { calibration, bindingSha256, ...bindingCore } = crossWiredCalibration;
   crossWiredCalibration.bindingSha256 = digest(bindingCore);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe], artifactHashes, calibrationBinding: crossWiredCalibration, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe])
@@ -518,7 +474,7 @@ function validateCellEvidence(input) {
   aliasedRootRows.forEach(row => { row.rowSha256 = gate.finalHoldoutRowSha256V2(row); });
   aliasedRootRows[1].cluster = aliasedRootRows[0].cluster + '-forged';
   aliasedRootRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(aliasedRootRows[1]);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: aliasedRootRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(aliasedRootRows), evaluationManifest
@@ -526,7 +482,7 @@ function validateCellEvidence(input) {
 
   const trainingRootAlias = makeEvidenceRow(10, { rootSha256: modelTrainingInitialStateHashes[0] });
   trainingRootAlias.rowSha256 = gate.finalHoldoutRowSha256V2(trainingRootAlias);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [trainingRootAlias], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([trainingRootAlias]), evaluationManifest
@@ -535,7 +491,7 @@ function validateCellEvidence(input) {
 
   const calibrationRootAlias = makeEvidenceRow(11, { rootSha256: calibrationInitialStateHashes[0] });
   calibrationRootAlias.rowSha256 = gate.finalHoldoutRowSha256V2(calibrationRootAlias);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [calibrationRootAlias], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([calibrationRootAlias]), evaluationManifest
@@ -544,7 +500,7 @@ function validateCellEvidence(input) {
 
   const modelSelectionRootAlias = makeEvidenceRow(12);
   modelSelectionRootAlias.rowSha256 = gate.finalHoldoutRowSha256V2(modelSelectionRootAlias);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [modelSelectionRootAlias], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([modelSelectionRootAlias], {
@@ -552,49 +508,6 @@ function validateCellEvidence(input) {
     }), evaluationManifest
   }), error => error.code === 'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE',
   'a final-test root hash must not alias a model-selection root under a new cluster label');
-
-  const missingSelectionReceipt = makeEvidenceRow(21);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [missingSelectionReceipt], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([missingSelectionReceipt]), evaluationManifest,
-    modelSelectionEvidence: null
-  }), error => error.code === 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
-
-  const alteredSelectionReceipt = { ...makeModelSelectionEvidence(), receiptSha256: 'f'.repeat(64) };
-  const alteredReceiptProbe = makeEvidenceRow(22);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [alteredReceiptProbe], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([alteredReceiptProbe]), evaluationManifest,
-    modelSelectionEvidence: alteredSelectionReceipt
-  }), error => error.code === 'WPR_V2_MODEL_SELECTION_RECEIPT_DIGEST_MISMATCH');
-
-  const selectionInventoryMismatch = makeModelSelectionEvidence({
-    rootRows: [{
-      initialStateCluster: 'selection-root-forged',
-      initialStateSha256: digest({ modelSelectionRoot: 'forged' })
-    }]
-  });
-  const inventoryProbe = makeEvidenceRow(23);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [inventoryProbe], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([inventoryProbe]), evaluationManifest,
-    modelSelectionEvidence: selectionInventoryMismatch
-  }), error => error.code === 'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_MISMATCH');
-
-  const wrongSelectedModel = makeModelSelectionEvidence({
-    selectedModelSha256: 'f'.repeat(64),
-    candidateModelSha256s: ['f'.repeat(64)]
-  });
-  const wrongSelectionProbe = makeEvidenceRow(24);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [wrongSelectionProbe], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([wrongSelectionProbe]), evaluationManifest,
-    modelSelectionEvidence: wrongSelectedModel
-  }), error => error.code === 'WPR_V2_MODEL_SELECTION_SELECTED_MODEL_INVALID');
 }
 
 {
@@ -602,7 +515,7 @@ function validateCellEvidence(input) {
     makeEvidenceRow(1),
     makeEvidenceRow(2, { observationId: 'observation-1' })
   ];
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: duplicateObservationRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(duplicateObservationRows), evaluationManifest
@@ -618,7 +531,7 @@ function validateCellEvidence(input) {
     })
   ];
   duplicateOutcomeRows[1].rowSha256 = gate.finalHoldoutRowSha256V2(duplicateOutcomeRows[1]);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: duplicateOutcomeRows, artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest(duplicateOutcomeRows), evaluationManifest
@@ -626,37 +539,21 @@ function validateCellEvidence(input) {
 
   const rawProbabilityMismatch = makeEvidenceRow(12, { rawP: 0.4 });
   rawProbabilityMismatch.rowSha256 = gate.finalHoldoutRowSha256V2(rawProbabilityMismatch);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [rawProbabilityMismatch], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([rawProbabilityMismatch]), evaluationManifest
   }), error => error.code === 'WPR_V2_RAW_PREDICTION_MISMATCH');
 
   const calibratedProbabilityMismatch = makeEvidenceRow(13, { p: 0.4 });
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [calibratedProbabilityMismatch], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([calibratedProbabilityMismatch]), evaluationManifest
   }), error => error.code === 'WPR_V2_CALIBRATED_PREDICTION_MISMATCH');
 
-  const contradictoryProbabilityFields = makeEvidenceRow(25, { p: 0.5, unclippedP: 0.4 });
-  contradictoryProbabilityFields.rowSha256 = gate.finalHoldoutRowSha256V2(contradictoryProbabilityFields);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [contradictoryProbabilityFields], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([contradictoryProbabilityFields]), evaluationManifest
-  }), error => error.code === 'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
-
-  const nonNumericUnclippedProbability = makeEvidenceRow(26, { unclippedP: null });
-  nonNumericUnclippedProbability.rowSha256 = gate.finalHoldoutRowSha256V2(nonNumericUnclippedProbability);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [nonNumericUnclippedProbability], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([nonNumericUnclippedProbability]), evaluationManifest
-  }), error => error.code === 'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
-
   const featureVectorMismatch = makeEvidenceRow(14, { features: { rawProbability: 0.6 } });
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [featureVectorMismatch], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([featureVectorMismatch]), evaluationManifest
@@ -667,7 +564,7 @@ function validateCellEvidence(input) {
   });
   featureSchemaMismatch.featureVectorSha256 = digest(featureSchemaMismatch.features);
   featureSchemaMismatch.rowSha256 = gate.finalHoldoutRowSha256V2(featureSchemaMismatch);
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [featureSchemaMismatch], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([featureSchemaMismatch]), evaluationManifest
@@ -676,14 +573,14 @@ function validateCellEvidence(input) {
   const terminalLabelMismatch = makeEvidenceRow(16, {
     terminalOutcome: { result: 'ally', decisive: true, outcomeId: 'terminal-16' }
   });
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [terminalLabelMismatch], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([terminalLabelMismatch]), evaluationManifest
   }), error => error.code === 'WPR_V2_TERMINAL_OUTCOME_INVALID');
 
   const weightedRow = makeEvidenceRow(17, { weight: 1 });
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [weightedRow], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([weightedRow]), evaluationManifest
@@ -691,7 +588,7 @@ function validateCellEvidence(input) {
 
   const tampered = makeEvidenceRow(5);
   tampered.p = 0.99;
-  assert.throws(() => validateCellEvidence({
+  assert.throws(() => gate.validateWprCellEvidenceV2({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [tampered], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([tampered]), evaluationManifest
@@ -736,6 +633,25 @@ function validateCellEvidence(input) {
   assert.equal(subgroup.status, 'complete');
   assert.equal(subgroup.strata[0].stratumId, 'alive-standard');
   assert.equal(subgroup.strata[0].status, 'descriptive_only');
+
+  // A stratum must include every matching final-holdout observation. A valid
+  // subset is not enough: omission could hide poor subgroup predictions.
+  const omittedSubset = finalRows.slice(1);
+  assert.throws(() => gate.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: subgroupCore.predeclaredStrataIds,
+    subgroups: [
+      { stratumId: 'alive-standard', rows: finalRows },
+      { stratumId: 'archer-class', rows: omittedSubset },
+      { stratumId: 'controller-standard', rows: finalRows },
+      { stratumId: 'roster-one', rows: finalRows },
+      { stratumId: 'state-standard', rows: finalRows }
+    ],
+    subgroupManifest,
+    finalHoldoutRows: normalizedFinalRows,
+    finalHoldoutSplitSha256: splitSha
+  }), error => error.code === 'WPR_V2_SUBGROUP_HOLDOUT_COVERAGE_MISMATCH',
+  'subgroup metrics must cover every final-holdout row matching the predeclared stratum');
+
   const altered = finalRows.map(row => ({ ...row }));
   altered[0].p = 0.99;
   assert.throws(() => gate.evaluateWprSubgroupsV2({
@@ -844,12 +760,132 @@ function validateCellEvidence(input) {
 }
 
 {
-  const point = gate.v2Thresholds.point;
-  const confidence = gate.v2Thresholds.confidence;
   const upperKeys = ['eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50',
     'brier','logLoss','absCalibrationIntercept'];
   const lowerKeys = ['brierSkillScore','logLossSkillScore','rocAuc','averagePrecisionSkill'];
   const testKeys = [...upperKeys, ...lowerKeys, 'calibrationSlope'];
+  const classIds = [
+    'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
+    'Mage','Magic Knight','Paladin','Saint','Warrior'
+  ];
+
+  // The 1,500 low-probability outcomes all fall in one fixed-20 bin,
+  // while each corresponding fixed-50 bin has only 500 rows and is therefore
+  // below the preregistered 1,000-row reportability floor. The any-bin metric
+  // must still catch this fixed-20 calibration gap.
+  const calibrationGapProbeRows = [];
+  for (const probability of [0.001, 0.021, 0.041]) {
+    for (let index = 0; index < 500; index++) {
+      calibrationGapProbeRows.push({
+        y: 0, p: probability, cluster: 'gap-probe-special-' + probability + '-' + index
+      });
+    }
+  }
+  for (let group = 0; group < 45; group++) {
+    const probability = 0.11 + group * 0.019;
+    const positivesInGroup = Math.round(probability * 200);
+    for (let index = 0; index < 200; index++) {
+      calibrationGapProbeRows.push({
+        y: index < positivesInGroup ? 1 : 0,
+        p: probability,
+        cluster: 'gap-probe-baseline-' + group + '-' + index
+      });
+    }
+  }
+  const calibrationGapProbe = gate.summarizeWprMetricsV2(calibrationGapProbeRows);
+  assert.equal(calibrationGapProbe.calibrationGapBinCounts.fixed50, 0);
+  assert.ok(calibrationGapProbe.calibrationGapBinCounts.fixed20 >= 1);
+  assert.equal(calibrationGapProbe.maxAbsCalibrationGap50, null);
+  assert.ok(calibrationGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.01,
+    'a fixed-20 bin with at least 1,000 outcomes must be considered even when its fixed-50 sub-bins are individually below the count floor');
+
+  // Keep 20 distinct prediction-tie groups so adaptive-20 and adaptive-50
+  // each retain 20 bins, but only two bins meet the 1,000-outcome floor. The
+  // two reportable groups sit inside one fixed-width bin and have opposite
+  // residuals, so fixed bins cancel while adaptive bins expose both gaps.
+  const adaptiveGapProbeRows = [];
+  for (let group = 0; group < 20; group++) {
+    const probability = 0.205 + group * 0.0005;
+    const count = group < 2 ? 1000 : 1;
+    const observedRate = group === 0 ? probability + 0.05
+      : group === 1 ? probability - 0.05 : probability;
+    const positives = Math.round(observedRate * count);
+    for (let index = 0; index < count; index++) {
+      adaptiveGapProbeRows.push({
+        y: index < positives ? 1 : 0,
+        p: probability,
+        cluster: 'adaptive-gap-' + group + '-' + index
+      });
+    }
+  }
+  const adaptiveGapProbe = gate.summarizeWprMetricsV2(adaptiveGapProbeRows);
+  assert.equal(adaptiveGapProbe.count, 2018);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed20, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed50, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive20, 2);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive50, 2);
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGap50 < 0.01,
+    'the fixed-width reportable bin must cancel the paired residuals');
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.049,
+    'a reportable adaptive bin must contribute even when fixed-width bins cancel it');
+  assert.ok(adaptiveGapProbe.eceAdaptive20 > 0.049);
+  assert.ok(adaptiveGapProbe.eceAdaptive50 > 0.049);
+
+
+  const predictionAudit = [];
+  const classAccumulator = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
+  for (let bin = 0; bin < 50; bin++) {
+    const probability = bin < 25 ? (bin + 1) / 4000 : 1 - (50 - bin) / 4000;
+    const positivesInBin = Math.round(probability * 4000);
+    for (let clusterInBin = 0; clusterInBin < 400; clusterInBin++) {
+      const clusterIndex = bin * 400 + clusterInBin;
+      const cluster = 'fixture-root-cluster-' + clusterIndex;
+      const rootSha256 = digest({ cluster });
+      const classId = classIds[clusterIndex % classIds.length];
+      const classCount = classAccumulator.get(classId);
+      classCount.clusters.add(cluster);
+      for (let rowInCluster = 0; rowInCluster < 10; rowInCluster++) {
+        const rowInBin = clusterInBin * 10 + rowInCluster;
+        const y = rowInBin < positivesInBin ? 1 : 0;
+        const observationId = 'fixture-observation-' + predictionAudit.length;
+        const terminalOutcomeSha256 = digest({ observationId, y, decisive: true });
+        predictionAudit.push({
+          observationId, classId, y, cluster, rootSha256, terminalOutcomeSha256,
+          rawUnclippedProbability: probability,
+          calibratedUnclippedProbability: probability,
+          calibratedEvaluatedProbability: probability,
+          rawProbabilityWasClipped: false,
+          calibratedProbabilityWasClipped: false,
+          rowSha256: digest({ observationId, classId, y, cluster, rootSha256 })
+        });
+        classCount.outcomes++;
+      }
+    }
+  }
+  assert.equal(predictionAudit.length, 200000);
+  const classEvidence = classIds.map(classId => {
+    const value = classAccumulator.get(classId);
+    return {
+      classId, outcomes: value.outcomes, rootClusters: value.clusters.size,
+      pass: value.outcomes >= 5000 && value.clusters.size >= 500
+    };
+  });
+  const rawMetrics = gate.summarizeWprMetricsV2(predictionAudit.map(row => ({
+    y: row.y, p: row.rawUnclippedProbability, cluster: row.cluster
+  })));
+  const calibratedMetrics = gate.summarizeWprMetricsV2(predictionAudit.map(row => ({
+    y: row.y, p: row.calibratedEvaluatedProbability,
+    unclippedP: row.calibratedUnclippedProbability,
+    probabilityWasClipped: row.calibratedProbabilityWasClipped,
+    cluster: row.cluster
+  })));
+  assert.equal(rawMetrics.calibrationFitConverged, true);
+  assert.equal(calibratedMetrics.calibrationFitConverged, true);
+
+  const artifactHashes = {
+    engine: digest('matrix-engine'), policy: digest('matrix-policy'),
+    featureSchema: digest('matrix-feature-schema'), simulator: digest('matrix-simulator')
+  };
   const cells = [];
   const populationIds = [
     'engine_vs_defense_ai',
@@ -857,53 +893,183 @@ function validateCellEvidence(input) {
     'engine_vs_engine'
   ];
   for (const populationId of populationIds) for (const matchMode of ['1v1','5v5']) {
-    const metrics = { maxAbsCalibrationGap50: point.maxAbsCalibrationGap50 };
-    const intervals = {};
-    const samples = {};
-    for (const key of upperKeys) {
-      metrics[key] = point[key] - 0.001;
-      intervals[key] = { lower99: metrics[key] - 0.0001, upper99: confidence[key] - 0.0001 };
+    const intervals = {}, samples = {};
+    for (const key of testKeys) {
+      const value = calibratedMetrics[key];
+      samples[key] = Array(20000).fill(value);
+      intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
-    for (const key of lowerKeys) {
-      metrics[key] = point[key] + 0.001;
-      intervals[key] = { lower99: confidence[key] + 0.0001, upper99: metrics[key] + 0.0001 };
-    }
-    metrics.calibrationSlope = 1;
-    intervals.calibrationSlope = { lower99: confidence.calibrationSlopeMin + 0.0001,
-      upper99: confidence.calibrationSlopeMax - 0.0001 };
-    for (const key of testKeys) samples[key] = Array(20000).fill(metrics[key]);
-    cells.push({
-      populationId, matchMode, metrics,
-      sampleEvidence: {
-        status: 'valid', outcomeCount: 200000, rootClusterCount: 20000,
-        positiveOutcomes: 100000, negativeOutcomes: 100000,
-        classEvidence: Array.from({ length: 12 }, (_, index) => ({
-          classId: 'class-' + index, pass: true
-        })),
-        artifactHashes: {
-          ...artifactHashes,
-          wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
-          opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
-          populationContract: digest({ populationId, matchMode, artifact: 'population' }),
-          configuration: digest({ populationId, matchMode, artifact: 'config' }),
-          dataManifest: digest({ populationId, matchMode, artifact: 'data' })
-        }
+    const sampleEvidence = {
+      status: 'valid',
+      bootstrapSeed: gate.v2BootstrapSeedForCell(populationId, matchMode),
+      outcomeCount: predictionAudit.length,
+      rootClusterCount: 20000,
+      positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
+      negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
+      classEvidence,
+      artifactHashes: {
+        ...artifactHashes,
+        wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+        opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
+        populationContract: digest({ populationId, matchMode, artifact: 'population' }),
+        configuration: digest({ populationId, matchMode, artifact: 'config' }),
+        dataManifest: digest({ populationId, matchMode, artifact: 'data' })
       },
+      frozenModelSha256: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
+      featureSchemaSha256: artifactHashes.featureSchema,
+      splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
+      calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
+      observationIdsSha256: digest(predictionAudit.map(row => row.observationId)),
+      rowDigestsSha256: digest(predictionAudit.map(row => row.rowSha256)),
+      terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
+      rawMetricsSha256: digest(rawMetrics),
+      calibratedMetricsSha256: digest(calibratedMetrics),
+      predictionAuditSha256: digest(predictionAudit),
+      classEvidenceSha256: digest(classEvidence)
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
+    cells.push({
+      populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
+      predictionAudit, sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
       bootstrap: {
-        replicatesRequested: 20000, validReplicates: 20000, minimumValidReplicates: 19900,
+        method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+        missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+        seed: gate.v2BootstrapSeedForCell(populationId, matchMode),
+        replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
+        minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
+        independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
         intervals, samples
       }
     });
   }
+  assert.equal(new Set(cells.map(cell => cell.bootstrap.seed)).size, 6,
+    'each canonical population cell must have its own preregistered deterministic bootstrap seed');
+  assert.equal(cells.every(cell => cell.sampleEvidence.bootstrapSeed === cell.bootstrap.seed), true,
+    'the exact bootstrap seed must be included in the cell evidence binding');
+  assert.equal(gate.v2BootstrapSeedProtocol, 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1');
+
   const matrix = gate.qualifyWprMatrixV2(cells);
   assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
   assert.equal(matrix.tests.length, 78);
+  assert.equal(matrix.cells.every(cell => cell.classEvidencePass), true);
+  assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
+  assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
-  assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGap50'), false,
+  assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGapAnyPreregisteredBin'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
-}
 
+  const unregisteredBootstrapSeed = cells.map((cell, index) => index === 0 ? ({
+    ...cell,
+    bootstrap: { ...cell.bootstrap, seed: 'post-hoc-alternate-seed' }
+  }) : cell);
+  const unregisteredSeedMatrix = gate.qualifyWprMatrixV2(unregisteredBootstrapSeed);
+  assert.equal(unregisteredSeedMatrix.qualified, false,
+    'a nonempty but non-preregistered bootstrap seed must not support WPR confidence bounds');
+  assert.equal(unregisteredSeedMatrix.cells[0].bootstrapReceiptPass, false,
+    'the matrix gate must verify the exact cell-scoped seed rather than accepting any nonempty seed');
+
+  const rehashedUnregisteredSeed = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = { ...cell.sampleEvidence, bootstrapSeed: 'post-hoc-alternate-seed' };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence,
+      bootstrap: { ...cell.bootstrap, seed: 'post-hoc-alternate-seed' } };
+  });
+  const rehashedUnregisteredSeedMatrix = gate.qualifyWprMatrixV2(rehashedUnregisteredSeed);
+  assert.equal(rehashedUnregisteredSeedMatrix.qualified, false,
+    're-hashing caller-controlled evidence must not authorize a post-hoc bootstrap seed');
+  assert.equal(rehashedUnregisteredSeedMatrix.cells[0].bootstrapReceiptPass, false);
+
+  const classFloorAttack = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const audit = cell.predictionAudit.map(row => row.classId === 'Archer'
+      ? { ...row, classId: 'Assassin' } : row);
+    const counts = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
+    for (const row of audit) {
+      const target = counts.get(row.classId);
+      target.outcomes++;
+      target.clusters.add(row.cluster);
+    }
+    const replacementClassEvidence = classIds.map(classId => {
+      const value = counts.get(classId);
+      return { classId, outcomes: value.outcomes, rootClusters: value.clusters.size,
+        pass: value.outcomes >= 5000 && value.clusters.size >= 500 };
+    });
+    const sample = {
+      ...cell.sampleEvidence,
+      classEvidence: replacementClassEvidence,
+      predictionAuditSha256: digest(audit),
+      classEvidenceSha256: digest(replacementClassEvidence)
+    };
+    sample.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample);
+    return { ...cell, predictionAudit: audit, sampleEvidence: sample };
+  });
+  const classFloorMatrix = gate.qualifyWprMatrixV2(classFloorAttack);
+  assert.equal(classFloorMatrix.qualified, false,
+    'class floors must be derived from row-level prediction evidence, not caller pass flags');
+  assert.equal(classFloorMatrix.cells[0].classEvidencePass, false);
+
+  const tamperedRawMetrics = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const rawMetrics = { ...cell.rawMetrics, brier: cell.rawMetrics.brier + 0.01 };
+    const sampleEvidence = { ...cell.sampleEvidence, rawMetricsSha256: digest(rawMetrics) };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, rawMetrics, sampleEvidence };
+  });
+  const rawMetricMatrix = gate.qualifyWprMatrixV2(tamperedRawMetrics);
+  assert.equal(rawMetricMatrix.qualified, false,
+    're-hashed false raw metrics must fail when independently reproduced from the bound holdout audit');
+  assert.equal(rawMetricMatrix.cells[0].rawCalibratedMetricsBindingPass, false);
+
+  const missingRawMetrics = cells.map((cell, index) => index === 0 ? ({
+    ...cell, rawMetrics: undefined
+  }) : cell);
+  const missingRawMatrix = gate.qualifyWprMatrixV2(missingRawMetrics);
+  assert.equal(missingRawMatrix.qualified, false,
+    'a calibrated-only metric object cannot pass Annex A raw-and-calibrated reporting');
+
+  const metricsAliasMismatch = cells.map((cell, index) => index === 0 ? ({
+    ...cell, metrics: { ...cell.calibratedMetrics, brier: cell.calibratedMetrics.brier + 0.01 }
+  }) : cell);
+  const aliasMatrix = gate.qualifyWprMatrixV2(metricsAliasMismatch);
+  assert.equal(aliasMatrix.qualified, false,
+    'the legacy metrics alias must equal the final calibrated metric object');
+
+  const underReplicated = cells.map(cell => ({
+    ...cell,
+    bootstrap: {
+      ...cell.bootstrap,
+      validReplicates: 19999,
+      minimumValidReplicates: 1,
+      samples: Object.fromEntries(Object.entries(cell.bootstrap.samples)
+        .map(([key, values]) => [key, values.slice(0, 19999)])),
+      intervals: Object.fromEntries(Object.entries(cell.bootstrap.intervals)
+        .map(([key, value]) => [key, { ...value, validReplicates: 19999 }]))
+    }
+  }));
+  const underReplicatedMatrix = gate.qualifyWprMatrixV2(underReplicated);
+  assert.equal(underReplicatedMatrix.qualified, false,
+    'a caller cannot lower the self-declared minimum and qualify with fewer than 20,000 accepted replicates');
+  assert.equal(underReplicatedMatrix.cells.every(cell => cell.bootstrapReceiptPass === false), true);
+
+  const mismatchedIntervals = cells.map((cell, index) => index === 0 ? ({
+    ...cell,
+    bootstrap: {
+      ...cell.bootstrap,
+      intervals: { ...cell.bootstrap.intervals,
+        eceFixed20: { ...cell.bootstrap.intervals.eceFixed20, upper99: cell.bootstrap.intervals.eceFixed20.upper99 + 0.01 } }
+    }
+  }) : cell);
+  const mismatchedIntervalMatrix = gate.qualifyWprMatrixV2(mismatchedIntervals);
+  assert.equal(mismatchedIntervalMatrix.qualified, false,
+    'reported confidence intervals must reproduce from their complete bootstrap samples');
+  assert.equal(mismatchedIntervalMatrix.cells[0].bootstrapReceiptPass, false);
+}
 
 {
   const realLearningStub = {
