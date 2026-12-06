@@ -1929,6 +1929,14 @@
         nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
         nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
         classEvidence: Object.freeze(classEvidence), modelSelectionEvidence: modelSelection,
+        calibrationBinding: Object.freeze({
+          ...calibrationCore,
+          modelTrainingInitialStateClusters: Object.freeze([...calibrationCore.modelTrainingInitialStateClusters]),
+          modelTrainingInitialStateHashes: Object.freeze([...calibrationCore.modelTrainingInitialStateHashes]),
+          calibrationInitialStateClusters: Object.freeze([...calibrationCore.calibrationInitialStateClusters]),
+          calibrationInitialStateHashes: Object.freeze([...calibrationCore.calibrationInitialStateHashes]),
+          bindingSha256: calibrationBinding.bindingSha256
+        }),
         splitManifest: split,
         artifactHashes: Object.freeze({ ...artifactHashes }),
         calibrationBindingSha256: calibrationBinding.bindingSha256,
@@ -2022,6 +2030,7 @@
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
         splitManifest: evidence.splitManifest,
+        calibrationBinding: evidence.calibrationBinding,
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
@@ -2587,14 +2596,37 @@
           fail('Matrix cell must carry the exact validated final-test split manifest',
             'WPR_V2_MATRIX_SPLIT_MANIFEST_MISSING');
         }
+        const calibrationBinding = cell.calibrationBinding;
+        if (!isRecord(calibrationBinding) || !isV2Sha256(calibrationBinding.bindingSha256)) {
+          fail('Matrix cell must carry the exact calibration/split partition binding',
+            'WPR_V2_MATRIX_CALIBRATION_BINDING_MISSING');
+        }
+        const { bindingSha256, ...calibrationCore } = calibrationBinding;
+        if (canonicalSha(calibrationCore) !== bindingSha256
+            || bindingSha256 !== sample.calibrationBindingSha256
+            || calibrationCore.modelSha256 !== sample.artifactHashes.wpr
+            || calibrationCore.featureNamesSha256 !== sample.artifactHashes.featureSchema
+            || calibrationCore.populationContractSha256 !== sample.artifactHashes.populationContract
+            || calibrationCore.calibrationSha256 !== sample.artifactHashes.calibration
+            || !sameArray(sortedUnique(calibrationCore.modelTrainingInitialStateClusters || []),
+              cell.splitManifest.trainingClusters)
+            || !sameArray(sortedUnique(normalizeV2Sha256List(calibrationCore.modelTrainingInitialStateHashes || [])),
+              normalizeV2Sha256List(cell.splitManifest.trainingRootHashes))
+            || !sameArray(sortedUnique(calibrationCore.calibrationInitialStateClusters || []),
+              cell.splitManifest.calibrationClusters)
+            || !sameArray(sortedUnique(normalizeV2Sha256List(calibrationCore.calibrationInitialStateHashes || [])),
+              normalizeV2Sha256List(cell.splitManifest.calibrationRootHashes))) {
+          fail('Matrix calibration binding does not reproduce the frozen training/calibration split partitions',
+            'WPR_V2_MATRIX_CALIBRATION_BINDING_MISMATCH');
+        }
         const verifiedSplit = validateFinalSplitManifestV2(
           cell.splitManifest,
           completeHoldoutClusters,
           completeHoldoutRootHashes,
-          cell.splitManifest.trainingRootHashes,
+          calibrationCore.modelTrainingInitialStateHashes,
           sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
           sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
-          cell.splitManifest.calibrationRootHashes
+          calibrationCore.calibrationInitialStateHashes
         );
         if (verifiedSplit.sha256 !== sample.splitManifestSha256
             || !sameArray(verifiedSplit.finalTestClusters, completeHoldoutClusters)
