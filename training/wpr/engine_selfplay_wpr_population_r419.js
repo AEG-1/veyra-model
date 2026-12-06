@@ -1169,6 +1169,24 @@
       }
     }
 
+    // Confirmatory cell audit: bind replay to the canonical cell seed and the
+    // full Annex A receipt contract before deterministically recomputing outputs.
+    function verifyWprBootstrapCellReplayV2(populationId, matchMode, inputRows, bootstrap) {
+      try {
+        const expectedSeed = v2BootstrapSeedForCell(populationId, matchMode);
+        if (!isRecord(bootstrap) || !Array.isArray(inputRows)
+            || bootstrap.replicatesRequested !== V2_WPR_THRESHOLDS.bootstrapReplicates) return false;
+        const normalizedRows = validateV2WprRows(inputRows, bootstrap.epsilon);
+        const expectedRootClusters = new Set(normalizedRows.map(row => row.cluster)).size;
+        const expectedInputRowsSha256 = bootstrapInputRowsSha256V2(normalizedRows, bootstrap.epsilon);
+        if (!verifyWprBootstrapReceiptV2(bootstrap, expectedRootClusters,
+          expectedInputRowsSha256, bootstrap.receiptSha256, expectedSeed)) return false;
+        return verifyWprBootstrapReplayV2(normalizedRows, bootstrap);
+      } catch (error) {
+        return false;
+      }
+    }
+
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
       expectedTrainingRootHashes, expectedCalibrationRootHashes) {
       if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
@@ -2249,6 +2267,7 @@
       bootstrapInputRowsSha256V2,
       bootstrapReceiptSha256V2,
       verifyWprBootstrapReplayV2,
+      verifyWprBootstrapCellReplayV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       finalHoldoutRowSha256V2,
