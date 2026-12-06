@@ -459,7 +459,7 @@
         previous: { version: 'R458', engineSha256: hash('e'), policySha256: hash('f'), wprSha256: hash('1'), configSha256: hash('2') }
       });
       assert(verifyRollbackManifestR459(manifest), 'valid rollback manifest should verify');
-      assert.deepEqual(manifest.rollbackProcedure, ROLLBACK_PROCEDURE,
+      assert(JSON.stringify(manifest.rollbackProcedure) === JSON.stringify(ROLLBACK_PROCEDURE),
         'created rollback manifest must contain the canonical ordered procedure');
       const skippedKillSwitch = structuredClone(manifest);
       skippedKillSwitch.rollbackProcedure[0] = 'restore_previous_engine_policy_wpr_and_config_hash_set';
@@ -504,12 +504,12 @@
       forgedRollback.rollbackProcedure[0] = 'skip_kill_switch';
       const rollbackBlocked = inspectReadinessR459({ config: valid, releaseLock, killSwitch,
         artifacts, offlineTestReceipts: receipts, rollbackManifest: forgedRollback, offlineFreezeInspection });
-      assert.equal(rollbackBlocked.productionReady, false,
+      assert(rollbackBlocked.productionReady === false,
         'readiness must fail closed when any rollback step is substituted');
-      assert.equal(rollbackBlocked.checks.find(row => row.name === 'rollback_manifest_valid').passed, false,
+      assert(rollbackBlocked.checks.find(row => row.name === 'rollback_manifest_valid')?.passed === false,
         'the readiness result must report the malformed rollback procedure');
-      assert.equal(rollbackBlocked.liveActionSubmissionEnabled, false);
-      assert.equal(rollbackBlocked.activationAuthorized, false);
+      assert(rollbackBlocked.liveActionSubmissionEnabled === false);
+      assert(rollbackBlocked.activationAuthorized === false);
       const missingGateC = structuredClone(offlineFreezeInspection);
       missingGateC.offlineQualification.gateC.qualifiedPopulationCount = 5;
       const blocked = inspectReadinessR459({ config: valid, releaseLock, killSwitch,
