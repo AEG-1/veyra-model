@@ -444,7 +444,7 @@ function validateCellEvidence(input) {
   const modelSelectionEvidence = Object.hasOwn(input, 'modelSelectionEvidence')
     ? input.modelSelectionEvidence : makeModelSelectionEvidence();
   const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
-  return validateCellEvidence({ ...rest, modelSelectionEvidence });
+  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
 }
 function makeEvidenceRow(index, overrides = {}) {
   const row = {
