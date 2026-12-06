@@ -26,7 +26,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "policy_qualified": {
       "value": false,
@@ -35,7 +36,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "wpr_qualified": {
       "value": false,
@@ -44,7 +46,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "synthetic_strength_qualified": {
       "value": false,
@@ -53,7 +56,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "external_near_sota_qualified": {
       "value": false,
@@ -62,7 +66,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "source_verified": {
       "value": false,
@@ -71,7 +76,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "strategic_move_elo_qualified": {
       "value": false,
@@ -80,7 +86,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "production_ready": {
       "value": false,
@@ -89,7 +96,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "final_engine_qualified": {
       "value": false,
@@ -98,7 +106,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     },
     "production_activated": {
       "value": false,
@@ -107,7 +116,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null
+      "receiptSha256": null,
+      "receiptPath": null
     }
   }
 }
