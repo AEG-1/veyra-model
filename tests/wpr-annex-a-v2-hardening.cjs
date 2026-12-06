@@ -475,6 +475,69 @@ function validateCellEvidence(input) {
   const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
   return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
 }
+
+// Initial-state hashes identify bytes, not case-sensitive spellings. Every
+// pair of the four split partitions must reject a mixed-case alias, and each
+// individual partition must reject duplicate aliases within its own list.
+{
+  const partitionNames = [
+    'trainingRootHashes',
+    'modelSelectionRootHashes',
+    'calibrationRootHashes',
+    'finalTestRootHashes'
+  ];
+  const base = {
+    trainingClusters: ['training-root'],
+    modelSelectionClusters: ['model-selection-root'],
+    calibrationClusters: ['calibration-root'],
+    finalTestClusters: ['final-test-root'],
+    trainingRootHashes: ['1'.repeat(64)],
+    modelSelectionRootHashes: ['2'.repeat(64)],
+    calibrationRootHashes: ['3'.repeat(64)],
+    finalTestRootHashes: ['4'.repeat(64)]
+  };
+  function rejectSplit(core, code) {
+    const manifest = { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
+    assert.throws(() => gate.validateFinalSplitManifestV2(
+      manifest,
+      core.finalTestClusters,
+      core.finalTestRootHashes,
+      core.trainingRootHashes,
+      core.modelSelectionClusters,
+      core.modelSelectionRootHashes,
+      core.calibrationRootHashes
+    ), error => error.code === code);
+  }
+
+  const alias = 'a'.repeat(64);
+  for (let left = 0; left < partitionNames.length; left++) {
+    for (let right = left + 1; right < partitionNames.length; right++) {
+      const core = { ...base };
+      core[partitionNames[left]] = [alias];
+      core[partitionNames[right]] = [alias.toUpperCase()];
+      rejectSplit(core, 'WPR_V2_SPLIT_ROOT_HASH_LEAKAGE');
+    }
+  }
+  for (const name of partitionNames) {
+    const core = { ...base, [name]: [alias, alias.toUpperCase()] };
+    rejectSplit(core, 'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_INVALID');
+  }
+}
+
+{
+  const mixedCaseAliasRows = [
+    makeEvidenceRow(28, { rootSha256: 'b'.repeat(64) }),
+    makeEvidenceRow(29, { rootSha256: 'B'.repeat(64) })
+  ];
+  mixedCaseAliasRows.forEach(row => { row.rowSha256 = gate.finalHoldoutRowSha256V2(row); });
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: mixedCaseAliasRows, artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest(mixedCaseAliasRows), evaluationManifest
+  }), error => error.code === 'WPR_V2_ROOT_CLUSTER_IDENTITY_MISMATCH',
+  'one initial-state hash cannot be assigned to multiple holdout clusters by changing hex casing');
+}
+
 {
   const validBindingProbe = makeEvidenceRow(0);
   assert.throws(() => validateCellEvidence({
@@ -638,7 +701,7 @@ function validateCellEvidence(input) {
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [nonNumericUnclippedProbability], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([nonNumericUnclippedProbability]), evaluationManifest
-  }), error => ['WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH', 'WPR_V2_UNCLIPPED_PROBABILITY_INVALID'].includes(error.code));
+  }), { code: 'WPR_V2_UNCLIPPED_PROBABILITY_INVALID' });
 
   const featureVectorMismatch = makeEvidenceRow(14, { features: { rawProbability: 0.6 } });
   assert.throws(() => validateCellEvidence({
@@ -886,6 +949,38 @@ function validateCellEvidence(input) {
   assert.equal(calibrationGapProbe.maxAbsCalibrationGap50, null);
   assert.ok(calibrationGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.01,
     'a fixed-20 bin with at least 1,000 outcomes must be considered even when its fixed-50 sub-bins are individually below the count floor');
+
+  // Keep 20 distinct prediction-tie groups so adaptive-20 and adaptive-50
+  // each retain 20 bins, but only two bins meet the 1,000-outcome floor. The
+  // two reportable groups sit inside one fixed-width bin and have opposite
+  // residuals, so fixed bins cancel while adaptive bins expose both gaps.
+  const adaptiveGapProbeRows = [];
+  for (let group = 0; group < 20; group++) {
+    const probability = 0.205 + group * 0.0005;
+    const count = group < 2 ? 1000 : 1;
+    const observedRate = group === 0 ? probability + 0.05
+      : group === 1 ? probability - 0.05 : probability;
+    const positives = Math.round(observedRate * count);
+    for (let index = 0; index < count; index++) {
+      adaptiveGapProbeRows.push({
+        y: index < positives ? 1 : 0,
+        p: probability,
+        cluster: 'adaptive-gap-' + group + '-' + index
+      });
+    }
+  }
+  const adaptiveGapProbe = gate.summarizeWprMetricsV2(adaptiveGapProbeRows);
+  assert.equal(adaptiveGapProbe.count, 2018);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed20, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed50, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive20, 2);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive50, 2);
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGap50 < 0.01,
+    'the fixed-width reportable bin must cancel the paired residuals');
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.049,
+    'a reportable adaptive bin must contribute even when fixed-width bins cancel it');
+  assert.ok(adaptiveGapProbe.eceAdaptive20 > 0.049);
+  assert.ok(adaptiveGapProbe.eceAdaptive50 > 0.049);
 
   const predictionAudit = [];
   const classAccumulator = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
