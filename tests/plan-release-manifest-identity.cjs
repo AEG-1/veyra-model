@@ -282,10 +282,29 @@ try {
   missingEvidenceArtifacts.evidenceArtifacts = [];
   writeAndVerifyReceipt(missingEvidenceArtifacts);
 
-  const missingSplitManifest = structuredClone(validReceipt);
-  delete missingSplitManifest.evidence.payload.dataSplitManifestSha256;
-  missingSplitManifest.evidence.payloadSha256 = canonicalSha256(missingSplitManifest.evidence.payload);
-  writeAndVerifyReceipt(missingSplitManifest);
+  for (const field of [
+    'dataSplitManifestSha256', 'trainingConfigSha256', 'trainingLogSha256', 'checkpointSha256'
+  ]) {
+    const missingTrainingArtifact = structuredClone(validReceipt);
+    delete missingTrainingArtifact.evidence.payload[field];
+    missingTrainingArtifact.evidence.payloadSha256 = canonicalSha256(missingTrainingArtifact.evidence.payload);
+    writeAndVerifyReceipt(missingTrainingArtifact);
+  }
+
+  const missingFinalArtifactHashes = structuredClone(validReceipt);
+  missingFinalArtifactHashes.evidence.payload.finalArtifactHashes = {};
+  missingFinalArtifactHashes.evidence.payloadSha256 = canonicalSha256(missingFinalArtifactHashes.evidence.payload);
+  writeAndVerifyReceipt(missingFinalArtifactHashes);
+
+  const missingEvidenceFile = structuredClone(validReceipt);
+  const missingRef = {
+    path: 'evidence/not-present.bin',
+    sha256: 'e'.repeat(64)
+  };
+  missingEvidenceFile.evidenceArtifacts = [missingRef];
+  missingEvidenceFile.evidence.payload.evidenceArtifacts = [missingRef];
+  missingEvidenceFile.evidence.payloadSha256 = canonicalSha256(missingEvidenceFile.evidence.payload);
+  writeAndVerifyReceipt(missingEvidenceFile);
 
   const wrongTrainingPayloadSchema = structuredClone(validReceipt);
   wrongTrainingPayloadSchema.evidence.payload.schema = 'veyra.plan06.training_complete.evidence.v0';
