@@ -1,59 +1,55 @@
 # Current work status
 
-**Authority:** [Plan 06](../PLAN.md) is the sole requirements and scheduling authority. Locked Plan SHA-256: `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`. This file is a concise handoff, not a second plan or run diary.
+**Requirements authority:** [Plan 06](../PLAN.md) is the sole authority. Locked Plan SHA-256: `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`. This file is a concise handoff, not a second plan or run diary.
 
-## Active priority — Product Architecture and Gate Map (Plan 06 §§4–5)
+## Active design and integration priority
 
-Complete the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md) and [implementation API bindings](../docs/IMPLEMENTATION_API_BINDINGS.md). Preserve one cumulative Engine, component ownership/interfaces, all six controller/mode cells, actor-information authority, data/control flow, evidence/artifact identities, terminal outcomes, trust boundaries and dependencies/entry/exit state for Gates A/B/C/Q/P/D/E/X.
+Complete and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md) and [implementation API bindings](../docs/IMPLEMENTATION_API_BINDINGS.md), then finish the existing integration DAG in order. Preserve the one cumulative Engine, six controller/mode cells, actor-information authority, all artifact identities, terminal-outcome rules, trust boundaries and Plan 06 gate dependencies.
 
-The design and integration PRs remain subordinate to Plan 06. Do not change acceptance thresholds, population definitions, evidence tiers, dependencies or release controls.
+Do not change thresholds, populations, sample floors, splits/bootstrap rules, evidence tiers, dependencies or release permissions.
 
 ## Scheduling and qualification boundary
 
-- Tier 0, Tier 1 and Tier 2 evidence work: **[SKIPPED — DEFERRED RESEARCH]** for this work cycle.
-- Section 6 Phases 1 and 2 remain defined and unchanged; they are not the current work queue.
-- Preserve historical diagnostics as non-qualifying. Do not open pinned data, create Phase 1/evidence branches, run live captures, train/calibrate/qualify models, score final holdouts, promote models, submit actions or activate production.
-- No Plan gate is reported as passed. All ten §9 completion claims and all release/gate flags remain false.
+- Tier 0, Tier 1 and Tier 2 evidence work remain **[SKIPPED — DEFERRED RESEARCH]** for this work cycle.
+- Section 6 Phases 1 and 2 remain defined and unchanged; they are not the active work queue.
+- Do not open pinned data or final holdout, capture live sources, train/calibrate/qualify models, promote models, submit actions or activate production.
+- No Plan gate is passed. All ten §9 completion claims and all gate/release flags remain false.
+- Engineering CI validates code paths only; it is not model evidence or gate qualification.
 
 ## Current implementation boundary
 
-- R508 is represented by 74 registered source/data modules. The original monolith is not committed; the modular browser artifact is a decision library, not a complete host userscript.
-- Diagnostic matrix: 174 rows — 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots admitted.
-- Architecture/API docs distinguish local software interfaces from source-authenticated evidence, model qualification and production readiness.
-- Release manifest and completion receipts remain fail-closed. Engineering CI validates code paths only; it is not qualification.
+- R508 is represented by 74 registered source/data modules. The original monolith is absent; the modular browser artifact is a decision library, not a complete host userscript.
+- Current module registry accounting: 64 JavaScript modules / 2,135,010 bytes; 10 JSON modules / 82,336 bytes; 74 modules / 2,217,346 bytes total.
+- Diagnostic matrix remains 174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete domains and 0 Tier 0 roots admitted.
+- Release guard and completion receipts remain fail-closed. `CLAIM_GATE_VERIFIERS` remains empty.
 
-## Integration DAG — current exact heads
-
-The PRs form a dependency graph, not an approved merge queue:
+## Integration DAG and exact heads
 
 ```
 main
-└─ #113 (validated main-based architecture/release parent)
-   └─ #120 (rebased onto #113; exact-head CI green)
-      └─ #122 (current head based on #120; exact-head CI running)
-         └─ #131 (still based on superseded #122 head; blocked)
-            └─ #121 (must be rebased onto integrated #131)
-               └─ #130 (must follow validated #121)
+└─ #113 72731b9946c2a469bf5f570468ba92c23e7fb35d
+   └─ #120 6e8972b8b97286d211c4936a6afb574024dcb9b6
+      └─ #122 b5640163707fd5021cbe219bcfff7f3fded54ee7
+         └─ #131 b205c16b99d6336cc1170c8d3b6cdb91a0fbeced
+            └─ #121 (clean release-closure child; exact-head CI pending)
+               └─ #130 (rebase only after #121 validates)
 ```
 
-Do not merge sibling/stale branches independently. Keep drafts until each exact integrated head passes. Do not create duplicate identity/ancestry lanes.
+- **#113** remains the sole main-based parent. Exact-head PR workflow [#47682857692](https://github.com/AEG-1/veyra-model/actions/runs/47682857692) and duplicate push workflow [#47682863363](https://github.com/AEG-1/veyra-model/actions/runs/47682863363) passed.
+- **#120** is rebased onto #113. Exact-head workflow [#47683391712](https://github.com/AEG-1/veyra-model/actions/runs/47683391712) passed the registered modular checks.
+- **#122** is rebased directly onto #120. Exact-head workflow [#47684742902](https://github.com/AEG-1/veyra-model/actions/runs/47684742902) passed preflight, source/data integrity, deterministic builds/output hashes, modular smoke/equivalence, WPR scale and fail-closed release check.
+- **#131** is a clean one-commit child directly on #122. Head `b205c16b99d6336cc1170c8d3b6cdb91a0fbeced`; exact-head workflow [#47693544436](https://github.com/AEG-1/veyra-model/actions/runs/47693544436) passed source integrity, deterministic builds/output, full modular smoke/equivalence, WPR scale and fail-closed release checks. The absent monolith suite was skipped. The §7.2 software correction is validated; final integrated-head review remains required.
+- **#121** is being reconstructed as a focused child of #131. The prior head `3924fec81fdd46bc02f0d93a5343c7da29246bba` passed [#47674592011](https://github.com/AEG-1/veyra-model/actions/runs/47674592011) on obsolete ancestry; do not reuse that pass. The clean child carries only release-guard dependency closure, dependency tests, the fail-closed D-admission flag, compact Engine manifest and reconciled architecture/status snapshots. Full exact-head CI is required.
+- **#130** corrected head `c2d5d5da9a3fc47d9d1cd93f9bf9b45ce6f6199c` passed [#47684047638](https://github.com/AEG-1/veyra-model/actions/runs/47684047638) on its old #121 base. Rebase its typed receipt validator and adversarial tests only after #121's clean child is validated; then run new exact-head CI.
 
-| PR | Current head / validation | Required next action |
-|---|---|---|
-| [#113](https://github.com/AEG-1/veyra-model/pull/113) | `225101aabade73edbfd85f83979ed87c1e97b183`; exact-head workflow [#47674328050](https://github.com/AEG-1/veyra-model/actions/runs/47674328050) passed. Sole main-based parent. | Keep as integration root; do not merge while dependent stack remains incomplete. |
-| [#120](https://github.com/AEG-1/veyra-model/pull/120) | `2f655fc136857f214677c661f51ecd39d28c74e5`; rebased onto current #113 and exact-head workflow [#47675544198](https://github.com/AEG-1/veyra-model/actions/runs/47675544198) passed. | Parent for #122; no further overlapping edits unless required by descendants. |
-| [#122](https://github.com/AEG-1/veyra-model/pull/122) | `b887a753e243c5fbf08c59d6e96fabdc3d9e3bf7`, based on #120. Exact-head run [#47682220960](https://github.com/AEG-1/veyra-model/actions/runs/47682220960): preflight passed; modular smoke/equivalence still running at last check. Prior head `7f7d018bcbbd3096e10908e2fa4be2fe52bb4013` passed [#47678129285](https://github.com/AEG-1/veyra-model/actions/runs/47678129285), but does not validate the current head. | Wait for current exact-head CI. §7.1 has ten identity keys represented; class-roster producer/composition/source authentication remain incomplete. Keep #118 open. |
-| [#131](https://github.com/AEG-1/veyra-model/pull/131) | `c3f976671b546833f41a53afad630057ff9a571a`; based on superseded #122 head `7f7d018bcbbd3096e10908e2fa4be2fe52bb4013`; currently non-mergeable. | After #122 current exact-head CI is green, rebase once onto the exact current #122 head. Carry only §7.2 cardinality rule/canaries: one exact root hash→one cluster; distinct roots may share a cluster; independence counts unique cluster IDs. |
-| [#121](https://github.com/AEG-1/veyra-model/pull/121) | `3924fec81fdd46bc02f0d93a5343c7da29246bba`; workflow [#47674592011](https://github.com/AEG-1/veyra-model/actions/runs/47674592011) passed on its old base only. | Rebase after #131 onto the integrated ancestry; reconcile shared manifests/registry/status from final bytes and validate exact head. |
-| [#130](https://github.com/AEG-1/veyra-model/pull/130) | `7fcc4d496690c020c7ed7975a731f0785586b290`; current base is old #121 head. Exact-head run [#47682420946](https://github.com/AEG-1/veyra-model/actions/runs/47682420946): preflight passed; modular smoke/equivalence still running at last check. | Rebase only after #121 is integrated/validated. Keep `CLAIM_GATE_VERIFIERS` empty until owning Plan §9 procedures verify authoritative gate outputs. Receipt structure is not gate qualification. |
-
-The legacy monolith suite is skipped because the monolith is absent from the repository; do not configure that intentionally skipped job as a required branch-protection check.
+Keep every PR draft until its exact integrated head is green and reviewed. Never merge siblings or stale ancestors independently. The absent monolith suite remains skipped by design and must not be made a required check.
 
 ## Open acceptance and governance blockers
 
-- [#118](https://github.com/AEG-1/veyra-model/issues/118): ten §7.1 identity keys are represented through the evidence chain, but the class-roster contract still declares an external manifest producer not registered in the repository, composition not implemented and source authentication deferred until Gate D. A caller-supplied manifest hash is not independent roster reproduction. Keep this sub-identity and §7.1 acceptance incomplete.
-- [#5](https://github.com/AEG-1/veyra-model/issues/5): offline provider/canonical Tier 0 root requirements remain deferred; do not reactivate Phase 1 work.
-- [#3](https://github.com/AEG-1/veyra-model/issues/3): main currently reports `protected: false`, with no rulesets returned. The branch-protection details endpoint is inaccessible through this integration (403); no branch-protection/ruleset write action is available. A repository owner/admin must verify and configure required PR review, no-force-push/no-delete, and stable modular CI checks. Do not require the absent monolith suite.
+- [Issue #118](https://github.com/AEG-1/veyra-model/issues/118): the ten §7.1 identities are represented, but the class/roster sub-identity remains **INCOMPLETE**. Its producer is not registered, composition is `NOT_IMPLEMENTED`, and source authentication remains unauthenticated until the Plan-authorized Gate D boundary. A caller-supplied roster digest is not independent composition reproduction. Keep open.
+- §7.2 remains **INCOMPLETE** until #131's positive many-roots-to-one-cluster and negative one-root-to-many-clusters canaries pass on the final integrated head. Independence is counted by unique cluster IDs.
+- [Issue #5](https://github.com/AEG-1/veyra-model/issues/5): offline provider/canonical Tier 0 root requirements remain deferred; do not reactivate Phase 1 work.
+- [Issue #3](https://github.com/AEG-1/veyra-model/issues/3): main currently reports `protected: false`, with no rulesets returned. Connected access cannot read branch-protection details (403) or write protection rules. A repository owner/admin must configure required PR review, no-force-push/no-delete and stable modular CI checks. Do not require the absent monolith suite.
 
 ## Safety state
 

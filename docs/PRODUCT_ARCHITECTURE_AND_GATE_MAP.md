@@ -209,7 +209,8 @@ Plan 06 controls each gate's full acceptance criteria. The summary below identif
 | **C — WPR** | Frozen separate WPR candidate and complete population-specific training, model-selection, calibration and final-test splits | Every six-cell Annex A v2 sample floor, point metric, confidence-bound, subgroup, natural-prevalence and reproducibility requirement | Upstream of Q. **BLOCKED / NOT QUALIFIED:** evaluator tooling exists, but no six-cell Annex A model qualification is claimed |
 | **Q — final Engine quality** | Same exact frozen Engine/policy/WPR/config artifact hashes; applicable A, B Stage 1 and C evidence present | All applicable Plan 06 quality, runtime, correctness, lifecycle and six-population requirements pass conjunctively | Requires A/B Stage 1/C. **BLOCKED:** upstream gates are not qualified |
 | **P — production readiness** | Q passed; package, host integration, operational controls and rollback are complete | Deployable and reversible package; offline/browser/transport tests; security and operations evidence; live action submission remains disabled | After Q, before D. **BLOCKED:** current browser decision output is a library, not a complete userscript; required host adapter/release evidence is absent |
-| **D — source verification** | P passed; only then may the designated read-only source-verification work begin | Source integrity/admission, authenticated actor and action provenance, accepted-action evidence, replay and reconciliation; exact cohort admission | After P; cannot close before B Stage 2. **DEFERRED / NOT RUN:** do not open the pinned dataset or capture live data in this design cycle |
+| **D admission/replay** | P passed; only then may designated read-only source-verification work begin | Source integrity/admission, authenticated actor and action provenance, accepted-action evidence, replay and reconciliation; exact cohort admission | First D stage after P. **DEFERRED / NOT RUN:** do not open the pinned dataset or capture live data in this design cycle |
+| **D closeout** | P, D admission/replay and B Stage 2 complete | Reconciled source-backed evidence and final source-verification closeout receipt | After B Stage 2. **BLOCKED:** Stage 2 and D prerequisites are not complete |
 | **E — activation** | Q, P, D closeout and B Stage 2 complete; explicit release decision for exact final hashes | Explicit, auditable activation authorization and final artifact identity; only this gate can lift the submission hard lock | Last internal gate. **BLOCKED:** no release authorization |
 | **X — external comparison** | Independent external systems/benchmark protocol and fair comparison setup | Separate externally reproducible comparison evidence for a near-state-of-the-art claim | Independent of internal gate sequence. **NOT RUN / NOT CLAIMED** |
 
@@ -225,6 +226,22 @@ Use states consistently in manifests and reports:
 - **FAILED:** a required executed criterion did not pass. Do not use FAILED for work that was simply deferred or never run.
 
 A green CI workflow means only the registered jobs passed. It does not mean a gate passed unless those jobs actually exercised the gate's full criteria and produced the required evidence receipt.
+
+### Machine-enforced dependency closure
+
+The release guard enforces the Plan 06 dependency order whenever a downstream gate flag or completion claim is asserted. A boolean alone is insufficient: direct prerequisite claims must independently have `value: true`, `status: PASS`, and receipt bytes that pass the existing path and SHA-256 checks.
+
+| Gate/state being asserted | Required gate flags | Required independently passing completion claims |
+|---|---|---|
+| **Q — final Engine quality** | None | `policy_qualified` (A), `synthetic_strength_qualified` (B Stage 1), `wpr_qualified` (C), plus `final_engine_qualified` as Q's own outcome receipt |
+| **P — production readiness** | `gateQ` | `production_ready` as P's own outcome receipt |
+| **D admission/replay** | `gateP` | `source_verified` as the admission outcome receipt |
+| **D closeout** | `gateP`, `gateDAdmission` | `source_verified` and `strategic_move_elo_qualified` (B Stage 2) |
+| **E — activation** | `gateQ`, `gateP`, `gateD` | `production_activated` as E's own outcome receipt |
+
+The executable sequence is A + B Stage 1 + C → Q → P → D admission/replay → B Stage 2 → D closeout → E. The Stage 2 claim itself cannot PASS before P, D admission and source verification. The independent §9 `training_complete` claim remains separate; Plan 06 §5 does not add it as a further Gate Q prerequisite. Gate X's `external_near_sota_qualified` is independent and not required for internal activation. Missing prerequisites produce deterministic blockers; receipt-byte failures are reported separately.
+
+This enforces existing Plan 06 §§4–5 requirements without adding a gate, evidence tier, numeric threshold or permission to run deferred work.
 
 ### Plan 06 §9 completion-claim contract
 
@@ -247,35 +264,33 @@ This is an implementation-status snapshot, not a qualification authority. Plan 0
 | Mechanics, scheduler and legal actions | Canonical modules own reducers, effects, resources, targeting primitives and turn scheduling. Actor-bound manifests, scheduler-bound roots and scoped sibling audits are implemented. | Only exact rule-backed scopes are supported. Diagnostic root/action coverage does not admit Tier 0 roots or prove all legal domains. |
 | Actor information and feature boundaries | Public/actor-private observation boundaries and root-bound synthetic inventory manifests are implemented and tested. | Synthetic/reference inventory is not authenticated live actor inventory. Unknown, private and future fields remain excluded; unsupported domains stay unresolved. |
 | Strategic Move | Frozen R455 policy/runtime and decision/feature interfaces are present. | R455 is synthetic research-only, not source-authenticated or Gate A qualified. No Strategic Move qualification is claimed. |
-| WPR and population evidence | Annex A v2 evaluator code, per-cell contracts, metric/subgroup checks, split/root inventories, bootstrap receipts and six-cell matrix replay are under exact-head contract review in #122 and its focused ancestry child #131. | §7.1 remains **INCOMPLETE**: #122 head `7f7d018b` passed the complete registered workflow in [#47678129285](https://github.com/AEG-1/veyra-model/actions/runs/47678129285), including smoke/equivalence, scale and fail-closed release checks; the external class/roster producer and reproducible manifest remain absent, so §7.1 is not closed. §7.2 remains **INCOMPLETE** pending rebase and exact-head validation of #131's many-distinct-roots-to-one-cluster correction. No WPR model was fitted/calibrated for confirmatory use, no final holdout was scored, and no WPR gate is passed. |
-| Gate dependency and completion claims | The release manifest represents all ten independent Plan 06 §9 completion labels; the dependency logic is implemented in the stacked release branch. | All values remain false and receipts absent. The receipt envelope still needs claim-specific evidence validation; a generic non-empty payload/hash cannot substantiate PASS. |
+| WPR and population evidence | Annex A v2 evaluator code, per-cell contracts, metric/subgroup checks, split/root inventories, bootstrap receipts and six-cell matrix replay are under exact-head contract review in #122 and its focused §7.2 child #131. | #122 rebased head `b5640163` passed exact-head workflow [#47684742902](https://github.com/AEG-1/veyra-model/actions/runs/47684742902). #131's clean one-commit child `b205c16b` passed exact-head workflow [#47693544436](https://github.com/AEG-1/veyra-model/actions/runs/47693544436), including the §7.2 positive shared-cluster and negative cross-cluster canaries, modular smoke/equivalence, scale and fail-closed checks. §7.1 remains **INCOMPLETE** because the external class/roster producer, reproducible manifest and source authentication remain unresolved. §7.2's software correction is validated but remains **INCOMPLETE** until the final integrated head is reviewed; no WPR model was fitted/calibrated for confirmatory use, no final holdout was scored, and no WPR gate is passed. |
+| Gate dependency and completion claims | The isolated #121 release-guard child adds machine-enforced Q/P/D admission/D closeout/E prerequisite closure; #130 adds typed, byte-verified claim-specific receipt structure. | All ten values and gate/release flags remain false. `CLAIM_GATE_VERIFIERS` remains empty; receipt structure and CI do not qualify gates. |
 | Runtime safety and release | Action submission and activation remain disabled; kill-switch and release checks fail closed. | Safety flags are not gate evidence. Gates P/D/E remain unpassed and no live transport or activation is authorized. |
 
 ### Current integration graph and validation state
 
-The live PR topology is a **forked DAG**, not a single validated stack:
+The integration order is strictly serialized; old PR heads and successful ancestor runs do not validate descendants.
 
 ```
 main
-└─ #113
-   └─ #120
-      ├─ #122
-      │  └─ #131
-      └─ #121
-         └─ #130
+└─ #113 72731b99 (green: #47682857692, #47682863363)
+   └─ #120 6e8972b8 (green: #47683391712)
+      └─ #122 b5640163 (green: #47684742902)
+         └─ #131 b205c16b (green: #47693544436)
+            └─ #121 (clean release-closure child to be rebased/validated)
+               └─ #130 (rebase/validate after #121)
 ```
 
-#121 and #122 remain siblings on an older #120 base and overlap on the source sidecar, module registry, architecture/status docs and `work/CURRENT_ENGINE.json`; do not merge them independently. #120 is now rebased onto the green #113 parent. Serialize integration as **#113 → validate #120 → rebase/validate #122 onto #120 → rebase/validate #131 → rebase/validate #121 onto the integrated #131 head → rebase/validate #130**. Keep all PRs draft until each exact integrated head passes. A successful predecessor workflow is not evidence for a rebased descendant.
-
-- **#113 — architecture/release parent.** Head `225101aa` passed exact-head modular CI in [run #47674323430](https://github.com/AEG-1/veyra-model/actions/runs/47674323430). It remains the sole main-based parent.
-- **#120 — controller topology and terminal identity.** Rebased onto #113 head `225101aa`; exact-head run [#47675544198](https://github.com/AEG-1/veyra-model/actions/runs/47675544198) passed. The branch adds controller-slot topology, terminal-record observation identity and binary/non-binary audit checks. Its reverse root-cluster uniqueness still needs the #131 §7.2 correction.
-- **#122 — Plan §7.1 controller-population/class-roster identity crosswalk.** Head `7f7d018b` precomputes cell-constant identity digests and compares all ten normalized row identities without changing row digests, sample counts or thresholds. Exact-head run [#47678129285](https://github.com/AEG-1/veyra-model/actions/runs/47678129285) passed the complete registered workflow, including smoke/equivalence, scale and fail-closed release checks, on #120 head `2f655fc1`. Keep §7.1 **INCOMPLETE**: the external class/roster producer is not registered, composition is `NOT_IMPLEMENTED`, and source authentication is deferred to Gate D. The public cell validator and six-cell matrix fixture passed their registered tests, but they do not establish an authoritative external roster source.
-- **#131 — Plan §7.2 shared-ancestry correction.** Branch head `c3f97667` is still based on older #122 ancestry; its prior exact-head run [#47617834702](https://github.com/AEG-1/veyra-model/actions/runs/47617834702) failed smoke/equivalence. The PR base now points to the green #122 head `7f7d018b`, but that is not a branch rebase. Rebase the existing child onto `7f7d018b`, retain only root-hash-to-one-cluster uniqueness while allowing multiple distinct roots per cluster, and count sample/bootstrap independence by unique cluster IDs. Validate the positive shared-cluster and negative cross-cluster alias canaries on the rebased exact head.
-- **#121 — gate dependency closure.** Head `3924fec8` removes the 48,855-byte `phase1Progress` diary and retains compact durable state. Exact-head run [#47674592011](https://github.com/AEG-1/veyra-model/actions/runs/47674592011) passed on its earlier base; after #131, rebase this branch and recompute byte totals from the final registry.
-- **#130 — Plan §9 completion-receipt semantics.** Head `8e5d2ccc` adds strict final-artifact-manifest JSON validation and exact final-engine hash binding. Exact-head run [#47677224237](https://github.com/AEG-1/veyra-model/actions/runs/47677224237) passed on its earlier #121 base. Keep the verifier registry empty and PASS fail-closed until owning procedures exist; rebase after #121.
+- **#113 — architecture/release parent.** Main-based parent head `72731b9946c2a469bf5f570468ba92c23e7fb35d`; exact-head PR-triggered run [#47682857692](https://github.com/AEG-1/veyra-model/actions/runs/47682857692) and duplicate push run [#47682863363](https://github.com/AEG-1/veyra-model/actions/runs/47682863363) passed. It remains the integration root.
+- **#120 — controller topology and terminal identity.** Head `6e8972b8b97286d211c4936a6afb574024dcb9b6`, based on #113; exact-head run [#47683391712](https://github.com/AEG-1/veyra-model/actions/runs/47683391712) passed the full registered modular workflow. The legacy monolith suite is skipped because its source is absent.
+- **#122 — Plan §7.1 controller-population/class-roster identity crosswalk.** Head `b5640163707fd5021cbe219bcfff7f3fded54ee7`, directly based on #120; exact-head run [#47684742902](https://github.com/AEG-1/veyra-model/actions/runs/47684742902) passed preflight, source integrity, deterministic builds/output hashes, modular smoke/equivalence, WPR scale and fail-closed release check. Keep §7.1 **INCOMPLETE**: the external class/roster producer is not registered, composition is `NOT_IMPLEMENTED`, and source authentication is deferred to Gate D.
+- **#131 — Plan §7.2 shared-ancestry correction.** Cleaned to one commit, head `b205c16b99d6336cc1170c8d3b6cdb91a0fbeced`, directly based on #122. It changes only the evaluator cardinality logic, positive/negative root-cluster canaries and integrity/byte metadata. Exact-head run [#47693544436](https://github.com/AEG-1/veyra-model/actions/runs/47693544436) passed source integrity, builds/output hashes, full modular smoke/equivalence, WPR scale and fail-closed release validation. The absent legacy monolith suite remains skipped. §7.2's software correction is validated; keep §7.2 **INCOMPLETE** until final integrated-head review.
+- **#121 — gate dependency closure.** The prior branch head `3924fec81fdd46bc02f0d93a5343c7da29246bba` passed [#47674592011](https://github.com/AEG-1/veyra-model/actions/runs/47674592011) on older ancestry, but contains inherited WPR and stale shared snapshots. Carry only the release guard, dependency tests, release manifest and compact CURRENT_ENGINE cleanup onto the final #131 head; recompute registry totals and reconcile docs. Run exact-head CI.
+- **#130 — Plan §9 completion-receipt semantics.** Corrected head `c2d5d5da9a3fc47d9d1cd93f9bf9b45ce6f6199c` passed [#47684047638](https://github.com/AEG-1/veyra-model/actions/runs/47684047638), including typed/byte-verified receipt checks, modular smoke/equivalence, WPR scale and fail-closed release check. Its current base is the old #121 head; rebase only after #121 is integrated/validated.
 - **Supporting children.** #127's API-binding table is integrated into #113; #128's source-pin repair is integrated into #120. Their earlier checks do not validate updated parent/descendant heads.
 
-Superseded PRs #104, #123, #124, #125, #126 and #129 are closed unmerged. Do not revive them; #131 is the single active ancestry correction and #130 is the single receipt-semantics lane.
+Keep all PRs draft until the final integrated exact-head workflow and review are green. Do not merge sibling/stale ancestry independently. A passing software workflow is not a Plan gate pass.
 
 ### Plan 06 §7.1/§7.2 contract boundaries
 
