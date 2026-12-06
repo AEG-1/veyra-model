@@ -1183,7 +1183,7 @@ function validateCellEvidence(input) {
       calibration: digest({ artifact: 'nonbinary-calibration' })
     };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
-      const terminalOutcome = { result: sourceOutcome, sourceOutcome, decisive: false };
+      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId: 'engine_vs_defense_ai',
@@ -1225,8 +1225,15 @@ function validateCellEvidence(input) {
     'the cell evidence boundary must require an explicit non-binary audit, even when empty');
     const duplicateObservation = {
       ...nonBinaryRows[0],
-      observationId: binaryRoot.observationId
+      observationId: binaryRoot.observationId,
+      terminalOutcome: {
+        ...nonBinaryRows[0].terminalOutcome,
+        observationId: binaryRoot.observationId
+      },
+      terminalOutcomeSha256: null,
+      rowSha256: null
     };
+    duplicateObservation.terminalOutcomeSha256 = digest(duplicateObservation.terminalOutcome);
     duplicateObservation.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateObservation);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
       duplicateObservation
@@ -1243,19 +1250,20 @@ function validateCellEvidence(input) {
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'the non-binary receipt must bind the exact source outcome and reason');
 
-    const duplicateTerminal = {
+    const mismatchedTerminalIdentity = {
       ...nonBinaryRows[0],
-      observationId: 'nonbinary-duplicate-terminal',
+      observationId: 'nonbinary-mismatched-terminal-id',
       rowSha256: null
     };
-    duplicateTerminal.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateTerminal);
+    mismatchedTerminalIdentity.rowSha256 =
+      gate.nonBinaryOutcomeRowSha256V2(mismatchedTerminalIdentity);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
-      nonBinaryRows[0], duplicateTerminal
+      mismatchedTerminalIdentity
     ], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
-    }), error => error.code === 'WPR_V2_NONBINARY_TERMINAL_OUTCOME_DUPLICATED',
-    'a terminal outcome cannot be counted twice under different observation IDs');
+    }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
+    'the audit observation ID must agree with the ID embedded in the terminal record');
 
     const relabelledDraw = {
       ...nonBinaryRows[0],
@@ -1289,9 +1297,15 @@ function validateCellEvidence(input) {
     const crossWiredRoot = {
       ...nonBinaryRows[0],
       observationId: 'nonbinary-cross-wired-root',
+      terminalOutcome: {
+        ...nonBinaryRows[0].terminalOutcome,
+        observationId: 'nonbinary-cross-wired-root'
+      },
+      terminalOutcomeSha256: null,
       cluster: 'different-root-cluster',
       rowSha256: null
     };
+    crossWiredRoot.terminalOutcomeSha256 = digest(crossWiredRoot.terminalOutcome);
     crossWiredRoot.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossWiredRoot);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossWiredRoot], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
@@ -1379,13 +1393,15 @@ function validateCellEvidence(input) {
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
-    const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, binaryRow) => {
-      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, decisive: false };
+    const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
+      const terminalOutcome = {
+        observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false
+      };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId, matchMode, observationId,
-        cluster: binaryRow.cluster,
-        rootSha256: binaryRow.rootSha256,
+        cluster: observationId + '-root-cluster',
+        rootSha256: digest({ nonBinaryInitialStateRoot: observationId }),
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType, sourceOutcome, reasonCode,
@@ -1397,15 +1413,18 @@ function validateCellEvidence(input) {
     };
     const nonBinaryOutcomeAudit = populationId === 'engine_vs_defense_ai' && matchMode === '1v1'
       ? [
-        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw', predictionAudit[0]),
-        makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', predictionAudit[1])
+        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw'),
+        makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned')
       ]
       : [];
     const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
       binaryRows: predictionAudit, populationId, matchMode,
       artifactHashes: sampleEvidence.artifactHashes
     });
-    sampleEvidence.holdoutRootClusterCount = sampleEvidence.rootClusterCount;
+    const finalTestRows = [...predictionAudit, ...nonBinaryEvidence.audit];
+    const splitManifest = makeSplitManifest(finalTestRows);
+    sampleEvidence.splitManifestSha256 = splitManifest.sha256;
+    sampleEvidence.holdoutRootClusterCount = splitManifest.finalTestClusters.length;
     sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
     sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
@@ -1414,6 +1433,7 @@ function validateCellEvidence(input) {
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
       predictionAudit,
+      splitManifest,
       nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
       nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
       nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
@@ -1439,7 +1459,14 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells[0].drawOutcomeCount, 1);
   assert.equal(matrix.cells[0].otherNonBinaryOutcomeCount, 1);
   assert.equal(matrix.cells[0].totalNonBinaryOutcomeCount, 2);
-  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20000);
+  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20002,
+    'non-binary root clusters remain in the complete holdout inventory');
+  assert.equal(cells[0].sampleEvidence.outcomeCount, 200000,
+    'non-binary rows do not inflate the binary probability denominator');
+  assert.equal(cells[0].sampleEvidence.rootClusterCount, 20000,
+    'non-binary roots do not inflate the binary bootstrap root denominator');
+  assert.equal(cells[0].splitManifest.finalTestClusters.length, 20002);
+  assert.equal(cells[0].splitManifest.finalTestRootHashes.length, 20002);
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators beside per-cell non-binary counts');
 
