@@ -2022,6 +2022,11 @@
       checkInitial(sample?.bootstrapSeed === expectedSeed, 'cell-bootstrap-seed-mismatch');
       checkInitial(isV2Sha256(sample?.modelSelectionReceiptSha256), 'model-selection-receipt-digest-missing');
       checkInitial(isV2Sha256(sample?.modelSelectionRootRowsSha256), 'model-selection-root-row-digest-missing');
+      checkInitial(isRecord(sample?.modelSelectionEvidence), 'model-selection-receipt-body-missing');
+      checkInitial(sample?.modelSelectionEvidence?.receiptSha256 === sample?.modelSelectionReceiptSha256,
+        'model-selection-receipt-alias-mismatch');
+      checkInitial(sample?.modelSelectionEvidence?.rootRowsSha256 === sample?.modelSelectionRootRowsSha256,
+        'model-selection-root-row-alias-mismatch');
       checkInitial(isRecord(sample?.artifactHashes), 'cell-artifact-hashes-missing');
       const invalidArtifactHashKeys = V2_REQUIRED_ARTIFACT_HASHES
         .filter(key => !isV2Sha256(sample?.artifactHashes?.[key]));
@@ -2045,6 +2050,27 @@
       if (initialFailures.length) {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false,
           reasons: Object.freeze(initialFailures) };
+      }
+
+      const modelSelectionFailures = [];
+      try {
+        const verifiedModelSelection = validateWprModelSelectionEvidenceV2(sample.modelSelectionEvidence, {
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          frozenModel: { modelSha256: sample.artifactHashes.wpr },
+          artifactHashes: sample.artifactHashes
+        });
+        if (verifiedModelSelection.receiptSha256 !== sample.modelSelectionReceiptSha256
+            || verifiedModelSelection.rootRowsSha256 !== sample.modelSelectionRootRowsSha256) {
+          modelSelectionFailures.push('model-selection-receipt-or-root-digest-mismatch');
+        }
+      } catch (error) {
+        modelSelectionFailures.push('model-selection-receipt-revalidation-failed:' +
+          (error?.code || error?.message || 'unknown'));
+      }
+      if (modelSelectionFailures.length) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false,
+          reasons: Object.freeze(modelSelectionFailures) };
       }
 
       const completeSummary = summary => V2_WPR_METRIC_KEYS.every(key => Number.isFinite(summary[key]))
