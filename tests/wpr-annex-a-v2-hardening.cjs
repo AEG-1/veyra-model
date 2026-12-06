@@ -1183,7 +1183,7 @@ function validateCellEvidence(input) {
       calibration: digest({ artifact: 'nonbinary-calibration' })
     };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
-      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, decisive: false };
+      const terminalOutcome = { result: sourceOutcome, sourceOutcome, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId: 'engine_vs_defense_ai',
@@ -1242,6 +1242,20 @@ function validateCellEvidence(input) {
       matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'the non-binary receipt must bind the exact source outcome and reason');
+
+    const duplicateTerminal = {
+      ...nonBinaryRows[0],
+      observationId: 'nonbinary-duplicate-terminal',
+      rowSha256: null
+    };
+    duplicateTerminal.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateTerminal);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
+      nonBinaryRows[0], duplicateTerminal
+    ], {
+      binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_TERMINAL_OUTCOME_DUPLICATED',
+    'a terminal outcome cannot be counted twice under different observation IDs');
 
     const relabelledDraw = {
       ...nonBinaryRows[0],
