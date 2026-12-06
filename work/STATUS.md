@@ -39,6 +39,12 @@ The open WPR evaluator PRs currently form two separate stacks that fork from PR 
 
 These are not independent merge-to-main lanes. The second stack does not contain the #86 optimized metric/bootstrap path; the first does not contain the later class-evidence, reportable-any-bin-gap and preregistered cell-seed changes. Both modify `training/wpr/engine_selfplay_wpr_population_r419.js` and `tests/wpr-annex-a-v2-hardening.cjs`.
 
+A source-level comparison confirms this is not just a PR dependency-label issue. The branch-exclusive helpers differ, and six shared entry points have divergent implementations:
+
+- **Branch A only:** `v2BootstrapSeedForCell`, `verifyWprBootstrapReceiptV2`, `metricEvidenceBindingSha256V2`, `verifyWprMatrixCellEvidenceV2`.
+- **Branch B only:** `calibrationSlopeInterceptFromGroupsV2`, `summarizeAdaptiveTieSafeGroupsV2`, `summarizeValidatedWprMetricsV2`, `modelSelectionEvidenceSha256V2`, `validateWprModelSelectionEvidenceV2`, `buildWprModelSelectionSampleEvidenceV2`.
+- **Must be reconciled, not overwritten:** `validateV2WprRows`, `summarizeWprMetricsV2`, `clusterBootstrapWprV2`, `validateWprCellEvidenceV2`, `evaluateWprCellV2`, `qualifyWprMatrixV2`.
+
 Before either stack is treated as complete for integration, reconcile them into one tested evaluator lineage. Preserve the optimized one-pass metric/bootstrap implementation while porting and revalidating:
 1. model-selection root provenance and the evaluation handoff fix;
 2. exact subgroup coverage and all 12 class floors;
