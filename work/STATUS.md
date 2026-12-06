@@ -46,11 +46,19 @@ No WPR model has been trained or calibrated for confirmatory use; no final holdo
 
 All of this remains **evaluator engineering only**. No pinned qualification dataset was opened; no model was trained or calibrated for confirmatory use; no final holdout was scored; no six-cell WPR qualification run was performed. Tier 0/1/2 remain deferred. Brier/log-loss/ECE/discrimination/calibration test coverage and synthetic CI metrics are not model qualification.
 
-## Remaining WPR Annex A evidence-schema gap
+## WPR Annex A non-binary outcome evidence contract — implementation under validation
 
-Plan 06 §7.2 requires draws and other non-binary terminal outcomes to be reported separately and not silently discarded or relabelled. The current Annex A v2 row validator intentionally accepts only binary labels, but the cell receipt/matrix schema does not yet carry a separate non-binary outcome audit and count summary. Consequently, the current evaluator cannot by itself establish or report the number of draw/non-binary final-test outcomes excluded from binary Brier/log-loss scoring.
+Plan 06 §7.2 requires draws and other non-binary terminal outcomes to be reported separately, without silent discard or relabelling. The current PR #104 workstream now contains the implementation path for that boundary:
 
-Before any final-holdout evaluation, add a separate content-addressed non-binary outcome audit (including draw vs other non-binary classification, source outcome/reason, observation identity and root-cluster identity), derive counts from that audit, bind it to each cell's final-test split and matrix receipt, and publish the counts alongside the binary outcome denominator. Keep those observations out of the binary metric/bootstrap rows; do not relabel them. This is an implementation/schema prerequisite, not permission to read or score the pinned holdout while Tier 0/1/2 remain deferred.
+- A mandatory schema-versioned `nonBinaryOutcomeAudit` accepts an explicit array, including `[]` when no such outcomes occurred.
+- Each row is content-addressed and binds the population/mode, observation identity, root-cluster and initial-state hash, terminal outcome digest, draw vs other non-binary classification, source outcome/reason and cell artifact identities.
+- Validation derives binary/draw/other/total counts, rejects duplicate observation identities across binary and non-binary rows, and rejects conflicting root identities.
+- The non-binary root clusters and root hashes are included in the final-test split inventory, while decisive-binary outcome floors and binary metrics/bootstrap denominators continue to use only decisive rows.
+- The cell sample evidence and metric-evidence digest bind the full audit, summary and audit digest. The six-cell matrix verifier independently recomputes the audit and checks consistency across the cell and sample receipt.
+
+PR #117 exports the canonical row-hash and audit-summary helpers used by evidence producers/tests, removes duplicate audit fixture declarations, aligns the ten-artifact fixture with the validator's `artifactHashes` field, and refreshes the evaluator's registered source identities. Its current CI run has passed repository preflight, all 74 registered source/data hashes, all three deterministic builds, and generated-output hash/syntax verification. The full smoke/equivalence command is still running; the synthetic scale profile and fail-closed release check have not yet reported results. Do not treat this as validated until those steps pass.
+
+This remains evaluator/schema engineering only. No pinned final holdout was opened or scored, no confirmatory model fitting/calibration was performed, and no WPR qualification is claimed. Tier 0/1/2 remain [SKIPPED — DEFERRED RESEARCH]; this implementation work does not authorize resuming them.
 
 ## Evidence-tier scheduling
 
