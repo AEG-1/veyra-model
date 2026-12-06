@@ -1830,11 +1830,15 @@ function validateCellEvidence(input) {
       calibration: digest({ populationId, matchMode, artifact: 'calibration' })
     };
     const cellCalibrationBinding = makeCellCalibrationBinding(cellArtifactHashes, verifiedCellDomain.contract);
-    const cellPredictionAudit = predictionAudit.map(row => ({
-      ...row,
-      artifactHashes: { ...cellArtifactHashes },
-      populationDomainContract: verifiedCellDomain.contract
-    }));
+    const cellPredictionAudit = predictionAudit.map(row => {
+      const { classRosterContract: ignoredClassRosterContract, ...rowAudit } = row;
+      return {
+        ...rowAudit,
+        artifactIdentitySha256: digest(cellArtifactHashes),
+        rowPopulationContractSha256: verifiedCellDomain.sha256,
+        rowClassRosterContractSha256: digest(classRosterContract)
+      };
+    });
     const modelSelectionEvidence = makeModelSelectionEvidence({
       populationId,
       matchMode,
