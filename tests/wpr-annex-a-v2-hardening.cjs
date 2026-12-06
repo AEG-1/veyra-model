@@ -1200,6 +1200,7 @@ function validateCellEvidence(input) {
       matchMode: '1v1',
       artifactHashes
     });
+    assert.equal(nonBinary.summary.binaryOutcomeCount, 1);
     assert.equal(nonBinary.summary.drawOutcomeCount, 1);
     assert.equal(nonBinary.summary.otherNonBinaryOutcomeCount, 1);
     assert.equal(nonBinary.summary.totalNonBinaryOutcomeCount, 2);
