@@ -1536,7 +1536,7 @@ function validateCellEvidence(input) {
   ), true, 'the exact root inventory retains derived root hashes even when their cluster is shared');
   assert.equal(matrix.cells[0].sampleEvidencePass, true);
   assert.equal(matrix.cells[0].nonBinaryRootClusterCount, 2);
-  assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-draw-only-root'), true);
+  assert.equal(matrix.cells[0].finalTestRootClusters.includes(predictionAudit[0].cluster), true);
   assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-other-only-root'), true);
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators beside per-cell non-binary counts');

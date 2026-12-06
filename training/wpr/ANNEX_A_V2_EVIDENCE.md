@@ -98,8 +98,10 @@ The validator recomputes the feature digest, raw prediction from the frozen
 model, calibrated prediction from the bound calibration artifact, terminal
 label digest, and row digest. A supplied hash is not accepted as a substitute
 for replay. Duplicate observation IDs, duplicate terminal-outcome hashes,
-assignment of one exact root hash to multiple clusters, row weights, sample weights, class weights, and
-importance weights are rejected. Distinct exact root hashes may share one cluster; that cluster contributes only one independent unit to sample floors, subgroup floors, split checks, and bootstrap resampling.
+assignment of one exact root hash to multiple clusters, row weights, sample weights,
+class weights, and importance weights are rejected. Distinct exact root hashes
+may share one cluster; that cluster contributes only one independent unit to sample
+floors, subgroup floors, split checks, and bootstrap resampling.
 
 Draws and non-decisive outcomes are not binary holdout rows. Record their counts
 separately in the originating evaluation/report; do not silently convert them
