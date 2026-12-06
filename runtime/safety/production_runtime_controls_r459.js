@@ -21,6 +21,18 @@
     ambiguousOutcome: 'fresh_state_required',
     explicitRejection: 'record_and_wait_for_new_turn'
   });
+
+  // This exact ordered sequence is the only rollback procedure accepted by
+  // readiness verification. A six-step list with substituted/reordered actions
+  // must not be treated as a verified recovery plan.
+  const ROLLBACK_PROCEDURE = Object.freeze([
+    'engage_kill_switch',
+    'stop_current_pollers',
+    'restore_previous_engine_policy_wpr_and_config_hash_set',
+    'verify_previous_hashes',
+    'run_offline_health_and_shadow_smoke_tests',
+    'keep_live_action_submission_disabled_pending_R461_authorization'
+  ]);
   
   function isRecord(value) {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -191,14 +203,7 @@
       candidate: current,
       rollbackTarget,
       activationEnabled: false,
-      rollbackProcedure: [
-        'engage_kill_switch',
-        'stop_current_pollers',
-        'restore_previous_engine_policy_wpr_and_config_hash_set',
-        'verify_previous_hashes',
-        'run_offline_health_and_shadow_smoke_tests',
-        'keep_live_action_submission_disabled_pending_R461_authorization'
-      ]
+      rollbackProcedure: [...ROLLBACK_PROCEDURE]
     });
   }
   
@@ -207,7 +212,8 @@
       assertRecord(manifest, 'rollbackManifest');
       if (manifest.schema !== ROLLBACK_SCHEMA || manifest.status !== 'rollback_target_pinned'
           || manifest.activationEnabled !== false || !Array.isArray(manifest.rollbackProcedure)
-          || manifest.rollbackProcedure.length !== 6) return false;
+          || manifest.rollbackProcedure.length !== ROLLBACK_PROCEDURE.length
+          || manifest.rollbackProcedure.some((step, index) => step !== ROLLBACK_PROCEDURE[index])) return false;
       for (const [name, row] of [['candidate', manifest.candidate], ['rollbackTarget', manifest.rollbackTarget]]) {
         assertRecord(row, name);
         if (!String(row.version || '')) return false;
@@ -453,6 +459,17 @@
         previous: { version: 'R458', engineSha256: hash('e'), policySha256: hash('f'), wprSha256: hash('1'), configSha256: hash('2') }
       });
       assert(verifyRollbackManifestR459(manifest), 'valid rollback manifest should verify');
+      assert.deepEqual(manifest.rollbackProcedure, ROLLBACK_PROCEDURE,
+        'created rollback manifest must contain the canonical ordered procedure');
+      const skippedKillSwitch = structuredClone(manifest);
+      skippedKillSwitch.rollbackProcedure[0] = 'restore_previous_engine_policy_wpr_and_config_hash_set';
+      assert(!verifyRollbackManifestR459(skippedKillSwitch),
+        'rollback verification must reject a substituted step even when the list still has six entries');
+      const reorderedProcedure = structuredClone(manifest);
+      [reorderedProcedure.rollbackProcedure[0], reorderedProcedure.rollbackProcedure[1]] =
+        [reorderedProcedure.rollbackProcedure[1], reorderedProcedure.rollbackProcedure[0]];
+      assert(!verifyRollbackManifestR459(reorderedProcedure),
+        'rollback verification must reject reordered recovery steps');
       const forged = structuredClone(manifest); forged.rollbackTarget.engineSha256 = 'not-a-sha256';
       assert(!verifyRollbackManifestR459(forged), 'malformed rollback target hash must be rejected');
     });
@@ -483,6 +500,16 @@
       assert(ready.productionReady && ready.status === 'production_package_staged_inactive', 'qualified offline package checks should reach staged-inactive state');
       assert(ready.liveActionSubmissionEnabled === false && ready.activationAuthorized === false,
         'Gate P must never authorize live action submission');
+      const forgedRollback = structuredClone(manifest);
+      forgedRollback.rollbackProcedure[0] = 'skip_kill_switch';
+      const rollbackBlocked = inspectReadinessR459({ config: valid, releaseLock, killSwitch,
+        artifacts, offlineTestReceipts: receipts, rollbackManifest: forgedRollback, offlineFreezeInspection });
+      assert.equal(rollbackBlocked.productionReady, false,
+        'readiness must fail closed when any rollback step is substituted');
+      assert.equal(rollbackBlocked.checks.find(row => row.name === 'rollback_manifest_valid').passed, false,
+        'the readiness result must report the malformed rollback procedure');
+      assert.equal(rollbackBlocked.liveActionSubmissionEnabled, false);
+      assert.equal(rollbackBlocked.activationAuthorized, false);
       const missingGateC = structuredClone(offlineFreezeInspection);
       missingGateC.offlineQualification.gateC.qualifiedPopulationCount = 5;
       const blocked = inspectReadinessR459({ config: valid, releaseLock, killSwitch,
