@@ -1684,17 +1684,40 @@ function validateCellEvidence(input) {
     'a changed non-binary source record without a matching row digest must be rejected');
 
   function resignNonBinaryAuditCell(cell, audit) {
-    const auditSha256 = digest(audit);
+    // Recreate the complete canonical receipt after each adversarial mutation:
+    // sorted audit rows, derived category counts, full binary+non-binary
+    // final-test root inventory, inventory digest and outer evidence binding.
+    // A matrix rejection must therefore be caused by the semantic/membership
+    // violation under test, not by stale metadata.
+    const canonicalAudit = [...audit].sort((a, b) =>
+      a.observationId.localeCompare(b.observationId));
+    const auditSha256 = digest(canonicalAudit);
     const nonBinaryOutcomeSummary = {
-      drawOutcomeCount: audit.filter(row => row.outcomeType === 'draw').length,
-      otherNonBinaryOutcomeCount: audit.filter(row => row.outcomeType === 'non_binary').length,
-      totalNonBinaryOutcomeCount: audit.length,
-      nonBinaryRootClusterCount: new Set(audit.map(row => row.cluster)).size,
+      drawOutcomeCount: canonicalAudit.filter(row => row.outcomeType === 'draw').length,
+      otherNonBinaryOutcomeCount: canonicalAudit.filter(row => row.outcomeType === 'non_binary').length,
+      totalNonBinaryOutcomeCount: canonicalAudit.length,
+      nonBinaryRootClusterCount: new Set(canonicalAudit.map(row => row.cluster)).size,
       auditSha256
     };
+    const finalTestRootClusters = [...new Set([
+      ...cell.predictionAudit.map(row => row.cluster),
+      ...canonicalAudit.map(row => row.cluster)
+    ])].sort();
+    const finalTestRootHashes = [...new Set([
+      ...cell.predictionAudit.map(row => row.rootSha256.toLowerCase()),
+      ...canonicalAudit.map(row => row.rootSha256.toLowerCase())
+    ])].sort();
+    const finalTestRootInventorySha256 = digest({
+      finalTestRootClusters,
+      finalTestRootHashes
+    });
     const sampleEvidence = {
       ...cell.sampleEvidence,
-      nonBinaryOutcomeAudit: audit,
+      holdoutRootClusterCount: finalTestRootClusters.length,
+      finalTestRootClusters,
+      finalTestRootHashes,
+      finalTestRootInventorySha256,
+      nonBinaryOutcomeAudit: canonicalAudit,
       nonBinaryOutcomeSummary,
       nonBinaryOutcomeAuditSha256: auditSha256
     };
@@ -1702,7 +1725,7 @@ function validateCellEvidence(input) {
       gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
     return {
       ...cell,
-      nonBinaryOutcomeAudit: audit,
+      nonBinaryOutcomeAudit: canonicalAudit,
       nonBinaryOutcomeSummary,
       nonBinaryOutcomeAuditSha256: auditSha256,
       sampleEvidence
