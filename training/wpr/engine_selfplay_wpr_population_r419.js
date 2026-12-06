@@ -2021,6 +2021,7 @@
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
+        splitManifest: evidence.splitManifest,
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
@@ -2571,6 +2572,37 @@
             finalTestRootClusters: completeHoldoutClusters,
             finalTestRootHashes: completeHoldoutRootHashes
           })) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
+      // The cell evaluation result carries the exact split manifest that the
+      // cell validator checked. Re-run that validation at the six-cell matrix
+      // boundary against the binary+non-binary observation union. A root
+      // inventory digest by itself can be re-signed with the same receipt; it
+      // is not a substitute for the split's exact final-test membership lists.
+      try {
+        if (!isRecord(cell.splitManifest)
+            || !isV2Sha256(cell.splitManifest.sha256)
+            || cell.splitManifest.sha256 !== sample.splitManifestSha256) {
+          fail('Matrix cell must carry the exact validated final-test split manifest',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISSING');
+        }
+        const verifiedSplit = validateFinalSplitManifestV2(
+          cell.splitManifest,
+          completeHoldoutClusters,
+          completeHoldoutRootHashes,
+          cell.splitManifest.trainingRootHashes,
+          sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
+          sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
+          cell.splitManifest.calibrationRootHashes
+        );
+        if (verifiedSplit.sha256 !== sample.splitManifestSha256
+            || !sameArray(verifiedSplit.finalTestClusters, completeHoldoutClusters)
+            || !sameArray(normalizeV2Sha256List(verifiedSplit.finalTestRootHashes), completeHoldoutRootHashes)) {
+          fail('Matrix cell binary/non-binary outcome union does not reproduce its frozen final-test split',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISMATCH');
+        }
+      } catch {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
