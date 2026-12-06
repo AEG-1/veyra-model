@@ -81,6 +81,8 @@ The final-test contract carries two separate evidence collections for each popul
 
 These are evidence-contract requirements, not permission to inspect or score the pinned final holdout during the current deferred-research cycle. Passing fixture tests establish only that the implementation enforces this contract; they do not establish sample floors or WPR qualification.
 
+**Plan 06 §7.1 artifact-identity crosswalk:** every cell receipt must unambiguously bind Engine, policy, WPR, feature schema, simulator, opponent policy, controller population, class/roster contract, configuration and data-manifest identities. Do not assume that a field named `populationContract` covers both controller-population and class/roster identities unless its canonical payload and digest explicitly include both and can be independently reproduced. The current evaluator's `V2_REQUIRED_ARTIFACT_HASHES` uses a `populationContract` and a `calibration` key; the exact mapping from those keys plus the separately validated 12-class set to both distinct Plan §7.1 identities must be reviewed before confirmatory qualification. A calibration identity is useful additional provenance, but it does not replace a required population or class/roster identity. Keep this as an explicit prequalification contract check; do not silently infer compliance from a source-code hash or a fixed class list.
+
 ### Evidence lineage and data flow
 
 A root's lineage must remain visible from the source or declared synthetic assumption through the final evaluator output. Root clusters represent shared initial-state ancestry, including paired seeds, mirrored seats and derived scenarios. Different row IDs do not create independent samples.
