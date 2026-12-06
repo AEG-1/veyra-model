@@ -1327,6 +1327,40 @@ function validateCellEvidence(input) {
     're-hashing caller-controlled evidence must not authorize a post-hoc bootstrap seed');
   assert.equal(rehashedUnregisteredSeedMatrix.cells[0].bootstrapReceiptPass, false);
 
+  const forgedRawClippingAudit = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const predictionAudit = cell.predictionAudit.map((row, rowIndex) => rowIndex === 0
+      ? { ...row, rawProbabilityWasClipped: !row.rawProbabilityWasClipped } : row);
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      predictionAuditSha256: digest(predictionAudit)
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, predictionAudit, sampleEvidence };
+  });
+  const forgedRawClippingMatrix = gate.qualifyWprMatrixV2(forgedRawClippingAudit);
+  assert.equal(forgedRawClippingMatrix.qualified, false,
+    'the matrix must derive raw clipping flags from unclipped raw probabilities even after the audit and outer binding are re-hashed');
+  assert.equal(forgedRawClippingMatrix.cells[0].sampleEvidencePass, false);
+
+  const forgedCalibratedClippingAudit = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const predictionAudit = cell.predictionAudit.map((row, rowIndex) => rowIndex === 0
+      ? { ...row, calibratedProbabilityWasClipped: !row.calibratedProbabilityWasClipped } : row);
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      predictionAuditSha256: digest(predictionAudit)
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, predictionAudit, sampleEvidence };
+  });
+  const forgedCalibratedClippingMatrix = gate.qualifyWprMatrixV2(forgedCalibratedClippingAudit);
+  assert.equal(forgedCalibratedClippingMatrix.qualified, false,
+    'the matrix must independently verify calibrated clipping flags from unclipped probabilities');
+  assert.equal(forgedCalibratedClippingMatrix.cells[0].sampleEvidencePass, false);
+
   const classFloorAttack = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const audit = cell.predictionAudit.map(row => row.classId === 'Archer'
