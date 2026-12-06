@@ -33,27 +33,16 @@ No WPR model has been trained or calibrated for confirmatory use; no final holdo
 
 ## WPR branch-integration risk
 
-The open WPR evaluator PRs currently form two separate stacks that fork from PR #62 and modify the same evaluator source/test files:
+The evaluator work now has multiple overlapping integration proposals. They all change the same WPR source and hardening tests, so they are alternatives to reconcile, not independent merge-to-main lanes:
 
-- **Provenance/optimization stack:** #62 → #81 → #83 → #86 → #93 (with #89/#90 as separate #86 follow-ups).
-- **Class-evidence/reportable-gap/bootstrap-receipt stack:** #62 → #80 → #84 → #87 → #91 → #94 → #97 (with #92 on the separate #89 line).
+- **PR #99 → #101 / #103:** PR #99 is the integrated evaluator branch combining the optimized/model-selection work and the class/subgroup/bootstrap/any-bin/seed/clipping work. PR #101 adds the case-insensitive root-identity, runtime calibration-binding and reportable-gap adversarial fixes on top of #99. PR #103 adds exact whole-root cluster-multiplicity aggregation on the #99 evaluator base; its expanded-row equivalence canary compares every metric sample and conditional redraw count, and PR-head CI passed [run #47601615293](https://github.com/AEG-1/veyra-model/actions/runs/47601615293). #101 and #103 remain separate stacked changes that require a single final integration/review.
+- **PR #102:** a second integrated evaluator head based on the #93 optimized/provenance/clipping line. It ports exact subgroup membership, all 12 class floors, raw/calibrated matrix reconstruction, full bootstrap receipt verification, all-four-bin-set maximum calibration gap, cell-specific seeds and the adaptive-bin canary. Its latest PR-head workflow was [run #47601693748](https://github.com/AEG-1/veyra-model/actions/runs/47601693748), which was still running at the last status check.
+- **PR #98:** another overlapping integration proposal based on #95. It includes optimized metrics, receipts, canaries, cell seeds and clipping validation, but it is not the canonical integration decision.
+- The lower-level PRs (#80, #81, #83, #84, #86, #87, #89–#97) remain historical work branches behind these integrations. Do not merge each lower-level branch separately after adopting a complete integration.
 
-These are not independent merge-to-main lanes. The second stack does not contain the #86 optimized metric/bootstrap path; the first does not contain the later class-evidence, reportable-any-bin-gap and preregistered cell-seed changes. Both modify `training/wpr/engine_selfplay_wpr_population_r419.js` and `tests/wpr-annex-a-v2-hardening.cjs`.
+Before merge, compare the integrated heads at source and test level. Preserve one-pass scoring and the exact conditional whole-root bootstrap law; require expanded-row equivalence for any multiplicity optimization; retain the full Annex A provenance, subgroup, class-floor, calibration-gap, seed, clipping and receipt checks. Confirm source/module checksums and run the registered PR-head suite on the final combined commit. No Plan 06 threshold, sample floor, confidence rule, evidence tier or population definition may change.
 
-A source-level comparison confirms this is not just a PR dependency-label issue. The branch-exclusive helpers differ, and six shared entry points have divergent implementations:
-
-- **Branch A only:** `v2BootstrapSeedForCell`, `verifyWprBootstrapReceiptV2`, `metricEvidenceBindingSha256V2`, `verifyWprMatrixCellEvidenceV2`.
-- **Branch B only:** `calibrationSlopeInterceptFromGroupsV2`, `summarizeAdaptiveTieSafeGroupsV2`, `summarizeValidatedWprMetricsV2`, `modelSelectionEvidenceSha256V2`, `validateWprModelSelectionEvidenceV2`, `buildWprModelSelectionSampleEvidenceV2`.
-- **Must be reconciled, not overwritten:** `validateV2WprRows`, `summarizeWprMetricsV2`, `clusterBootstrapWprV2`, `validateWprCellEvidenceV2`, `evaluateWprCellV2`, `qualifyWprMatrixV2`.
-
-Before either stack is treated as complete for integration, reconcile them into one tested evaluator lineage. Preserve the optimized one-pass metric/bootstrap implementation while porting and revalidating:
-1. model-selection root provenance and the evaluation handoff fix;
-2. exact subgroup coverage and all 12 class floors;
-3. raw/calibrated metric reproduction and the all-four-bin-set reportable-gap rule;
-4. exact 20,000-replicate receipts and cell-scoped preregistered seeds;
-5. fail-closed explicit unclipped-probability and clipping-count audits.
-
-Do not merge one branch over the other or accept a green test on one stack as proof that the combined implementation is valid. PR #97 adds an adaptive-bin reportability canary to the second stack; the final-head CI run passed. No model training or holdout evaluation is authorized by this integration work.
+All of this remains **evaluator engineering only**. No WPR model has been trained or calibrated for confirmatory use; no final holdout has been scored; no six-cell 20,000-replicate qualification run has been performed. Brier, log-loss, ECE, discrimination and calibration code/test coverage must not be reported as a WPR pass. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain locked.
 
 ## Evidence-tier scheduling
 
