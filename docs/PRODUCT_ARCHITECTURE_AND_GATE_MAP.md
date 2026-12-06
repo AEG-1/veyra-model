@@ -195,33 +195,50 @@ A false value with `NOT_RUN` is not a failed test; `DEFERRED` records scheduling
 
 ## 6. Current implementation and gap register
 
-This is a snapshot of the repository state associated with this design, not a new qualification authority.
+This is an implementation-status snapshot, not a qualification authority. Plan 06 remains controlling; a passing software test does not pass a gate.
 
-| Area | Existing implementation/evidence | Remaining gap / honest status |
+| Area | Present implementation | Honest status / remaining boundary |
 |---|---|---|
-| Modular Engine | R508 source is represented by 74 registered modules; CI verifies source/data hashes, deterministic builds, generated-output hashes and modular smoke/equivalence tests | Original 12.8 MB monolith is not committed, so its historical 107/107 fast and 76/76 slow suites are local-only rather than GitHub-replayed |
-| Mechanics and scheduler | Canonical core modules own reducers, effects, resources, targeting primitives and turn scheduling | Only exact rule-backed scopes are complete; unsupported/unknown domains remain quarantined |
-| Root and legal-action coverage | Actor-bound manifests, scheduler-bound receipts, synthetic root clusters and scoped sibling audits exist | Recorded matrix baseline is 0/960 complete candidate domains and zero Tier 0 roots admitted; Tier 1 diagnostics do not satisfy canonical admission |
-| Strategic Move | Frozen R455 policy/runtime and decision/feature/evaluation modules are present | Existing R455 remains synthetic-only and not source-authenticated or production-eligible; no Gate A pass is claimed |
-| WPR | Consolidated Annex A v2 evaluator and Plan 06 release architecture are under the current parent review in PR #113 (dependent chain #120 → #122 with child #124 → #121). The evaluator implements per-cell metrics, subgroup checks, split/root inventories, bootstrap receipts and matrix validation. | Parent head c8a0c212104c0db15ff1452b13dfed598d2d9421 had passing modular run #47607883741; reruns #47614245805 and #47614508703 were cancelled; the earlier exact-head modular pass #47607883741 remains the recorded passing run. PR #120's exact head failed source-integrity validation; child PR #128 corrects its WPR source sidecar and module-registry pin, with exact-head workflow #47614922516 in progress. PR #122's latest reviewed head passed run #47611394510 but remains under §7.1 receipt-crosswalk review. PR #124 is the canonical shared-ancestry child of #122; exact-head runs #47613883361 and #47613855514 have passed source/build/output checks and are still in smoke/equivalence. PR #121's earlier success is on a pre-rebase base. Split/model-selection/calibration receipt identity propagation is still INCOMPLETE, and shared-cluster ancestry remains an integration blocker. These are tooling/evaluator changes only: no WPR fitting, final-holdout score, qualification or gate pass is claimed |
-| Browser decision build | Browser-portable decision kernel is generated without Node built-ins or training pipeline | It is a library, not a complete userscript; the required `runtime/browser/host_adapter.js` is not present |
-| Runtime safety | Default controls keep action submission disabled and the kill switch engaged; UI controls remain unavailable unless independently authorized | These controls are safety boundaries, not evidence that Gate P/D/E have passed |
-| Release manifest | Current gate and authorization flags are fail-closed; the ten Plan 06 §9 completion claims are separately represented with false values, explicit states, Plan/Engine hashes and null receipts | Extend each claim's artifact binding as its policy/WPR/simulator/schema/package artifacts are created; a claim cannot pass without its own immutable receipt. The release builder still checks exact Plan identity before evaluating release blockers |
+| Modular Engine | R508 is represented by 74 registered modules; CI validates source/data hashes, deterministic builds, generated outputs and modular smoke/equivalence. | The original monolith is absent from the repository. The browser decision artifact is a library, not a complete host userscript. |
+| Mechanics, scheduler and legal actions | Canonical modules own reducers, effects, resources, targeting primitives and turn scheduling. Actor-bound manifests, scheduler-bound roots and scoped sibling audits are implemented. | Only exact rule-backed scopes are supported. Diagnostic root/action coverage does not admit Tier 0 roots or prove all legal domains. |
+| Actor information and feature boundaries | Public/actor-private observation boundaries and root-bound synthetic inventory manifests are implemented and tested. | Synthetic/reference inventory is not authenticated live actor inventory. Unknown, private and future fields remain excluded; unsupported domains stay unresolved. |
+| Strategic Move | Frozen R455 policy/runtime and decision/feature interfaces are present. | R455 is synthetic research-only, not source-authenticated or Gate A qualified. No Strategic Move qualification is claimed. |
+| WPR and population evidence | Annex A v2 evaluator code, per-cell contracts, metric/subgroup checks, split/root inventories, bootstrap receipts and six-cell matrix replay are under the stacked PR review below. | The §7.1 nested identity crosswalk is incomplete and currently smoke-failing on #122. The §7.2 shared-ancestry correction is smoke-failing on #131. No WPR model was fitted/calibrated for confirmatory use, no final holdout was scored, and no WPR gate is passed. |
+| Gate dependency and completion claims | The release manifest represents all ten independent Plan 06 §9 completion labels; the dependency logic is implemented in the stacked release branch. | All values remain false and receipts absent. The receipt envelope still needs claim-specific evidence validation; a generic non-empty payload/hash cannot substantiate PASS. |
+| Runtime safety and release | Action submission and activation remain disabled; kill-switch and release checks fail closed. | Safety flags are not gate evidence. Gates P/D/E remain unpassed and no live transport or activation is authorized. |
 
-### Release identity
+### Current integration and validation state
 
-The authoritative current Plan 06 SHA-256 is `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`. The release manifest, module registry and current Engine manifest must bind this exact value. A stale Plan hash is an identity failure, even when all gate flags are false; the release builder must remain fail-closed and identify the mismatch explicitly.
+Only #113 is the main-based parent. The intended stack is **#113 → #120 → #122 → #131 → #121 → #130**; the child branches are not yet rebased into one validated tree.
 
-## 7. Recommended execution order after this design
+- **#113 — architecture/release parent.** The API-binding companion document from #127 is integrated. Parent head 2d84dcbf includes that documentation update; the predecessor head had a full registered modular pass in run #47615135094. Re-run CI on the merged doc head and rebase against current main before final review.
+- **#120 — controller topology and terminal identity.** Child #128 was merged into this branch as commit 390e6a6f, correcting the WPR source sidecar and module-registry pin. #128 passed its own full exact-head run #47614922516. #120 itself has not yet passed on the integrated head and still needs to rebase on updated #113.
+- **#122 — Plan §7.1 identity crosswalk.** Current head c1e926fa is based on the pre-#128 #120 head. Exact-head smoke/equivalence run #47618370155 failed at tests/wpr-annex-a-v2-hardening.cjs:2123; all six cells returned an unclassified matrix-evidence failure. Receipt/matrix replay is not accepted. Fix and retest the current path; do not weaken the assertions or call §7.1 closed.
+- **#131 — Plan §7.2 shared ancestry.** Head c3f97667 is based on an older #122 head and is non-mergeable. Exact-head run #47617834702 passed source/build/output checks but failed in smoke/equivalence. Preserve root-hash→one-cluster uniqueness while allowing several distinct exact roots to share one ancestry cluster; count independence by unique cluster IDs. Rebase only after #122 stabilizes.
+- **#121 — gate dependency closure.** Run #47610783849 passed on head ea7440e9, but that head uses the pre-#128/#122 base. It is not final-stack validation. Rebase after #122/#131, then derive manifest totals from the final registry and rerun all checks.
+- **#130 — Plan §9 receipt semantics.** Run #47615588352 passed the registered pipeline, but the review remains CHANGES_REQUESTED. The verifier currently accepts an arbitrary non-empty payload if its digest is recomputed. A PASS must require safe, digest-verified evidence artifacts and an explicit claim/gate-specific validator; claims without such a validator remain NOT_RUN/INCOMPLETE.
+- **#127 and #128 — supporting children.** #127's API table and link are integrated into #113; #128's two-file source identity repair is integrated into #120. Their individual passes do not validate the updated parent heads.
 
-1. Review and accept this architecture/gate map against Plan 06 §§4–5 without changing Plan requirements or numeric thresholds.
-2. Continue only implementation work that is authorized by the active status and does not violate the Tier 0/1/2 deferrals or the no-training/no-capture boundary.
-3. Before any WPR model work resumes, finish evaluator-contract review, ensure all four root partitions are independently evidenced, and establish Annex A scale/runtime feasibility without using final holdout data for tuning.
-4. Resume Tier 0/1/2 work only when explicitly rescheduled; preserve all original gate criteria and dependencies.
-5. Do not proceed to production package activation or live action submission until every required gate and exact-hash authorization is independently satisfied.
+Superseded PRs #104, #123, #124, #125, #126 and #129 are closed unmerged and are not active lanes. #131 replaces the old #124 ancestry work; #130 is the canonical §9 receipt branch. Do not revive duplicate branches.
+
+### Plan 06 §7.1/§7.2 contract boundaries
+
+The §7.1 bundle has ten independent identities: Engine, Policy, WPR model, feature schema, simulator, opponent policy, controller population, class/roster contract, configuration and data manifest. The population-domain digest can bind controller/population fields, but it does not substitute for a reproducible class/roster manifest. Calibration remains additional provenance, not a replacement identity. The full bundle must be bound and independently revalidated through the source rows, split manifest, model-selection receipt, calibration binding, cell evidence and six-cell matrix boundary. Until every nested receipt passes exact-head adversarial tests, the status is **INCOMPLETE**.
+
+For §7.2, one exact root hash may map to only one independent cluster; multiple distinct exact roots may map to the same cluster. A reverse cluster→single-root bijection is invalid. Split/sample/bootstrap independence is counted by unique cluster IDs, not by the number of root hashes or rows.
+
+No Tier 0/1/2 research, pinned-data/final-holdout access, model fitting/calibration, source capture, promotion, action submission or activation is authorized by this document. All Plan thresholds, population definitions, sample floors, split/bootstrap rules, evidence tiers, gate dependencies and release permissions remain unchanged.
+
+## 7. Execution order and deferral
+
+1. Complete the implementation-facing Product Architecture and Gate Map under Plan 06 §§4–5, including the exported API/maturity table and explicit gate dependencies.
+2. Review the existing stacked contract work only to remove demonstrated architecture/receipt blockers and produce one clean, exact-head-validated integration. Do not create sibling implementations or convert evaluator tooling into evidence claims.
+3. Keep Tier 0, Tier 1 and Tier 2 evidence research **[SKIPPED — DEFERRED RESEARCH]**. Section 6 Phases 1 and 2 remain defined and unchanged; they are not active until the user changes the schedule.
+4. Do not open pinned data, run captures, train/calibrate/qualify, promote, submit live actions or activate production without the Plan 06 gate sequence and explicit release authorization.
 
 ## 8. Source map
 
+- [Implementation API bindings and maturity](IMPLEMENTATION_API_BINDINGS.md) — exact exported entry points, ownership and maturity boundaries.
 - [Operating Plan 06](../PLAN.md) — sole requirements and numeric-acceptance authority.
 - [Current work status](../work/STATUS.md) — active scheduling and current handoff.
 - [Current Engine manifest](../work/CURRENT_ENGINE.json) — frozen Engine/Plan/build identity.
