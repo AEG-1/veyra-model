@@ -805,6 +805,51 @@ function validateCellEvidence(input) {
 
 {
   const validBindingProbe = makeEvidenceRow(0);
+  const alteredSelectionBundle = makeModelSelectionEvidence({
+    artifactHashes: { ...artifactHashes, configuration: '0'.repeat(64) }
+  });
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    modelSelectionEvidence: alteredSelectionBundle
+  }), error => error.code === 'WPR_V2_MODEL_SELECTION_ARTIFACT_IDENTITIES_MISMATCH',
+  'a re-signed model-selection receipt cannot substitute a Plan §7.1 artifact identity');
+
+  const { bindingSha256: ignoredCalibrationDigest, calibration: boundCalibrationArtifact, ...calibrationCore } = calibrationBinding;
+  const alteredCalibrationCore = {
+    ...calibrationCore,
+    artifactHashes: { ...calibrationCore.artifactHashes, dataManifest: '1'.repeat(64) }
+  };
+  const alteredCalibrationBinding = {
+    ...alteredCalibrationCore,
+    calibration: boundCalibrationArtifact,
+    bindingSha256: digest(alteredCalibrationCore)
+  };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding: alteredCalibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
+  'a re-signed calibration binding cannot substitute a Plan §7.1 artifact identity');
+
+  const originalSplit = makeSplitManifest([validBindingProbe]);
+  const { sha256: ignoredSplitDigest, ...originalSplitCore } = originalSplit;
+  const alteredSplitCore = {
+    ...originalSplitCore,
+    artifactHashes: { ...originalSplitCore.artifactHashes, engine: '2'.repeat(64) }
+  };
+  const alteredSplitManifest = {
+    ...alteredSplitCore,
+    sha256: gate.finalSplitManifestSha256V2(alteredSplitCore)
+  };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: alteredSplitManifest, evaluationManifest
+  }), error => error.code === 'WPR_V2_SPLIT_ARTIFACT_IDENTITIES_MISMATCH',
+  're-signing the split manifest cannot substitute a different per-cell artifact bundle');
+
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe],
