@@ -1211,8 +1211,15 @@ function validateCellEvidence(input) {
     'the cell evidence boundary must require an explicit non-binary audit, even when empty');
     const duplicateObservation = {
       ...nonBinaryRows[0],
-      observationId: binaryRoot.observationId
+      observationId: binaryRoot.observationId,
+      terminalOutcome: {
+        ...nonBinaryRows[0].terminalOutcome,
+        observationId: binaryRoot.observationId
+      },
+      terminalOutcomeSha256: null,
+      rowSha256: null
     };
+    duplicateObservation.terminalOutcomeSha256 = digest(duplicateObservation.terminalOutcome);
     duplicateObservation.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateObservation);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
       duplicateObservation
