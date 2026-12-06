@@ -268,10 +268,10 @@ try {
   // A correctly re-hashed receipt must still reject malformed UTF-8. Buffer's
   // default decoder replaces invalid bytes, which could otherwise make distinct
   // byte sequences share one parsed/canonical interpretation.
-  const replacementBytes = Buffer.from('\\uFFFD', 'utf8');
+  const replacementBytes = Buffer.from('\uFFFD', 'utf8');
   const validReplacementReceipt = createCompletionReceiptBytes(
     'training_complete', receiptClaim.training_complete,
-    { fixtureEvidenceId: '\\uFFFD' }
+    { fixtureEvidenceId: '\uFFFD' }
   );
   const replacementOffset = validReplacementReceipt.indexOf(replacementBytes);
   assert.notEqual(replacementOffset, -1, 'fixture must contain a UTF-8 replacement character');
