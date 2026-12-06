@@ -84,6 +84,15 @@ const domainContract = {
   startingAliveCounts: { ally: 1, enemy: 1 }
 };
 const domain = gate.validatePopulationDomain(domainContract);
+const classRosterContract = {
+  schema: 'veyra.wpr.v2.class_roster_contract.v1',
+  supportedClassIds: [
+    'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
+    'Mage','Magic Knight','Paladin','Saint','Warrior'
+  ],
+  rosterManifestSha256: 'f'.repeat(64)
+};
+const controllerPopulationContract = gate.buildControllerPopulationContractV2(domainContract);
 
 // The six Plan 06 population cells must retain their exact controller-slot
 // topology. Starting-alive counts are state attributes, not substitutes for
@@ -562,7 +571,9 @@ const artifactHashes = {
   featureSchema: digest(['rawProbability']),
   simulator: '5'.repeat(64),
   opponentPolicy: '6'.repeat(64),
-  populationContract: '7'.repeat(64),
+  populationContract: domain.sha256,
+  controllerPopulation: digest(controllerPopulationContract),
+  classRoster: digest(classRosterContract),
   configuration: '8'.repeat(64),
   dataManifest: '9'.repeat(64),
   calibration: 'd'.repeat(64)
@@ -726,8 +737,59 @@ function validateCellEvidence(input) {
     ? input.modelSelectionEvidence : makeModelSelectionEvidence();
   const nonBinaryOutcomeAudit = Object.hasOwn(input, 'nonBinaryOutcomeAudit')
     ? input.nonBinaryOutcomeAudit : [];
-  const { modelSelectionEvidence: ignoredEvidence, nonBinaryOutcomeAudit: ignoredNonBinary, ...rest } = input;
-  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence, nonBinaryOutcomeAudit });
+  const {
+    modelSelectionEvidence: ignoredEvidence,
+    nonBinaryOutcomeAudit: ignoredNonBinary,
+    populationDomainContract = domainContract,
+    classRosterContract: suppliedClassRosterContract = classRosterContract,
+    ...rest
+  } = input;
+  return gate.validateWprCellEvidenceV2({
+    populationDomainContract,
+    classRosterContract: suppliedClassRosterContract,
+    ...rest,
+    modelSelectionEvidence,
+    nonBinaryOutcomeAudit
+  });
+}
+
+{
+  const validBindingProbe = makeEvidenceRow(0);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe],
+    artifactHashes: { ...artifactHashes, controllerPopulation: '0'.repeat(64) },
+    calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), error => error.code === 'WPR_V2_CONTROLLER_POPULATION_IDENTITY_MISMATCH',
+  'controller-population digest must independently reproduce from the canonical controller contract');
+
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe],
+    artifactHashes: { ...artifactHashes, classRoster: '0'.repeat(64) },
+    calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), error => error.code === 'WPR_V2_CLASS_ROSTER_IDENTITY_MISMATCH',
+  'class/roster digest must independently reproduce from the canonical roster contract');
+
+  const fiveVsFiveControllerPopulation = gate.buildControllerPopulationContractV2(
+    makePopulationContract('engine_vs_defense_ai', '5v5'));
+  assert.throws(() => gate.validateControllerPopulationContractV2({
+    ...fiveVsFiveControllerPopulation,
+    controllerCounts: {
+      ally: { engine: 4, gameAi: 1, player: 0 },
+      enemy: { engine: 0, gameAi: 5, player: 0 }
+    }
+  }, { populationId: 'engine_vs_defense_ai', matchMode: '5v5' }),
+  error => error.code === 'WPR_V2_CONTROLLER_POPULATION_CONTRACT_INVALID',
+  'invalid re-signed 5v5 controller composition must be rejected');
+
+  assert.throws(() => gate.validateClassRosterContractV2({
+    ...classRosterContract,
+    supportedClassIds: classRosterContract.supportedClassIds.slice(1)
+  }), error => error.code === 'WPR_V2_CLASS_ROSTER_CONTRACT_INVALID',
+  'the class/roster contract must include exactly all twelve supported classes');
 }
 
 // Initial-state hashes identify bytes, not case-sensitive spellings. Every
@@ -1517,8 +1579,14 @@ function validateCellEvidence(input) {
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
     const bootstrapSeed = gate.v2BootstrapSeedForCell(populationId, matchMode);
+    const cellDomainContract = makePopulationContract(populationId, matchMode);
+    const verifiedCellDomain = gate.validatePopulationDomain(cellDomainContract);
+    const cellControllerPopulationContract = gate.buildControllerPopulationContractV2(cellDomainContract);
     const cellArtifactHashes = {
       ...artifactHashes,
+      populationContract: verifiedCellDomain.sha256,
+      controllerPopulation: digest(cellControllerPopulationContract),
+      classRoster: digest(classRosterContract),
       wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
       opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
       populationContract: digest({ populationId, matchMode, artifact: 'population' }),
@@ -1567,6 +1635,8 @@ function validateCellEvidence(input) {
       negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
       classEvidence,
       artifactHashes: cellArtifactHashes,
+      controllerPopulationContract: cellControllerPopulationContract,
+      classRosterContract,
       frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
       splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
@@ -1681,8 +1751,57 @@ function validateCellEvidence(input) {
   assert.equal(cells[0].splitManifest.finalTestRootHashes.length, 20002);
   assert.equal(cells[0].sampleEvidence.splitManifestSha256, cells[0].splitManifest.sha256,
     'the evaluated cell carries the exact split manifest validated against its terminal inventory');
+  assert.equal(new Set(cells.map(cell => cell.sampleEvidence.artifactHashes.controllerPopulation)).size, 6,
+    'each Plan 06 mode/controller cell must have a distinct controller-population artifact hash');
+  assert.equal(new Set(cells.map(cell => cell.sampleEvidence.artifactHashes.classRoster)).size, 1,
+    'all six cells must bind the same canonical twelve-class roster contract');
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators beside per-cell non-binary counts');
+
+  const forgedControllerComposition = cells.map((cell, index) => {
+    if (index !== 1) return cell;
+    const controllerPopulationContract = {
+      ...cell.sampleEvidence.controllerPopulationContract,
+      controllerCounts: {
+        ally: { engine: 4, gameAi: 1, player: 0 },
+        enemy: { engine: 0, gameAi: 5, player: 0 }
+      }
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      controllerPopulationContract,
+      artifactHashes: {
+        ...cell.sampleEvidence.artifactHashes,
+        controllerPopulation: digest(controllerPopulationContract)
+      }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedControllerComposition).qualified, false,
+    're-signing a mixed-controller roster cannot bypass the canonical controller-population topology');
+
+  const forgedClassRoster = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const classRosterContract = {
+      ...cell.sampleEvidence.classRosterContract,
+      supportedClassIds: cell.sampleEvidence.classRosterContract.supportedClassIds.slice(1)
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      classRosterContract,
+      artifactHashes: {
+        ...cell.sampleEvidence.artifactHashes,
+        classRoster: digest(classRosterContract)
+      }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedClassRoster).qualified, false,
+    'a re-signed class roster with a missing supported class must fail canonical class/roster validation');
 
   const forgedNonBinarySummary = cells.map((cell, index) => {
     if (index !== 0) return cell;
