@@ -625,6 +625,23 @@ function makeModelSelectionEvidence(overrides = {}) {
     receiptSha256: selectionEvidence.receiptSha256
   }), error => error.code === 'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING',
   'the sample-evidence handoff must fail closed when the root-row digest is missing');
+
+  const staleRoster = {
+    ...classRosterContract,
+    rosterManifestSha256: 'e'.repeat(64)
+  };
+  const staleRosterSelection = makeModelSelectionEvidence({
+    classRosterContract: staleRoster,
+    classRosterContractSha256: digest(staleRoster)
+  });
+  const validBindingProbe = makeEvidenceRow(0);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    modelSelectionEvidence: staleRosterSelection
+  }), error => error.code === 'WPR_V2_MODEL_SELECTION_CLASS_ROSTER_MISMATCH',
+  'a separately re-signed model-selection receipt cannot substitute a different class/roster contract');
 }
 
 const calibrationArtifact = {
