@@ -1693,6 +1693,8 @@ function validateCellEvidence(input) {
       a.observationId.localeCompare(b.observationId));
     const auditSha256 = digest(canonicalAudit);
     const nonBinaryOutcomeSummary = {
+      schema: cell.sampleEvidence.nonBinaryOutcomeSummary.schema,
+      binaryOutcomeCount: cell.predictionAudit.length,
       drawOutcomeCount: canonicalAudit.filter(row => row.outcomeType === 'draw').length,
       otherNonBinaryOutcomeCount: canonicalAudit.filter(row => row.outcomeType === 'non_binary').length,
       totalNonBinaryOutcomeCount: canonicalAudit.length,
