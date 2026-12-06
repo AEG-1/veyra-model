@@ -907,6 +907,8 @@ function makeEvidenceRow(index, overrides = {}) {
     const bootstrap = {
       schema: 'veyra.wpr.v2.bootstrap_receipt.v1',
       method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+      rngSchema: 'sha256_prefix_mulberry32_v1',
+      epsilon: calibratedMetrics.probabilityAudit.epsilon,
       missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
       seed: bootstrapSeed,
       replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
