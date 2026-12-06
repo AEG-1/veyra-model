@@ -18,7 +18,7 @@
   },
   "modularSource": {
     "moduleCount": 74,
-    "sourceBytes": 2108093,
+    "sourceBytes": 2111945,
     "moduleRegistryPath": "build/module-registry.json",
     "integrityChecks": "74/74 passed in PR #25 final-head run 47482433140 and post-merge main run 47482480986",
     "inferenceRefactorEquivalence": "passed"
@@ -132,7 +132,7 @@
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
     "registeredModules": 74,
-    "registeredSourceBytes": 2081727,
+    "registeredSourceBytes": 2194281,
     "monolithicEngineImported": false,
     "fullTrainingAndWprReceiptsCommitted": false,
     "generatedDistCommitted": false,
