@@ -21,7 +21,7 @@ assert.deepEqual(R190.skills['Judgment Bash'].modes, ['team', '5v5']);
 assert.equal(R190.skills['Judgment Bash'].rosterCombatantsPerSide, 5);
 assert.deepEqual(R190.skills['Judgment Bash'].supportedCurrentResourceValues, [25, 50, 75, 100]);
 assert.equal(R190.skills['Judgment Bash'].resourceMax, 100);
-assert.equal(R190.scope.strictZeroMeterFiveVFivePairs, 0);
+assert.equal(R190.scope.strictZeroMeterFiveV5Pairs, 0);
 
 // R188 is a separate solo exception: Oath=0 only, on an exact 1v1 roster.
 assert.equal(R188.skills['Judgment Bash'].mode, 'solo');
