@@ -1492,6 +1492,31 @@ function validateCellEvidence(input) {
   assert.equal(gate.qualifyWprMatrixV2(missingSplitManifest).qualified, false,
     'each matrix cell must carry the exact split manifest used for its cell-level validation');
 
+  // Re-sign an enlarged final-test partition and its outer evidence binding.
+  // The matrix must reject an unattested extra cluster even though all hashes
+  // are internally consistent and the manifest digest has been recomputed.
+  const forgedSplitInventory = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { sha256: ignoredSha, ...splitCore } = cell.splitManifest;
+    const forgedCore = {
+      ...splitCore,
+      finalTestClusters: [...splitCore.finalTestClusters, 'unobserved-final-test-cluster'].sort()
+    };
+    const splitManifest = {
+      ...forgedCore,
+      sha256: gate.finalSplitManifestSha256V2(forgedCore)
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      splitManifestSha256: splitManifest.sha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, splitManifest, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedSplitInventory).qualified, false,
+    'matrix verification must reject an internally re-hashed split manifest with an unobserved final-test cluster');
+
   const forgedNonBinarySummary = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const sampleEvidence = {
