@@ -4,7 +4,7 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, all six controller-composition cells and actor-information authority, data/control flows, trust boundaries, artifact contracts, terminal-outcome accounting, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
 ## Current implementation audit — Plan 06 §9 completion claims
 
@@ -40,7 +40,7 @@ No WPR model has been trained or calibrated for confirmatory use; no final holdo
 - This receipt-body hardening was developed in [PR #106](https://github.com/AEG-1/veyra-model/pull/106), which is now closed as superseded after its four changes were incorporated into PR #104. The consolidated head contains the nested receipt revalidation and adversarial canary; its full CI passed in [run #47604526766](https://github.com/AEG-1/veyra-model/actions/runs/47604526766).
 - The current consolidated code head `374b863377c98d06500426e063cac2c91b831656` passed [run #47604526766](https://github.com/AEG-1/veyra-model/actions/runs/47604526766): all 74 registered identities, deterministic builds/generated outputs, full registered smoke/equivalence suite including receipt-body tampering, synthetic scale profile and fail-closed release build. A later status-only PR-head update is being revalidated in run [#47604900645](https://github.com/AEG-1/veyra-model/actions/runs/47604900645).
 - The consolidated head measured 10.832 ms/replicate at 20,000 outcomes versus the PR #85 baseline of 83.159 ms (7.68×), and 16.773 ms at 40,000 versus 164.041 ms (9.78×). For 200,000 outcomes / 20,000 roots / 20,000 replicates, projections are 0.26 hours/cell by two-point empirical scaling and 0.47 hours/cell by linear planning reference (1.54 and 2.80 hours across six cells). These are in-memory synthetic planning estimates only, not observed full-scale runtimes or qualification evidence.
-- Alternative #102 failed its six-cell matrix-evidence canary in [run #47601693748](https://github.com/AEG-1/veyra-model/actions/runs/47601693748). The historical WPR feature stack (#62, #80, #81, #83, #84, #85, #86, #87, #89, #90, #91, #94, #95, #96, #97), overlapping evaluator proposals (#93, #102, #106, #108), and earlier architecture/integration proposals (#82, #98, #99, #101, #103) are now closed as superseded by #104. PR #104 is the sole canonical open WPR integration lane. Do not recreate competing merge lanes.
+- Alternative #102 failed its six-cell matrix-evidence canary in [run #47601693748](https://github.com/AEG-1/veyra-model/actions/runs/47601693748). The historical WPR feature stack (#62, #80, #81, #83, #84, #85, #86, #87, #89, #90, #91, #94, #95, #96, #97), overlapping evaluator proposals (#93, #102, #106, #108), and earlier architecture/integration proposals (#82, #98, #99, #101, #103) are now closed as superseded by #104. PR #104 remains the sole main-based integration lane. PR #113 and its child PR #117 are stacked contract-hardening review changes targeted at #104, not separate mainline integrations. Do not recreate competing merge lanes.
 - A final regression now explicitly rejects a normalized clipped `p` that does not equal the clipping implied by `unclippedP`, alongside the existing malformed `unclippedP`, flag-type, false-clipping and already-clipped normalization canaries. Its consolidated-head workflow is [#47605246645](https://github.com/AEG-1/veyra-model/actions/runs/47605246645) (in progress at this status update).
 - No Plan 06 Annex A threshold, six-cell population definition, sample floor, class floor, split rule, calibration protocol, whole-root bootstrap law, confidence level, Holm adjustment or release control has changed.
 
@@ -48,20 +48,13 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-The consolidated evaluator now requires a versioned, content-addressed
-`nonBinaryOutcomeAudit` per cell (an explicit empty array when none occurred).
-It binds source outcome/reason, observation identity, terminal-outcome digest,
-root cluster/hash and ten frozen cell artifacts, deriving separate draw and
-other non-binary counts. These records are not scored as binary outcomes and
-do not enter metric, class-floor, subgroup or bootstrap inputs.
+PR #113 on the consolidated #104 branch establishes the explicit per-cell non-binary audit, source-result/category agreement, decisive-record rejection, one-to-one root-hash/root-cluster identity, per-cell binary/non-binary matrix counts and adversarial canaries. Non-binary observations remain outside binary metrics, class floors, subgroup scoring and bootstrap input; counts are derived, not caller-entered.
 
-The six-cell matrix independently recomputes the audit and summary, checks the
-combined final-test root inventory, and reports each cell's decisive binary
-denominator alongside draw and other non-binary counts. Hardening canaries now
-cover source/category mismatch, decisive-row injection, duplicate IDs,
-root-hash/cluster aliases, matrix count output and receipt tampering. This is
-evaluator engineering only: no pinned dataset or final holdout was opened or
-scored, and no qualification is claimed.
+The current child review lane, PR #117 (stacked on the current PR #113 head), carries that contract through the exact final-test split. Each cell evaluation exposes the validated split-manifest body, and the six-cell matrix independently checks that its final-test cluster/root lists equal the union of decisive binary and non-binary observations. The synthetic matrix fixture has one draw and one other non-binary outcome on separate roots: binary count remains 200,000, binary root count remains 20,000, and complete final-test root/cluster inventory becomes 20,002.
+
+The row schema also binds observation ID and source reason to matching fields inside the terminal-outcome record. The row's source outcome must agree with the terminal result and draw/non-binary classification. Re-signed matrix canaries cover reason mismatch, observation-ID mismatch, classification mismatch, foreign root/cluster membership, missing split manifest and an internally re-hashed split inventory containing an unobserved final-test cluster.
+
+This is evaluator/receipt engineering only. It does not establish target-population outcome counts, open the pinned dataset, score a final holdout or qualify WPR. No model was trained or confirmatorily calibrated. Content hashes establish integrity, not source authenticity; Gate D remains separate. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain unchanged.
 
 ## Evidence-tier scheduling
 
