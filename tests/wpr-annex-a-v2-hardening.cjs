@@ -1685,9 +1685,17 @@ function validateCellEvidence(input) {
 
   function resignNonBinaryAuditCell(cell, audit) {
     const auditSha256 = digest(audit);
+    const nonBinaryOutcomeSummary = {
+      drawOutcomeCount: audit.filter(row => row.outcomeType === 'draw').length,
+      otherNonBinaryOutcomeCount: audit.filter(row => row.outcomeType === 'non_binary').length,
+      totalNonBinaryOutcomeCount: audit.length,
+      nonBinaryRootClusterCount: new Set(audit.map(row => row.cluster)).size,
+      auditSha256
+    };
     const sampleEvidence = {
       ...cell.sampleEvidence,
       nonBinaryOutcomeAudit: audit,
+      nonBinaryOutcomeSummary,
       nonBinaryOutcomeAuditSha256: auditSha256
     };
     sampleEvidence.metricEvidenceBindingSha256 =
@@ -1695,6 +1703,7 @@ function validateCellEvidence(input) {
     return {
       ...cell,
       nonBinaryOutcomeAudit: audit,
+      nonBinaryOutcomeSummary,
       nonBinaryOutcomeAuditSha256: auditSha256,
       sampleEvidence
     };
