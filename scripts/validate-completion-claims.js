@@ -46,7 +46,7 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
 }
 
 function isSafeReceiptPath(value) {
-  if (typeof value !== 'string' || !value.trim() || value.includes('\\0') || path.isAbsolute(value)) return false;
+  if (typeof value !== 'string' || !value.trim() || value.includes(String.fromCharCode(0)) || path.isAbsolute(value)) return false;
   const segments = value.split(/[\\/]+/);
   return segments.every(segment => segment && segment !== '.' && segment !== '..');
 }
