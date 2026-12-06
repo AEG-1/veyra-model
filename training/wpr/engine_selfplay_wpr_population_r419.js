@@ -2055,6 +2055,7 @@
           rawProbabilityWasClipped: original.rawP < 1e-6 || original.rawP > 1 - 1e-6,
           rootSha256: normalizedRootSha256, featureVectorSha256: original.featureVectorSha256,
           terminalOutcomeSha256: original.terminalOutcomeSha256,
+          artifactHashes: Object.freeze({ ...original.artifactHashes }),
           artifactIdentitySha256: canonicalSha(normalizeV2ArtifactHashBundle(original.artifactHashes)),
           rowPopulationContractSha256: verifiedPopulationDomain.sha256,
           rowClassRosterContractSha256: canonicalSha(normalizedClassRosterContract),
@@ -2183,6 +2184,7 @@
         cluster: row.cluster,
         rootSha256: row.rootSha256,
         terminalOutcomeSha256: row.terminalOutcomeSha256,
+        artifactHashes: row.artifactHashes,
         artifactIdentitySha256: row.artifactIdentitySha256,
         rowPopulationContractSha256: row.rowPopulationContractSha256,
         rowClassRosterContractSha256: row.rowClassRosterContractSha256,
@@ -2927,7 +2929,7 @@
           calibrationCore.calibrationInitialStateHashes,
           classRosterContract,
           sample.artifactHashes,
-          sample.populationDomainContract
+          sample.populationDomainContract.contract
         );
         if (verifiedSplit.sha256 !== sample.splitManifestSha256
             || !sameArray(verifiedSplit.finalTestClusters, completeHoldoutClusters)
@@ -2956,8 +2958,11 @@
             || ![0,1].includes(row.y) || typeof row.cluster !== 'string' || !row.cluster.trim()
             || !isV2Sha256(row.rootSha256) || !isV2Sha256(row.rowSha256)
             || !isV2Sha256(row.terminalOutcomeSha256)
-            || canonicalSha(validateClassRosterContractV2(row.classRosterContract)) !== canonicalSha(classRosterContract)
-            || canonicalSha(validateClassRosterContractV2(row.classRosterContract)) !== sample.artifactHashes.classRosterContract
+            || canonicalSha(normalizeV2ArtifactHashBundle(row.artifactHashes))
+              !== canonicalSha(normalizeV2ArtifactHashBundle(sample.artifactHashes))
+            || row.artifactIdentitySha256 !== canonicalSha(normalizeV2ArtifactHashBundle(sample.artifactHashes))
+            || row.rowPopulationContractSha256 !== populationDomainContract.sha256
+            || row.rowClassRosterContractSha256 !== canonicalSha(classRosterContract)
             || !Number.isFinite(row.rawUnclippedProbability) || row.rawUnclippedProbability < 0
             || row.rawUnclippedProbability > 1
             || !Number.isFinite(row.calibratedUnclippedProbability) || row.calibratedUnclippedProbability < 0
