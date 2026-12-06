@@ -61,6 +61,16 @@ The six evaluation cells are the Cartesian product of two modes and three contro
 | Engine + game-managed teammates vs Defense AI | VEYRA controls one actor; teammate and opposing decisions remain owned by their game-managed controllers | Mode, controlled actor/side, teammate-controller identity, Defense AI identity/version, roster contract, simulator and VEYRA policy hashes | Teammate actions/inventories are not VEYRA decisions and cannot be fabricated from the controlled actor's inventory |
 | Engine vs Engine | Each side is controlled by its own frozen VEYRA policy instance | Mode, side-specific policy identity/version, actor/side assignments, roster contract, simulator and configuration hashes | Maintain separate actor-bound state, policy hashes and action traces for each side; mirrored seats remain paired observations under one independent initial-state root |
 
+The WPR population-domain contract fixes the roster-controller composition by mode as follows:
+
+| Population cell | 1v1 controller counts (ally vs enemy) | 5v5 controller counts (ally vs enemy) |
+|---|---|---|
+| Engine vs Defense AI | 1 Engine vs 1 game-managed defender | 5 Engine vs 5 game-managed defenders |
+| Engine + game-managed teammates vs Defense AI | 1 Engine + 0 game-managed teammates vs 1 game-managed defender; the teammate-controller identity remains bound even with no teammate slots | 1 Engine + 4 game-managed teammates vs 5 game-managed defenders |
+| Engine vs Engine | 1 Engine vs 1 Engine | 5 Engine vs 5 Engine |
+
+These are controller-slot counts, not alive-unit counts. The starting-alive counts are bound separately and may describe a partial-alive state without changing the roster/controller contract. WPR must reject a population receipt whose counts, mode or controller identities do not match its declared cell.
+
 Each configuration applies independently in 1v1 and 5v5. The population contract must identify the controller assignment for every actor relevant to the match; generic labels such as `Engine`, `AI` or `teammate` are insufficient to reconstruct provenance.
 
 ### Decision-time information ownership
