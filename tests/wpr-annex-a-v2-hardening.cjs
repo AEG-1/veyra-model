@@ -842,8 +842,12 @@ function validateCellEvidence(input) {
   }), error => error.code === 'WPR_V2_MODEL_SELECTION_ARTIFACT_IDENTITIES_MISMATCH',
   'a re-signed model-selection receipt cannot substitute a Plan §7.1 simulator identity');
   const alteredSelectionDataManifest = makeModelSelectionEvidence({
-    artifactHashes: { ...artifactHashes, dataManifest: '9'.repeat(64) }
+    artifactHashes: { ...artifactHashes, dataManifest: 'a'.repeat(64) }
   });
+  assert.notEqual(alteredSelectionDataManifest.artifactHashes.dataManifest, artifactHashes.dataManifest);
+  assert.equal(alteredSelectionDataManifest.receiptSha256,
+    gate.modelSelectionEvidenceSha256V2(alteredSelectionDataManifest),
+    'the data-manifest substitution canary must carry a correctly re-signed model-selection receipt');
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
