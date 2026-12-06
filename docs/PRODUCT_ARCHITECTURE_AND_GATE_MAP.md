@@ -1,4 +1,4 @@
-# VEYRA product architecture and gate map
+| WPR | Consolidated Annex A v2 evaluator and Plan 06 release architecture are under the current parent review in PR #113 (dependent chain #120 → #122 with child #124 → #121). The evaluator implements per-cell metrics, subgroup checks, split/root inventories, bootstrap receipts and matrix validation. | Parent head c8a0c212104c0db15ff1452b13dfed598d2d9421 had passing modular run #47607883741; newer parent-head run #47614245805 was still in progress at this snapshot. PR #120's exact head failed source-integrity validation. PR #122's latest head passed run #47611394510 but remains under §7.1 receipt-crosswalk review; PR #124's shared-ancestry correction remains under validation; PR #121's earlier success is on a pre-crosswalk base. Split/model-selection/calibration receipt identity propagation is still INCOMPLETE, and shared-cluster ancestry remains an integration blocker. These are tooling/evaluator changes only: no WPR fitting, final-holdout score, qualification or gate pass is claimed |
 
 **Authority:** [Operating Plan 06](../PLAN.md), locked SHA-256 `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`. This document is an implementation-facing interpretation of Plan 06 §§4–5. It introduces no new qualification route, threshold, evidence tier, population, production permission, or dependency.
 
@@ -51,6 +51,8 @@ The modular build dependency graph is source-controlled by `build/module-registr
 6. **Runtime transport owns side effects.** A selected action is not an accepted action. Only the appropriate response/event provenance can establish acceptance. Ambiguous transport outcomes require a fresh state read before any retry.
 7. **UI owns presentation.** It can display readiness and expose Start/Stop/one-tick affordances. It cannot certify server legality, actor identity, inventory, acceptance or a release gate.
 
+The exact exported entry points, input/output ownership and implementation maturity for these logical boundaries are mapped in [Implementation API bindings and maturity](IMPLEMENTATION_API_BINDINGS.md). That companion explicitly distinguishes an implemented local software interface from a complete, source-authenticated or production-qualified contract.
+
 ## 3. Interface and artifact contracts
 
 The following are logical minimum contracts derived from Plan 06 and the existing module boundaries. They do not imply that every existing call currently serializes a single shared schema. Where an implementation does not yet produce a required field or independently reproducible artifact, the corresponding evidence remains incomplete.
@@ -58,7 +60,7 @@ The following are logical minimum contracts derived from Plan 06 and the existin
 | Contract | Required bound information | Validation / failure behavior |
 |---|---|---|
 | Engine identity | Engine/source revision; canonical rules/data hashes; simulator/build identity; relevant module registry identity | A mismatched or unregistered dependency blocks reproducible evaluation/build |
-| Population contract | One of the six exact mode/controller cells; roster/class scope; opponent/controller policy identity; configuration and simulator identity | Reject unsupported or mixed cells; never pool populations |
+| Population contract | One of the six exact population/mode cells; candidate, opponent and optional teammate policy identities; simulator version; source/label/seed protocol; controller counts and starting-alive counts | validatePopulationDomain hashes the canonical population/controller-domain payload. It does not hash the class-roster manifest or the full Plan §7.1 artifact bundle; class/roster identity remains separate. Reject unsupported or mixed cells; never pool populations |
 | Decision root | Actor and side; decision/turn/phase identity; full roster/state snapshot; explicit known/unknown values; native scheduler context; root ancestry/cluster and seed; population context | Missing or inconsistent decision-time facts leave the root incomplete and outside qualifying denominators |
 | Legal-action set | Root ID/digest; complete candidate inventory; per-action actor, skill/action kind, resource/cost, target/recipient set, slot/mode/availability conditions; evidence origin; completeness status | Compare exact multiplicities; record missing, extra, duplicate and unverified siblings separately; incomplete sets are quarantined |
 | Observation and feature vector | Actor-observable source fields only; explicit feature schema/version/hash; value provenance; root/action binding | Unknown/private/future fields remain excluded from policy features; schema or digest mismatch rejects the row |
