@@ -1510,6 +1510,77 @@ function validateCellEvidence(input) {
   assert.equal(rawMetrics.calibrationFitConverged, true);
   assert.equal(calibratedMetrics.calibrationFitConverged, true);
 
+  // Exercise the public cell validator with a complete synthetic fixture at
+  // the actual Plan 06 Annex A floors. This is evaluator test coverage only:
+  // it is not a qualification run, model fit, or final-holdout result.
+  {
+    const publicRows = predictionAudit.map(row => {
+      const features = { rawProbability: row.rawUnclippedProbability };
+      const terminalOutcome = {
+        result: row.y === 1 ? 'ally' : 'enemy',
+        decisive: true,
+        outcomeId: row.observationId
+      };
+      const fullRow = {
+        observationId: row.observationId,
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        y: row.y,
+        p: row.calibratedEvaluatedProbability,
+        unclippedP: row.calibratedUnclippedProbability,
+        probabilityWasClipped: row.calibratedProbabilityWasClipped,
+        rawP: row.rawUnclippedProbability,
+        cluster: row.cluster,
+        classId: row.classId,
+        classRosterContract,
+        populationDomainContract: domainContract,
+        subgroupDimensions: {
+          classId: row.classId,
+          rosterSize: 1,
+          aliveCount: { ally: 1, enemy: 1 },
+          controllerCounts: {
+            ally: { engine: 1, gameAi: 0, player: 0 },
+            enemy: { engine: 0, gameAi: 1, player: 0 }
+          },
+          supportedState: 'standard'
+        },
+        rootSha256: row.rootSha256,
+        features,
+        featureVectorSha256: digest(features),
+        terminalOutcome,
+        terminalOutcomeSha256: digest(terminalOutcome),
+        artifactHashes: { ...artifactHashes }
+      };
+      fullRow.rowSha256 = gate.finalHoldoutRowSha256V2(fullRow);
+      return fullRow;
+    });
+    const publicCell = gate.validateWprCellEvidenceV2({
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      rows: publicRows,
+      splitManifest: makeSplitManifest(publicRows),
+      frozenModel,
+      artifactHashes,
+      calibrationBinding,
+      evaluationManifest,
+      modelSelectionEvidence: makeModelSelectionEvidence(),
+      populationDomainContract: domainContract,
+      classRosterContract,
+      supportedClassIds: classRosterContract.supportedClassIds,
+      nonBinaryOutcomeAudit: []
+    });
+    assert.equal(publicCell.outcomeCount, 200000);
+    assert.equal(publicCell.rootClusterCount, 20000);
+    assert.equal(publicCell.classEvidence.length, 12);
+    assert.equal(publicCell.classEvidence.every(row => row.pass), true);
+    assert.equal(publicCell.splitManifest.artifactHashes.populationContract, artifactHashes.populationContract);
+    assert.equal(publicCell.splitManifest.populationDomainContract.populationId, 'engine_vs_defense_ai');
+    assert.equal(publicCell.calibrationBinding.classRosterContract.scope, 'global_supported_class_universe');
+    assert.equal(publicCell.modelSelectionEvidence.receiptEvidence.artifactHashes.dataManifest,
+      artifactHashes.dataManifest);
+    assert.equal(publicCell.rows.length, 200000);
+  }
+
   const artifactHashes = {
     engine: digest('matrix-engine'), policy: digest('matrix-policy'),
     featureSchema: digest('matrix-feature-schema'), simulator: digest('matrix-simulator')
