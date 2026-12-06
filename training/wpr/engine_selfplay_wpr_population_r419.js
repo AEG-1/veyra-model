@@ -2294,10 +2294,18 @@
       const audit = cell?.predictionAudit;
       const rawMetrics = cell?.rawMetrics;
       const calibratedMetrics = cell?.calibratedMetrics;
+      const invalidArtifactHashKeys = V2_REQUIRED_ARTIFACT_HASHES
+        .filter(key => !isV2Sha256(sample?.artifactHashes?.[key]));
       if (!isRecord(sample) || sample.status !== 'valid'
           || !isV2Sha256(sample.bootstrapReceiptSha256)
           || !isV2Sha256(sample.modelSelectionReceiptSha256)
           || !isV2Sha256(sample.modelSelectionRootRowsSha256)
+          || !isRecord(sample.modelSelectionEvidence)
+          || sample.modelSelectionEvidence.receiptSha256 !== sample.modelSelectionReceiptSha256
+          || sample.modelSelectionEvidence.rootRowsSha256 !== sample.modelSelectionRootRowsSha256
+          || invalidArtifactHashKeys.length > 0
+          || sample.frozenModelSha256 !== sample.artifactHashes?.wpr
+          || sample.featureSchemaSha256 !== sample.artifactHashes?.featureSchema
           || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
           || !Array.isArray(audit) || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
           || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
@@ -2308,6 +2316,21 @@
           || canonicalSha(sample.classEvidence) !== sample.classEvidenceSha256
           || metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample)
             !== sample.metricEvidenceBindingSha256) {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
+      try {
+        const verifiedModelSelection = validateWprModelSelectionEvidenceV2(sample.modelSelectionEvidence, {
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          frozenModel: { modelSha256: sample.artifactHashes.wpr },
+          artifactHashes: sample.artifactHashes
+        });
+        if (verifiedModelSelection.receiptSha256 !== sample.modelSelectionReceiptSha256
+            || verifiedModelSelection.rootRowsSha256 !== sample.modelSelectionRootRowsSha256) {
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        }
+      } catch {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
 
