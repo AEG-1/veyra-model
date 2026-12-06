@@ -84,6 +84,54 @@ const domainContract = {
   startingAliveCounts: { ally: 1, enemy: 1 }
 };
 const domain = gate.validatePopulationDomain(domainContract);
+const TEST_SUPPORTED_CLASS_IDS = [
+  'Archer','Assassin','Berserker','Cleric','Grand Mage','Hunter','Inquisitor',
+  'Mage','Magic Knight','Paladin','Saint','Warrior'
+];
+function makeClassRosterContract(matchMode) {
+  return {
+    schema: 'veyra.wpr.v2.class_roster_contract.v1',
+    matchMode,
+    rosterSlotsPerSide: matchMode === '1v1' ? 1 : 5,
+    supportedClassIds: TEST_SUPPORTED_CLASS_IDS.slice().sort()
+  };
+}
+const defaultClassRosterContract = makeClassRosterContract('1v1');
+function makePopulationContractForCell(populationId, matchMode) {
+  const slots = matchMode === '1v1' ? 1 : 5;
+  const policyConfigSha256 = digest({ policyId: 'matrix-candidate', populationId, matchMode });
+  const opponentPolicyId = populationId === 'engine_vs_engine' ? 'matrix-candidate' : 'matrix-opponent';
+  const opponentPolicyConfigSha256 = digest({ policyId: opponentPolicyId, populationId, matchMode });
+  const teammatePolicy = populationId === 'engine_plus_game_ai_teammates_vs_defense_ai';
+  const ally = populationId === 'engine_vs_defense_ai'
+    ? { engine: slots, gameAi: 0, player: 0 }
+    : populationId === 'engine_plus_game_ai_teammates_vs_defense_ai'
+      ? { engine: 1, gameAi: slots - 1, player: 0 }
+      : { engine: slots, gameAi: 0, player: 0 };
+  const enemy = populationId === 'engine_vs_engine'
+    ? { engine: slots, gameAi: 0, player: 0 }
+    : { engine: 0, gameAi: slots, player: 0 };
+  return {
+    schema: 'veyra.wpr.population_domain.r419.v1',
+    populationId, matchMode,
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId: 'matrix-candidate',
+    policyVersion: 'r1',
+    policyConfigSha256,
+    simulatorVersion: 'matrix-sim-r1',
+    opponentPolicyId,
+    opponentPolicyVersion: 'r1',
+    opponentPolicyConfigSha256,
+    teammatePolicyId: teammatePolicy ? 'matrix-game-ai-teammate' : null,
+    teammatePolicyVersion: teammatePolicy ? 'r1' : null,
+    teammatePolicyConfigSha256: teammatePolicy
+      ? digest({ teammatePolicy: 'matrix-game-ai-teammate', populationId, matchMode }) : null,
+    controllerCounts: { ally, enemy },
+    startingAliveCounts: { ally: slots, enemy: slots }
+  };
+}
 function makeRollouts(prefix) {
   return Array.from({ length: 20 }, (_, index) => {
     const clusterIndex = Math.floor(index / 2);
@@ -445,7 +493,8 @@ const artifactHashes = {
   featureSchema: digest(['rawProbability']),
   simulator: '5'.repeat(64),
   opponentPolicy: '6'.repeat(64),
-  populationContract: '7'.repeat(64),
+  populationContract: domain.sha256,
+  classRosterContract: gate.classRosterContractSha256V2(defaultClassRosterContract),
   configuration: '8'.repeat(64),
   dataManifest: '9'.repeat(64),
   calibration: 'd'.repeat(64)
@@ -511,13 +560,13 @@ const calibrationArtifact = {
   regularization: 0.03,
   calibrationSha256: artifactHashes.calibration
 };
-function makeCalibrationBinding() {
+function makeCalibrationBinding(populationContractSha256 = artifactHashes.populationContract) {
   const core = {
     schema: 'veyra.wpr.population_calibration_binding.r419.v3',
     modelSha256: artifactHashes.wpr,
     trainingRowsSha256: 'e'.repeat(64),
     featureNamesSha256: artifactHashes.featureSchema,
-    populationContractSha256: artifactHashes.populationContract,
+    populationContractSha256,
     modelTrainingInitialStateClusters: evidenceTrainingClusters,
     modelTrainingInitialStateHashes: modelTrainingInitialStateHashes,
     calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
@@ -551,6 +600,7 @@ function makeSplitManifest(rows, overrides = {}) {
     modelSelectionRootHashes: modelSelectionInitialStateHashes,
     calibrationRootHashes: calibrationInitialStateHashes,
     finalTestRootHashes: [...new Set(rows.map(row => row.rootSha256))].sort(),
+    artifactHashes: { ...artifactHashes },
     ...overrides
   };
   return { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
@@ -593,8 +643,13 @@ function validateCellEvidence(input) {
     ? input.modelSelectionEvidence : makeModelSelectionEvidence();
   const nonBinaryOutcomeAudit = Object.hasOwn(input, 'nonBinaryOutcomeAudit')
     ? input.nonBinaryOutcomeAudit : [];
-  const { modelSelectionEvidence: ignoredEvidence, nonBinaryOutcomeAudit: ignoredNonBinary, ...rest } = input;
-  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence, nonBinaryOutcomeAudit });
+  const populationContract = Object.hasOwn(input, 'populationContract')
+    ? input.populationContract : domain.contract;
+  const classRosterContract = Object.hasOwn(input, 'classRosterContract')
+    ? input.classRosterContract : defaultClassRosterContract;
+  return gate.validateWprCellEvidenceV2({
+    ...input, populationContract, classRosterContract, modelSelectionEvidence, nonBinaryOutcomeAudit
+  });
 }
 
 // Initial-state hashes identify bytes, not case-sensitive spellings. Every
@@ -615,7 +670,8 @@ function validateCellEvidence(input) {
     trainingRootHashes: ['1'.repeat(64)],
     modelSelectionRootHashes: ['2'.repeat(64)],
     calibrationRootHashes: ['3'.repeat(64)],
-    finalTestRootHashes: ['4'.repeat(64)]
+    finalTestRootHashes: ['4'.repeat(64)],
+    artifactHashes
   };
   function rejectSplit(core, code) {
     const manifest = { ...core, sha256: gate.finalSplitManifestSha256V2(core) };
@@ -626,7 +682,8 @@ function validateCellEvidence(input) {
       core.trainingRootHashes,
       core.modelSelectionClusters,
       core.modelSelectionRootHashes,
-      core.calibrationRootHashes
+      core.calibrationRootHashes,
+      artifactHashes
     ), error => error.code === code);
   }
 
@@ -661,6 +718,42 @@ function validateCellEvidence(input) {
 
 {
   const validBindingProbe = makeEvidenceRow(0);
+  const wrongPopulationDomain = makePopulationContractForCell('engine_vs_engine', '1v1');
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    populationContract: wrongPopulationDomain
+  }), error => error.code === 'WPR_V2_POPULATION_CONTRACT_IDENTITY_MISMATCH',
+  'a different controller-population payload must not validate against this cell');
+
+  const wrongClassRosterContract = { ...defaultClassRosterContract, rosterSlotsPerSide: 5 };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    classRosterContract: wrongClassRosterContract
+  }), error => error.code === 'WPR_V2_CLASS_ROSTER_CONTRACT_INVALID');
+
+  const wrongSplitArtifacts = makeSplitManifest([validBindingProbe], {
+    artifactHashes: { ...artifactHashes, classRosterContract: 'f'.repeat(64) }
+  });
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: wrongSplitArtifacts, evaluationManifest
+  }), error => error.code === 'WPR_V2_SPLIT_MANIFEST_ARTIFACT_MISMATCH');
+
+  const wrongRowRosterIdentity = makeEvidenceRow(2, {
+    artifactHashes: { ...artifactHashes, classRosterContract: 'f'.repeat(64) }
+  });
+  wrongRowRosterIdentity.rowSha256 = gate.finalHoldoutRowSha256V2(wrongRowRosterIdentity);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [wrongRowRosterIdentity], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([wrongRowRosterIdentity]), evaluationManifest
+  }), error => error.code === 'WPR_V2_ROW_ARTIFACT_MISMATCH');
+
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
@@ -1177,7 +1270,8 @@ function validateCellEvidence(input) {
       featureSchema: digest({ artifact: 'nonbinary-features' }),
       simulator: digest({ artifact: 'nonbinary-simulator' }),
       opponentPolicy: digest({ artifact: 'nonbinary-opponent' }),
-      populationContract: digest({ artifact: 'nonbinary-population' }),
+      populationContract: domain.sha256,
+      classRosterContract: gate.classRosterContractSha256V2(defaultClassRosterContract),
       configuration: digest({ artifact: 'nonbinary-configuration' }),
       dataManifest: digest({ artifact: 'nonbinary-data' }),
       calibration: digest({ artifact: 'nonbinary-calibration' })
@@ -1258,14 +1352,40 @@ function validateCellEvidence(input) {
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
     const bootstrapSeed = gate.v2BootstrapSeedForCell(populationId, matchMode);
+    const cellPopulationDomain = gate.validatePopulationDomain(makePopulationContractForCell(populationId, matchMode));
+    const cellClassRosterContract = makeClassRosterContract(matchMode);
     const cellArtifactHashes = {
       ...artifactHashes,
+      populationContract: cellPopulationDomain.sha256,
+      classRosterContract: gate.classRosterContractSha256V2(cellClassRosterContract),
       wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
       opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
       populationContract: digest({ populationId, matchMode, artifact: 'population' }),
       configuration: digest({ populationId, matchMode, artifact: 'config' }),
       dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
       calibration: digest({ populationId, matchMode, artifact: 'calibration' })
+    };
+    const cellCalibrationArtifact = {
+      ...calibrationArtifact,
+      calibrationSha256: cellArtifactHashes.calibration
+    };
+    const cellCalibrationCore = {
+      schema: calibrationBinding.schema,
+      modelSha256: cellArtifactHashes.wpr,
+      trainingRowsSha256: calibrationBinding.trainingRowsSha256,
+      featureNamesSha256: artifactHashes.featureSchema,
+      populationContractSha256: cellArtifactHashes.populationContract,
+      modelTrainingInitialStateClusters: calibrationBinding.modelTrainingInitialStateClusters,
+      modelTrainingInitialStateHashes: calibrationBinding.modelTrainingInitialStateHashes,
+      calibrationRowsSha256: calibrationBinding.calibrationRowsSha256,
+      calibrationInitialStateClusters: calibrationBinding.calibrationInitialStateClusters,
+      calibrationInitialStateHashes: calibrationBinding.calibrationInitialStateHashes,
+      calibrationSha256: cellCalibrationArtifact.calibrationSha256
+    };
+    const cellCalibrationBinding = {
+      ...cellCalibrationCore,
+      calibration: cellCalibrationArtifact,
+      bindingSha256: digest(cellCalibrationCore)
     };
     const modelSelectionEvidence = makeModelSelectionEvidence({
       populationId,
@@ -1309,8 +1429,12 @@ function validateCellEvidence(input) {
       artifactHashes: cellArtifactHashes,
       frozenModelSha256: cellArtifactHashes.wpr,
       featureSchemaSha256: artifactHashes.featureSchema,
-      splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
-      calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
+      populationContract: cellPopulationDomain.contract,
+      classRosterContract: cellClassRosterContract,
+      calibrationBinding: cellCalibrationBinding,
+      splitManifest: null,
+      splitManifestSha256: null,
+      calibrationBindingSha256: cellCalibrationBinding.bindingSha256,
       modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
       modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
       modelSelectionEvidence,
@@ -1323,6 +1447,23 @@ function validateCellEvidence(input) {
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
+    const cellSplitCore = {
+      trainingClusters: evidenceTrainingClusters,
+      modelSelectionClusters: modelSelectionInitialStateClusters,
+      calibrationClusters: calibrationRootClusters,
+      finalTestClusters: [...new Set(predictionAudit.map(row => row.cluster))].sort(),
+      trainingRootHashes: modelTrainingInitialStateHashes,
+      modelSelectionRootHashes: modelSelectionInitialStateHashes,
+      calibrationRootHashes: calibrationInitialStateHashes,
+      finalTestRootHashes: [...new Set(predictionAudit.map(row => row.rootSha256))].sort(),
+      artifactHashes: cellArtifactHashes
+    };
+    const cellSplitManifest = {
+      ...cellSplitCore,
+      sha256: gate.finalSplitManifestSha256V2(cellSplitCore)
+    };
+    sampleEvidence.splitManifest = cellSplitManifest;
+    sampleEvidence.splitManifestSha256 = cellSplitManifest.sha256;
     const nonBinaryOutcomeAudit = [];
     const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
       binaryRows: predictionAudit,
@@ -1378,6 +1519,52 @@ function validateCellEvidence(input) {
   assert.equal(forgedNonBinaryMatrix.qualified, false,
     'the matrix must derive draw/non-binary counts from the bound terminal-outcome audit');
   assert.equal(forgedNonBinaryMatrix.cells[0].sampleEvidencePass, false);
+
+  const forgedPopulationPayload = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      populationContract: {
+        ...cell.sampleEvidence.populationContract,
+        opponentPolicyVersion: 'forged-controller-population-version'
+      }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedPopulationPayload).qualified, false,
+    'matrix replay must reject a changed controller-population payload after the outer binding is refreshed');
+
+  const forgedClassRosterPayload = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      classRosterContract: { ...cell.sampleEvidence.classRosterContract, rosterSlotsPerSide: 5 }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedClassRosterPayload).qualified, false,
+    'matrix replay must reject a changed class/roster payload after the outer binding is refreshed');
+
+  const forgedSplitArtifactIdentity = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const splitManifest = {
+      ...cell.sampleEvidence.splitManifest,
+      artifactHashes: { ...cell.sampleEvidence.splitManifest.artifactHashes, classRosterContract: 'f'.repeat(64) }
+    };
+    const splitCore = { ...splitManifest };
+    delete splitCore.sha256;
+    splitManifest.sha256 = gate.finalSplitManifestSha256V2(splitCore);
+    const sampleEvidence = { ...cell.sampleEvidence, splitManifest, splitManifestSha256: splitManifest.sha256 };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  assert.equal(gate.qualifyWprMatrixV2(forgedSplitArtifactIdentity).qualified, false,
+    'matrix replay must reject a split manifest whose artifact identity bundle diverges from the cell');
 
   const tamperedModelSelectionReceipt = cells.map((cell, index) => {
     if (index !== 0) return cell;
