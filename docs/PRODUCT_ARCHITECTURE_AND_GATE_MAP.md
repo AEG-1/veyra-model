@@ -51,6 +51,28 @@ The modular build dependency graph is source-controlled by `build/module-registr
 6. **Runtime transport owns side effects.** A selected action is not an accepted action. Only the appropriate response/event provenance can establish acceptance. Ambiguous transport outcomes require a fresh state read before any retry.
 7. **UI owns presentation.** It can display readiness and expose Start/Stop/one-tick affordances. It cannot certify server legality, actor identity, inventory, acceptance or a release gate.
 
+## 2A. Controller topology and actor authority
+
+The six evaluation cells are the Cartesian product of two modes and three controller configurations. The configuration is not descriptive metadata: it determines who owns each decision, which policy/controller identity must be frozen, and which information is authoritative at a decision root.
+
+| Operating configuration | Decision ownership | Required population identity | Boundary that must be enforced |
+|---|---|---|---|
+| Engine vs game-managed Defense AI | The VEYRA-controlled actor's decisions are produced by the frozen Strategic Move policy; opposing behavior is produced by the identified game-managed Defense AI | Mode, controlled actor/side, Defense AI identity/version, roster contract, simulator and policy hashes | The controlled actor's authenticated/declared inventory is authoritative only for that actor. Do not infer the Defense AI's private inventory or hidden state from presentation data |
+| Engine-controlled actor + game-managed teammates vs game-managed Defense AI | VEYRA selects for its controlled actor; teammate and opposing decisions remain owned by their game-managed controllers | Mode, controlled actor/side, teammate-controller identity, Defense AI identity/version, roster contract, simulator and policy hashes | Teammate behavior is simulated/observed under its own controller. Teammate inventories and decisions must not be fabricated from the controlled actor's inventory or attributed to VEYRA |
+| Engine vs Engine | Each side is controlled by its own frozen VEYRA policy instance | Mode, each side's policy identity/version, actor/side assignment, roster contract, simulator and configuration hashes | Keep side-specific policy, actor, state and decision provenance distinct. A mirrored seat is paired evidence under the same initial-state root, not a new independent root |
+
+Each configuration applies independently in 1v1 and 5v5, yielding the six non-poolable population cells. The population contract must identify the actual controller assignment for every actor relevant to the match; a generic label such as `Engine`, `AI` or `teammate` is insufficient to reconstruct attribution.
+
+### Decision-time information ownership
+
+- The root provider constructs a VEYRA legal-action domain only for the actor whose decision is being made, using that actor's decision-time state and authoritative inventory/availability.
+- Game-managed teammate and Defense AI behavior belongs to the simulator/source controller boundary. Its policy identity and observable outputs may be recorded where the protocol permits, but hidden inventory, future events and presentation-only fields are not promoted to decision-time features.
+- In Engine-vs-Engine evaluation, both policy instances use the same canonical mechanics but retain separate actor-bound roots, policy hashes, side assignments and action traces. Shared rules do not imply shared private state or interchangeable decision receipts.
+- Population-level WPR training/evaluation binds the controller composition and frozen policy identities. Calibration or outcomes from one composition cannot be transferred to another, even within the same mode.
+- Paired seat swaps preserve the common initial-state root and record the side/controller permutation explicitly. They do not double the independent-root count.
+
+This decomposition is necessary for the Phase 2 mixed-roster tournament and Phase 5 internal reference panel: the panel must include materially different policy families, including game-managed/Defense AI behavior, rather than counting seed-only variants as independent opponents. It also preserves the Phase 7 rule that only the controlled actor's authoritative inventory is used to derive its candidate request; private teammate/opponent inventories are never inferred.
+
 ## 3. Interface and artifact contracts
 
 The following are logical minimum contracts derived from Plan 06 and the existing module boundaries. They do not imply that every existing call currently serializes a single shared schema. Where an implementation does not yet produce a required field or independently reproducible artifact, the corresponding evidence remains incomplete.
