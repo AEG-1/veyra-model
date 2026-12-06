@@ -958,6 +958,60 @@ function validateCellEvidence(input) {
       'split-draw-observation', 'draw', 'draw', 'terminal_draw', 'split-draw-only-root');
     const splitOther = makeSplitNonBinaryRow(
       'split-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', 'split-other-only-root');
+    // Multiple exact initial-state hashes may share one independent root cluster.
+    // The cross-binary/non-binary inventory must retain all hashes but count one cluster.
+    const sharedCluster = 'shared-derived-root-cluster';
+    const sharedBinaryRows = [
+      makeEvidenceRow(8201, {
+        cluster: sharedCluster,
+        rootSha256: digest({ sharedClusterRoot: 'binary-a' })
+      }),
+      makeEvidenceRow(8202, {
+        cluster: sharedCluster,
+        rootSha256: digest({ sharedClusterRoot: 'binary-b' })
+      })
+    ];
+    const sharedNonBinary = makeSplitNonBinaryRow(
+      'shared-cluster-nonbinary', 'non_binary', 'aborted_terminal',
+      'match_abandoned', sharedCluster);
+    sharedNonBinary.rootSha256 = digest({ sharedClusterRoot: 'non-binary' });
+    sharedNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(sharedNonBinary);
+    const sharedRootHashes = [...new Set([
+      ...sharedBinaryRows.map(row => row.rootSha256),
+      sharedNonBinary.rootSha256
+    ])].sort();
+    assert.throws(() => validateCellEvidence({
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      rows: sharedBinaryRows,
+      nonBinaryOutcomeAudit: [sharedNonBinary],
+      artifactHashes,
+      calibrationBinding,
+      frozenModel,
+      splitManifest: makeSplitManifest(sharedBinaryRows, {
+        finalTestClusters: [sharedCluster],
+        finalTestRootHashes: sharedRootHashes
+      }),
+      evaluationManifest
+    }), error => error.code === 'WPR_V2_SAMPLE_FLOOR_NOT_MET',
+    'distinct initial-state hashes within one shared root cluster must pass provenance and split checks before the expected binary sample-floor rejection');
+
+    // The reverse alias remains invalid: one exact root hash cannot map to two clusters.
+    const crossClusterRootAlias = {
+      ...sharedNonBinary,
+      cluster: sharedCluster + '-forged',
+      rootSha256: sharedBinaryRows[0].rootSha256
+    };
+    crossClusterRootAlias.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossClusterRootAlias);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossClusterRootAlias], {
+      binaryRows: [sharedBinaryRows[0]],
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      artifactHashes,
+      classRosterContract
+    }), error => error.code === 'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH',
+    'the non-binary audit must still reject one exact root hash assigned to a different cluster');
+
     const expectedClusters = [binaryProbe.cluster, splitDraw.cluster, splitOther.cluster].sort();
     const expectedRoots = [binaryProbe.rootSha256, splitDraw.rootSha256, splitOther.rootSha256].sort();
     const completeInput = {
