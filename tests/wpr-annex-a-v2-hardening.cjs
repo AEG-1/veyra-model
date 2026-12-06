@@ -592,7 +592,7 @@ function validateCellEvidence(input) {
   const modelSelectionEvidence = Object.hasOwn(input, 'modelSelectionEvidence')
     ? input.modelSelectionEvidence : makeModelSelectionEvidence();
   const { modelSelectionEvidence: ignoredEvidence, ...rest } = input;
-  return gate.validateWprCellEvidenceV2({ ...rest, modelSelectionEvidence });
+  return gate.validateWprCellEvidenceV2({ nonBinaryOutcomeAudit: [], ...rest, modelSelectionEvidence });
 }
 
 // Initial-state hashes identify bytes, not case-sensitive spellings. Every
