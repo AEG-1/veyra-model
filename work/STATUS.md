@@ -48,18 +48,18 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-The consolidated evaluator now requires a versioned, content-addressed
-`nonBinaryOutcomeAudit` per cell (an explicit empty array when none occurred).
-It binds source outcome/reason, observation identity, terminal-outcome digest,
-root cluster/hash and ten frozen cell artifacts, deriving separate draw and
-other non-binary counts. These records are not scored as binary outcomes and
-do not enter metric, class-floor, subgroup or bootstrap inputs.
+The WPR cell receipt carries a versioned, content-addressed
+`nonBinaryOutcomeAudit` per cell. Draw and other non-binary results stay out
+of binary metric, class-floor, subgroup and bootstrap inputs. The evaluator
+binds source outcome/category/reason, terminal record digest, observation ID,
+root cluster/hash and all ten cell artifacts; it also rejects duplicate
+terminal digests and root-hash/cluster aliases.
 
-The six-cell matrix independently recomputes the audit and summary, checks the
-combined final-test root inventory, and reports each cell's decisive binary
-denominator alongside draw and other non-binary counts. Hardening canaries now
-cover source/category mismatch, decisive-row injection, duplicate IDs,
-root-hash/cluster aliases, matrix count output and receipt tampering. This is
+The matrix receipt now carries exact final-test cluster and root-hash lists
+plus an inventory digest. It reconstructs the union of binary and non-binary
+roots and compares exact membership, not merely a count. Synthetic regression
+coverage adds two non-binary-only roots to the holdout inventory while keeping
+the decisive binary denominator and binary root count unchanged. This remains
 evaluator engineering only: no pinned dataset or final holdout was opened or
 scored, and no qualification is claimed.
 
