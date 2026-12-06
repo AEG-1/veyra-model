@@ -1170,6 +1170,18 @@ function validateCellEvidence(input) {
   // probability rows or enter the Brier/log-loss/bootstrap denominator.
   {
     const binaryRoot = makeEvidenceRow(0);
+    const nonBinaryArtifactHashes = {
+      engine: digest({ artifact: 'nonbinary-engine' }),
+      policy: digest({ artifact: 'nonbinary-policy' }),
+      wpr: digest({ artifact: 'nonbinary-wpr' }),
+      featureSchema: digest({ artifact: 'nonbinary-features' }),
+      simulator: digest({ artifact: 'nonbinary-simulator' }),
+      opponentPolicy: digest({ artifact: 'nonbinary-opponent' }),
+      populationContract: digest({ artifact: 'nonbinary-population' }),
+      configuration: digest({ artifact: 'nonbinary-configuration' }),
+      dataManifest: digest({ artifact: 'nonbinary-data' }),
+      calibration: digest({ artifact: 'nonbinary-calibration' })
+    };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
       const terminalOutcome = { observationId, sourceOutcome, decisive: false };
       const row = {
@@ -1184,7 +1196,7 @@ function validateCellEvidence(input) {
         outcomeType,
         sourceOutcome,
         reasonCode,
-        artifactHashes,
+        nonBinaryArtifactHashes,
         rowSha256: null
       };
       row.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(row);
