@@ -1209,8 +1209,13 @@ function validateCellEvidence(input) {
       matchMode: '1v1', artifactHashes
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_MISSING',
     'the cell evidence boundary must require an explicit non-binary audit, even when empty');
+    const duplicateObservation = {
+      ...nonBinaryRows[0],
+      observationId: binaryRoot.observationId
+    };
+    duplicateObservation.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(duplicateObservation);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
-      { ...nonBinaryRows[0], observationId: binaryRoot.observationId }
+      duplicateObservation
     ], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
       matchMode: '1v1', artifactHashes
