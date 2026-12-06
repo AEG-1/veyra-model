@@ -2191,8 +2191,7 @@
         calibratedEvaluatedProbability: row.p,
         rawProbabilityWasClipped: row.rawProbabilityWasClipped,
         calibratedProbabilityWasClipped: row.probabilityWasClipped,
-        rowSha256: row.rowSha256,
-        classRosterContract: row.classRosterContract
+        rowSha256: row.rowSha256
       })));
       const sampleEvidence = {
         status: 'valid', outcomeCount: evidence.outcomeCount,
