@@ -40,13 +40,13 @@ not be supplied only as manifest declarations.
 
 The model-selection receipt binds the population cell, normalized
 \`populationDomainContract\` body and digest, the complete per-cell artifact
-hash bundle, the explicit \ `classRosterContract\` body/digest, selected frozen
+hash bundle, the explicit \`classRosterContract\` body/digest, selected frozen
 model hash, candidate-model hash set, selection-rule ID, selection-result
 artifact SHA-256, root-row digest, and sorted cluster/root-hash inventories.
 The evaluator independently revalidates that receipt at the cell and matrix
 boundaries. The selected model must be the final frozen WPR model and exact
 root rows must reproduce both manifest inventories. Retain the selection-result
-artifact identified by \ `selectionResultSha256\` for independent review.
+artifact identified by \`selectionResultSha256\` for independent review.
 This receipt binds what was selected; it does not independently replay or
 qualify the candidate-selection algorithm.
 
@@ -117,9 +117,9 @@ The \`artifactHashes\` object binds the ten independent Plan 06 §7.1 identities
 \`configuration\`, and \`dataManifest\`.
 
 \`calibration\` is also bound as additional calibration provenance; it is not a
-substitute for any of the ten Plan identities. The \ `populationContract\`
-hash is the canonical \ `validatePopulationDomain\` digest. The separate
-\ `classRosterContract\` digest is reproduced from the explicit contract body
+substitute for any of the ten Plan identities. The \`populationContract\`
+hash is the canonical \`validatePopulationDomain\` digest. The separate
+\`classRosterContract\` digest is reproduced from the explicit contract body
 described below.
 
 The \`wpr\` hash must equal the frozen model's \`modelSha256\`; the
