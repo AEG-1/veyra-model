@@ -210,6 +210,65 @@ function createCompletionReceiptBytes(name, claim, evidenceRoot, payloadOverride
   return Buffer.from(JSON.stringify(receipt));
 }
 
+function createStatusCompletionReceiptBytes(name, claim, evidenceRoot, includeDiagnosticArtifact = false) {
+  const status = claim.status;
+  assert.ok(['BLOCKED','DEFERRED','NOT_RUN','INCOMPLETE','FAILED'].includes(status));
+  const payload = {
+    status,
+    reasonCode: 'fixture_' + status.toLowerCase(),
+    summary: 'Synthetic non-PASS diagnostic fixture.',
+    evidenceArtifactHashes: {}
+  };
+  if (status === 'BLOCKED') payload.blockerCodes = ['prerequisite_missing'];
+  if (status === 'DEFERRED') {
+    payload.deferReason = 'The evidence work is scheduled for a later cycle.';
+    payload.resumeCondition = 'Explicitly reschedule the deferred work.';
+  }
+  if (status === 'NOT_RUN') payload.notRunReason = 'The owning gate has not been scheduled.';
+  if (status === 'INCOMPLETE') payload.missingEvidence = ['required completion evidence'];
+  if (status === 'FAILED') {
+    payload.failureCode = 'training_interrupted';
+    payload.diagnosticId = 'training-fixture-failure-1';
+  }
+
+  const evidenceArtifacts = [];
+  if (includeDiagnosticArtifact) {
+    const relativePath = `evidence/${name}/status/${status.toLowerCase()}-diagnostic.json`;
+    const bytes = Buffer.from(JSON.stringify({
+      fixture: true,
+      claimName: name,
+      status,
+      diagnosticId: payload.diagnosticId || 'status-fixture-diagnostic'
+    }) + '\\n');
+    const absolutePath = path.join(evidenceRoot, relativePath);
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, bytes);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    evidenceArtifacts.push({ kind: 'status_diagnostic', path: relativePath, sha256 });
+    payload.evidenceArtifactHashes.status_diagnostic = sha256;
+  }
+
+  const evidence = {
+    schema: `veyra.plan06.completion_status_evidence.${name}.${status.toLowerCase()}.v1`,
+    claimName: name,
+    artifactHashes: structuredClone(claim.artifactHashes),
+    payload,
+    payloadSha256: canonicalSha256(payload),
+    evidenceArtifacts
+  };
+  const receipt = {
+    schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
+    claimName: name,
+    value: false,
+    status,
+    planSha256: claim.artifactHashes.plan,
+    engineSha256: claim.artifactHashes.engine,
+    artifactHashes: structuredClone(claim.artifactHashes),
+    evidence
+  };
+  return Buffer.from(JSON.stringify(receipt));
+}
+
 const javascriptRows = registry.modules.filter(row => row.type === 'js');
 const nonJavaScriptRows = registry.modules.filter(row => row.type !== 'js');
 const sumModuleBytes = rows => rows.reduce((sum, row) => sum + row.bytes, 0);
@@ -482,101 +541,68 @@ try {
   traversalEvidenceReceipt.evidence.evidenceArtifacts[0].path = '../../outside.json';
   writeAndVerifyReceipt(traversalEvidenceReceipt);
 
-  const incompleteReceiptClaim = structuredClone(release.completionClaims);
-  incompleteReceiptClaim.training_complete.status = 'INCOMPLETE';
-  incompleteReceiptClaim.training_complete.receiptPath = 'receipts/training-incomplete.json';
-  const incompletePayload = {
-    status: 'INCOMPLETE',
-    reasonCode: 'training_interrupted',
-    summary: 'Training ended before all required completion artifacts were produced',
-    missingEvidence: ['checkpoint', 'final_artifact_manifest'],
-    evidenceArtifactHashes: {}
-  };
-  const incompleteEvidence = {
-    schema: 'veyra.plan06.completion_status_evidence.training_complete.incomplete.v1',
-    claimName: 'training_complete',
-    artifactHashes: structuredClone(incompleteReceiptClaim.training_complete.artifactHashes),
-    payload: incompletePayload,
-    payloadSha256: canonicalSha256(incompletePayload),
-    evidenceArtifacts: []
-  };
-  const incompleteBytes = Buffer.from(JSON.stringify({
-    schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
-    claimName: 'training_complete',
-    value: false,
-    status: 'INCOMPLETE',
-    planSha256: incompleteReceiptClaim.training_complete.artifactHashes.plan,
-    engineSha256: incompleteReceiptClaim.training_complete.artifactHashes.engine,
-    artifactHashes: structuredClone(incompleteReceiptClaim.training_complete.artifactHashes),
-    evidence: incompleteEvidence
-  }));
-  fs.writeFileSync(path.join(receiptRoot, incompleteReceiptClaim.training_complete.receiptPath), incompleteBytes);
-  incompleteReceiptClaim.training_complete.receiptSha256 = createHash('sha256').update(incompleteBytes).digest('hex');
-  assert.deepEqual(validateCompletionClaims(incompleteReceiptClaim, {
-    planSha256: actualPlanSha256,
-    engineSha256: engineManifest.engine.sha256
-  }), [], 'a non-PASS receipt may preserve its incomplete status');
-  assert.deepEqual(verifyCompletionClaimReceipts(incompleteReceiptClaim, receiptRoot), [],
-    'non-PASS diagnostics remain valid without fabricated success evidence');
+  let incompleteReceiptBytes;
+  let incompleteReceipt;
+  let failedDiagnosticPath;
+  let failedDiagnosticBytes;
+  for (const status of ['BLOCKED','DEFERRED','NOT_RUN','INCOMPLETE','FAILED']) {
+    const statusClaim = structuredClone(release.completionClaims);
+    statusClaim.training_complete.status = status;
+    statusClaim.training_complete.receiptPath = `receipts/training-${status.toLowerCase()}.json`;
+    const statusBytes = createStatusCompletionReceiptBytes(
+      'training_complete',
+      statusClaim.training_complete,
+      receiptRoot,
+      status === 'FAILED'
+    );
+    const statusPath = path.join(receiptRoot, statusClaim.training_complete.receiptPath);
+    fs.writeFileSync(statusPath, statusBytes);
+    statusClaim.training_complete.receiptSha256 = createHash('sha256').update(statusBytes).digest('hex');
 
-  // The identical incomplete status payload cannot be relabelled as a successful
-  // training receipt, even when the outer identities and receipt digest are refreshed.
-  const relabelledPass = JSON.parse(incompleteBytes.toString('utf8'));
-  relabelledPass.value = true;
-  relabelledPass.status = 'PASS';
-  relabelledPass.evidence.schema = 'veyra.plan06.completion_evidence.training_complete.v1';
-  const relabelledPassBytes = Buffer.from(JSON.stringify(relabelledPass));
-  fs.writeFileSync(path.join(receiptRoot, incompleteReceiptClaim.training_complete.receiptPath), relabelledPassBytes);
-  const relabelledPassClaim = structuredClone(incompleteReceiptClaim);
-  relabelledPassClaim.training_complete.value = true;
-  relabelledPassClaim.training_complete.status = 'PASS';
-  relabelledPassClaim.training_complete.receiptSha256 =
-    createHash('sha256').update(relabelledPassBytes).digest('hex');
-  assert.deepEqual(validateCompletionClaims(relabelledPassClaim, {
-    planSha256: actualPlanSha256,
-    engineSha256: engineManifest.engine.sha256
-  }), [], 'the false-to-true canary keeps claim identities and receipt pairing valid');
-  assert.deepEqual(verifyCompletionClaimReceipts(relabelledPassClaim, receiptRoot),
-    ['completionClaimReceiptContractInvalid:training_complete'],
-    'an INCOMPLETE payload cannot be relabelled as PASS');
+    assert.deepEqual(validateCompletionClaims(statusClaim, {
+      planSha256: actualPlanSha256,
+      engineSha256: engineManifest.engine.sha256
+    }), [], status + ' diagnostic receipt retains exact claim/Plan/Engine identities');
+    assert.deepEqual(verifyCompletionClaimReceipts(statusClaim, receiptRoot), [],
+      status + ' diagnostics remain valid without fabricated qualification evidence');
 
-  const failedReceiptClaim = structuredClone(release.completionClaims);
-  failedReceiptClaim.training_complete.status = 'FAILED';
-  failedReceiptClaim.training_complete.receiptPath = receiptPath;
-  const failedPayload = {
-    status: 'FAILED',
-    reasonCode: 'prerequisite_missing',
-    summary: 'Training could not start because its required prerequisite was unavailable',
-    failureCode: 'prerequisite_missing',
-    diagnosticId: 'training-fixture-failure-1',
-    evidenceArtifactHashes: {}
-  };
-  const failedReceiptBytes = Buffer.from(JSON.stringify({
-    schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
-    claimName: 'training_complete',
-    value: false,
-    status: 'FAILED',
-    planSha256: failedReceiptClaim.training_complete.artifactHashes.plan,
-    engineSha256: failedReceiptClaim.training_complete.artifactHashes.engine,
-    artifactHashes: structuredClone(failedReceiptClaim.training_complete.artifactHashes),
-    evidence: {
-      schema: 'veyra.plan06.completion_status_evidence.training_complete.failed.v1',
-      claimName: 'training_complete',
-      artifactHashes: structuredClone(failedReceiptClaim.training_complete.artifactHashes),
-      payload: failedPayload,
-      payloadSha256: canonicalSha256(failedPayload),
-      evidenceArtifacts: []
+    if (status === 'INCOMPLETE') {
+      incompleteReceiptBytes = statusBytes;
+      incompleteReceipt = JSON.parse(statusBytes.toString('utf8'));
     }
-  }));
-  fs.writeFileSync(absoluteReceiptPath, failedReceiptBytes);
-  failedReceiptClaim.training_complete.receiptSha256 =
-    createHash('sha256').update(failedReceiptBytes).digest('hex');
-  assert.deepEqual(validateCompletionClaims(failedReceiptClaim, {
+    if (status === 'FAILED') {
+      const failedReceipt = JSON.parse(statusBytes.toString('utf8'));
+      failedDiagnosticPath = path.join(receiptRoot, failedReceipt.evidence.evidenceArtifacts[0].path);
+      failedDiagnosticBytes = fs.readFileSync(failedDiagnosticPath);
+      fs.writeFileSync(failedDiagnosticPath, Buffer.from('tampered diagnostic bytes\\n'));
+      assert.deepEqual(verifyCompletionClaimReceipts(statusClaim, receiptRoot),
+        ['completionClaimReceiptEvidenceDigestMismatch:training_complete'],
+        'non-PASS diagnostic files are still verified against their actual bytes');
+      fs.writeFileSync(failedDiagnosticPath, failedDiagnosticBytes);
+    }
+  }
+
+  // Re-labeling the exact INCOMPLETE diagnostic payload as PASS cannot bypass
+  // the stricter claim-specific qualification contract.
+  const promotedPassClaim = structuredClone(release.completionClaims);
+  promotedPassClaim.training_complete.value = true;
+  promotedPassClaim.training_complete.status = 'PASS';
+  promotedPassClaim.training_complete.receiptPath = 'receipts/training-incomplete-promoted-to-pass.json';
+  const promotedPassReceipt = structuredClone(incompleteReceipt);
+  promotedPassReceipt.value = true;
+  promotedPassReceipt.status = 'PASS';
+  promotedPassReceipt.evidence.schema = 'veyra.plan06.completion_evidence.training_complete.v1';
+  const promotedPassBytes = Buffer.from(JSON.stringify(promotedPassReceipt));
+  fs.writeFileSync(path.join(receiptRoot, promotedPassClaim.training_complete.receiptPath), promotedPassBytes);
+  promotedPassClaim.training_complete.receiptSha256 =
+    createHash('sha256').update(promotedPassBytes).digest('hex');
+  assert.deepEqual(validateCompletionClaims(promotedPassClaim, {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
-  }), [], 'a non-passing claim may retain its own failure receipt');
-  assert.deepEqual(verifyCompletionClaimReceipts(failedReceiptClaim, receiptRoot), [],
-    'failed/incomplete receipts also require exact claim and artifact identities');
+  }), [], 'the promoted claim envelope is syntactically well-formed');
+  assert.deepEqual(verifyCompletionClaimReceipts(promotedPassClaim, receiptRoot),
+    ['completionClaimReceiptContractInvalid:training_complete'],
+    'the exact same incomplete payload is rejected when presented as PASS');
 
   const externalReceiptClaim = structuredClone(release.completionClaims);
   externalReceiptClaim.external_near_sota_qualified.value = true;
@@ -595,8 +621,9 @@ try {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
   }), [], 'Gate X may retain its own independent, fully receipted claim');
-  assert.deepEqual(verifyCompletionClaimReceipts(externalReceiptClaim, receiptRoot), [],
-    'an external comparison receipt must include at least five distinct external systems');
+  assert.deepEqual(verifyCompletionClaimReceipts(externalReceiptClaim, receiptRoot),
+    ['completionClaimGateVerifierUnavailable:external_near_sota_qualified'],
+    'five comparator evidence rows are structurally valid but cannot pass without the owning Gate X verifier');
 
   const insufficientExternalReceipt = JSON.parse(externalReceiptBytes.toString('utf8'));
   insufficientExternalReceipt.evidence.payload.comparators =
