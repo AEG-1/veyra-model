@@ -195,3 +195,8 @@ not used for qualification.
 A qualified evaluator result is still only offline WPR evidence. Source
 authentication, Strategic Move qualification, Gate Q, Gate P, Gate D, and
 Gate E remain separate Plan 06 requirements.
+
+
+## Strict probability-audit fields
+
+`unclippedP` is optional only when absent. If the property is present, null, nonnumeric, non-finite or out-of-range values are invalid and must not fall back to `p`. When an external row supplies both `p` and `unclippedP`, the two source probabilities must agree. A supplied `probabilityWasClipped` flag must be boolean and agree with the clipping decision derived from the unclipped probability; it cannot override that decision. The normalized internal row may then carry the clipped `p` alongside the retained `unclippedP` and derived flag.
