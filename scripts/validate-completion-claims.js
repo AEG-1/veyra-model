@@ -137,7 +137,8 @@ function validateTrainingCompletePayload(payload, evidenceArtifacts, claim) {
 
   const training = payload.trainingEvidence;
   const required = ['dataSplitManifest', 'trainingConfiguration', 'trainingLog', 'checkpoint'];
-  if (!required.every(key => isTrainingEvidenceReference(training[key], evidenceArtifacts))) return false;
+  if (training.status !== 'completed'
+      || !required.every(key => isTrainingEvidenceReference(training[key], evidenceArtifacts))) return false;
 
   for (const key of ['optimizerState', 'schedulerState']) {
     if (!Object.hasOwn(training, key)) return false;
@@ -148,7 +149,10 @@ function validateTrainingCompletePayload(payload, evidenceArtifacts, claim) {
     if (training[key] !== null) referenced.push(training[key].path);
   }
   const artifactPaths = evidenceArtifacts.map(item => item.path).sort();
-  return referenced.sort().length === artifactPaths.length
+  const uniquePaths = new Set(artifactPaths);
+  return uniquePaths.size === artifactPaths.length
+    && new Set(referenced).size === referenced.length
+    && referenced.sort().length === artifactPaths.length
     && referenced.sort().every((value, index) => value === artifactPaths[index]);
 }
 
@@ -179,6 +183,8 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim, rootDir) {
   }
 
   if (claim.value && claim.status === 'PASS' && receipt.evidenceArtifacts.length === 0) return false;
+  const evidencePaths = receipt.evidenceArtifacts.map(item => item?.path);
+  if (new Set(evidencePaths).size !== evidencePaths.length) return false;
   for (const artifact of receipt.evidenceArtifacts) {
     if (!isRecord(artifact) || !isSafeReceiptPath(artifact.path) || !SHA256.test(artifact.sha256 || '')) return false;
     const actual = resolveRepositoryEvidence(rootDir, artifact.path);
