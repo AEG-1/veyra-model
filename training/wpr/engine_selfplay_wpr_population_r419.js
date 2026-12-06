@@ -746,10 +746,13 @@
         if (typeof row.cluster !== 'string' || !row.cluster.trim()) {
           fail(`V2 WPR row ${index} requires an independent root-cluster identity`, 'WPR_V2_CLUSTER_MISSING');
         }
-        const unclippedP = Number.isFinite(row.unclippedP) ? row.unclippedP : row.p;
-        if (unclippedP < 0 || unclippedP > 1) {
-          fail(`V2 WPR row ${index} unclipped prediction must be in [0,1]`, 'WPR_V2_ROW_INVALID');
+        const hasUnclippedProbability = Object.hasOwn(row, 'unclippedP');
+        if (hasUnclippedProbability
+            && (!Number.isFinite(row.unclippedP) || row.unclippedP < 0 || row.unclippedP > 1)) {
+          fail(`V2 WPR row ${index} unclipped prediction must be finite and in [0,1] when supplied`,
+            'WPR_V2_ROW_INVALID');
         }
+        const unclippedP = hasUnclippedProbability ? row.unclippedP : row.p;
         return { ...row, p: Math.min(1 - epsilon, Math.max(epsilon, unclippedP)),
           unclippedP, probabilityWasClipped: row.probabilityWasClipped === true
             || unclippedP < epsilon || unclippedP > 1 - epsilon, cluster: row.cluster };
