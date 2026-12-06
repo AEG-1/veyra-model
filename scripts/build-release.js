@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { validateCompletionClaims } = require('./validate-completion-claims');
 const root = path.resolve(__dirname, '..');
 const planPath = path.join(root, 'PLAN.md');
 const manifestPath = path.join(root, 'qualification/production-release.json');
@@ -16,35 +17,11 @@ const planIdentityMatches = manifest.planSha256 === actualPlanSha256
 const q = manifest.qualification || {}, r = manifest.release || {};
 const required = ['gateQ', 'gateP', 'gateD', 'gateE'];
 const blockers = required.filter(key => q[key] !== true);
-const completionClaimNames = [
-  'training_complete',
-  'policy_qualified',
-  'wpr_qualified',
-  'synthetic_strength_qualified',
-  'external_near_sota_qualified',
-  'source_verified',
-  'strategic_move_elo_qualified',
-  'production_ready',
-  'final_engine_qualified',
-  'production_activated'
-];
-const completionClaims = manifest.completionClaims || {};
-const allowedClaimStates = new Set(['PASS','BLOCKED','DEFERRED','NOT_RUN','INCOMPLETE','FAILED']);
-const claimKeysMatch = Object.keys(completionClaims).length === completionClaimNames.length
-  && completionClaimNames.every(name => Object.hasOwn(completionClaims, name));
-if (!claimKeysMatch) blockers.push('completionClaimsMissingOrUnexpected');
-for (const name of completionClaimNames) {
-  const claim = completionClaims[name];
-  if (!claim || typeof claim.value !== 'boolean' || !allowedClaimStates.has(claim.status)
-      || claim.artifactHashes?.plan !== actualPlanSha256
-      || claim.artifactHashes?.engine !== engineManifest.engine?.sha256
-      || (claim.receiptSha256 !== null
-        && (typeof claim.receiptSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(claim.receiptSha256)))
-      || (claim.value && (claim.status !== 'PASS' || !/^[a-f0-9]{64}$/i.test(claim.receiptSha256 || '')))
-      || (claim.status === 'PASS' && claim.value !== true)) {
-    blockers.push('completionClaimInvalid:' + name);
-  }
-}
+const completionClaimErrors = validateCompletionClaims(manifest.completionClaims, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine?.sha256
+});
+blockers.push(...completionClaimErrors);
 if (!planIdentityMatches) blockers.push('planIdentityMismatch');
 if (q.tier0RootsAdmitted <= 0) blockers.push('tier0RootsAdmitted');
 if (r.userscriptBuildAuthorized !== true || r.activationAuthorized !== true || r.productionSubmissionEnabled !== true) blockers.push('releaseAuthorization');
