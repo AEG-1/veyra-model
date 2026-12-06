@@ -1706,11 +1706,18 @@ function validateCellEvidence(input) {
       dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
       calibration: digest({ populationId, matchMode, artifact: 'calibration' })
     };
-    const cellCalibrationBinding = makeCellCalibrationBinding(cellArtifactHashes);
+    const cellCalibrationBinding = makeCellCalibrationBinding(cellArtifactHashes, verifiedCellDomain.contract);
+    const cellPredictionAudit = predictionAudit.map(row => ({
+      ...row,
+      artifactHashes: { ...cellArtifactHashes },
+      populationDomainContract: verifiedCellDomain.contract
+    }));
     const modelSelectionEvidence = makeModelSelectionEvidence({
       populationId,
       matchMode,
       populationContractSha256: cellArtifactHashes.populationContract,
+      populationDomainContract: verifiedCellDomain.contract,
+      artifactHashes: { ...cellArtifactHashes },
       selectedModelSha256: cellArtifactHashes.wpr,
       candidateModelSha256s: [cellArtifactHashes.wpr],
       selectionResultSha256: digest({
@@ -1729,7 +1736,7 @@ function validateCellEvidence(input) {
       replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
       minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
       independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
-      inputRowsSha256: gate.bootstrapInputRowsSha256V2(predictionAudit.map(row => ({
+      inputRowsSha256: gate.bootstrapInputRowsSha256V2(cellPredictionAudit.map(row => ({
         y: row.y, p: row.calibratedEvaluatedProbability,
         unclippedP: row.calibratedUnclippedProbability,
         probabilityWasClipped: row.calibratedProbabilityWasClipped,
@@ -1741,10 +1748,10 @@ function validateCellEvidence(input) {
     const sampleEvidence = {
       status: 'valid',
       bootstrapSeed,
-      outcomeCount: predictionAudit.length,
+      outcomeCount: cellPredictionAudit.length,
       rootClusterCount: 20000,
-      positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
-      negativeOutcomes: predictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
+      positiveOutcomes: cellPredictionAudit.reduce((sum, row) => sum + row.y, 0),
+      negativeOutcomes: cellPredictionAudit.reduce((sum, row) => sum + (1 - row.y), 0),
       classEvidence,
       artifactHashes: cellArtifactHashes,
       populationDomainContract: verifiedCellDomain.contract,
@@ -1756,9 +1763,9 @@ function validateCellEvidence(input) {
       modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
       modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
       modelSelectionEvidence,
-      observationIdsSha256: digest(predictionAudit.map(row => row.observationId)),
-      rowDigestsSha256: digest(predictionAudit.map(row => row.rowSha256)),
-      terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
+      observationIdsSha256: digest(cellPredictionAudit.map(row => row.observationId)),
+      rowDigestsSha256: digest(cellPredictionAudit.map(row => row.rowSha256)),
+      terminalOutcomeDigestsSha256: digest(cellPredictionAudit.map(row => row.terminalOutcomeSha256)),
       rawMetricsSha256: digest(rawMetrics),
       calibratedMetricsSha256: digest(calibratedMetrics),
       bootstrapReceiptSha256: bootstrap.receiptSha256,
@@ -1776,6 +1783,7 @@ function validateCellEvidence(input) {
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType, sourceOutcome, reasonCode,
         artifactHashes: sampleEvidence.artifactHashes,
+        populationDomainContract: sampleEvidence.populationDomainContract,
         classRosterContract,
         rowSha256: null
       };
@@ -1795,15 +1803,17 @@ function validateCellEvidence(input) {
       ]
       : [];
     const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
-      binaryRows: predictionAudit, populationId, matchMode,
-      artifactHashes: sampleEvidence.artifactHashes
+      binaryRows: cellPredictionAudit, populationId, matchMode,
+      artifactHashes: sampleEvidence.artifactHashes,
+      classRosterContract,
+      populationDomainContract: sampleEvidence.populationDomainContract
     });
     const finalTestRootClusters = [...new Set([
-      ...predictionAudit.map(row => row.cluster),
+      ...cellPredictionAudit.map(row => row.cluster),
       ...nonBinaryEvidence.audit.map(row => row.cluster)
     ])].sort();
     const finalTestRootHashes = [...new Set([
-      ...predictionAudit.map(row => row.rootSha256.toLowerCase()),
+      ...cellPredictionAudit.map(row => row.rootSha256.toLowerCase()),
       ...nonBinaryEvidence.audit.map(row => row.rootSha256.toLowerCase())
     ])].sort();
     sampleEvidence.holdoutRootClusterCount = finalTestRootClusters.length;
@@ -1818,17 +1828,26 @@ function validateCellEvidence(input) {
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
     sampleEvidence.calibrationBindingSha256 = cellCalibrationBinding.bindingSha256;
     const splitManifest = makeSplitManifest([
-      ...predictionAudit,
+      ...cellPredictionAudit,
       ...nonBinaryEvidence.audit
     ]);
     sampleEvidence.splitManifestSha256 = splitManifest.sha256;
+    sampleEvidence.splitManifest = splitManifest;
+    sampleEvidence.calibrationBindingSha256 = cellCalibrationBinding.bindingSha256;
+    sampleEvidence.calibrationBinding = {
+      ...cellCalibrationBinding,
+      calibration: calibrationArtifact
+    };
     sampleEvidence.metricEvidenceBindingSha256 =
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
-      predictionAudit,
+      predictionAudit: cellPredictionAudit,
       splitManifest,
-      calibrationBinding: cellCalibrationBinding,
+      calibrationBinding: {
+        ...cellCalibrationBinding,
+        calibration: calibrationArtifact
+      },
       nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
       nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
       nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
