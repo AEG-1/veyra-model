@@ -513,6 +513,10 @@ assert.deepEqual(evidenceLineageEdges, [
   'Rules --> Root',
   'Root --> Domain',
   'Domain --> Move',
+  'Rules --> CounterSim',
+  'Domain --> CounterSim',
+  'CounterSim --> Counterfactual',
+  'Counterfactual --> Move',
   'Move --> Result',
   'Rules --> Sim',
   'Sim --> Outcomes',
@@ -537,7 +541,7 @@ assert.deepEqual(evidenceLineageEdges, [
   'GateD --> GateB2',
   'GateB2 --> GateD2',
   'GateD2 --> GateE'
-], 'evidence lineage must preserve the distinct root, simulator, tier, WPR, evaluation and gate dependency edges');
+], 'evidence lineage must preserve separate action-counterfactual and terminal-match outcome paths, plus tier, WPR, evaluation and gate dependencies');
 
 // The decision-flow diagram is a separate Plan §4 control/data contract.
 // Enforce every path, including accepted, ambiguous/reconcile and locked outcomes,

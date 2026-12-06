@@ -73,8 +73,10 @@ const expectedLabels = {
   Domain: 'Complete legal-action domain',
   Move: 'Strategic Move ranking',
   Result: 'Decision result and trace',
-  Sim: 'Deterministic simulator and native reducers',
-  Outcomes: 'Paired outcomes and terminal labels',
+  Sim: 'Deterministic match simulator and native reducers',
+  CounterSim: 'Action counterfactual and rollout simulator',
+  Counterfactual: 'Engine-generated paired action counterfactual and rollout outcomes',
+  Outcomes: 'Paired match outcomes and terminal labels',
   Tier: 'Evidence-tier and root-lineage receipts',
   Data: 'Population-specific datasets',
   Train: 'WPR model fit',
@@ -94,7 +96,7 @@ const expectedLabels = {
 };
 
 assert.deepEqual([...evidence.nodeIds].sort(), Object.keys(expectedLabels).sort(),
-  'evidence graph must retain the complete and only canonical node inventory');
+  'internal evidence-lineage graph must retain the complete and only canonical internal node inventory; independent Gate X is intentionally excluded');
 assert.deepEqual([...evidence.labels.keys()].sort(), Object.keys(expectedLabels).sort(),
   'every evidence graph node must have one explicit stable label');
 for (const [id, label] of Object.entries(expectedLabels)) {
@@ -107,7 +109,9 @@ for (const [id, label] of Object.entries(expectedLabels)) {
 const expectedInbound = {
   Root: ['Rules'],
   Domain: ['Root'],
-  Move: ['Domain'],
+  CounterSim: ['Domain', 'Rules'],
+  Counterfactual: ['CounterSim'],
+  Move: ['Counterfactual', 'Domain'],
   Result: ['Move'],
   Sim: ['Rules'],
   Outcomes: ['Sim'],
@@ -128,7 +132,7 @@ const expectedInbound = {
   GateD2: ['GateB2'],
   GateE: ['GateD2']
 };
-assert.equal(Object.keys(expectedInbound).length, 22);
+assert.equal(Object.keys(expectedInbound).length, 24);
 for (const [target, expected] of Object.entries(expectedInbound)) {
   assert.deepEqual(inboundSources(evidence, target), expected,
     target + ' must receive only its Plan 06 predecessor evidence');
@@ -152,8 +156,9 @@ function visit(node) {
 }
 for (const node of evidence.nodeIds) visit(node);
 
-// Every artifact and gate must be connected to the canonical rules root.
-// This prevents disconnected evidence islands from looking like product flow.
+// Every node represented in the internal evidence-lineage graph must be connected
+// to the canonical rules root. Gate X is intentionally outside this graph because
+// Plan 06 §5 makes it independent; its separate boundary is checked by the gate-map smoke.
 const reachable = new Set();
 function markReachable(node) {
   if (reachable.has(node)) return;
@@ -161,11 +166,13 @@ function markReachable(node) {
   for (const next of adjacency.get(node) || []) markReachable(next);
 }
 assert.ok(evidence.nodeIds.has('Rules'), 'canonical Rules source node must exist');
+assert.ok(!evidence.nodeIds.has('GateX'),
+  'independent Gate X must remain outside the internal evidence-lineage graph');
 markReachable('Rules');
 assert.deepEqual(
   [...evidence.nodeIds].filter(node => !reachable.has(node)).sort(),
   [],
-  'every evidence and gate node must be reachable from canonical Rules'
+  'every node in the internal evidence-lineage graph must be reachable from canonical Rules; independent Gate X is excluded'
 );
 
 assert.match(architecture,
@@ -173,5 +180,5 @@ assert.match(architecture,
   'architecture must preserve the four-way root-independence invariant');
 
 console.log(
-  'Plan 06 evidence-lineage semantic contract passed: 23 labelled nodes, 22 exact predecessor sets, acyclic provenance and full reachability from canonical Rules'
+  'Plan 06 evidence-lineage semantic contract passed: 25 labelled nodes, 24 exact predecessor sets, acyclic provenance and full reachability from canonical Rules'
 );

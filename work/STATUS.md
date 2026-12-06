@@ -11,55 +11,48 @@ Complete and review the implementation-facing Product Architecture and Gate Map,
 - No Plan gate is passed. All ten §9 completion claims and all gate/release flags remain false.
 - CI proves only the exact software paths it exercises. The absent legacy monolith suite is skipped, not passed, and must not be a required check.
 
-## Integration candidate
+## Consolidated integration candidate
 
-**PR #140** is the consolidated candidate, based on the current architecture/API/trust-flow head. It combines the WPR evaluator/identity/receipt and release-guard artifacts with the architecture/API contract tests, runtime trust-flow checks and benchmark removal.
+**PR #141** is the single integration candidate, based on the current architecture/API/trust-flow head. It combines the WPR identity/receipt/release contracts, the architecture/API/runtime trust-flow contracts, and the separate action-counterfactual versus terminal-match outcome path.
 
 ```
 main
 └─ #113 (main-based architecture/release parent)
-   └─ architecture/API/trust-flow sequence
-      #133 → #134 → #135 → #136 → #137 → #138 → #139 → #132
-         └─ #140 (consolidated WPR + architecture integration candidate)
+   └─ #133 → #134 → #135 → #136 → #137 → #138 → #139 → #132
+      └─ #141 (consolidated WPR + architecture + counterfactual integration)
 ```
 
-The earlier WPR implementation lane (#120 → #122 → #131 → #121 → #130) supplied the evaluator, class/roster identity, shared-cluster correction, gate dependency closure, completion receipts and final source/manifest bytes now carried in #140. Those source PRs remain open drafts pending #140 exact-head validation and integrated review; after #140 is green and accepted, close duplicate source PRs as superseded rather than allowing parallel edits.
+The source WPR chain (#120 → #122 → #131 → #121 → #130) and counterfactual lineage PR #140 are incorporated into #141 by exact-file integration. Keep all source PRs draft until #141's exact-head validation and review pass; then close the duplicate source PRs as superseded rather than allowing parallel edits.
 
-### Main parent and WPR implementation source
+## Integrated contributions
 
-- **#113** — current main-based parent head `948ec6b56d38581d1daa44fa8d315aafc2833b1c`, based on `main` `d9569dc6456ef93ff2d0408809aa28378a30f4be`. Exact-head modular workflow passed in [47704169866](https://github.com/AEG-1/veyra-model/actions/runs/47704169866) and [47704174270](https://github.com/AEG-1/veyra-model/actions/runs/47704174270).
-- **#120** — controller topology and terminal identity; one-commit child of #113 at `982f88327645e5f10c5eb2aa0d6b574dd7e7b196`. Exact-head modular workflow [47704926913](https://github.com/AEG-1/veyra-model/actions/runs/47704926913) passed.
-- **#122** — ten Plan §7.1 identity fields and nested synthetic receipt checks; one-commit child of #120 at `896d0baabecff5704db0fbaa983c9ffb2e774d06`. Exact-head modular workflow [47705983968](https://github.com/AEG-1/veyra-model/actions/runs/47705983968) passed.
-- **#131** — root-hash→one-cluster correction with many distinct roots allowed in one cluster; one-commit child of #122 at `1b546d57ec540cac1e812cd879fa7744120b3229`. Fresh workflow [47707629071](https://github.com/AEG-1/veyra-model/actions/runs/47707629071) passed preflight, source integrity and deterministic builds/output checks; full smoke/equivalence remained in progress at the last read.
-- **#121** — gate dependency closure; one-commit child of #131 at `c458ad5bbfdd6fab7678be935f5a13deabe8f9c8`. Fresh workflow [47707722452](https://github.com/AEG-1/veyra-model/actions/runs/47707722452) passed preflight, source integrity and deterministic builds/output checks; full smoke/equivalence remained in progress.
-- **#130** — typed, claim-specific, byte-verified §9 receipts; one-commit child of #121 at `0e576804f5ae17695176841757067d4f54c67c2e`. Fresh workflow [47708451414](https://github.com/AEG-1/veyra-model/actions/runs/47708451414) passed preflight, source integrity and deterministic builds/output checks; full smoke/equivalence remained in progress. `CLAIM_GATE_VERIFIERS` intentionally remains empty.
+- **WPR controller topology and terminal outcomes:** binds the six population/mode cells, actor authority, explicit non-binary terminal audit and binary-score eligibility. The WPR contract remains separate from the Strategic Move selector.
+- **Plan §7.1 identities:** ten distinct artifact identities are represented, including separate controller-population and class/roster contracts, and checked through synthetic rows, split, model-selection, calibration, cell and matrix receipts. The external class/roster producer remains unregistered; actual composition is not independently reproduced or authenticated. §7.1 remains **INCOMPLETE**.
+- **Plan §7.2 root ancestry:** one exact root hash maps to one cluster; multiple distinct roots may share a cluster; sample/bootstrap independence counts unique cluster IDs. Positive and negative canaries are present. §7.2 remains **INCOMPLETE** pending the consolidated exact-head workflow and review.
+- **Gate dependency and completion receipts:** Q/P/D admission/D closeout/E prerequisites are machine-checked. §9 receipts bind claim/status, Plan/Engine/artifact identities and claim-specific evidence bytes. `CLAIM_GATE_VERIFIERS` remains empty; all claims are false.
+- **Architecture/API/runtime trust:** component ownership, exact API surfaces/maturity, 25-node/24-inbound evidence-lineage checks, separate action-counterfactual and terminal-match paths, Gate E-only transport authorization, ambiguity reconciliation and the locked/no-submit path are all under executable contract tests.
+- **WPR test scope:** the unrelated 40k-row scale benchmark and its script are removed from active CI. Exact-calibration, reportable-gap and Annex A contract fixtures remain named in `test:wpr-contracts` and are explicitly non-qualifying.
 
-### Architecture/API/trust-flow source
+## Current PR/CI handoff
 
-- **#133–#137** — serialized architecture, API and evidence-lineage canaries; each branch was rebuilt as a one-commit child with intended file boundaries. Exact-head modular workflows passed: #133 [47707633341](https://github.com/AEG-1/veyra-model/actions/runs/47707633341), #134 [47707855041](https://github.com/AEG-1/veyra-model/actions/runs/47707855041), #135 [47707881422](https://github.com/AEG-1/veyra-model/actions/runs/47707881422), #136 [47707916572](https://github.com/AEG-1/veyra-model/actions/runs/47707916572), and #137 [47707946152](https://github.com/AEG-1/veyra-model/actions/runs/47707946152).
-- **#138** — removes the unrelated 40k-row WPR scale benchmark from the active CI workflow and repository; preserves the exact-calibration, reportable-gap and Annex A contract canaries as named `test:wpr-contracts` checks and documents their synthetic/non-qualifying scope. Fresh workflow [47708936668](https://github.com/AEG-1/veyra-model/actions/runs/47708936668) passed preflight, source integrity and deterministic builds/output checks; smoke/equivalence was still running.
-- **#139** — runtime decision/trust-flow semantic canary; exact 13-node/13-edge inventory, Gate E-only transport authorization, ambiguity reconciliation and locked/no-submit path. Fresh workflow [47708968091](https://github.com/AEG-1/veyra-model/actions/runs/47708968091) passed preflight, source integrity and deterministic builds/output checks; the smoke job was restarted after an earlier cancellation and remained in progress.
-- **#132** — API ownership/maturity, exact Node/browser/headless public export surfaces and stable-hash canaries; refreshed status handoff. Fresh workflow [47709334297](https://github.com/AEG-1/veyra-model/actions/runs/47709334297) passed preflight, source integrity and deterministic builds/output checks; smoke/equivalence remained in progress.
-- **#140** — consolidated integration candidate. It carries the WPR code/sidecar/registry/Engine/release manifests and typed completion receipt contracts together with the API/architecture/evidence-lineage/runtime-trust tests and the benchmark-free workflow. A fresh exact-head workflow is required; no prior ancestor workflow validates this merged tree.
+- **#141** — consolidated candidate, one commit, 16 intended paths after the final lineage update. It is based on #132 and requires a fresh exact-head workflow; every ancestor workflow is non-substitutive.
+- **#140** — action-counterfactual versus terminal-match lineage source PR, exact-head run [47708276372](https://github.com/AEG-1/veyra-model/actions/runs/47708276372) passed. Its three intended file changes are included in #141. Reviewer feedback on Gate X scoping was applied in the consolidated evidence-lineage test: Gate X is explicitly excluded from internal reachability and remains independent in the gate-map contract.
+- **#138/#139/#132** — WPR benchmark scope, runtime trust flow and API map source PRs are included in #141. Previous source-head workflows passed or had their current checks in progress, but #141 must pass independently.
+- **#131/#121/#130** — WPR ancestry, gate dependency and receipt source PRs are included in #141. Their long-running ancestor smoke jobs are not evidence for the new consolidated tree.
 
-All PRs remain drafts pending the consolidated exact-head workflow and final integrated review. Do not merge any source PR independently or reuse a green ancestor run as evidence for #140. After #140 exact-head full workflow passes and the joined docs/tests have been reviewed, retire superseded source PRs and advance the one canonical integration chain.
+All PRs remain drafts until #141 passes repository preflight, registered source/data integrity, deterministic builds/output hashes, the complete modular smoke/equivalence suite and fail-closed release check. Do not merge source PRs independently or reuse green ancestor runs.
 
-## Qualification and WPR blockers
+## Qualification and governance blockers
 
-- The class/roster identity is separately represented as `classRosterContract` and propagated through the synthetic row/split/model-selection/calibration/cell/matrix receipt chain. However, the external class/roster manifest producer is not registered, composition remains `NOT_IMPLEMENTED`, and the opaque caller-provided roster digest does not independently reproduce actual roster composition or authenticate its source. Plan §7.1 remains **INCOMPLETE**.
-- The one-root-hash-to-one-cluster / many-roots-to-one-cluster correction and positive/negative canaries are present. §7.2 remains **INCOMPLETE** until exact consolidated CI and integrated review pass.
-- No confirmatory WPR model was fitted/calibrated, no final holdout was opened/scored and no Gate C/WPR qualification is claimed.
-- The typed completion-claim receipt schema is structural only. `CLAIM_GATE_VERIFIERS` remains empty, and all ten §9 claims stay false.
-
-## Open issues and governance
-
-- **#3 — branch protection:** `main` still reports `protected=false` and the ruleset list is empty. The connected identity reports admin/maintain permission, but the available integration exposes no branch-protection/ruleset write action and detail-read returns 403. Apply PR-required review, no force-push/delete and the two stable checks (`Repository preflight`, `R508 modular integrity, builds and smoke tests`) through repository Settings, then verify via the API. The absent monolith suite must not be required.
-- **#118 — §7.1 identities:** keep open until a registered class/roster producer and reproducible actual roster composition exist at the Plan-authorized boundary.
-- **#5 — offline provider/Tier 0 roots:** explicitly deferred. Do not resume Phase 1 provider/root work or create competing research branches.
+- **§7.1:** external class/roster producer unregistered, composition `NOT_IMPLEMENTED`, and caller digest does not independently reproduce or authenticate roster composition. Keep Issue #118 open.
+- **§7.2:** shared-cluster relation is coded and tested; remain **INCOMPLETE** until consolidated exact-head CI and integrated review pass.
+- No confirmatory WPR model was fitted/calibrated, no final holdout was opened/scored, and no Gate C/WPR qualification is claimed.
+- **#3 branch protection:** `main` remains `protected=false` with no rulesets. Apply PR-required review, no force-push/delete and stable checks `Repository preflight` plus `R508 modular integrity, builds and smoke tests` through repository Settings, then verify by API. The available integration has no protection/ruleset write action.
+- **#5 offline provider/Tier 0 roots:** explicitly deferred; do not restart Phase 1 provider/root work.
 
 ## Branch hygiene
 
-The branches API returned 164 refs before creating the consolidated branch. Historical `work/phase1-*` and `work/wpr-*` branches remain preserved evidence/history, not an active work queue. Do not restart or bulk-delete them. Once #140 exact integrated tree passes and source PRs are marked superseded, retire only the duplicate live PR lanes; preserve evidence-bearing history refs.
+The branches API returned 164 refs before the consolidated branch; it now includes the #141 branch. Historical `work/phase1-*` and `work/wpr-*` branches remain evidence/history, not an active queue. Preserve them; do not bulk-delete or restart them. Once #141 is green and reviewed, close duplicate source PRs as superseded while retaining the history refs.
 
 ## Safety state
 
