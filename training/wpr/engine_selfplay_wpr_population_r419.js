@@ -1299,19 +1299,22 @@
     }
 
     function buildWprModelSelectionSampleEvidenceV2(modelSelectionEvidence) {
+      const receiptEvidence = isRecord(modelSelectionEvidence?.receiptEvidence)
+        ? modelSelectionEvidence.receiptEvidence : modelSelectionEvidence;
       if (!isRecord(modelSelectionEvidence)
+          || !isRecord(receiptEvidence)
           || !isV2Sha256(modelSelectionEvidence.receiptSha256)
           || !isV2Sha256(modelSelectionEvidence.rootRowsSha256)
-          || !isRecord(modelSelectionEvidence.receiptEvidence)
-          || modelSelectionEvidence.receiptEvidence.receiptSha256 !== modelSelectionEvidence.receiptSha256
-          || modelSelectionEvidence.receiptEvidence.rootRowsSha256 !== modelSelectionEvidence.rootRowsSha256) {
-        fail('V2 WPR sample evidence requires the complete validated model-selection receipt and root-row digest',
+          || receiptEvidence.receiptSha256 !== modelSelectionEvidence.receiptSha256
+          || receiptEvidence.rootRowsSha256 !== modelSelectionEvidence.rootRowsSha256
+          || receiptEvidence.receiptSha256 !== modelSelectionEvidenceSha256V2(receiptEvidence)) {
+        fail('V2 WPR sample evidence requires the complete, digest-verified model-selection receipt and root-row digest',
           'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
       }
       return Object.freeze({
         modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
         modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
-        modelSelectionEvidence: modelSelectionEvidence.receiptEvidence
+        modelSelectionEvidence: receiptEvidence
       });
     }
 
