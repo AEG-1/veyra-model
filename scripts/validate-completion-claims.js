@@ -26,7 +26,13 @@ const CLAIM_EVIDENCE_CONTRACTS = Object.freeze({
   training_complete: Object.freeze({
     requiredSha256Fields: ['dataSplitManifestSha256','trainingConfigurationSha256','trainingLogSha256','checkpointSha256','finalArtifactManifestSha256'],
     requiredHashMaps: ['finalArtifactHashes'],
+    requiredStrings: ['trainingJobId','completedAt'],
     optionalSha256Fields: ['optimizerStateSha256','schedulerStateSha256'],
+    optionalArtifactKinds: ['optimizer_state','scheduler_state'],
+    optionalArtifactBindings: {
+      optimizerStateSha256: 'optimizer_state',
+      schedulerStateSha256: 'scheduler_state'
+    },
     requiredArtifactKinds: ['data_split_manifest','training_configuration','training_log','checkpoint','final_artifact_manifest'],
     payloadArtifactBindings: {
       dataSplitManifestSha256: 'data_split_manifest',
@@ -123,6 +129,11 @@ const CLAIM_EVIDENCE_CONTRACTS = Object.freeze({
   })
 });
 
+// These are outcome verifiers, not payload/schema validators. Keep the registry
+// empty until the owning Plan 06 gate procedures can independently verify their
+// authoritative evidence and thresholds. A self-consistent receipt is not a gate pass.
+const CLAIM_GATE_VERIFIERS = Object.freeze({});
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -158,9 +169,28 @@ function sameArtifactHashes(actual, expected) {
 
 function isSafeReceiptPath(value) {
   if (typeof value !== 'string' || !value.trim()
-      || value.includes(String.fromCharCode(0)) || path.isAbsolute(value)) return false;
-  const segments = value.split(/[\\/]+/);
-  return segments.every(segment => segment && segment !== '.' && segment !== '..');
+      || value.includes(String.fromCharCode(0)) || value.includes('\\')
+      || path.isAbsolute(value) || path.win32.isAbsolute(value)) return false;
+  const segments = value.split('/');
+  return segments.every(segment => segment && segment !== '.' && segment !== '..'
+    && !segment.includes(':'));
+}
+
+function validateEvidenceArtifactList(evidenceArtifacts) {
+  if (!Array.isArray(evidenceArtifacts)) return false;
+  const kinds = new Set();
+  const paths = new Set();
+  for (const artifact of evidenceArtifacts) {
+    if (!isRecord(artifact)
+        || Object.keys(artifact).length !== 3
+        || typeof artifact.kind !== 'string' || !artifact.kind.trim()
+        || typeof artifact.path !== 'string' || !isSafeReceiptPath(artifact.path)
+        || typeof artifact.sha256 !== 'string' || !SHA256.test(artifact.sha256)
+        || kinds.has(artifact.kind) || paths.has(artifact.path)) return false;
+    kinds.add(artifact.kind);
+    paths.add(artifact.path);
+  }
+  return true;
 }
 
 function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
@@ -205,8 +235,19 @@ function validateClaimEvidencePayload(name, payload, evidenceArtifacts) {
   for (const [field, kind] of Object.entries(contract.payloadArtifactBindings || {})) {
     if (payload[field] !== payload.evidenceArtifactHashes[kind]) return false;
   }
+  for (const [field, kind] of Object.entries(contract.optionalArtifactBindings || {})) {
+    const fieldPresent = Object.hasOwn(payload, field);
+    const artifactPresent = artifactKinds.has(kind);
+    if (fieldPresent !== artifactPresent
+        || (fieldPresent && payload[field] !== payload.evidenceArtifactHashes[kind])) return false;
+  }
 
-  if (name === 'policy_qualified') {
+  if (name === 'training_complete') {
+    const completedAt = Date.parse(payload.completedAt);
+    if (payload.dataSplitManifestImmutable !== true
+        || !Number.isFinite(completedAt)
+        || new Date(completedAt).toISOString() !== payload.completedAt) return false;
+  } else if (name === 'policy_qualified') {
     if (!payload.criteriaResults.every(row => isRecord(row)
         && typeof row.criterionId === 'string' && row.criterionId.trim()
         && row.status === 'PASS'
@@ -306,30 +347,47 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim) {
 
   const evidence = receipt.evidence;
   if (!isRecord(evidence)
-      || evidence.schema !== `veyra.plan06.completion_evidence.${name}.v1`
+      || evidence.schema !== 'veyra.plan06.completion_evidence.' + name + '.v1'
       || evidence.claimName !== name
       || !sameArtifactHashes(evidence.artifactHashes, claim.artifactHashes)
-      || !validateClaimEvidencePayload(name, evidence.payload, evidence.evidenceArtifacts)
+      || !isRecord(evidence.payload)
+      || Object.keys(evidence.payload).length === 0
+      || !validateEvidenceArtifactList(evidence.evidenceArtifacts)
       || typeof evidence.payloadSha256 !== 'string'
       || !SHA256.test(evidence.payloadSha256)
       || canonicalSha256(evidence.payload) !== evidence.payloadSha256
       || evidence.evidenceArtifacts.some(artifact => artifact.path === claim.receiptPath)) return false;
+
+  // Non-PASS receipts are retained as diagnostics; they do not need to pretend
+  // that successful gate evidence exists. PASS receipts must satisfy their
+  // claim-specific structural contract before the owner verifier is consulted.
+  if (claim.value === true
+      && !validateClaimEvidencePayload(name, evidence.payload, evidence.evidenceArtifacts)) return false;
+
+  if (claim.value === true && name === 'training_complete') {
+    const finalHashes = evidence.payload.finalArtifactHashes;
+    if (finalHashes.plan !== claim.artifactHashes.plan
+        || finalHashes.engine !== claim.artifactHashes.engine
+        || finalHashes.checkpoint !== evidence.payload.checkpointSha256) return false;
+  }
   return true;
 }
 
 function resolveRepositoryFile(rootDir, relativePath) {
   if (!isSafeReceiptPath(relativePath)) return { error: 'path' };
-  const absolutePath = path.resolve(rootDir, relativePath);
-  const relative = path.relative(rootDir, absolutePath);
-  if (!relative || relative.startsWith('..' + path.sep)
-      || relative === '..' || path.isAbsolute(relative)) return { error: 'path' };
   try {
     const rootRealPath = fs.realpathSync(rootDir);
+    const absolutePath = path.resolve(rootRealPath, ...relativePath.split('/'));
+    const relative = path.relative(rootRealPath, absolutePath);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep)
+        || path.isAbsolute(relative)) return { error: 'path' };
+
     const realPath = fs.realpathSync(absolutePath);
     const relativeReal = path.relative(rootRealPath, realPath);
-    if (!relativeReal || relativeReal.startsWith('..' + path.sep)
-        || relativeReal === '..' || path.isAbsolute(relativeReal)
-        || !fs.statSync(realPath).isFile()) return { error: 'path' };
+    if (!relativeReal || relativeReal === '..' || relativeReal.startsWith('..' + path.sep)
+        || path.isAbsolute(relativeReal) || !fs.statSync(realPath).isFile()) {
+      return { error: 'path' };
+    }
     return { bytes: fs.readFileSync(realPath) };
   } catch {
     return { error: 'missing' };
@@ -388,7 +446,25 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
       errors.push('completionClaimReceiptContractInvalid:' + name);
       continue;
     }
-    errors.push(...verifyCompletionClaimEvidenceFiles(receipt.evidence.evidenceArtifacts, rootDir, name));
+
+    const evidenceErrors = verifyCompletionClaimEvidenceFiles(
+      receipt.evidence.evidenceArtifacts, rootDir, name
+    );
+    errors.push(...evidenceErrors);
+    if (evidenceErrors.length || claim.value !== true) continue;
+
+    const gateVerifier = CLAIM_GATE_VERIFIERS[name];
+    if (typeof gateVerifier !== 'function') {
+      errors.push('completionClaimGateVerifierUnavailable:' + name);
+      continue;
+    }
+    let gatePassed = false;
+    try {
+      gatePassed = gateVerifier({ claim, receipt, rootDir, resolveRepositoryFile }) === true;
+    } catch {
+      gatePassed = false;
+    }
+    if (!gatePassed) errors.push('completionClaimGateVerificationFailed:' + name);
   }
   return errors;
 }
@@ -396,6 +472,7 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
 module.exports = {
   CLAIM_NAMES,
   CLAIM_EVIDENCE_CONTRACTS,
+  CLAIM_GATE_VERIFIERS,
   COMPLETION_CLAIM_RECEIPT_SCHEMA,
   validateClaimEvidencePayload,
   validateCompletionClaims,

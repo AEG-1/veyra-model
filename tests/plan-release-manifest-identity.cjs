@@ -6,8 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
 const {
-  CLAIM_NAMES, CLAIM_EVIDENCE_CONTRACTS, COMPLETION_CLAIM_RECEIPT_SCHEMA,
-  validateCompletionClaims, verifyCompletionClaimReceipts
+  CLAIM_NAMES, CLAIM_EVIDENCE_CONTRACTS, CLAIM_GATE_VERIFIERS, COMPLETION_CLAIM_RECEIPT_SCHEMA,
+  validateClaimEvidencePayload, validateCompletionClaims, verifyCompletionClaimReceipts
 } = require('../scripts/validate-completion-claims');
 
 const root = path.resolve(__dirname, '..');
@@ -32,20 +32,27 @@ function canonicalSha256(value) {
 function fixtureSha256(label) {
   return createHash('sha256').update('plan06-receipt-fixture:' + label).digest('hex');
 }
-function createClaimEvidencePayload(name, evidenceArtifactHashes) {
+function createClaimEvidencePayload(name, evidenceArtifactHashes, claim) {
   const h = field => fixtureSha256(name + ':' + field);
   const payload = { evidenceArtifactHashes };
   switch (name) {
     case 'training_complete':
       Object.assign(payload, {
+        trainingJobId: 'training-fixture-job-1',
+        completedAt: '2026-12-06T12:00:00.000Z',
+        dataSplitManifestImmutable: true,
         dataSplitManifestSha256: evidenceArtifactHashes.data_split_manifest,
         trainingConfigurationSha256: evidenceArtifactHashes.training_configuration,
         trainingLogSha256: evidenceArtifactHashes.training_log,
         checkpointSha256: evidenceArtifactHashes.checkpoint,
-        optimizerStateSha256: h('optimizer-state'),
-        schedulerStateSha256: h('scheduler-state'),
+        optimizerStateSha256: evidenceArtifactHashes.optimizer_state,
+        schedulerStateSha256: evidenceArtifactHashes.scheduler_state,
         finalArtifactManifestSha256: evidenceArtifactHashes.final_artifact_manifest,
-        finalArtifactHashes: { engine: h('final-engine'), model: h('final-model') }
+        finalArtifactHashes: {
+          ...structuredClone(claim.artifactHashes),
+          checkpoint: evidenceArtifactHashes.checkpoint,
+          model: h('final-model')
+        }
       });
       break;
     case 'policy_qualified':
@@ -156,7 +163,8 @@ function createClaimEvidencePayload(name, evidenceArtifactHashes) {
 function createCompletionReceiptBytes(name, claim, evidenceRoot, payloadOverrides = {}) {
   const contract = CLAIM_EVIDENCE_CONTRACTS[name];
   assert.ok(contract, 'every completion claim has a versioned evidence contract');
-  const evidenceArtifacts = contract.requiredArtifactKinds.map(kind => {
+  const evidenceKinds = [...contract.requiredArtifactKinds, ...(contract.optionalArtifactKinds || [])];
+  const evidenceArtifacts = evidenceKinds.map(kind => {
     const relativePath = `evidence/${name}/${kind}.json`;
     const absolutePath = path.join(evidenceRoot, relativePath);
     const bytes = Buffer.from(JSON.stringify({
@@ -177,7 +185,7 @@ function createCompletionReceiptBytes(name, claim, evidenceRoot, payloadOverride
     evidenceArtifacts.map(artifact => [artifact.kind, artifact.sha256])
   );
   const payload = {
-    ...createClaimEvidencePayload(name, evidenceArtifactHashes),
+    ...createClaimEvidencePayload(name, evidenceArtifactHashes, claim),
     ...payloadOverrides,
     evidenceArtifactHashes
   };
@@ -332,8 +340,18 @@ try {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
   }), [], 'a PASS claim must bind its Plan/Engine identities and paired receipt pointer');
-  assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot), [],
-    'a PASS claim must resolve to a versioned receipt with the exact claim and identity bundle');
+  const validReceipt = JSON.parse(receiptBytes.toString('utf8'));
+  assert.equal(validateClaimEvidencePayload(
+    'training_complete', validReceipt.evidence.payload, validReceipt.evidence.evidenceArtifacts
+  ), true, 'training PASS envelope must identify every required file and cross-bound digest');
+  assert.equal(validReceipt.evidence.payload.finalArtifactHashes.plan, receiptClaim.training_complete.artifactHashes.plan);
+  assert.equal(validReceipt.evidence.payload.finalArtifactHashes.engine, receiptClaim.training_complete.artifactHashes.engine);
+  assert.equal(validReceipt.evidence.payload.finalArtifactHashes.checkpoint, validReceipt.evidence.payload.checkpointSha256);
+  assert.deepEqual(Object.keys(CLAIM_GATE_VERIFIERS), [],
+    'no owning gate-result verifier is integrated by this receipt-envelope change');
+  assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
+    ['completionClaimGateVerifierUnavailable:training_complete'],
+    'a self-consistent training receipt is not a gate pass without the owning gate verifier');
 
   function writeAndVerifyReceipt(receipt, expectedError = 'completionClaimReceiptContractInvalid:training_complete') {
     const bytes = Buffer.from(JSON.stringify(receipt));
@@ -341,10 +359,22 @@ try {
     receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(bytes).digest('hex');
     assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot), [expectedError]);
   }
-  const validReceipt = JSON.parse(receiptBytes.toString('utf8'));
-
   // Correct outer bytes are not sufficient: a non-receipt file must fail.
   writeAndVerifyReceipt({ claim: 'training_complete' });
+
+  const unsupportedPolicyClaim = structuredClone(release.completionClaims);
+  unsupportedPolicyClaim.policy_qualified.value = true;
+  unsupportedPolicyClaim.policy_qualified.status = 'PASS';
+  unsupportedPolicyClaim.policy_qualified.receiptPath = 'receipts/policy-qualified.json';
+  const policyReceiptBytes = createCompletionReceiptBytes(
+    'policy_qualified', unsupportedPolicyClaim.policy_qualified, receiptRoot
+  );
+  fs.writeFileSync(path.join(receiptRoot, unsupportedPolicyClaim.policy_qualified.receiptPath), policyReceiptBytes);
+  unsupportedPolicyClaim.policy_qualified.receiptSha256 =
+    createHash('sha256').update(policyReceiptBytes).digest('hex');
+  assert.deepEqual(verifyCompletionClaimReceipts(unsupportedPolicyClaim, receiptRoot),
+    ['completionClaimGateVerifierUnavailable:policy_qualified'],
+    'a structurally valid PASS still requires its owning gate verifier');
 
   const wrongClaimName = structuredClone(validReceipt);
   wrongClaimName.claimName = 'policy_qualified';
@@ -451,6 +481,40 @@ try {
   const traversalEvidenceReceipt = structuredClone(validReceipt);
   traversalEvidenceReceipt.evidence.evidenceArtifacts[0].path = '../../outside.json';
   writeAndVerifyReceipt(traversalEvidenceReceipt);
+
+  const incompleteReceiptClaim = structuredClone(release.completionClaims);
+  incompleteReceiptClaim.training_complete.status = 'INCOMPLETE';
+  incompleteReceiptClaim.training_complete.receiptPath = 'receipts/training-incomplete.json';
+  const incompletePayload = {
+    failureCode: 'training_interrupted',
+    diagnosticId: 'training-fixture-incomplete-1'
+  };
+  const incompleteEvidence = {
+    schema: 'veyra.plan06.completion_evidence.training_complete.v1',
+    claimName: 'training_complete',
+    artifactHashes: structuredClone(incompleteReceiptClaim.training_complete.artifactHashes),
+    payload: incompletePayload,
+    payloadSha256: canonicalSha256(incompletePayload),
+    evidenceArtifacts: []
+  };
+  const incompleteBytes = Buffer.from(JSON.stringify({
+    schema: COMPLETION_CLAIM_RECEIPT_SCHEMA,
+    claimName: 'training_complete',
+    value: false,
+    status: 'INCOMPLETE',
+    planSha256: incompleteReceiptClaim.training_complete.artifactHashes.plan,
+    engineSha256: incompleteReceiptClaim.training_complete.artifactHashes.engine,
+    artifactHashes: structuredClone(incompleteReceiptClaim.training_complete.artifactHashes),
+    evidence: incompleteEvidence
+  }));
+  fs.writeFileSync(path.join(receiptRoot, incompleteReceiptClaim.training_complete.receiptPath), incompleteBytes);
+  incompleteReceiptClaim.training_complete.receiptSha256 = createHash('sha256').update(incompleteBytes).digest('hex');
+  assert.deepEqual(validateCompletionClaims(incompleteReceiptClaim, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }), [], 'a non-PASS receipt may preserve its incomplete status');
+  assert.deepEqual(verifyCompletionClaimReceipts(incompleteReceiptClaim, receiptRoot), [],
+    'non-PASS diagnostics remain valid without fabricated success evidence');
 
   const failedReceiptClaim = structuredClone(release.completionClaims);
   failedReceiptClaim.training_complete.status = 'FAILED';
@@ -667,10 +731,9 @@ runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0; }
 runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = 0.5; }, 2, 'tier0RootsAdmitted');
 runReleaseGuardFixture(f => { f.manifest.qualification.tier0RootsAdmitted = Number.MAX_SAFE_INTEGER + 1; }, 2, 'tier0RootsAdmitted');
 
-// A fully satisfied internal dependency chain clears only the release guard; the
-// incomplete package still returns the documented "assembler not implemented"
-// status and emits nothing. Gate X remains independent and is intentionally false.
-runReleaseGuardFixture(null, 3, null);
+// File-backed envelope fixtures still cannot clear the release guard without
+// independently executed owning gate-result verifiers.
+runReleaseGuardFixture(null, 2, 'completionClaimGateVerifierUnavailable:policy_qualified');
 
 // A downstream gate flag cannot bypass its upstream gate and independently receipted claim.
 function markClaimNotPassed(fixture, claimName) {
@@ -691,9 +754,9 @@ for (const prerequisite of [
     'gateDependencyMissing:gateQ:' + prerequisite);
 }
 
-// §9 training_complete remains independent; it is not an extra Gate Q prerequisite
-// beyond Plan 06 §5's A + B Stage 1 + C sequence.
-runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 3, null);
+// §9 training_complete remains independent; it is not an extra Gate Q prerequisite.
+runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 2,
+  'completionClaimGateVerifierUnavailable:policy_qualified');
 
 // A completed D admission is a valid intermediate state before Stage 2 and D closeout.
 {
@@ -795,6 +858,22 @@ runReleaseGuardFixture(f => {
 }, 2, 'gateDependencyMissing:gateE:production_activated');
 
 // External near-SOTA is Gate X: it is never an internal activation prerequisite.
-runReleaseGuardFixture(f => {
-  markClaimNotPassed(f, 'external_near_sota_qualified');
-}, 3, null);
+{
+  const internalClaims = {
+    training_complete: { value: false, status: 'NOT_RUN' },
+    policy_qualified: { value: true, status: 'PASS' },
+    synthetic_strength_qualified: { value: true, status: 'PASS' },
+    wpr_qualified: { value: true, status: 'PASS' },
+    final_engine_qualified: { value: true, status: 'PASS' },
+    production_ready: { value: true, status: 'PASS' },
+    source_verified: { value: true, status: 'PASS' },
+    strategic_move_elo_qualified: { value: true, status: 'PASS' },
+    production_activated: { value: true, status: 'PASS' },
+    external_near_sota_qualified: { value: false, status: 'NOT_RUN' }
+  };
+  const internalGates = {
+    gateQ: true, gateP: true, gateDAdmission: true, gateD: true, gateE: true
+  };
+  assert.deepEqual(collectGateDependencyBlockers(internalGates, internalClaims), [],
+    'an unavailable optional Gate X claim must not block internal dependencies');
+}
