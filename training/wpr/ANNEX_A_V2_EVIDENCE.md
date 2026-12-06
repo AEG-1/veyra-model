@@ -58,7 +58,9 @@ mirrored or derived scenarios share initial-state ancestry. Do not impose a
 cluster-to-single-root-hash rule. Split membership is disjoint by both cluster
 and root-hash identity, while outcome floors, class/subgroup root counts and
 whole-root bootstrap resampling count unique cluster IDs only. A second root
-hash in an existing cluster is not an additional independent sample.Root SHA-256 values are hexadecimal byte identities and are compared
+hash in an existing cluster is not an additional independent sample.
+
+Root SHA-256 values are hexadecimal byte identities and are compared
 case-insensitively: normalize accepted values to lowercase before duplicate
 detection, overlap checks, partition comparisons, and manifest hashing. A
 mixed-case alias is the same root, not a new independent root. Keep each
