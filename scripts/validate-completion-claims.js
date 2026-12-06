@@ -104,7 +104,7 @@ function validateEvidenceArtifacts(evidenceArtifacts, rootDir, required) {
   return digests;
 }
 
-function validateTrainingCompletionEvidence(payload, claim, evidenceArtifacts, rootDir) {
+function validateTrainingCompletionEvidence(payload, claim, evidenceArtifacts, rootDir, digests) {
   if (!isRecord(payload)
       || payload.schema !== TRAINING_COMPLETION_EVIDENCE_SCHEMA
       || !sameArtifactHashes(payload.artifactHashes, claim.artifactHashes)
@@ -112,9 +112,6 @@ function validateTrainingCompletionEvidence(payload, claim, evidenceArtifacts, r
       || canonicalSha256(payload.evidenceArtifacts) !== canonicalSha256(evidenceArtifacts)) {
     return false;
   }
-
-  const digests = validateEvidenceArtifacts(evidenceArtifacts, rootDir, true);
-  if (!digests) return false;
 
   const requiredDigests = [
     payload.dataSplitManifestSha256,
@@ -203,10 +200,17 @@ function verifyCompletionClaimReceiptBody(receipt, name, claim, rootDir) {
     return validateEvidenceArtifacts(receipt.evidenceArtifacts, rootDir, false) !== null;
   }
 
+  if (!Array.isArray(receipt.evidenceArtifacts)
+      || receipt.evidenceArtifacts.length === 0
+      || !Array.isArray(evidence.payload.evidenceArtifacts)
+      || canonicalSha256(evidence.payload.evidenceArtifacts)
+        !== canonicalSha256(receipt.evidenceArtifacts)) return false;
+  const digests = validateEvidenceArtifacts(receipt.evidenceArtifacts, rootDir, true);
+  if (!digests) return false;
+
   const validator = PASS_EVIDENCE_VALIDATORS[name];
-  if (!validator || !Array.isArray(receipt.evidenceArtifacts)
-      || receipt.evidenceArtifacts.length === 0) return false;
-  return validator(evidence.payload, claim, receipt.evidenceArtifacts, rootDir);
+  if (!validator) return false;
+  return validator(evidence.payload, claim, receipt.evidenceArtifacts, rootDir, digests);
 }
 
 function verifyCompletionClaimReceipts(claims, rootDir) {
