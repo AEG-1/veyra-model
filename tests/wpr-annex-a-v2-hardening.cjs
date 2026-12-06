@@ -2107,6 +2107,29 @@ function validateCellEvidence(input) {
   assert.equal(gate.qualifyWprMatrixV2(forgedStartingAliveDomain).qualified, false,
     'a re-signed, valid-shape starting-alive change must fail nested population/receipt replay at matrix boundary');
 
+  function resignMatrixIdentityBundle(identityKey, value) {
+    return cells.map(cell => {
+      const sampleEvidence = {
+        ...cell.sampleEvidence,
+        artifactHashes: {
+          ...cell.sampleEvidence.artifactHashes,
+          [identityKey]: value
+        }
+      };
+      sampleEvidence.metricEvidenceBindingSha256 =
+        gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+      return { ...cell, sampleEvidence };
+    });
+  }
+  const forgedMatrixSimulator = gate.qualifyWprMatrixV2(
+    resignMatrixIdentityBundle('simulator', digest('forged-matrix-simulator')));
+  assert.equal(forgedMatrixSimulator.qualified, false,
+    're-signing all six outer matrix receipts cannot replace the simulator identity while nested receipts and row audits retain the original');
+  const forgedMatrixDataManifest = gate.qualifyWprMatrixV2(
+    resignMatrixIdentityBundle('dataManifest', digest('forged-matrix-data-manifest')));
+  assert.equal(forgedMatrixDataManifest.qualified, false,
+    're-signing all six outer matrix receipts cannot replace the data-manifest identity while nested receipts and row audits retain the original');
+
   const forgedClassRoster = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const classRosterContract = {
