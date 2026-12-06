@@ -277,7 +277,7 @@
           || !sameArray(sortedUnique(calibrationArtifactRootHashes), calibrationInitialStateHashes)
           || !isCanonicalCalibrationRootClusterPairs(calibration.calibrationRootClusterPairs,
             calibrationArtifactRootHashes, calibration.trainingClusters)
-          || !sameArray(calibration.calibrationRootClusterPairs, calibrationRootClusterPairs)
+          || canonicalSha(calibration.calibrationRootClusterPairs) !== canonicalSha(calibrationRootClusterPairs)
           || !isCanonicalCalibrationRootClusterPairs(calibrationRootClusterPairs,
             calibrationInitialStateHashes, calibrationInitialStateClusters)) {
         fail('held-out calibration did not use every exact calibration-only root cluster and initial-state hash',
@@ -337,7 +337,7 @@
         calibrationRootClusterPairs, calibrationHashValues, calibrationClusters)
         || !isCanonicalCalibrationRootClusterPairs(
           artifactCalibrationRootClusterPairs, artifactCalibrationHashValues, artifactCalibrationClusters)
-        || !sameArray(calibrationRootClusterPairs, artifactCalibrationRootClusterPairs);
+        || canonicalSha(calibrationRootClusterPairs) !== canonicalSha(artifactCalibrationRootClusterPairs);
       const core = {
         schema: CALIBRATION_BINDING_SCHEMA,
         modelSha256: binding.modelSha256,
@@ -2007,8 +2007,8 @@
             calibrationHashes, calibrationClusters)
           || !isCanonicalCalibrationRootClusterPairs(calibrationArtifact.calibrationRootClusterPairs,
             calibrationHashes, sortedUnique(calibrationArtifact.trainingClusters || []))
-          || !sameArray(calibrationBinding.calibrationRootClusterPairs,
-            calibrationArtifact.calibrationRootClusterPairs)
+          || canonicalSha(calibrationBinding.calibrationRootClusterPairs)
+            !== canonicalSha(calibrationArtifact.calibrationRootClusterPairs)
           || calibrationClusters.length !== calibrationBinding.calibrationInitialStateClusters.length
           || calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster))
           || !sameArray(modelTrainingClusters, sortedUnique(splitManifest?.trainingClusters || []))
@@ -3028,8 +3028,8 @@
               calibrationCore.calibrationInitialStateHashes, calibrationCore.calibrationInitialStateClusters)
             || !isCanonicalCalibrationRootClusterPairs(ignoredCalibrationArtifact.calibrationRootClusterPairs,
               ignoredCalibrationArtifact.calibrationInitialStateHashes, ignoredCalibrationArtifact.trainingClusters)
-            || !sameArray(calibrationCore.calibrationRootClusterPairs,
-              ignoredCalibrationArtifact.calibrationRootClusterPairs)) {
+            || canonicalSha(calibrationCore.calibrationRootClusterPairs)
+              !== canonicalSha(ignoredCalibrationArtifact.calibrationRootClusterPairs)) {
           fail('Matrix calibration binding does not reproduce the frozen training/calibration split partitions',
             'WPR_V2_MATRIX_CALIBRATION_BINDING_MISMATCH');
         }
