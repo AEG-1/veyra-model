@@ -429,6 +429,9 @@ const counterfactualSmokeRoster = [
   counterfactualSmokeCombatant('smoke-ally', 'ally'),
   counterfactualSmokeCombatant('smoke-enemy', 'enemy')
 ];
+counterfactualSmokeRoster[1].maxHP = 1000;
+counterfactualSmokeRoster[1].hp = 1000;
+counterfactualSmokeRoster[1].attackCore = 1000;
 const counterfactualSmokeScenario = {
   scenarioId: 'explicit-opponent-policy-positive-smoke',
   sourceMatchId: 'synthetic-smoke-only',
@@ -438,8 +441,8 @@ const counterfactualSmokeScenario = {
   randomSeed: 7,
   syntheticOnly: true,
   initialState: counterfactualSmokeRoster,
-  initiativeOrder: ['smoke-enemy', 'smoke-ally'],
-  initialActorId: 'smoke-enemy'
+  initiativeOrder: ['smoke-ally', 'smoke-enemy'],
+  initialActorId: 'smoke-ally'
 };
 const counterfactualSmokeDeclaredSkills = [
   'Ironclad Strike', 'Power Slash', 'Slash', 'Warrior Aura'
@@ -506,7 +509,8 @@ assert.ok(counterfactualSmokeOpponentCalls > 0,
   'explicit opponentPolicy callback must be invoked by paired simulation');
 assert.ok(counterfactualSmokeResult.rows.length > 0,
   'positive callback smoke must complete a bounded synthetic paired run');
-assert.ok(counterfactualSmokeResult.rows.every(row => row.syntheticOnly === true),
+assert.ok(counterfactualSmokeResult.rows.every(row => row.sourceEvidenceRef === null
+  && row.sourceEvidenceSha256 === null && row.initialStateEvidenceRef === null),
   'positive callback smoke must remain explicitly synthetic-only');
 
 console.log('modular runtime smoke passed; production remains locked');
