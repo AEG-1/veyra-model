@@ -1909,8 +1909,8 @@
     }
 
     function evaluateWprCellV2(input, { bootstrapReplicates = V2_WPR_THRESHOLDS.bootstrapReplicates,
-      bootstrapSeed } = {}) {
-      const evidence = validateWprCellEvidenceV2(input);
+      bootstrapSeed, nonBinaryOutcomeAudit } = {}) {
+      const evidence = validateWprCellEvidenceV2({ ...input, nonBinaryOutcomeAudit });
       const expectedBootstrapSeed = v2BootstrapSeedForCell(evidence.populationId, evidence.matchMode);
       if (bootstrapSeed !== undefined && bootstrapSeed !== expectedBootstrapSeed) {
         fail('V2 final WPR bootstrap seed must match the preregistered cell-scoped seed protocol',
@@ -1961,7 +1961,12 @@
       const sampleEvidence = {
         status: 'valid', outcomeCount: evidence.outcomeCount,
         positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
-        rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
+        rootClusterCount: evidence.rootClusterCount,
+        holdoutRootClusterCount: evidence.holdoutRootClusterCount,
+        nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
+        nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
+        nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
+        classEvidence: evidence.classEvidence,
         frozenModelSha256: evidence.artifactHashes.wpr,
         featureSchemaSha256: evidence.artifactHashes.featureSchema,
         splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes,
@@ -1982,6 +1987,9 @@
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
+        nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
+        nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
+        nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
         qualification: Object.freeze({ sourceAuthenticated: false, liveMatchQualified: false,
           wprQualified: false, finalEngineQualified: false, productionSubmissionQualified: false }) });
     }
@@ -2370,6 +2378,9 @@
         observationIdsSha256: sampleEvidence?.observationIdsSha256,
         rowDigestsSha256: sampleEvidence?.rowDigestsSha256,
         terminalOutcomeDigestsSha256: sampleEvidence?.terminalOutcomeDigestsSha256,
+        holdoutRootClusterCount: sampleEvidence?.holdoutRootClusterCount,
+        nonBinaryOutcomeSummary: sampleEvidence?.nonBinaryOutcomeSummary,
+        nonBinaryOutcomeAuditSha256: sampleEvidence?.nonBinaryOutcomeAuditSha256,
         splitManifestSha256: sampleEvidence?.splitManifestSha256,
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
         modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
