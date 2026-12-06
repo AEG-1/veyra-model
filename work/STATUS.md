@@ -4,7 +4,7 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, all six controller-composition cells and actor-information authority, data/control flows, trust boundaries, artifact contracts, terminal-outcome accounting, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
 ## Current implementation audit — Plan 06 §9 completion claims
 
@@ -48,21 +48,12 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-The consolidated WPR evaluator now requires a content-addressed
-`nonBinaryOutcomeAudit` for every cell (an explicit empty array when none
-occurred). The audit preserves draw and other non-binary results separately,
-binds source outcome/reason, observation identity, terminal-outcome digest,
-root cluster/hash and frozen cell artifact identities, and derives the count
-summary. Non-binary rows do not enter binary metrics, class floors, subgroup
-scoring or bootstrap inputs.
+PR #113 on the consolidated #104 branch adds the explicit per-cell audit, source-result/category agreement, decisive-record rejection, one-to-one root-hash/root-cluster identity, per-cell binary/non-binary matrix counts and adversarial canaries. Non-binary observations remain outside binary metrics, class floors, subgroup scoring and bootstrap input; counts are derived, not caller-entered.
 
-The six-cell matrix independently recomputes the audit and summary, checks the
-combined final-test root inventory, and reports each cell's decisive binary
-denominator beside draw and other non-binary counts. Current hardening adds
-source/category mismatch, decisive-row injection, duplicate-ID and root-alias
-canaries, matrix count checks, and receipt-tamper coverage. This remains
-evaluator engineering only: no pinned dataset or final holdout was opened or
-scored, and no qualification is claimed.
+A further matrix-boundary issue remains under hardening: cell validation checks the exact final-test split, but the matrix must also receive the split manifest body and independently verify that the re-signed binary/non-binary union matches its exact final-test cluster and root-hash lists. A digest and cardinality check alone are insufficient. The companion architecture/matrix split PR adds the full split manifest to the cell result, reproduces final-test membership at the six-cell boundary, and adds a re-signed foreign-root/cluster canary. It also exercises two non-binary outcomes on distinct final-test roots: one draw and one other non-binary result.
+
+This is evaluator/receipt engineering only. It does not establish target-population outcome counts, open the pinned dataset, score a final holdout or qualify WPR. No model was trained or confirmatorily calibrated. Tier 0/1/2 remain deferred and all Plan 06 thresholds remain unchanged.
+
 
 ## Evidence-tier scheduling
 
