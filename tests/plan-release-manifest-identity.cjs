@@ -383,6 +383,38 @@ runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 3, null)
     'B Stage 2 cannot pass before D admission');
 }
 
+// A §9 gate-outcome claim cannot report PASS before its own prerequisites,
+// even when the gate flag is not being asserted in the same manifest.
+{
+  const allClaimsPassing = {
+    training_complete: { value: false, status: 'NOT_RUN' },
+    policy_qualified: { value: true, status: 'PASS' },
+    synthetic_strength_qualified: { value: true, status: 'PASS' },
+    wpr_qualified: { value: true, status: 'PASS' },
+    final_engine_qualified: { value: true, status: 'PASS' },
+    production_ready: { value: true, status: 'PASS' },
+    source_verified: { value: true, status: 'PASS' },
+    strategic_move_elo_qualified: { value: true, status: 'PASS' },
+    production_activated: { value: true, status: 'PASS' }
+  };
+  const noGates = {
+    gateQ: false, gateP: false, gateDAdmission: false, gateD: false, gateE: false
+  };
+  const noPolicy = {
+    ...allClaimsPassing,
+    policy_qualified: { value: false, status: 'NOT_RUN' }
+  };
+  assert.ok(collectGateDependencyBlockers(noGates, noPolicy)
+    .includes('claimDependencyMissing:final_engine_qualified:policy_qualified'),
+    'the final-engine claim cannot pass without Strategic Move qualification');
+  assert.ok(collectGateDependencyBlockers(noGates, allClaimsPassing)
+    .includes('claimDependencyMissing:production_ready:gateQ'),
+    'the production-ready claim cannot pass before Q');
+  assert.ok(collectGateDependencyBlockers(noGates, allClaimsPassing)
+    .includes('claimDependencyMissing:production_activated:gateD'),
+    'the production-activated claim cannot pass before D closeout');
+}
+
 // Gate P is downstream of Q and requires its own receipt.
 runReleaseGuardFixture(f => {
   f.manifest.qualification.gateQ = false;
