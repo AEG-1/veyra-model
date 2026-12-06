@@ -502,7 +502,7 @@ for (const prerequisite of [
 
 // §9 training_complete remains independent; it is not an extra Gate Q prerequisite
 // beyond Plan 06 §5's A + B Stage 1 + C sequence.
-runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 3, null);
+runReleaseGuardFixture(f => markClaimNotPassed(f, 'training_complete'), 2, 'completionClaimEvidenceValidatorUnavailable:policy_qualified');
 
 // A completed D admission is a valid intermediate state before Stage 2 and D closeout.
 {
