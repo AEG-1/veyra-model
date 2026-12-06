@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
-const { CLAIM_NAMES, validateCompletionClaims, verifyCompletionClaimReceipts } = require('../scripts/validate-completion-claims');
+const { CLAIM_NAMES, COMPLETION_RECEIPT_SCHEMA, validateCompletionClaims, verifyCompletionClaimReceipts } = require('../scripts/validate-completion-claims');
 
 const root = path.resolve(__dirname, '..');
 const readJson = relative => JSON.parse(fs.readFileSync(path.join(root, relative), 'utf8'));
@@ -105,31 +105,56 @@ const receiptRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-completion-rece
 try {
   const receiptPath = 'receipts/training-complete.json';
   const absoluteReceiptPath = path.join(receiptRoot, receiptPath);
+  const evidencePath = 'evidence/training-complete-summary.json';
+  const absoluteEvidencePath = path.join(receiptRoot, evidencePath);
   fs.mkdirSync(path.dirname(absoluteReceiptPath), { recursive: true });
-  const receiptBytes = Buffer.from('{"claim":"training_complete"}\\n');
-  fs.writeFileSync(absoluteReceiptPath, receiptBytes);
+  fs.mkdirSync(path.dirname(absoluteEvidencePath), { recursive: true });
+  const evidenceBytes = Buffer.from('synthetic training completion evidence\n');
+  fs.writeFileSync(absoluteEvidencePath, evidenceBytes);
+  const evidenceArtifact = {
+    path: evidencePath,
+    sha256: createHash('sha256').update(evidenceBytes).digest('hex')
+  };
+
   const receiptClaim = structuredClone(release.completionClaims);
   receiptClaim.training_complete.value = true;
   receiptClaim.training_complete.status = 'PASS';
   receiptClaim.training_complete.receiptPath = receiptPath;
+  const receiptBody = {
+    schema: COMPLETION_RECEIPT_SCHEMA,
+    claim: 'training_complete',
+    value: true,
+    status: 'PASS',
+    artifactHashes: receiptClaim.training_complete.artifactHashes,
+    evidenceArtifacts: [evidenceArtifact]
+  };
+  const receiptBytes = Buffer.from(JSON.stringify(receiptBody) + '\n');
+  fs.writeFileSync(absoluteReceiptPath, receiptBytes);
   receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(receiptBytes).digest('hex');
   assert.deepEqual(validateCompletionClaims(receiptClaim, {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
   }), [], 'a PASS claim must have a safe receipt path and SHA-256');
   assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot), [],
-    'a PASS claim must resolve to receipt bytes matching its SHA-256');
+    'a PASS claim must resolve to a schema-, identity- and evidence-bound receipt');
 
   const failedReceiptClaim = structuredClone(release.completionClaims);
   failedReceiptClaim.training_complete.status = 'FAILED';
-  failedReceiptClaim.training_complete.receiptPath = receiptPath;
-  failedReceiptClaim.training_complete.receiptSha256 = receiptClaim.training_complete.receiptSha256;
+  failedReceiptClaim.training_complete.receiptPath = 'receipts/training-failed.json';
+  const failedReceiptBody = {
+    ...receiptBody,
+    value: false,
+    status: 'FAILED'
+  };
+  const failedReceiptBytes = Buffer.from(JSON.stringify(failedReceiptBody) + '\n');
+  fs.writeFileSync(path.join(receiptRoot, failedReceiptClaim.training_complete.receiptPath), failedReceiptBytes);
+  failedReceiptClaim.training_complete.receiptSha256 = createHash('sha256').update(failedReceiptBytes).digest('hex');
   assert.deepEqual(validateCompletionClaims(failedReceiptClaim, {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
   }), [], 'a non-passing claim may retain a verified failure receipt');
   assert.deepEqual(verifyCompletionClaimReceipts(failedReceiptClaim, receiptRoot), [],
-    'failure receipts must also be byte-verified');
+    'failure receipts must also be schema-, identity- and evidence-bound');
 
   const unpairedReceipt = structuredClone(release.completionClaims);
   unpairedReceipt.training_complete.receiptPath = receiptPath;
