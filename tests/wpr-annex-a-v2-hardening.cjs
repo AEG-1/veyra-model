@@ -1873,7 +1873,7 @@ function validateCellEvidence(input) {
       const { classRosterContract: ignoredClassRosterContract, ...rowAudit } = row;
       return {
         ...rowAudit,
-        artifactHashes: { ...cellArtifactHashes },
+        artifactHashes: cellArtifactHashes,
         artifactIdentitySha256: digest(cellArtifactHashes),
         rowPopulationContractSha256: verifiedCellDomain.sha256,
         rowClassRosterContractSha256: digest(classRosterContract)
