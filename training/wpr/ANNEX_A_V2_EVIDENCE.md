@@ -38,25 +38,34 @@ integrity-protected holdout rows. Model-selection roots are reproduced from a
 separate \`modelSelectionEvidence\` receipt and its exact \`rootRows\`; they may
 not be supplied only as manifest declarations.
 
-The model-selection receipt binds the population cell and contract hash, the
-selected frozen model hash, the candidate-model hash set, a selection-rule ID,
-the selection-result artifact SHA-256, the root-row digest, and the sorted
-cluster/root-hash inventories. The evaluator checks that the selected model is
-the final frozen WPR model and that the exact root rows reproduce both manifest
-inventories. Retain the selection-result artifact identified by
-\`selectionResultSha256\` for independent review. This receipt closes the
-partition-provenance gap; it does not independently replay or qualify the
-candidate-selection algorithm.
+The model-selection receipt binds the population cell, normalized
+\`populationDomainContract\` body and digest, the complete per-cell artifact
+hash bundle, the explicit \ `classRosterContract\` body/digest, selected frozen
+model hash, candidate-model hash set, selection-rule ID, selection-result
+artifact SHA-256, root-row digest, and sorted cluster/root-hash inventories.
+The evaluator independently revalidates that receipt at the cell and matrix
+boundaries. The selected model must be the final frozen WPR model and exact
+root rows must reproduce both manifest inventories. Retain the selection-result
+artifact identified by \ `selectionResultSha256\` for independent review.
+This receipt binds what was selected; it does not independently replay or
+qualify the candidate-selection algorithm.
 
-No root cluster or initial-state hash may occur in more than one partition.
-Root SHA-256 values are hexadecimal byte identities and are compared
-case-insensitively: normalize accepted values to lowercase before duplicate
-detection, overlap checks, partition comparisons, and manifest hashing. A
-mixed-case alias is the same root, not a new independent root. Keep each
-manifest root-hash list unique and sorted in its lowercase canonical form. The
-final-test cluster list must exactly equal the set of clusters observed in the
-final rows. Hash the canonical sorted manifest core with
+No independent root cluster may occur in more than one split partition,
+and no exact initial-state root hash may be assigned to more than one cluster.
+Different exact root hashes may belong to one cluster when they share mirrored
+or derived ancestry; they remain one independent bootstrap unit. Count split,
+sample-floor and whole-root bootstrap independence by unique cluster IDs, never
+by rows or the number of root hashes within a cluster. Root hashes are
+hexadecimal byte identities and are compared case-insensitively. The final-test
+cluster/root-hash inventories must exactly equal the observed binary plus
+non-binary terminal inventory. Hash the canonical split core, including the
+complete artifact bundle and both normalized contract bodies, with
 \`finalSplitManifestSha256V2(core)\` and include the result as \`sha256\`.
+
+The parent WPR audit currently retains a stricter cluster-to-one-root check;
+child PR #124 carries the required many-roots-to-one-cluster correction and
+regression canaries. Do not mark that specific §7.2 implementation complete
+until #124 is rebased into this branch and its exact integrated head passes CI.
 
 Use \`fitWprPopulationCalibration({ model, trainingRollouts,
 calibrationRollouts, domainContract })\` for the separate-root binding. The
@@ -101,11 +110,17 @@ to wins or losses or include them in the decisive-outcome denominator.
 
 ### Cell artifact hashes
 
-The \`artifactHashes\` object must include valid SHA-256 values for all of:
+The \`artifactHashes\` object binds the ten independent Plan 06 §7.1 identities:
 
 \`engine\`, \`policy\`, \`wpr\`, \`featureSchema\`, \`simulator\`,
-\`opponentPolicy\`, \`populationContract\`, \`configuration\`,
-\`dataManifest\`, and \`calibration\`.
+\`opponentPolicy\`, \`populationContract\`, \`classRosterContract\`,
+\`configuration\`, and \`dataManifest\`.
+
+\`calibration\` is also bound as additional calibration provenance; it is not a
+substitute for any of the ten Plan identities. The \ `populationContract\`
+hash is the canonical \ `validatePopulationDomain\` digest. The separate
+\ `classRosterContract\` digest is reproduced from the explicit contract body
+described below.
 
 The \`wpr\` hash must equal the frozen model's \`modelSha256\`; the
 \`featureSchema\` hash must equal the digest of the frozen model's ordered
@@ -283,3 +298,57 @@ authenticity or proof that execution occurred.
 This is evaluator engineering only. It does not authorize opening or scoring
 the pinned final holdout, training or calibrating a confirmatory model, or
 changing any Plan 06 sample floor or qualification gate.
+
+
+## Plan 06 §7.1 receipt identity crosswalk
+
+Every cell-level receipt must bind the same ten Plan 06 identities, not only
+the outer metric digest. The normalized WPR cell carries these identities
+through the following layers:
+
+1. **Population/controller identity:** \`populationContract\` is the
+   \`validatePopulationDomain\` digest over population and mode, candidate,
+   opponent and optional teammate policy identities, simulator, seed/label
+   protocol, controller counts and starting-alive counts. The normalized
+   \`populationDomainContract\` body is also carried so the cell and matrix
+   can independently reproduce that digest.
+2. **Class/roster identity:** \`classRosterContract\` is a separate identity.
+   The current declared schema scopes it only to the global twelve-class
+   supported universe. The repository has no canonical roster-composition
+   manifest or producer: \`producer\` is explicitly
+   \`external_manifest_not_registered_in_repository\`,
+   \`compositionStatus\` is \`NOT_IMPLEMENTED\`, and
+   \`sourceAuthentication\` is \`unauthenticated_until_gate_d\`. The
+   supplied manifest SHA-256 is an external content identity only. It does not
+   authenticate actual roster composition, class prevalence, equipment, or
+   class/resource mappings. The class/roster source must be admitted at Gate D;
+   do not infer it from reference-only \`skill_book.json\` membership.
+3. **Binary and non-binary rows:** each row carries the complete artifact
+   hash bundle plus the normalized population-domain and class/roster bodies.
+   Cell validation compares each body and digest with the frozen cell.
+4. **Model selection and calibration:** each nested receipt carries and
+   validates the complete artifact bundle and both contract bodies. The
+   calibration binding digest is recomputed from those fields and the disjoint
+   training/calibration root inventories. Calibration remains extra provenance,
+   not a Plan §7.1 identity.
+5. **Final split:** the canonical split body/digest contains all cluster/root
+   partition lists, the full artifact hash bundle, the normalized population
+   domain, and the class/roster contract. Cell validation compares it to the
+   cell identities; matrix validation replays it against the complete
+   binary/non-binary final-test union and the independently checked training,
+   model-selection and calibration receipts.
+6. **Cell and matrix evidence:** the sample evidence and metric-evidence
+   binding carry the full split and calibration bodies, model-selection receipt,
+   row-level audit identities and the complete artifact bundle. The six-cell
+   matrix revalidates each nested receipt. Re-signing an outer metric digest
+   cannot repair a changed or omitted nested identity.
+
+\`tests/wpr-annex-a-v2-hardening.cjs\` exercises the public
+\`validateWprCellEvidenceV2\` boundary with a deterministic synthetic fixture
+at the 200,000-outcome / 20,000-root sample floors, including all twelve
+per-class floors and receipt replay. That is evaluator contract coverage only:
+it is not a WPR qualification run, model training/calibration, source
+authentication, or permission to read the pinned final holdout.
+
+No numeric threshold, population, split law, confidence level, bootstrap
+replicate count, evidence tier, gate dependency, or release permission changes.
