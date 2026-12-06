@@ -58,6 +58,8 @@ This continuation documents controller ownership and actor-information boundarie
 
 This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked. PR #120 is stacked on PR #113; PR #104 remains the sole main-based integration lane.
 
+Latest full validation for PR #120 head `d8f8abd6cc6ed5459a333a4d11bbbd7995d47fc0` is run [#47608448819](https://github.com/AEG-1/veyra-model/actions/runs/47608448819). Repository preflight, all registered source/data hashes, deterministic builds and generated-output verification have passed. The modular smoke/equivalence suite is still running; synthetic scale and fail-closed release checks have not yet run. The legacy monolith syntax/retained-suite job is skipped because the monolith source is absent from the repository.
+
 ## Evidence-tier scheduling
 
 - **[SKIPPED — DEFERRED RESEARCH] Tier 0 — canonical/rule-derived evidence generation and admission.** Resume later; no Tier 0 roots are currently admitted, and no Tier 0-dependent qualification is claimed while this work is deferred.
