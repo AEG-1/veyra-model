@@ -47,7 +47,7 @@ function createCompletionReceiptBytes(name, claim, payload = { fixtureEvidenceId
     artifactHashes: structuredClone(claim.artifactHashes),
     evidence
   };
-  return Buffer.from(JSON.stringify(receipt) + '\\n');
+  return Buffer.from(JSON.stringify(receipt));
 }
 
 const javascriptRows = registry.modules.filter(row => row.type === 'js');
@@ -184,7 +184,7 @@ try {
     'a PASS claim must resolve to a versioned receipt with the exact claim and identity bundle');
 
   function writeAndVerifyReceipt(receipt, expectedError = 'completionClaimReceiptContractInvalid:training_complete') {
-    const bytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+    const bytes = Buffer.from(JSON.stringify(receipt));
     fs.writeFileSync(absoluteReceiptPath, bytes);
     receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(bytes).digest('hex');
     assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot), [expectedError]);
