@@ -2107,7 +2107,19 @@ function validateCellEvidence(input) {
   assert.equal(gate.v2BootstrapSeedProtocol, 'veyra_plan06_wpr_v2_cell_scoped_bootstrap_seed_v1');
 
   const matrix = gate.qualifyWprMatrixV2(cells);
-  assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
+  const matrixCellDiagnostics = matrix.cells.map(cell => ({
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    sampleEvidencePass: cell.sampleEvidencePass,
+    classEvidencePass: cell.classEvidencePass,
+    rawCalibratedMetricsBindingPass: cell.rawCalibratedMetricsBindingPass,
+    bootstrapReceiptPass: cell.bootstrapReceiptPass,
+    calibrationGapPointPass: cell.calibrationGapPointPass,
+    pointPass: cell.pointPass,
+    confidencePass: cell.confidencePass,
+    qualified: cell.qualified
+  }));
+  assert.equal(matrix.qualified, true, JSON.stringify(matrixCellDiagnostics));
   assert.equal(matrix.tests.length, 78);
   assert.equal(matrix.cells.every(cell => cell.classEvidencePass), true);
   assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
