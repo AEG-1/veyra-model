@@ -1356,6 +1356,24 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
 
+  const forgedNonBinarySummary = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeSummary: {
+        ...cell.sampleEvidence.nonBinaryOutcomeSummary,
+        drawOutcomeCount: cell.sampleEvidence.nonBinaryOutcomeSummary.drawOutcomeCount + 1
+      }
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  const forgedNonBinaryMatrix = gate.qualifyWprMatrixV2(forgedNonBinarySummary);
+  assert.equal(forgedNonBinaryMatrix.qualified, false,
+    'the matrix must derive draw/non-binary counts from the bound terminal-outcome audit');
+  assert.equal(forgedNonBinaryMatrix.cells[0].sampleEvidencePass, false);
+
   const tamperedModelSelectionReceipt = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const modelSelectionEvidence = {
