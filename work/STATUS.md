@@ -27,6 +27,7 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and the former c
 ## Integrated contributions
 
 - Six-cell controller topology, actor authority and non-binary terminal-outcome audit remain separate from Strategic Move action ranking.
+- The R173 paired counterfactual runner requires an explicit caller-supplied `opponentPolicy` callback; a missing callback fails closed instead of silently using the lexicographic action fallback. This remains research-only and authorizes no evidence generation.
 - All ten §7.1 identities are represented and propagated through synthetic row/split/model-selection/calibration/cell/matrix receipt checks. The external class/roster producer remains unregistered and actual composition is not independently reproduced/authenticated. §7.1 remains **INCOMPLETE**.
 - §7.2 root ancestry permits many distinct root hashes per cluster while retaining one cluster per exact root. Independence uses unique cluster IDs. Positive and negative canaries are included; §7.2 remains **INCOMPLETE** until the consolidated exact-head workflow and review pass.
 - Gate dependency closure and typed, claim-specific, byte-verified §9 receipts are included. `CLAIM_GATE_VERIFIERS` remains empty; all ten completion claims stay false.

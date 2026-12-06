@@ -69,6 +69,13 @@ for (const [namespace, name] of counterfactualNamespaceExports) {
   assert.equal(typeof namespace?.[name], 'function',
     'counterfactual API map must resolve its documented namespace export: ' + name);
 }
+
+// Prevent caller-labelled opponent identities from falling back silently to
+// the lexicographic action-ID selector during evidence generation.
+assert.throws(
+  () => api.strategicCounterfactualRunnerResearch173.runPairedCounterfactualSimulations({}),
+  /opponentPolicy is required; no hidden default continuation is selected/
+);
 const callableExports = [
   'createVeyraHeadlessAutomator', 'createVeyraNativeLegalActionProvider',
   'createVeyraCurrentViewerNativeLegalActionProvider',
