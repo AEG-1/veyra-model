@@ -28,7 +28,7 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and counterfactu
 
 - Six-cell controller topology, actor authority and non-binary terminal-outcome audit remain separate from Strategic Move action ranking.
 - All ten §7.1 identities are represented and propagated through synthetic row/split/model-selection/calibration/cell/matrix receipt checks. The external class/roster producer remains unregistered and actual composition is not independently reproduced/authenticated. §7.1 remains **INCOMPLETE**.
-- §7.2 root ancestry now permits many distinct root hashes per cluster while retaining one cluster per exact root. Independence uses unique cluster IDs. Positive and negative canaries are included; §7.2 remains **INCOMPLETE** until the consolidated exact-head workflow and review pass.
+- §7.2 root ancestry permits many distinct root hashes per cluster while retaining one cluster per exact root. Independence uses unique cluster IDs. Positive and negative canaries are included; §7.2 remains **INCOMPLETE** until the consolidated exact-head workflow and review pass.
 - Gate dependency closure and typed, claim-specific, byte-verified §9 receipts are included. `CLAIM_GATE_VERIFIERS` remains empty; all ten completion claims stay false.
 - The evidence graph distinguishes action-level decision counterfactuals/rollouts from terminal match outcomes. It has 25 internal nodes and 24 predecessor contracts. Gate X is intentionally excluded from internal reachability because it is independently checked by the gate-map contract.
 - Runtime trust tests enforce Gate E-only transport authorization, ambiguity reconciliation and locked/no-submission behavior.
@@ -36,14 +36,14 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and counterfactu
 
 ## Current PR/CI handoff
 
-- **#141** — current head `2bfef5744b9816852fd1d2972f455ad11f9013e1`, based on #132 head `a293fa09857631a43196dfe0bfb42943e1c50d8a`; two commits, 15 paths, 2 ahead / 0 behind, mergeable. The Plan blob remains unchanged (`bb1a1fd3782543ec54ba69adbed11f3ec15e8f20`).
-- Exact-head run [#47710083050](https://github.com/AEG-1/veyra-model/actions/runs/47710083050): repository preflight, 74-source integrity, deterministic builds and generated-output checks passed. Smoke failed immediately in `test:gate-map`: its assertion requires the single canonical Plan §5 row `D — source verification`, while the architecture table had split that row into `D admission/replay` and `D closeout`.
-- **Corrective action:** restore one Plan-level Gate D row. Keep `gateDAdmission` and D closeout as staged lifecycle states only in the machine-enforced dependency closure table; the Mermaid dependency path remains P → D → B Stage 2 → D closeout → E. A fresh exact-head workflow is required after this document correction.
-- **#140** — action-counterfactual versus terminal-match lineage source PR; exact-head run [#47708276372](https://github.com/AEG-1/veyra-model/actions/runs/47708276372) passed all enabled checks. Its three intended file deltas are carried in #141. Reviewer feedback to scope graph reachability to internal nodes and exclude independent Gate X was applied.
+- **#141** — current head `b7d645990ee5e576f6baef985389569d283c20bf`, based on #132 head `a293fa09857631a43196dfe0bfb42943e1c50d8a`; three commits, 15 paths, 3 ahead / 0 behind, mergeable. Plan blob unchanged (`bb1a1fd3782543ec54ba69adbed11f3ec15e8f20`).
+- Exact-head run [#47710083050](https://github.com/AEG-1/veyra-model/actions/runs/47710083050) passed preflight, 74-source integrity, deterministic builds and output hashes, then exposed the split-D gate overview. That was corrected to one Plan-level `D — source verification` row; D admission and closeout remain staged states in the machine-enforced dependency table.
+- Follow-up exact-head run [#47710816661](https://github.com/AEG-1/veyra-model/actions/runs/47710816661) passed preflight, source integrity and deterministic builds/output hashes. The corrected single-D assertion passed; smoke then found the WPR contract row used `decisive binary holdout rows` without the required broader `final holdout rows` phrase. The architecture row is being clarified to retain final holdout inventory, decisive binary rows, separate non-binary audit, natural prevalence, raw/calibrated predictions, cluster-bootstrap and subgroup metrics.
+- **#140** — action-counterfactual versus terminal-match lineage source PR; exact-head run [#47708276372](https://github.com/AEG-1/veyra-model/actions/runs/47708276372) passed all enabled checks. Its three intended file deltas are carried in #141. Gate X is explicitly excluded from internal reachability and remains independently tested.
 - **#138/#139/#132** — benchmark scope, runtime trust flow and API map source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 - **#120/#122/#131/#121/#130** — WPR identity, ancestry, gate-closure and receipt source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 
-All PRs remain drafts until #141 passes repository preflight, registered source/data integrity, deterministic builds/output hashes, the complete modular smoke/equivalence suite and fail-closed release check. Do not merge source PRs independently or reuse green ancestor runs.
+All PRs remain drafts until #141 passes preflight, registered source/data integrity, deterministic builds/output hashes, full modular smoke/equivalence and fail-closed release check. Do not merge source PRs independently or reuse green ancestor runs.
 
 ## Qualification and governance blockers
 
