@@ -144,6 +144,22 @@ try {
     ['completionClaimReceiptDigestMismatch:training_complete'],
     'a changed receipt must invalidate its completion claim');
 
+  const outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-receipt-'));
+  try {
+    const outsideReceipt = path.join(outsideRoot, 'receipt.json');
+    const outsideBytes = Buffer.from('external receipt');
+    fs.writeFileSync(outsideReceipt, outsideBytes);
+    const symlinkReceiptPath = path.join(receiptRoot, 'receipts', 'outside.json');
+    fs.symlinkSync(outsideReceipt, symlinkReceiptPath);
+    receiptClaim.training_complete.receiptPath = 'receipts/outside.json';
+    receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(outsideBytes).digest('hex');
+    assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
+      ['completionClaimReceiptPathInvalid:training_complete'],
+      'a symlink must not let a receipt escape the repository');
+  } finally {
+    fs.rmSync(outsideRoot, { recursive: true, force: true });
+  }
+
   receiptClaim.training_complete.receiptPath = '../../outside.json';
   assert.ok(validateCompletionClaims(receiptClaim, {
     planSha256: actualPlanSha256,
