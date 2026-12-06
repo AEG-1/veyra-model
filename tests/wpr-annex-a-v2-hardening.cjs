@@ -919,6 +919,8 @@ function makeEvidenceRow(index, overrides = {}) {
       featureSchemaSha256: artifactHashes.featureSchema,
       splitManifestSha256: digest({ populationId, matchMode, artifact: 'split' }),
       calibrationBindingSha256: digest({ populationId, matchMode, artifact: 'calibration-binding' }),
+      modelSelectionReceiptSha256: digest({ populationId, matchMode, artifact: 'model-selection-receipt' }),
+      modelSelectionRootRowsSha256: digest({ populationId, matchMode, artifact: 'model-selection-roots' }),
       observationIdsSha256: digest(predictionAudit.map(row => row.observationId)),
       rowDigestsSha256: digest(predictionAudit.map(row => row.rowSha256)),
       terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
@@ -1012,6 +1014,20 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(classFloorMatrix.qualified, false,
     'class floors must be derived from row-level prediction evidence, not caller pass flags');
   assert.equal(classFloorMatrix.cells[0].classEvidencePass, false);
+
+  const tamperedModelSelectionBinding = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      modelSelectionReceiptSha256: '0'.repeat(64)
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  const modelSelectionBindingMatrix = gate.qualifyWprMatrixV2(tamperedModelSelectionBinding);
+  assert.equal(modelSelectionBindingMatrix.qualified, false,
+    'the matrix evidence binding must include model-selection receipt and root-row digests');
 
   const tamperedRawMetrics = cells.map((cell, index) => {
     if (index !== 0) return cell;
