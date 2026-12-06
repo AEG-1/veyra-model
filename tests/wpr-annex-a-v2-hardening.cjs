@@ -220,6 +220,10 @@ const model = {
     index === 0 ? { ...row, p: 0, probabilityWasClipped: false } : row)),
   error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
   'explicit false must not hide a required clipping event');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, p: 0.25, unclippedP: 0, probabilityWasClipped: true } : row)),
+  error => error.code === 'WPR_V2_CLIPPED_PROBABILITY_MISMATCH',
+  'a normalized clipped p must equal the clipping derived from unclippedP and epsilon');
   const alreadyClipped = gate.summarizeWprMetricsV2(rows.map((row, index) =>
     index === 0 ? { ...row, p: 1e-6, unclippedP: 0, probabilityWasClipped: true } : row));
   assert.equal(alreadyClipped.probabilityAudit.clippedPredictionCount,
