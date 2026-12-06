@@ -10,9 +10,9 @@ const architecture = fs.readFileSync(
   'utf8'
 );
 
-// The parent gate-map smoke freezes the exact Mermaid edge inventory. This
-// companion validates semantic invariants that edge equality alone cannot:
-// node identities, admissible predecessor sets, acyclicity and reachability.
+// This canary covers only the internal evidence-lineage graph. Gate X is an
+// independent Plan 06 §5 claim gate and remains covered by the separate
+// plan06-architecture-gate-map-contracts-smoke.cjs contract.
 function parseEvidenceFlow() {
   const heading = '### Evidence lineage and data flow';
   const headingIndex = architecture.indexOf(heading);
@@ -96,7 +96,7 @@ const expectedLabels = {
 };
 
 assert.deepEqual([...evidence.nodeIds].sort(), Object.keys(expectedLabels).sort(),
-  'evidence graph must retain the complete and only canonical node inventory');
+  'internal evidence-lineage graph must retain its complete and only canonical node inventory');
 assert.deepEqual([...evidence.labels.keys()].sort(), Object.keys(expectedLabels).sort(),
   'every evidence graph node must have one explicit stable label');
 for (const [id, label] of Object.entries(expectedLabels)) {
@@ -104,7 +104,7 @@ for (const [id, label] of Object.entries(expectedLabels)) {
     'evidence-flow node ' + id + ' must remain labelled "' + label + '"');
 }
 
-// Every non-source artifact/gate must accept evidence only from the
+// Every internal non-source artifact/gate must accept evidence only from the
 // predecessor stages specified by Plan 06. This rejects hidden bypasses.
 const expectedInbound = {
   Root: ['Rules'],
@@ -156,8 +156,8 @@ function visit(node) {
 }
 for (const node of evidence.nodeIds) visit(node);
 
-// Every artifact and gate must be connected to the canonical rules root.
-// This prevents disconnected evidence islands from looking like product flow.
+// Every node in this internal evidence-lineage graph must be connected to
+// canonical Rules; Gate X is intentionally outside this separate graph.
 const reachable = new Set();
 function markReachable(node) {
   if (reachable.has(node)) return;
@@ -169,13 +169,16 @@ markReachable('Rules');
 assert.deepEqual(
   [...evidence.nodeIds].filter(node => !reachable.has(node)).sort(),
   [],
-  'every evidence and gate node must be reachable from canonical Rules'
+  'every internal evidence-lineage node must be reachable from canonical Rules'
 );
+
+assert.ok(architecture.includes("This diagram is the internal evidence-lineage graph only. Gate X remains an independent external-comparison claim gate covered by the separate gate-map contract; it is intentionally omitted from this internal lineage graph and has no dependency edge into Q/P/D/E."),
+  'architecture must scope this diagram to internal evidence lineage and keep Gate X independent');
 
 assert.match(architecture,
   /Training, model selection, calibration and final-test roots are pairwise disjoint by ancestry, cluster and initial-state identity/,
   'architecture must preserve the four-way root-independence invariant');
 
 console.log(
-  'Plan 06 evidence-lineage semantic contract passed: 25 labelled nodes, 24 exact predecessor sets, acyclic provenance and full reachability from canonical Rules'
+  'Plan 06 internal evidence-lineage semantic contract passed: 25 labelled nodes, 24 exact predecessor sets, acyclic provenance and full reachability from canonical Rules'
 );
