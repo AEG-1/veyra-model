@@ -98,7 +98,7 @@
     "activationAuthorized": false,
     "gateDAdmission": false
   },
-  "nextWorkItem": "Complete exact-head integration of the controller-population/class-roster identity and root-cluster cardinality contracts, then validate release-gate dependency closure and completion-receipt semantics in DAG order. The class-roster producer/composition/source-authentication sub-identity remains incomplete; Tier 0/1/2 research remains deferred, pinned data remains closed and all gate/release flags remain false.",
+  "nextWorkItem": "Complete final exact-head review of the consolidated Plan 06 §§4–5 Product Architecture and Gate Map, API ownership/maturity, evidence-lineage and runtime trust-flow contracts in PR #141. Keep WPR/§7.1/§7.2 tooling only as supporting contract validation; do not reopen qualification research. The external class/roster producer remains incomplete; pinned data stays closed and all gate/release flags remain false.",
   "repositoryImport": {
     "branch": "main",
     "state": "registered_modular_source_inventory_not_accepted_as_runnable_release",
@@ -160,20 +160,22 @@
           121,
           130
         ],
-        "next": "Rebase and verify the existing stack in dependency order; fix only demonstrated contract blockers. Do not add parallel branches or expand into qualification research.",
-        "guard": "A tooling/CI pass is not a Plan gate pass; no training, final-holdout scoring or production permission."
+        "next": "The #120 → #122 → #131 → #121 → #130 source chain and counterfactual callback hardening are incorporated into consolidated PR #141. Keep source PRs frozen until #141 exact-head CI and independent review pass; then close as superseded without deleting history.",
+        "guard": "Supporting contract verification only; no evidence generation, pinned/final-holdout access, training, calibration, qualification or production permission."
       },
       {
         "id": "release-governance",
         "status": "administrative-follow-up-blocked",
         "issue": 3,
         "next": "Repository owner/admin must configure main branch protection and required modular CI checks.",
-        "guard": "Current connected access has no admin/maintain permission."
+        "guard": "Connected identity reports admin/maintain permission, but the available integration has no branch-protection/ruleset write action and protection-detail read returns 403. Do not claim protection is active."
       }
     ],
     "currentFocus": [
       "product_architecture",
       "gate_map",
+      "implementation_api_ownership_and_maturity",
+      "evidence_lineage_and_runtime_trust_flow",
       "plan_06_section_7_2_root_cluster_cardinality_tracking"
     ],
     "phase2": "defined_not_current_design_priority",

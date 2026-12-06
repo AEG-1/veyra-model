@@ -71,11 +71,23 @@ for (const [namespace, name] of counterfactualNamespaceExports) {
 }
 
 // Prevent caller-labelled opponent identities from falling back silently to
-// the lexicographic action-ID selector during evidence generation.
+// the lexicographic action-ID selector during evidence generation. Supply every
+// plausible identity/configuration field but omit the callback, reproducing the
+// original false-attribution case rather than merely testing an empty request.
 assert.throws(
-  () => api.strategicCounterfactualRunnerResearch173.runPairedCounterfactualSimulations({}),
+  () => api.strategicCounterfactualRunnerResearch173.runPairedCounterfactualSimulations({
+    scenarios: [{ scenarioId: 'caller-labelled-counterfactual' }],
+    legalActionsProvider: () => [],
+    opponentPolicy: null,
+    opponentPolicyId: 'caller-labelled-opponent-policy',
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: 'a'.repeat(64),
+    legalActionProviderId: 'caller-certified-legal-actions',
+    legalActionProviderConfigHash: 'b'.repeat(64)
+  }),
   /opponentPolicy is required; no hidden default continuation is selected/
 );
+
 const callableExports = [
   'createVeyraHeadlessAutomator', 'createVeyraNativeLegalActionProvider',
   'createVeyraCurrentViewerNativeLegalActionProvider',
