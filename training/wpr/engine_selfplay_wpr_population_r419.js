@@ -1559,26 +1559,40 @@
         fail('V2 model-selection evidence receipt digest does not match its contents',
           'WPR_V2_MODEL_SELECTION_RECEIPT_DIGEST_MISMATCH');
       }
+      const receiptEvidence = Object.freeze({
+        ...evidence,
+        rootRows: Object.freeze(evidence.rootRows.map(row => Object.freeze({ ...row }))),
+        modelSelectionInitialStateClusters: Object.freeze(expectedClusters),
+        modelSelectionInitialStateHashes: Object.freeze(expectedRootHashes),
+        candidateModelSha256s: Object.freeze(candidates.slice())
+      });
       return Object.freeze({
         modelSelectionInitialStateClusters: Object.freeze(expectedClusters),
         modelSelectionInitialStateHashes: Object.freeze(expectedRootHashes),
         rootRowsSha256: evidence.rootRowsSha256,
         receiptSha256: evidence.receiptSha256,
         selectedModelSha256: evidence.selectedModelSha256,
-        candidateModelSha256s: Object.freeze(candidates.slice())
+        candidateModelSha256s: Object.freeze(candidates.slice()),
+        receiptEvidence
       });
     }
 
     function buildWprModelSelectionSampleEvidenceV2(modelSelectionEvidence) {
-      if (!isRecord(modelSelectionEvidence)
+      const receiptEvidence = isRecord(modelSelectionEvidence?.receiptEvidence)
+        ? modelSelectionEvidence.receiptEvidence : modelSelectionEvidence;
+      if (!isRecord(modelSelectionEvidence) || !isRecord(receiptEvidence)
           || !isV2Sha256(modelSelectionEvidence.receiptSha256)
-          || !isV2Sha256(modelSelectionEvidence.rootRowsSha256)) {
-        fail('V2 WPR sample evidence requires the validated model-selection receipt and root-row digest',
+          || !isV2Sha256(modelSelectionEvidence.rootRowsSha256)
+          || receiptEvidence.receiptSha256 !== modelSelectionEvidence.receiptSha256
+          || receiptEvidence.rootRowsSha256 !== modelSelectionEvidence.rootRowsSha256
+          || receiptEvidence.receiptSha256 !== modelSelectionEvidenceSha256V2(receiptEvidence)) {
+        fail('V2 WPR sample evidence requires the complete, digest-verified model-selection receipt and root-row digest',
           'WPR_V2_MODEL_SELECTION_EVIDENCE_MISSING');
       }
       return Object.freeze({
         modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256,
-        modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256
+        modelSelectionRootRowsSha256: modelSelectionEvidence.rootRowsSha256,
+        modelSelectionEvidence: receiptEvidence
       });
     }
 
@@ -2265,6 +2279,7 @@
         calibrationBindingSha256: sampleEvidence?.calibrationBindingSha256,
         modelSelectionReceiptSha256: sampleEvidence?.modelSelectionReceiptSha256,
         modelSelectionRootRowsSha256: sampleEvidence?.modelSelectionRootRowsSha256,
+        modelSelectionEvidence: sampleEvidence?.modelSelectionEvidence,
         bootstrapSeed: sampleEvidence?.bootstrapSeed,
         classEvidenceSha256: sampleEvidence?.classEvidenceSha256,
         predictionAuditSha256: sampleEvidence?.predictionAuditSha256,
