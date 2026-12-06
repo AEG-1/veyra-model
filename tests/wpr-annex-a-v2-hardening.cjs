@@ -814,7 +814,17 @@ function validateCellEvidence(input) {
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
     modelSelectionEvidence: alteredSelectionBundle
   }), error => error.code === 'WPR_V2_MODEL_SELECTION_ARTIFACT_IDENTITIES_MISMATCH',
-  'a re-signed model-selection receipt cannot substitute a Plan §7.1 artifact identity');
+  'a re-signed model-selection receipt cannot substitute a Plan §7.1 simulator identity');
+  const alteredSelectionDataManifest = makeModelSelectionEvidence({
+    artifactHashes: { ...artifactHashes, dataManifest: '9'.repeat(64) }
+  });
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    modelSelectionEvidence: alteredSelectionDataManifest
+  }), error => error.code === 'WPR_V2_MODEL_SELECTION_ARTIFACT_IDENTITIES_MISMATCH',
+  'a re-signed model-selection receipt cannot substitute a Plan §7.1 data-manifest identity');
 
   const { bindingSha256: ignoredCalibrationDigest, calibration: boundCalibrationArtifact, ...calibrationCore } = calibrationBinding;
   const alteredCalibrationCore = {
@@ -831,7 +841,22 @@ function validateCellEvidence(input) {
     rows: [validBindingProbe], artifactHashes, calibrationBinding: alteredCalibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
   }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
-  'a re-signed calibration binding cannot substitute a Plan §7.1 artifact identity');
+  'a re-signed calibration binding cannot substitute a Plan §7.1 simulator identity');
+  const alteredCalibrationDataManifestCore = {
+    ...calibrationCore,
+    artifactHashes: { ...calibrationCore.artifactHashes, dataManifest: '8'.repeat(64) }
+  };
+  const alteredCalibrationDataManifest = {
+    ...alteredCalibrationDataManifestCore,
+    calibration: boundCalibrationArtifact,
+    bindingSha256: digest(alteredCalibrationDataManifestCore)
+  };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding: alteredCalibrationDataManifest, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
+  'a re-signed calibration binding cannot substitute a Plan §7.1 data-manifest identity');
 
   const originalSplit = makeSplitManifest([validBindingProbe]);
   const { sha256: ignoredSplitDigest, ...originalSplitCore } = originalSplit;
@@ -848,7 +873,21 @@ function validateCellEvidence(input) {
     rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: alteredSplitManifest, evaluationManifest
   }), error => error.code === 'WPR_V2_SPLIT_ARTIFACT_IDENTITIES_MISMATCH',
-  're-signing the split manifest cannot substitute a different per-cell artifact bundle');
+  're-signing the split manifest cannot substitute a different per-cell data-manifest identity');
+  const alteredSplitSimulatorCore = {
+    ...originalSplitCore,
+    artifactHashes: { ...originalSplitCore.artifactHashes, simulator: '7'.repeat(64) }
+  };
+  const alteredSplitSimulator = {
+    ...alteredSplitSimulatorCore,
+    sha256: gate.finalSplitManifestSha256V2(alteredSplitSimulatorCore)
+  };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: alteredSplitSimulator, evaluationManifest
+  }), error => error.code === 'WPR_V2_SPLIT_ARTIFACT_IDENTITIES_MISMATCH',
+  're-signing the split manifest cannot substitute a different per-cell simulator identity');
 
   assert.throws(() => validateCellEvidence({
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
