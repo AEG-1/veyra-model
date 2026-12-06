@@ -207,19 +207,27 @@ This is an implementation-status snapshot, not a qualification authority. Plan 0
 | Gate dependency and completion claims | The release manifest represents all ten independent Plan 06 §9 completion labels; the dependency logic is implemented in the stacked release branch. | All values remain false and receipts absent. The receipt envelope still needs claim-specific evidence validation; a generic non-empty payload/hash cannot substantiate PASS. |
 | Runtime safety and release | Action submission and activation remain disabled; kill-switch and release checks fail closed. | Safety flags are not gate evidence. Gates P/D/E remain unpassed and no live transport or activation is authorized. |
 
-### Current integration and validation state
+### Current integration graph and validation state
 
-Only #113 is the main-based parent. The intended stack is **#113 → #120 → #122 → #131 → #121 → #130**; the child branches are not yet rebased into one validated tree.
+The live PR topology is a **forked DAG**, not a single existing stack:
 
-- **#113 — architecture/release parent.** The API-binding companion document from #127 is integrated. Updated head 7117fe19 passed exact-head registered modular run #47668230817, including preflight, source/data integrity, deterministic builds/output checks, smoke/equivalence, synthetic scale and fail-closed release validation. Rebase against current main before final review; descendants remain unvalidated as one integrated tree.
-- **#120 — controller topology and terminal identity.** Child #128 was merged into this branch as commit 390e6a6f, correcting the WPR source sidecar and module-registry pin. Updated #120 head passed exact-head registered modular run #47667596728, including preflight, source/data integrity, deterministic builds/output checks, smoke/equivalence, synthetic scale and fail-closed release validation. It still needs to rebase onto the latest #113 parent head 7117fe19.
-- **#122 — Plan §7.1 identity crosswalk.** Current head d437152f remains based on the pre-#128 #120 head. Prior exact-head run #47618370155 failed at tests/wpr-annex-a-v2-hardening.cjs:2123; a broad catch masked the replay exception as unclassified matrix evidence. A diagnostic-only patch now exposes the exception code/message; exact-head run #47668832639 is in progress. Fix the actual replay defect, preserve all assertions and do not call §7.1 closed.
-- **#131 — Plan §7.2 shared ancestry.** Head c3f97667 is based on an older #122 head and is non-mergeable. Exact-head run #47617834702 passed source/build/output checks but failed in smoke/equivalence. Preserve root-hash→one-cluster uniqueness while allowing several distinct exact roots to share one ancestry cluster; count independence by unique cluster IDs. Rebase only after #122 stabilizes.
-- **#121 — gate dependency closure.** Run #47610783849 passed on head ea7440e9, but that head uses the pre-#128/#122 base. It is not final-stack validation. Rebase after #122/#131, then derive manifest totals from the final registry and rerun all checks.
-- **#130 — Plan §9 receipt semantics.** Run #47615588352 passed the registered pipeline, but the review remains CHANGES_REQUESTED. The verifier currently accepts an arbitrary non-empty payload if its digest is recomputed. A PASS must require safe, digest-verified evidence artifacts and an explicit claim/gate-specific validator; claims without such a validator remain NOT_RUN/INCOMPLETE.
-- **#127 and #128 — supporting children.** #127's API table and link are integrated into #113; #128's two-file source identity repair is integrated into #120. Their individual passes do not validate the updated parent heads.
+```
+main → #113 → #120
+              ├─ #122 → #131
+              └─ #121 → #130
+```
 
-Superseded PRs #104, #123, #124, #125, #126 and #129 are closed unmerged and are not active lanes. #131 replaces the old #124 ancestry work; #130 is the canonical §9 receipt branch. Do not revive duplicate branches.
+#121 and #122 are sibling PRs on the same pre-#128 #120 base `bed92063`. They both change `SHA256SUMS_SOURCE.txt`, `build/module-registry.json`, this architecture file, `work/CURRENT_ENGINE.json`, and `work/STATUS.md`. Do not merge them independently or resolve conflicts by reverting the other branch. The intended serialized integration order is **#113 → #120 → #122 → #131 → rebase #121 → #130**. Keep all PRs draft until exact rebased heads are independently validated.
+
+- **#113 — architecture/release parent.** #127's API-binding companion is integrated. Head `7117fe19` passed exact-head full registered modular run #47668230817. A later CURRENT_ENGINE byte-semantics correction produced head `e7bc24df`; exact-head workflow #47669084659 is the required fresh validation and is in progress.
+- **#120 — controller topology and terminal identity.** #128's source sidecar/module-registry repair is integrated as head `390e6a6f`. Exact-head run #47667596728 passed preflight, source/data integrity, deterministic builds, generated-output checks, smoke/equivalence, synthetic scale and fail-closed release validation. #120 must rebase onto the current #113 parent before its pass can qualify the integrated stack.
+- **#122 — Plan §7.1 population/class-roster identity crosswalk.** Current head `26c0c524`. Exact-head run #47669055386 exposed `WPR_POPULATION_CONTRACT_INVALID` in all six matrix cells. The defect was a call-shape error: the matrix replay passed `sample.populationDomainContract.contract`, although the sample stores the already-normalized contract body. Commit `a1e6f32d` now passes the already-validated local `populationDomainContract.contract`. The WPR source was then pinned atomically in sidecar, registry and Engine manifest by `26c0c524`. Exact-head run #47669593674 is validating this correction. §7.1 remains INCOMPLETE until the full run is green and the branch is rebased onto updated #120.
+- **#131 — Plan §7.2 shared ancestry.** Head `c3f97667` is based on stale #122 head `b823e485` and is non-mergeable. Exact-head run #47617834702 passed source/build/output but failed smoke/equivalence. Keep the invariant one exact root hash→one cluster, while distinct roots may share one ancestry cluster; independence is counted by unique cluster IDs. Rebase after #122 is stable.
+- **#121 — gate dependency closure.** Head `ea7440e9` is a sibling of #122 from the old #120 base. Run #47610783849 passed on that old head only. Rebase after #122/#131, reconcile overlapping integration files, derive byte totals once from the final module registry, then rerun exact-head validation.
+- **#130 — Plan §9 receipt semantics.** Head `d925dacd` is a child of #121. Run #47615588352 passed on its old base, but review remains CHANGES_REQUESTED. A non-empty payload and caller-recomputed digest do not establish gate evidence. Require safe repository-relative, digest-verified evidence artifacts and claim-specific validators; absent a gate-specific validator, keep the claim NOT_RUN/INCOMPLETE.
+- **#127 and #128 — supporting children.** #127's API map is integrated into #113; #128's two-file source-pin repair is integrated into #120. Neither child pass validates updated parent or descendant heads.
+
+Superseded PRs #104, #123, #124, #125, #126 and #129 are closed unmerged; do not revive them. #131 replaces the former #124 ancestry lane.
 
 ### Plan 06 §7.1/§7.2 contract boundaries
 
