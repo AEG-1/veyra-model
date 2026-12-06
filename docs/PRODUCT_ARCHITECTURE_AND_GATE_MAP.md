@@ -1,0 +1,260 @@
+# VEYRA product architecture and gate map
+
+**Authority:** [Operating Plan 06](../PLAN.md), locked SHA-256 `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`. This document is an implementation-facing interpretation of Plan 06 §§4–5. It introduces no new qualification route, threshold, evidence tier, population, production permission, or dependency.
+
+**Design status:** architecture and gate-map baseline. It describes the current modular implementation, the required contracts between its logical components, and the evidence needed to move each gate. It is not a claim that any currently blocked gate has passed.
+
+## 1. Product boundary and operating matrix
+
+VEYRA is one cumulative, deterministic-first decision Engine. The component boundaries below are logical responsibilities and contracts within that Engine; they are not instructions to create separate competing engines or independent production products.
+
+The Engine must preserve six distinct evaluation populations:
+
+| Mode | Operating configuration |
+|---|---|
+| 1v1 | Engine vs game-managed Defense AI |
+| 1v1 | Engine-controlled actor and game-managed teammates vs Defense AI |
+| 1v1 | Engine vs Engine |
+| 5v5 | Engine vs game-managed Defense AI |
+| 5v5 | Engine-controlled actor and game-managed teammates vs Defense AI |
+| 5v5 | Engine vs Engine |
+
+The population identity is part of every relevant root, dataset, model, calibration, evaluation and qualification artifact. Results cannot be pooled across cells to conceal a failing cell. A WPR model is a probability estimator for one frozen population/policy/simulator identity; it is not the Strategic Move selector.
+
+### Scope for this design cycle
+
+Tier 0 canonical/rule-derived evidence generation and admission, Tier 1 synthetic-assumption sensitivity research, and Tier 2 alternative-mechanics research remain **[SKIPPED — DEFERRED RESEARCH]**. Their definitions and permitted uses remain unchanged. Existing Tier 1 material is historical, non-qualifying evidence. No Tier 0-dependent gate can qualify while required Tier 0 evidence is absent.
+
+This document work does not open the pinned dataset, run live captures, fit or calibrate a model, score a final holdout, promote a model, enable action submission, or activate production. Gate B Stage 1 and Stage 2 remain defined; neither is independently marked skipped. Plan 06 Section 6 Phases 1 and 2 remain defined and unchanged.
+
+## 2. Logical component architecture
+
+| Component | Primary responsibility | Current implementation surface | Must not become |
+|---|---|---|---|
+| Canonical mechanics and state | Own fixed rules, skill/resource costs, targets, effects, shields, state transitions, terminal conditions and turn scheduling | `data/`, `src/core/`, especially `engine.js`, `effects.js`, `advanced_resource.js`, `native_transition.js`, `native_turn_preparation.js`, `turn_scheduler.js` | A second rules engine, a UI-derived ruleset, or a caller-supplied substitute for a native reducer |
+| Decision-root and legal-action boundary | Bind a decision to its actor, side, turn/phase, complete known state, inventory/availability, target set, scheduler context, full legal-action sibling set and provenance | `src/actions/`, `src/core/turn_scheduler.js`, `runtime/adapters/`, offline root/provider modules under `src/entry/` and `research/` | A partial action list presented as exhaustive, an opponent inventory inferred from the viewer, or unknown state coerced to a default |
+| Strategic Move | Rank the complete certified legal-action set using actor-observable features, deterministic forecasts, action-value inference and permitted counterfactual/rollout evaluation | `src/strategy/strategic_policy.js`, `strategic_observation.js`, `strategic_value_*.js`, `deterministic_forecast.js`, counterfactual runners, `training/evaluation/` | WPR, a legality provider, historical player-choice imitation, or a selector that silently omits unresolved siblings |
+| WPR | Estimate win probability for one frozen population/policy/simulator; fit calibration and evaluate independently per population | `training/wpr/`, WPR portions of `training/pipeline/`, Annex A evaluator and evidence contracts | An action selector, a shared cross-population probability model, or a substitute for Strategic Move qualification |
+| Evidence and qualification | Preserve root ancestry, tier, identity, row/feature/outcome digests, split membership, model/calibration identities and gate-specific evaluation receipts | `qualification/`, evidence contracts under `training/wpr/`, `build/module-registry.json`, `SHA256SUMS_SOURCE.txt`, `work/CURRENT_ENGINE.json` | A dashboard status, a test log, a legacy receipt or a declaration whose contents cannot be reproduced |
+| Orchestration and runtime adapters | Compose the Engine, obtain the current observation through the appropriate adapter, schedule a decision, and pass a selected action through independently controlled transport | `src/entry/headless_automator_entry.js`, `runtime/adapters/`, `runtime/safety/` | A source of canonical mechanics, a qualification authority, or a permission to submit actions |
+| UI and build/package boundary | Display controller state and operator controls; generate reproducible headless, mechanics and browser-decision artifacts | `ui/`, `scripts/`, `build/`, `dist/` (generated only) | An authority for legality, hidden state, model qualification or live-action authorization |
+
+The modular build dependency graph is source-controlled by `build/module-registry.json`. `scripts/build-headless-runtime.js` walks declared `__require` dependencies and builds the registered headless, mechanics-kernel and browser-decision targets. Generated files under `dist/` are outputs, not hand-edited source. The browser decision kernel excludes the training pipeline and Node built-ins; it is a decision library, not a complete production userscript.
+
+### Responsibilities and interface ownership
+
+1. **Canonical Engine owns mechanics.** State mutation, costs, effect timing, turn order, targeting primitives and terminal outcomes must flow through the native rules/reducers/scheduler. Adapters normalize inputs; they do not re-implement those mechanics.
+2. **The root provider owns completeness declarations.** It must prove that the snapshot is decision-bound and that the action set covers the full supported domain. Unsupported, unknown or incomplete dimensions remain explicitly unresolved/quarantined; they do not disappear from denominators.
+3. **Strategic Move owns ranking only.** It accepts a root and its certified legal siblings, then returns a ranking/value trace tied to policy and feature identities. It cannot expand legality by inventing actions or reinterpret a WPR probability as an action value.
+4. **WPR owns outcome probabilities only.** One WPR evaluation cell is bound to one mode, controller composition, policy, simulator, population contract, feature schema and frozen model/calibrator identity. Cell outputs stay separate.
+5. **Evidence receipts own reproducibility, not truth by declaration.** A receipt is valid only to the extent its referenced inputs and derived inventories can be reproduced. A SHA-256 digest detects content changes; it does not prove that an external claim is true or that an unexecuted algorithm was followed.
+6. **Runtime transport owns side effects.** A selected action is not an accepted action. Only the appropriate response/event provenance can establish acceptance. Ambiguous transport outcomes require a fresh state read before any retry.
+7. **UI owns presentation.** It can display readiness and expose Start/Stop/one-tick affordances. It cannot certify server legality, actor identity, inventory, acceptance or a release gate.
+
+The exact exported entry points, input/output ownership and implementation maturity for these logical boundaries are mapped in [Implementation API bindings and maturity](IMPLEMENTATION_API_BINDINGS.md). That companion explicitly distinguishes an implemented local software interface from a complete, source-authenticated or production-qualified contract.
+
+## 3. Interface and artifact contracts
+
+The following are logical minimum contracts derived from Plan 06 and the existing module boundaries. They do not imply that every existing call currently serializes a single shared schema. Where an implementation does not yet produce a required field or independently reproducible artifact, the corresponding evidence remains incomplete.
+
+| Contract | Required bound information | Validation / failure behavior |
+|---|---|---|
+| Engine identity | Engine/source revision; canonical rules/data hashes; simulator/build identity; relevant module registry identity | A mismatched or unregistered dependency blocks reproducible evaluation/build |
+| Population contract | One of the six exact population/mode cells; candidate, opponent and optional teammate policy identities; simulator version; source/label/seed protocol; controller counts and starting-alive counts | validatePopulationDomain hashes the canonical population/controller-domain payload. It does not hash the class-roster manifest or the full Plan §7.1 artifact bundle; class/roster identity remains separate. Reject unsupported or mixed cells; never pool populations |
+| Decision root | Actor and side; decision/turn/phase identity; full roster/state snapshot; explicit known/unknown values; native scheduler context; root ancestry/cluster and seed; population context | Missing or inconsistent decision-time facts leave the root incomplete and outside qualifying denominators |
+| Legal-action set | Root ID/digest; complete candidate inventory; per-action actor, skill/action kind, resource/cost, target/recipient set, slot/mode/availability conditions; evidence origin; completeness status | Compare exact multiplicities; record missing, extra, duplicate and unverified siblings separately; incomplete sets are quarantined |
+| Observation and feature vector | Actor-observable source fields only; explicit feature schema/version/hash; value provenance; root/action binding | Unknown/private/future fields remain excluded from policy features; schema or digest mismatch rejects the row |
+| Strategic Move result | Root/action-set identity; selected action and ranked alternatives; frozen policy/model/feature hashes; deterministic seed and evaluation configuration; value/counterfactual trace as applicable | Result is not a legal-action certificate or accepted-action record; policy comparisons require independent holdout evidence |
+| WPR model and calibration | Cell identity; frozen model and feature hashes; training/model-selection/calibration root inventories; policy/simulator identity; calibration method/artifact; immutable training and calibration evidence | All four root partitions are disjoint; each cell has an independent model/calibrator contract; model and calibration replay mismatch fails closed |
+| WPR final evaluation | Frozen artifact hashes; final holdout rows with observation/root/feature/outcome digests; natural prevalence; raw and calibrated predictions; reliability tables; point metrics; cluster-bootstrap evidence; eligible subgroup metrics | Annex A v2 is conjunctive. Small fixtures and CI smoke tests validate code paths, not sample floors or model qualification |
+| Gate evidence receipt | Gate and Plan identity; exact artifact hashes; input/output receipt digests; counts and eligibility; required point/interval/subgroup evidence; parent receipts; explicit status | Gate status is derived only from its own complete required evidence and dependencies; no retroactive pass from a different artifact hash |
+| Runtime/host contract | Current actor/turn identity; full state and actor inventory provenance; safe target/action envelope; request identity; expected turn; acceptance or ambiguity record | No submission unless the independent release authority permits it; ambiguous responses trigger fresh state reconciliation |
+| Production release manifest | Current Plan SHA-256; Engine/policy/WPR/config/package hashes; per-gate qualification flags; the ten independent Plan 06 §9 completion claims (`training_complete`, `policy_qualified`, `wpr_qualified`, `synthetic_strength_qualified`, `external_near_sota_qualified`, `source_verified`, `strategic_move_elo_qualified`, `production_ready`, `final_engine_qualified`, `production_activated`); each claim's status, exact artifact hashes and receipt SHA-256 | Any stale Plan or artifact identity, missing gate, missing host integration, absent required receipt or false authorization keeps release blocked; one claim never implies another |
+
+### Evidence lineage and data flow
+
+A root's lineage must remain visible from the source or declared synthetic assumption through the final evaluator output. Root clusters represent shared initial-state ancestry, including paired seeds, mirrored seats and derived scenarios. Different row IDs do not create independent samples.
+
+```mermaid
+flowchart TD
+  Rules[Canonical rules, state and scheduler] --> Root[Decision root and provenance]
+  Root --> Domain[Complete legal-action domain]
+  Domain --> Move[Strategic Move ranking]
+  Move --> Result[Decision result and trace]
+  Rules --> Sim[Deterministic simulator and native reducers]
+  Sim --> Outcomes[Paired outcomes and terminal labels]
+  Outcomes --> Tier[Evidence-tier and root-lineage receipts]
+  Tier --> Data[Population-specific datasets]
+  Data --> Train[WPR model fit]
+  Data --> Select[Model selection on disjoint roots]
+  Train --> Frozen[Frozen per-cell model]
+  Select --> Frozen
+  Frozen --> Cal[Held-out calibration on disjoint roots]
+  Frozen --> Eval[Final holdout evaluation on untouched roots]
+  Cal --> Eval
+  Eval --> GateC[Gate C evidence]
+  Result --> GateA[Gate A evidence]
+  Tier --> GateB1[Gate B Stage 1 paired, seat-swapped, root-disjoint synthetic tournament]
+  Outcomes --> GateB1
+  GateA --> GateQ[Gate Q exact-hash matrix]
+  GateB1 --> GateQ
+  GateC --> GateQ
+  GateQ --> GateP[Gate P package readiness]
+  GateP --> GateD[Gate D read-only source admission and replay]
+  GateD --> GateB2[Gate B Stage 2]
+  GateB2 --> GateD2[Gate D closeout]
+  GateD2 --> GateE[Gate E explicit activation]
+```
+
+The graph describes evidence dependencies, not permission to execute deferred work. In the current cycle, Tier 0/1/2 research, WPR fitting/calibration/holdout scoring and Gate D live-source work remain outside the active design task.
+
+### Runtime decision and trust flow
+
+```mermaid
+flowchart LR
+  Host[Host observation] --> Adapter[Read-only state adapter]
+  Adapter --> Snapshot[Authenticated decision-time snapshot]
+  Snapshot --> Root[Root and scheduler binding]
+  Root --> Actions[Native complete action domain]
+  Actions --> Selector[Strategic Move selector]
+  Selector --> Review[Selected action and trace]
+  Review --> Guard[Independent release and turn guard]
+  Guard -->|authorized only after Gate E| Transport[Action transport]
+  Transport --> Accepted[Accepted response / committed event]
+  Transport -->|ambiguous| Reconcile[Fresh state read and reconciliation]
+  Reconcile --> Snapshot
+  Accepted --> Journal[Redacted provenance journal]
+  Guard -->|not authorized| Locked[No submission; remain stopped]
+```
+
+The present product remains on the locked side of this flow. The adapter and safety controls do not imply that a live host adapter is complete or that any live request may be sent.
+
+## 4. Trust boundaries and invariants
+
+### Authority order
+
+1. **Canonical mechanics:** fixed game rules and the Engine's native state, rules, reducers, providers and scheduler define mechanics, costs, legality and transitions.
+2. **Authenticated decision-time source state:** for a future source-backed integration, the same-response authenticated actor/roster/turn payload supplies current identity, state and that actor's skill inventory. It must not be replaced with spectator/UI presentation fields.
+3. **Action acceptance:** an accepted action is established by a successful source response or source-linked committed event, not by a click, request attempt, selector output or historical player action.
+4. **Presentation and history:** browser UI state, historical spectator fields and recorded player choices may provide context, but do not independently establish legality, private inventory, optimality or server acceptance.
+5. **Release authorization:** only the explicit Plan 06 Gate E decision, bound to exact final artifact hashes, can lift the action-submission hard lock.
+
+### Permanent invariants
+
+- One cumulative Engine and one canonical mechanics path.
+- Strategic Move selects actions; WPR predicts outcomes.
+- Complete legal-action siblings are required for qualification; do not drop unresolved actions to improve a denominator.
+- Unknown, absent, explicit null, zero, false, malformed and parse failure remain distinguishable.
+- Tier 0, Tier 1 and Tier 2 remain separate; Tier 1/2 research cannot be averaged into canonical evidence.
+- Historical human choices/winners are observations, not optimal-action labels.
+- Natural holdout prevalence is preserved; no reweighting or post-hoc bin/subgroup selection.
+- Training, model selection, calibration and final-test roots are pairwise disjoint by ancestry, cluster and initial-state identity.
+- Every qualification statement refers to the exact frozen Engine/policy/WPR/config/data hashes evaluated.
+- No status screen, CI pass, legacy receipt or synthetic fixture can independently promote a gate.
+- Logs and receipts redact credentials, cookies, CSRF values and other live secrets.
+
+## 5. Gate map
+
+Plan 06 controls each gate's full acceptance criteria. The summary below identifies the evidence route and the dependencies; it does not restate or relax Plan thresholds.
+
+| Gate | Purpose and entry conditions | Required evidence and exit condition | Dependency / present state |
+|---|---|---|---|
+| **A — Strategic Move** | One frozen candidate policy and feature schema; complete canonical decision roots and legal-action domains; valid paired/counterfactual evaluation setup | Independent canonical holdouts, decision-quality and robustness evidence, exact policy/Engine identity, and every Plan 06 criterion | Precedes Q. **BLOCKED / NOT QUALIFIED:** Tier 0 root admission and complete domains are absent; current diagnostics are not a pass |
+| **B Stage 1 — synthetic tournament** | Frozen Engine/policy and preregistered paired, seat-swapped synthetic tournament design across the required operating configurations | Root-disjoint held-out tournament outcomes, prescribed analysis and exact artifact identity; simulator-relative claim only | Upstream of Q. **NOT CLAIMED:** no Stage 1 pass asserted here; this stage is not marked deferred |
+| **B Stage 2 — source-backed Strategic Move Elo** | Gate P passed; Gate D source admission/replay has produced eligible source-backed cohorts | Admitted source cohort, actor/controller/action provenance, complete replay/reconciliation and source-backed Elo evidence under Plan 06 | Gate D admission precedes Stage 2; D closeout follows Stage 2. **BLOCKED:** P and D prerequisites are not met |
+| **C — WPR** | Frozen separate WPR candidate and complete population-specific training, model-selection, calibration and final-test splits | Every six-cell Annex A v2 sample floor, point metric, confidence-bound, subgroup, natural-prevalence and reproducibility requirement | Upstream of Q. **BLOCKED / NOT QUALIFIED:** evaluator tooling exists, but no six-cell Annex A model qualification is claimed |
+| **Q — final Engine quality** | Same exact frozen Engine/policy/WPR/config artifact hashes; applicable A, B Stage 1 and C evidence present | All applicable Plan 06 quality, runtime, correctness, lifecycle and six-population requirements pass conjunctively | Requires A/B Stage 1/C. **BLOCKED:** upstream gates are not qualified |
+| **P — production readiness** | Q passed; package, host integration, operational controls and rollback are complete | Deployable and reversible package; offline/browser/transport tests; security and operations evidence; live action submission remains disabled | After Q, before D. **BLOCKED:** current browser decision output is a library, not a complete userscript; required host adapter/release evidence is absent |
+| **D — source verification** | P passed; only then may the designated read-only source-verification work begin | Source integrity/admission, authenticated actor and action provenance, accepted-action evidence, replay and reconciliation; exact cohort admission | After P; cannot close before B Stage 2. **DEFERRED / NOT RUN:** do not open the pinned dataset or capture live data in this design cycle |
+| **E — activation** | Q, P, D closeout and B Stage 2 complete; explicit release decision for exact final hashes | Explicit, auditable activation authorization and final artifact identity; only this gate can lift the submission hard lock | Last internal gate. **BLOCKED:** no release authorization |
+| **X — external comparison** | Independent external systems/benchmark protocol and fair comparison setup | Separate externally reproducible comparison evidence for a near-state-of-the-art claim | Independent of internal gate sequence. **NOT RUN / NOT CLAIMED** |
+
+### Gate-state vocabulary
+
+Use states consistently in manifests and reports:
+
+- **PASS:** every required criterion and dependency for that gate passed on the exact bound artifact hashes; evidence is retained and reproducible.
+- **BLOCKED:** one or more mandatory prerequisites or artifacts are absent, invalid, or failed. This is not an assertion that unrun work was attempted and failed.
+- **DEFERRED:** execution is intentionally not scheduled in the current work cycle; the requirement and dependency remain in force.
+- **NOT RUN:** no qualifying execution/evidence has been performed for that item.
+- **INCOMPLETE:** some work or diagnostics exist, but the required denominator, artifact identity, provenance or acceptance set is unfinished.
+- **FAILED:** a required executed criterion did not pass. Do not use FAILED for work that was simply deferred or never run.
+
+A green CI workflow means only the registered jobs passed. It does not mean a gate passed unless those jobs actually exercised the gate's full criteria and produced the required evidence receipt.
+
+### Plan 06 §9 completion-claim contract
+
+The release manifest carries ten independent fields under `completionClaims`, one for each Plan 06 §9 label. Each entry contains:
+- `value`: a boolean claim value; it remains `false` until that specific requirement is fully satisfied.
+- `status`: one of `PASS`, `BLOCKED`, `DEFERRED`, `NOT_RUN`, `INCOMPLETE` or `FAILED`.
+- `artifactHashes`: exact Plan and Engine identities to which the status applies (expanded to the relevant policy, WPR, simulator, schema and package hashes when those artifacts exist).
+- `receiptPath` and `receiptSha256` are a paired repository-relative receipt path and SHA-256 digest; both remain `null` when no receipt exists. A failed/incomplete claim may retain its own receipt without becoming a pass.
+- The release guard resolves every supplied receipt inside the repository, rejects path/symlink escapes and non-files, and recomputes the digest from the actual bytes. A true claim additionally requires `PASS` and its own verified receipt.
+
+A false value with `NOT_RUN` is not a failed test; `DEFERRED` records scheduling only; `BLOCKED` records unmet prerequisites. A status may become `PASS` only with its own complete, reproducible receipt and exact artifact identities. The ten fields are deliberately not derived from one another: in particular, training completion cannot imply policy/WPR qualification, Gate Q cannot imply source verification or Stage 2, and no technical status can imply activation.
+
+## 6. Current implementation and gap register
+
+This is an implementation-status snapshot, not a qualification authority. Plan 06 remains controlling; a passing software test does not pass a gate.
+
+| Area | Present implementation | Honest status / remaining boundary |
+|---|---|---|
+| Modular Engine | R508 is represented by 74 registered modules; CI validates source/data hashes, deterministic builds, generated outputs and modular smoke/equivalence. | The original monolith is absent from the repository. The browser decision artifact is a library, not a complete host userscript. |
+| Mechanics, scheduler and legal actions | Canonical modules own reducers, effects, resources, targeting primitives and turn scheduling. Actor-bound manifests, scheduler-bound roots and scoped sibling audits are implemented. | Only exact rule-backed scopes are supported. Diagnostic root/action coverage does not admit Tier 0 roots or prove all legal domains. |
+| Actor information and feature boundaries | Public/actor-private observation boundaries and root-bound synthetic inventory manifests are implemented and tested. | Synthetic/reference inventory is not authenticated live actor inventory. Unknown, private and future fields remain excluded; unsupported domains stay unresolved. |
+| Strategic Move | Frozen R455 policy/runtime and decision/feature interfaces are present. | R455 is synthetic research-only, not source-authenticated or Gate A qualified. No Strategic Move qualification is claimed. |
+| WPR and population evidence | Annex A v2 evaluator code, per-cell contracts, metric/subgroup checks, split/root inventories, bootstrap receipts and six-cell matrix replay are under exact-head contract review in #122 and its focused ancestry child #131. | §7.1 remains **INCOMPLETE**: #122 head `e84ab30d` adds direct ten-identity row/matrix checks and removes repeated per-row digest work while preserving the full 200,000-row fixture. Exact-head run [#47673484546](https://github.com/AEG-1/veyra-model/actions/runs/47673484546) has passed preflight, source integrity, deterministic builds and output hashes; smoke/equivalence is still running after the previous head timed out at 30 minutes. Full nested receipt reproduction and the six-cell public matrix must complete green. §7.2 remains **INCOMPLETE**: #131 is still based on older #122 head `b823e485` and its previous run [#47617834702](https://github.com/AEG-1/veyra-model/actions/runs/47617834702) failed. No WPR model was fitted/calibrated for confirmatory use, no final holdout was scored, and no WPR gate is passed. |
+| Gate dependency and completion claims | The release manifest represents all ten independent Plan 06 §9 completion labels; the dependency logic is implemented in the stacked release branch. | All values remain false and receipts absent. The receipt envelope still needs claim-specific evidence validation; a generic non-empty payload/hash cannot substantiate PASS. |
+| Runtime safety and release | Action submission and activation remain disabled; kill-switch and release checks fail closed. | Safety flags are not gate evidence. Gates P/D/E remain unpassed and no live transport or activation is authorized. |
+
+### Current integration graph and validation state
+
+The live PR topology is a **forked DAG**, not a single validated stack:
+
+```
+main
+└─ #113
+   └─ #120
+      ├─ #122
+      │  └─ #131
+      └─ #121
+         └─ #130
+```
+
+#121 and #122 are sibling PRs on the same older #120 base. They both change the source sidecar, module registry, this architecture document, `work/CURRENT_ENGINE.json` and `work/STATUS.md`. Do not merge them independently. Serialize integration as **#113 → rebase/validate #120 → #122 → rebase/validate #131 → rebase #121 onto the integrated #131 head → #130**. Keep all PRs draft until their exact integrated heads pass. A successful predecessor workflow is not evidence for a rebased descendant.
+
+- **#113 — architecture/release parent.** Head `1d31e42c` contains the refreshed current handoff; exact-head workflow [#47673868469](https://github.com/AEG-1/veyra-model/actions/runs/47673868469) was launched for it. The preceding `2ddee247` head passed run #47672643007. Keep as the sole main-based parent and require this exact head green before rebasing descendants.
+- **#120 — controller topology and terminal identity.** Head `390e6a6f` passed [run #47667596728](https://github.com/AEG-1/veyra-model/actions/runs/47667596728), including smoke/equivalence, scale and fail-closed checks. It is still based on the older #113 head `c8a0c212`; rebase onto the current #113 head and rerun the complete workflow.
+- **#122 — Plan §7.1 controller-population/class-roster identity crosswalk.** Head `e84ab30d` precomputes cell-constant identity digests and compares all ten normalized row identities without changing row digests, sample counts or thresholds. Exact-head run [#47673484546](https://github.com/AEG-1/veyra-model/actions/runs/47673484546) has passed preflight, source integrity, deterministic builds and generated-output checks; smoke/equivalence is still in progress. The previous head timed out at 30 minutes due repeated canonical hashing in the 200,000-row matrix path. Keep §7.1 **INCOMPLETE** until exact-head smoke/scale/release checks pass and every nested split/model-selection/calibration identity is independently reproduced and tamper-tested. The public cell validator and positive six-cell matrix fixture are present; their full run has not yet completed. Rebase onto validated #120 before integration.
+- **#131 — Plan §7.2 shared-ancestry correction.** Head `c3f97667` remains based on superseded #122 head `b823e485`; exact-head run [#47617834702](https://github.com/AEG-1/veyra-model/actions/runs/47617834702) failed smoke/equivalence. Do not duplicate the #122 matrix/performance fixes. Rebase onto the validated `e84ab30d` chain only after #120/#122 are green; carry only one-root-to-one-cluster, many-distinct-roots-to-one-cluster and unique-cluster independence counting with positive/negative canaries.
+- **#121 — gate dependency closure.** Head `ea7440e9` passed run #47610783849 only on its old base. Its 74,721-byte `CURRENT_ENGINE.json` still contains a 48,855-byte `phase1Progress` per-revision history object, contrary to Plan §2.15. Drop that diary, preserve compact durable summaries, recompute JS/non-JS/total byte fields from the final 74-row registry, then rebase after #122/#131 and rerun.
+- **#130 — Plan §9 completion-receipt semantics.** Current head `86725e65` has exact-head workflow [#47673987450](https://github.com/AEG-1/veyra-model/actions/runs/47673987450) queued at last inspection. Previous head `f2dc2154` passed full modular CI in run #47672966344, but subsequent canonical population/configuration/mode/final-engine adversarial tests require their own exact-head pass. Non-PASS receipts have typed diagnostic schemas and byte-verified refs; the owning gate-verifier registry remains empty, so PASS is still fail-closed. Rebase after #121.
+- **Supporting children.** #127's API-binding table is integrated into #113; #128's source-pin repair is integrated into #120. Their earlier checks do not validate updated parent/descendant heads.
+
+Superseded PRs #104, #123, #124, #125, #126 and #129 are closed unmerged. Do not revive them; #131 is the single active ancestry correction and #130 is the single receipt-semantics lane.
+
+### Plan 06 §7.1/§7.2 contract boundaries
+
+The §7.1 bundle has ten independent identities: Engine, Policy, WPR model, feature schema, simulator, opponent policy, controller population, class/roster contract, configuration and data manifest. The population-domain digest can bind controller/population fields, but it does not substitute for a reproducible class/roster manifest. Calibration remains additional provenance, not a replacement identity. The full bundle must be bound and independently revalidated through the source rows, split manifest, model-selection receipt, calibration binding, cell evidence and six-cell matrix boundary. Until every nested receipt passes exact-head adversarial tests, the status is **INCOMPLETE**.
+
+For §7.2, one exact root hash may map to only one independent cluster; multiple distinct exact roots may map to the same cluster. A reverse cluster→single-root bijection is invalid. Split/sample/bootstrap independence is counted by unique cluster IDs, not by the number of root hashes or rows.
+
+No Tier 0/1/2 research, pinned-data/final-holdout access, model fitting/calibration, source capture, promotion, action submission or activation is authorized by this document. All Plan thresholds, population definitions, sample floors, split/bootstrap rules, evidence tiers, gate dependencies and release permissions remain unchanged.
+
+## 7. Execution order and deferral
+
+1. Complete the implementation-facing Product Architecture and Gate Map under Plan 06 §§4–5, including the exported API/maturity table and explicit gate dependencies.
+2. Review the existing stacked contract work only to remove demonstrated architecture/receipt blockers and produce one clean, exact-head-validated integration. Do not create sibling implementations or convert evaluator tooling into evidence claims.
+3. Keep Tier 0, Tier 1 and Tier 2 evidence research **[SKIPPED — DEFERRED RESEARCH]**. Section 6 Phases 1 and 2 remain defined and unchanged; they are not active until the user changes the schedule.
+4. Do not open pinned data, run captures, train/calibrate/qualify, promote, submit live actions or activate production without the Plan 06 gate sequence and explicit release authorization.
+
+## 8. Source map
+
+- [Implementation API bindings and maturity](IMPLEMENTATION_API_BINDINGS.md) — exact exported entry points, ownership and maturity boundaries.
+- [Operating Plan 06](../PLAN.md) — sole requirements and numeric-acceptance authority.
+- [Current work status](../work/STATUS.md) — active scheduling and current handoff.
+- [Current Engine manifest](../work/CURRENT_ENGINE.json) — frozen Engine/Plan/build identity.
+- [Modular build architecture](MODULAR_BUILD_ARCHITECTURE.md) — module graph, outputs and build constraints.
+- [Engine and source contract](ENGINE_AND_SOURCE_CONTRACT.md) — deferred Gate D source/API contract.
+- [Evidence and qualification](EVIDENCE_AND_QUALIFICATION.md) — tier meanings and gate interpretation.
+- [Production release manifest](../qualification/production-release.json) — fail-closed release state.
