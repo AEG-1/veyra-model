@@ -84,6 +84,107 @@ const domainContract = {
   startingAliveCounts: { ally: 1, enemy: 1 }
 };
 const domain = gate.validatePopulationDomain(domainContract);
+
+// The six Plan 06 population cells must retain their exact controller-slot
+// topology. Starting-alive counts are state attributes, not substitutes for
+// the roster/controller composition.
+function makePopulationContract(populationId, matchMode) {
+  const slots = matchMode === '1v1' ? 1 : 5;
+  const hybrid = populationId === 'engine_plus_game_ai_teammates_vs_defense_ai';
+  const engineVsEngine = populationId === 'engine_vs_engine';
+  return {
+    ...domainContract,
+    populationId,
+    matchMode,
+    policyId: 'engine-policy-' + populationId,
+    policyVersion: 'r1',
+    opponentPolicyId: engineVsEngine ? 'engine-opponent-policy' : 'defense-ai',
+    opponentPolicyVersion: 'r1',
+    teammatePolicyId: hybrid ? 'game-managed-teammates' : null,
+    teammatePolicyVersion: hybrid ? 'r1' : null,
+    teammatePolicyConfigSha256: hybrid ? 'd'.repeat(64) : null,
+    controllerCounts: {
+      ally: hybrid
+        ? { engine: 1, gameAi: slots - 1, player: 0 }
+        : { engine: slots, gameAi: 0, player: 0 },
+      enemy: engineVsEngine
+        ? { engine: slots, gameAi: 0, player: 0 }
+        : { engine: 0, gameAi: slots, player: 0 }
+    },
+    startingAliveCounts: { ally: slots, enemy: slots }
+  };
+}
+const plan06ControllerCells = [];
+for (const populationId of [
+  'engine_vs_defense_ai',
+  'engine_plus_game_ai_teammates_vs_defense_ai',
+  'engine_vs_engine'
+]) {
+  for (const matchMode of ['1v1', '5v5']) {
+    const contract = makePopulationContract(populationId, matchMode);
+    const verified = gate.validatePopulationDomain(contract);
+    plan06ControllerCells.push({
+      populationId, matchMode, controllerCounts: verified.contract.controllerCounts
+    });
+  }
+}
+assert.deepEqual(plan06ControllerCells, [
+  { populationId: 'engine_vs_defense_ai', matchMode: '1v1', controllerCounts: {
+    ally: { engine: 1, gameAi: 0, player: 0 }, enemy: { engine: 0, gameAi: 1, player: 0 }
+  } },
+  { populationId: 'engine_vs_defense_ai', matchMode: '5v5', controllerCounts: {
+    ally: { engine: 5, gameAi: 0, player: 0 }, enemy: { engine: 0, gameAi: 5, player: 0 }
+  } },
+  { populationId: 'engine_plus_game_ai_teammates_vs_defense_ai', matchMode: '1v1', controllerCounts: {
+    ally: { engine: 1, gameAi: 0, player: 0 }, enemy: { engine: 0, gameAi: 1, player: 0 }
+  } },
+  { populationId: 'engine_plus_game_ai_teammates_vs_defense_ai', matchMode: '5v5', controllerCounts: {
+    ally: { engine: 1, gameAi: 4, player: 0 }, enemy: { engine: 0, gameAi: 5, player: 0 }
+  } },
+  { populationId: 'engine_vs_engine', matchMode: '1v1', controllerCounts: {
+    ally: { engine: 1, gameAi: 0, player: 0 }, enemy: { engine: 1, gameAi: 0, player: 0 }
+  } },
+  { populationId: 'engine_vs_engine', matchMode: '5v5', controllerCounts: {
+    ally: { engine: 5, gameAi: 0, player: 0 }, enemy: { engine: 5, gameAi: 0, player: 0 }
+  } }
+], 'the three Plan 06 controller configurations must stay distinct in both modes');
+
+const wrongEngineDefenderRoster = makePopulationContract('engine_vs_defense_ai', '5v5');
+wrongEngineDefenderRoster.controllerCounts.ally = { engine: 4, gameAi: 1, player: 0 };
+assert.throws(() => gate.validatePopulationDomain(wrongEngineDefenderRoster),
+  /engine_vs_defense_ai 5v5 must be an all-Engine ally roster/,
+  'the Engine-vs-Defense-AI cell must not silently become a mixed-controller ally roster');
+
+const wrongHybridRoster = makePopulationContract('engine_plus_game_ai_teammates_vs_defense_ai', '5v5');
+wrongHybridRoster.controllerCounts.ally = { engine: 2, gameAi: 3, player: 0 };
+assert.throws(() => gate.validatePopulationDomain(wrongHybridRoster),
+  /hybrid 5v5 must be one Engine actor \+ 4 game-AI teammates/,
+  'the hybrid cell must retain exactly one VEYRA-controlled actor');
+
+const wrongEngineMirror = makePopulationContract('engine_vs_engine', '5v5');
+wrongEngineMirror.controllerCounts.enemy = { engine: 4, gameAi: 1, player: 0 };
+assert.throws(() => gate.validatePopulationDomain(wrongEngineMirror),
+  /engine_vs_engine must contain Engine-controlled actors on both sides/,
+  'Engine-vs-Engine must not silently admit a game-managed or player-controlled opponent slot');
+
+const missingHybridPolicy = makePopulationContract(
+  'engine_plus_game_ai_teammates_vs_defense_ai', '1v1'
+);
+missingHybridPolicy.teammatePolicyId = null;
+missingHybridPolicy.teammatePolicyVersion = null;
+missingHybridPolicy.teammatePolicyConfigSha256 = null;
+assert.throws(() => gate.validatePopulationDomain(missingHybridPolicy),
+  /hybrid 1v1 must be one Engine actor \+ 0 game-AI teammates/,
+  'the hybrid controller identity remains explicit even when a 1v1 roster has no teammate slots');
+
+const partialAliveHybrid = makePopulationContract(
+  'engine_plus_game_ai_teammates_vs_defense_ai', '5v5'
+);
+partialAliveHybrid.startingAliveCounts = { ally: 2, enemy: 3 };
+assert.deepEqual(gate.validatePopulationDomain(partialAliveHybrid).contract.controllerCounts,
+  makePopulationContract('engine_plus_game_ai_teammates_vs_defense_ai', '5v5').controllerCounts,
+  'partial-alive state must not mutate the canonical 5v5 controller-slot composition');
+
 function makeRollouts(prefix) {
   return Array.from({ length: 20 }, (_, index) => {
     const clusterIndex = Math.floor(index / 2);
