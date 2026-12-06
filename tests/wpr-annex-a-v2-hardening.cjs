@@ -305,21 +305,25 @@ const model = {
   const cellPopulation = 'engine_vs_defense_ai';
   const cellMode = '1v1';
   const cellSeed = gate.v2BootstrapSeedForCell(cellPopulation, cellMode);
-  const confirmatoryReceipt = gate.clusterBootstrapWprV2(rows, {
+  const replayProbabilities = [0.15, 0.35, 0.65, 0.85];
+  const cellReplayRows = rows.map((row, index) => ({
+    ...row, p: replayProbabilities[index % replayProbabilities.length]
+  }));
+  const confirmatoryReceipt = gate.clusterBootstrapWprV2(cellReplayRows, {
     replicates: gate.v2Thresholds.bootstrapReplicates,
     seed: cellSeed
   });
   assert.equal(gate.verifyWprBootstrapCellReplayV2(
-    cellPopulation, cellMode, rows, confirmatoryReceipt
+    cellPopulation, cellMode, cellReplayRows, confirmatoryReceipt
   ), true, 'cell replay must verify the full 20,000-replicate receipt and its exact canonical seed');
   assert.equal(gate.verifyWprBootstrapCellReplayV2(
-    'engine_vs_engine', cellMode, rows, confirmatoryReceipt
+    'engine_vs_engine', cellMode, cellReplayRows, confirmatoryReceipt
   ), false, 'a valid receipt cannot be replayed as evidence for a different population cell');
   assert.equal(gate.verifyWprBootstrapCellReplayV2(
-    cellPopulation, '5v5', rows, confirmatoryReceipt
+    cellPopulation, '5v5', cellReplayRows, confirmatoryReceipt
   ), false, 'a valid receipt cannot be replayed as evidence for a different match mode');
   assert.equal(gate.verifyWprBootstrapCellReplayV2(
-    cellPopulation, cellMode, rows, first
+    cellPopulation, cellMode, cellReplayRows, first
   ), false, 'a bounded development receipt cannot satisfy the full confirmatory replay contract');
   assert.equal(first.replicatesRequested, 24);
   assert.equal(first.independentRootClusters, 20);
