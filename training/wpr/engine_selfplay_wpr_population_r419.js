@@ -2055,7 +2055,10 @@
           rawProbabilityWasClipped: original.rawP < 1e-6 || original.rawP > 1 - 1e-6,
           rootSha256: normalizedRootSha256, featureVectorSha256: original.featureVectorSha256,
           terminalOutcomeSha256: original.terminalOutcomeSha256,
-          artifactHashes: Object.freeze({ ...original.artifactHashes }),
+          // Reuse the already normalized/frozen cell bundle by reference.
+          // Each row still carries the complete ten-identity bundle plus
+          // calibration provenance, without allocating 200,000 duplicate maps.
+          artifactHashes,
           artifactIdentitySha256: canonicalSha(normalizeV2ArtifactHashBundle(original.artifactHashes)),
           rowPopulationContractSha256: verifiedPopulationDomain.sha256,
           rowClassRosterContractSha256: canonicalSha(normalizedClassRosterContract),
