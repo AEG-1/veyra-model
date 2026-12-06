@@ -1351,12 +1351,12 @@ function validateCellEvidence(input) {
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
-    const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, binaryRow) => {
+    const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
       const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, decisive: false };
       const row = {
         populationId, matchMode, observationId,
-        cluster: binaryRow.cluster,
-        rootSha256: binaryRow.rootSha256,
+        cluster: observationId + '-root-cluster',
+        rootSha256: digest({ nonBinaryInitialStateRoot: observationId }),
         terminalOutcome,
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType, sourceOutcome, reasonCode,
@@ -1368,8 +1368,8 @@ function validateCellEvidence(input) {
     };
     const nonBinaryOutcomeAudit = populationId === 'engine_vs_defense_ai' && matchMode === '1v1'
       ? [
-        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw', predictionAudit[0]),
-        makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', predictionAudit[1])
+        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw'),
+        makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned')
       ]
       : [];
     const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
@@ -1378,7 +1378,27 @@ function validateCellEvidence(input) {
       matchMode,
       artifactHashes: sampleEvidence.artifactHashes
     });
-    sampleEvidence.holdoutRootClusterCount = sampleEvidence.rootClusterCount;
+    const finalTestClusters = [...new Set([
+      ...predictionAudit.map(row => row.cluster),
+      ...nonBinaryEvidence.audit.map(row => row.cluster)
+    ])].sort();
+    const finalTestRootHashes = [...new Set([
+      ...predictionAudit.map(row => row.rootSha256),
+      ...nonBinaryEvidence.audit.map(row => row.rootSha256)
+    ].map(value => value.toLowerCase()))].sort();
+    const splitCore = {
+      trainingClusters: evidenceTrainingClusters,
+      modelSelectionClusters: modelSelectionInitialStateClusters,
+      calibrationClusters: calibrationRootClusters,
+      finalTestClusters,
+      trainingRootHashes: modelTrainingInitialStateHashes,
+      modelSelectionRootHashes: modelSelectionInitialStateHashes,
+      calibrationRootHashes: calibrationInitialStateHashes,
+      finalTestRootHashes
+    };
+    const splitManifest = { ...splitCore, sha256: gate.finalSplitManifestSha256V2(splitCore) };
+    sampleEvidence.splitManifestSha256 = splitManifest.sha256;
+    sampleEvidence.holdoutRootClusterCount = finalTestClusters.length;
     sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
     sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
@@ -1386,7 +1406,7 @@ function validateCellEvidence(input) {
       gate.metricEvidenceBindingSha256V2(populationId, matchMode, sampleEvidence);
     cells.push({
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
-      predictionAudit,
+      predictionAudit, splitManifest,
       nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
       nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
       nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
@@ -1412,9 +1432,65 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells[0].drawOutcomeCount, 1);
   assert.equal(matrix.cells[0].otherNonBinaryOutcomeCount, 1);
   assert.equal(matrix.cells[0].totalNonBinaryOutcomeCount, 2);
-  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20000);
+  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20002,
+    'draw/other non-binary roots must remain in the final-test root inventory without inflating binary denominators');
+  assert.equal(cells[0].sampleEvidence.rootClusterCount, 20000);
+  assert.equal(cells[0].sampleEvidence.outcomeCount, 200000);
+  assert.equal(cells[0].splitManifest.finalTestClusters.length, 20002);
+  assert.equal(cells[0].splitManifest.finalTestRootHashes.length, 20002);
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators and per-cell non-binary counts without pooling');
+
+  // Re-sign the non-binary source rows and the outer cell binding while
+  // moving one outcome to a cluster/root absent from the frozen split receipt.
+  // Matrix verification must validate the actual split membership, not merely
+  // trust a digest or compare the number of distinct clusters.
+  const forgedNonBinarySplitMembership = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const nonBinaryOutcomeAudit = cell.nonBinaryOutcomeAudit.map((row, rowIndex) => {
+      if (rowIndex !== 0) return row;
+      const { rowSha256, ...core } = row;
+      const forgedCore = {
+        ...core,
+        cluster: row.cluster + '-not-in-final-test',
+        rootSha256: digest({ forgedFinalTestRoot: row.rootSha256 })
+      };
+      return { ...forgedCore, rowSha256: gate.nonBinaryOutcomeRowSha256V2(forgedCore) };
+    });
+    const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
+      binaryRows: cell.predictionAudit,
+      populationId: cell.populationId,
+      matchMode: cell.matchMode,
+      artifactHashes: cell.sampleEvidence.artifactHashes
+    });
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
+      nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
+      nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return {
+      ...cell,
+      nonBinaryOutcomeAudit: nonBinaryEvidence.audit,
+      nonBinaryOutcomeSummary: nonBinaryEvidence.summary,
+      nonBinaryOutcomeAuditSha256: nonBinaryEvidence.auditSha256,
+      sampleEvidence
+    };
+  });
+  const forgedNonBinarySplitMatrix = gate.qualifyWprMatrixV2(forgedNonBinarySplitMembership);
+  assert.equal(forgedNonBinarySplitMatrix.qualified, false,
+    'matrix verification must reject re-signed non-binary root/cluster identities absent from the frozen final-test split');
+  assert.equal(forgedNonBinarySplitMatrix.cells[0].rawCalibratedMetricsBindingPass, false);
+
+  const missingSplitManifest = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { splitManifest: ignoredSplitManifest, ...rest } = cell;
+    return rest;
+  });
+  assert.equal(gate.qualifyWprMatrixV2(missingSplitManifest).qualified, false,
+    'each matrix cell must carry the exact split manifest used for its cell-level validation');
 
   const forgedNonBinarySummary = cells.map((cell, index) => {
     if (index !== 0) return cell;
