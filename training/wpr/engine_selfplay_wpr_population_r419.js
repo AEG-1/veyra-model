@@ -3180,6 +3180,7 @@
           sampleEvidencePass: evidencePass,
           classEvidencePass: matrixEvidence.classEvidencePass,
           rawCalibratedMetricsBindingPass: matrixEvidence.rawCalibratedMetricsBindingPass,
+          matrixEvidenceFailureReason: matrixEvidence.failureReason || null,
           bootstrapReceiptPass, calibrationGapPointPass, pointPass, confidencePass,
           qualified: pointPass && confidencePass
         };
