@@ -244,6 +244,14 @@ const model = {
   const first = gate.clusterBootstrapWprV2(rows, { replicates: 24, seed: 'test-seed' });
   const second = gate.clusterBootstrapWprV2(rows, { replicates: 24, seed: 'test-seed' });
   assert.deepEqual(first.intervals, second.intervals, 'cluster bootstrap must be deterministic for a frozen seed');
+  assert.equal(first.inputRowsSha256, gate.bootstrapInputRowsSha256V2(rows));
+  assert.equal(first.schema, 'veyra.wpr.v2.bootstrap_receipt.v1');
+  assert.equal(first.receiptSha256, gate.bootstrapReceiptSha256V2(first));
+  assert.equal(first.receiptSha256, second.receiptSha256,
+    'identical normalized rows, seed and protocol must produce the same content-addressed receipt');
+  assert.notEqual(first.receiptSha256,
+    gate.bootstrapReceiptSha256V2({ ...first, seed: 'different-seed' }),
+    'the bootstrap receipt must bind its deterministic seed');
   assert.equal(first.replicatesRequested, 24);
   assert.equal(first.independentRootClusters, 20);
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
@@ -809,6 +817,23 @@ function makeEvidenceRow(index, overrides = {}) {
       samples[key] = Array(20000).fill(value);
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
+    const bootstrap = {
+      schema: 'veyra.wpr.v2.bootstrap_receipt.v1',
+      method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
+      missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+      seed: 'matrix-fixture-' + populationId + '-' + matchMode,
+      replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
+      minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
+      independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
+      inputRowsSha256: gate.bootstrapInputRowsSha256V2(predictionAudit.map(row => ({
+        y: row.y, p: row.calibratedEvaluatedProbability,
+        unclippedP: row.calibratedUnclippedProbability,
+        probabilityWasClipped: row.calibratedProbabilityWasClipped,
+        cluster: row.cluster, rootSha256: row.rootSha256, rowSha256: row.rowSha256
+      })), calibratedMetrics.probabilityAudit.epsilon),
+      intervals, samples
+    };
+    bootstrap.receiptSha256 = gate.bootstrapReceiptSha256V2(bootstrap);
     const sampleEvidence = {
       status: 'valid',
       outcomeCount: predictionAudit.length,
@@ -833,6 +858,7 @@ function makeEvidenceRow(index, overrides = {}) {
       terminalOutcomeDigestsSha256: digest(predictionAudit.map(row => row.terminalOutcomeSha256)),
       rawMetricsSha256: digest(rawMetrics),
       calibratedMetricsSha256: digest(calibratedMetrics),
+      bootstrapReceiptSha256: bootstrap.receiptSha256,
       predictionAuditSha256: digest(predictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
@@ -842,15 +868,7 @@ function makeEvidenceRow(index, overrides = {}) {
       populationId, matchMode, rawMetrics, calibratedMetrics, metrics: calibratedMetrics,
       predictionAudit, sampleEvidence,
       subgroupEvidence: { status: 'complete', qualified: true },
-      bootstrap: {
-        method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
-        missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
-        seed: 'matrix-fixture-' + populationId + '-' + matchMode,
-        replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
-        minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
-        independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
-        intervals, samples
-      }
+      bootstrap
     });
   }
   const matrix = gate.qualifyWprMatrixV2(cells);
@@ -860,6 +878,19 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(matrix.cells.every(cell => cell.rawCalibratedMetricsBindingPass), true);
   assert.equal(matrix.cells.every(cell => cell.bootstrapReceiptPass), true);
   assert.equal(matrix.cells.every(cell => cell.calibrationGapPointPass), true);
+  const forgedBootstrapSamples = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const forgedValue = cell.calibratedMetrics.brier + 0.0001;
+    const samples = { ...cell.bootstrap.samples, brier: Array(20000).fill(forgedValue) };
+    const intervals = { ...cell.bootstrap.intervals,
+      brier: { lower99: forgedValue, upper99: forgedValue, validReplicates: 20000 } };
+    // Even matching replacement samples and endpoints no longer match the receipt.
+    return { ...cell, bootstrap: { ...cell.bootstrap, samples, intervals } };
+  });
+  const forgedBootstrapMatrix = gate.qualifyWprMatrixV2(forgedBootstrapSamples);
+  assert.equal(forgedBootstrapMatrix.qualified, false,
+    'self-consistent replacement bootstrap samples must fail their bound receipt');
+  assert.equal(forgedBootstrapMatrix.cells[0].bootstrapReceiptPass, false);
   assert.equal(matrix.tests.some(test => test.key === 'maxAbsCalibrationGapAnyPreregisteredBin'), false,
     'Annex A requires a point threshold, not an additional max-gap confidence-bound gate');
 
