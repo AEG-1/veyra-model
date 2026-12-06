@@ -403,6 +403,8 @@ assert.equal(caught?.code, 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE');
 function counterfactualSmokeCombatant(id, side) {
   return {
     id, side, class: 'Warrior',
+    // Initial decision roots have not yet consumed the actor owner-start DOT phase.
+    dotOwnerStartTicksApplied: false,
     maxHP: 100, hp: 100, alive: true, shield: 0, resource: 0, resourceMax: 100,
     chaosMarks: 0, attackCore: 1, attackEquipment: 0, petAttackContribution: 0,
     defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
@@ -507,6 +509,11 @@ const counterfactualSmokeResult =
   });
 assert.ok(counterfactualSmokeOpponentCalls > 0,
   'explicit opponentPolicy callback must be invoked by paired simulation');
+assert.deepEqual(counterfactualSmokeResult.metadata.opponentPolicy, {
+  id: 'explicit-smoke-opponent',
+  version: '1',
+  configHash: '0'.repeat(64)
+}, 'positive callback smoke must preserve the declared opponent-policy identity');
 assert.ok(counterfactualSmokeResult.rows.length > 0,
   'positive callback smoke must complete a bounded synthetic paired run');
 assert.ok(counterfactualSmokeResult.rows.every(row => row.sourceEvidenceRef === null
