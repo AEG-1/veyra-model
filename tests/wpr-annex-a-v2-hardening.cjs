@@ -1183,7 +1183,7 @@ function validateCellEvidence(input) {
       calibration: digest({ artifact: 'nonbinary-calibration' })
     };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
-      const terminalOutcome = { result: sourceOutcome, sourceOutcome, decisive: false };
+      const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId: 'engine_vs_defense_ai',
@@ -1380,7 +1380,7 @@ function validateCellEvidence(input) {
       classEvidenceSha256: digest(classEvidence)
     };
     const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, binaryRow) => {
-      const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, decisive: false };
+      const terminalOutcome = { result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
         schema: 'veyra.wpr.v2.non_binary_outcome_row.v1',
         populationId, matchMode, observationId,
@@ -1397,15 +1397,35 @@ function validateCellEvidence(input) {
     };
     const nonBinaryOutcomeAudit = populationId === 'engine_vs_defense_ai' && matchMode === '1v1'
       ? [
-        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw', predictionAudit[0]),
-        makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', predictionAudit[1])
+        makeMatrixNonBinaryRow('matrix-draw-observation', 'draw', 'draw', 'terminal_draw', {
+          cluster: 'matrix-draw-only-root',
+          rootSha256: digest({ root: 'matrix-draw-only-root' })
+        }),
+        makeMatrixNonBinaryRow('matrix-other-observation', 'non_binary', 'aborted_terminal', 'match_abandoned', {
+          cluster: 'matrix-other-only-root',
+          rootSha256: digest({ root: 'matrix-other-only-root' })
+        })
       ]
       : [];
     const nonBinaryEvidence = gate.summarizeNonBinaryOutcomeAuditV2(nonBinaryOutcomeAudit, {
       binaryRows: predictionAudit, populationId, matchMode,
       artifactHashes: sampleEvidence.artifactHashes
     });
-    sampleEvidence.holdoutRootClusterCount = sampleEvidence.rootClusterCount;
+    const finalTestRootClusters = [...new Set([
+      ...predictionAudit.map(row => row.cluster),
+      ...nonBinaryEvidence.audit.map(row => row.cluster)
+    ])].sort();
+    const finalTestRootHashes = [...new Set([
+      ...predictionAudit.map(row => row.rootSha256.toLowerCase()),
+      ...nonBinaryEvidence.audit.map(row => row.rootSha256.toLowerCase())
+    ])].sort();
+    sampleEvidence.holdoutRootClusterCount = finalTestRootClusters.length;
+    sampleEvidence.finalTestRootClusters = finalTestRootClusters;
+    sampleEvidence.finalTestRootHashes = finalTestRootHashes;
+    sampleEvidence.finalTestRootInventorySha256 = digest({
+      finalTestRootClusters,
+      finalTestRootHashes
+    });
     sampleEvidence.nonBinaryOutcomeAudit = nonBinaryEvidence.audit;
     sampleEvidence.nonBinaryOutcomeSummary = nonBinaryEvidence.summary;
     sampleEvidence.nonBinaryOutcomeAuditSha256 = nonBinaryEvidence.auditSha256;
@@ -1439,7 +1459,12 @@ function validateCellEvidence(input) {
   assert.equal(matrix.cells[0].drawOutcomeCount, 1);
   assert.equal(matrix.cells[0].otherNonBinaryOutcomeCount, 1);
   assert.equal(matrix.cells[0].totalNonBinaryOutcomeCount, 2);
-  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20000);
+  assert.equal(matrix.cells[0].holdoutRootClusterCount, 20002);
+  assert.equal(matrix.cells[0].binaryRootClusterCount, 20000);
+  assert.equal(matrix.cells[0].sampleEvidencePass, true);
+  assert.equal(matrix.cells[0].nonBinaryRootClusterCount, 2);
+  assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-draw-only-root'), true);
+  assert.equal(matrix.cells[0].finalTestRootClusters.includes('matrix-other-only-root'), true);
   assert.equal(matrix.cells.slice(1).every(cell => cell.totalNonBinaryOutcomeCount === 0), true,
     'the matrix exposes binary denominators beside per-cell non-binary counts');
 
