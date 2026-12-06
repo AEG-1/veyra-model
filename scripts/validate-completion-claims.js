@@ -34,10 +34,11 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
         || typeof claim.value !== 'boolean' || !CLAIM_STATES.has(claim.status)
         || claim.artifactHashes?.plan !== planSha256
         || claim.artifactHashes?.engine !== engineSha256
+        || ((claim.receiptPath === null) !== (claim.receiptSha256 === null))
+        || (claim.receiptPath !== null && !isSafeReceiptPath(claim.receiptPath))
         || (claim.receiptSha256 !== null && (typeof claim.receiptSha256 !== 'string' || !SHA256.test(claim.receiptSha256)))
-        || (claim.value && (claim.status !== 'PASS' || !SHA256.test(claim.receiptSha256 || '')
-          || !isSafeReceiptPath(claim.receiptPath)))
-        || (!claim.value && claim.receiptPath !== null)
+        || (claim.value && (claim.status !== 'PASS' || claim.receiptPath === null
+          || !SHA256.test(claim.receiptSha256 || '')))
         || (claim.status === 'PASS' && claim.value !== true)) {
       errors.push('completionClaimInvalid:' + name);
     }
@@ -55,7 +56,7 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
   const errors = [];
   for (const name of CLAIM_NAMES) {
     const claim = claims?.[name];
-    if (!claim?.value) continue;
+    if (!claim || (claim.receiptPath === null && claim.receiptSha256 === null)) continue;
     if (!isSafeReceiptPath(claim.receiptPath)) {
       errors.push('completionClaimReceiptPathInvalid:' + name);
       continue;
