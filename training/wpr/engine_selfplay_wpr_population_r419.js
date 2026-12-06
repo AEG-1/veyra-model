@@ -2673,13 +2673,13 @@
         populationDomainContract = validatePopulationDomain(sample?.populationDomainContract);
         classRosterContract = validateClassRosterContractV2(sample?.classRosterContract);
       } catch {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'population_contract_or_class_roster_body_invalid' };
       }
       if (populationDomainContract.contract.populationId !== cell?.populationId
           || populationDomainContract.contract.matchMode !== cell?.matchMode
           || populationDomainContract.sha256 !== sample?.artifactHashes?.populationContract
           || canonicalSha(classRosterContract) !== sample?.artifactHashes?.classRosterContract) {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'population_or_roster_identity_hash_mismatch' };
       }
       const supportedClassIds = classRosterContract.supportedClassIds;
       if (!isRecord(sample) || sample.status !== 'valid'
@@ -2708,7 +2708,7 @@
           || canonicalSha(sample.classEvidence) !== sample.classEvidenceSha256
           || metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sample)
             !== sample.metricEvidenceBindingSha256) {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'cell_sample_evidence_shape_digest_or_metric_binding_invalid' };
       }
 
       try {
@@ -2722,10 +2722,10 @@
         });
         if (verifiedModelSelection.receiptSha256 !== sample.modelSelectionReceiptSha256
             || verifiedModelSelection.rootRowsSha256 !== sample.modelSelectionRootRowsSha256) {
-          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'model_selection_receipt_identity_mismatch' };
         }
       } catch {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'model_selection_receipt_validation_failed' };
       }
 
       const completeSummary = summary => V2_WPR_METRIC_KEYS.every(key => Number.isFinite(summary[key]))
@@ -2784,7 +2784,7 @@
           populationDomainContract: sample.populationDomainContract
         });
       } catch {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'nonbinary_outcome_audit_validation_failed' };
       }
       if (nonBinaryEvidence.auditSha256 !== sample.nonBinaryOutcomeAuditSha256
           || canonicalSha(nonBinaryEvidence.summary) !== canonicalSha(sample.nonBinaryOutcomeSummary)
@@ -2792,11 +2792,11 @@
           || canonicalSha(nonBinaryEvidence.audit) !== canonicalSha(sample.nonBinaryOutcomeAudit)
           || canonicalSha(nonBinaryEvidence.summary) !== canonicalSha(cell.nonBinaryOutcomeSummary)
           || cell.nonBinaryOutcomeAuditSha256 !== nonBinaryEvidence.auditSha256) {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'nonbinary_audit_body_or_digest_mismatch' };
       }
       const binaryObservationIds = new Set(audit.map(row => row.observationId));
       if (nonBinaryEvidence.audit.some(row => binaryObservationIds.has(row.observationId))) {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'binary_and_nonbinary_observation_ids_overlap' };
       }
       const completeHoldoutClusters = [...new Set([
         ...audit.map(row => row.cluster),
@@ -2847,7 +2847,7 @@
             || canonicalSha(calibrationArtifactHashes) !== canonicalSha(sample.artifactHashes)
             || calibrationPopulationDomain.sha256 !== populationDomainContract.sha256
             || canonicalSha(calibrationClassRoster) !== canonicalSha(classRosterContract)) {
-          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'calibration_receipt_identity_mismatch' };
         }
         Pipeline.validateWprCalibrationArtifact(calibrationArtifact);
         const replayedSplit = validateFinalSplitManifestV2(
@@ -2864,7 +2864,7 @@
         );
         if (replayedSplit.sha256 !== sample.splitManifestSha256
             || canonicalSha(replayedSplit) !== canonicalSha(sample.splitManifest)) {
-          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'split_manifest_replay_mismatch' };
         }
         const expectedRowArtifactIdentitySha256 = canonicalSha(normalizeV2ArtifactHashBundle(sample.artifactHashes));
         if (audit.some(row => canonicalSha(normalizeV2ArtifactHashBundle(row.artifactHashes))
@@ -2872,10 +2872,10 @@
             || row.artifactIdentitySha256 !== expectedRowArtifactIdentitySha256
             || row.rowPopulationContractSha256 !== populationDomainContract.sha256
             || row.rowClassRosterContractSha256 !== canonicalSha(classRosterContract))) {
-          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+          return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'prediction_audit_row_identity_mismatch' };
         }
       } catch {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'nested_receipt_replay_exception' };
       }
       if (!Array.isArray(sample.finalTestRootClusters)
           || sample.finalTestRootClusters.some(value => typeof value !== 'string' || !value.trim())
@@ -2890,7 +2890,7 @@
             finalTestRootClusters: completeHoldoutClusters,
             finalTestRootHashes: completeHoldoutRootHashes
           })) {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'final_test_root_inventory_mismatch' };
       }
 
       // The cell evaluation result carries the exact split manifest that the
@@ -2947,7 +2947,7 @@
             'WPR_V2_MATRIX_SPLIT_MANIFEST_MISMATCH');
         }
       } catch {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'unclassified_matrix_evidence_failure' };
       }
 
       const classCounts = new Map(supportedClassIds.map(classId => [classId, {
