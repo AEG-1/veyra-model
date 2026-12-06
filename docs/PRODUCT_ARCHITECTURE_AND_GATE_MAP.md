@@ -264,33 +264,13 @@ This is an implementation-status snapshot, not a qualification authority. Plan 0
 | Mechanics, scheduler and legal actions | Canonical modules own reducers, effects, resources, targeting primitives and turn scheduling. Actor-bound manifests, scheduler-bound roots and scoped sibling audits are implemented. | Only exact rule-backed scopes are supported. Diagnostic root/action coverage does not admit Tier 0 roots or prove all legal domains. |
 | Actor information and feature boundaries | Public/actor-private observation boundaries and root-bound synthetic inventory manifests are implemented and tested. | Synthetic/reference inventory is not authenticated live actor inventory. Unknown, private and future fields remain excluded; unsupported domains stay unresolved. |
 | Strategic Move | Frozen R455 policy/runtime and decision/feature interfaces are present. | R455 is synthetic research-only, not source-authenticated or Gate A qualified. No Strategic Move qualification is claimed. |
-| WPR and population evidence | Annex A v2 evaluator code, per-cell contracts, metric/subgroup checks, split/root inventories, bootstrap receipts and six-cell matrix replay are under exact-head contract review in #122 and its focused §7.2 child #131. | #122 rebased head `b5640163` passed exact-head workflow [#47684742902](https://github.com/AEG-1/veyra-model/actions/runs/47684742902). #131's clean one-commit child `b205c16b` passed exact-head workflow [#47693544436](https://github.com/AEG-1/veyra-model/actions/runs/47693544436), including the §7.2 positive shared-cluster and negative cross-cluster canaries, modular smoke/equivalence, scale and fail-closed checks. §7.1 remains **INCOMPLETE** because the external class/roster producer, reproducible manifest and source authentication remain unresolved. §7.2's software correction is validated but remains **INCOMPLETE** until the final integrated head is reviewed; no WPR model was fitted/calibrated for confirmatory use, no final holdout was scored, and no WPR gate is passed. |
+| WPR and population evidence | Annex A v2 evaluator and six-cell identity/terminal-outcome contracts are implemented as software interfaces. | §7.1 remains **INCOMPLETE**: the class/roster producer is unregistered, composition is `NOT_IMPLEMENTED`, and source authentication belongs to the read-only Gate D boundary. §7.2 code remains subject to a clean, exact-base integration review. No confirmatory WPR model was fitted/calibrated, no final holdout was scored, and no WPR gate is passed. |
 | Gate dependency and completion claims | The isolated #121 release-guard child adds machine-enforced Q/P/D admission/D closeout/E prerequisite closure; #130 adds typed, byte-verified claim-specific receipt structure. | All ten values and gate/release flags remain false. `CLAIM_GATE_VERIFIERS` remains empty; receipt structure and CI do not qualify gates. |
 | Runtime safety and release | Action submission and activation remain disabled; kill-switch and release checks fail closed. | Safety flags are not gate evidence. Gates P/D/E remain unpassed and no live transport or activation is authorized. |
 
-### Current integration graph and validation state
+### Integration governance
 
-The integration order is strictly serialized; old PR heads and successful ancestor runs do not validate descendants.
-
-```
-main
-└─ #113 72731b99 (green: #47682857692, #47682863363)
-   └─ #120 6e8972b8 (green: #47683391712)
-      └─ #122 b5640163 (green: #47684742902)
-         └─ #131 b205c16b (green: #47693544436)
-            └─ #121 (clean release-closure child to be rebased/validated)
-               └─ #130 (rebase/validate after #121)
-```
-
-- **#113 — architecture/release parent.** Main-based parent head `72731b9946c2a469bf5f570468ba92c23e7fb35d`; exact-head PR-triggered run [#47682857692](https://github.com/AEG-1/veyra-model/actions/runs/47682857692) and duplicate push run [#47682863363](https://github.com/AEG-1/veyra-model/actions/runs/47682863363) passed. It remains the integration root.
-- **#120 — controller topology and terminal identity.** Head `6e8972b8b97286d211c4936a6afb574024dcb9b6`, based on #113; exact-head run [#47683391712](https://github.com/AEG-1/veyra-model/actions/runs/47683391712) passed the full registered modular workflow. The legacy monolith suite is skipped because its source is absent.
-- **#122 — Plan §7.1 controller-population/class-roster identity crosswalk.** Head `b5640163707fd5021cbe219bcfff7f3fded54ee7`, directly based on #120; exact-head run [#47684742902](https://github.com/AEG-1/veyra-model/actions/runs/47684742902) passed preflight, source integrity, deterministic builds/output hashes, modular smoke/equivalence, WPR scale and fail-closed release check. Keep §7.1 **INCOMPLETE**: the external class/roster producer is not registered, composition is `NOT_IMPLEMENTED`, and source authentication is deferred to Gate D.
-- **#131 — Plan §7.2 shared-ancestry correction.** Cleaned to one commit, head `b205c16b99d6336cc1170c8d3b6cdb91a0fbeced`, directly based on #122. It changes only the evaluator cardinality logic, positive/negative root-cluster canaries and integrity/byte metadata. Exact-head run [#47693544436](https://github.com/AEG-1/veyra-model/actions/runs/47693544436) passed source integrity, builds/output hashes, full modular smoke/equivalence, WPR scale and fail-closed release validation. The absent legacy monolith suite remains skipped. §7.2's software correction is validated; keep §7.2 **INCOMPLETE** until final integrated-head review.
-- **#121 — gate dependency closure.** The prior branch head `3924fec81fdd46bc02f0d93a5343c7da29246bba` passed [#47674592011](https://github.com/AEG-1/veyra-model/actions/runs/47674592011) on older ancestry, but contains inherited WPR and stale shared snapshots. Carry only the release guard, dependency tests, release manifest and compact CURRENT_ENGINE cleanup onto the final #131 head; recompute registry totals and reconcile docs. Run exact-head CI.
-- **#130 — Plan §9 completion-receipt semantics.** Corrected head `c2d5d5da9a3fc47d9d1cd93f9bf9b45ce6f6199c` passed [#47684047638](https://github.com/AEG-1/veyra-model/actions/runs/47684047638), including typed/byte-verified receipt checks, modular smoke/equivalence, WPR scale and fail-closed release check. Its current base is the old #121 head; rebase only after #121 is integrated/validated.
-- **Supporting children.** #127's API-binding table is integrated into #113; #128's source-pin repair is integrated into #120. Their earlier checks do not validate updated parent/descendant heads.
-
-Keep all PRs draft until the final integrated exact-head workflow and review are green. Do not merge sibling/stale ancestry independently. A passing software workflow is not a Plan gate pass.
+The live PR dependency graph, branch ancestry comparisons and exact-head CI receipts are tracked in [Current work status](../work/STATUS.md) and GitHub PR metadata. Do not embed volatile branch heads or workflow run IDs in this architecture specification. A successful software workflow validates only the exact code head and checks it actually ran; it does not pass a Plan gate or qualify a model.
 
 ### Plan 06 §7.1/§7.2 contract boundaries
 
