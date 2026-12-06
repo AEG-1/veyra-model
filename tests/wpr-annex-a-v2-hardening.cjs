@@ -1410,11 +1410,16 @@ function validateCellEvidence(input) {
     // Distinct exact initial-state hashes may share one ancestry cluster.
     // The cluster, not the number of hashes/rows, remains the independent
     // split/bootstrap unit across binary and non-binary outcomes.
+    const secondBinaryTerminalOutcome = {
+      ...binaryRoot.terminalOutcome,
+      outcomeId: 'terminal-binary-derived-root-probe'
+    };
     const secondBinaryRoot = {
       ...binaryRoot,
       observationId: 'binary-derived-root-probe',
       rootSha256: digest({ derivedBinaryRoot: true, ancestryCluster: binaryRoot.cluster }),
-      terminalOutcomeSha256: digest({ observationId: 'binary-derived-root-probe', result: 'ally' })
+      terminalOutcome: secondBinaryTerminalOutcome,
+      terminalOutcomeSha256: digest(secondBinaryTerminalOutcome)
     };
     secondBinaryRoot.rowSha256 = gate.finalHoldoutRowSha256V2(secondBinaryRoot);
     const thirdRootNonBinaryRow = makeNonBinaryRow(
@@ -1441,11 +1446,16 @@ function validateCellEvidence(input) {
       'non-binary inventory counts unique clusters, not exact root-hash cardinality');
     assert.equal(sharedAncestry.summary.totalNonBinaryOutcomeCount, 3);
 
+    const aliasedBinaryTerminalOutcome = {
+      ...binaryRoot.terminalOutcome,
+      outcomeId: 'terminal-binary-root-alias-second-cluster'
+    };
     const binaryRootAliasAcrossClusters = {
       ...binaryRoot,
       observationId: 'binary-root-alias-second-cluster',
       cluster: 'second-independent-cluster',
-      terminalOutcomeSha256: digest({ observationId: 'binary-root-alias-second-cluster', result: 'ally' })
+      terminalOutcome: aliasedBinaryTerminalOutcome,
+      terminalOutcomeSha256: digest(aliasedBinaryTerminalOutcome)
     };
     binaryRootAliasAcrossClusters.rowSha256 =
       gate.finalHoldoutRowSha256V2(binaryRootAliasAcrossClusters);
