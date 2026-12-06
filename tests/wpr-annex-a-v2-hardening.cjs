@@ -260,6 +260,16 @@ const model = {
   assert.notEqual(first.receiptSha256,
     gate.bootstrapReceiptSha256V2({ ...first, seed: 'different-seed' }),
     'the bootstrap receipt must bind its deterministic seed');
+  assert.equal(gate.verifyWprBootstrapReplayV2(rows, first), true,
+    'the published bootstrap receipt must reproduce exactly from its bound rows, seed and epsilon');
+  const forgedSamples = { ...first.samples, brier: Array(24).fill(first.samples.brier[0] + 0.01) };
+  const forgedIntervals = { ...first.intervals, brier: {
+    lower99: forgedSamples.brier[0], upper99: forgedSamples.brier[0], validReplicates: 24
+  } };
+  const selfConsistentForgery = { ...first, samples: forgedSamples, intervals: forgedIntervals };
+  selfConsistentForgery.receiptSha256 = gate.bootstrapReceiptSha256V2(selfConsistentForgery);
+  assert.equal(gate.verifyWprBootstrapReplayV2(rows, selfConsistentForgery), false,
+    'even a fully re-hashed sample/interval forgery must fail deterministic replay');
   assert.equal(first.replicatesRequested, 24);
   assert.equal(first.independentRootClusters, 20);
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
