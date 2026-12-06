@@ -3,8 +3,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { createHash } = require('node:crypto');
-const { CLAIM_NAMES, validateCompletionClaims } = require('../scripts/validate-completion-claims');
+const { CLAIM_NAMES, validateCompletionClaims, verifyCompletionClaimReceipts } = require('../scripts/validate-completion-claims');
 
 const root = path.resolve(__dirname, '..');
 const readJson = relative => JSON.parse(fs.readFileSync(path.join(root, relative), 'utf8'));
@@ -47,6 +48,8 @@ for (const name of completionClaims) {
     name + ' must bind the exact current Engine manifest identity');
   assert.equal(claim.receiptSha256, null,
     name + ' must not invent a completion receipt');
+  assert.equal(claim.receiptPath, null,
+    name + ' must not invent a receipt path');
 }
 assert.equal(release.completionClaims.training_complete.status, 'NOT_RUN');
 assert.equal(release.completionClaims.policy_qualified.status, 'BLOCKED');
@@ -93,5 +96,43 @@ assert.ok(validateCompletionClaims(falsePassClaim, {
   engineSha256: engineManifest.engine.sha256
 }).includes('completionClaimInvalid:wpr_qualified'),
 'a PASS status cannot exist without a true claim and receipt');
+
+
+assert.deepEqual(verifyCompletionClaimReceipts(release.completionClaims, root), [],
+  'false completion claims must not require fabricated receipt files');
+
+const receiptRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-completion-receipt-'));
+try {
+  const receiptPath = 'receipts/training-complete.json';
+  const absoluteReceiptPath = path.join(receiptRoot, receiptPath);
+  fs.mkdirSync(path.dirname(absoluteReceiptPath), { recursive: true });
+  const receiptBytes = Buffer.from('{"claim":"training_complete"}\\n');
+  fs.writeFileSync(absoluteReceiptPath, receiptBytes);
+  const receiptClaim = structuredClone(release.completionClaims);
+  receiptClaim.training_complete.value = true;
+  receiptClaim.training_complete.status = 'PASS';
+  receiptClaim.training_complete.receiptPath = receiptPath;
+  receiptClaim.training_complete.receiptSha256 = createHash('sha256').update(receiptBytes).digest('hex');
+  assert.deepEqual(validateCompletionClaims(receiptClaim, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }), [], 'a PASS claim must have a safe receipt path and SHA-256');
+  assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot), [],
+    'a PASS claim must resolve to receipt bytes matching its SHA-256');
+
+  fs.writeFileSync(absoluteReceiptPath, '{"claim":"tampered"}\\n');
+  assert.deepEqual(verifyCompletionClaimReceipts(receiptClaim, receiptRoot),
+    ['completionClaimReceiptDigestMismatch:training_complete'],
+    'a changed receipt must invalidate its completion claim');
+
+  receiptClaim.training_complete.receiptPath = '../../outside.json';
+  assert.ok(validateCompletionClaims(receiptClaim, {
+    planSha256: actualPlanSha256,
+    engineSha256: engineManifest.engine.sha256
+  }).includes('completionClaimInvalid:training_complete'),
+  'receipt paths must not escape the repository root');
+} finally {
+  fs.rmSync(receiptRoot, { recursive: true, force: true });
+}
 
 console.log('Plan/release/module-registry identity passed; release flags remain separately fail-closed');
