@@ -888,7 +888,9 @@ function validateCellEvidence(input) {
       core.modelSelectionClusters,
       core.modelSelectionRootHashes,
       core.calibrationRootHashes,
-      classRosterContract
+      classRosterContract,
+      artifactHashes,
+      domainContract
     ), error => error.code === code);
   }
 
@@ -906,7 +908,9 @@ function validateCellEvidence(input) {
     base.modelSelectionClusters,
     base.modelSelectionRootHashes,
     base.calibrationRootHashes,
-    classRosterContract
+    classRosterContract,
+    artifactHashes,
+    domainContract
   ), error => error.code === 'WPR_V2_SPLIT_CLASS_ROSTER_CONTRACT_MISSING',
   'a split manifest must carry the class/roster body explicitly; an outer digest cannot supply it');
 
@@ -964,6 +968,7 @@ function validateCellEvidence(input) {
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
         classRosterContract,
+        populationDomainContract: domainContract,
         sourceOutcome,
         reasonCode,
         artifactHashes: { ...artifactHashes },
@@ -1508,19 +1513,7 @@ function validateCellEvidence(input) {
   // probability rows or enter the Brier/log-loss/bootstrap denominator.
   {
     const binaryRoot = makeEvidenceRow(0);
-    const nonBinaryArtifactHashes = {
-      engine: digest({ artifact: 'nonbinary-engine' }),
-      policy: digest({ artifact: 'nonbinary-policy' }),
-      wpr: digest({ artifact: 'nonbinary-wpr' }),
-      featureSchema: digest({ artifact: 'nonbinary-features' }),
-      simulator: digest({ artifact: 'nonbinary-simulator' }),
-      opponentPolicy: digest({ artifact: 'nonbinary-opponent' }),
-      populationContract: digest({ artifact: 'nonbinary-population' }),
-      classRosterContract: digest(classRosterContract),
-      configuration: digest({ artifact: 'nonbinary-configuration' }),
-      dataManifest: digest({ artifact: 'nonbinary-data' }),
-      calibration: digest({ artifact: 'nonbinary-calibration' })
-    };
+    const nonBinaryArtifactHashes = { ...artifactHashes };
     const makeNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode) => {
       const terminalOutcome = { observationId, result: sourceOutcome, sourceOutcome, reasonCode, decisive: false };
       const row = {
@@ -1534,6 +1527,7 @@ function validateCellEvidence(input) {
         terminalOutcomeSha256: digest(terminalOutcome),
         outcomeType,
         classRosterContract,
+        populationDomainContract: domainContract,
         sourceOutcome,
         reasonCode,
         artifactHashes: nonBinaryArtifactHashes,
@@ -1566,7 +1560,9 @@ function validateCellEvidence(input) {
       binaryRows: [binaryRoot],
       populationId: 'engine_vs_defense_ai',
       matchMode: '1v1',
-      artifactHashes: nonBinaryArtifactHashes
+      artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     });
     assert.equal(nonBinary.summary.binaryOutcomeCount, 1);
     assert.equal(nonBinary.summary.drawOutcomeCount, 1);
@@ -1576,7 +1572,9 @@ function validateCellEvidence(input) {
     assert.equal(nonBinary.audit.length, 2);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2(undefined, {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_MISSING',
     'the cell evidence boundary must require an explicit non-binary audit, even when empty');
     const duplicateObservation = {
@@ -1595,14 +1593,18 @@ function validateCellEvidence(input) {
       duplicateObservation
     ], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_OBSERVATION_DUPLICATED',
     'non-binary observations must not be silently counted alongside binary rows');
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
       { ...nonBinaryRows[0], reasonCode: 'changed-without-row-rehash' }
     ], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'the non-binary receipt must bind the exact source outcome and reason');
 
@@ -1617,7 +1619,9 @@ function validateCellEvidence(input) {
       mismatchedTerminalIdentity
     ], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'audit observation ID must match the immutable terminal record identity');
 
@@ -1632,7 +1636,9 @@ function validateCellEvidence(input) {
     relabelledDraw.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(relabelledDraw);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([relabelledDraw], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'a decisive-side result cannot be reclassified as a draw even when its row digest is recomputed');
 
@@ -1646,7 +1652,9 @@ function validateCellEvidence(input) {
     decisiveNonBinary.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(decisiveNonBinary);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([decisiveNonBinary], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_AUDIT_ROW_INVALID',
     'decisive terminal outcomes cannot be hidden in the non-binary audit');
 
@@ -1665,7 +1673,9 @@ function validateCellEvidence(input) {
     crossWiredRoot.rowSha256 = gate.nonBinaryOutcomeRowSha256V2(crossWiredRoot);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([crossWiredRoot], {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
-      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes
+      matchMode: '1v1', artifactHashes: nonBinaryArtifactHashes,
+      classRosterContract,
+      populationDomainContract: domainContract
     }), error => error.code === 'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH',
     'one root hash cannot identify more than one root cluster');
   }
