@@ -1406,6 +1406,73 @@ function validateCellEvidence(input) {
     assert.equal(nonBinary.summary.otherNonBinaryOutcomeCount, 1);
     assert.equal(nonBinary.summary.totalNonBinaryOutcomeCount, 2);
     assert.equal(nonBinary.summary.nonBinaryRootClusterCount, 1);
+
+    // Distinct exact initial-state hashes may share one ancestry cluster.
+    // The cluster, not the number of hashes/rows, remains the independent
+    // split/bootstrap unit across binary and non-binary outcomes.
+    const secondBinaryRoot = {
+      ...binaryRoot,
+      observationId: 'binary-derived-root-probe',
+      rootSha256: digest({ derivedBinaryRoot: true, ancestryCluster: binaryRoot.cluster }),
+      terminalOutcomeSha256: digest({ observationId: 'binary-derived-root-probe', result: 'ally' })
+    };
+    secondBinaryRoot.rowSha256 = gate.finalHoldoutRowSha256V2(secondBinaryRoot);
+    const thirdRootNonBinaryRow = makeNonBinaryRow(
+      'nonbinary-derived-root-probe', 'non_binary', 'aborted_terminal', 'derived-terminal-non-decisive'
+    );
+    thirdRootNonBinaryRow.rootSha256 =
+      digest({ derivedNonBinaryRoot: true, ancestryCluster: binaryRoot.cluster });
+    thirdRootNonBinaryRow.rowSha256 =
+      gate.nonBinaryOutcomeRowSha256V2(thirdRootNonBinaryRow);
+    const sharedAncestry = gate.summarizeNonBinaryOutcomeAuditV2(
+      [...nonBinaryRows, thirdRootNonBinaryRow], {
+        binaryRows: [binaryRoot, secondBinaryRoot],
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        artifactHashes: nonBinaryArtifactHashes
+      }
+    );
+    const sharedAncestryRows = [binaryRoot, secondBinaryRoot, ...sharedAncestry.audit];
+    assert.equal(new Set(sharedAncestryRows.map(row => row.cluster)).size, 1,
+      'derived roots with shared ancestry remain one independent cluster');
+    assert.equal(new Set(sharedAncestryRows.map(row => row.rootSha256)).size, 3,
+      'distinct exact root hashes may coexist within that shared cluster');
+    assert.equal(sharedAncestry.summary.nonBinaryRootClusterCount, 1,
+      'non-binary inventory counts unique clusters, not exact root-hash cardinality');
+    assert.equal(sharedAncestry.summary.totalNonBinaryOutcomeCount, 3);
+
+    const binaryRootAliasAcrossClusters = {
+      ...binaryRoot,
+      observationId: 'binary-root-alias-second-cluster',
+      cluster: 'second-independent-cluster',
+      terminalOutcomeSha256: digest({ observationId: 'binary-root-alias-second-cluster', result: 'ally' })
+    };
+    binaryRootAliasAcrossClusters.rowSha256 =
+      gate.finalHoldoutRowSha256V2(binaryRootAliasAcrossClusters);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([], {
+      binaryRows: [binaryRoot, binaryRootAliasAcrossClusters],
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      artifactHashes: nonBinaryArtifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH',
+    'one exact root hash must not be assigned to two independent clusters');
+
+    const nonBinaryRootAliasAcrossClusters = makeNonBinaryRow(
+      'nonbinary-root-alias-second-cluster', 'non_binary', 'aborted_terminal', 'root-alias'
+    );
+    nonBinaryRootAliasAcrossClusters.cluster = 'second-independent-cluster';
+    nonBinaryRootAliasAcrossClusters.rootSha256 = binaryRoot.rootSha256;
+    nonBinaryRootAliasAcrossClusters.rowSha256 =
+      gate.nonBinaryOutcomeRowSha256V2(nonBinaryRootAliasAcrossClusters);
+    assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2([
+      nonBinaryRootAliasAcrossClusters
+    ], {
+      binaryRows: [binaryRoot],
+      populationId: 'engine_vs_defense_ai',
+      matchMode: '1v1',
+      artifactHashes: nonBinaryArtifactHashes
+    }), error => error.code === 'WPR_V2_NONBINARY_ROOT_IDENTITY_MISMATCH',
+    'binary/non-binary evidence must reject one root hash relabelled into a second cluster');
     assert.equal(nonBinary.audit.length, 2);
     assert.throws(() => gate.summarizeNonBinaryOutcomeAuditV2(undefined, {
       binaryRows: [binaryRoot], populationId: 'engine_vs_defense_ai',
