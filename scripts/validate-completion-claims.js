@@ -67,7 +67,16 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
       continue;
     }
     try {
-      const digest = crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
+      const rootRealPath = fs.realpathSync(rootDir);
+      const receiptRealPath = fs.realpathSync(absolutePath);
+      const relativeRealPath = path.relative(rootRealPath, receiptRealPath);
+      if (!relativeRealPath || relativeRealPath.startsWith('..' + path.sep)
+          || relativeRealPath === '..' || path.isAbsolute(relativeRealPath)
+          || !fs.statSync(receiptRealPath).isFile()) {
+        errors.push('completionClaimReceiptPathInvalid:' + name);
+        continue;
+      }
+      const digest = crypto.createHash('sha256').update(fs.readFileSync(receiptRealPath)).digest('hex');
       if (digest !== claim.receiptSha256) errors.push('completionClaimReceiptDigestMismatch:' + name);
     } catch {
       errors.push('completionClaimReceiptMissing:' + name);
