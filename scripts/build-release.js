@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { validateCompletionClaims } = require('./validate-completion-claims');
+const { validateCompletionClaims, verifyCompletionClaimReceipts } = require('./validate-completion-claims');
 const root = path.resolve(__dirname, '..');
 const planPath = path.join(root, 'PLAN.md');
 const manifestPath = path.join(root, 'qualification/production-release.json');
@@ -22,6 +22,7 @@ const completionClaimErrors = validateCompletionClaims(manifest.completionClaims
   engineSha256: engineManifest.engine?.sha256
 });
 blockers.push(...completionClaimErrors);
+blockers.push(...verifyCompletionClaimReceipts(manifest.completionClaims, root));
 if (!planIdentityMatches) blockers.push('planIdentityMismatch');
 if (q.tier0RootsAdmitted <= 0) blockers.push('tier0RootsAdmitted');
 if (r.userscriptBuildAuthorized !== true || r.activationAuthorized !== true || r.productionSubmissionEnabled !== true) blockers.push('releaseAuthorization');
