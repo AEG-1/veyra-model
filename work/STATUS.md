@@ -4,7 +4,7 @@
 
 ## Active design priority — Product Architecture and Gate Map (Plan 06 §§4–5)
 
-**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, data/control flows, trust boundaries, artifact contracts, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
+**Current deliverable:** maintain and review the implementation-facing [Product Architecture and Gate Map](../docs/PRODUCT_ARCHITECTURE_AND_GATE_MAP.md). It defines logical components/interfaces, all six controller-composition cells and actor-information authority, data/control flows, trust boundaries, artifact contracts, terminal-outcome accounting, and the entry evidence, dependencies, exits and blocked/deferred/not-run states for Gates A, B, C, Q, P, D, E and X. It remains subordinate to Plan 06 and creates no competing requirements or relaxed acceptance.
 
 ## Current implementation audit — Plan 06 §9 completion claims
 
@@ -48,20 +48,13 @@ All of this remains **evaluator engineering only**. No pinned qualification data
 
 ## WPR Annex A non-binary terminal-outcome audit
 
-The WPR cell receipt carries a versioned, content-addressed
-`nonBinaryOutcomeAudit` per cell. Draw and other non-binary results stay out
-of binary metric, class-floor, subgroup and bootstrap inputs. The evaluator
-binds source outcome/category/reason, terminal record digest, observation ID,
-root cluster/hash and all ten cell artifacts; it also rejects duplicate
-terminal digests and root-hash/cluster aliases.
+The WPR cell receipt carries a versioned, content-addressed `nonBinaryOutcomeAudit` per cell. Draw and other non-binary outcomes remain outside binary metric, class-floor, subgroup and bootstrap inputs. The evaluator binds source outcome/category/reason, terminal-record digest, observation ID, root cluster/hash and all ten cell artifacts; it rejects duplicate observations/terminal digests, decisive records, category relabeling and root-hash/cluster aliases.
 
-The matrix receipt now carries exact final-test cluster and root-hash lists
-plus an inventory digest. It reconstructs the union of binary and non-binary
-roots and compares exact membership, not merely a count. Synthetic regression
-coverage adds two non-binary-only roots to the holdout inventory while keeping
-the decisive binary denominator and binary root count unchanged. This remains
-evaluator engineering only: no pinned dataset or final holdout was opened or
-scored, and no qualification is claimed.
+The matrix receipt carries exact final-test cluster/root-hash lists and an inventory digest. It reconstructs the union of decisive binary and non-binary roots and checks exact membership rather than just count. The synthetic matrix fixture contributes one draw and one other non-binary result on separate roots: the decisive binary denominator remains 200,000, the binary root count remains 20,000, and the complete final-test inventory is 20,002 roots/clusters. Re-signed tests reject classification, source reason, observation identity, root/cluster and inventory substitutions.
+
+This continuation also adds explicit controller ownership and actor-information boundaries for the three operating configurations across both modes. Game-managed teammates/Defense AI remain distinct from VEYRA decision ownership, while each side in Engine-vs-Engine retains its own frozen policy identity and trace.
+
+This is evaluator/architecture engineering only: no pinned dataset or final holdout was opened or scored, no model was trained or confirmatorily calibrated, and no qualification is claimed. Content integrity is not source authentication; Gate D remains separate. Tier 0/1/2 remain deferred, all Plan 06 thresholds remain locked.
 
 ## Evidence-tier scheduling
 
