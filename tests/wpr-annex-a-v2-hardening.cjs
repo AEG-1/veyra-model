@@ -664,24 +664,7 @@ function makeCalibrationBinding() {
 }
 const calibrationBinding = makeCalibrationBinding();
 
-{
-  const staleRoster = {
-    ...classRosterContract,
-    rosterManifestSha256: 'e'.repeat(64)
-  };
-  const staleRosterSelection = makeModelSelectionEvidence({
-    classRosterContract: staleRoster,
-    classRosterContractSha256: digest(staleRoster)
-  });
-  const validBindingProbe = makeEvidenceRow(0);
-  assert.throws(() => validateCellEvidence({
-    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
-    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
-    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
-    modelSelectionEvidence: staleRosterSelection
-  }), error => error.code === 'WPR_V2_MODEL_SELECTION_CLASS_ROSTER_MISMATCH',
-  'a separately re-signed model-selection receipt cannot substitute a different class/roster contract');
-}
+
 
 function makeCellCalibrationBinding(cellArtifactHashes) {
   const core = {
@@ -776,6 +759,25 @@ function validateCellEvidence(input) {
     modelSelectionEvidence,
     nonBinaryOutcomeAudit
   });
+}
+
+{
+  const staleRoster = {
+    ...classRosterContract,
+    rosterManifestSha256: 'e'.repeat(64)
+  };
+  const staleRosterSelection = makeModelSelectionEvidence({
+    classRosterContract: staleRoster,
+    classRosterContractSha256: digest(staleRoster)
+  });
+  const validBindingProbe = makeEvidenceRow(0);
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest,
+    modelSelectionEvidence: staleRosterSelection
+  }), error => error.code === 'WPR_V2_MODEL_SELECTION_CLASS_ROSTER_MISMATCH',
+  'a separately re-signed model-selection receipt cannot substitute a different class/roster contract');
 }
 
 {
