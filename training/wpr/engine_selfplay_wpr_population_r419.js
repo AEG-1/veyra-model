@@ -251,11 +251,11 @@
       }
       const calibrationInitialStateClusters = sortedUnique(calibrationRollouts.map(row => row.initialStateCluster));
       const calibrationInitialStateHashes = sortedUnique(calibrationRollouts.map(row => row.initialStateSha256.toLowerCase()));
-      const calibrationRootClusterPairs = calibrationRootClusterPairsFromRollouts(calibrationRollouts);
       if (calibrationInitialStateHashes.some(rootHash => modelTrainingRoots.includes(rootHash))) {
         fail('calibration initial-state hashes must be disjoint from model-training initial-state hashes',
           'WPR_CALIBRATION_ROOT_HASH_OVERLAP');
       }
+      const calibrationRootClusterPairs = calibrationRootClusterPairsFromRollouts(calibrationRollouts);
       if (calibrationInitialStateClusters.length < 10) {
         fail('separate calibration fitting requires at least ten independent root clusters', 'WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
       }
