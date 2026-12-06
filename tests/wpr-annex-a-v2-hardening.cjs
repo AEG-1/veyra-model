@@ -177,6 +177,22 @@ assert.throws(() => gate.validatePopulationDomain(missingHybridPolicy),
   /hybrid 1v1 must be one Engine actor \+ 0 game-AI teammates/,
   'the hybrid controller identity remains explicit even when a 1v1 roster has no teammate slots');
 
+const partialHybridPolicy = makePopulationContract(
+  'engine_plus_game_ai_teammates_vs_defense_ai', '5v5'
+);
+partialHybridPolicy.teammatePolicyConfigSha256 = null;
+assert.throws(() => gate.validatePopulationDomain(partialHybridPolicy),
+  /teammatePolicyId, teammatePolicyVersion and teammatePolicyConfigSha256 must be supplied together/,
+  'a teammate policy identity cannot be partially specified');
+
+const playerControlledCanonicalCell = makePopulationContract('engine_vs_defense_ai', '5v5');
+playerControlledCanonicalCell.controllerCounts.ally = {
+  engine: 4, gameAi: 0, player: 1
+};
+assert.throws(() => gate.validatePopulationDomain(playerControlledCanonicalCell),
+  /engine_vs_defense_ai 5v5 must be an all-Engine ally roster/,
+  'a player-controlled ally slot cannot be pooled into the canonical Engine-vs-Defense-AI population');
+
 const partialAliveHybrid = makePopulationContract(
   'engine_plus_game_ai_teammates_vs_defense_ai', '5v5'
 );
