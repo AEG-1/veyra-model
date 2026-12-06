@@ -301,6 +301,26 @@ const model = {
   selfConsistentForgery.receiptSha256 = gate.bootstrapReceiptSha256V2(selfConsistentForgery);
   assert.equal(gate.verifyWprBootstrapReplayV2(rows, selfConsistentForgery), false,
     'even a fully re-hashed sample/interval forgery must fail deterministic replay');
+
+  const cellPopulation = 'engine_vs_defense_ai';
+  const cellMode = '1v1';
+  const cellSeed = gate.v2BootstrapSeedForCell(cellPopulation, cellMode);
+  const confirmatoryReceipt = gate.clusterBootstrapWprV2(rows, {
+    replicates: gate.v2Thresholds.bootstrapReplicates,
+    seed: cellSeed
+  });
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    cellPopulation, cellMode, rows, confirmatoryReceipt
+  ), true, 'cell replay must verify the full 20,000-replicate receipt and its exact canonical seed');
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    'engine_vs_engine', cellMode, rows, confirmatoryReceipt
+  ), false, 'a valid receipt cannot be replayed as evidence for a different population cell');
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    cellPopulation, '5v5', rows, confirmatoryReceipt
+  ), false, 'a valid receipt cannot be replayed as evidence for a different match mode');
+  assert.equal(gate.verifyWprBootstrapCellReplayV2(
+    cellPopulation, cellMode, rows, first
+  ), false, 'a bounded development receipt cannot satisfy the full confirmatory replay contract');
   assert.equal(first.replicatesRequested, 24);
   assert.equal(first.independentRootClusters, 20);
   const nonConvergent = rows.map(row => ({ ...row, p: 0.5 }));
