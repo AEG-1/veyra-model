@@ -1991,6 +1991,8 @@
           || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
           || !isRecord(sample.artifactHashes)
           || V2_REQUIRED_ARTIFACT_HASHES.some(key => !isV2Sha256(sample.artifactHashes[key]))
+          || sample.frozenModelSha256 !== sample.artifactHashes.wpr
+          || sample.featureSchemaSha256 !== sample.artifactHashes.featureSchema
           || !Array.isArray(audit) || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
           || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
           || canonicalSha(cell.metrics) !== canonicalSha(calibratedMetrics)
