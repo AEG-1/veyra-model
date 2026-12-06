@@ -125,6 +125,17 @@ rule, the 99% confidence level, and interval endpoints that reproduce from the
 submitted samples; a caller cannot lower a self-declared minimum to bypass the
 20,000-replicate floor.
 
+Each bootstrap receipt also commits to the exact normalized calibrated holdout
+input rows: binary outcomes, clipped and unclipped calibrated probabilities,
+clipping flags, root-cluster IDs, root hashes and row hashes. Its content digest
+binds the seed, resampling protocol, attempt/redraw counts, complete per-metric
+replicate arrays and percentile endpoints. The cell evidence digest binds that
+receipt to the same prediction audit and frozen artifacts. This makes accidental
+or partial substitution detectable and gives an independent reviewer the exact
+input inventory, seed and output digest needed to replay the deterministic
+bootstrap. A digest is an integrity check, not a cryptographic signature or a
+proof by itself that execution occurred; confirmatory audits must independently
+replay the published bootstrap implementation against the bound rows and seed.
 
 At the matrix boundary, class floors are recomputed from the complete prediction
 audit: every one of the twelve supported classes must have at least 5,000
