@@ -1957,7 +1957,11 @@ function validateCellEvidence(input) {
     const splitManifest = makeSplitManifest([
       ...cellPredictionAudit,
       ...nonBinaryEvidence.audit
-    ]);
+    ], {
+      artifactHashes: sampleEvidence.artifactHashes,
+      populationDomainContract: sampleEvidence.populationDomainContract,
+      classRosterContract
+    });
     sampleEvidence.splitManifestSha256 = splitManifest.sha256;
     sampleEvidence.splitManifest = splitManifest;
     sampleEvidence.calibrationBindingSha256 = cellCalibrationBinding.bindingSha256;
