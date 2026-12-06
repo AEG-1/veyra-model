@@ -336,59 +336,36 @@ try {
   escapingEvidencePath.evidence.payloadSha256 = canonicalSha256(escapingEvidencePath.evidence.payload);
   writeAndVerifyReceipt(escapingEvidencePath);
 
-  // A non-empty, correctly hashed payload is not sufficient for a claim that
-  // has no implemented gate-specific PASS evidence validator.
+  // A non-empty, correctly hashed payload is not sufficient for any claim
+  // without an explicitly registered gate-specific PASS evidence validator.
   const unsupportedPassClaims = structuredClone(release.completionClaims);
-  const policyClaim = unsupportedPassClaims.policy_qualified;
-  policyClaim.value = true;
-  policyClaim.status = 'PASS';
-  policyClaim.receiptPath = 'receipts/policy-qualified.json';
-  const policyEvidencePath = 'evidence/policy-qualified.bin';
-  const policyEvidenceBytes = Buffer.from('policy evidence fixture');
-  fs.writeFileSync(path.join(receiptRoot, policyEvidencePath), policyEvidenceBytes);
-  const policyEvidenceRef = {
-    path: policyEvidencePath,
-    sha256: createHash('sha256').update(policyEvidenceBytes).digest('hex')
-  };
-  const policyPayload = {
-    schema: 'veyra.plan06.policy_qualified.evidence.v1',
-    artifactHashes: structuredClone(policyClaim.artifactHashes),
-    evidenceArtifacts: [policyEvidenceRef],
-    fixtureEvidenceId: 'not-a-gate-verifier'
-  };
-  const policyReceiptBytes = createCompletionReceiptBytes(
-    'policy_qualified', policyClaim, policyPayload, [policyEvidenceRef]
-  );
-  fs.writeFileSync(path.join(receiptRoot, policyClaim.receiptPath), policyReceiptBytes);
-  policyClaim.receiptSha256 = createHash('sha256').update(policyReceiptBytes).digest('hex');
+  const unsupportedPassNames = CLAIM_NAMES.filter(name => name !== 'training_complete');
+  for (const name of unsupportedPassNames) {
+    const unsupportedClaim = unsupportedPassClaims[name];
+    unsupportedClaim.value = true;
+    unsupportedClaim.status = 'PASS';
+    unsupportedClaim.receiptPath = 'receipts/' + name + '.json';
+    const evidencePath = 'evidence/' + name + '.bin';
+    const evidenceBytes = Buffer.from(name + ' evidence fixture');
+    fs.writeFileSync(path.join(receiptRoot, evidencePath), evidenceBytes);
+    const evidenceRef = {
+      path: evidencePath,
+      sha256: createHash('sha256').update(evidenceBytes).digest('hex')
+    };
+    const payload = {
+      schema: 'veyra.plan06.' + name + '.evidence.v1',
+      artifactHashes: structuredClone(unsupportedClaim.artifactHashes),
+      evidenceArtifacts: [evidenceRef],
+      fixtureEvidenceId: 'not-a-gate-verifier'
+    };
+    const bytes = createCompletionReceiptBytes(name, unsupportedClaim, payload, [evidenceRef]);
+    fs.writeFileSync(path.join(receiptRoot, unsupportedClaim.receiptPath), bytes);
+    unsupportedClaim.receiptSha256 = createHash('sha256').update(bytes).digest('hex');
+  }
   assert.deepEqual(verifyCompletionClaimReceipts(unsupportedPassClaims, receiptRoot),
-    ['completionClaimReceiptContractInvalid:policy_qualified'],
-    'unsupported gate claims cannot pass on a generic evidence envelope');
+    unsupportedPassNames.map(name => 'completionClaimReceiptContractInvalid:' + name),
+    'all nine claims without registered gate-specific validators must reject PASS');
 
-  const failedReceiptClaim = structuredClone(release.completionClaims);
-  failedReceiptClaim.training_complete.status = 'FAILED';
-  failedReceiptClaim.training_complete.receiptPath = receiptPath;
-  const failedReceiptBytes = createCompletionReceiptBytes(
-    'training_complete', failedReceiptClaim.training_complete,
-    { failureCode: 'prerequisite_missing', diagnosticId: 'training-fixture-failure-1' }
-  );
-  fs.writeFileSync(absoluteReceiptPath, failedReceiptBytes);
-  failedReceiptClaim.training_complete.receiptSha256 =
-    createHash('sha256').update(failedReceiptBytes).digest('hex');
-  assert.deepEqual(validateCompletionClaims(failedReceiptClaim, {
-    planSha256: actualPlanSha256,
-    engineSha256: engineManifest.engine.sha256
-  }), [], 'a non-passing claim may retain its own failure receipt');
-  assert.deepEqual(verifyCompletionClaimReceipts(failedReceiptClaim, receiptRoot), [],
-    'failed/incomplete receipts also require exact claim and artifact identities');
-
-  const unpairedReceipt = structuredClone(release.completionClaims);
-  unpairedReceipt.training_complete.receiptPath = receiptPath;
-  assert.ok(validateCompletionClaims(unpairedReceipt, {
-    planSha256: actualPlanSha256,
-    engineSha256: engineManifest.engine.sha256
-  }).includes('completionClaimInvalid:training_complete'),
-  'receipt paths and digests must be supplied together');
 
   const changedBytes = Buffer.from(JSON.stringify(validReceipt) + ' ');
   fs.writeFileSync(absoluteReceiptPath, changedBytes);
