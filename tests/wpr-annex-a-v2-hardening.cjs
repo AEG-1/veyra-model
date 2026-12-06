@@ -812,7 +812,7 @@ function makeEvidenceRow(index, overrides = {}) {
     }
     const sampleEvidence = {
       status: 'valid',
-      bootstrapSeed: gate.bootstrapSeedForCell(populationId, matchMode),
+      bootstrapSeed: gate.v2BootstrapSeedForCell(populationId, matchMode),
       outcomeCount: predictionAudit.length,
       rootClusterCount: 20000,
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
@@ -847,7 +847,7 @@ function makeEvidenceRow(index, overrides = {}) {
       bootstrap: {
         method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
         missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
-        seed: gate.bootstrapSeedForCell(populationId, matchMode),
+        seed: gate.v2BootstrapSeedForCell(populationId, matchMode),
         replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
         minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
         independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
