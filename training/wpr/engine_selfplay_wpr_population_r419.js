@@ -1987,6 +1987,7 @@
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze(sampleEvidence),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence, predictionAudit,
+        splitManifest: evidence.splitManifest,
         nonBinaryOutcomeAudit: evidence.nonBinaryOutcomeAudit,
         nonBinaryOutcomeSummary: evidence.nonBinaryOutcomeSummary,
         nonBinaryOutcomeAuditSha256: evidence.nonBinaryOutcomeAuditSha256,
@@ -2512,6 +2513,42 @@
       if (nonBinaryEvidence.audit.some(row => binaryObservationIds.has(row.observationId))) {
         return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
       }
+
+      // The cell validator checks split membership before metric evaluation.
+      // Recheck the exact final-test partition at the six-cell matrix boundary
+      // as well: a digest alone cannot prove that a re-signed audit belongs to
+      // the frozen final-test root/cluster inventory.
+      try {
+        if (!isRecord(cell.splitManifest)
+            || cell.splitManifest.sha256 !== sample.splitManifestSha256) {
+          fail('Matrix cell is missing the exact validated final-test split manifest',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISSING');
+        }
+        const observedFinalClusters = [...new Set([
+          ...audit.map(row => row.cluster),
+          ...nonBinaryEvidence.audit.map(row => row.cluster)
+        ])].sort();
+        const observedFinalRootHashes = sortedUnique([
+          ...audit.map(row => row.rootSha256),
+          ...nonBinaryEvidence.audit.map(row => row.rootSha256)
+        ]);
+        const split = validateFinalSplitManifestV2(
+          cell.splitManifest,
+          observedFinalClusters,
+          observedFinalRootHashes,
+          cell.splitManifest.trainingRootHashes,
+          sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
+          sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
+          cell.splitManifest.calibrationRootHashes
+        );
+        if (split.sha256 !== sample.splitManifestSha256) {
+          fail('Matrix cell final-test split digest does not match the bound sample evidence',
+            'WPR_V2_MATRIX_SPLIT_MANIFEST_MISMATCH');
+        }
+      } catch {
+        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false };
+      }
+
       const completeHoldoutClusters = new Set([
         ...audit.map(row => row.cluster),
         ...nonBinaryEvidence.audit.map(row => row.cluster)
