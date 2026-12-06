@@ -40,7 +40,20 @@ requireFunctions(adapter244, [
   'createGameClientRuntimeSkillInventoryProvider'
 ], 'adapter244');
 
-const adapter245 = require(path.join(root, 'runtime/adapters/game_client_action_transport_research245.js'));
+const safety = require(path.join(root, 'runtime/safety/production_runtime_controls_r459.js'));
+const adapter245Source = fs.readFileSync(
+  path.join(root, 'runtime/adapters/game_client_action_transport_research245.js'), 'utf8');
+const adapter245Module = { exports: {} };
+new Function('__require', 'module', 'exports', adapter245Source)(
+  name => {
+    if (name === 'src/strategy/strategic_policy.js') return { chooseStrategicMove() { return null; } };
+    if (name === 'runtime/safety/production_runtime_controls_r459.js') return safety;
+    throw new Error('Unexpected R245 adapter contract dependency: ' + name);
+  },
+  adapter245Module,
+  adapter245Module.exports
+);
+const adapter245 = adapter245Module.exports;
 requireFunctions(adapter245, [
   'createGameClientActionTransportResearch245',
   'runGameClientEngineTurnResearch245'
@@ -138,7 +151,6 @@ requireFunctions(wprModule.exports, [
 ], 'wpr');
 
 // The R459 control plane must remain fail-closed, even on incomplete inputs.
-const safety = require(path.join(root, 'runtime/safety/production_runtime_controls_r459.js'));
 requireFunctions(safety, ['inspectReadinessR459', 'inspectOperationalHealthR459'], 'safety');
 const readiness = safety.inspectReadinessR459({});
 assert.equal(readiness.status, 'production_readiness_incomplete');
