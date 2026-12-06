@@ -2946,8 +2946,13 @@
           fail('Matrix cell binary/non-binary outcome union does not reproduce its frozen final-test split',
             'WPR_V2_MATRIX_SPLIT_MANIFEST_MISMATCH');
         }
-      } catch {
-        return { valid: false, classEvidencePass: false, rawCalibratedMetricsBindingPass: false, failureReason: 'unclassified_matrix_evidence_failure' };
+      } catch (error) {
+        return {
+          valid: false,
+          classEvidencePass: false,
+          rawCalibratedMetricsBindingPass: false,
+          failureReason: String(error?.code || error?.message || 'unclassified_matrix_evidence_failure')
+        };
       }
 
       const classCounts = new Map(supportedClassIds.map(classId => [classId, {
