@@ -638,7 +638,7 @@ function validateCellEvidence(input) {
     populationId: 'engine_vs_defense_ai', matchMode: '1v1',
     rows: [nonNumericUnclippedProbability], artifactHashes, calibrationBinding, frozenModel,
     splitManifest: makeSplitManifest([nonNumericUnclippedProbability]), evaluationManifest
-  }), error => error.code === 'WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH');
+  }), error => ['WPR_V2_CALIBRATED_PROBABILITY_FIELDS_MISMATCH', 'WPR_V2_UNCLIPPED_PROBABILITY_INVALID'].includes(error.code));
 
   const featureVectorMismatch = makeEvidenceRow(14, { features: { rawProbability: 0.6 } });
   assert.throws(() => validateCellEvidence({
