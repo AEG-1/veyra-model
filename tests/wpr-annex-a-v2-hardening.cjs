@@ -1574,11 +1574,11 @@ function validateCellEvidence(input) {
     assert.equal(publicCell.rootClusterCount, 20000);
     assert.equal(publicCell.classEvidence.length, 12);
     assert.equal(publicCell.classEvidence.every(row => row.pass), true);
-    assert.equal(publicCell.splitManifest.artifactHashes.populationContract, artifactHashes.populationContract);
+    assert.equal(publicCell.splitManifest.artifactHashes.populationContract, baseArtifactHashes.populationContract);
     assert.equal(publicCell.splitManifest.populationDomainContract.populationId, 'engine_vs_defense_ai');
     assert.equal(publicCell.calibrationBinding.classRosterContract.scope, 'global_supported_class_universe');
     assert.equal(publicCell.modelSelectionEvidence.receiptEvidence.artifactHashes.dataManifest,
-      artifactHashes.dataManifest);
+      baseArtifactHashes.dataManifest);
     assert.equal(publicCell.rows.length, 200000);
   }
 
