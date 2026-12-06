@@ -397,4 +397,116 @@ let caught = null;
 try { api.chooseStrategicMoveR455Runtime({ actorId: 'actor', state: { combatants: [{ id: 'actor' }] } }); }
 catch (error) { caught = error; }
 assert.equal(caught?.code, 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE');
+
+// Positive synthetic-only guard: a callable opponent policy must reach the
+// enemy continuation path; this is plumbing coverage, not evidence or a gate.
+function counterfactualSmokeCombatant(id, side) {
+  return {
+    id, side, class: 'Warrior',
+    maxHP: 100, hp: 100, alive: true, shield: 0, resource: 0, resourceMax: 100,
+    chaosMarks: 0, attackCore: 1, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+    critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+    retaliationCritMultiplier: 1, evadeChance: 0,
+    poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, stunTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null,
+    witchHuntEnabled: false, witchMarks: 0,
+    chaosRecoveryTurns: 0, chaosRecoveryChains: [], chaosRecoveryRate: null,
+    miracleThreadHealCut: 0, oathShieldCooldown: 0, manaShieldTurns: 0,
+    reviveShieldAmount: 0, reviveShieldTurns: 0,
+    partyArmorPenTurns: 0, partyArmorPenBuff: 0, armorPenBuff: 0,
+    partyArmorPenSkipNextOwnerEnd: false, partyArmorPenApplierId: null,
+    effects: [], frostfireEffects: [], targetMarks: [], meteorQueue: [],
+    blackSkyRainQueue: [], aegisProtections: [],
+    oathShieldLayer: null, manaShieldLayer: null, divineBarrierLayer: null,
+    runicMomentumLayer: null, runeboundSlashLayer: null, coGrantShieldBundle: null,
+    radiantGuardShieldLayer: null, sacredOathShieldLayer: null,
+    radiantGuardSacredOathBundle: null
+  };
+}
+const counterfactualSmokeRoster = [
+  counterfactualSmokeCombatant('smoke-ally', 'ally'),
+  counterfactualSmokeCombatant('smoke-enemy', 'enemy')
+];
+const counterfactualSmokeScenario = {
+  scenarioId: 'explicit-opponent-policy-positive-smoke',
+  sourceMatchId: 'synthetic-smoke-only',
+  sourceMatchStartedAtMs: 1,
+  sourceMatchFinalAtMs: 3,
+  scenarioStartedAtMs: 2,
+  randomSeed: 7,
+  syntheticOnly: true,
+  initialState: counterfactualSmokeRoster,
+  initiativeOrder: ['smoke-enemy', 'smoke-ally'],
+  initialActorId: 'smoke-enemy'
+};
+const counterfactualSmokeDeclaredSkills = [
+  'Ironclad Strike', 'Power Slash', 'Slash', 'Warrior Aura'
+];
+let counterfactualSmokeOpponentCalls = 0;
+const counterfactualSmokeResult =
+  api.strategicCounterfactualRunnerResearch173.runPairedCounterfactualSimulations({
+    scenarios: [counterfactualSmokeScenario],
+    legalActionsProvider(roster, actorId) {
+      const actor = roster.find(unit => String(unit.id) === String(actorId));
+      const targets = roster.filter(unit => unit.alive === true && unit.side !== actor.side);
+      const targetIds = new Set(targets.map(unit => String(unit.id)));
+      return {
+        complete: true,
+        evidence: 'synthetic-only positive callback smoke fixture; not source evidence',
+        coverage: {
+          evaluatedUnitIds: roster.map(unit => String(unit.id)),
+          eligibleTargetIds: [...targetIds],
+          excludedUnits: roster.filter(unit => !targetIds.has(String(unit.id))).map(unit => ({
+            unitId: String(unit.id),
+            reason: 'same_side',
+            evidence: 'synthetic-only positive callback smoke fixture'
+          })),
+          declaredSkillNames: counterfactualSmokeDeclaredSkills,
+          skillNames: ['Slash'],
+          excludedSkills: counterfactualSmokeDeclaredSkills
+            .filter(name => name !== 'Slash')
+            .map(skillName => ({
+              skillName,
+              reason: 'not_in_minimal_positive_smoke_fixture',
+              evidence: 'synthetic-only positive callback smoke fixture'
+            })),
+          nativeActionNames: [],
+          excludedNativeActions: [],
+          nativeActionTargetCoverage: []
+        },
+        actions: targets.map(target => ({
+          actionId: String(actorId) + ':Slash:' + String(target.id),
+          actorId: String(actorId),
+          skill: 'Slash',
+          targetId: String(target.id),
+          turnBonus: 1,
+          procConfig: []
+        }))
+      };
+    },
+    opponentPolicy(actions, context) {
+      counterfactualSmokeOpponentCalls += 1;
+      assert.equal(context.actorId, 'smoke-enemy');
+      assert.equal(actions.length, 1);
+      return actions[0];
+    },
+    opponentPolicyId: 'explicit-smoke-opponent',
+    opponentPolicyVersion: '1',
+    opponentPolicyConfigHash: '0'.repeat(64),
+    legalActionProviderId: 'synthetic-smoke-legal-actions',
+    legalActionProviderConfigHash: '1'.repeat(64),
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 8,
+    maxPlies: 2
+  });
+assert.ok(counterfactualSmokeOpponentCalls > 0,
+  'explicit opponentPolicy callback must be invoked by paired simulation');
+assert.ok(counterfactualSmokeResult.rows.length > 0,
+  'positive callback smoke must complete a bounded synthetic paired run');
+assert.ok(counterfactualSmokeResult.rows.every(row => row.syntheticOnly === true),
+  'positive callback smoke must remain explicitly synthetic-only');
+
 console.log('modular runtime smoke passed; production remains locked');
