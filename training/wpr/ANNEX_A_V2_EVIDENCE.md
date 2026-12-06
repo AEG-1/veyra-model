@@ -236,3 +236,19 @@ Each v2 bootstrap receipt binds the exact normalized calibrated input rows: bina
 verifyWprBootstrapReplayV2(rows, receipt) reruns the bounded bootstrap and requires exact reproduction of sample arrays, intervals and receipt digest. The confirmatory verifyWprBootstrapCellReplayV2(populationId, matchMode, rows, receipt) additionally requires the canonical seed for that exact population/mode and the full 20,000-replicate contract. Confirmatory audit must invoke the cell-aware replay verifier for each of the six cells using the exact final-holdout rows. A digest is an integrity check, not a signature or proof by itself that execution occurred.
 
 The legacy R419 subgroup diagnostic helper retains its row-wise calibration fit and remains separate from the optimized v2 grouped-score calculation. Descriptive subgroup Brier and log-loss diagnostics must remain available below qualification floors.
+
+
+## Non-binary terminal outcomes
+
+The V2 cell receipt now requires an explicit `nonBinaryOutcomeAudit` array; an empty array is the explicit declaration that no draws or other non-binary terminal outcomes occurred. Draws and other non-binary outcomes are retained separately from decisive binary prediction rows.
+
+Each non-binary audit row binds:
+- Population ID and match mode.
+- Observation ID, root-cluster ID and initial-state root SHA-256.
+- Exact terminal-outcome object and its source digest.
+- A classification of `draw` or `non_binary`, the source outcome value and a reason code.
+- The ten cell artifact hashes and a canonical row SHA-256.
+
+The cell validator rejects missing audit arrays, malformed or non-content-addressed rows, duplicate observation IDs, overlap with decisive binary rows, and conflicting cluster/root identities. It combines binary and non-binary root inventories when validating the final-test split manifest, while keeping binary outcome/root counts separate for probability scoring and the whole-root bootstrap. The sample receipt carries the non-binary audit, its derived draw/other counts and its digest. The six-cell matrix independently recomputes the audit and summary and verifies both the cell-level and sample-level copies.
+
+These rows are excluded from Brier score, log loss, calibration, discrimination, ECE and bootstrap calculations. They are not relabelled as wins/losses. The audit is a content-addressed record of caller-supplied source evidence; it does not by itself authenticate the live match source. Source authentication remains a separate Plan 06 gate and is not claimed here.
