@@ -92,7 +92,8 @@ flowchart TD
   Cal --> Eval
   Eval --> GateC[Gate C evidence]
   Result --> GateA[Gate A evidence]
-  Outcomes --> GateB1[Gate B Stage 1 paired synthetic tournament]
+  Tier --> GateB1[Gate B Stage 1 paired, seat-swapped, root-disjoint synthetic tournament]
+  Outcomes --> GateB1
   GateA --> GateQ[Gate Q exact-hash matrix]
   GateB1 --> GateQ
   GateC --> GateQ
