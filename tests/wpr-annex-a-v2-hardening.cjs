@@ -270,7 +270,7 @@ const model = {
   assert.equal(clippingSummary.probabilityAudit.clippedPredictionCount, 1,
     'clipping count must be derived from unclipped probabilities');
 
-  for (const forgedFlag of [true, false, null, 1, 'true']) {
+  for (const forgedFlag of [true, null, 1, 'true']) {
     const rows = validRows.map((row, index) => index === 0
       ? { ...row, unclippedP: 0.5, probabilityWasClipped: forgedFlag }
       : row);
@@ -278,6 +278,12 @@ const model = {
       error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
       'a caller-supplied clipping flag must exactly match the clipping implied by unclippedP');
   }
+  const missingClipFlag = validRows.map((row, index) => index === 0
+    ? { ...row, unclippedP: 0, probabilityWasClipped: false }
+    : row);
+  assert.throws(() => gate.summarizeWprMetricsV2(missingClipFlag),
+    error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
+    'a clipped probability cannot be declared unclipped');
 }
 
 {
