@@ -169,6 +169,37 @@ const model = {
   assert.ok(Math.abs(summary.calibrationIntercept - (-0.7723281904341979)) < 1e-12,
     'grouped-score calibration intercept must preserve the reference row-wise fit');
 
+  // Missing optional fields and malformed explicit values remain distinct.
+  for (const malformed of [null, '0.4', NaN, Infinity, -0.01, 1.01]) {
+    assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+      index === 0 ? { ...row, unclippedP: malformed } : row)),
+    error => error.code === 'WPR_V2_UNCLIPPED_PROBABILITY_INVALID',
+    'explicit malformed unclippedP must not silently fall back to p');
+  }
+  assert.doesNotThrow(() => gate.summarizeWprMetricsV2(rows),
+    'missing unclippedP remains supported and uses p');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, unclippedP: row.p + 0.01 } : row)),
+  error => error.code === 'WPR_V2_UNCLIPPED_PROBABILITY_MISMATCH',
+  'an explicit duplicate probability must agree with p');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, probabilityWasClipped: 'false' } : row)),
+  error => error.code === 'WPR_V2_CLIPPING_FLAG_INVALID',
+  'a supplied clipping flag must be boolean');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 1 ? { ...row, probabilityWasClipped: true } : row)),
+  error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
+  'a claimed clipping event must agree with the probability');
+  assert.throws(() => gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, p: 0, probabilityWasClipped: false } : row)),
+  error => error.code === 'WPR_V2_CLIPPING_AUDIT_MISMATCH',
+  'explicit false must not hide a required clipping event');
+  const alreadyClipped = gate.summarizeWprMetricsV2(rows.map((row, index) =>
+    index === 0 ? { ...row, p: 1e-6, unclippedP: 0, probabilityWasClipped: true } : row));
+  assert.equal(alreadyClipped.probabilityAudit.clippedPredictionCount,
+    summary.probabilityAudit.clippedPredictionCount,
+    'normalizing an already-clipped row must not double-count its clipping event');
+
   // Independent reference calculations for the principal WPR scoring rules.
   const epsilon = 1e-6;
   const scored = rows.map(row => ({ y: row.y, p: Math.min(1 - epsilon, Math.max(epsilon, row.p)) }));
@@ -366,7 +397,8 @@ const evaluationManifest = {
   calibrationTouchedFinalTest: false,
   postHocBinSelection: false,
   rawAndCalibratedMetricsBothRequired: true,
-  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes'
+  bootstrapMissingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
+  bootstrapSeedProtocol: gate.v2BootstrapSeedProtocol
 };
 function makeSplitManifest(rows, overrides = {}) {
   const core = {
@@ -776,6 +808,34 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.ok(calibrationGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.01,
     'a fixed-20 bin with at least 1,000 outcomes must be considered even when its fixed-50 sub-bins are individually below the count floor');
 
+  // Adaptive bins must contribute to the reportable-gap maximum even when
+  // fixed-width bins cancel opposing subgroup calibration residuals.
+  const adaptiveGapProbeRows = [];
+  for (let group = 0; group < 20; group++) {
+    const probability = 0.205 + group * 0.0005;
+    const count = group < 2 ? 1000 : 1;
+    const observedRate = group === 0 ? probability + 0.05
+      : group === 1 ? probability - 0.05 : probability;
+    const positives = Math.round(observedRate * count);
+    for (let index = 0; index < count; index++) {
+      adaptiveGapProbeRows.push({
+        y: index < positives ? 1 : 0,
+        p: probability,
+        cluster: 'adaptive-gap-' + group + '-' + index
+      });
+    }
+  }
+  const adaptiveGapProbe = gate.summarizeWprMetricsV2(adaptiveGapProbeRows);
+  assert.equal(adaptiveGapProbe.count, 2018);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed20, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.fixed50, 1);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive20, 2);
+  assert.equal(adaptiveGapProbe.calibrationGapBinCounts.adaptive50, 2);
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGap50 < 0.01);
+  assert.ok(adaptiveGapProbe.maxAbsCalibrationGapAnyPreregisteredBin > 0.049);
+  assert.ok(adaptiveGapProbe.eceAdaptive20 > 0.049);
+  assert.ok(adaptiveGapProbe.eceAdaptive50 > 0.049);
+
   const predictionAudit = [];
   const classAccumulator = new Map(classIds.map(classId => [classId, { outcomes: 0, clusters: new Set() }]));
   for (let bin = 0; bin < 50; bin++) {
@@ -843,11 +903,12 @@ function makeEvidenceRow(index, overrides = {}) {
       samples[key] = Array(20000).fill(value);
       intervals[key] = { lower99: value, upper99: value, validReplicates: 20000 };
     }
+    const bootstrapSeed = gate.v2BootstrapSeedForCell(populationId, matchMode);
     const bootstrap = {
       schema: 'veyra.wpr.v2.bootstrap_receipt.v1',
       method: 'conditional_whole_root_cluster_bootstrap_until_both_classes_v2',
       missingClassMethod: 'reject_and_redraw_whole_root_clusters_until_both_classes',
-      seed: 'matrix-fixture-' + populationId + '-' + matchMode,
+      seed: bootstrapSeed,
       replicatesRequested: 20000, attemptedReplicates: 20000, validReplicates: 20000,
       minimumValidReplicates: 20000, classDeficientReplicates: 0, invalidReplicates: 0,
       independentRootClusters: 20000, validReplicateRate: 1, oneSidedConfidenceLevel: 0.99,
@@ -862,6 +923,7 @@ function makeEvidenceRow(index, overrides = {}) {
     bootstrap.receiptSha256 = gate.bootstrapReceiptSha256V2(bootstrap);
     const sampleEvidence = {
       status: 'valid',
+      bootstrapSeed,
       outcomeCount: predictionAudit.length,
       rootClusterCount: 20000,
       positiveOutcomes: predictionAudit.reduce((sum, row) => sum + row.y, 0),
@@ -897,6 +959,24 @@ function makeEvidenceRow(index, overrides = {}) {
       bootstrap
     });
   }
+  assert.equal(new Set(cells.map(cell => cell.bootstrap.seed)).size, 6,
+    'each population cell must have its own preregistered deterministic bootstrap seed');
+  assert.equal(cells.every(cell => cell.sampleEvidence.bootstrapSeed === cell.bootstrap.seed), true,
+    'the bootstrap seed must be bound into each cell evidence receipt');
+  const rehashedUnregisteredSeed = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const bootstrap = { ...cell.bootstrap, seed: 'attacker-selected-post-hoc-seed' };
+    bootstrap.receiptSha256 = gate.bootstrapReceiptSha256V2(bootstrap);
+    const sampleEvidence = { ...cell.sampleEvidence, bootstrapSeed: bootstrap.seed,
+      bootstrapReceiptSha256: bootstrap.receiptSha256 };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, bootstrap, sampleEvidence };
+  });
+  const unregisteredSeedMatrix = gate.qualifyWprMatrixV2(rehashedUnregisteredSeed);
+  assert.equal(unregisteredSeedMatrix.qualified, false,
+    'rehashing an alternate bootstrap seed must not bypass the cell-scoped seed protocol');
+  assert.equal(unregisteredSeedMatrix.cells[0].bootstrapReceiptPass, false);
   const matrix = gate.qualifyWprMatrixV2(cells);
   assert.equal(matrix.qualified, true, JSON.stringify(matrix.cells));
   assert.equal(matrix.tests.length, 78);
