@@ -1192,6 +1192,29 @@ function makeEvidenceRow(index, overrides = {}) {
   assert.equal(modelSelectionBindingMatrix.qualified, false,
     'the matrix evidence binding must include model-selection receipt and root-row digests');
 
+  const tamperedModelSelectionReceipt = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const modelSelectionEvidence = {
+      ...cell.sampleEvidence.modelSelectionEvidence,
+      selectionRuleId: cell.sampleEvidence.modelSelectionEvidence.selectionRuleId + '-post-hoc'
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      modelSelectionEvidence,
+      modelSelectionReceiptSha256: modelSelectionEvidence.receiptSha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, sampleEvidence };
+  });
+  const tamperedReceiptMatrix = gate.qualifyWprMatrixV2(tamperedModelSelectionReceipt);
+  assert.equal(tamperedReceiptMatrix.qualified, false,
+    're-hashing the outer evidence cannot legitimize a modified model-selection receipt body');
+  assert.equal(tamperedReceiptMatrix.cells[0].sampleEvidencePass, false);
+  assert.ok(tamperedReceiptMatrix.cells[0].evidenceReasons.some(reason =>
+    reason.includes('WPR_V2_MODEL_SELECTION_RECEIPT_DIGEST_MISMATCH')),
+  'the matrix must recompute the nested model-selection receipt digest');
+
   const tamperedRawMetrics = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const rawMetrics = { ...cell.rawMetrics, brier: cell.rawMetrics.brier + 0.01 };
