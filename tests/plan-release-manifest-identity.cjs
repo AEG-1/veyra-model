@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { CLAIM_NAMES, validateCompletionClaims } = require('../scripts/validate-completion-claims');
 
 const root = path.resolve(__dirname, '..');
 const readJson = relative => JSON.parse(fs.readFileSync(path.join(root, relative), 'utf8'));
@@ -52,5 +53,45 @@ assert.equal(release.completionClaims.policy_qualified.status, 'BLOCKED');
 assert.equal(release.completionClaims.wpr_qualified.status, 'NOT_RUN');
 assert.equal(release.completionClaims.source_verified.status, 'DEFERRED');
 assert.equal(release.completionClaims.production_activated.status, 'BLOCKED');
+
+
+const expectedClaims = CLAIM_NAMES;
+assert.deepEqual([...completionClaims].sort(), [...expectedClaims].sort());
+assert.deepEqual(validateCompletionClaims(release.completionClaims, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}), [], 'the checked-in completion claim contract must validate');
+
+const invalidTrueClaim = structuredClone(release.completionClaims);
+invalidTrueClaim.training_complete.value = true;
+assert.ok(validateCompletionClaims(invalidTrueClaim, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimInvalid:training_complete'),
+'true completion claims require PASS and an immutable receipt');
+
+const missingClaim = structuredClone(release.completionClaims);
+delete missingClaim.wpr_qualified;
+assert.ok(validateCompletionClaims(missingClaim, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimsMissingOrUnexpected'),
+'all ten Plan 06 completion claims are mandatory');
+
+const staleArtifactClaim = structuredClone(release.completionClaims);
+staleArtifactClaim.policy_qualified.artifactHashes.engine = '0'.repeat(64);
+assert.ok(validateCompletionClaims(staleArtifactClaim, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimInvalid:policy_qualified'),
+'completion claims must bind the exact current Engine');
+
+const falsePassClaim = structuredClone(release.completionClaims);
+falsePassClaim.wpr_qualified.status = 'PASS';
+assert.ok(validateCompletionClaims(falsePassClaim, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimInvalid:wpr_qualified'),
+'a PASS status cannot exist without a true claim and receipt');
 
 console.log('Plan/release/module-registry identity passed; release flags remain separately fail-closed');
