@@ -1429,6 +1429,8 @@ function validateCellEvidence(input) {
       simulator: digest({ artifact: 'nonbinary-simulator' }),
       opponentPolicy: digest({ artifact: 'nonbinary-opponent' }),
       populationContract: digest({ artifact: 'nonbinary-population' }),
+      controllerPopulation: digest({ artifact: 'nonbinary-controller-population' }),
+      classRoster: digest({ artifact: 'nonbinary-class-roster' }),
       configuration: digest({ artifact: 'nonbinary-configuration' }),
       dataManifest: digest({ artifact: 'nonbinary-data' }),
       calibration: digest({ artifact: 'nonbinary-calibration' })
@@ -1589,7 +1591,6 @@ function validateCellEvidence(input) {
       classRoster: digest(classRosterContract),
       wpr: digest({ populationId, matchMode, artifact: 'cell-wpr' }),
       opponentPolicy: digest({ populationId, matchMode, artifact: 'opponent' }),
-      populationContract: digest({ populationId, matchMode, artifact: 'population' }),
       configuration: digest({ populationId, matchMode, artifact: 'config' }),
       dataManifest: digest({ populationId, matchMode, artifact: 'data' }),
       calibration: digest({ populationId, matchMode, artifact: 'calibration' })
