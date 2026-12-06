@@ -1892,7 +1892,7 @@ function validateCellEvidence(input) {
       rawMetricsSha256: digest(rawMetrics),
       calibratedMetricsSha256: digest(calibratedMetrics),
       bootstrapReceiptSha256: bootstrap.receiptSha256,
-      predictionAuditSha256: digest(predictionAudit),
+      predictionAuditSha256: digest(cellPredictionAudit),
       classEvidenceSha256: digest(classEvidence)
     };
     const makeMatrixNonBinaryRow = (observationId, outcomeType, sourceOutcome, reasonCode, binaryRow) => {
