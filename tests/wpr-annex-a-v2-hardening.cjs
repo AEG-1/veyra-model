@@ -1854,6 +1854,55 @@ function validateCellEvidence(input) {
     'matrix qualification requires the exact validated cell split manifest');
   assert.equal(missingSplitManifestResult.cells[0].rawCalibratedMetricsBindingPass, false);
 
+  const missingCalibrationBinding = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { calibrationBinding: ignoredCalibrationBinding, ...rest } = cell;
+    return rest;
+  });
+  const missingCalibrationBindingResult = gate.qualifyWprMatrixV2(missingCalibrationBinding);
+  assert.equal(missingCalibrationBindingResult.qualified, false,
+    'matrix verification requires the calibration binding that anchors training/calibration partition membership');
+
+  function resignSplitManifest(cell, splitCore) {
+    const splitManifest = {
+      ...splitCore,
+      sha256: gate.finalSplitManifestSha256V2(splitCore)
+    };
+    const sampleEvidence = {
+      ...cell.sampleEvidence,
+      splitManifestSha256: splitManifest.sha256
+    };
+    sampleEvidence.metricEvidenceBindingSha256 =
+      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
+    return { ...cell, splitManifest, sampleEvidence };
+  }
+
+  const forgedTrainingPartition = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { sha256: ignoredSha256, ...core } = cell.splitManifest;
+    const forgedCore = {
+      ...core,
+      trainingRootHashes: [digest({ forgedTrainingRoot: true })]
+    };
+    return resignSplitManifest(cell, forgedCore);
+  });
+  const forgedTrainingPartitionResult = gate.qualifyWprMatrixV2(forgedTrainingPartition);
+  assert.equal(forgedTrainingPartitionResult.qualified, false,
+    'a re-signed training partition cannot contradict the calibration binding that froze training roots');
+
+  const forgedCalibrationPartition = cells.map((cell, index) => {
+    if (index !== 0) return cell;
+    const { sha256: ignoredSha256, ...core } = cell.splitManifest;
+    const forgedCore = {
+      ...core,
+      calibrationRootHashes: [digest({ forgedCalibrationRoot: true })]
+    };
+    return resignSplitManifest(cell, forgedCore);
+  });
+  const forgedCalibrationPartitionResult = gate.qualifyWprMatrixV2(forgedCalibrationPartition);
+  assert.equal(forgedCalibrationPartitionResult.qualified, false,
+    'a re-signed calibration partition cannot contradict the calibration binding that froze calibration roots');
+
   const splitInventoryTamperedMatrix = cells.map((cell, index) => {
     if (index !== 0) return cell;
     const finalTestRootClusters = cell.sampleEvidence.finalTestRootClusters.slice();
