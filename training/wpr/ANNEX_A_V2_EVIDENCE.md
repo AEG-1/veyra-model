@@ -49,7 +49,16 @@ partition-provenance gap; it does not independently replay or qualify the
 candidate-selection algorithm.
 
 No root cluster or initial-state hash may occur in more than one partition.
-Root SHA-256 values are hexadecimal byte identities and are compared
+
+An exact root hash identifies a particular initial-state byte representation;
+a cluster identifies the independent ancestry/bootstrap unit. The mapping is
+many-to-one from exact root hashes to clusters: one root hash must map to only
+one cluster, but a cluster may contain multiple distinct root hashes when
+mirrored or derived scenarios share initial-state ancestry. Do not impose a
+cluster-to-single-root-hash rule. Split membership is disjoint by both cluster
+and root-hash identity, while outcome floors, class/subgroup root counts and
+whole-root bootstrap resampling count unique cluster IDs only. A second root
+hash in an existing cluster is not an additional independent sample.Root SHA-256 values are hexadecimal byte identities and are compared
 case-insensitively: normalize accepted values to lowercase before duplicate
 detection, overlap checks, partition comparisons, and manifest hashing. A
 mixed-case alias is the same root, not a new independent root. Keep each
