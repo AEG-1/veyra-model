@@ -1989,6 +1989,8 @@
       const calibratedMetrics = cell?.calibratedMetrics;
       if (!isRecord(sample) || sample.status !== 'valid'
           || sample.bootstrapSeed !== v2BootstrapSeedForCell(cell.populationId, cell.matchMode)
+          || !isRecord(sample.artifactHashes)
+          || V2_REQUIRED_ARTIFACT_HASHES.some(key => !isV2Sha256(sample.artifactHashes[key]))
           || !Array.isArray(audit) || audit.length !== sample.outcomeCount || !isRecord(rawMetrics)
           || !isRecord(calibratedMetrics) || !isRecord(cell.metrics)
           || canonicalSha(cell.metrics) !== canonicalSha(calibratedMetrics)
@@ -2074,7 +2076,13 @@
         }
         const epsilon = rawMetrics.probabilityAudit?.epsilon;
         const expectedCalibrated = Math.min(1 - epsilon, Math.max(epsilon, row.calibratedUnclippedProbability));
-        if (!Number.isFinite(epsilon) || Math.abs(expectedCalibrated - row.calibratedEvaluatedProbability) > 1e-12) {
+        const rawWasClipped = row.rawUnclippedProbability < epsilon || row.rawUnclippedProbability > 1 - epsilon;
+        const calibratedWasClipped = row.calibratedUnclippedProbability < epsilon
+          || row.calibratedUnclippedProbability > 1 - epsilon;
+        if (!Number.isFinite(epsilon)
+            || Math.abs(expectedCalibrated - row.calibratedEvaluatedProbability) > 1e-12
+            || row.rawProbabilityWasClipped !== rawWasClipped
+            || row.calibratedProbabilityWasClipped !== calibratedWasClipped) {
           auditValid = false;
           break;
         }
