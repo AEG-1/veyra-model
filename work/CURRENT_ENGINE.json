@@ -264,8 +264,9 @@
         "scope": "Plan 06 §7.2 exact calibration root-hash to cluster mapping",
         "headSha": "2c08322df27f174ccfd068e4adb6005c74591bc8",
         "exactHeadWorkflowRun": 47721607854,
-        "exactHeadWorkflowStatus": "IN_PROGRESS_AT_HANDOFF_SNAPSHOT",
-        "currentHeadApproval": false
+        "exactHeadWorkflowStatus": "SUCCESS",
+        "currentHeadApproval": false,
+        "exactHeadWorkflowConclusion": "success"
       },
       {
         "pullRequest": 145,
@@ -279,8 +280,10 @@
     ],
     "integrationBranch": "work/plan06-acceptance-fixes-integrated",
     "integrationOrder": "PR #144 first, then PR #145",
-    "combinedExactHeadValidation": "REQUIRED",
+    "combinedExactHeadValidation": "PENDING_ON_FINAL_BRANCH_HEAD",
     "parentMergeAuthorized": false,
-    "qualificationOrReleaseStateChanged": false
+    "qualificationOrReleaseStateChanged": false,
+    "combinedPullRequest": 149,
+    "combinedPullRequestUrl": "https://github.com/AEG-1/veyra-model/pull/149"
   }
 }
