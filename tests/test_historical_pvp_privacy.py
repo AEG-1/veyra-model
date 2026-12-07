@@ -282,6 +282,36 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
             )
 
+    def test_detects_ipv4_and_ipv6_addresses_but_not_colon_separated_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "note": (
+                        "Client addresses: 198.51.100.42 and "
+                        "2001:db8:85a3::8a2e:370:7334; "
+                        "time 12:34:56; MAC 00:11:22:33:44:55"
+                    ),
+                },
+            }
+            root = self.build_artifact(
+                Path(directory) / "artifact", logs_json=json.dumps(raw)
+            )
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertEqual(result["personal_data_like_occurrences"], 2)
+            self.assertIn("ipv4_address_pattern", receipt)
+            self.assertIn("ipv6_address_pattern", receipt)
+            self.assertNotIn("198.51.100.42", receipt)
+            self.assertNotIn("2001:db8:85a3::8a2e:370:7334", receipt)
+            self.assertNotIn("12:34:56", receipt)
+            self.assertNotIn("00:11:22:33:44:55", receipt)
+            self.assertEqual(
+                result["public_release_decision"],
+                "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+            )
+
     def test_classifies_viewer_me_and_contextual_ids_without_values(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = {
