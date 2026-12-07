@@ -1,16 +1,14 @@
 # VEYRA — decision engine and game-client tooling
 
-VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The locked finish-oriented execution baseline is [Operating Plan 07](PLAN.md); owner-approved product decisions remain recorded in [the product charter](docs/PRODUCT_CHARTER.md).
+VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The product objective and release criteria are in [PLAN.md](PLAN.md).
 
-## Persistent team and current work
+## Team and current work
 
-VEYRA is advanced by a continuing team of research and engineering agents. WerewuIf brings historical-evidence and quantitative-analysis focus; replithater brings turn/state and mechanics-discovery focus; dusk-wolf brings current-client capture and automation focus. These are role anchors, not exclusive territories or ticket assignments.
+The team is Tech Lead **AEG-1** and three persistent workers: WerewuIf (historical evidence), replithater (turn/state and mechanics), and dusk-wolf (current-client capture). These are context anchors, not silos. AEG-1 coordinates and contributes directly but is not a task-start gate; workers continue when the lead or another worker is unavailable.
 
-All agents can help in every area: research, code, tests, review, pairing, evidence reconciliation and integration. The lead for a deliverable keeps it coherent but does not gate contributions. Issue [#148](https://github.com/AEG-1/veyra-model/issues/148) is the single dispatch point: workers report completion, blockers or readiness there; the lead assigns a concrete next deliverable with acceptance checks and a visible accountable owner. If the lead is unavailable, a worker claims the highest-priority unclaimed task and announces it before starting. No one waits idle, and no one creates duplicate task trackers.
+[AGENTS.md](AGENTS.md) explains how to start and resume work. [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. Current work threads are [#152](https://github.com/AEG-1/veyra-model/issues/152), [PR #248](https://github.com/AEG-1/veyra-model/pull/248), [#252](https://github.com/AEG-1/veyra-model/issues/252) and shared automation work [#254](https://github.com/AEG-1/veyra-model/issues/254). Workers may contribute across all areas; claim useful work rather than waiting for reassignment.
 
-Current work threads: match/log analysis [PR #248](https://github.com/AEG-1/veyra-model/pull/248); turn/state analysis [#252](https://github.com/AEG-1/veyra-model/issues/252); source capture [#152](https://github.com/AEG-1/veyra-model/issues/152); automation reliability [#254](https://github.com/AEG-1/veyra-model/issues/254). These are collaboration anchors, not silos.
-
-The work proceeds concurrently. No external game build or Parquet reconversion is required. Routine work does not require owner-only opt-ins or approval comments.
+Independent work proceeds in parallel where useful, without forcing every possible stream to start at once. No external game build or Parquet reconversion is required.
 
 ## Existing data
 

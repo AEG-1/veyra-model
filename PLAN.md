@@ -40,33 +40,33 @@ These rules apply to every agent, branch, issue, PR, workflow and report.
 - **Privacy:** aggregate-only internal historical analysis is allowed. Do not publish raw player/account IDs, names, private inventory values, raw Parquet rows, session material, cookies, authorization/CSRF data or credentials. The existing privacy receipt blocks raw Parquet publication; it does not block internal aggregate research.
 - **No imaginary prerequisites:** there is no separate external game build to request. The repository's capture source is how current game-client evidence is obtained.
 
-## 3. The route from current repository to finished product
+## 3. How the work gets done
 
-The work is organized as **independent parallel delivery streams that converge at integration**, not a phase gate or a chain of permission handoffs. The A–F headings below describe capabilities and acceptance outcomes; their order is not a start order. Every stream starts immediately from the strongest available evidence and continues while other streams are running. Only a concrete technical or safety dependency may block the affected subtask; it never blocks unrelated work.
+The stages below describe the capabilities VEYRA must deliver, not a serial approval chain. Work proceeds in parallel wherever evidence, code and people are ready. A real dependency blocks only the exact behavior that needs it.
 
-### Mandatory parallel-execution contract — no serial critical path
+### Current primary work
 
-This contract overrides any wording elsewhere that could be read as "finish A before starting B." **All streams below are active together from the start and remain active throughout the project.** No agent waits for a different stream, a report, a capture, a review, an issue assignment or a phase label before doing independent useful work.
+The three workers have one clear primary focus each:
 
-| Concurrent stream | Starts immediately with | Continues into |
+| Primary focus | Current thread | Initial result |
 |---|---|---|
-| Current-client capture and source interpretation | Existing capture workflow, known endpoints, permitted source paths and source-contract code | Authenticated lobby/battle capture, source/API interpretation, adapter corrections and current-client regression fixtures |
-| Historical corpus census | Pinned Parquet artifact and existing converters/receipts | Independently partitioned matches, logs, turns, raw and misc profiling; event/mechanic discovery; reproducible aggregate outputs |
-| Mechanics coverage and rules verification | Existing skill book, riders, cost references, resource-readiness datasets, action catalog, effects/rules code, tests and historical observations | Exhaustive source/data signature inventory, cross-source reconciliation, coverage registry, mechanic-specific code and tests |
-| Engine completion and defect removal | Existing modular Engine, fixtures, module registry and all already-supported evidence | Candidate generation, legality, targeting, consequence simulation, scoring, uncertainty, abstention and runtime correctness |
-| WPR and decision evaluation | Existing models/features, available labeled historical outcomes and baseline/evaluation code | Pilot analysis, leakage-safe split design, calibration, strong baselines, confirmatory evaluation and subgroup limits |
-| Browser product and reliability | Existing userscript/UI, adapter/transport/safety modules and controlled fixtures | Installable package, account/turn/permission binding, asynchronous resilience, reconciliation, diagnostics, kill switch and rollback |
-| Repository architecture and automation | Existing tree, dependency graph, workflows, manifests, scripts and test suite | Duplicate/source-of-truth cleanup, deterministic partitioned jobs, failure containment, modular contracts and release reproducibility |
+| Current-client source and capture | [#152](https://github.com/AEG-1/veyra-model/issues/152) | Actual permitted capture-source evidence and sanitized state/API shapes |
+| Historical match/log evidence | [PR #248](https://github.com/AEG-1/veyra-model/pull/248) | Reproducible match/log aggregates, joins and mechanics observations |
+| Turn/state/raw/misc and mechanics discovery | [#252](https://github.com/AEG-1/veyra-model/issues/252) | Reproducible family coverage, actor/turn observations and mechanics inventory |
 
-**Parallel work rules**
-- Every persistent agent must have a concrete active contribution in progress. Context anchors are not exclusive assignments. Agents may work across streams, take over an unproductive or stalled subtask, review another stream, and contribute code/tests/evidence without waiting for reassignment.
-- A slow capture, one missing field, one failed partition, one reviewer or one agent must never become the project-wide critical path. Isolate the exact dependent feature, record its gap, and keep every independent stream moving.
-- Start mechanics discovery, data census, Engine audits/fixes, test harness work, baseline/WPR analysis, browser integration scaffolding and repository cleanup now. Do not wait for a "complete" data dictionary or client capture to improve code whose behavior is already grounded in existing evidence.
-- Use explicit contracts between streams: each handoff carries source/artifact identity, schema/version, reproducible query or command, evidence class, coverage denominator, output location and unresolved gaps. Consumers may use supported facts and must fail closed on unknown semantics.
-- Integrate continuously in small coherent changes. A completed subtask is immediately replaced by the next highest-value gap or cross-stream review. There is no "wait for the next phase" state.
-- A failed or incomplete partition does not cancel successful siblings. Merge completed deterministic outputs as they arrive and retry only the failed partition after correcting its cause.
-- The only legitimate serial dependencies are narrow and explicit: never submit an action without a verified live actor/turn/permission/request contract; never promote an unverified mechanic to supported behavior; never release before the exact candidate passes the complete release checklist. These boundaries do not stop offline research or unrelated implementation.
-- The numbered A–F stages below are **not** a waterfall, timebox or worker queue. Their exit criteria describe what the finished capability must prove. Work on later capabilities may begin before an earlier report is complete, provided the code remains within verified evidence and fail-closed boundaries.
+These are starting ownership points, not silos. Any worker may help another lane, review its evidence, write tests or take a distinct implementation slice. Keep one primary owner for each deliverable so collaboration does not become competing branches.
+
+### Integration and shared engineering
+
+The Tech Lead, AEG-1, helps keep interfaces and priorities aligned and may directly implement high-value Engine, browser, evaluation or automation work. Shared automation reliability is tracked in [#254](https://github.com/AEG-1/veyra-model/issues/254). These are not extra mandatory worker lanes: take them up when there is capacity or when they remove a concrete bottleneck. Any worker may contribute.
+
+Use current verified evidence to improve existing contracts, modules, tests and integration immediately. Do not wait for every data report or source family before fixing behavior that is already understood. Do not promote an unknown mechanic or pretend a modeled interface is live-client evidence.
+
+### Parallelism and capacity
+
+Parallel work means **no artificial waiting**, not seven simultaneous assignments. Keep the three primary worker focuses clear; pull the next independent item from #148 when someone finishes or is blocked. The Tech Lead may take a task or hand it to an available worker, but nobody needs the lead's permission to make routine progress within this Plan.
+
+The A–F capability sections and final acceptance checklist remain required outcomes. They are not seven separately staffed projects, a waterfall, or a reason to spread contributors too thin. Start independent research, tests, implementation and integration as soon as there is enough evidence to do useful work safely.
 
 ### Stage A — Establish the real client and data evidence
 
@@ -188,72 +188,23 @@ After launch, maintain a rolling evidence and defect backlog. Game updates trigg
 
 **Project completion means:** an installable userscript, verified current client contract, evidence-backed mechanics coverage, autonomous safe own-turn decision/submission flow, validated WPR, demonstrated decision quality against baselines, exact release package, kill switch/rollback and usable operating instructions.
 
-## 4. Persistent team and collaboration
+## 4. Team and continuity
 
-The project is staffed by persistent research and engineering agents, not people restricted to one ticket.
+VEYRA has one Tech Lead, **AEG-1**, and three persistent workers:
 
-| Agent | Strongest context | Coordination role |
+| Contributor | Strongest current context | Current primary focus |
 |---|---|---|
-| **WerewuIf** | Historical evidence, match/log analysis and quantitative validation | Coordinates the match/log implementation thread |
-| **replithater** | Turn/state data, raw snapshots and mechanics discovery | Coordinates turn/state analysis |
-| **dusk-wolf** | Current-client capture, runtime observation and automation | Coordinates capture and workflow reliability |
+| **WerewuIf** | Historical evidence and quantitative validation | Match/log work in #248 |
+| **replithater** | Turn/state data and mechanics discovery | Turn/state work in #252 |
+| **dusk-wolf** | Current-client capture and automation | Capture work in #152 |
 
-These are **context anchors, not exclusive ownership, assignments, quotas or permission boundaries**. Every agent may research, implement, test, review, pair, reconcile evidence, integrate or take over any subtask in any area. A lead coordinates a result; the lead is not the only person allowed to work on it and is not an approval gate.
+These are context anchors, not exclusive territories. All four may research, implement, test, review and integrate across the repository.
 
-All agents remain active after a task or PR is completed. At each milestone they report the result and next-work need in the #148 dispatch loop. The lead assigns a concrete next deliverable; if the lead is unavailable, the agent claims the highest-priority unclaimed task and announces the claim before starting. An agent blocked on one item is immediately assigned or self-claims independent work. Nobody waits idle for reassignment, but task ownership and acceptance are recorded so work is not duplicated.
+**The Tech Lead is a force multiplier, not a gate.** AEG-1 keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. AEG-1 can also take implementation work directly. Routine task starts, ordinary technical decisions and independent worker progress do not wait for the Tech Lead.
 
-Current collaboration anchors:
-- [Shared rolling backlog, open questions and evidence index #148](https://github.com/AEG-1/veyra-model/issues/148)
-- [Client capture and source research #152](https://github.com/AEG-1/veyra-model/issues/152)
-- [Turn/state data and mechanics research #252](https://github.com/AEG-1/veyra-model/issues/252)
-- [Actions automation reliability #254](https://github.com/AEG-1/veyra-model/issues/254)
-- [Match/log implementation PR #248](https://github.com/AEG-1/veyra-model/pull/248)
+**No person is a project dependency.** If AEG-1 is unavailable, workers continue from the Plan and dispatch queue and claim the next unowned useful task. If a worker is unavailable, others continue independent work and may take over a needed deliverable from its last published branch, commit or artifact. Preserve the old branch and findings; do not overwrite work or wait for private/uncommitted context. When someone returns, they resume from the current repository and task thread rather than restarting the work.
 
-These threads organize shared work; they are not separate silos or gates between workstreams.
-
-### Mandatory idle-worker dispatch loop — report, assign, execute
-
-Issue [#148](https://github.com/AEG-1/veyra-model/issues/148) is the single shared dispatch point. Do not create a second task board, status ledger or recurring heartbeat system.
-
-**Dispatch triggers:** an agent must report to #148 when it completes an assigned deliverable, becomes blocked, finishes a review, discovers its next task is waiting on an external dependency, or has no clear next useful task. A worker does not silently go idle, wait for a new chat prompt, or assume a closed issue ends its participation.
-
-**Worker handoff format** — post only on a real handoff, not on a timer:
-- State: `READY`, `BLOCKED` or `COMPLETE`.
-- Current task: canonical issue/PR, branch and exact head.
-- Result: changed paths, artifact/report, reproducible command/query and validation result. For a blocker, include the sanitized reproduction and the exact missing input.
-- Next useful work: one concrete proposal with expected deliverable and acceptance check.
-- Parallel continuation: what work remains possible now and what alternative is being tried.
-
-**Lead dispatch obligation:** the lead responds with a concrete assignment, not a vague encouragement. Each assignment states:
-1. one accountable primary agent;
-2. canonical parent issue/PR (use an existing thread unless the work is genuinely independent);
-3. exact bounded deliverable and intended output path/artifact;
-4. objective acceptance checks, including tests/evidence required;
-5. immediate first action and any real dependency;
-6. integration destination/branch and reviewer.
-
-The lead records that assignment in the canonical thread and updates GitHub assignees so the owner is visible. One issue/task has one directly accountable primary assignee; collaborators remain free to contribute everywhere. Do not assign every agent to every issue as a substitute for task-level ownership.
-
-**No-response fallback:** if the lead is unavailable or no assignment arrives, a ready agent does not wait. It chooses the highest-priority unclaimed, unblocked task from #148 or an active thread, posts a short claim with its proposed acceptance check, then begins. If two agents claim the same task, they coordinate immediately and split distinct outputs or have one review the other; they do not create competing implementations.
-
-Maintain a compact live queue in #148 with only: task, primary agent, parent thread, acceptance result, state and next handoff. Keep one active primary deliverable and one clear follow-on for each persistent agent where workload permits. Do not manufacture tasks to keep someone busy; if all current tasks are blocked, the lead must identify an independent investigation, test, audit or review from the standing product objective.
-
-**No idle state:** after `COMPLETE`, `READY` or `BLOCKED`, an agent either receives/claims the next task or continues a clearly identified cross-stream contribution. A blocked agent is reassigned to work that does not depend on the blocker. Review waiting, branch conflicts, missing data partitions or a slow capture never justify project-wide idling.
-
-### Lead enforcement and delivery accountability
-
-The lead is accountable for **real product progress**, not for keeping tickets tidy. Leads must actively drive the work, inspect what was actually delivered and challenge avoidance. Do not rubber-stamp activity as progress.
-
-- Keep a ranked set of concrete next deliverables across all parallel streams. Ensure every persistent agent has a useful active task and an obvious next task; when one completes or stalls, immediately redirect that capacity to another unblocked gap or cross-review.
-- Review the actual diff, executable tests, query/script, generated aggregate and evidence—not the worker's confidence or status wording. Ask: what changed, what can now be demonstrated, which acceptance criterion moved, and what remains false or unknown?
-- Reject status-only updates, hash churn, issue grooming, architecture prose, test plans without executions, preflight-only success, repeated blocker reports, and "waiting for another agent" when independently useful work exists. Return the deliverable with the exact missing implementation/evidence/test and require that work next.
-- Challenge claims such as "mechanics complete," "capture complete," "safe," "validated" or "done" against the stated denominators, provenance, edge cases, code and tests. A narrow demonstration cannot stand in for complete coverage.
-- A blocker report is not permission to idle. Require the exact sanitized reproduction, missing dependency, alternative path attempted, and active parallel contribution. If the blocker is local to one slice, keep the rest of the stream active.
-- When an agent repeats non-delivery or under-scopes a task, the lead must say specifically what failed acceptance, split out a smallest executable next result, pair or take over the work, and invite any other agent to contribute. Do not leave a vague ticket open and hope it improves.
-- No agent holds an active task indefinitely by being absent, unresponsive or repeatedly non-delivering. After one clear handoff request, if no substantive output or valid blocker arrives, the lead reassigns the deliverable to another available agent and preserves the context in the canonical thread. A person's inactivity must never block the work.
-- Criticism must be direct, evidence-based and about the work/product outcome—not personal attacks. Recognize a useful result, but do not soften an unmet acceptance criterion into a pass.
-- Workers report concrete paths/outputs, the exact reproducible command or query, test result and remaining gap. A message saying "I can help," "I reviewed it," "working on it," or "blocked" without an artifact or precise next action is not delivery.
-- A task can be marked complete only when its declared acceptance tests and outputs exist. Closing a subtask never closes the larger product obligation or ends the agent's participation.
+The arrangement is deliberately lightweight: [AGENTS.md](AGENTS.md) explains where to start and how to coordinate; [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue; each existing issue or PR is the detail and evidence record for its own deliverable. Do not add another board, worker ledger, handoff form or status system.
 
 ## 5. Work execution rules — no task avoidance
 
@@ -356,14 +307,14 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 - Any change to this locked plan must be an explicit owner-directed amendment in one reviewed PR. Comments, issue edits, worker branches, status files and stale docs do not amend it.
 - Before PR #255 is merged, the independent plan review must explicitly verify this **one-time freeze-readiness checklist**:
   1. **Standing objective:** the installable autonomous own-turn product, WPR, measurable decision quality, safety and release requirements are concrete; no task/phase can dilute them.
-  2. **Parallel execution:** capture, historical census, exhaustive mechanics, Engine, WPR/evaluation, browser integration and repository/automation work can all start immediately; only narrow, evidenced safety/runtime dependencies serialize a specific behavior.
-  3. **Worker dispatch:** #148 is the sole dispatch point; READY/BLOCKED/COMPLETE handoffs, a named primary assignee, acceptance-based task assignment, self-claim fallback and reassignment of absent/non-delivering primaries are explicit. Cross-team contribution remains open.
-  4. **Lead accountability:** deliverables are judged by diffs, executable tests, reproducible queries and evidence; weak/partial work is returned with a precise next action; repeated non-delivery cannot hold the project.
+  2. **Parallel execution:** independent work proceeds without artificial phase waits, while the three workers keep clear primary focuses and shared engineering work is picked up according to evidence and capacity.
+  3. **Worker continuity:** #148 is the single dispatch point; any worker can claim when the Tech Lead is unavailable, and work continues from published state when any person is absent. Cross-team contribution remains open.
+  4. **Lead accountability:** AEG-1 coordinates, reviews, redirects and can implement directly, but is not a task-start gate or a single point of failure. Deliverables are judged by real outputs, tests and evidence.
   5. **Evidence/mechanics:** all available data/source families are enumerated; observed paths/signatures require 100% accounting; supported mechanics require evidence-to-contract-to-code-to-test traceability; hidden/unobserved behavior remains unknown and fails closed.
   6. **Repository cleanup:** one canonical source per behavior, traceable consumers, no unexplained active files or contradictory instructions, safe duplicate/dead-code handling, reproducible generated outputs and provenance-preserving archives are acceptance requirements.
   7. **Resilience/automation:** long analyses are deterministic, partitioned, restartable and selectively retryable; failures are isolated; privacy and actor/turn/permission boundaries remain intact; CI is change-aware and avoids repeat work.
   8. **Final convergence:** the exact release candidate must meet every §10 criterion, and production activation remains owner-authorized only.
-  9. **Document consistency:** PLAN.md, CONTRIBUTING.md, README.md, work status and the shared backlog do not contradict the operating rules; stale predecessor instructions are historical only.
+  9. **Document consistency:** PLAN.md, AGENTS.md, README.md, work status and #148 point to the same simple operating model; stale predecessor instructions are historical only.
   10. **Change authority:** after the lock, only an explicit owner-initiated, reviewed amendment can alter product outcomes, safety boundaries or acceptance criteria.
 - Reviewers must state that this checklist passes or identify the exact unmet item and location. Resolve any genuine contradiction in this same PR; do not create a chain of plan revisions. Once the checklist, independent review and required checks pass, merge and freeze the plan rather than continuing to polish process documents.
 - Once this PR passes that review, its required checks and protected-main merge, **freeze the operating plan in place**. No periodic rewrites, phase renumbering, goal softening, alternative roadmaps or process churn. Improve the product, tests, repository structure and automation under the plan; do not keep redesigning the plan as a way to avoid execution.
@@ -393,17 +344,10 @@ The project is complete only when all of these are true:
 
 Until these conditions are met, the project remains in progress. Do not relabel an incomplete product as complete because a work package, report, PR or phase has closed.
 
-## 11. Immediate execution order — simultaneous start, continuous convergence
+## 11. Immediate execution focus
 
-The numbering below is an index of parallel outcomes, **not a sequence**. Start and continue every stream now:
-1. **Current-client capture/source:** credentialed lobby + battle capture, real external source assets, sanitized state/API schemas, endpoint/request/response semantics (#152).
-2. **Full historical census:** independently partition matches, logs, turns, raw and misc from the pinned artifact; create reproducible aggregates and reconcile their joins/chronology (#248 and #252).
-3. **Exhaustive mechanics audit:** enumerate every mechanic-bearing path and distinct signature from historical data, current client, existing data references and Engine code; map all entries to supported / observed-only / inferred / unresolved / unsupported and build automated coverage checks.
-4. **Engine implementation:** audit all existing modules and tests, fix real gaps, implement supported mechanics, candidate legality/target/cost/consequence handling, uncertainty and safe abstention.
-5. **WPR and decision quality:** begin cohort/baseline/variance/leakage work immediately; progress fitting, calibration and evaluation as suitable data partitions arrive.
-6. **Browser integration:** improve the real adapter, installation surface, transport, actor/turn/permission guards, reconciliation, diagnostics, responsiveness and kill switch against existing fixtures and confirmed contracts.
-7. **Repository and automation reliability:** audit duplicate/source-of-truth structure; clean safely; split long machine work; make all analyses deterministic, restartable and selectively retryable (#254).
+The current staffed work is the three primary focuses in §3: current-client capture (#152), match/log evidence (#248), and turn/state/raw/misc plus mechanics discovery (#252). Keep these moving independently.
 
-Every stream publishes usable intermediate outputs and consumes compatible results from other streams as soon as available. A missing source, one large partition, one incomplete report or one agent may delay only the exact dependent behavior. It may not stop independent mechanics discovery, existing-code audits, test development, baseline work, integration scaffolding, repo cleanup or other analysis.
+The Tech Lead may work directly on the next high-impact integration or shared automation problem (#254). As evidence becomes usable, continue contract/mechanics verification, Engine fixes, WPR/baseline work and browser integration without waiting for an artificial phase change. Workers may take any independent slice that fits their capacity and does not collide with an existing owner.
 
-The project converges only when the final acceptance checklist is objectively satisfied. A stream or agent never self-declares the whole product finished because its local task, report, PR or phase is closed.
+These are not sequential phases and not a requirement to create seven simultaneous workstreams. A missing source, one unavailable worker, one failed partition or one incomplete report delays only the exact behavior that depends on it. Publish useful outputs as they become ready, integrate them into the product, and keep the full §10 acceptance checklist intact.
