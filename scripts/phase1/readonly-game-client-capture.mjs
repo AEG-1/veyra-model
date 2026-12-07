@@ -198,6 +198,9 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
   let redirectsInspected = 0;
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    if (currentUrl.origin === ORIGIN && currentUrl.pathname === BATTLE_PATH && allowBattlePage !== true) {
+      return { allow: false, response: null, redirectsInspected, reason: 'battle_page_opt_in_required' };
+    }
     const response = await fetchOnce(currentUrl.href, currentMethod, hop === 0);
     const status = response.status();
     const location = response.headers().location;
@@ -512,6 +515,26 @@ async function runSelfTest() {
   );
   assert.equal(unauthenticatedPvPRedirect.allow, true, 'PvP-to-sign-in redirect should reach the sign-in response');
   assert.equal(unauthenticatedPvPRedirect.finalUrl, ORIGIN + SIGN_IN_PATH);
+
+  let directBattleFetchCount = 0;
+  const directBattleDenied = await followRedirectsWithPolicy(
+    ORIGIN + BATTLE_PATH, 'GET', SIGN_IN_PATH,
+    async () => {
+      directBattleFetchCount += 1;
+      return { status: () => 200, headers: () => ({}) };
+    }
+  );
+  assert.equal(directBattleDenied.allow, false, 'battle page must be denied on the initial request by default');
+  assert.equal(directBattleDenied.reason, 'battle_page_opt_in_required');
+  assert.equal(directBattleFetchCount, 0, 'deny battle page before issuing the request');
+
+  const directBattleAllowed = await followRedirectsWithPolicy(
+    ORIGIN + BATTLE_PATH, 'GET', SIGN_IN_PATH,
+    async () => ({ status: () => 200, headers: () => ({}) }),
+    { allowBattlePage: true }
+  );
+  assert.equal(directBattleAllowed.allow, true);
+  assert.equal(directBattleAllowed.finalUrl, ORIGIN + BATTLE_PATH);
 
   const deniedBattleRedirectCalls = [];
   const deniedBattleRedirect = await followRedirectsWithPolicy(
