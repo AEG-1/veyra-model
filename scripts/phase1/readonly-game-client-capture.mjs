@@ -390,6 +390,13 @@ export function validateWorkflowGate(workflowText) {
     ? []
     : lines.slice(delegationStepStart, delegationStepEnd < 0 ? lines.length : delegationStepEnd);
   const delegationStepBlock = delegationStepLines.join('\n');
+  const credentialBindingStart = lines.findIndex((line) =>
+    line.includes('secrets.DEMONICSCANS_LOGIN_USER') ||
+    line.includes('secrets.DEMONICSCANS_LOGIN_PASSWORD'));
+  const delegationCheckPrecedesCredentials =
+    delegationStepStart >= 0 &&
+    delegationStepEnd > delegationStepStart &&
+    credentialBindingStart >= delegationStepEnd;
   const oneTimeDelegationCheck =
     delegationStepBlock.includes("if: github.actor != 'AEG-1'") &&
     delegationStepBlock.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
@@ -419,12 +426,13 @@ export function validateWorkflowGate(workflowText) {
     lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
     allow: dispatchOnly && authorizedMainGate && oneTimeDelegationCheck &&
-      delegationHistoryPermission && secretsBoundWithoutEscapes &&
+      delegationCheckPrecedesCredentials && delegationHistoryPermission && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     dispatchOnly,
     authorizedMainGate,
     oneTimeDelegationCheck,
+    delegationCheckPrecedesCredentials,
     delegationHistoryPermission,
     secretsBoundWithoutEscapes,
     exactPlaywrightPin,
@@ -849,7 +857,28 @@ async function runSelfTest() {
   assert.equal(workflowGate.dispatchOnly, true);
   assert.equal(workflowGate.authorizedMainGate, true);
   assert.equal(workflowGate.oneTimeDelegationCheck, true);
+  assert.equal(workflowGate.delegationCheckPrecedesCredentials, true);
   assert.equal(workflowGate.delegationHistoryPermission, true);
+
+  const delegationStepTextStart = workflowText.indexOf('      - name: Verify shared one-time collaborator delegation before credential access');
+  const delegationStepTextEnd = workflowText.indexOf('      - name: Install reviewed Playwright version', delegationStepTextStart);
+  assert.ok(delegationStepTextStart >= 0 && delegationStepTextEnd > delegationStepTextStart);
+  const delegationStepText = workflowText.slice(delegationStepTextStart, delegationStepTextEnd);
+  const delegationStepWithCredentialBinding = workflowText.slice(0, delegationStepTextStart) +
+    delegationStepText.replace(
+      '        env:\n',
+      '        env:\n          DEMONICSCANS_LOGIN_USER: secrets.DEMONICSCANS_LOGIN_USER\n'
+    ) + workflowText.slice(delegationStepTextEnd);
+  assert.equal(validateWorkflowGate(delegationStepWithCredentialBinding).allow, false,
+    'login credentials must not be bound to the one-time authorization step');
+  const workflowWithoutDelegationStep = workflowText.slice(0, delegationStepTextStart) +
+    workflowText.slice(delegationStepTextEnd);
+  const uploadStepStart = workflowWithoutDelegationStep.indexOf('      - name: Upload sanitized evidence only');
+  assert.ok(uploadStepStart >= 0);
+  const lateDelegationStepWorkflow = workflowWithoutDelegationStep.slice(0, uploadStepStart) +
+    delegationStepText + workflowWithoutDelegationStep.slice(uploadStepStart);
+  assert.equal(validateWorkflowGate(lateDelegationStepWorkflow).allow, false,
+    'one-time authorization must run before login secrets are bound to a step');
 
   const ownerMainDispatch = {
     eventName: 'workflow_dispatch',
