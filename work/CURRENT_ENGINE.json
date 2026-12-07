@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no current-client source artifact or sanitized capture exists. PR #203 transport guard is merged and post-merge checks passed. The authorized dispatcher WerewuIf reported the connected GitHub integration has no workflow_dispatch operation; no capture was dispatched or credentials used. The next allowed step is a manual first-attempt lobby-only workflow_dispatch from main with capture_battle_page=false and existing actor/trigger checks; no gameplay POST, battle-page capture, rerun, or setting change. Phase 2 remains ACTIVE only for read-only WP-A on the single parser branch/PR #155. Pinned full-corpus run #47816824681 completed successfully at b517c733; 20/20 CRC, 7,581,330 valid rows, zero blank/malformed, and the actual compact report/manifest were inspected. Report/manifest SHA-256 values are recorded in historicalCorpus.versionPathCorrectionFullCorpusRun. WerewuIf has completed a partial independent compact-report/manifest review; the requested second full-data review by replithater has not yet responded. Full-Parquet all-row lineage/raw-field privacy and durable distribution remain pending; keep #155 Draft. WP-A content acceptance must be recorded with the exact closed Issue #148 receipt before the publisher can run. PR #209 enforces exact run/head/manifest/report hashes and rechecks before publication; PR #211 validates full timestamp observation coverage without UTC inference. Final Phase 2 acceptance requires verifying public release asset names, sizes, hashes and contributor access. No second full-corpus run is needed absent a material parser/report change. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification and production deferred. Phases 3–7 and historical Plan 06/WPR remain deferred.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no current-client source artifact or sanitized capture exists. PR #203 transport guard is merged and post-merge checks passed. The authorized dispatcher WerewuIf reported the connected GitHub integration has no workflow_dispatch operation; no capture was dispatched or credentials used. The next allowed step is a manual first-attempt lobby-only workflow_dispatch from main with capture_battle_page=false and existing actor/trigger checks; no gameplay POST, battle-page capture, rerun, or setting change. Phase 2 remains ACTIVE only for read-only WP-A on the single parser branch/PR #155. Pinned full-corpus run #47816824681 completed successfully at b517c733; 20/20 CRC, 7,581,330 valid rows, zero blank/malformed, and the actual compact report/manifest were inspected. Report/manifest SHA-256 values are recorded in historicalCorpus.versionPathCorrectionFullCorpusRun. WerewuIf has completed a partial independent compact-report/manifest review; the requested second full-data review by replithater has not yet responded. Full-Parquet all-row lineage is independently verified. Raw-field privacy scan #47845109532 completed diagnostically on stale classifier head 1cc2706: 3,764 personal-data-like occurrences (email-shaped logs 2,060, matches 28, raw 193, turns 1,483; URL-shaped misc 3), zero credential-like, and NOT_AUTHORIZED_BY_AUTOMATED_SCAN; compact receipt/artifact hashes and limitations are in historicalCorpus.rawFieldPrivacyDiagnostic. Exact-segment classifier/workflow gating fixes are now on #215 head 4b43142267f6ea21cd3eca10ff08ee549a391bd2; synthetic PR/push tests and Engine CI pass, while full Parquet jobs are manual-only and skipped on PR/push. Keep #215 Draft pending independent review of the changes and diagnostic disposition; do not rerun the full screen unless separately authorized. Durable distribution remains pending. WP-A content acceptance must be recorded with the exact closed Issue #148 receipt before the publisher can run. PR #209 enforces exact run/head/manifest/report hashes and rechecks before publication; PR #211 validates full timestamp observation coverage without UTC inference. Final Phase 2 acceptance requires verifying public release asset names, sizes, hashes and contributor access. No second full-corpus run is needed absent a material parser/report change. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification and production deferred. Phases 3–7 and historical Plan 06/WPR remain deferred.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3939,6 +3939,106 @@
         "compactReceiptZipSha256": "29344ca0837e57d6da9031f56c793048a2764759fc7aefce5275717caeca5e33",
         "rawRowValuesEmitted": false
       }
+    },
+    "rawFieldPrivacyDiagnostic": {
+      "workflowRunId": 47845109532,
+      "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47845109532",
+      "workflowHeadSha": "1cc2706a1049cbaf228341b45cb0348623803899",
+      "status": "BLOCKED_PERSONAL_DATA_FIELDS_OR_VALUES_PRESENT",
+      "scanScope": "all five pinned Parquet families; no conversion or rewrite",
+      "sourceRunId": 47816824681,
+      "sourceHeadSha": "b517c73391f62faa79464558abb8dbaeb3dc956a",
+      "sourceArchiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+      "sourceManifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
+      "rowsScanned": 7581330,
+      "familyCounts": {
+        "logs": 7016751,
+        "matches": 29756,
+        "raw": 42296,
+        "turns": 492520,
+        "misc": 7
+      },
+      "valuePatternFindings": {
+        "email_address_pattern": {
+          "logs": 2060,
+          "matches": 28,
+          "raw": 193,
+          "turns": 1483
+        },
+        "url_pattern": {
+          "misc": 3
+        }
+      },
+      "personalDataLikeOccurrences": 3764,
+      "credentialLikeOccurrences": 0,
+      "identifierOrParticipantOccurrences": 48653050,
+      "fieldKeyFindingCount": 72,
+      "fieldKeyFindingsTruncated": false,
+      "rawColumnNonemptyCounts": {
+        "original_json": {
+          "logs": 7016751,
+          "matches": 29756,
+          "raw": 42296,
+          "turns": 492520,
+          "misc": 7
+        },
+        "event_timestamp_raw": {
+          "logs": 7016751,
+          "turns": 492520,
+          "raw": 42296,
+          "misc": 5
+        },
+        "event_timestamp_raw_json": {
+          "logs": 7016751,
+          "turns": 492520,
+          "raw": 42296,
+          "misc": 5
+        },
+        "version_raw": {
+          "matches": 29756,
+          "misc": 1
+        },
+        "version_value_json": {
+          "matches": 29756,
+          "misc": 1
+        }
+      },
+      "artifact": {
+        "id": 16075456648,
+        "name": "veyra-historical-pvp-privacy-review",
+        "bytes": 1938,
+        "zipSha256": "834b08c6b8635df09869a3fa1dff9cdac7a063985b54ba4828c74bd2df49717f",
+        "receiptJsonSha256": "6f2d3bde15832f2c7cf07043c1c73193ea5989a61a55f8955d6808aecd370b49",
+        "expiresAt": "2027-01-06T15:29:35Z"
+      },
+      "publicReleaseDecision": "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+      "rawValuesEmitted": false,
+      "limitations": [
+        "Heuristic pattern scan, not proof of anonymity or absence of personal data.",
+        "Pattern counts are value occurrences by family, not unique values or people.",
+        "The receipt is from the pre-fix classifier/workflow head 1cc2706 and is diagnostic only.",
+        "No raw values, source rows, screenshots or credentials were emitted."
+      ],
+      "followUpCodeHead": "4b43142267f6ea21cd3eca10ff08ee549a391bd2",
+      "followUpFixes": {
+        "exactParticipantPathSegments": true,
+        "negativeMetadataIdFixtures": true,
+        "privacyScanWorkflowDispatchOnly": true,
+        "verifyLineageInputDefault": false
+      },
+      "followUpValidation": {
+        "pullRequestRunId": 47855132201,
+        "pushRunId": 47855114431,
+        "enginePullRequestRunId": 47855132430,
+        "enginePushRunId": 47855114197,
+        "syntheticTests": "passed",
+        "fullPrivacyScanOnPrOrPush": "skipped_as_designed",
+        "fullLineageOnPrOrPush": "skipped_as_designed",
+        "repositoryPreflight": "passed",
+        "modularEngineIntegrityBuildSmoke": "passed"
+      },
+      "phase2Acceptance": false,
+      "disposition": "Retain blocked privacy status. Do not treat workflow success as clearance. Updated code and gating are ready for independent review; no second full scan, publication, or publisher dispatch has been authorized."
     }
   },
   "validation": {
