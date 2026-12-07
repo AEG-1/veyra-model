@@ -230,6 +230,13 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
+export function isAuthorizedCaptureContext({ eventName, actor, triggeringActor, ref } = {}) {
+  return eventName === 'workflow_dispatch' &&
+    actor === 'AEG-1' &&
+    triggeringActor === 'AEG-1' &&
+    ref === 'refs/heads/main';
+}
+
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
@@ -634,6 +641,35 @@ async function runSelfTest() {
   assert.equal(workflowGate.ownerMainGate, true);
   const rerunnableByCollaborator = workflowText.replace(" && github.triggering_actor == 'AEG-1'", '');
   assert.equal(validateWorkflowGate(rerunnableByCollaborator).allow, false, 'credentialed workflow must reject reruns initiated by collaborators');
+
+  const ownerMainDispatch = {
+    eventName: 'workflow_dispatch',
+    actor: 'AEG-1',
+    triggeringActor: 'AEG-1',
+    ref: 'refs/heads/main'
+  };
+  assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    actor: 'collaborator',
+    triggeringActor: 'collaborator'
+  }), false, 'non-owner dispatch must be denied');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    triggeringActor: 'collaborator'
+  }), false, 'collaborator rerun of owner-originated run must be denied');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    triggeringActor: 'AEG-1'
+  }), true, 'owner rerun of owner-originated run must be allowed');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    ref: 'refs/heads/work/unreviewed'
+  }), false, 'capture from an unreviewed ref must be denied');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    eventName: 'push'
+  }), false, 'non-dispatch events must be denied');
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
   assert.equal(workflowGate.oneDayRetention, true);
