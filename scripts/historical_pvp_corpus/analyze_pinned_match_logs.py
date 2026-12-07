@@ -152,7 +152,10 @@ def delta_bucket(before: Any, after: Any) -> str | None:
         def precision(value: Any) -> int:
             if isinstance(value, int):
                 return max(1, math.ceil(value.bit_length() * math.log10(2)))
-            return len(Decimal(str(value)).as_tuple().digits)
+            decimal_value = Decimal(str(value))
+            digits = len(decimal_value.as_tuple().digits)
+            exponent = decimal_value.as_tuple().exponent
+            return max(1, digits + max(0, exponent))
 
         with localcontext() as context:
             context.prec = max(50, precision(before) + precision(after) + 20)
