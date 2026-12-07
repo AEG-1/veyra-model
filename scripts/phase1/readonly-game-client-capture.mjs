@@ -1102,7 +1102,8 @@ export async function runLocalTransportIntegrationTest() {
     assert.deepEqual(zeroVisibleDiagnostics.methodCategories, { POST: 0, GET: 1, OTHER: 1, MISSING: 1 });
     assert.equal(zeroVisibleDiagnostics.documentResponseStatusCategory, '2XX');
     assert.equal(zeroVisibleDiagnostics.documentShape.readyStateCategory, 'COMPLETE');
-    assert.equal(zeroVisibleDiagnostics.documentShape.sameExpectedOrigin, true);
+    assert.equal(zeroVisibleDiagnostics.documentShape.sameExpectedOrigin, false,
+      'about:blank fixture pages must not be misreported as the expected game origin');
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-field'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-value'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('blank-method'), false);
