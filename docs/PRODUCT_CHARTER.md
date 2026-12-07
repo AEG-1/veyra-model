@@ -8,7 +8,7 @@
 
 ## 1. Owner decisions required
 
-No option below is selected. Record the owner's explicit decision, rationale, evidence and date in this document before Phase 0 can be accepted.
+No option below is selected. Record the owner's explicit decision, rationale, evidence and date in this document before Phase 0 can be accepted. Phase 0 also requires explicit product-success outcomes and an owner disposition of the existing R508 and modular/headless baseline.
 
 | Decision | Options to resolve | Current state |
 |---|---|---|
@@ -17,6 +17,8 @@ No option below is selected. Record the owner's explicit decision, rationale, ev
 | Initial supported scope | Modes; classes/rosters; match configuration; first bounded action family; explicit exclusions | **OWNER DECISION REQUIRED** |
 | Autonomy | Recommendation-only; assisted/user-confirmed execution; autonomous submission as a separately authorized future capability | **OWNER DECISION REQUIRED** |
 | WPR / outcome prediction | Retain only if it improves a real product decision or reporting use case; otherwise defer/out of scope | **OWNER DECISION REQUIRED** |
+| Product success outcomes | Define the practical user outcomes and evidence that demonstrate value; prioritize among supported decision correctness, server acceptance, tactical outcomes and other owner-selected outcomes | **OWNER DECISION REQUIRED** |
+| R508 / modular disposition | Identify which R508 behaviors remain useful versus historical approximations, and which modular/headless components are development-only versus candidates for a future deployable runtime | **OWNER DECISION REQUIRED** |
 
 ### Relevant facts — not product decisions
 
@@ -64,10 +66,10 @@ This record does not authorize Phase 1 source implementation, Phase 2 corpus con
 
 Phase 0 remains **INCOMPLETE** until the owner has:
 
-1. Made all five product-surface decisions explicit (or explicitly deferred individual items).
-2. Approved the evidence/authority terminology and contributor agreement.
-3. Reconciled the skill-book provenance with the attributable original source or explicitly recorded the remaining source-lineage limit.
-4. Approved this charter and had the accepted version linked from [Plan 07](../PLAN.md).
+1. Made all five §3 product-surface decisions explicit (or explicitly deferred individual items).\n2. Confirmed product success outcomes and the R508/modular baseline disposition, or explicitly deferred individual items.
+3. Approved the evidence/authority terminology and contributor agreement.
+4. Reconciled the skill-book provenance with the attributable original source or explicitly recorded the remaining source-lineage limit.
+5. Approved this charter and had the accepted version linked from [Plan 07](../PLAN.md).
 
 | Item | State |
 |---|---|
@@ -75,7 +77,7 @@ Phase 0 remains **INCOMPLETE** until the owner has:
 | Authorized actor / permission boundary | Pending |
 | Initial scope | Pending |
 | Autonomy level | Pending |
-| WPR value | Pending |
+| WPR value | Pending |\n| Product success outcomes | Pending |\n| R508 / modular disposition | Pending |
 | Evidence/authority agreement | Drafted; owner approval pending |
 | Skill-book source lineage | Repository trace complete; original source evidence pending |
 | Owner charter approval | Pending |
