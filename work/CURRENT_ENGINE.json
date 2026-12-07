@@ -14,18 +14,16 @@
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
-    "state": "active_successor_merged_to_main",
-    "sha256": "cb5c6bb08e362774fc10f826fec98da3d4ae51f96f25869a3c1ba3f1f666dcf5",
-    "sha256Status": "computed from exact PLAN.md UTF-8 bytes; verified with the standard SHA-256 abc test vector",
+    "state": "locked_execution_baseline",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
-      "path": "history/PLAN_06_LOCKED.md",
-      "priorSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
+      "path": "history/PLAN_06_LOCKED.md"
     },
     "mergeCommitSha": "15ff28775c6c812048d9088a1ab0ed712f3b301d",
     "approvedAt": "2026-12-07",
-    "source": "PLAN.md"
+    "source": "PLAN.md",
+    "lockedAt": "2026-12-07"
   },
   "modularSource": {
     "moduleCount": 74,
@@ -139,7 +137,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Persistent agents collaboratively advance the highest-value unblocked work across PR #248 and Issues #152, #252 and #254. Shared backlog Issue #148 is the rolling cross-workstream backlog and evidence index. Role anchors are not exclusive assignments. Continue after milestones by helping another agent or taking the next useful research/engineering gap. Reuse the existing Parquet artifact; do not reconvert.",
+  "nextWorkItem": "Execute the finish-oriented route in PLAN.md: current-client capture, historical evidence, mechanics contract, modular Engine, WPR/evaluation, browser integration and release. All agents collaborate across areas. No Plan hash/status sync work.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1051,8 +1049,8 @@
     "note": "Do not interpret sampled spectator me.skills emptiness as missing player inventory. Existing membership capture-audit labels need re-evaluation under the corpus perspective/provenance model."
   },
   "executionPriority": {
-    "authority": "PLAN.md — current execution authority; parallel workstreams",
-    "phase": "parallel_execution_active",
+    "authority": "PLAN.md — locked V7 execution baseline",
+    "phase": "finish_line_execution",
     "activeDeliverables": [
       "WerewuIf leads match/log analysis in PR #248; the whole team may contribute research, code, tests and review.",
       "replithater leads turn/state/raw-snapshot research in Issue #252; the whole team may contribute analysis and integration.",
@@ -1209,11 +1207,13 @@
     ],
     "parallelExecutionRule": "all listed workstreams start and proceed concurrently; the list is not an execution order or dependency chain",
     "teamModel": "persistent_collaborative_agents_not_exclusive_ticket_silos",
-    "nextWorkPolicy": "Persistent agents remain active after milestones. Select the highest-value unblocked need from shared backlog issue 148 and all current work; contribute across areas, pair and help unblock others without reassignment.",
+    "nextWorkPolicy": "Persistent agents continue after milestones, collaborate across all workstreams, and take the highest-value unblocked product task; status/hash/CI activity is not product progress.",
     "sharedBacklog": {
       "issue": 148,
       "purpose": "Rolling research backlog, cross-workstream collaboration, open questions, evidence index and privacy/distribution record; all agents contribute."
-    }
+    },
+    "noStatusOnlyWork": true,
+    "ciPolicy": "Light preflight always; Engine build/tests only on relevant source/data/build/test changes; privacy synthetic checks only on privacy/verifier changes; reuse successful exact-input receipts and selectively retry failed jobs."
   },
   "phase1Progress": {
     "actionDomainMatrix": {
