@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 from pathlib import Path
@@ -342,7 +342,10 @@ class AuditRawPrivacyTests(unittest.TestCase):
             output = Path(directory) / "privacy-review.json"
             argv = [
                 "audit_raw_privacy.py", "--artifact-dir", str(directory),
-                "--output", str(output), "--source-run-id", "1",
+                "--output", str(output),
+                "--source-run-id", "1",
+                "--source-head-sha", "b" * 40,
+                "--expected-manifest-sha256", "c" * 64,
             ]
             stderr = StringIO()
             with patch("sys.argv", argv), redirect_stderr(stderr):
