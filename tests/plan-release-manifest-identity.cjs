@@ -343,10 +343,19 @@ for (const name of completionClaims) {
     name + ' must bind the exact checked-in Plan 06 bytes');
   assert.equal(claim.artifactHashes.engine, engineManifest.engine.sha256,
     name + ' must bind the exact current Engine manifest identity');
-  assert.equal(claim.receiptSha256, null,
-    name + ' must not invent a completion receipt');
-  assert.equal(claim.receiptPath, null,
-    name + ' must not invent a receipt path');
+  assert.equal(typeof claim.receiptPath, 'string',
+    name + ' must reference a status receipt');
+  assert.match(claim.receiptSha256, /^[a-f0-9]{64}$/,
+    name + ' must bind the status receipt raw-byte digest');
+  const statusReceiptBytes = fs.readFileSync(path.join(root, claim.receiptPath));
+  assert.equal(createHash('sha256').update(statusReceiptBytes).digest('hex'), claim.receiptSha256,
+    name + ' status receipt digest must match the checked-in bytes');
+  const statusReceipt = JSON.parse(statusReceiptBytes.toString('utf8'));
+  assert.equal(statusReceipt.claimName, name);
+  assert.equal(statusReceipt.value, false);
+  assert.equal(statusReceipt.status, claim.status);
+  assert.equal(statusReceipt.evidence.schema,
+    `veyra.plan06.completion_status_evidence.${name}.${claim.status.toLowerCase()}.v1`);
 }
 assert.equal(release.completionClaims.training_complete.status, 'NOT_RUN');
 assert.equal(release.completionClaims.policy_qualified.status, 'BLOCKED');
@@ -396,7 +405,19 @@ assert.ok(validateCompletionClaims(falsePassClaim, {
 
 
 assert.deepEqual(verifyCompletionClaimReceipts(release.completionClaims, root), [],
-  'false completion claims must not require fabricated receipt files');
+  'every non-PASS claim must have a typed, byte-verified status receipt');
+
+const missingStatusReceipt = structuredClone(release.completionClaims);
+missingStatusReceipt.training_complete.receiptPath = null;
+missingStatusReceipt.training_complete.receiptSha256 = null;
+assert.ok(validateCompletionClaims(missingStatusReceipt, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimInvalid:training_complete'),
+'non-PASS claims cannot omit their receipt reference');
+assert.deepEqual(verifyCompletionClaimReceipts(missingStatusReceipt, root),
+  ['completionClaimReceiptReferenceMissing:training_complete'],
+'the receipt verifier must fail closed when any claim reference is missing');
 
 const receiptRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-completion-receipt-'));
 try {
@@ -1022,6 +1043,15 @@ function createReleaseGuardFixture() {
     'production_activated'
   ];
   fs.mkdirSync(path.join(fixtureRoot, 'receipts'), { recursive: true });
+  for (const name of completionClaims) {
+    const receiptPath = `receipts/${name}-status.json`;
+    const receiptBytes = createStatusCompletionReceiptBytes(name, claims[name], fixtureRoot);
+    fs.writeFileSync(path.join(fixtureRoot, receiptPath), receiptBytes);
+    Object.assign(claims[name], {
+      receiptPath,
+      receiptSha256: createHash('sha256').update(receiptBytes).digest('hex')
+    });
+  }
   for (const name of requiredPassingClaims) {
     Object.assign(claims[name], { value: true, status: 'PASS' });
     const receiptPath = `receipts/${name}.json`;
@@ -1116,11 +1146,14 @@ runReleaseGuardFixture(null, 2, 'completionClaimGateVerifierUnavailable:policy_q
 
 // A downstream gate flag cannot bypass its upstream gate and independently receipted claim.
 function markClaimNotPassed(fixture, claimName) {
-  Object.assign(fixture.manifest.completionClaims[claimName], {
-    value: false,
-    status: 'NOT_RUN',
-    receiptPath: null,
-    receiptSha256: null
+  const claim = fixture.manifest.completionClaims[claimName];
+  Object.assign(claim, { value: false, status: 'NOT_RUN' });
+  const receiptPath = `receipts/${claimName}-not-run.json`;
+  const receiptBytes = createStatusCompletionReceiptBytes(claimName, claim, fixture.rootDir);
+  fs.writeFileSync(path.join(fixture.rootDir, receiptPath), receiptBytes);
+  Object.assign(claim, {
+    receiptPath,
+    receiptSha256: createHash('sha256').update(receiptBytes).digest('hex')
   });
 }
 for (const prerequisite of [
