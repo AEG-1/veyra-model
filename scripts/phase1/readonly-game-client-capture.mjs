@@ -41,7 +41,7 @@ const SUBMIT_CONTROL_SELECTOR = 'button[type="submit"], input[type="submit"]';
 const MAX_REDIRECT_HOPS = 5;
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
-const MUTATION_TERM = /(?:^|[^a-z0-9])(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:$|[^a-z0-9])/i;
+const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
@@ -216,10 +216,44 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
   return { allow: false, response: null, redirectsInspected, reason: 'redirect_limit_exceeded' };
 }
 
+export function validateWorkflowGate(workflowText) {
+  const text = String(workflowText);
+  const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
+    !/^\s{2}(?:push|pull_request):/m.test(text);
+  const ownerMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.actor == 'AEG-1' && github\.ref == 'refs\/heads\/main'/m.test(text);
+  const secretsBoundWithoutEscapes =
+    text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+  const exactPlaywrightPin = text.includes('playwright@1.65.2');
+  const oneDayRetention = text.includes('retention-days: 1');
+  const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
+  return {
+    allow: dispatchOnly && ownerMainGate && secretsBoundWithoutEscapes &&
+      exactPlaywrightPin && oneDayRetention && noFeatureMarker,
+    dispatchOnly,
+    ownerMainGate,
+    secretsBoundWithoutEscapes,
+    exactPlaywrightPin,
+    oneDayRetention,
+    noFeatureMarker
+  };
+}
+
 function typeName(value) {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value;
+}
+
+function safeMediaType(headerValue) {
+  const value = String(headerValue || '').split(';')[0].trim().toLowerCase();
+  if (value === 'application/json' || value.endsWith('+json')) return 'json';
+  if (value === 'application/javascript' || value === 'text/javascript' || value === 'application/ecmascript') return 'javascript';
+  if (value === 'text/html') return 'html';
+  if (value === 'text/css') return 'css';
+  if (value.startsWith('image/')) return 'image';
+  if (value.startsWith('font/')) return 'font';
+  return 'other';
 }
 
 function costClass(value) {
@@ -331,6 +365,7 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
   assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=20261207')), false);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=joinGame')), true);
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), true);
   assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), true);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('match_id=1&since_log_id=0&fresh=1')), false);
@@ -347,6 +382,16 @@ async function runSelfTest() {
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 2, submitCount: 1, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 2, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 1, method: 'GET' }]).allow, false);
+
+  const workflowText = await fs.readFile(new URL('../../.github/workflows/phase1-readonly-client-capture.yml', import.meta.url), 'utf8');
+  const workflowGate = validateWorkflowGate(workflowText);
+  assert.equal(workflowGate.allow, true);
+  assert.equal(workflowGate.dispatchOnly, true);
+  assert.equal(workflowGate.ownerMainGate, true);
+  assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
+  assert.equal(workflowGate.exactPlaywrightPin, true);
+  assert.equal(workflowGate.oneDayRetention, true);
+  assert.equal(workflowGate.noFeatureMarker, true);
 
   const readGet = classifyRequestPolicy({
     origin: ORIGIN, method: 'GET', pathname: PVP_PATH,
@@ -629,7 +674,7 @@ async function runCapture() {
           stateResponses.push({
             method: 'GET',
             status: response.status(),
-            contentType: (response.headers()['content-type'] || '').split(';')[0],
+            contentType: safeMediaType(response.headers()['content-type']),
             parseableJson: false
           });
           return;
@@ -638,7 +683,7 @@ async function runCapture() {
         stateResponses.push({
           method: 'GET',
           status: response.status(),
-          contentType: (response.headers()['content-type'] || '').split(';')[0],
+          contentType: safeMediaType(response.headers()['content-type']),
           parseableJson: true,
           shape: summarizeJsonShape(parsed)
         });
@@ -646,7 +691,7 @@ async function runCapture() {
       }
 
       if (!/\.m?js$/i.test(pathname)) return;
-      const contentType = (response.headers()['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const contentType = safeMediaType(response.headers()['content-type']);
       if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
 
       const body = await response.body();
