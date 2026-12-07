@@ -867,12 +867,13 @@ async function runSelfTest() {
   const delegationStepWithCredentialBinding = workflowText.slice(0, delegationStepTextStart) +
     delegationStepText.replace(
       '        env:\n',
-      '        env:\n          DEMONICSCANS_LOGIN_USER: secrets.DEMONICSCANS_LOGIN_USER\n'
+      '        env:\n          DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}\n'
     ) + workflowText.slice(delegationStepTextEnd);
   assert.equal(validateWorkflowGate(delegationStepWithCredentialBinding).allow, false,
-    'login credentials must not be bound to the one-time authorization step');
-  const workflowWithoutDelegationStep = workflowText.slice(0, delegationStepTextStart) +
-    workflowText.slice(delegationStepTextEnd);
+    'delegation verification must not share a step with login secrets');
+
+  const workflowWithoutDelegationStep =
+    workflowText.slice(0, delegationStepTextStart) + workflowText.slice(delegationStepTextEnd);
   const uploadStepStart = workflowWithoutDelegationStep.indexOf('      - name: Upload sanitized evidence only');
   assert.ok(uploadStepStart >= 0);
   const lateDelegationStepWorkflow = workflowWithoutDelegationStep.slice(0, uploadStepStart) +
