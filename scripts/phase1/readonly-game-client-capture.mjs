@@ -83,11 +83,13 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
     if (hasMutationMarker(key) || hasMutationMarker(value)) return true;
   }
 
-  if (pathname === ACTION_PATH || MUTATING_PATH.test(pathname)) return true;
+  if (pathname === ACTION_PATH) return true;
 
-  // Static same-origin assets are read-only resources; mutation markers above
-  // are still rejected even when the path has a static extension.
+  // Static same-origin assets are read-only resources. Query mutation markers
+  // above remain blocked, even when the path has a static extension.
   if (STATIC_ASSET_PATH.test(pathname)) return false;
+
+  if (MUTATING_PATH.test(pathname)) return true;
 
   const allowedQueryKeys = READ_ENDPOINT_QUERY_KEYS.get(pathname);
   if (!allowedQueryKeys) return true;
