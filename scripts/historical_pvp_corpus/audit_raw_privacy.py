@@ -18,6 +18,8 @@ from typing import Any
 
 PINNED_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 PINNED_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
+PINNED_SOURCE_RUN_ID = 47816824681
+PINNED_SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
 FAMILIES = ("logs", "matches", "turns", "raw", "misc")
 RAW_VALUE_COLUMNS = (
     "original_json", "event_timestamp_raw", "event_timestamp_raw_json",
@@ -38,8 +40,9 @@ CREDENTIAL_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 PERSONAL_KEY_RE = re.compile(
-    r"^(?:email|e_mail|phone|phone_number|telephone|ip|ip_address|address|postal_code|"
-    r"real_name|full_name|display_name|first_name|last_name)$",
+    r"^(?:email|e_mail|email_address|user_email|contact_email|phone|phone_number|"
+    r"telephone|ip|ip_address|address|postal_code|real_name|full_name|display_name|"
+    r"first_name|last_name)$",
     re.IGNORECASE,
 )
 IDENTIFIER_KEY_RE = re.compile(
@@ -124,13 +127,13 @@ def key_category(key: str, path: str) -> str | None:
     participant_context = any(
         marker in path.casefold()
         for marker in (
-            "roster", "player", "players_by_num", "actor", "target",
+            "roster", "player", "players_by_num", "actor", "target", "me",
             "turn", "units", "team", "teams", "opponent", "ally", "enemy",
         )
     )
     if normalized == "name" and participant_context:
         return "participant_label_or_identifier"
-    if normalized == "key" and participant_context:
+    if normalized in {"key", "id"} and participant_context:
         return "participant_identifier"
     if normalized in {"src", "url"}:
         return "source_or_url_reference"
@@ -203,19 +206,13 @@ def audit_value_tree(
         add_pattern_counts(value, family, pattern_counts, path=path)
 
 
-def audit_raw_privacy(
-    artifact_dir: Path,
-    *,
-    expected_manifest_sha256: str | None = PINNED_MANIFEST_SHA256,
-    source_run_id: int = 47816824681,
-    source_head_sha: str = "b517c73391f62faa79464558abb8dbaeb3dc956a",
-) -> dict[str, Any]:
+def audit_raw_privacy(artifact_dir: Path) -> dict[str, Any]:
     artifact_dir = Path(artifact_dir)
     manifest_path = artifact_dir / "manifest.json"
     if not manifest_path.is_file():
         raise PrivacyAuditError("Full-corpus artifact is missing manifest.json")
     manifest_sha256 = sha256_file(manifest_path)
-    if expected_manifest_sha256 and manifest_sha256 != expected_manifest_sha256:
+    if manifest_sha256 != PINNED_MANIFEST_SHA256:
         raise PrivacyAuditError("Manifest SHA-256 differs from the pinned report receipt")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -346,15 +343,17 @@ def audit_raw_privacy(
     return {
         "schema": "veyra.historical_pvp_parquet_privacy_review.v1",
         "status": status,
-        "source_run_id": source_run_id,
-        "source_head_sha": source_head_sha,
+        "source_run_id": PINNED_SOURCE_RUN_ID,
+        "source_head_sha": PINNED_SOURCE_HEAD_SHA,
         "source_archive_sha256": archive["sha256"],
         "parser_manifest_sha256": manifest_sha256,
         "rows_scanned": total_rows,
         "family_rows": family_rows,
         "raw_columns_scanned": selected_column_union(RAW_VALUE_COLUMNS, raw_column_rows),
         "raw_column_nonempty_rows_by_family": raw_column_rows,
-        "field_key_findings": safe_key_findings[:500],
+        "field_key_finding_count": len(safe_key_findings),
+        "field_key_findings_truncated": False,
+        "field_key_findings": safe_key_findings,
         "value_pattern_findings": safe_pattern_findings,
         "credential_like_occurrences": credential_hits,
         "personal_data_like_occurrences": personal_hits,
@@ -381,19 +380,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact-dir", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--source-run-id", type=int, default=47816824681)
-    parser.add_argument("--source-head-sha", default="b517c73391f62faa79464558abb8dbaeb3dc956a")
-    parser.add_argument("--expected-manifest-sha256", default=PINNED_MANIFEST_SHA256)
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{40}", args.source_head_sha):
-        parser.error("--source-head-sha must be a lowercase 40-character commit SHA")
     try:
-        result = audit_raw_privacy(
-            args.artifact_dir,
-            expected_manifest_sha256=args.expected_manifest_sha256,
-            source_run_id=args.source_run_id,
-            source_head_sha=args.source_head_sha,
-        )
+        result = audit_raw_privacy(args.artifact_dir)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
             json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
