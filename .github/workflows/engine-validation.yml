@@ -57,6 +57,22 @@ jobs:
           test ! -e training/receipts/R455_GATE_A_TRAINING.json
           test ! -e qualification/receipts/R457_WPR_QUALIFICATION.json
           test ! -e dist
+      - name: Verify active Plan 07 SHA-256 against manifest
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          manifest = json.loads(Path("work/CURRENT_ENGINE.json").read_text(encoding="utf-8"))
+          plan_path = manifest["plan"]["path"]
+          actual = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
+          expected = manifest["plan"]["sha256"]
+          if actual != expected:
+              raise SystemExit(f"active Plan 07 SHA-256 mismatch: expected {expected}, got {actual}")
+          print(f"active Plan 07 identity verified: {actual}")
+          PY
       - name: Explain source import gate
         run: |
           if test -s Veyra_Headless_Automator_R508.cjs; then
