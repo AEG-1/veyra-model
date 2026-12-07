@@ -81,7 +81,7 @@ function verifyBuildOutputIdentities() {
     const bytes = fs.readFileSync(absolutePath);
     const actualHash = sha256(bytes);
     if (bytes.length !== descriptor.bytes) {
-      throw new Error(key + ' byte-count mismatch: manifest=' + descriptor.bytes + ', actual=' + bytes.length);
+      throw new Error(key + ' byte-count mismatch: manifest=' + descriptor.bytes + ', actual=' + bytes.length + ', actual SHA-256=' + actualHash);
     }
     if (actualHash !== descriptor.sha256) {
       throw new Error(key + ' SHA-256 mismatch: manifest=' + descriptor.sha256 + ', actual=' + actualHash);
