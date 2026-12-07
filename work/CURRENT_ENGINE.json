@@ -3450,6 +3450,12 @@
       "conclusion": "success",
       "headSha": "e21dc737405bb54c5c3b4166f079e5daba94b574",
       "legacyMonolith": "skipped_source_absent"
+    },
+    "latestMainDocumentationRun": {
+      "id": 47726057389,
+      "conclusion": "success",
+      "headSha": "4b6bfc3253be8d3af276f30833daecbc72eadd95",
+      "legacyMonolith": "skipped_source_absent"
     }
   }
 }
