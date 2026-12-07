@@ -94,7 +94,7 @@ export function summarizeJsonShape(value) {
       const entries = Object.entries(current);
       if (entries.length === 0) paths.push(currentPath + ':empty_object');
       for (const [key, child] of entries) {
-        const dynamicMap = /(?:^|\.)(?:players?|roster|teams?|members?|users?|opponents?|allies|characters?|inventory)(?:\\.|$)/i.test(currentPath);
+        const dynamicMap = /(?:^|\.)(?:players?|roster|teams?|members?|users?|opponents?|allies|characters?|inventory)(?:\.|$)/i.test(currentPath);
         const safeKey = dynamicMap || /^\d+$/.test(key) || key.includes('@') ? '[dynamic-key]' : key.replace(/\d{6,}/g, '[ID]');
         const childPath = currentPath ? currentPath + '.' + safeKey : safeKey;
         paths.push(childPath + ':' + typeName(child));
