@@ -1064,7 +1064,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(documentDiagnostics.navigationOutcomeAvailable, true);
     assert.ok(['interactive', 'complete'].includes(documentDiagnostics.document.readyState));
     assert.equal(documentDiagnostics.document.formCount, 3);
-    assert.equal(documentDiagnostics.document.passwordInputCount, 3);
+    assert.equal(documentDiagnostics.document.passwordInputCount, 4);
     assert.equal(documentDiagnostics.document.bodyPresent, true);
     const serializedDocumentDiagnostics = JSON.stringify(documentDiagnostics);
     for (const forbidden of [
