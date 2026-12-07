@@ -2,16 +2,15 @@
 
 VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The approved product direction is recorded in [the product charter](docs/PRODUCT_CHARTER.md).
 
-## Active work and ownership
+## Persistent team and current work
 
-Work runs in parallel, with one clear owner per output:
+VEYRA is advanced by a continuing team of research and engineering agents. WerewuIf brings historical-evidence and quantitative-analysis focus; replithater brings turn/state and mechanics-discovery focus; dusk-wolf brings current-client capture and automation focus. These are role anchors, not exclusive territories or ticket assignments.
 
-- **WerewuIf — match/log analysis:** existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248). Parent tracker [#148](https://github.com/AEG-1/veyra-model/issues/148) is not a second work queue.
-- **replithater — turns/raw/misc analysis:** [Issue #252](https://github.com/AEG-1/veyra-model/issues/252).
-- **dusk-wolf — credentialed client-source capture:** [Issue #152](https://github.com/AEG-1/veyra-model/issues/152).
-- **dusk-wolf — parallel bounded Actions jobs:** [Issue #254](https://github.com/AEG-1/veyra-model/issues/254).
+All agents can help in every area: research, code, tests, review, pairing, evidence reconciliation and integration. The lead for a deliverable keeps it coherent but does not gate contributions. After finishing a milestone, agents continue by taking the next useful gap from the shared backlog [#148](https://github.com/AEG-1/veyra-model/issues/148) and current threads. No one is expected to wait for reassignment.
 
-The workstreams do not wait on one another. No external game build is required. No Parquet reconversion is required. Routine work does not require owner-only opt-ins or approval comments.
+Current work threads: match/log analysis [PR #248](https://github.com/AEG-1/veyra-model/pull/248); turn/state analysis [#252](https://github.com/AEG-1/veyra-model/issues/252); source capture [#152](https://github.com/AEG-1/veyra-model/issues/152); automation reliability [#254](https://github.com/AEG-1/veyra-model/issues/254). These are collaboration anchors, not silos.
+
+The work proceeds concurrently. No external game build or Parquet reconversion is required. Routine work does not require owner-only opt-ins or approval comments.
 
 ## Existing data
 
@@ -21,7 +20,7 @@ The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evide
 
 ## Worker execution
 
-Parquet family jobs run independently with `max-parallel: 5`, `fail-fast: false`, <=15-minute timeouts, separate artifacts and selective retries. Capture is a separate concurrent workflow. One worker's failure never holds another.
+Automated Actions work uses independent jobs with max-parallel 5, fail-fast false, practical <=15-minute job timeouts, separate artifacts and selective retries. **This limits individual machine jobs only—not agents, research time, role scope or collaboration.** Capture is a separate concurrent workflow.
 
 ## Product and runtime boundaries
 
