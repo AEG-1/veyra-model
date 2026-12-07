@@ -4169,11 +4169,13 @@
           "sourceParquetRunId": 47816824681,
           "status": "in_progress_same_raw_column_scan",
           "disposition": "duplicate_of_canonical_automatic_run_47885025626",
-          "cancellationRequestedAt": "2026-12-07T18:04:00Z",
-          "cancellationRequestIssueCommentId": 7491430291,
+          "cancellationRequestedAt": "2026-12-07T18:05:15Z",
+          "cancellationRequestIssueCommentId": 7491391623,
           "cancelOperationAvailableInConnectedSession": false,
-          "artifactUploaded": false
-        }
+          "artifactUploaded": false,
+          "ownerReiterationIssueCommentId": 7491430291
+        },
+        "cancellationTimestampSource": "Issue #148 comment 7491391623"
       },
       "correctedPrivacyAuditorBlobSha1": "cd6feb7d7a879d2eb16d96089e1ea5e66277b35c",
       "correctedPrivacyAuditorPR": 239,
