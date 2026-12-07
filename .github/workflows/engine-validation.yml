@@ -77,6 +77,7 @@ jobs:
             throw new Error('active Plan SHA-256 is missing or malformed');
           }
           const actual = crypto.createHash('sha256').update(fs.readFileSync(plan.path)).digest('hex');
+          console.log(`Active Plan 07 SHA-256: expected=${plan.sha256} actual=${actual}`);
           if (actual !== plan.sha256) {
             throw new Error('active Plan 07 SHA-256 does not match CURRENT_ENGINE.json');
           }
