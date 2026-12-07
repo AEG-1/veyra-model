@@ -18,6 +18,7 @@
  */
 
 const { buildLiveDecisionObservationResearch248 } = __require("runtime/adapters/live_decision_observation_research248.js");
+const { resolveGameClientMatchIdentityResearch244 } = __require("runtime/adapters/game_client_state_adapter_research244.js");
 const { createLiveCombatStatObservationLedgerResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const { createLiveTurnCycleObservationLedgerResearch439 } = __require("research/capture/capture_turn_cycle_observer_r439.js");
 
@@ -117,11 +118,27 @@ function createGameClientObservationTransportResearch249({
     // recreated here. The returned object is passed through unchanged.
     const payload = await transport.readBattleState(requestMatchId, sinceLogId);
     pollCount += 1;
+    let responseMatchIdentity = null;
+    let responseMatchIdentityError = null;
+    try {
+      responseMatchIdentity = resolveGameClientMatchIdentityResearch244(payload, {
+        expectedMatchId,
+        allowMissing: true,
+        context: 'R249 observed state response'
+      });
+    } catch (error) {
+      responseMatchIdentityError = {
+        code: error?.code || null,
+        message: String(error?.message || error)
+      };
+    }
     const metadata = {
       sequence: pollCount,
       requestedMatchId,
       requestedSinceLogId,
-      responseMatchId: payload?.season_match?.id ?? payload?.match_id ?? payload?.match?.match_id ?? null,
+      responseMatchId: responseMatchIdentity?.matchId ?? null,
+      responseMatchIdentity,
+      responseMatchIdentityError,
       responseTurnNo: payload?.match?.turn_no ?? null,
       responseLastLogId: payload?.last_log_id ?? null
     };
