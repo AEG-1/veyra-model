@@ -39,6 +39,14 @@ SKILL_PATHS = (
     "d.me.skills", "d.state.me.skills",
     "d.skill", "d.state.skill", "d.skills", "d.state.skills",
     "d.players[].skills", "d.state.players[].skills",
+    "d.teams.ally.players_by_num{}.skills",
+    "d.teams.enemy.players_by_num{}.skills",
+    "d.state.teams.ally.players_by_num{}.skills",
+    "d.state.teams.enemy.players_by_num{}.skills",
+    "d.roster{}.skills", "d.state.roster{}.skills",
+    "d.new_logs[].details.skill", "d.new_logs[].details.skills",
+    "d.state.new_logs[].details.skill", "d.state.new_logs[].details.skills",
+    "d.state.new_logs[].skill",
     "d.details.skills", "d.derived.skills",
 )
 SKILL_NAME_FIELDS = ("name", "skillName", "skill_name")
@@ -90,18 +98,25 @@ def load_module(path: Path, module_name: str):
 
 
 def values_at_path(record: Any, path: str) -> tuple[bool, list[Any]]:
-    """Resolve dotted paths, expanding only explicit [] path segments."""
+    """Resolve dotted paths, expanding only explicit [] arrays or {} map values.
+
+    Dictionary keys are never returned or serialized; {} is used for maps such
+    as players_by_num whose keys may themselves be participant identifiers.
+    """
     nodes = [record]
     for segment in path.split("."):
-        expand = segment.endswith("[]")
-        key = segment[:-2] if expand else segment
+        expand_array = segment.endswith("[]")
+        expand_map_values = segment.endswith("{}")
+        key = segment[:-2] if (expand_array or expand_map_values) else segment
         next_nodes: list[Any] = []
         for node in nodes:
             if not isinstance(node, dict) or key not in node:
                 continue
             value = node[key]
-            if expand and isinstance(value, list):
+            if expand_array and isinstance(value, list):
                 next_nodes.extend(value)
+            elif expand_map_values and isinstance(value, dict):
+                next_nodes.extend(value.values())
             else:
                 next_nodes.append(value)
         nodes = next_nodes
