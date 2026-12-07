@@ -11,9 +11,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Isolate manual/explicit full-corpus validation from normal pushes.
-  group: veyra-validation-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]'))) && 'full-corpus' || 'normal' }}
-  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]'))) }}
+  # Keep expensive full-corpus jobs isolated and limited to protected main or the
+  # single accountable Work Package A branch; ordinary pushes retain cancellation.
+  group: veyra-validation-${{ github.ref }}-${{ ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/plan07-historical-pvp-workpackage-a') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]')))) && 'full-corpus' || 'normal' }}
+  cancel-in-progress: ${{ !((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/plan07-historical-pvp-workpackage-a') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]')))) }}
 
 jobs:
   repository-preflight:
@@ -159,7 +160,7 @@ jobs:
 
   historical-corpus-full-validation:
     name: Historical PvP pinned full-corpus verification
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]')) }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/plan07-historical-pvp-workpackage-a') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
