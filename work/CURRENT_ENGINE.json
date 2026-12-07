@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "ad99cac023350a6b4506ec014087dd3d17fe1f2700a730fd246fccc0c8bcbb5a",
+    "sha256": "c807d644019f46d6deadd5d86b793c7456dd299aa146412ecf33d2a4dec59000",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
@@ -139,7 +139,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152 after sanitized lobby-only capture #47860241812 returned same-origin HTTPS HTTP 403 at the sign-in route with no form; no authentication was attempted and no retry/bypass is authorized absent a material access-side change. The owner-side Actions-runner access-policy review is requested; otherwise obtain attributable current-client source/build or owner-supplied sanitized evidence. Phase 2 WP-A remains ACTIVE / ACCEPTANCE PENDING. Parser v1.0.3 run #47816824681, all-row lineage #47826188036, and independent compact report/manifest review #7489604487 are complete. Source-ZIP content aggregation #47865964021 completed and artifact #16086910996 is pinned with ZIP SHA-256 3a0c273f98fc2ec5597fd0b329d6f4692cacb9d3d691b4904d6ba80ec3c2ed22; human review is pending. The receipt was generated with pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify generic id/name findings under viewer paths. PR #239 merged corrected auditor blob cd6feb7d7a879d2eb16d96089e1ea5e66277b35c; do not treat the older source receipt as corrected privacy clearance. Corrected full-Parquet privacy-only workflow_dispatch still requires one authorized run from main with verify_lineage=false; the connected GitHub action surface cannot initiate workflow_dispatch. The current dataset release contains only the pinned source ezyZip.zip archive and no Parquet assets. Keep PR #155 Draft and frozen at b517c73391f62faa79464558abb8dbaeb3dc956a. No raw-data privacy clearance, WP-A receipt, public Parquet release or Phase 2 acceptance is claimed. Issue #164, Work Packages B–D and Phases 3–7 remain deferred.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152 after sanitized lobby-only capture #47860241812 returned same-origin HTTPS HTTP 403 at the sign-in route with no form; no authentication was attempted and no retry/bypass is authorized absent a material access-side change. The owner-side Actions-runner access-policy review is requested; otherwise obtain attributable current-client source/build or owner-supplied sanitized evidence. Phase 2 WP-A remains ACTIVE / ACCEPTANCE PENDING. Parser v1.0.3 run #47816824681, all-row lineage #47826188036, compact report/manifest review #7489604487, and limited source-ZIP content review #7490518130 are complete. Source artifact #16086910996 has verified archive/family/context/path aggregates and no raw values, but uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify viewer id/name paths; heuristic pattern indicators still need human privacy disposition. Corrected full-Parquet privacy-only workflow_dispatch remains outstanding and requires one authorized run from main with verify_lineage=false; the connected GitHub action surface cannot initiate workflow_dispatch. The current dataset release contains only the pinned source ezyZip.zip archive and no Parquet assets. Keep PR #155 Draft and frozen at b517c73391f62faa79464558abb8dbaeb3dc956a. No raw-data privacy clearance, WP-A receipt, public Parquet release or Phase 2 acceptance is claimed. Issue #164, Work Packages B–D and Phases 3–7 remain deferred.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1055,7 +1055,7 @@
     "phase": "plan07_phase1_and_phase2_work_package_a_active_in_parallel; phases3_to7_deferred",
     "activeDeliverables": [
       "Phase 1 / Issue #152 — owner-approved lobby-only current-client evidence audit; evidence remains blocked until attributable current game-side source/build or valid owner-supplied sanitized evidence is independently reviewed.",
-      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — compact report/manifest review and all-row lineage are complete; source-ZIP aggregate #47865964021 completed with sanitized receipt artifact #16086910996. Independent human content review is pending; the receipt uses the pre-PR #239 auditor pin and may under-classify generic viewer id/name fields. Corrected full-Parquet privacy-only review and durable Parquet distribution remain open. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met."
+      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — compact report/manifest + all-row lineage review complete; source-ZIP archive structure/counts and descriptive aggregates independently inspected (WerewuIf, Issue #148 comment 7490518130). Raw-source privacy disposition remains open because the receipt used the pre-PR #239 auditor pin; corrected full-Parquet privacy-only review and durable Parquet distribution are still outstanding. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met."
     ],
     "paused": [
       "Issue #164 profiling/optimization until Work Package A acceptance and explicit Plan reactivation",
@@ -1143,7 +1143,7 @@
     },
     "blocked": [
       "Issue #152: current-client evidence is blocked after the sanitized lobby-only capture returned HTTP 403 at the same-origin sign-in route with no form; no authentication was attempted. Do not retry without a material access-side change or bypass the response.",
-      "Issue #148: compact report/manifest review and all-row lineage are complete. Source-ZIP aggregation #47865964021 uploaded sanitized artifact #16086910996, but independent human content disposition is pending and the receipt uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb; generic id/name findings under viewer paths may be under-classified. Corrected full-Parquet privacy-only workflow_dispatch is unrun. Current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is independently accepted, Issue #148 is closed and the publisher gate verifies the exact source/report identities."
+      "Issue #148: compact report/manifest and all-row lineage reviews are complete. Source-ZIP structure/count and descriptive aggregate review is complete in limited scope (artifact #16086910996; WerewuIf comment 7490518130). Raw-source privacy remains open: the artifact uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify viewer id/name paths; 3,764 email-shaped, 5,485 IPv6-shaped and 3 URL-shaped occurrences require human privacy disposition. Corrected full-Parquet privacy-only workflow_dispatch is unrun. Current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is independently accepted, Issue #148 is closed and the publisher gate verifies exact source/report identities."
     ],
     "completed": [
       "Phase 0 owner product charter accepted; Issue #169 closed.",
@@ -3921,7 +3921,7 @@
       "independentReportReview": "completed_second_independent_compact_report_manifest_review_by_WerewuIf_at_exact_parser_head_b517c73391f62faa79464558abb8dbaeb3dc956a; accepts report_manifest_identity_aggregates_and_lineage_correspondence_only; raw_source_privacy_and_content_not_reviewed; not_WP_A_acceptance",
       "durableDistribution": "pending_actions_artifacts_are_temporary_not_shared_worker_distribution",
       "phase2Acceptance": false,
-      "note": "Pinned full-corpus conversion and all-row lineage are complete. The requested second independent compact report/manifest review is complete: WerewuIf accepted the exact report/manifest identity, descriptive aggregates and lineage correspondence for parser head b517c73391f62faa79464558abb8dbaeb3dc956a. The source-ZIP content aggregation #47865964021 also completed and emitted sanitized artifact #16086910996 with exact archive/family/row/CRC reconciliation and no raw values. This receipt was generated with pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb; viewer id/name paths may be under-classified. Independent human content review remains pending. These evidence reviews do not establish raw Parquet privacy clearance, WP-A acceptance or publication authorization. Corrected full-Parquet privacy-only review and durable Parquet distribution remain outstanding.",
+      "note": "Pinned full-corpus conversion and all-row lineage are complete. The second independent compact report/manifest review is complete: WerewuIf accepted the exact report/manifest identity, descriptive aggregates and lineage correspondence for parser head b517c73391f62faa79464558abb8dbaeb3dc956a. Source-ZIP content aggregation #47865964021 completed and its sanitized artifact #16086910996 was independently inspected by WerewuIf (Issue #148 comment 7490518130), who confirmed archive structure/CRC, row/family counts, context/path reconciliation, descriptive skill/timestamp/cursor aggregates and the no-raw-values boundary. This is limited content-review completion only. The artifact used pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb, so viewer id/name classification may be incomplete; its heuristic pattern findings (email/IPv6/URL-shaped occurrences) still require human privacy disposition. Raw Parquet privacy, WP-A acceptance, publication authorization and durable distribution remain outstanding.",
       "secondIndependentReviewer": {
         "requested": "WerewuIf",
         "previouslyRequested": "replithater",
@@ -4119,7 +4119,7 @@
       "correctedPrivacyAuditorPR": 239,
       "correctedPrivacyAuditorMergeCommit": "4556c3784f486fce1c5b0ff136de601b9960096e",
       "preFixReceiptLimitation": "Artifact 16086910996 was generated with auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb before PR #239 added viewer participant context and {} path normalization; generic id/name findings under viewer paths may be under-classified.",
-      "reviewStatus": "independent_human_content_review_pending",
+      "reviewStatus": "independent_human_review_complete_limited_to_archive_structure_counts_and_descriptive_aggregates",
       "artifactReceipt": {
         "workflowRunId": 47865964021,
         "workflowHeadSha": "c3438a1a2f60418c2740278394d73e906e9b1f76",
@@ -4148,9 +4148,13 @@
         "rawValuesEmitted": false,
         "sourceArchiveStructureAndCountsReconciled": true,
         "auditorBlobSha1": "0d9e08990f245beed4ab6bfc4985823e13fdcccb",
-        "humanReviewPending": true,
+        "humanReviewPending": false,
         "isPrivacyClearance": false,
-        "isWpAAcceptance": false
+        "isWpAAcceptance": false,
+        "humanReviewedBy": "WerewuIf",
+        "humanReviewCommentId": 7490518130,
+        "contentDisposition": "archive_structure_and_descriptive_aggregate_reconciliation_complete_limited_scope",
+        "rawSourcePrivacyDisposition": "pending_pre_pr239_viewer_path_under_classification_and_heuristic_pattern_occurrences"
       }
     },
     "durableDistributionCurrentState": {
