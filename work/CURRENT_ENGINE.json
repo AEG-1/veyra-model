@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Phase 1 remains BLOCKED until owner-authorized read-only current-client evidence is produced and reviewed. The capture harness merged in PR #175 to main at 1c5bde93f2ca915202379d099882d2140d7ef66f after exact-head approval and passing push/PR capture-safety and Engine checks. The workflow is manual workflow_dispatch only, restricted to AEG-1 on main; battle-page capture defaults false and the sanitized JSON artifact is retained one day. The owner explicitly authorized this narrow read-only capture on 2026-12-07, but no dispatch has occurred; no credentials were accessed and no evidence artifact exists. Next evidence step is an owner-triggered read-only capture and review of the minimized source/state shape for Issue #152. Do not submit gameplay actions or change account/team settings. Before autonomous use, separately pin the account identity, require leader identity plus permission for team-wide controls, and default party autoplay off. Phase 2 corpus conversion, profiling, Phases 3–7, WPR evaluation/calibration and production activation remain deferred behind sequential Plan 07 gates. Issue #3 is complete: active ruleset 28909127 requires PRs, one approval, stale-review dismissal and exactly the two stable modular checks, while blocking deletion and non-fast-forward.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no credentialed dispatch or sanitized current-client artifact exists; continue only the authorized lobby-only read-only capture or attributable current game-side source/build review, and do not submit gameplay actions or alter settings. PR #203 adds fail-closed non-HTTP transport guards but remains open and unmerged pending an active formal write-access approval; do not bypass protection. Phase 2 is ACTIVE only for read-only Work Package A on the single parser branch/PR #155. The privacy-safe v1.0.3 baseline #47772985274 completed and its report exposed missing root ver/d.ver candidates; commit b517c733 fixes the candidate paths and fixtures, and pinned full-corpus run #47816824681 is in progress. Inspect its actual report/manifest after completion; keep #155 Draft and do not start another full-corpus run while active. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification, publication and production deferred. Phases 3–7 and historical Plan 06/WPR work remain deferred. Preserve historical branches and keep one accountable implementation branch per deliverable.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3425,7 +3425,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "corrected_full_corpus_conversion_completed_family_counts_available_coverage_report_review_pending_phase2_acceptance_pending",
+    "state": "privacy_safe_v1_0_3_baseline_reviewed_version_path_correction_in_progress_phase2_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3630,6 +3630,56 @@
         "durable": false
       },
       "acceptanceNote": "Pinned archive download, full SHA-256/size, all 20 ZIP member CRC checks and strict parsing of all 7,581,330 rows succeeded. Family counts are now non-misc and recorded above. This is a corrected full-corpus conversion diagnostic, not Phase 2 acceptance: the real perspective-stratified coverage_report.md and manifest have not yet been independently reviewed; version and timestamp semantics remain unverified; the Actions artifact is temporary staging, not durable shared publication. Do not promote mechanics, train, profile, publish, or qualify from this receipt."
+    },
+    "privacySafeFullCorpusBaseline": {
+      "workflowRunId": 47772985274,
+      "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47772985274",
+      "workflowHeadSha": "fd2d9b24eb2d46f1b8f7b84606053ae7be8c791d",
+      "parserVersion": "1.0.3",
+      "archiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+      "compressedBytes": 502170934,
+      "expandedBytesRead": 9995754059,
+      "crcVerifiedMembers": 20,
+      "totalMembers": 20,
+      "ndjsonShards": 20,
+      "validRows": 7581330,
+      "blankLines": 0,
+      "malformedRows": 0,
+      "familyCounts": {
+        "logs": 7016751,
+        "matches": 29756,
+        "turns": 492520,
+        "raw": 42296,
+        "misc": 7
+      },
+      "versionReportFinding": "The report omitted root ver and envelope d.ver candidates even though matches.d.ver was a nonempty string on all 29,756 match rows; corrected candidate paths were added on the same parser branch before the replacement run.",
+      "evidenceLimitations": "Perspective is explicit only for raw rows (56 player, 42,240 spectator); logs/turns/matches remain unknown. Log d.dt values are timezone-naive. Turn/raw d.t numeric timestamp units are unverified. Cursor candidates exist for logs (d.logId) and raw (d.state.last_log_id), not turns/matches. Raw source path d.src is absent on 12,135 rows.",
+      "artifacts": {
+        "parquet": {
+          "id": 16044545790,
+          "name": "veyra-historical-pvp-v1",
+          "bytes": 633830150,
+          "expiresAt": "2027-01-06T12:??:??Z",
+          "durable": false
+        },
+        "compactReview": {
+          "id": 16042429961,
+          "name": "veyra-historical-pvp-coverage-review",
+          "bytes": 84816,
+          "expiresAt": "2027-01-06T12:??:??Z",
+          "durable": false
+        }
+      },
+      "phase2Acceptance": false
+    },
+    "versionPathCorrectionFullCorpusRun": {
+      "workflowRunId": 47816824681,
+      "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47816824681",
+      "workflowHeadSha": "b517c73391f62faa79464558abb8dbaeb3dc956a",
+      "parserVersion": "1.0.3",
+      "status": "in_progress",
+      "phase2Acceptance": false,
+      "note": "Root ver and envelope d.ver candidate paths are covered by exact-head parser fixtures; inspect the real report and manifest after this run completes."
     }
   },
   "validation": {
