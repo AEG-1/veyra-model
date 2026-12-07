@@ -1,47 +1,54 @@
-# Evidence and qualification contract
+# Evidence, provenance and evaluation
 
-**Plan 06, including Annex A V2, is the sole authority** for acceptance criteria, numeric thresholds, sample floors and release sequence. This document explains how to interpret the Plan; it does not duplicate or weaken its thresholds.
+**Current design authority candidate:** [Operating Plan 07 draft](../PLAN.md). Until owner approval and merge, it is a proposal only. [Plan 06](archive/PLAN_06_LOCKED.md) is preserved as historical context; its old tiers, gates and Annex A thresholds are not automatically the current evaluation protocol.
 
-## Evidence tiers
+## Evidence classes
 
-| Tier | Meaning | Permitted use | Qualification boundary |
-|---|---|---|---|
-| Tier 0 | Canonical/rule-derived evidence from fixed rules, complete known decision-time state, native reducers/schedulers or deterministic Engine derivations | Canonical roots, complete legal actions, rollouts and terminal outcomes | Counts only when the relevant gate's full independent acceptance criteria pass |
-| Tier 1 | Explicit, named, typed, scoped and manifest-bound synthetic assumptions for unresolved runtime/mechanics values | Plumbing, sensitivity analysis, stress tests and research | Cannot qualify canonical source-backed or final-production gates |
-| Tier 2 | Separate competing hypotheses for unresolved non-scalar mechanics | Alternative-scenario and worst-case research | Research only; never canonicalized by averaging |
+| Class | Positive use | Limits |
+|---|---|---|
+| Current controlled-actor state | Decision-time fields and private inventory returned for the authenticated actor | Does not describe private teammate/opponent inventory; must be bound to exact account/side/turn/time |
+| Server action outcome | Acceptance/rejection of one exact request; correlated events/state show observed transition | Does not alone enumerate every legal action or define all mechanics |
+| Current spectator observation | Public roster/display/log observations with perspective/cursor/time | Does not expose participant private inventory or spectator action permissions |
+| Historical observational corpus | Observed historical skills/events/edge cases, schema coverage and version discrepancies | Not current canonical rules, complete kit inventory, legal-action proof or future probability |
+| Engine/model-derived reconstruction | Reproducible behavior of pinned R508/model/code | Proves that implementation's behavior, not current game truth |
+| Synthetic assumptions/hypotheses | Explicit stress, sensitivity and plumbing experiments | Never silently promoted to observed facts or current rules |
+| Current authoritative source/rule evidence | The exact rule or field actually defined by a versioned attributable source | Scope limited to what that source establishes; cannot substitute for request acceptance |
 
-**Current scheduling labels:** Tier 0 evidence generation/admission, Tier 1 sensitivity research and Tier 2 alternative-mechanics research are each **[SKIPPED — DEFERRED RESEARCH]** for this work cycle only. Definitions and qualification rules are unchanged. Existing Tier 1 diagnostics remain historical and non-qualifying; no Tier 0 admission or Tier 0-dependent qualification is claimed while the work is deferred. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped.
+These are source classes, not an ordinal ranking where any one source answers every question. For example, a server acceptance response establishes that request's acceptance, while a current controlled-actor payload establishes that actor's returned inventory; neither alone supplies the whole game ruleset.
 
-A sweep grid is not an observed probability distribution. Preserve absent, explicit null, zero, false, malformed and parse failure as distinct. Do not promote an assumption because it is convenient or because a synthetic test passes.
+## Required provenance fields
 
-## Gate interpretation
+Where available, bind observations to:
+- archive/source hash and shard/file/line or response identity;
+- game/build version and capture time;
+- match, turn, actor, side, viewer role and spectator/player perspective;
+- event cursor/sequence and whether the interval is complete;
+- parser, schema and transformation version;
+- raw vs structured vs derived/model provenance;
+- unknown/absent/null/empty/zero/false/malformed/stale/not-emitted disposition.
 
-- **Gate A — Strategic Move:** complete canonical legal-action roots, counterfactual/rollout outcomes and independent decision-quality evaluation.
-- **Gate B Stage 1 — synthetic tournament:** paired held-out Engine-generated roots; simulator-relative evidence only.
-- **Gate B Stage 2 — source-backed Strategic Move Elo:** only source-admitted evidence after Gate D provenance, replay and reconciliation requirements are satisfied. Gate D cannot close before Stage 2 is completed.
-- **Gate C — WPR:** final WPR qualification uses Annex A V2; weaker legacy results are not an alternate final route.
-- **Gate Q — V2 final-engine quality:** all applicable WPR, Strategic Move, tournament, correctness, runtime and lifecycle requirements pass across all six canonical population cells for the same frozen artifact identities.
-- **Gate P — production readiness:** deployable, tested and reversible package; it does not authorize live action submission.
-- **Gate D — source verification:** read-only source admission, provenance, accepted-action evidence, replay and reconciliation; follows Gate P.
-- **Gate E — activation:** explicit final release authorization after all required gates and exact-hash checks pass.
-- **Gate X — external comparison:** separate evidence for a near-state-of-the-art claim; not a substitute for internal qualification.
+A log field named `derived` or a reconstructed model value is not an independent observation of the underlying mechanic. Frequency is not a legality rule or a probability distribution. Not observed is not the same as absent or impossible.
 
-## Evidence integrity
+## Historical PvP corpus
 
-Every root, action set, rollout, match, model and receipt binds to the exact Engine/rule data, simulator, policy, feature schema, configuration, seed and assumptions applicable to it. Holdout independence is based on root ancestry and clusters, not merely unique row IDs. A test proves only the behavior it exercises. Historical player actions and winners are observations, not optimal labels.
+The supplied ~502 MB compressed / ~10 GB expanded corpus is a historical development archive, used to reconstruct the owner's catalogue/rules model and tune R508. It is kept external to normal Git history due to size and immutable-data lineage. Its full CRC/line parse is still a required Work Package A output; bounded sample statistics must remain sample-scoped.
 
-Use the [deferred Engine/Gate D source contract](ENGINE_AND_SOURCE_CONTRACT.md) only for later live-adapter and Gate D API, identity, cursor and HAR semantics. It is not a Phase 1 prerequisite.
+The sample is predominantly spectator view. The 7,588 empty spectator `me.skills` arrays are expected private-inventory hiding, not a missing controlled-player read. The attacking-side team leader can set autoplay through the client; a spectator cannot. The 2,478 sampled true autoplay values do not demonstrate spectator capability. Current client AI-defense/timeout-cycle handling already exists and should be preserved/baselined rather than made dependent on autoplay.
 
-## Current boundary
+## Evaluation rules
 
-As recorded in [current work status](../work/STATUS.md), the 74-module R508 modular source is merged and the post-merge GitHub workflow passed source integrity, all three deterministic builds, generated-output hashes, the modular smoke/equivalence suite (including the inventory-provenance guard) and the fail-closed release check. The original monolith's 107/107 fast and 76/76 slow suites remain local-only because the monolith is not stored in the repository.
+1. Start with compatibility and runtime baselines. State the exact scope and denominator.
+2. Separate compatibility, field observability, request acceptance, decision quality, tactical outcomes, match outcomes and operational readiness.
+3. Historical human actions/winners are behavior observations, not optimal-action labels.
+4. Keep synthetic simulator results separate from observed-game results.
+5. Establish pilot variance and intended decision risk before setting confirmatory sample sizes, subgroup floors, metrics and confidence bounds.
+6. Preregister confirmatory protocols before inspecting confirmatory outcomes. Do not relax thresholds after observing results.
+7. Use independent splits/holdouts only where they correspond to a defined product question and protect against actor/match/root ancestry leakage.
+8. A narrow pass is scoped to that action family/mode/runtime; it does not qualify the entire Engine.
 
-**Current work is Product Architecture and Gate Map (Plan 06 §§4–5).** The immediate deliverable is an implementation-facing architecture and a dependency-aware gate map derived from the locked plan. Tier 0 evidence generation/admission and Tier 1/2 research are **[SKIPPED — DEFERRED RESEARCH]** for this work cycle; the tier definitions, gate criteria and dependencies remain intact. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped. Section 6 Phases 1 and 2 are unchanged.
+## Current status
 
-The 960-profile matrix remains Tier 1 diagnostic-only (6,963 candidate rows, 4,810 unresolved, 752 excluded); complete candidate domains remain 0/960 and Tier 0 roots admitted remain zero. These are recorded implementation boundaries, not qualifications. No model fit, calibration, promotion or qualification gate is claimed. Production submission and activation remain hard-locked.
-
-## Provenance
-
-- Original LOCKED-05 source plan SHA-256: `b44a41e5c1e627e90f72ca3a168365539c3cf1596d5b26642837f18ca2f34e8c`.
-- Locked Operating Plan 06 SHA-256: `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`.
-- The original LOCKED-05 hash is lineage provenance only. Plan 06 remains the sole active authority.
+- No successor evaluation thresholds have been approved.
+- No WPR fitting/calibration or final model qualification is authorized in the current rebaseline.
+- Old Plan 06 receipts keep their original historical definitions and cannot be relabeled as Plan 07 passes.
+- Production action submission and activation remain disabled.
