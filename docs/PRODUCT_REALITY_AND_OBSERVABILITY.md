@@ -38,7 +38,7 @@ Modeled integration paths include:
 - `pvp_battle_state.php`: viewer/actor/turn/roster state and cursor-linked logs
 - `pvp_battle_action.php`: character action request
 
-The current source-capture task is [Issue #152](https://github.com/AEG-1/veyra-model/issues/152), assigned to dusk-wolf. No external game build is required: the repository capture source uses the existing Actions login secrets, then captures real external JavaScript assets and sanitized state/API shape summaries. The battle page is part of the standard authenticated capture, not an optional owner-gated mode.
+The current source-capture thread is [Issue #152](https://github.com/AEG-1/veyra-model/issues/152). There is no external game build to obtain: the repository capture source uses the existing Actions login secrets to capture real external JavaScript assets and sanitized state/API shape summaries. The battle page is part of standard authenticated capture, not an optional owner-gated mode. Lead context is dusk-wolf; all agents may contribute.
 
 ## 4. Capture and runtime safety
 
