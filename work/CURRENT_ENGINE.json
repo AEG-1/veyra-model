@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "2cd9bdf87bc5e5b9256a2c2caf6c0c73af1b7982c5c4fa30f0ca1c5aee7e8aa6",
+    "sha256": "67a77ccf2d441e6eb47b2a2f79437e1fec1f4b13f70cf05b53735c249eec4f48",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
@@ -24,7 +24,8 @@
       "priorSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
     },
     "mergeCommitSha": "15ff28775c6c812048d9088a1ab0ed712f3b301d",
-    "approvedAt": "2026-12-07"
+    "approvedAt": "2026-12-07",
+    "source": "PLAN.md"
   },
   "modularSource": {
     "moduleCount": 74,
@@ -3999,14 +4000,16 @@
         "verifyLineageInputDefaultFalse": true
       },
       "latestImplementationReview": {
-        "status": "fresh_independent_review_pending",
-        "previouslyApprovedHead": "266d22ce292c00e0cf0a5609cda3fcb55d030046",
-        "previouslyApprovedScope": "scanner implementation only; not privacy clearance or publication authorization",
-        "currentHead": "1b1ab9679332b5a7f6f42e979e45765fbd315a81"
+        "status": "independently_approved_exact_head_implementation_only",
+        "approvedBy": "WerewuIf",
+        "approvedAt": "2026-12-07T16:27:01Z",
+        "approvedHead": "c3438a1a2f60418c2740278394d73e906e9b1f76",
+        "scope": "scanner and supplementary one-off source-review implementation only; not full-data privacy clearance, WP-A acceptance or publication authorization",
+        "formalPRReview": "APPROVED"
       }
     },
     "sourceContentReview": {
-      "status": "synthetic_checks_passed_exact_head_source_zip_review_not_yet_run",
+      "status": "archive_download_verified_source_zip_aggregation_in_progress",
       "branch": "work/wp-a-lineage-verification",
       "parserVersion": "1.0.3",
       "parserCommit": "b517c73391f62faa79464558abb8dbaeb3dc956a",
@@ -4025,17 +4028,15 @@
       "rawValuesEmitted": false,
       "isPhase2Acceptance": false,
       "isPublicationAuthorization": false,
-      "latestCodeHeadSha": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
+      "latestCodeHeadSha": "c3438a1a2f60418c2740278394d73e906e9b1f76",
       "latestSyntheticEvidence": {
-        "workflowRunId": 47865048469,
+        "workflowRunId": 47865981974,
         "workflowConclusion": "success",
-        "lineageSyntheticTests": 3,
-        "privacySyntheticTests": 16,
-        "sourceReviewSyntheticTests": 8,
-        "engineValidationRunId": 47865048208,
+        "syntheticVerifierTests": "passed",
+        "engineValidationRunId": 47865982418,
         "engineValidationConclusion": "success",
-        "fullDataPrivacyJob": "skipped_on_push_by_design",
-        "fullLineageJob": "skipped_on_push_by_design"
+        "fullDataPrivacyJob": "skipped_on_pull_request_by_design",
+        "fullLineageJob": "skipped_on_pull_request_by_design"
       },
       "implementationCorrections": [
         {
@@ -4045,8 +4046,31 @@
         {
           "commit": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
           "change": "corrected synthetic NDJSON fixture to append a newline rather than literal backslash-n"
+        },
+        {
+          "commit": "73b92e61e629ef6a5ab6849fc3c519c5305748cf",
+          "change": "corrected source ZIP SHA-256 pin to the exact 64-character value verified by workflow download"
+        },
+        {
+          "commit": "b6547878aa80b3966ed0c22ae240cb3b0cbaf469",
+          "change": "added regression tying source ZIP pin to workflow digest and verifying full SHA-256 length"
         }
-      ]
+      ],
+      "triggerRunId": 47865964021,
+      "triggerRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47865964021",
+      "triggerHeadSha": "c3438a1a2f60418c2740278394d73e906e9b1f76",
+      "sourceJobStatus": "in_progress",
+      "sourceArchiveDownloadVerification": {
+        "compressedBytes": 502170934,
+        "compressedBytesMatchPin": true,
+        "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+        "sha256MatchesPin": true,
+        "memberCrcAndAggregation": "in_progress",
+        "receiptAvailable": false
+      },
+      "mergedMainCommitSha": "59794ac4c3aa199f7dde84de6a22356f878426ac",
+      "mergedMainAt": "2026-12-07T16:34:51Z",
+      "mergedPR": 215
     }
   },
   "validation": {
