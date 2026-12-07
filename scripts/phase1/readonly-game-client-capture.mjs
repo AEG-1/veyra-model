@@ -1187,7 +1187,7 @@ async function runSelfTest() {
   );
   assert.equal(validateWorkflowGate(bypassedTriggerGate).allow, false,
     'collaborator dispatches must bind original actor and triggering actor');
-  const removedLobbyOnlyGate = workflowText.replace(' && inputs.capture_battle_page != true', '');
+  const removedLobbyOnlyGate = workflowText.replace(' || inputs.capture_battle_page != true', '');
   assert.equal(validateWorkflowGate(removedLobbyOnlyGate).allow, false,
     'collaborator battle-page opt-in must remain blocked');
   const addedActionsReadPermission = workflowText.replace(
