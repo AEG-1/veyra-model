@@ -71,7 +71,10 @@ class PackageReleaseTests(unittest.TestCase):
             }
             family_manifest[family] = {
                 "rows": len(rows), "versions": {"0.5.2.0": len(rows)},
-                "timestamp_parse_status": {"parsed_utc": len(rows)},
+                "timestamp_parse_status": {"timezone_naive_unverified": len(rows)},
+                "timestamp_observations": {
+                    "d.dt:string:nonempty_string:timezone_naive_unverified": len(rows)
+                },
             }
 
         report = root / "coverage_report.md"
@@ -112,6 +115,46 @@ class PackageReleaseTests(unittest.TestCase):
         }
         (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return manifest
+
+    def test_accepts_complete_unverified_timestamp_semantics_without_utc_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            manifest = self.build_source(root)
+            for family, stats in manifest["families"].items():
+                self.assertEqual(
+                    sum(stats["timestamp_observations"].values()),
+                    manifest["totals"]["family_counts"][family],
+                )
+                self.assertEqual(
+                    stats["timestamp_parse_status"],
+                    {"timezone_naive_unverified": stats["rows"]},
+                )
+            validated, _ = package.validate_corpus(root)
+            self.assertEqual(validated["totals"]["valid_rows"], 5)
+
+    def test_rejects_incomplete_timestamp_observation_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            manifest = self.build_source(root)
+            manifest["families"]["logs"]["timestamp_observations"] = {
+                "d.dt:string:nonempty_string:timezone_naive_unverified": 0
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "timestamp source/type/status observations"):
+                package.validate_corpus(root)
+
+    def test_rejects_boolean_timestamp_observation_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            manifest = self.build_source(root)
+            # bool is a subclass of int in Python; a one-row family must not
+            # accept true as the numeric observation count 1.
+            manifest["families"]["logs"]["timestamp_observations"] = {
+                "d.dt:string:nonempty_string:timezone_naive_unverified": True
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "timestamp source/type/status observations"):
+                package.validate_corpus(root)
 
     def test_rejects_all_misc_diagnostic_output(self):
         with tempfile.TemporaryDirectory() as directory:

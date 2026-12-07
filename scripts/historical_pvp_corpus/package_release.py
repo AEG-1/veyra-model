@@ -115,10 +115,21 @@ def validate_corpus(root: Path) -> tuple[dict[str, Any], str]:
     stats = manifest.get("families", {})
     if any(stats.get(f, {}).get("rows") != counts[f] for f in FAMILIES):
         raise ValueError("Family manifest row counts disagree")
-    if not any(s.get("versions") for s in stats.values()):
+    if not any(stats.get(f, {}).get("versions") for f in FAMILIES):
         raise ValueError("No observed version/build coverage")
-    if not any(s.get("timestamp_parse_status", {}).get("parsed_utc", 0) for s in stats.values()):
-        raise ValueError("No parsed UTC timestamp coverage")
+    # Historical timestamp semantics may legitimately remain timezone-naive,
+    # numeric-unit-unverified or absent. Publication requires complete
+    # observation accounting, not fabricated UTC normalization.
+    for family in FAMILIES:
+        observations = stats.get(family, {}).get("timestamp_observations")
+        if (
+            not isinstance(observations, dict)
+            or any(type(value) is not int or value < 0 for value in observations.values())
+            or sum(observations.values()) != counts[family]
+        ):
+            raise ValueError(
+                f"{family}: timestamp source/type/status observations do not cover every row"
+            )
 
     report_meta = manifest.get("coverage_report", {})
     report = safe_file(root, report_meta.get("path", "coverage_report.md"))
