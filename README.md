@@ -7,7 +7,7 @@ VEYRA is being rebaselined around decisions for the actor it is explicitly autho
 - [Operating Plan 07](PLAN.md) is the sole active priority authority. [Plan 06](history/PLAN_06_LOCKED.md) is preserved verbatim as history; its old gates and work queue are not active.
 - [Current work status](work/STATUS.md) is an operational snapshot subordinate to `PLAN.md`, not an independent queue.
 - [Phase 0 product charter](docs/PRODUCT_CHARTER.md) records the owner's approved 2026-12-07 decisions. Phase 0 is **complete**: PR [#173](https://github.com/AEG-1/veyra-model/pull/173) merged after independent approval and passing exact-head and post-merge CI.
-- Phase 1 remains blocked on attributable current game-side PvP browser source/build or a sanitized current live state/action capture ([Issue #152](https://github.com/AEG-1/veyra-model/issues/152)). The owner-supplied Veyra userscript is integration evidence, not the game's client or a live capture. The owner-authorized read-only capture harness merged in PR #175; its credentialed workflow is manual `workflow_dispatch` from `main` only and has not yet been run.
+- Phase 1 remains blocked on attributable current game-side PvP browser source/build or a sanitized current live state/action capture ([Issue #152](https://github.com/AEG-1/veyra-model/issues/152)). The owner-supplied Veyra userscript is integration evidence, not the game's client or a live capture. The owner-authorized read-only capture harness merged in PR #175. Its credentialed workflow is manual `workflow_dispatch` only and requires both the original actor and rerun initiator to be `AEG-1` on `main`. PRs [#178](https://github.com/AEG-1/veyra-model/pull/178) and [#180](https://github.com/AEG-1/veyra-model/pull/180) close the rerun privilege gap and test owner dispatch/rerun acceptance plus collaborator, unreviewed-ref and non-dispatch rejection. No authenticated capture has been run.
 - Phase 2 historical-corpus conversion remains deferred. The archive is available, but the first full-corpus conversion failed family/schema acceptance; do not resume before Phase 1 is accepted.
 
 ## Product and technical boundaries
@@ -32,7 +32,7 @@ Workflow [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/477371
 - Preserve absent, null, empty, zero, false, malformed, stale and not-emitted as distinct.
 - Preserve source hashes, build/version, perspective and row/response lineage.
 - Programmatic live action submission and production activation remain disabled pending separate explicit owner authorization.
-- `main` is protected by active ruleset 28909127. It requires PRs, one approving review, dismissal of stale approvals, and the exact modular checks `Repository preflight` and `R508 modular integrity, builds and smoke tests`; deletion and force-pushes are blocked. [Issue #3](https://github.com/AEG-1/veyra-model/issues/3) is complete.
+- `main` is protected by active ruleset 28909127. It requires PRs, one approving review, dismissal of stale approvals, and the exact modular checks `Repository preflight` and `R508 modular integrity, builds and smoke tests`; deletion and force-pushes are blocked. [Issue #3](https://github.com/AEG-1/veyra-model/issues/3) is complete. PR [#179](https://github.com/AEG-1/veyra-model/pull/179) ensures Repository preflight verifies the active Plan 07 identity and SHA-256 on every required run.
 
 ## Current work
 
