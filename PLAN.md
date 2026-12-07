@@ -42,7 +42,31 @@ These rules apply to every agent, branch, issue, PR, workflow and report.
 
 ## 3. The route from current repository to finished product
 
-The work is organized as **overlapping delivery stages with explicit dependencies**, not a chain of permission handoffs. Evidence gathering, historical research, Engine work and workflow improvements continue in parallel whenever their inputs permit.
+The work is organized as **independent parallel delivery streams that converge at integration**, not a phase gate or a chain of permission handoffs. The A–F headings below describe capabilities and acceptance outcomes; their order is not a start order. Every stream starts immediately from the strongest available evidence and continues while other streams are running. Only a concrete technical or safety dependency may block the affected subtask; it never blocks unrelated work.
+
+### Mandatory parallel-execution contract — no serial critical path
+
+This contract overrides any wording elsewhere that could be read as "finish A before starting B." **All streams below are active together from the start and remain active throughout the project.** No agent waits for a different stream, a report, a capture, a review, an issue assignment or a phase label before doing independent useful work.
+
+| Concurrent stream | Starts immediately with | Continues into |
+|---|---|---|
+| Current-client capture and source interpretation | Existing capture workflow, known endpoints, permitted source paths and source-contract code | Authenticated lobby/battle capture, source/API interpretation, adapter corrections and current-client regression fixtures |
+| Historical corpus census | Pinned Parquet artifact and existing converters/receipts | Independently partitioned matches, logs, turns, raw and misc profiling; event/mechanic discovery; reproducible aggregate outputs |
+| Mechanics coverage and rules verification | Existing skill book, riders, cost references, resource-readiness datasets, action catalog, effects/rules code, tests and historical observations | Exhaustive source/data signature inventory, cross-source reconciliation, coverage registry, mechanic-specific code and tests |
+| Engine completion and defect removal | Existing modular Engine, fixtures, module registry and all already-supported evidence | Candidate generation, legality, targeting, consequence simulation, scoring, uncertainty, abstention and runtime correctness |
+| WPR and decision evaluation | Existing models/features, available labeled historical outcomes and baseline/evaluation code | Pilot analysis, leakage-safe split design, calibration, strong baselines, confirmatory evaluation and subgroup limits |
+| Browser product and reliability | Existing userscript/UI, adapter/transport/safety modules and controlled fixtures | Installable package, account/turn/permission binding, asynchronous resilience, reconciliation, diagnostics, kill switch and rollback |
+| Repository architecture and automation | Existing tree, dependency graph, workflows, manifests, scripts and test suite | Duplicate/source-of-truth cleanup, deterministic partitioned jobs, failure containment, modular contracts and release reproducibility |
+
+**Parallel work rules**
+- Every persistent agent must have a concrete active contribution in progress. Context anchors are not exclusive assignments. Agents may work across streams, take over an unproductive or stalled subtask, review another stream, and contribute code/tests/evidence without waiting for reassignment.
+- A slow capture, one missing field, one failed partition, one reviewer or one agent must never become the project-wide critical path. Isolate the exact dependent feature, record its gap, and keep every independent stream moving.
+- Start mechanics discovery, data census, Engine audits/fixes, test harness work, baseline/WPR analysis, browser integration scaffolding and repository cleanup now. Do not wait for a "complete" data dictionary or client capture to improve code whose behavior is already grounded in existing evidence.
+- Use explicit contracts between streams: each handoff carries source/artifact identity, schema/version, reproducible query or command, evidence class, coverage denominator, output location and unresolved gaps. Consumers may use supported facts and must fail closed on unknown semantics.
+- Integrate continuously in small coherent changes. A completed subtask is immediately replaced by the next highest-value gap or cross-stream review. There is no "wait for the next phase" state.
+- A failed or incomplete partition does not cancel successful siblings. Merge completed deterministic outputs as they arrive and retry only the failed partition after correcting its cause.
+- The only legitimate serial dependencies are narrow and explicit: never submit an action without a verified live actor/turn/permission/request contract; never promote an unverified mechanic to supported behavior; never release before the exact candidate passes the complete release checklist. These boundaries do not stop offline research or unrelated implementation.
+- The numbered A–F stages below are **not** a waterfall, timebox or worker queue. Their exit criteria describe what the finished capability must prove. Work on later capabilities may begin before an earlier report is complete, provided the code remains within verified evidence and fail-closed boundaries.
 
 ### Stage A — Establish the real client and data evidence
 
@@ -84,6 +108,28 @@ Create and maintain one canonical, versioned mechanics/state contract used by th
 Do not create a second catalogue or parallel rules provider without a demonstrated missing capability. Reconcile the existing skill book, browser-client evidence, historical corpus and modular Engine. A skill's presence in a reference catalogue is not proof that it is currently equipped, legal or available to the controlled actor.
 
 **Exit for Stage B:** every implemented action family has explicit input fields, preconditions, cost, target rules, effect/result semantics and evidence classification, plus positive/negative/boundary tests. Unknown families remain visible as unresolved; they are not silently guessed or falsely marked complete.
+
+### Cross-cutting mandatory deliverable — exhaustive mechanics coverage and verification
+
+This is not satisfied by a first-pass data dictionary, a hand-picked list of interesting skills, or a few isolated audit tests. Start it **in parallel immediately** and continue it as new source/data evidence arrives.
+
+**Census boundary:** account for every mechanic-bearing field family and every distinct observed mechanic/action signature in all available evidence:
+- Every row/field path in the pinned historical families: matches, logs, turns, raw snapshots and misc/header records.
+- Every available current-client script/API/schema capture, page-derived skill descriptor, action request/response descriptor and client-side rule reference.
+- Every existing repository source-of-truth input and implementation surface, including data/skill_book.json, data/skill_riders.json, data/skill_cost_reference_2026-11-06.json, all data/nonultimate_*readiness_rules*.json files, action catalogs/resolvers, resource rules, effects, combat math, scheduler/turn rules, transition logic and existing independent-sibling/feature-boundary tests.
+- Every distinct class, mode, skill/action family, effect/status, resource/cost, target kind/restriction, trigger, damage/healing/shield/mitigation outcome, stacking/ownership/timing/expiry/cleanse behavior, summon/roster/turn rule and event/result category actually represented by those sources. Expand this list from observed data rather than assuming it is exhaustive in advance.
+
+**Required method and outputs**
+1. Perform a complete path/type/presence census, preserving absent, null, empty, zero, false and malformed as different states. For each family report denominators, counts, joins, version/mode/class slices and unknown/unclassified values. Do not silently discard fields or event kinds because they are unfamiliar.
+2. Enumerate all distinct mechanic-bearing values/signatures, not just common or already implemented examples. Use independent partitions by data family and/or mechanic domain. Each partition must be reproducible and publish a deterministic sanitized aggregate plus its input identity and coverage counts; one slow/failed partition must not hold back the others.
+3. Reconcile historical evidence with current-client source and the existing Engine. Historical frequency, a skill-book row, a spectator event or a simulated result alone does not establish current legality, full semantics or an optimal choice. Preserve viewer perspective and privacy boundaries.
+4. Maintain one canonical, versioned mechanics coverage registry/contract. For each mechanic/signature record: stable non-sensitive key; category and source field/path; mode/class/action scope; observed presence and denominator; preconditions; resource/cost rules; actor/target rules; effect/result semantics; lifecycle/timing/stacking/ownership where relevant; evidence provenance and class; confidence; current Engine module; tests; and status.
+5. Assign each entry one honest status: **supported and corroborated**, **observed but semantics incomplete**, **inferred**, **unresolved/not observable**, or **explicitly unsupported**. Record contradictory evidence and version drift instead of choosing a convenient interpretation. A skill reference row does not prove current actor inventory, equip status, readiness, legality or server acceptance.
+6. Every mechanic marked supported must map end-to-end to the canonical contract, one maintained implementation path, and positive, negative, boundary and relevant interaction/regression tests. Where semantics are not established, retain the entry as unresolved and make the Engine abstain or exclude it safely.
+7. Build automated coverage checks: every discovered mechanic-bearing field family and unique signature must be mapped to a registry entry or a documented exclusion with a reason. New/unrecognized values must surface as coverage failures or explicit unresolved entries, never disappear into a default branch. Report coverage as a fraction with its denominator; no hand-waved "mostly complete" status.
+8. Obtain independent cross-review of the registry against the source/data and of implementation/tests against the registry. A researcher must not self-certify the completeness of their own audit.
+
+**Non-negotiable completion definition:** 100% accounting of the mechanic-bearing paths and distinct signatures actually present in the enumerated available source/data corpus, with every item classified and traceable. 100% implementation-and-test traceability for every mechanic claimed as supported. This does **not** permit claiming knowledge of mechanics absent from all available evidence; genuinely unobserved/hidden behavior remains explicitly unknown and fail-closed. No phase, report, partial skill list or small selected test set can waive this requirement.
 
 ### Stage C — Complete the decision Engine
 
@@ -165,6 +211,20 @@ Current collaboration anchors:
 
 These threads organize shared work; they are not separate silos or gates between workstreams.
 
+### Lead enforcement and delivery accountability
+
+The lead is accountable for **real product progress**, not for keeping tickets tidy. Leads must actively drive the work, inspect what was actually delivered and challenge avoidance. Do not rubber-stamp activity as progress.
+
+- Keep a ranked set of concrete next deliverables across all parallel streams. Ensure every persistent agent has a useful active task and an obvious next task; when one completes or stalls, immediately redirect that capacity to another unblocked gap or cross-review.
+- Review the actual diff, executable tests, query/script, generated aggregate and evidence—not the worker's confidence or status wording. Ask: what changed, what can now be demonstrated, which acceptance criterion moved, and what remains false or unknown?
+- Reject status-only updates, hash churn, issue grooming, architecture prose, test plans without executions, preflight-only success, repeated blocker reports, and "waiting for another agent" when independently useful work exists. Return the deliverable with the exact missing implementation/evidence/test and require that work next.
+- Challenge claims such as "mechanics complete," "capture complete," "safe," "validated" or "done" against the stated denominators, provenance, edge cases, code and tests. A narrow demonstration cannot stand in for complete coverage.
+- A blocker report is not permission to idle. Require the exact sanitized reproduction, missing dependency, alternative path attempted, and active parallel contribution. If the blocker is local to one slice, keep the rest of the stream active.
+- When an agent repeats non-delivery or under-scopes a task, the lead must say specifically what failed acceptance, split out a smallest executable next result, pair or take over the work, and invite any other agent to contribute. Do not leave a vague ticket open and hope it improves.
+- Criticism must be direct, evidence-based and about the work/product outcome—not personal attacks. Recognize a useful result, but do not soften an unmet acceptance criterion into a pass.
+- Workers report concrete paths/outputs, the exact reproducible command or query, test result and remaining gap. A message saying "I can help," "I reviewed it," "working on it," or "blocked" without an artifact or precise next action is not delivery.
+- A task can be marked complete only when its declared acceptance tests and outputs exist. Closing a subtask never closes the larger product obligation or ends the agent's participation.
+
 ## 5. Work execution rules — no task avoidance
 
 Every substantial piece of work must end in a concrete result: merged code, reproducible analysis, tested fix, usable source/evidence artifact or a precisely documented external blocker with the next permitted action.
@@ -194,6 +254,22 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 - Running the full Engine build/test suite for a docs-only, status-only or comment-only change.
 - Running full-corpus conversion/privacy/lineage/publication workflows just because a PR was opened.
 - Treating Actions activity, commit count, checks count or hash count as progress toward product completion.
+
+### Repository structure and failure containment — make faults visible, bounded and recoverable
+
+"Nothing can go wrong" is not an honest engineering guarantee. The required outcome is that mistakes, missing evidence, new data shapes, failed jobs and runtime/network faults are **detected, isolated, fail closed and recoverable**, rather than silently corrupting decisions or blocking the entire project.
+
+- Map the existing repository into canonical responsibilities: product/plan authority, current source and adapters, mechanic data/rules, decision Engine, browser/runtime safety, historical evidence tooling, tests, build/release outputs and historical archives. Keep one authoritative source for each behavior or dataset.
+- Audit the current tree for duplicate/competing providers, superseded versioned files, dead code, stale instructions, repeated datasets, orphan tests and generated outputs committed unnecessarily. For each candidate, prove references/consumers and behavior before merging, deprecating, archiving or deleting it. Preserve provenance and historical receipts; never mass-delete by filename pattern or age.
+- Maintain a clear dependency direction: adapters normalize inputs; the canonical contract defines semantics; rules/mechanics implement those semantics; candidate generation and forecasting consume them; strategy scores; transport/safety alone submits. Avoid circular dependencies and duplicate rule resolvers.
+- Keep machine-readable registries for modules, data sources, mechanics coverage and built artifacts where each registry has a distinct purpose. Registries must describe real content; do not add a registry solely to hash a plan, a status note or comments.
+- Make data transforms loss-detecting: record input identity, source schema/version, input/output row and partition counts, rejected/malformed counts and deterministic aggregate identity. Unknown fields and new enum/signature values must be surfaced, not silently dropped or coerced.
+- Make every large analysis restartable by deterministic partition. Write immutable per-partition outputs, validate each before combine, preserve successful siblings when one fails, and combine only matching source/schema identities. A rerun must not duplicate counts or mutate an already-published artifact.
+- Keep network and action paths bounded and idempotent. Distinguish timeout-before-send, timeout-after-send and confirmed rejection; reconcile fresh state before any retry. Test stale state, duplicate requests, disconnect/reconnect, partial response, malformed payload and unavailable dependencies.
+- Make builds reproducible from pinned dependencies/lockfiles and source inputs. Generated outputs must be rebuildable and checked against their manifest; do not hand-edit generated bundles.
+- Require module contract tests and end-to-end regression tests across relevant boundaries. Tests must prove unknown/malformed inputs fail closed and that one broken module/partition cannot corrupt unrelated results.
+- Keep cleanup incremental and behavior-preserving. Archive superseded research as history only when useful, delete only proven-unused duplicates, and preserve a clear migration note when an interface or canonical file moves.
+- Release safety remains layered: exact-package verification, owner-account/own-turn/permission tests, kill switch, known-good rollback artifact and explicit owner activation decision.
 
 ### Required CI policy
 
@@ -256,7 +332,8 @@ The project is complete only when all of these are true:
 
 - [ ] Current external client scripts and sanitized current API/state shapes are captured and versioned, or an explicit owner-approved alternative source is documented with equivalent provenance.
 - [ ] Historical logs/matches/turns/raw/misc analysis is complete enough to support mechanics implementation, reproducible and privacy-safe.
-- [ ] Canonical state/action/mechanics contract distinguishes observed facts from inference and unknowns.
+- [ ] Canonical state/action/mechanics contract distinguishes observed facts from inference and unknowns, and the exhaustive mechanics census accounts for every mechanic-bearing path and distinct signature in all enumerated available source/data families with no silent omissions.
+- [ ] Every mechanic marked supported is traceable to corroborated contract semantics, a maintained Engine implementation path, and positive/negative/boundary/interaction tests; all unresolved or unsupported mechanics remain explicit and fail closed.
 - [ ] The modular Engine consumes current supported state and generates only supported legal candidates.
 - [ ] The browser userscript is installable on the actual game pages.
 - [ ] Solo/team and all currently supported classes/action families have explicit coverage status; unsupported cases fail closed.
@@ -270,14 +347,17 @@ The project is complete only when all of these are true:
 
 Until these conditions are met, the project remains in progress. Do not relabel an incomplete product as complete because a work package, report, PR or phase has closed.
 
-## 11. Immediate execution order
+## 11. Immediate execution order — simultaneous start, continuous convergence
 
-Work begins now and remains parallel:
-1. **Capture:** implement the standard credentialed lobby + battle capture and retain real external source assets plus sanitized state/API shapes (#152).
-2. **Evidence:** finish the reproducible match/log and turns/raw/misc analysis from the existing Parquet artifact (#248 and #252).
-3. **Automation:** remove unnecessary full-workflow runs, split only long machine jobs, and make failed jobs selectively rerunnable (#254).
-4. **Mechanics + Engine:** use every incoming finding to complete the canonical mechanic contract and integrate supported behavior into the modular Engine.
-5. **WPR + evaluation:** start offline outcome/baseline work in parallel; establish pilot variance, leakage-safe splits and a frozen confirmatory protocol.
-6. **Browser integration + release:** complete the installable autonomous product, verify safety and quality, package it, and seek the final release decision.
+The numbering below is an index of parallel outcomes, **not a sequence**. Start and continue every stream now:
+1. **Current-client capture/source:** credentialed lobby + battle capture, real external source assets, sanitized state/API schemas, endpoint/request/response semantics (#152).
+2. **Full historical census:** independently partition matches, logs, turns, raw and misc from the pinned artifact; create reproducible aggregates and reconcile their joins/chronology (#248 and #252).
+3. **Exhaustive mechanics audit:** enumerate every mechanic-bearing path and distinct signature from historical data, current client, existing data references and Engine code; map all entries to supported / observed-only / inferred / unresolved / unsupported and build automated coverage checks.
+4. **Engine implementation:** audit all existing modules and tests, fix real gaps, implement supported mechanics, candidate legality/target/cost/consequence handling, uncertainty and safe abstention.
+5. **WPR and decision quality:** begin cohort/baseline/variance/leakage work immediately; progress fitting, calibration and evaluation as suitable data partitions arrive.
+6. **Browser integration:** improve the real adapter, installation surface, transport, actor/turn/permission guards, reconciliation, diagnostics, responsiveness and kill switch against existing fixtures and confirmed contracts.
+7. **Repository and automation reliability:** audit duplicate/source-of-truth structure; clean safely; split long machine work; make all analyses deterministic, restartable and selectively retryable (#254).
 
-No workstream waits for another to start. The work converges at integration and release criteria—not at a chain of ticket approvals.
+Every stream publishes usable intermediate outputs and consumes compatible results from other streams as soon as available. A missing source, one large partition, one incomplete report or one agent may delay only the exact dependent behavior. It may not stop independent mechanics discovery, existing-code audits, test development, baseline work, integration scaffolding, repo cleanup or other analysis.
+
+The project converges only when the final acceptance checklist is objectively satisfied. A stream or agent never self-declares the whole product finished because its local task, report, PR or phase is closed.
