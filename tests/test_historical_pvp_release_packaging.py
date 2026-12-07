@@ -116,6 +116,76 @@ class PackageReleaseTests(unittest.TestCase):
         (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return manifest
 
+    def test_uploaded_asset_metadata_requires_exact_server_sha256(self):
+        expected = [{
+            "name": "matches-part-00000.parquet",
+            "size": 1234,
+            "digest": "sha256:" + "a" * 64,
+        }]
+        actual = [{
+            "name": "matches-part-00000.parquet",
+            "size": 1234,
+            "digest": "sha256:" + "a" * 64,
+        }]
+        package.verify_uploaded_asset_metadata(expected, actual)
+
+    def test_uploaded_asset_metadata_rejects_missing_null_and_malformed_digests(self):
+        expected = [{
+            "name": "manifest.json",
+            "size": 200,
+            "digest": "sha256:" + "b" * 64,
+        }]
+        invalid_actual = [
+            {"name": "manifest.json", "size": 200},
+            {"name": "manifest.json", "size": 200, "digest": None},
+            {"name": "manifest.json", "size": 200, "digest": "sha256:not-a-digest"},
+            {"name": "manifest.json", "size": 200, "digest": ""},
+        ]
+        for actual in invalid_actual:
+            with self.subTest(actual=actual):
+                with self.assertRaisesRegex(ValueError, "SHA-256 is missing or malformed"):
+                    package.verify_uploaded_asset_metadata(expected, [actual])
+
+    def test_uploaded_asset_metadata_rejects_digest_and_size_mismatches(self):
+        expected = [{
+            "name": "coverage_report.md",
+            "size": 300,
+            "digest": "sha256:" + "c" * 64,
+        }]
+        wrong_digest = [{
+            "name": "coverage_report.md",
+            "size": 300,
+            "digest": "sha256:" + "d" * 64,
+        }]
+        with self.assertRaisesRegex(ValueError, "GitHub asset digest mismatch"):
+            package.verify_uploaded_asset_metadata(expected, wrong_digest)
+
+        wrong_size = [{
+            "name": "coverage_report.md",
+            "size": 301,
+            "digest": "sha256:" + "c" * 64,
+        }]
+        with self.assertRaisesRegex(ValueError, "size mismatch"):
+            package.verify_uploaded_asset_metadata(expected, wrong_size)
+
+    def test_uploaded_asset_metadata_rejects_inventory_mismatch_and_duplicates(self):
+        expected = [
+            {"name": "a.json", "size": 10, "digest": "sha256:" + "a" * 64},
+            {"name": "b.json", "size": 20, "digest": "sha256:" + "b" * 64},
+        ]
+        missing_asset = [{
+            "name": "a.json", "size": 10, "digest": "sha256:" + "a" * 64,
+        }]
+        with self.assertRaisesRegex(ValueError, "names do not match"):
+            package.verify_uploaded_asset_metadata(expected, missing_asset)
+
+        duplicated_asset = [
+            {"name": "a.json", "size": 10, "digest": "sha256:" + "a" * 64},
+            {"name": "a.json", "size": 10, "digest": "sha256:" + "a" * 64},
+        ]
+        with self.assertRaisesRegex(ValueError, "duplicated"):
+            package.verify_uploaded_asset_metadata(expected, duplicated_asset)
+
     def test_accepts_complete_unverified_timestamp_semantics_without_utc_inference(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "source"

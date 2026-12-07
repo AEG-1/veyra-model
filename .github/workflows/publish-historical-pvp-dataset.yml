@@ -121,7 +121,7 @@ jobs:
           test "${#files[@]}" -gt 0
           gh release upload "$RELEASE_TAG" "${files[@]}"
 
-      - name: Verify uploaded release names, sizes and server digests
+      - name: Verify uploaded release names, sizes and server SHA-256 digests
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -130,32 +130,26 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RELEASE_JSON"
           python - <<'PY'
-          import hashlib, json, os
+          import json, os, sys
           from pathlib import Path
-
-          def sha256(path):
-              digest = hashlib.sha256()
-              with path.open("rb") as stream:
-                  for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-                      digest.update(chunk)
-              return digest.hexdigest()
+          sys.path.insert(0, "scripts/historical_pvp_corpus")
+          from package_release import sha256_file, verify_uploaded_asset_metadata
 
           root = Path(os.environ["PACKAGE_DIR"])
-          release = json.loads(Path(os.environ["RELEASE_JSON"]).read_text())
-          expected = {}
-          for path in root.rglob("*"):
-              if path.is_file():
-                  digest = sha256(path)
-                  expected[path.name] = (path.stat().st_size, "sha256:" + digest)
-          actual = {item["name"]: item for item in release["assets"]}
-          if set(actual) != set(expected):
-              raise SystemExit("Release asset names do not match the locally packaged set")
-          for name, (size, digest) in expected.items():
-              if actual[name]["size"] != size:
-                  raise SystemExit(f"Release asset size mismatch: {name}")
-              if actual[name].get("digest") and actual[name]["digest"] != digest:
-                  raise SystemExit(f"GitHub asset digest mismatch: {name}")
-          print(f"Verified {len(expected)} release assets and their sizes/digests")
+          release = json.loads(Path(os.environ["RELEASE_JSON"]).read_text(encoding="utf-8"))
+          expected = [
+              {
+                  "name": path.name,
+                  "size": path.stat().st_size,
+                  "digest": "sha256:" + sha256_file(path),
+              }
+              for path in sorted(root.rglob("*"))
+              if path.is_file()
+          ]
+          verify_uploaded_asset_metadata(expected, release.get("assets"))
+          print(
+              f"Verified {len(expected)} release assets: exact names, sizes and server SHA-256 digests"
+          )
           PY
 
       - name: Revalidate exact WP A receipt before public release

@@ -22,6 +22,50 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def verify_uploaded_asset_metadata(
+    expected_assets: list[dict[str, Any]],
+    actual_assets: Any,
+) -> None:
+    """Fail closed unless every uploaded asset has the exact locally computed SHA-256."""
+    if not isinstance(expected_assets, list) or not isinstance(actual_assets, list):
+        raise ValueError("Expected and uploaded release asset inventories must be lists")
+
+    def index_assets(items: list[dict[str, Any]], label: str) -> dict[str, dict[str, Any]]:
+        indexed: dict[str, dict[str, Any]] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError(f"{label} release asset entry is invalid")
+            name = item.get("name")
+            if not isinstance(name, str) or not name or name in indexed:
+                raise ValueError(f"{label} release asset names are missing, invalid or duplicated")
+            indexed[name] = item
+        return indexed
+
+    expected_by_name = index_assets(expected_assets, "Local")
+    actual_by_name = index_assets(actual_assets, "Uploaded")
+    if set(actual_by_name) != set(expected_by_name):
+        raise ValueError("Release asset names do not match the locally packaged set")
+
+    digest_pattern = re.compile(r"sha256:[0-9a-f]{64}")
+    for name, expected in expected_by_name.items():
+        expected_size = expected.get("size")
+        expected_digest = expected.get("digest")
+        actual = actual_by_name[name]
+        actual_size = actual.get("size")
+        actual_digest = actual.get("digest")
+
+        if type(expected_size) is not int or expected_size < 0:
+            raise ValueError(f"Local release asset metadata is invalid: {name}")
+        if type(actual_size) is not int or actual_size != expected_size:
+            raise ValueError(f"Release asset size mismatch: {name}")
+        if not isinstance(expected_digest, str) or not digest_pattern.fullmatch(expected_digest):
+            raise ValueError(f"Local release asset SHA-256 is invalid: {name}")
+        if not isinstance(actual_digest, str) or not digest_pattern.fullmatch(actual_digest):
+            raise ValueError(f"Uploaded release asset SHA-256 is missing or malformed: {name}")
+        if actual_digest != expected_digest:
+            raise ValueError(f"GitHub asset digest mismatch: {name}")
+
+
 def safe_file(root: Path, relative: str) -> Path:
     candidate = (root / relative).resolve()
     if root.resolve() not in candidate.parents or not candidate.is_file():
