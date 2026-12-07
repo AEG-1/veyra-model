@@ -78,7 +78,7 @@ function finiteInteger(value, path, min = 0) {
 function strictPositiveSafeInteger(value, path, code = 'GAME_CLIENT_ACTION_MATCH_ID_INVALID') {
   const number = typeof value === 'number'
     ? value
-    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
   if (!Number.isSafeInteger(number) || number <= 0) {
     fail(code, `${path} must be a positive safe integer`, { path, value, valueType: typeof value });
   }
@@ -146,7 +146,7 @@ function resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatc
 function strictObservedNonNegativeInteger(value, path) {
   const number = typeof value === 'number'
     ? value
-    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
   if (!Number.isSafeInteger(number) || number < 0) {
     fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', `${path} is not an explicit nonnegative safe-integer cost`, {
       path, value, valueType: typeof value
