@@ -66,7 +66,8 @@ This record does not authorize Phase 1 source implementation, Phase 2 corpus con
 
 Phase 0 remains **INCOMPLETE** until the owner has:
 
-1. Made all five §3 product-surface decisions explicit (or explicitly deferred individual items).\n2. Confirmed product success outcomes and the R508/modular baseline disposition, or explicitly deferred individual items.
+1. Made all five §3 product-surface decisions explicit (or explicitly deferred individual items).
+2. Confirmed product success outcomes and the R508/modular baseline disposition, or explicitly deferred individual items.
 3. Approved the evidence/authority terminology and contributor agreement.
 4. Reconciled the skill-book provenance with the attributable original source or explicitly recorded the remaining source-lineage limit.
 5. Approved this charter and had the accepted version linked from [Plan 07](../PLAN.md).
@@ -77,7 +78,9 @@ Phase 0 remains **INCOMPLETE** until the owner has:
 | Authorized actor / permission boundary | Pending |
 | Initial scope | Pending |
 | Autonomy level | Pending |
-| WPR value | Pending |\n| Product success outcomes | Pending |\n| R508 / modular disposition | Pending |
+| WPR value | Pending |
+| Product success outcomes | Pending |
+| R508 / modular disposition | Pending |
 | Evidence/authority agreement | Drafted; owner approval pending |
 | Skill-book source lineage | Repository trace complete; original source evidence pending |
 | Owner charter approval | Pending |
