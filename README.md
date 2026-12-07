@@ -4,7 +4,7 @@ VEYRA is a browser userscript for autonomous, evidence-based decisions by the au
 
 ## Team and current work
 
-The team is Tech Lead **AEG-1** and three persistent workers: WerewuIf (historical evidence), replithater (turn/state and mechanics), and dusk-wolf (current-client capture). These are context anchors, not silos. AEG-1 coordinates and contributes directly but is not a task-start gate; workers continue when the lead or another worker is unavailable.
+The team is Tech Lead **AEG-1** and three persistent workers. Their current focus areas are starting points, not permanent jobs or silos. After each accepted deliverable, each person selects the next unfulfilled, unowned requirement in the Plan; no one stops at the first ticket. [AGENT_PROMPTS.md](AGENT_PROMPTS.md) contains the first-use and reusable continuation prompt for every role.
 
 [AGENTS.md](AGENTS.md) explains how to start and resume work. [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. Current work threads are [#152](https://github.com/AEG-1/veyra-model/issues/152), [PR #248](https://github.com/AEG-1/veyra-model/pull/248), [#252](https://github.com/AEG-1/veyra-model/issues/252) and shared automation work [#254](https://github.com/AEG-1/veyra-model/issues/254). Workers may contribute across all areas; claim useful work rather than waiting for reassignment.
 

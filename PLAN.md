@@ -46,9 +46,9 @@ The stages below describe the capabilities VEYRA must deliver, not a serial appr
 
 ### Current primary work
 
-The three workers have one clear primary focus each:
+The three workers have one initial focus each:
 
-| Primary focus | Current thread | Initial result |
+| Initial focus | Starting thread | First useful result |
 |---|---|---|
 | Current-client source and capture | [#152](https://github.com/AEG-1/veyra-model/issues/152) | Actual permitted capture-source evidence and sanitized state/API shapes |
 | Historical match/log evidence | [PR #248](https://github.com/AEG-1/veyra-model/pull/248) | Reproducible match/log aggregates, joins and mechanics observations |
@@ -207,7 +207,36 @@ For each deliverable, keep one primary owner and one canonical branch/PR. Other 
 
 ## 5. Work execution rules — no task avoidance
 
+### Starting assignments are not permanent roles or the full backlog
+
+The three worker threads in §3 and the immediate focus in §11 are starting assignments only. They are not exclusive silos, permanent job descriptions, or the complete list of product work. A worker does not stop, wait for reassignment, or declare their role finished when the starting ticket closes. The Tech Lead may also take or hand off any engineering slice. Anyone may continue into another unowned area when that is the best use of capacity.
+
+### Definition of done
+
+A deliverable is done only against its own acceptance criteria and the applicable requirements in §§1–2 and §10:
+
+- **Code/product work:** intended behavior is implemented in the maintained path; focused positive, negative, boundary and relevant regression tests cover it; relevant exact-head checks pass; limitations are stated; and the PR is merged before the change is called shipped. A report, open PR, green preflight or issue closure alone is not completion.
+- **Historical/data work:** exact existing input/artifact identity and code head are recorded; a reproducible query/script produces a real-data result with denominators/row counts; outputs are aggregate-only and privacy-safe; unknowns and limitations are stated. Synthetic tests do not complete a real-data claim.
+- **Current-client capture:** only a positive receipt from the currently approved workflow satisfies a current-client evidence claim. A pre-auth 403/no-form receipt is a blocker record, not successful capture. No permission or route expansion is implied.
+- **WPR/decision quality:** reproducible leak-safe evaluation, appropriate holdouts, named baselines, sample sizes, uncertainty and calibration/decision metrics are required for qualification; a model fit or synthetic score alone is not enough.
+- **Blocked work:** block only the exact dependent claim. Record the missing fact, one sanitized reproduction, next permitted alternative and independent work continuing. Do not mark the whole lane blocked or finished.
+
+Independent review is required only where the Plan, risk or protected integration explicitly requires it. Record the reviewed head/artifact. Do not turn routine edits into another approval ceremony. The project itself is complete only when every applicable §10 item is satisfied.
+
+### What happens after a deliverable is done
+
+After each accepted deliverable—or when one subtask is blocked—repeat this short loop:
+
+1. Look at unchecked items in §10 and the relevant Stage A–F requirements. Preserve the full product finish line; do not invent goals or shrink it.
+2. Check current #148 and only the relevant active issue/PR, branch head, checks and artifacts. Avoid broad branch archaeology, rereading old comment chains or re-verifying unrelated work.
+3. Pick the highest-impact requirement that is **unfulfilled, unowned and actionable now**. Prefer work that uses existing code/data and advances the release path. A live-capture blocker does not outrank independent Engine, WPR, adapter, test or analysis work that can move.
+4. Continue in the existing canonical thread when it fits. Add a concise #148 entry only if the slice has no visible owner/thread; create a new issue only for genuinely distinct work needing its own history.
+5. Implement a coherent slice, run its relevant checks once after the batch settles, publish the concrete result/handoff, and repeat.
+
+If the next task is not obvious, do a targeted gap check against §10 and the relevant existing implementation/tests. Do not build another board, status system, registry, prompt set or workflow just to create activity.
+
 Every substantial piece of work must end in a concrete result: merged code, reproducible analysis, tested fix, usable source/evidence artifact or a precisely documented external blocker with the next permitted action.
+
 
 - Start from the product outcome and current evidence. Do not start by creating a new issue, plan, status file, branch or hash ledger.
 - Investigate and implement in the existing canonical thread. Open a new issue only for genuinely distinct work that cannot be tracked clearly in #148 or an active implementation thread.
@@ -216,7 +245,8 @@ Every substantial piece of work must end in a concrete result: merged code, repr
 - Do not mark a task complete because a PR was opened, a workflow started, a hash was recorded, documentation was rewritten or a status comment was posted.
 - A blocker must state: the exact operation attempted, the sanitized observed result, why the next obvious attempt is not valid, the best alternative being pursued, and which independent work continues. Do not repeatedly report the same blocker without new evidence.
 - If a required source is unavailable, try another permitted existing source, code path, artifact, replay, test fixture or cross-agent investigation. Do not invent access, bypass access controls or wait indefinitely.
-- Before Actions, state the new proof/artifact expected and what input/code changed since the last run. Run local checks first, batch related work, and never rerun an unchanged blocked live route merely to try another selector or line.
+- Before an expensive or live Actions run, know what new proof it should produce and what relevant input/code changed. Run focused local checks first, batch related changes, and run the relevant workflow once after the batch settles. Do not rerun unchanged routes, reconvert unchanged data, or rerun successful checks merely to refresh a run ID.
+- Use risk-based verification: prove the changed behavior and important boundaries. Do not repeat checks for every intermediate line, hash every document, rescan unrelated data or rerun the whole repository for a narrow change. Expand verification only when failure or real risk justifies it.
 - A skipped job is `NOT_APPLICABLE` only when its inputs were not affected; it is not a pass or completion for an active deliverable. Synthetic tests validate code but do not complete a real-data analysis.
 - When one agent finishes its current deliverable or a dependent subtask is blocked, it immediately selects the next unblocked high-value contribution or helps another agent. Ticket closure or a blocker is not permission to stop contributing.
 - Keep changes coherent and reviewable. Do not fragment one implementation into serial branches/PRs solely to create task boundaries.
@@ -266,6 +296,14 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 9. **Preserve required protection.** Keep one independent review and the required code checks for protected `main`. Do not weaken branch protection to save time; make irrelevant jobs skip rather than removing real integrity checks.
 10. **Real-data evidence.** A deliverable whose purpose is analysis of an existing artifact must include an actual artifact-backed result on its exact code head: a full run or a deterministic bounded real-data partition. Synthetic fixtures alone are not corpus validation. Run the full aggregate once after the implementation/partitions settle, then reuse it while inputs remain unchanged.
 11. **Skip semantics.** A skipped job is not a pass. State whether it is `NOT_APPLICABLE` because inputs were unchanged, `NOT_RUN`, or `BLOCKED`; never present a skipped Parquet/capture job as completed evidence.
+
+### Push, PR and review flow
+
+- Push coherent commits to the canonical feature branch when the account has permission. Do not push directly to protected `main`; integrate through a PR.
+- The main ruleset inspected on 2026-12-07 requires a PR and the `Repository preflight` plus `R508 modular integrity, builds and smoke tests` checks. Its configured approving-review count is **zero**; it does not require one approval per commit, code-owner approval or last-push approval. The extra-approval rule is scoped to unattributed Copilot changes, not a general approval gate.
+- Do not wait for the Tech Lead to approve routine feature-branch commits. Request substantive peer review at a coherent deliverable boundary when risk or the Plan requires it. Any independent review explicitly required by acceptance criteria still applies.
+- New commits dismiss stale reviews under the current ruleset. Batch related work before requesting final review; avoid changing an already-reviewed diff unless fixing a real issue.
+- If a feature-branch push is rejected, inspect the exact error and distinguish account permission, branch protection and workflow approval. Do not retry blindly, push to `main`, or turn an unexplained rejection into a project-wide blocker.
 
 ### Hash and identity policy
 
@@ -347,7 +385,9 @@ The project is complete only when all of these are true:
 
 Until these conditions are met, the project remains in progress. Do not relabel an incomplete product as complete because a work package, report, PR or phase has closed.
 
-## 11. Immediate execution focus
+## 11. Initial execution focus (not permanent assignments or a stop condition)
+
+These threads give each worker a starting point. They do not replace the full §10 checklist or limit later work. Once their current acceptance criteria are met, each person immediately follows the next-work loop in §5.
 
 The immediate independent work is:
 

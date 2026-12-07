@@ -8,7 +8,9 @@ Start with [AGENTS.md](AGENTS.md) for the team's working arrangement and [PLAN.m
 - Add focused tests for changed behavior, including negative and boundary cases. Validate the exact pushed head; a skipped job is not a pass. Data-analysis deliverables require an actual pinned-artifact result, not only synthetic tests.
 - For research/data work, provide a reproducible script or query, source/artifact identity, useful denominators and sanitized outputs. Preserve unknowns instead of guessing.
 - Generate build outputs through the project's generator. Do not hand-edit generated files or rerun expensive jobs for unchanged inputs.
-- Make related changes together and push one coherent deliverable. Use change-aware CI and retry only failed work.
+- Make related changes together and push one coherent deliverable to its canonical feature branch when permissions allow; never push directly to protected `main`.
+- The current main ruleset requires a PR and two status checks but zero approving reviews. Do not create an approval gate for every feature-branch commit; request meaningful review at the coherent deliverable boundary. Re-check the live ruleset if GitHub reports a real rejection or policy change.
+- A ticket is complete only against its scoped Plan requirements and concrete evidence. After it is accepted, continue to the next unfulfilled, unowned requirement; do not stop at the initial role ticket.
 
 ## Evidence and safety
 
