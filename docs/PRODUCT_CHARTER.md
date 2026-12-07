@@ -70,4 +70,4 @@ Routine worker tasks do not need another owner opt-in, owner-only actor allowlis
 | Catalogue comparison | 43 definitions match; 83 base vs 87 catalogue memberships |
 | Product decision | Approved 2026-12-07 |
 
-The current execution and worker responsibilities are in [Operating Plan 07](../PLAN.md) and [Current work status](../work/STATUS.md). This charter is not a task-start gate.
+The standing product objective and operating rules are in [Operating Plan 07](../PLAN.md). The live task queue and READY/BLOCKED/COMPLETE handoff point are in the [shared dispatch backlog #148](https://github.com/AEG-1/veyra-model/issues/148); [Current work status](../work/STATUS.md) is only a short snapshot. This charter is not a task-start gate.
