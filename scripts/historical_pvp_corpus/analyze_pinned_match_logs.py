@@ -3,8 +3,8 @@
 
 This reads the original_json column from the already-converted, independently
 lineage-verified artifact. Match IDs are transient in-memory join keys and are
-never emitted. Event-kind and result strings are mapped through fixed safe
-categories; unrecognized strings are redacted.
+never emitted. Event-kind strings are mapped through fixed safe categories;
+result and winner values are reduced to presence/type states only.
 """
 from __future__ import annotations
 
@@ -28,13 +28,13 @@ SAFE_MODES = {"solo", "team"}
 
 EVENT_KIND_MAP = {
     "attack": "attack", "damage": "damage", "heal": "heal",
-    "effect": "effect", "apply": "effect_apply", "applied": "effect_apply",
+    "effect": "effect", 
     "effect_apply": "effect_apply", "effect_applied": "effect_apply",
-    "apply_effect": "effect_apply", "tick": "effect_tick",
+    "apply_effect": "effect_apply", 
     "effect_tick": "effect_tick", "tick_effect": "effect_tick",
-    "expire": "effect_expire", "expired": "effect_expire",
+    
     "effect_expire": "effect_expire", "expire_effect": "effect_expire",
-    "clear": "effect_clear", "cleared": "effect_clear",
+    
     "effect_clear": "effect_clear", "clear_effect": "effect_clear",
     "revive": "revive", "death": "death", "shield": "shield",
     "buff": "buff", "debuff": "debuff", "resource": "resource",
@@ -75,6 +75,17 @@ def sha256_file(path: Path) -> str:
 
 def is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def exact_integer(value: Any) -> int | None:
+    """Accept exact integer values only; never truncate counters or turn numbers."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
 
 
 def path_value(mapping: Any, dotted_path: str) -> tuple[bool, Any]:
@@ -212,11 +223,11 @@ def aggregate_match_log_records(
             duplicate_summary_ids += 1
             continue
 
-        logs_seen = data.get("logsSeen")
-        last_turn = data.get("lastTurnNo")
+        logs_seen = exact_integer(data.get("logsSeen"))
+        last_turn = exact_integer(data.get("lastTurnNo"))
         summaries[match_id] = {
-            "logs_seen": int(logs_seen) if is_number(logs_seen) else None,
-            "last_turn": int(last_turn) if is_number(last_turn) else None,
+            "logs_seen": logs_seen,
+            "last_turn": last_turn,
         }
 
     per_match_logs: dict[str, dict[str, Any]] = {}
@@ -244,16 +255,14 @@ def aggregate_match_log_records(
             match_stats = per_match_logs.setdefault(match_id, new_match_log_stats())
             match_stats["logs"] += 1
 
-        log_id = data.get("logId")
-        turn_no = data.get("turnNo")
+        log_id = exact_integer(data.get("logId"))
+        turn_no = exact_integer(data.get("turnNo"))
         if match_stats is not None:
-            if is_number(log_id):
-                log_id = int(log_id) if float(log_id).is_integer() else float(log_id)
+            if log_id is not None:
                 if match_stats["last_log_id"] is not None and log_id <= match_stats["last_log_id"]:
                     match_stats["source_order_nonincreasing_steps"] += 1
                 match_stats["last_log_id"] = log_id
-            if is_number(turn_no):
-                turn_no = int(turn_no) if float(turn_no).is_integer() else float(turn_no)
+            if turn_no is not None:
                 if match_stats["max_turn"] is None or turn_no > match_stats["max_turn"]:
                     match_stats["max_turn"] = turn_no
 
@@ -423,7 +432,7 @@ def aggregate_match_log_records(
         "formula_effect_value_types": serialize_counter(formula_effect_types),
         "limitations": [
             "Match IDs are transient join keys and are never serialized.",
-            "Event-kind and result strings are mapped to fixed safe categories; unrecognized strings are redacted.",
+            "Event-kind strings are mapped to fixed safe categories; result and winner values are represented only by presence/type states.",
             "HP/shield deltas are binned and raw values are never emitted.",
             "Log-ID monotonicity is measured in source-row order and does not establish canonical cursor semantics.",
             "Lifecycle output is category co-occurrence only and does not bind apply/tick/expire/clear to the same effect identity.",
