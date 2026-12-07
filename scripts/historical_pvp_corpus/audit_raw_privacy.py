@@ -114,13 +114,17 @@ def key_category(key: str, path: str) -> str | None:
         return "match_or_session_identifier"
     if normalized in {"username", "user", "opp", "opponent"}:
         return "participant_label_or_identifier"
-    participant_context = any(
-        marker in path.casefold()
-        for marker in (
-            "roster", "player", "players_by_num", "actor", "target", "me",
-            "turn", "units", "team", "teams", "opponent", "ally", "enemy",
-        )
-    )
+    # Context is structural: match whole sanitized path segments, never
+    # substrings such as "me" inside "metadata" or "some_metadata".
+    participant_segments = frozenset({
+        "roster", "player", "players", "players_by_num", "actor", "target",
+        "me", "turn", "units", "team", "teams", "opponent", "ally", "enemy",
+    })
+    path_segments = {
+        segment[:-2] if segment.endswith("[]") else segment
+        for segment in path.casefold().split(".")
+    }
+    participant_context = not path_segments.isdisjoint(participant_segments)
     if normalized == "name" and participant_context:
         return "participant_label_or_identifier"
     if normalized in {"key", "id"} and participant_context:
