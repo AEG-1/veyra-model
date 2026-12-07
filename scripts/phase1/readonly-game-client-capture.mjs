@@ -826,172 +826,215 @@ async function runSelfTest() {
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 2, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 1, method: 'GET' }]).allow, false);
 
-  const workflowText = await fs.readFile(new URL('../../.github/workflows/phase1-readonly-client-capture.yml', import.meta.url), 'utf8');
-  const workflowGate = validateWorkflowGate(workflowText);
+  const ownerWorkflowText = await fs.readFile(
+    new URL('../../.github/workflows/phase1-readonly-client-capture.yml', import.meta.url), 'utf8'
+  );
+  const collaboratorWorkflowText = await fs.readFile(
+    new URL('../../.github/workflows/phase1-collaborator-capture.yml', import.meta.url), 'utf8'
+  );
+  const reusableWorkflowText = await fs.readFile(
+    new URL('../../.github/workflows/phase1-readonly-capture-reusable.yml', import.meta.url), 'utf8'
+  );
+  const workflowGate = validateWorkflowGate(
+    ownerWorkflowText,
+    collaboratorWorkflowText,
+    reusableWorkflowText
+  );
   assert.equal(workflowGate.allow, true);
-  assert.equal(workflowGate.dispatchOnly, true);
-  assert.equal(workflowGate.authorizedMainGate, true);
-  assert.equal(workflowGate.oneTimeDelegationCheck, true);
-  assert.equal(workflowGate.delegationHistoryPermission, true);
+  assert.equal(workflowGate.ownerDispatchOnly, true);
+  assert.equal(workflowGate.ownerMainGate, true);
+  assert.equal(workflowGate.ownerReusableCall, true);
+  assert.equal(workflowGate.collaboratorDispatchOnly, true);
+  assert.equal(workflowGate.collaboratorMainGate, true);
+  assert.equal(workflowGate.collaboratorReusableCall, true);
+  assert.equal(workflowGate.reusableCalledOnly, true);
+  assert.equal(workflowGate.authorizationBeforeCredentials, true);
+  assert.equal(workflowGate.authorizationUsesCallerWorkflowRef, true);
+  assert.equal(workflowGate.authorizationCommand, true);
+  assert.equal(workflowGate.noMutableHistoryLedger, true);
 
   const ownerMainDispatch = {
+    authorizationMode: 'owner',
     eventName: 'workflow_dispatch',
     actor: 'AEG-1',
     triggeringActor: 'AEG-1',
-    ref: 'refs/heads/main'
-  };
-  assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    runAttempt: 3,
+    ref: 'refs/heads/main',
+    workflowRef: OWNER_CAPTURE_WORKFLOW_REF,
+    runNumber: '12',
+    runAttempt: '3',
     captureBattlePage: true
-  }), true, 'owner retains the separately authorized battle-page opt-in');
+  };
+  assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true,
+    'owner retains main dispatch, rerun and separate battle-page opt-in');
 
   for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
-    assert.equal(isAuthorizedCaptureContext({
-      ...ownerMainDispatch,
+    const firstDelegatedDispatch = {
+      authorizationMode: 'collaborator',
+      eventName: 'workflow_dispatch',
       actor: collaborator,
       triggeringActor: collaborator,
+      ref: 'refs/heads/main',
+      workflowRef: COLLABORATOR_CAPTURE_WORKFLOW_REF,
+      runNumber: '1',
+      runAttempt: '1',
       captureBattlePage: false
-    }), true, 'first collaborator dispatch must be allowed for ' + collaborator);
+    };
+    assert.equal(isAuthorizedCaptureContext(firstDelegatedDispatch), true,
+      'first delegated workflow run must be allowed for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
-      ...ownerMainDispatch,
-      actor: collaborator,
-      triggeringActor: collaborator,
-      captureBattlePage: false,
-      runAttempt: 2
-    }), false, 'collaborator rerun must be denied for ' + collaborator);
+      ...firstDelegatedDispatch,
+      runNumber: '2'
+    }), false,
+    'a new run must be denied even when the prior run record has been deleted for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
-      ...ownerMainDispatch,
-      actor: collaborator,
-      triggeringActor: collaborator,
-      captureBattlePage: false,
-      priorDelegatedCaptureRuns: 1
-    }), false, 'a second delegated capture must be denied for ' + collaborator);
+      ...firstDelegatedDispatch,
+      runAttempt: '2'
+    }), false, 'collaborator reruns must be denied for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
-      ...ownerMainDispatch,
-      actor: collaborator,
-      triggeringActor: collaborator,
+      ...firstDelegatedDispatch,
       captureBattlePage: true
     }), false, 'collaborator battle-page opt-in must be denied for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
-      ...ownerMainDispatch,
-      actor: collaborator,
-      triggeringActor: collaborator
+      ...firstDelegatedDispatch,
+      captureBattlePage: undefined
     }), false, 'missing battle-page input must fail closed for ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...firstDelegatedDispatch,
+      workflowRef: OWNER_CAPTURE_WORKFLOW_REF
+    }), false, 'the owner workflow cannot be used as a collaborator entry point');
   }
 
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
+    authorizationMode: 'collaborator',
     actor: 'unknown-collaborator',
     triggeringActor: 'unknown-collaborator',
+    workflowRef: COLLABORATOR_CAPTURE_WORKFLOW_REF,
+    runNumber: '1',
+    runAttempt: '1',
     captureBattlePage: false
   }), false, 'unlisted collaborators must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'replithater',
-    captureBattlePage: false
-  }), false, 'collaborator rerun of owner-originated run must be denied');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
+    authorizationMode: 'collaborator',
     actor: 'replithater',
-    triggeringActor: 'AEG-1',
+    triggeringActor: 'dusk-wolf',
+    workflowRef: COLLABORATOR_CAPTURE_WORKFLOW_REF,
+    runNumber: '1',
+    runAttempt: '1',
     captureBattlePage: false
-  }), false, 'owner rerun of collaborator-originated run must be denied');
+  }), false, 'triggering actor must match the original actor');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    ref: 'refs/heads/work/unreviewed',
-    captureBattlePage: false
-  }), false, 'capture from an unreviewed ref must be denied');
+    authorizationMode: 'owner',
+    actor: 'replithater',
+    triggeringActor: 'replithater',
+    workflowRef: COLLABORATOR_CAPTURE_WORKFLOW_REF
+  }), false, 'a collaborator cannot claim the owner authorization mode');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
+    authorizationMode: 'collaborator',
+    workflowRef: 'AEG-1/veyra-model/.github/workflows/phase1-collaborator-capture.yml@refs/heads/work/unreviewed',
+    actor: 'WerewuIf',
+    triggeringActor: 'WerewuIf',
+    runNumber: '1',
+    runAttempt: '1',
+    captureBattlePage: false
+  }), false, 'the delegated caller must be the reviewed main-branch workflow');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    authorizationMode: 'collaborator',
+    actor: 'WerewuIf',
+    triggeringActor: 'WerewuIf',
+    runNumber: '1',
+    runAttempt: '1',
+    captureBattlePage: false,
     eventName: 'push',
-    captureBattlePage: false
+    workflowRef: COLLABORATOR_CAPTURE_WORKFLOW_REF
   }), false, 'non-dispatch events must be denied');
 
-  const freshDelegationHistory = {
-    WerewuIf: {
-      total_count: 1,
-      workflow_runs: [{ id: 9001, actor: { login: 'WerewuIf' }, event: 'workflow_dispatch', head_branch: 'main' }]
-    },
-    replithater: { total_count: 0, workflow_runs: [] },
-    'dusk-wolf': { total_count: 0, workflow_runs: [] }
-  };
-  assert.equal(isSingleUseDelegationAvailable({
-    actor: 'WerewuIf',
-    currentRunId: 9001,
-    runsByActor: freshDelegationHistory
-  }), true, 'the only matching collaborator run must be the current run');
-  assert.equal(isSingleUseDelegationAvailable({
-    actor: 'replithater',
-    currentRunId: 9002,
-    runsByActor: {
-      ...freshDelegationHistory,
-      replithater: {
-        total_count: 1,
-        workflow_runs: [{ id: 9002, actor: { login: 'replithater' }, event: 'workflow_dispatch', head_branch: 'main' }]
-      }
-    }
-  }), false, 'a prior collaborator dispatch must consume the shared delegation');
-  assert.equal(isSingleUseDelegationAvailable({
-    actor: 'WerewuIf',
-    currentRunId: 9001,
-    runsByActor: {
-      ...freshDelegationHistory,
-      'dusk-wolf': {
-        total_count: 1,
-        workflow_runs: [{ id: 8999, actor: { login: 'dusk-wolf' }, event: 'workflow_dispatch', head_branch: 'main' }]
-      }
-    }
-  }), false, 'a different collaborator cannot reuse an already-consumed delegation');
-  assert.equal(isSingleUseDelegationAvailable({
-    actor: 'WerewuIf',
-    currentRunId: 9001,
-    runsByActor: { ...freshDelegationHistory, replithater: undefined }
-  }), false, 'missing workflow history must fail closed');
-  assert.equal(isSingleUseDelegationAvailable({
-    actor: 'WerewuIf',
-    currentRunId: 9001,
-    runsByActor: {
-      ...freshDelegationHistory,
-      WerewuIf: {
-        total_count: 1,
-        workflow_runs: [{ id: 9001, actor: { login: 'WerewuIf' }, event: 'workflow_dispatch', head_branch: 'work/unreviewed' }]
-      }
-    }
-  }), false, 'the current run must be a main-branch dispatch by the collaborator');
+  const bypassedOwnerGate = ownerWorkflowText.replace(
+    "github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1'",
+    "github.actor != 'AEG-1'"
+  );
+  assert.equal(validateWorkflowGate(
+    bypassedOwnerGate, collaboratorWorkflowText, reusableWorkflowText
+  ).allow, false, 'owner workflow must remain owner-only');
 
-  const bypassedTriggerGate = workflowText.replace(
-    'github.triggering_actor == github.actor && github.run_attempt == 1',
-    'github.run_attempt == 1'
+  const bypassedTriggerGate = collaboratorWorkflowText.replace(
+    'github.actor == github.triggering_actor',
+    'github.actor != github.triggering_actor'
   );
-  assert.equal(validateWorkflowGate(bypassedTriggerGate).allow, false, 'collaborator runs must bind original and triggering actors');
-  const removedDelegationCheck = workflowText.replace(
-    'node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation',
-    'node scripts/phase1/readonly-game-client-capture.mjs'
-  );
-  assert.equal(validateWorkflowGate(removedDelegationCheck).allow, false, 'collaborator dispatch must enforce the shared one-time allowance');
-  const removedBattleInputGate = workflowText.replace(' && inputs.capture_battle_page != true', '');
-  assert.equal(validateWorkflowGate(removedBattleInputGate).allow, false, 'collaborator dispatch must remain unable to opt into battle-page capture');
-  const unboundBattleInput = workflowText.replace(
-    'VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}',
-    'VEYRA_CAPTURE_BATTLE_PAGE: false'
-  );
-  assert.equal(validateWorkflowGate(unboundBattleInput).allow, false, 'pre-credential check must bind the actual battle-page input');
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, bypassedTriggerGate, reusableWorkflowText
+  ).allow, false, 'collaborator workflow must bind original and triggering actors');
 
-  assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
+  const removedRunNumberGate = collaboratorWorkflowText.replace(
+    " && github.run_number == '1'",
+    ''
+  );
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, removedRunNumberGate, reusableWorkflowText
+  ).allow, false, 'collaborator workflow must bind its isolated first run number');
+
+  const removedAttemptGate = collaboratorWorkflowText.replace(
+    " && github.run_attempt == '1'",
+    ''
+  );
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, removedAttemptGate, reusableWorkflowText
+  ).allow, false, 'collaborator workflow must deny reruns');
+
+  const optedIntoBattlePage = collaboratorWorkflowText.replace(
+    'capture_battle_page: false',
+    'capture_battle_page: true'
+  );
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, optedIntoBattlePage, reusableWorkflowText
+  ).allow, false, 'collaborator workflow must remain lobby-only');
+
+  const removedAuthorizationCheck = reusableWorkflowText.replace(
+    'node scripts/phase1/readonly-game-client-capture.mjs --check-capture-authorization',
+    'node scripts/phase1/readonly-game-client-capture.mjs --self-test'
+  );
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, collaboratorWorkflowText, removedAuthorizationCheck
+  ).allow, false, 'reusable worker must verify the caller before credentials');
+
+  const authStepStart = reusableWorkflowText.indexOf(
+    '      - name: Verify caller identity and single-use authorization before credential access'
+  );
+  const captureStepStart = reusableWorkflowText.indexOf(
+    '      - name: Capture minimized current-client evidence'
+  );
+  assert.ok(authStepStart >= 0 && captureStepStart > authStepStart);
+  const authStepText = reusableWorkflowText.slice(authStepStart, captureStepStart);
+  const workflowWithoutAuthStep = reusableWorkflowText.slice(0, authStepStart) +
+    reusableWorkflowText.slice(captureStepStart);
+  const uploadStepStart = workflowWithoutAuthStep.indexOf('      - name: Upload sanitized evidence only');
+  assert.ok(uploadStepStart >= 0);
+  const lateAuthWorkflow = workflowWithoutAuthStep.slice(0, uploadStepStart) +
+    authStepText + workflowWithoutAuthStep.slice(uploadStepStart);
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, collaboratorWorkflowText, lateAuthWorkflow
+  ).allow, false, 'authorization must precede the credential-bearing capture step');
+
   assert.equal(workflowGate.exactPlaywrightPin, true);
   assert.equal(workflowGate.oneDayRetention, true);
   assert.equal(workflowGate.noFeatureMarker, true);
   assert.equal(workflowGate.immutableActionPins, true);
   assert.equal(workflowGate.checkoutCredentialsNotPersisted, true);
-  const mutableCheckout = workflowText.replace(
+  const mutableCheckout = reusableWorkflowText.replace(
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/checkout@v7'
   );
-  assert.equal(validateWorkflowGate(mutableCheckout).allow, false, 'credentialed workflow must reject mutable action tags');
-  const persistedCheckout = workflowText.replace('persist-credentials: false', 'persist-credentials: true');
-  assert.equal(validateWorkflowGate(persistedCheckout).allow, false, 'checkout credentials must not persist into later steps');
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, collaboratorWorkflowText, mutableCheckout
+  ).allow, false, 'capture workflow must reject mutable action tags');
+  const persistedCheckout = reusableWorkflowText.replace('persist-credentials: false', 'persist-credentials: true');
+  assert.equal(validateWorkflowGate(
+    ownerWorkflowText, collaboratorWorkflowText, persistedCheckout
+  ).allow, false, 'checkout credentials must not persist into later steps');
 
   const readGet = classifyRequestPolicy({
     origin: ORIGIN, method: 'GET', pathname: PVP_PATH,
