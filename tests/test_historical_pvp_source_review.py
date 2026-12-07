@@ -39,7 +39,7 @@ class FakeConverter:
 
 
 class SourceReviewHelperTests(unittest.TestCase):
-    def test_source_archive_pin_matches_workflow_and_is_full_sha256(self):
+    def test_source_archive_pin_is_bound_to_the_existing_parquet_privacy_input(self):
         workflow_path = ROOT / ".github" / "workflows" / "verify-historical-pvp-lineage.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
         digest = source_review.EXPECTED_ARCHIVE_SHA256
@@ -51,12 +51,13 @@ class SourceReviewHelperTests(unittest.TestCase):
             "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
         )
         self.assertEqual(source_review.EXPECTED_COMPRESSED_BYTES, 502_170_934)
-        self.assertIn(
-            f'echo "{digest}  $ARCHIVE" | sha256sum --check -',
-            workflow,
-        )
-        self.assertIn(
-            f'test "$(stat -c %s "$ARCHIVE")" = "{source_review.EXPECTED_COMPRESSED_BYTES}"',
+        self.assertIn("run-id: 47816824681", workflow)
+        self.assertIn("b517c73391f62faa79464558abb8dbaeb3dc956a", workflow)
+        self.assertIn("veyra-historical-pvp-v1", workflow)
+        self.assertIn("audit_raw_privacy.py", workflow)
+        self.assertNotIn("releases/download/dataset/ezyZip.zip", workflow)
+        self.assertNotIn(
+            "python scripts/historical_pvp_corpus/verify_lineage.py",
             workflow,
         )
 
