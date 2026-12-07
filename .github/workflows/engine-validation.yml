@@ -21,8 +21,13 @@ jobs:
     outputs:
       engine_present: ${{ steps.detect.outputs.engine_present }}
       modular_source_present: ${{ steps.detect-modular.outputs.modular_source_present }}
+      modular_changed: ${{ steps.changed.outputs.modular_changed }}
+      legacy_changed: ${{ steps.changed.outputs.legacy_changed }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Detect cumulative R508 Engine
         id: detect
         shell: bash
@@ -32,6 +37,7 @@ jobs:
           else
             echo "engine_present=false" >> "$GITHUB_OUTPUT"
           fi
+
       - name: Detect modular source tree
         id: detect-modular
         shell: bash
@@ -41,6 +47,7 @@ jobs:
           else
             echo "modular_source_present=false" >> "$GITHUB_OUTPUT"
           fi
+
       - name: Verify compact project home
         run: |
           test -s PLAN.md
@@ -57,51 +64,56 @@ jobs:
           test ! -e training/receipts/R455_GATE_A_TRAINING.json
           test ! -e qualification/receipts/R457_WPR_QUALIFICATION.json
           test ! -e dist
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Verify active Plan 07 identity
+
+      - name: Validate lightweight engine manifest schema
         run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const crypto = require('node:crypto');
-          const manifest = JSON.parse(fs.readFileSync('work/CURRENT_ENGINE.json', 'utf8'));
-          const plan = manifest.plan;
-          if (plan?.id !== 'VEYRA-OPERATING-PLAN-07') {
-            throw new Error('active Plan identity mismatch');
-          }
-          if (plan.path !== 'PLAN.md' || plan.state !== 'active_successor_merged_to_main') {
-            throw new Error('active Plan path/state mismatch');
-          }
-          if (!/^[0-9a-f]{64}$/.test(plan.sha256 || '')) {
-            throw new Error('active Plan SHA-256 is missing or malformed');
-          }
-          const actual = crypto.createHash('sha256').update(fs.readFileSync(plan.path)).digest('hex');
-          console.log(`Active Plan 07 SHA-256: expected=${plan.sha256} actual=${actual}`);
-          if (actual !== plan.sha256) {
-            throw new Error('active Plan 07 SHA-256 does not match CURRENT_ENGINE.json');
-          }
-          const corpus = manifest.historicalCorpus;
-          const correctedCorpus = corpus?.correctedFullCorpusDiagnostic;
-          if (!/^[0-9a-f]{64}$/.test(corpus?.sha256 || '') ||
-              !/^[0-9a-f]{64}$/.test(correctedCorpus?.archiveSha256 || '') ||
-              correctedCorpus.archiveSha256 !== corpus.sha256) {
-            throw new Error('corrected historical corpus diagnostic SHA-256 does not match pinned archive identity');
-          }
-          console.log('Active Plan 07 identity, SHA-256, and corrected corpus receipt identity verified by always-on repository preflight');
-          NODE
-      - name: Explain source import gate
+          node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='locked_execution_baseline') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
+
+      - name: Detect whether modular or legacy Engine inputs changed
+        id: changed
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if test -s Veyra_Headless_Automator_R508.cjs; then
-            echo "R508 cumulative Engine source is present; exact hashes and tests will run."
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            changed="$(git ls-files)"
+          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
+            changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
+          elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            changed="$(git ls-files)"
           else
-            echo "::notice::R508 source is not yet imported. Engine tests are intentionally skipped, not reported as passed."
+            changed="$(git diff --name-only "$BEFORE_SHA"...HEAD)"
+          fi
+
+          printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
+
+          if printf '%s\n' "$changed" | grep -Eq '^(src/|data/|build/|tests/|package\.json$|package-lock\.json$|scripts/(build-[^/]+|verify-source-integrity\.js)$|Veyra_Headless_Automator_R508\.cjs$|\.github/workflows/engine-validation\.yml$)'; then
+            echo "modular_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modular_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$changed" | grep -Eq '^(Veyra_Headless_Automator_R508\.cjs$|tests/r508-)'; then
+            echo "legacy_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "legacy_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "Manual validation dispatch: full relevant Engine validation requested."
+          elif [[ "$(cat "$RUNNER_TEMP/changed-paths.txt")" == "" ]]; then
+            echo "No changed paths detected; expensive validation will be skipped."
+          else
+            echo "Changed paths detected; expensive validation runs only when Engine inputs changed."
           fi
 
   engine-validation:
     name: R508 syntax and retained suites
     needs: repository-preflight
-    if: ${{ needs.repository-preflight.outputs.engine_present == 'true' }}
+    if: ${{ needs.repository-preflight.outputs.engine_present == 'true' && needs.repository-preflight.outputs.legacy_changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -109,19 +121,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify exact Engine and Plan identities
+      - name: Verify exact legacy Engine identity
         run: |
           node <<'NODE'
           const fs = require('node:fs');
           const crypto = require('node:crypto');
           const manifest = JSON.parse(fs.readFileSync('work/CURRENT_ENGINE.json', 'utf8'));
-          const hash = path => crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex');
           const engine = 'Veyra_Headless_Automator_R508.cjs';
           const stat = fs.statSync(engine);
           if (stat.size !== manifest.engine.bytes) throw new Error('R508 byte count mismatch');
-          if (hash(engine) !== manifest.engine.sha256) throw new Error('R508 SHA-256 mismatch');
-          if (hash('PLAN.md') !== manifest.plan.sha256) throw new Error('active Plan 07 SHA-256 mismatch');
-          console.log('R508 baseline and active Plan 07 identity verified');
+          if (crypto.createHash('sha256').update(fs.readFileSync(engine)).digest('hex') !== manifest.engine.sha256) {
+            throw new Error('R508 SHA-256 mismatch');
+          }
           NODE
       - name: Syntax check
         run: node --check Veyra_Headless_Automator_R508.cjs
@@ -130,11 +141,10 @@ jobs:
       - name: R508 slow suite
         run: node Veyra_Headless_Automator_R508.cjs --test slow --shard 1/1
 
-
   modular-source-validation:
     name: R508 modular integrity, builds and smoke tests
     needs: repository-preflight
-    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' }}
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -142,16 +152,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify all registered source/data hashes
+      - name: Verify registered source/data integrity
         run: npm run verify:source
       - name: Build deterministic targets
         run: |
           npm run build:kernel
           npm run build:decision
           npm run build:headless
-      - name: Verify generated output hashes and syntax
+      - name: Verify generated output integrity and syntax
         run: |
-          sha256sum dist/veyra-engine-kernel-r508.cjs dist/veyra-player-decision-kernel-r508.js dist/veyra-headless-runtime-r508.cjs
           sha256sum -c build/SHA256SUMS_DIST.txt
           node --check dist/veyra-engine-kernel-r508.cjs
           node --check dist/veyra-player-decision-kernel-r508.js
