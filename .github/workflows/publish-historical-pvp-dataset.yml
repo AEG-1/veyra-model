@@ -13,13 +13,14 @@ on:
         default: "historical-pvp-v1"
         type: string
       acceptance_ack:
-        description: "Type WP-A-ACCEPTED only after Issue #148 and the full-corpus report have been reviewed"
+        description: "Paste the exact WP-A receipt token from closed Issue #148: WP-A-ACCEPTED:<run_id>:<head_sha>:<manifest_sha256>:<coverage_report_sha256>"
         required: true
         type: string
 
 permissions:
   actions: read
   contents: write
+  issues: read
 
 concurrency:
   group: veyra-dataset-release-${{ inputs.source_run_id }}
@@ -33,22 +34,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Require explicit WP A acceptance acknowledgement
-        env:
-          ACCEPTANCE_ACK: ${{ inputs.acceptance_ack }}
-          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
-        run: |
-          test "$ACCEPTANCE_ACK" = "WP-A-ACCEPTED"
-          case "$SOURCE_RUN_ID" in
-            ''|*[!0-9]*) echo "source_run_id must be numeric" >&2; exit 1 ;;
-          esac
-
       - name: Verify source workflow run identity and conclusion
         id: verify-source-run
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         run: |
+          case "$SOURCE_RUN_ID" in
+            ''|*[!0-9]*) echo "source_run_id must be numeric" >&2; exit 1 ;;
+          esac
           run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")"
           echo "$run_json" | jq -e '
             .conclusion == "success" and
@@ -56,6 +50,14 @@ jobs:
             (.head_branch == "main" or (.head_branch | startswith("work/plan07-historical-pvp-workpackage-a")))
           ' >/dev/null
           echo "head_sha=$(echo "$run_json" | jq -r '.head_sha')" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the Work Package A acceptance issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_JSON: ${{ runner.temp }}/issue-148-acceptance.json
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/148" > "$ISSUE_JSON"
+          jq -e '.state == "closed" and (.body | type == "string")' "$ISSUE_JSON" >/dev/null
 
       - name: Download completed full-corpus artifact from source run
         uses: actions/download-artifact@v4
@@ -72,6 +74,9 @@ jobs:
       - name: Validate WP A receipts and build worker-sized Parquet assets
         env:
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_RUN_SHA: ${{ steps.verify-source-run.outputs.head_sha }}
+          ACCEPTANCE_ISSUE_JSON: ${{ runner.temp }}/issue-148-acceptance.json
+          ACCEPTANCE_ACK: ${{ inputs.acceptance_ack }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           python scripts/historical_pvp_corpus/package_release.py \
@@ -79,7 +84,9 @@ jobs:
             --output "${{ runner.temp }}/historical-pvp-release" \
             --release-tag "$RELEASE_TAG" \
             --source-run-id "$SOURCE_RUN_ID" \
-            --source-run-sha "${{ steps.verify-source-run.outputs.head_sha }}" \
+            --source-run-sha "$SOURCE_RUN_SHA" \
+            --acceptance-issue-json "$ACCEPTANCE_ISSUE_JSON" \
+            --acceptance-ack "$ACCEPTANCE_ACK" \
             --max-asset-bytes $((400 * 1024 * 1024))
 
       - name: Refuse to overwrite an existing dataset release
@@ -148,6 +155,37 @@ jobs:
               if actual[name].get("digest") and actual[name]["digest"] != digest:
                   raise SystemExit(f"GitHub asset digest mismatch: {name}")
           print(f"Verified {len(expected)} release assets and their sizes/digests")
+          PY
+
+      - name: Revalidate exact WP A receipt before public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_RUN_SHA: ${{ steps.verify-source-run.outputs.head_sha }}
+          ACCEPTANCE_ACK: ${{ inputs.acceptance_ack }}
+          PACKAGE_DIR: ${{ runner.temp }}/historical-pvp-release
+          ISSUE_JSON: ${{ runner.temp }}/issue-148-acceptance-final.json
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/148" > "$ISSUE_JSON"
+          python - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts/historical_pvp_corpus")
+          from package_release import verify_acceptance_receipt
+
+          issue = json.loads(Path(os.environ["ISSUE_JSON"]).read_text(encoding="utf-8"))
+          distribution = json.loads(
+              (Path(os.environ["PACKAGE_DIR"]) / "distribution_manifest.json").read_text(encoding="utf-8")
+          )
+          verify_acceptance_receipt(
+              issue,
+              source_run_id=int(os.environ["SOURCE_RUN_ID"]),
+              source_run_sha=os.environ["SOURCE_RUN_SHA"],
+              parser_manifest_sha256=distribution["source_manifest_sha256"],
+              coverage_report_sha256=distribution["source_coverage_report_sha256"],
+              acceptance_ack=os.environ["ACCEPTANCE_ACK"],
+          )
+          print("Closed Issue #148 still accepts this exact run, head, parser manifest and coverage report.")
           PY
 
       - name: Publish only after every uploaded asset is verified
