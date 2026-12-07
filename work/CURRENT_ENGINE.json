@@ -3425,7 +3425,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "historical_observational_corpus_integrity_and_line_parse_passed_but_population_schema_classification_rejected; bounded_outer_envelope_cause_identified; full_recount_deferred",
+    "state": "corrected_full_corpus_conversion_completed_family_counts_available_coverage_report_review_pending_phase2_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3475,9 +3475,14 @@
       },
       "parquetOutputStorage": {
         "state": "temporary_github_actions_artifact_only",
-        "artifactId": 16024853627,
-        "expiresAt": "2027-01-06T02:53:21Z",
-        "note": "The 626,894,581-byte artifact is temporary staging; it is not the approved durable shared dataset location."
+        "artifactId": 16027888661,
+        "artifactName": "veyra-historical-pvp-v1",
+        "artifactBytes": 633226512,
+        "artifactSha256": "9aa76ffbdd8dd33db8a29fb741bb4adc2521b8b28ce756d4fb9ea206dc8f8cd6",
+        "artifactRetentionDays": 30,
+        "expiresAt": "2027-01-06T03:59:38Z",
+        "durable": false,
+        "note": "The corrected full-corpus artifact is temporary staging only; it is not the approved durable shared dataset location and is not Phase 2 acceptance."
       }
     },
     "fullCorpusDiagnostic": {
@@ -3518,9 +3523,17 @@
       "assetCountLimit": 1000,
       "immutableReleaseTagExample": "historical-pvp-v1",
       "actualParquetReleasePublished": false,
-      "publishGate": "Only after Issue #148 WP A acceptance; diagnostic run #47737119808 is all-misc and fails closed",
+      "publishGate": "Publish only after Issue #148 Work Package A acceptance. Corrected conversion run #47743380686 has non-misc family counts but its perspective-stratified coverage report/manifest remain under independent review; no Parquet release is currently published.",
       "downloaderIntegrity": "Verify release asset byte sizes and SHA-256 before making local output directory available",
       "currentDiagnosticArtifact": {
+        "runId": 47743380686,
+        "artifactId": 16027888661,
+        "bytes": 633226512,
+        "sha256": "9aa76ffbdd8dd33db8a29fb741bb4adc2521b8b28ce756d4fb9ea206dc8f8cd6",
+        "expiresAt": "2027-01-06T03:59:38Z",
+        "role": "corrected full-corpus conversion diagnostic; coverage report review pending; temporary staging only; not accepted worker distribution"
+      },
+      "previousDiagnosticArtifact": {
         "runId": 47737119808,
         "artifactId": 16024853627,
         "bytes": 626894581,
@@ -3550,6 +3563,73 @@
       "profileUploadConclusion": "skipped",
       "artifactProduced": false,
       "interpretation": "deferred task stopped before profiling completion; no performance result accepted"
+    },
+    "previousFullCorpusDiagnosticDisposition": "The prior fullCorpusDiagnostic below is preserved unchanged as the superseded all-misc diagnostic; it is not the latest conversion result.",
+    "correctedFullCorpusDiagnostic": {
+      "workflowRunId": 47743380686,
+      "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47743380686",
+      "workflowHeadSha": "c9e147b35c05c01f37fd481a3f6d60f2b2d1653a",
+      "parserVersion": "1.0.2",
+      "archiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053",
+      "compressedBytes": 502170934,
+      "expandedBytesRead": 9995754059,
+      "crcVerifiedMembers": 20,
+      "totalMembers": 20,
+      "ndjsonShards": 20,
+      "validRows": 7581330,
+      "blankLines": 0,
+      "malformedRows": 0,
+      "familyCounts": {
+        "matches": 29756,
+        "turns": 492520,
+        "logs": 7016751,
+        "raw": 42296,
+        "misc": 7
+      },
+      "versionsObserved": {},
+      "versionsObservedStatus": "No recognized version values in the converter's configured candidate paths were summarized in the completed workflow output; inspect the full manifest/report before interpreting this as absence from every nested source field.",
+      "timestampCoverageByFamily": {
+        "logs": {
+          "timezone_naive_unverified": 7016751
+        },
+        "matches": {
+          "absent": 29756
+        },
+        "misc": {
+          "absent": 2,
+          "numeric_unit_unverified": 5
+        },
+        "raw": {
+          "numeric_unit_unverified": 42296
+        },
+        "turns": {
+          "numeric_unit_unverified": 492520
+        }
+      },
+      "timestampCoverageTotals": {
+        "timezone_naive_unverified": 7016751,
+        "absent": 29758,
+        "numeric_unit_unverified": 534821
+      },
+      "conversionStatus": "completed_success",
+      "familyClassificationReview": "pending_independent_coverage_report_and_manifest_review",
+      "coverageReport": {
+        "path": "coverage_report.md",
+        "includedInArtifact": true,
+        "perspectiveStratifiedAllFieldCoverageGenerated": true,
+        "actualRealCorpusContentIndependentlyReviewed": false
+      },
+      "phase2Acceptance": false,
+      "outputArtifact": {
+        "id": 16027888661,
+        "name": "veyra-historical-pvp-v1",
+        "bytes": 633226512,
+        "sha256": "9aa76ffbdd8dd33db8a29fb741bb4adc2521b8b28ce756d4fb9ea206dc8f8cd6",
+        "retentionDays": 30,
+        "expiresAt": "2027-01-06T03:59:38Z",
+        "durable": false
+      },
+      "acceptanceNote": "Pinned archive download, full SHA-256/size, all 20 ZIP member CRC checks and strict parsing of all 7,581,330 rows succeeded. Family counts are now non-misc and recorded above. This is a corrected full-corpus conversion diagnostic, not Phase 2 acceptance: the real perspective-stratified coverage_report.md and manifest have not yet been independently reviewed; version and timestamp semantics remain unverified; the Actions artifact is temporary staging, not durable shared publication. Do not promote mechanics, train, profile, publish, or qualify from this receipt."
     }
   },
   "validation": {
