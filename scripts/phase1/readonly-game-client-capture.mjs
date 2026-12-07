@@ -688,9 +688,9 @@ export function validateWorkflowGate(workflowText) {
   const noActionsHistoryLedger = !text.includes('actions: read') &&
     !text.includes('VEYRA_GITHUB_TOKEN') &&
     !text.includes('--check-one-time-delegation');
-  const credentialsNotInjected =
-    !text.includes('DEMONICSCANS_LOGIN_USER') &&
-    !text.includes('DEMONICSCANS_LOGIN_PASSWORD');
+  const credentialsBoundOnlyForAuthenticatedMode =
+    text.includes("inputs.capture_mode == 'pre_auth_lobby_probe' && '' || secrets.DEMONICSCANS_LOGIN_USER") &&
+    text.includes("inputs.capture_mode == 'pre_auth_lobby_probe' && '' || secrets.DEMONICSCANS_LOGIN_PASSWORD");
   const exactPlaywrightPin = text.includes('playwright@1.65.2');
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
@@ -705,7 +705,7 @@ export function validateWorkflowGate(workflowText) {
     lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
     allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      authorizedMainGate && noActionsHistoryLedger && credentialsNotInjected &&
+      authorizedMainGate && noActionsHistoryLedger && credentialsBoundOnlyForAuthenticatedMode &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     automaticPushRestricted,
@@ -713,7 +713,7 @@ export function validateWorkflowGate(workflowText) {
     noOtherTriggers,
     authorizedMainGate,
     noActionsHistoryLedger,
-    credentialsNotInjected,
+    credentialsBoundOnlyForAuthenticatedMode,
     exactPlaywrightPin,
     oneDayRetention,
     noFeatureMarker,
@@ -933,7 +933,10 @@ async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => 
   }
 }
 
-function checkEnvironment() {
+function checkEnvironment({ requireCredentials = true } = {}) {
+  if (requireCredentials && (!process.env.DEMONICSCANS_LOGIN_USER || !process.env.DEMONICSCANS_LOGIN_PASSWORD)) {
+    throw safeFailure('missing_required_repository_secrets');
+  }
   if (!/^[0-9a-f]{40}$/i.test(process.env.GITHUB_SHA || '')) {
     throw safeFailure('missing_commit_identity');
   }
@@ -2021,14 +2024,15 @@ async function runSelfTest() {
   process.stdout.write('Phase 1 capture safety contract tests passed\n');
 }
 
-async function runCapture() {
-  checkEnvironment();
+async function runPreAuthLobbyProbe() {
+  checkEnvironment({ requireCredentials: false });
 
   const outputDir = process.env.VEYRA_CAPTURE_DIR || path.join(process.env.RUNNER_TEMP || '/tmp', 'veyra-phase1-capture');
-  const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'true';
-  const pageTargets = captureBattlePage
-    ? [{ kind: 'pvp_lobby', path: PVP_PATH }, { kind: 'battle_page', path: BATTLE_PATH }]
-    : [{ kind: 'pvp_lobby', path: PVP_PATH }];
+  if (process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'true') {
+    throw safeFailure('pre_auth_probe_lobby_only');
+  }
+  const captureBattlePage = false;
+  const pageTargets = [{ kind: 'pvp_lobby', path: PVP_PATH }];
 
   const report = {
     schema: 'veyra.phase1.readonly_capture.v2',
@@ -2414,7 +2418,376 @@ async function runCapture() {
   }
 }
 
+async function runAuthenticatedCapture() {
+  checkEnvironment();
 
+  const outputDir = process.env.VEYRA_CAPTURE_DIR || path.join(process.env.RUNNER_TEMP || '/tmp', 'veyra-phase1-capture');
+  const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'true';
+  const pageTargets = captureBattlePage
+    ? [{ kind: 'pvp_lobby', path: PVP_PATH }, { kind: 'battle_page', path: BATTLE_PATH }]
+    : [{ kind: 'pvp_lobby', path: PVP_PATH }];
+
+  const secrets = [
+    process.env.DEMONICSCANS_LOGIN_USER,
+    process.env.DEMONICSCANS_LOGIN_PASSWORD
+  ];
+
+  const report = {
+    schema: 'veyra.phase1.readonly_capture.v2',
+    generatedAt: new Date().toISOString(),
+    repositoryCommit: process.env.GITHUB_SHA,
+    workflowRunId: process.env.GITHUB_RUN_ID || null,
+    authorizationScope: 'owner_approved_read_only_authenticated_capture',
+    origin: ORIGIN,
+    authentication: { attempted: false, succeeded: false },
+    battlePageRequested: captureBattlePage,
+    pages: [],
+    scripts: [],
+    stateResponses: [],
+    blockedNonReadRequests: [],
+    securitySummary: null,
+    retainedData: {
+      pageHtml: false,
+      inlineScriptBodies: false,
+      responseBodies: false,
+      cookies: false,
+      authorizationHeaders: false,
+      csrfValues: false,
+      requestBodies: false,
+      rawHar: false,
+      screenshots: false,
+      sourceExcerpts: false,
+      externalAssetPaths: false,
+      accountOrMatchIdentifiers: false
+    }
+  };
+
+  let chromium;
+  try {
+    ({ chromium } = await import('playwright'));
+  } catch {
+    throw safeFailure('playwright_dependency_unavailable');
+  }
+
+  const browser = await chromium.launch({ headless: true });
+  let context = null;
+  try {
+    let authPostPath = null;
+    let authPostConsumed = false;
+    const blocked = [];
+    const requestTrace = {
+      requestsObserved: 0,
+      signInPostsAllowed: 0,
+      otherWriteMethodsAllowed: 0,
+      policyDenied: 0,
+      crossOriginDenied: 0,
+      crossOriginRedirectsDenied: 0,
+      mutationOrUnknownDenied: 0,
+      redirectsInspected: 0,
+      redirectsDenied: 0
+    };
+    const responseTasks = [];
+    let webSocketConnectionsBlocked = 0;
+    // route.fulfill() keeps the browser's intercepted URL; retain the validated
+    // redirect destination in memory so authentication status uses the true hop.
+    const navigationOutcomes = new Map();
+    const scriptResponses = [];
+    const stateResponses = [];
+    context = await createReadOnlyBrowserContext(browser, () => {
+      webSocketConnectionsBlocked += 1;
+    });
+    const page = await context.newPage();
+    await page.evaluate(installReadOnlyPageTransportGuards);
+    if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+      throw safeFailure('page_transport_guard_not_active');
+    }
+
+    await context.route('**/*', async (route) => {
+      const request = route.request();
+      const requestUrl = new URL(request.url());
+      const method = request.method().toUpperCase();
+      requestTrace.requestsObserved += 1;
+
+      const decision = classifyRequestPolicy({
+        origin: requestUrl.origin,
+        method,
+        pathname: requestUrl.pathname,
+        searchParams: requestUrl.searchParams,
+        authPostPath,
+        authPostConsumed,
+        isNavigationRequest: request.isNavigationRequest()
+      });
+
+      if (!decision.allow) {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        requestTrace.policyDenied += 1;
+        if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
+        if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
+        if (method !== 'GET' && method !== 'HEAD') requestTrace.otherWriteMethodsAllowed += 0;
+        blocked.push({ method, reason: decision.reason });
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'blocked by read-only capture policy' }).catch(() => route.abort());
+        return;
+      }
+
+      if (decision.consumeAuthPost) {
+        authPostConsumed = true;
+        requestTrace.signInPostsAllowed += 1;
+      } else if (method !== 'GET' && method !== 'HEAD') {
+        requestTrace.otherWriteMethodsAllowed += 1;
+      }
+
+      let chain;
+      try {
+        chain = await followRedirectsWithPolicy(
+          request.url(),
+          method,
+          authPostPath,
+          async (targetUrl, targetMethod, firstHop) => {
+            const options = {
+              maxRedirects: 0,
+              timeout: 20000
+            };
+            if (!firstHop) {
+              options.url = targetUrl;
+              options.method = targetMethod;
+              if (targetMethod === 'GET' || targetMethod === 'HEAD') {
+                options.postData = Buffer.alloc(0);
+                const headers = { ...request.headers() };
+                delete headers['content-length'];
+                delete headers['content-type'];
+                delete headers['transfer-encoding'];
+                delete headers['cookie'];
+                options.headers = headers;
+              }
+            }
+            return route.fetch(options);
+          },
+          { allowBattlePage: captureBattlePage }
+        );
+      } catch {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        blocked.push({ method, reason: 'upstream_request_failed' });
+        await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
+        return;
+      }
+
+      requestTrace.redirectsInspected += chain.redirectsInspected;
+      if (!chain.allow) {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        requestTrace.redirectsDenied += 1;
+        if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
+        blocked.push({ method, reason: chain.reason });
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'redirect blocked by read-only capture policy' }).catch(() => route.abort());
+        return;
+      }
+
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
+      await route.fulfill({ response: chain.response });
+    });
+
+    page.on('response', (response) => {
+      const task = (async () => {
+        const url = new URL(response.url());
+        if (url.origin !== ORIGIN || response.request().method().toUpperCase() !== 'GET') return;
+
+        const pathname = canonicalPath(url.toString());
+        if (!pathname) return;
+
+        if (pathname === STATE_PATH) {
+          let parsed;
+          try {
+            parsed = await response.json();
+          } catch {
+            stateResponses.push({
+              method: 'GET',
+              status: response.status(),
+              contentType: safeMediaType(response.headers()['content-type']),
+              parseableJson: false
+            });
+            return;
+          }
+
+          stateResponses.push({
+            method: 'GET',
+            status: response.status(),
+            contentType: safeMediaType(response.headers()['content-type']),
+            parseableJson: true,
+            shape: summarizeJsonShape(parsed)
+          });
+          return;
+        }
+
+        if (!/\.m?js$/i.test(pathname)) return;
+        const contentType = safeMediaType(response.headers()['content-type']);
+        if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
+
+        const body = await response.body();
+        const index = scriptResponses.length + 1;
+        if (body.length > MAX_SCRIPT_BYTES || scriptResponses.length >= MAX_SCRIPT_ASSETS) {
+          scriptResponses.push({ index, omitted: 'size_or_count_limit' });
+          return;
+        }
+
+        scriptResponses.push({
+          index,
+          contentType,
+          bytes: body.length,
+          sha256: sha256(body),
+          signals: detectScriptSignals(body.toString('utf8'))
+        });
+      })().catch(() => {
+        // Keep no URL, body, error text or response details from a failed inspection.
+      });
+      responseTasks.push(task);
+    });
+
+    const signInNavigationResponse = await page.goto(
+      ORIGIN + SIGN_IN_PATH,
+      { waitUntil: 'domcontentloaded', timeout: 25000 }
+    );
+    const signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
+    if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+      throw safeFailure('page_transport_guard_not_active');
+    }
+
+    const formCandidates = await collectVisibleSignInFormCandidates(page);
+    const formGate = validateSignInFormCandidates(formCandidates);
+    if (!formGate.allow) {
+      report.authentication.formSelectionResult = formGate.reason;
+      try {
+        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+        const responseHeaders = signInNavigationResponse?.headers?.() || {};
+        report.authentication.signInDocumentDiagnostics = await inspectSignInDocumentDiagnostics(page, {
+          responseStatus: signInNavigationResponse?.status?.() ?? signInNavigationOutcome?.status ?? null,
+          contentType: responseHeaders['content-type'] || null,
+          finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
+          navigationOutcomeAvailable: signInNavigationOutcome !== null
+        });
+      } catch {
+        report.authentication.formSelectionDiagnostics = { available: false };
+        report.authentication.signInDocumentDiagnostics = { available: false };
+      }
+      await writeReport(report, outputDir);
+      throw safeFailure(formGate.reason);
+    }
+
+    const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
+    if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
+
+    const method = ((await loginForm.getAttribute('method')) || 'get').trim().toUpperCase();
+    if (method !== 'POST') throw safeFailure('sign_in_form_not_post');
+
+    const actionAttribute = await loginForm.getAttribute('action');
+    const actionUrl = new URL(actionAttribute || page.url(), page.url());
+    if (
+      actionUrl.origin !== ORIGIN ||
+      !/^\/(?:signin|login)\.php$/i.test(actionUrl.pathname) ||
+      isBlockedMutationPath(actionUrl.pathname, actionUrl.searchParams)
+    ) {
+      throw safeFailure('sign_in_action_outside_allowlist');
+    }
+    authPostPath = actionUrl.pathname;
+
+    const identityInputs = await visibleLocatorMatches(loginForm.locator(IDENTITY_INPUT_SELECTOR));
+    const passwordInputs = await visibleLocatorMatches(loginForm.locator(PASSWORD_INPUT_SELECTOR));
+    const submitControls = await visibleLocatorMatches(loginForm.locator(SUBMIT_CONTROL_SELECTOR));
+    if (identityInputs.length !== 1 || passwordInputs.length !== 1 || submitControls.length > 1) {
+      report.authentication.formSelectionResult = 'ambiguous_sign_in_controls';
+      try {
+        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+      } catch {
+        report.authentication.formSelectionDiagnostics = { available: false };
+      }
+      await writeReport(report, outputDir);
+      throw safeFailure('ambiguous_sign_in_controls');
+    }
+    const identityInput = identityInputs[0];
+    const passwordInput = passwordInputs[0];
+
+    report.authentication.attempted = true;
+    await identityInput.fill(secrets[0]);
+    await passwordInput.fill(secrets[1]);
+
+    if (submitControls.length === 1) {
+      await submitControls[0].click({ timeout: 12000 });
+    } else {
+      await passwordInput.press('Enter');
+    }
+    await page.waitForLoadState('domcontentloaded', { timeout: 12000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+
+    for (const target of pageTargets) {
+      let navigationSucceeded = false;
+      try {
+        await page.goto(ORIGIN + target.path, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        await page.waitForTimeout(800);
+        navigationSucceeded = true;
+      } catch {
+        // Keep a sanitized status only; never retain the original error or URL.
+      }
+      if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+        throw safeFailure('page_transport_guard_not_active');
+      }
+
+      const targetUrl = ORIGIN + target.path;
+      const outcome = navigationOutcomes.get(targetUrl) || null;
+      const finalUrl = outcome?.finalUrl || null;
+      const finalPath = finalUrl ? canonicalPath(finalUrl) : null;
+      const reached = navigationSucceeded && finalPath === target.path;
+      const httpSuccess = isSuccessfulNavigationOutcome(outcome, target.path);
+      const finalPageKind = finalPath === target.path
+        ? target.kind
+        : finalPath === SIGN_IN_PATH
+          ? 'sign_in'
+          : 'other';
+
+      if (target.path === PVP_PATH) report.authentication.succeeded = reached && httpSuccess;
+      report.pages.push({
+        kind: target.kind,
+        reached,
+        httpSuccess,
+        finalPageKind,
+        redirectedToSignIn: finalPageKind === 'sign_in'
+      });
+    }
+
+    await Promise.allSettled(responseTasks);
+    report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
+    report.stateResponses = stateResponses.slice(0, 20);
+    report.blockedNonReadRequests = summarizeBlocked(blocked);
+    report.securitySummary = {
+      requestsObserved: requestTrace.requestsObserved,
+      signInPostsAllowed: requestTrace.signInPostsAllowed,
+      signInPostAllowedAtMostOnce: requestTrace.signInPostsAllowed <= 1,
+      signInPostConsumed: authPostConsumed,
+      otherWriteMethodsAllowed: requestTrace.otherWriteMethodsAllowed,
+      allOtherWritesBlocked: requestTrace.otherWriteMethodsAllowed === 0,
+      policyDeniedRequests: requestTrace.policyDenied,
+      crossOriginRequestsDenied: requestTrace.crossOriginDenied,
+      crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
+      webSocketConnectionsBlocked,
+      pageNonHttpTransportApisDisabled: true,
+      mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
+      redirectsInspected: requestTrace.redirectsInspected,
+      redirectsDenied: requestTrace.redirectsDenied,
+      blockedRequestCount: blocked.length,
+      battlePageRequested: captureBattlePage
+    };
+
+    await writeReport(report, outputDir);
+    if (!report.authentication.succeeded) throw safeFailure('authenticated_pvp_page_not_reached');
+  } finally {
+    if (context) await context.close().catch(() => {});
+    await browser.close().catch(() => {});
+  }
+}
+
+async function runCapture() {
+  const mode = process.env.VEYRA_CAPTURE_MODE || 'authenticated_capture';
+  if (mode === 'pre_auth_lobby_probe') return runPreAuthLobbyProbe();
+  if (mode === 'authenticated_capture') return runAuthenticatedCapture();
+  throw safeFailure('unsupported_capture_mode');
+}
 const directExecution = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (directExecution) {
   const mode = process.argv[2];
