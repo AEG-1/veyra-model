@@ -7,7 +7,7 @@ VEYRA is being rebaselined around decisions for the actor it is explicitly autho
 - [Operating Plan 07](PLAN.md) is the sole active priority authority. [Plan 06](history/PLAN_06_LOCKED.md) is preserved verbatim as history; its old gates and work queue are not active.
 - [Current work status](work/STATUS.md) is an operational snapshot subordinate to `PLAN.md`, not an independent queue.
 - [Phase 0 product charter](docs/PRODUCT_CHARTER.md) records the owner's approved 2026-12-07 decisions. Phase 0 is **complete**: PR [#173](https://github.com/AEG-1/veyra-model/pull/173) merged after independent approval and passing exact-head and post-merge CI.
-- Phase 1 remains blocked on attributable current game-side PvP browser source/build or a sanitized current live state/action capture ([Issue #152](https://github.com/AEG-1/veyra-model/issues/152)). The owner-supplied Veyra userscript is integration evidence, not the game's client or a live capture.
+- Phase 1 remains blocked on attributable current game-side PvP browser source/build or a sanitized current live state/action capture ([Issue #152](https://github.com/AEG-1/veyra-model/issues/152)). The owner-supplied Veyra userscript is integration evidence, not the game's client or a live capture. The owner-authorized read-only capture harness merged in PR #175; its credentialed workflow is manual `workflow_dispatch` from `main` only and has not yet been run.
 - Phase 2 historical-corpus conversion remains deferred. The archive is available, but the first full-corpus conversion failed family/schema acceptance; do not resume before Phase 1 is accepted.
 
 ## Product and technical boundaries
@@ -32,12 +32,12 @@ Workflow [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/477371
 - Preserve absent, null, empty, zero, false, malformed, stale and not-emitted as distinct.
 - Preserve source hashes, build/version, perspective and row/response lineage.
 - Programmatic live action submission and production activation remain disabled pending separate explicit owner authorization.
-- `main` branch protection is still disabled; see [Issue #3](https://github.com/AEG-1/veyra-model/issues/3).
+- `main` is protected by an active ruleset, but it currently enforces only deletion and non-fast-forward restrictions. Required PR review and modular CI checks remain an administrative gap; see [Issue #3](https://github.com/AEG-1/veyra-model/issues/3).
 
 ## Current work
 
 - **Complete:** [Phase 0](docs/PRODUCT_CHARTER.md) — owner-approved charter merged in PR #173; exact-head and post-merge CI passed.
-- **Blocked:** [Issue #152 — current client roles, state visibility and action outcomes](https://github.com/AEG-1/veyra-model/issues/152), pending attributable game-side client source or a sanitized current live state/action capture. The uploaded Veyra userscript alone does not provide those.
+- **Blocked:** [Issue #152 — current client roles, state visibility and action outcomes](https://github.com/AEG-1/veyra-model/issues/152), pending attributable game-side client source or a sanitized current live state/action capture. The owner-approved capture harness is merged in PR #175, but no authenticated dispatch or evidence capture has occurred; the uploaded Veyra userscript alone does not provide the required game-side source/response evidence.
 - **Deferred:** [Issue #148 / draft PR #155 — historical corpus Work Package A](https://github.com/AEG-1/veyra-model/pull/155), until Phase 1 is accepted and its corpus acceptance criteria can be met.
 - **Completed, modeled-only:** [PR #154](https://github.com/AEG-1/veyra-model/pull/154), the R245 adapter contract. It is not live-client verification.
 
