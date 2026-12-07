@@ -1,6 +1,6 @@
 # Product reality and observability map
 
-This document is a technical reference for what each source can prove. Work priority and worker assignments live only in [Operating Plan 07](../PLAN.md).
+This document is a technical reference for what each source can prove. The standing objective, rules and acceptance criteria live in [Operating Plan 07](../PLAN.md); the live task queue, primary assignments and READY/BLOCKED/COMPLETE handoffs live in the [shared dispatch backlog #148](https://github.com/AEG-1/veyra-model/issues/148).
 
 ## 1. Perspective model
 
@@ -48,7 +48,7 @@ A visible UI control, modeled adapter or source code does not prove server accep
 
 ## 5. Persistent team and active collaboration
 
-WerewuIf, replithater and dusk-wolf are persistent research/engineering agents with different areas of strongest context, not exclusive scopes. All can investigate, implement, test, review and help across match/logs, turns/state, current-client capture, automation and integration. Current threads are PR #248 and Issues #148/#152/#252/#254; these organize work but do not restrict who can contribute. Completing one deliverable does not end an agent's role: agents continue into the next valuable research or engineering gap and proactively help anyone who is blocked.
+WerewuIf, replithater and dusk-wolf are persistent research/engineering agents with different areas of strongest context, not exclusive scopes. All can investigate, implement, test, review and help across match/logs, turns/state, current-client capture, automation and integration. Current threads are PR #248 and Issues #148/#152/#252/#254; these organize work but do not restrict who can contribute. Each task has one accountable primary assignee, while cross-team contribution remains open. At completion, blockage or loss of a clear next task, agents post an event-driven handoff in #148; the lead assigns the next concrete deliverable, or the worker self-claims the highest-priority unclaimed item if the lead is unavailable. Completion never ends an agent's role.
 
 The <=15-minute timeout applies only to individual automated Actions jobs, not workers or research. Independent machine jobs run concurrently with selective retries. Source capture remains a separate concurrent workflow.
 
