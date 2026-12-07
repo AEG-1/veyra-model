@@ -90,8 +90,6 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
 
   if (pathname === ACTION_PATH) return true;
 
-  if (pathname === ACTION_PATH || MUTATING_PATH.test(pathname)) return true;
-
   // Static assets are read-only, but their query strings are allowlisted too.
   if (STATIC_ASSET_PATH.test(pathname)) {
     for (const key of params.keys()) {
@@ -99,6 +97,8 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
     }
     return false;
   }
+
+  if (MUTATING_PATH.test(pathname)) return true;
 
   const allowedQueryKeys = READ_ENDPOINT_QUERY_KEYS.get(pathname);
   if (!allowedQueryKeys) return true;
@@ -162,6 +162,10 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
     target = new URL(location, currentUrl);
   } catch {
     return { allow: false, reason: 'invalid_redirect_target' };
+  }
+
+  if (target.origin !== ORIGIN) {
+    return { allow: false, reason: 'cross_origin_redirect' };
   }
 
   let nextMethod = String(method || '').toUpperCase();
@@ -521,6 +525,7 @@ async function runCapture() {
     otherWriteMethodsAllowed: 0,
     policyDenied: 0,
     crossOriginDenied: 0,
+    crossOriginRedirectsDenied: 0,
     mutationOrUnknownDenied: 0,
     redirectsInspected: 0,
     redirectsDenied: 0
@@ -599,6 +604,7 @@ async function runCapture() {
     requestTrace.redirectsInspected += chain.redirectsInspected;
     if (!chain.allow) {
       requestTrace.redirectsDenied += 1;
+      if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
       blocked.push({ method, reason: chain.reason });
       await route.fulfill({ status: 403, contentType: 'text/plain', body: 'redirect blocked by read-only capture policy' }).catch(() => route.abort());
       return;
@@ -757,6 +763,7 @@ async function runCapture() {
       allOtherWritesBlocked: requestTrace.otherWriteMethodsAllowed === 0,
       policyDeniedRequests: requestTrace.policyDenied,
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
+      crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
       mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
       redirectsInspected: requestTrace.redirectsInspected,
       redirectsDenied: requestTrace.redirectsDenied,
