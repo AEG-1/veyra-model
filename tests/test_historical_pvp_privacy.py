@@ -77,6 +77,8 @@ class AuditRawPrivacyTests(unittest.TestCase):
                     "myKey": "self-actor-key-123",
                     "email": "person@example.invalid",
                     "authorization": "Bearer never-print-this-credential-value",
+                    "token": "single-token-must-not-be-published",
+                    "opp": "private-opponent-label",
                     "roster": {
                         "PrivateMapKeyValue": {
                             "name": "PrivatePlayerName",
@@ -106,6 +108,8 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "self-actor-key-123",
                 "person@example.invalid",
                 "never-print-this-credential-value",
+                "single-token-must-not-be-published",
+                "private-opponent-label",
                 "PrivatePlayerName",
                 "PrivateUsername",
                 "PrivateRosterKey",
