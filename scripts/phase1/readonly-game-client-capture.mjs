@@ -431,19 +431,24 @@ function safeFailure(code) {
 
 async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => {}) {
   const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
-  if (typeof context.routeWebSocket !== 'function') {
-    await context.close().catch(() => {});
-    throw safeFailure('websocket_interception_unavailable');
-  }
+  try {
+    if (typeof context.routeWebSocket !== 'function') {
+      throw safeFailure('websocket_interception_unavailable');
+    }
 
-  // Do not call connectToServer(): routed sockets remain local mocks and never
-  // reach the game server. This closes the connection before page code can
-  // send a message over it.
-  await context.routeWebSocket('**/*', async (websocket) => {
-    onWebSocketBlocked();
-    await websocket.close({ code: 1008, reason: 'blocked by read-only capture policy' });
-  });
-  return context;
+    // Do not call connectToServer(): routed sockets remain local mocks and
+    // never reach the game server. This closes the connection before page
+    // code can send a message over it.
+    await context.routeWebSocket('**/*', async (websocket) => {
+      onWebSocketBlocked();
+      await websocket.close({ code: 1008, reason: 'blocked by read-only capture policy' });
+    });
+    return context;
+  } catch (error) {
+    await context.close().catch(() => {});
+    if (error?.code) throw error;
+    throw safeFailure('websocket_interception_setup_failed');
+  }
 }
 
 function checkEnvironment() {
@@ -759,6 +764,29 @@ async function runSelfTest() {
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 2, submitCount: 1, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 2, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 1, method: 'GET' }]).allow, false);
+
+  let unsupportedContextClosed = false;
+  await assert.rejects(
+    createReadOnlyBrowserContext({
+      newContext: async () => ({
+        close: async () => { unsupportedContextClosed = true; }
+      })
+    }),
+    (error) => error?.code === 'websocket_interception_unavailable'
+  );
+  assert.equal(unsupportedContextClosed, true, 'context must close when WebSocket interception is unavailable');
+
+  let failedInstallContextClosed = false;
+  await assert.rejects(
+    createReadOnlyBrowserContext({
+      newContext: async () => ({
+        routeWebSocket: async () => { throw new Error('sensitive setup detail'); },
+        close: async () => { failedInstallContextClosed = true; }
+      })
+    }),
+    (error) => error?.code === 'websocket_interception_setup_failed'
+  );
+  assert.equal(failedInstallContextClosed, true, 'context must close when WebSocket interception setup fails');
 
   const workflowText = await fs.readFile(new URL('../../.github/workflows/phase1-readonly-client-capture.yml', import.meta.url), 'utf8');
   const workflowGate = validateWorkflowGate(workflowText);
@@ -1149,6 +1177,8 @@ async function runCapture() {
   }
 
   const browser = await chromium.launch({ headless: true });
+  let context = null;
+  try {
   let authPostPath = null;
   let authPostConsumed = false;
   const blocked = [];
@@ -1170,7 +1200,7 @@ async function runCapture() {
   const navigationOutcomes = new Map();
   const scriptResponses = [];
   const stateResponses = [];
-  const context = await createReadOnlyBrowserContext(browser, () => {
+  context = await createReadOnlyBrowserContext(browser, () => {
     webSocketConnectionsBlocked += 1;
   });
   const page = await context.newPage();
@@ -1314,7 +1344,6 @@ async function runCapture() {
     responseTasks.push(task);
   });
 
-  try {
     await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
 
     const formCandidates = await page.locator('form').evaluateAll((forms) =>
@@ -1425,7 +1454,7 @@ async function runCapture() {
     await writeReport(report, outputDir);
     if (!report.authentication.succeeded) throw safeFailure('authenticated_pvp_page_not_reached');
   } finally {
-    await context.close().catch(() => {});
+    if (context) await context.close().catch(() => {});
     await browser.close().catch(() => {});
   }
 }
