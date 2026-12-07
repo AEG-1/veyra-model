@@ -15,8 +15,8 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "38044167009f0aefaf899519202bc0d2cc78da70074d91bac926293998609dbc",
-    "sha256Status": "computed from exact PLAN.md UTF-8 bytes in this branch; verified against the previous pinned Plan hash before editing",
+    "sha256": "62a4873f6afb21b76bcc7d4f6c8eec7707032a367097d9a9629eede5192534ea",
+    "sha256Status": "computed from exact PLAN.md UTF-8 bytes; SHA-256 helper passed standard abc test vector",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -1142,7 +1142,9 @@
         "workers": [
           "WerewuIf"
         ],
-        "status": "active"
+        "status": "active",
+        "workersMayCrossContribute": true,
+        "leadIsCoordinatorNotExclusiveOwner": true
       },
       {
         "issue": 252,
@@ -1150,7 +1152,9 @@
         "workers": [
           "replithater"
         ],
-        "status": "active"
+        "status": "active",
+        "workersMayCrossContribute": true,
+        "leadIsCoordinatorNotExclusiveOwner": true
       },
       {
         "issue": 152,
@@ -1158,7 +1162,9 @@
         "workers": [
           "dusk-wolf"
         ],
-        "status": "active"
+        "status": "active",
+        "workersMayCrossContribute": true,
+        "leadIsCoordinatorNotExclusiveOwner": true
       },
       {
         "issue": 254,
@@ -1166,7 +1172,9 @@
         "workers": [
           "dusk-wolf"
         ],
-        "status": "active"
+        "status": "active",
+        "workersMayCrossContribute": true,
+        "leadIsCoordinatorNotExclusiveOwner": true
       }
     ],
     "redirectedIssues": [
@@ -1203,7 +1211,8 @@
     "parentTracker": {
       "issue": 148,
       "purpose": "Historical Parquet evidence and distribution tracker; not a separate worker assignment or execution lane."
-    }
+    },
+    "teamModel": "persistent_collaborative_agents_not_exclusive_ticket_silos"
   },
   "phase1Progress": {
     "actionDomainMatrix": {
@@ -4419,5 +4428,18 @@
     "timestampObservationRequirement": "Per-family timestamp_observations must be nonnegative exact-integer counts summing to the family row count; parsed_utc is not required and timezone/epoch are never inferred.",
     "timestampValidationPullRequest": 211,
     "timestampValidationMergeCommit": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30"
+  },
+  "teamOperatingModel": {
+    "type": "persistent_collaborative_research_and_engineering_agents",
+    "principle": "Role anchors provide starting context, not exclusive ticket ownership, subsystem boundaries, permissions, quotas, or task limits.",
+    "agents": {
+      "WerewuIf": "historical evidence, match/log analysis, quantitative validation",
+      "replithater": "turn/state data, raw snapshots, mechanics discovery",
+      "dusk-wolf": "current-client capture, runtime observation, automation"
+    },
+    "collaboration": "Every agent may research, implement, test, review, pair, reconcile evidence, integrate, or take over a subtask in any workstream without reassignment or owner permission.",
+    "continuity": "Completing a deliverable is a milestone, not the end of an agent's participation. Agents select the next high-value unblocked need from shared backlog issue 148 and current work, including cross-agent assistance.",
+    "accountability": "A named lead coordinates and integrates a deliverable; the lead is not its sole contributor or a gatekeeper.",
+    "timeoutBoundary": "The <=15-minute timeout applies only to individual automated GitHub Actions jobs. It does not limit workers, research duration, agent participation, task scope, or collaboration."
   }
 }
