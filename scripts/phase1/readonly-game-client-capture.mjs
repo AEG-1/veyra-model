@@ -1546,12 +1546,12 @@ async function runCapture() {
       try {
         await page.goto(ORIGIN + target.path, { waitUntil: 'domcontentloaded', timeout: 25000 });
         await page.waitForTimeout(800);
-        if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
-          throw safeFailure('page_transport_guard_not_active');
-        }
         navigationSucceeded = true;
       } catch {
         // Keep a sanitized status only; never retain the original error or URL.
+      }
+      if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+        throw safeFailure('page_transport_guard_not_active');
       }
 
       const targetUrl = ORIGIN + target.path;
