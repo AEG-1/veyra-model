@@ -31,6 +31,28 @@ def make_parquet(path, rows, row_group_size=1):
 
 
 class PackageReleaseTests(unittest.TestCase):
+    def make_acceptance(self, root, source_run_id=123456, source_run_sha="c" * 40):
+        manifest_path = root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        report_path = root / manifest["coverage_report"]["path"]
+        manifest_sha = digest(manifest_path)
+        report_sha = digest(report_path)
+        issue = {
+            "number": 148,
+            "state": "closed",
+            "body": (
+                "## WP-A acceptance\n"
+                + package.acceptance_receipt_line(
+                    source_run_id, source_run_sha, manifest_sha, report_sha
+                )
+                + "\n"
+            ),
+        }
+        ack = package.acceptance_ack_token(
+            source_run_id, source_run_sha, manifest_sha, report_sha
+        )
+        return issue, ack
+
     def build_source(self, root, family_counts=None):
         root.mkdir(parents=True, exist_ok=True)
         counts = family_counts or {name: 1 for name in package.FAMILIES}
@@ -106,9 +128,12 @@ class PackageReleaseTests(unittest.TestCase):
             source = root / "source"
             self.build_source(source)
             output = root / "package"
+            acceptance_issue, acceptance_ack = self.make_acceptance(source)
             result = package.package_release(
                 source, output, release_tag="historical-pvp-test",
-                source_run_id=123456, source_run_sha="c" * 40, max_bytes=1024 * 1024,
+                source_run_id=123456, source_run_sha="c" * 40,
+                acceptance_issue=acceptance_issue, acceptance_ack=acceptance_ack,
+                max_bytes=1024 * 1024,
             )
             self.assertEqual(result["totals"]["valid_rows"], 5)
             self.assertEqual(result["source_archive_sha256"], package.PINNED_SHA256)
@@ -123,6 +148,69 @@ class PackageReleaseTests(unittest.TestCase):
                     self.assertLess(path.stat().st_size, 1024 * 1024)
                     self.assertEqual(digest(path), part["sha256"])
                     self.assertEqual(pq.ParquetFile(path).metadata.num_rows, 1)
+
+    def test_release_requires_closed_issue_receipt_bound_to_exact_run_and_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            self.build_source(source)
+            issue, ack = self.make_acceptance(source)
+
+            open_issue = dict(issue, state="open")
+            with self.assertRaisesRegex(ValueError, "must be the closed acceptance issue"):
+                package.package_release(
+                    source, root / "open-issue-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=open_issue, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_issue_number = dict(issue, number=163)
+            with self.assertRaisesRegex(ValueError, "must be the closed acceptance issue"):
+                package.package_release(
+                    source, root / "wrong-issue-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=wrong_issue_number, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_run_id = dict(issue, body=issue["body"].replace("source_run_id=123456", "source_run_id=123457"))
+            with self.assertRaisesRegex(ValueError, "exact acceptance receipt"):
+                package.package_release(
+                    source, root / "wrong-run-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=wrong_run_id, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_head_sha = dict(issue, body=issue["body"].replace("source_head_sha=" + "c" * 40, "source_head_sha=" + "d" * 40))
+            with self.assertRaisesRegex(ValueError, "exact acceptance receipt"):
+                package.package_release(
+                    source, root / "wrong-head-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=wrong_head_sha, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_ack = "WP-A-ACCEPTED"
+            with self.assertRaisesRegex(ValueError, "Typed acceptance acknowledgement"):
+                package.package_release(
+                    source, root / "wrong-ack-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=issue, acceptance_ack=wrong_ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            stale_issue = dict(issue, body=issue["body"].replace(
+                "coverage_report_sha256=", "coverage_report_sha256=f"
+            ))
+            with self.assertRaisesRegex(ValueError, "exact acceptance receipt"):
+                package.package_release(
+                    source, root / "stale-report-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=stale_issue, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
 
     def test_large_family_is_split_into_valid_row_group_aligned_parquet_parts(self):
         with tempfile.TemporaryDirectory() as directory:
