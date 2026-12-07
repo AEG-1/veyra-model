@@ -435,8 +435,16 @@ export function validateWorkflowGate(workflowText) {
   const automaticPushRestricted = actualPushBlock.length === expectedPushBlock.length &&
     actualPushBlock.every((line, index) => line === expectedPushBlock[index]);
   const manualFallback = dispatchIndex >= 0;
-  const noOtherTriggers = !lines.some((line) =>
-    line === '  pull_request:' || line === '  schedule:' || line === '  workflow_run:');
+  const onIndex = lines.indexOf('on:');
+  const permissionsIndex = lines.indexOf('permissions:');
+  const eventDeclarations = onIndex >= 0 && permissionsIndex > onIndex
+    ? lines.slice(onIndex + 1, permissionsIndex).filter((line) =>
+      /^  [A-Za-z0-9_-]+:$/.test(line)
+    )
+    : [];
+  const noOtherTriggers = eventDeclarations.length === 2 &&
+    eventDeclarations[0] === '  push:' &&
+    eventDeclarations[1] === '  workflow_dispatch:';
   const captureJobGate = lines.find((line) => line.startsWith('    if: '))
     ?.slice('    if: '.length)
     .trim() || '';
@@ -1331,6 +1339,14 @@ async function runSelfTest() {
   );
   assert.equal(validateWorkflowGate(broadPushTrigger).allow, false,
     'automatic capture must be limited to the reviewed collector and workflow paths');
+  for (const extraEvent of ['repository_dispatch', 'workflow_call']) {
+    const addedTrigger = workflowText.replace(
+      '  workflow_dispatch:',
+      '  ' + extraEvent + ':\n  workflow_dispatch:'
+    );
+    assert.equal(validateWorkflowGate(addedTrigger).allow, false,
+      'unapproved ' + extraEvent + ' triggers must remain disabled');
+  }
 
   const bypassedTriggerGate = workflowText.replace(
     'github.triggering_actor == github.actor && github.run_attempt == 1',
