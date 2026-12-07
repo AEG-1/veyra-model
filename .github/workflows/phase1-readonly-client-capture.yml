@@ -30,16 +30,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install pinned Playwright for local integration fixture
-        run: npm install --no-save --no-package-lock playwright@1.65.2
-
-      - name: Install Chromium for local integration fixture
-        run: npx playwright install --with-deps chromium
-
       - name: Check script syntax
         run: node --check scripts/phase1/readonly-game-client-capture.mjs
 
-      - name: Verify request, redirect, form and privacy contract without credentials or network
+      - name: Verify lobby-only request, redirect and privacy contract without credentials or network
         run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
 
   readonly-capture:
