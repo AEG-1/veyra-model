@@ -17,18 +17,27 @@ Never interpret an empty spectator `me.skills` as zero skills or a missing playe
 
 ## 2. Historical corpus observations
 
-Archive identity (public release asset; source identity, full ZIP CRC verification and every-line parse completed in workflow #47737119808; family/schema acceptance failed):
+Archive identity and corrected full-corpus audit:
+
 - Filename: `ezyZip.zip`
 - SHA-256: `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`
 - Compressed: 502,170,934 bytes
-- Expanded: 9,995,754,059 bytes
-- 20 NDJSON shards
-- **Shared source:** unchanged `ezyZip.zip` is available from the public [dataset release asset](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip). The full-corpus CI independently downloaded 502,170,934 bytes and passed SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
-- **Full integrity/parse:** completed in #47737119808: exact archive size/SHA-256 verified, 20/20 ZIP members CRC-checked, and 7,581,330 nonblank rows parsed with zero malformed/blank lines.
-- **Family/schema acceptance:** failed. The converter classified all 7,581,330 rows as `misc`, with zero matches/turns/logs/raw and no version/timestamp observations. Do not use that output as a corpus inventory.
-- **Independent schema diagnosis:** Issue #163 / PR #167 verified the source independently and sampled 64 rows from each shard (1,280 total). Every sampled root row has an outer `{d,s}` envelope; existing family shapes occur under `d` and `d.state`. This explains the root-classifier miss but is not a population-wide recount or Phase 2 acceptance.
-- The 97,602-row initial sample remains a separate bounded sample and is not a substitute for corrected full-corpus conversion.
-- **Derived-data storage:** no validated Parquet outputs or accepted full-corpus manifest are available yet. Any 30-day Actions artifact is temporary staging, not durable team storage. Transfer validated outputs to approved external storage and verify their hashes/access before closing Work Package A.
+- Expanded bytes read: 9,995,754,059
+- ZIP members: 20/20 CRC-verified; 20 unique NDJSON shards
+- Corrected parser/report: v1.0.3, exact source head `b517c73391f62faa79464558abb8dbaeb3dc956a`
+- Full-corpus run: [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681)
+- Rows: 7,581,330 valid; zero blank lines; zero malformed rows
+- Family totals: logs 7,016,751; matches 29,756; turns 492,520; raw 42,296; misc 7. Per-shard and family totals reconcile to the same corpus row count.
+
+The earlier full parse [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/47737119808) is retained as diagnostic history only: its converter incorrectly classified all rows as `misc`. Do not use that failed family inventory.
+
+The corrected v1.0.3 report and manifest were directly inspected. Match-summary `d.ver` is present on all 29,756 match rows and is reported separately as 0.5.2.0 (10,191) and 0.5.3.0 (19,565). These are historical field observations, not a claim about the current live version. Match modes are solo=27,773 and team=1,983. Perspective is known only for raw rows (56 player; 42,240 spectator); logs, turns and matches remain unknown. Log `d.dt` values are timezone-naive; turn/raw `d.t` numeric units remain unverified; matches have no timestamp candidate. Cursor candidates exist for logs (`d.logId`) and raw (`d.state.last_log_id`) only. Raw `d.src` is absent on 12,135 rows. No timezone, epoch unit, perspective or cursor semantics are inferred beyond these observations.
+
+Report SHA-256: `89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1`. Manifest SHA-256: `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`.
+
+**Independent row-lineage verification:** [run #47826188036](https://github.com/AEG-1/veyra-model/actions/runs/47826188036) independently verified all 7,581,330 Parquet rows against the pinned ZIP. Every source shard/line coordinate is unique and accounted for once; byte offsets and row SHA-256 values match the original lines; all five family Parquet sizes, hashes, row counts and ZSTD descriptors reconcile. Compact lineage receipt artifact: `16063370512`.
+
+**Remaining WP-A gates:** the Parquet bundle and compact report remain temporary Actions staging, not durable shared distribution. Raw-field privacy review is a separate, one-off read-only heuristic audit in [PR #215](https://github.com/AEG-1/veyra-model/pull/215); it cannot prove anonymity or authorize release. A second independent full-data review and durable distribution with independently verified release asset hashes/access are still required. Keep [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) open and [PR #155](https://github.com/AEG-1/veyra-model/pull/155) Draft. Do not rerun the full corpus or start profiling, Work Packages B–D, mechanics promotion, training, holdout access or qualification under the current WP-A authorization.
 
 Bounded sample:
 - 97,602 records from the first up to 5,000 rows per shard; zero sample parse errors.
@@ -115,9 +124,9 @@ This is a decision-quality and observability proof, not global Engine qualificat
 
 - [x] Full archive SHA and ZIP CRC verification
 - [x] Full NDJSON line parse and per-shard counts
-- [ ] Version/build/time inventory with unresolved discrepancies explicit
-- [ ] Perspective-stratified field inventory
-- [ ] Family-separated Parquet with row-level lineage
+- [x] Version, timestamp and cursor candidate inventory with unresolved semantics explicit
+- [x] Perspective-stratified field inventory, preserving unknown buckets
+- [x] Family-separated Parquet with all-row source-lineage verification
 - [ ] Skill/effect/event coverage reports with no frequency-to-legality inference
 - [ ] Current client role/permission/source map
 - [ ] Same-response controlled-actor state and inventory proof
