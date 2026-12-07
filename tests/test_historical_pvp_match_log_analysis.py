@@ -108,6 +108,7 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertEqual(delta_bucket(-huge, huge), "increased_1000_plus")
         self.assertEqual(delta_bucket(10 ** 30, (10 ** 30) + 1), "increased_1_to_9")
         self.assertEqual(delta_bucket((10 ** 28) + 1, 1e28), "decreased_1_to_9")
+        self.assertEqual(delta_bucket((10 ** 308) + 1, 1e308), "decreased_1_to_9")
 
     def test_invalid_match_family_rows_fail_closed_instead_of_being_skipped(self):
         with self.assertRaisesRegex(AnalysisError, "Pinned match row has an invalid data object"):
