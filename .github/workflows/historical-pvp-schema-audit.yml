@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: historical-pvp-schema-audit-\${{ github.ref }}
+  group: historical-pvp-schema-audit-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -29,15 +29,15 @@ jobs:
           python -m unittest discover -s tests -p "test_historical_pvp_schema_audit.py" -v
       - name: Download unchanged pinned source archive
         env:
-          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
+          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
         run: |
           curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
             'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
             --output "$ARCHIVE"
       - name: Inspect all shards and verify source identity
         env:
-          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
-          OUTPUT: \${{ runner.temp }}/historical-pvp-schema-audit
+          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
+          OUTPUT: ${{ runner.temp }}/historical-pvp-schema-audit
         run: |
           python scripts/audit_historical_pvp_schema.py \
             --archive "$ARCHIVE" \
@@ -48,6 +48,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: historical-pvp-independent-schema-audit
-          path: \${{ runner.temp }}/historical-pvp-schema-audit/
+          path: ${{ runner.temp }}/historical-pvp-schema-audit/
           if-no-files-found: error
           retention-days: 30

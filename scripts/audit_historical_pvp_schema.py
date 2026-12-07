@@ -56,6 +56,8 @@ def sha256_file(path: Path) -> str:
 
 def safe_component(value: Any) -> str:
     key = str(value)
+    if key in {"<private-field>", "<other-field>"}:
+        return key
     if any(part in key.lower() for part in SENSITIVE_KEY_PARTS):
         return "<private-field>"
     return key if SAFE_KEY.fullmatch(key) else "<other-field>"
@@ -65,7 +67,7 @@ def safe_path(path: str) -> str:
     if path == "$":
         return "$"
     return ".".join(
-        safe_component(part) if part != "[]" else part
+        safe_component(part) if part not in {"[]", "$"} else part
         for part in path.split(".")
     )
 
