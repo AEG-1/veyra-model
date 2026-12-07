@@ -82,7 +82,7 @@ function captureGameClientCostFieldEvidenceResearch244(source, field) {
 function positiveSafeMatchIdResearch244(value, field, context) {
   const number = typeof value === 'number'
     ? value
-    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
   if (!Number.isSafeInteger(number) || number <= 0) {
     fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' ' + field + ' must be a positive safe integer', {
       field, value, valueType: value === null ? 'null' : typeof value
