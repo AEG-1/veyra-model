@@ -3446,7 +3446,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "privacy_safe_v1_0_3_corpus_completed_compact_report_partially_reviewed_all_row_parquet_lineage_verified_raw_field_privacy_and_durable_distribution_pending_phase2_acceptance_pending",
+    "state": "v1_0_3_full_corpus_and_all_row_lineage_verified_compact_report_manifest_independently_reviewed_raw_field_privacy_and_source_content_review_pending_durable_parquet_distribution_pending_wp_a_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3579,7 +3579,7 @@
         "expiresAt": "2027-01-06T12:45:32Z",
         "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
         "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
-        "reviewState": "partial_independent_compact_report_manifest_review_by_WerewuIf",
+        "reviewState": "independently_reviewed_compact_report_manifest_and_all_row_lineage_correspondence_by_WerewuIf; raw_Parquet_values_and_source_ZIP_contents_not_reviewed",
         "durable": false
       },
       "lineageReviewArtifact": {
