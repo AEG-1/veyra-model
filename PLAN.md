@@ -12,7 +12,7 @@ The project runs as **parallel workstreams**. Data analysis, current-client sour
 
 | Worker | Role | Canonical work |
 |---|---|---|
-| **WerewuIf** | Historical match/log analyst | [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) and existing analysis [PR #248](https://github.com/AEG-1/veyra-model/pull/248) |
+| **WerewuIf** | Historical match/log analyst | Existing analysis [PR #248](https://github.com/AEG-1/veyra-model/pull/248). [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the parent evidence/distribution tracker only, not a second work queue. |
 | **replithater** | Turn/state data analyst | [Issue #252](https://github.com/AEG-1/veyra-model/issues/252): turns + raw snapshots + misc |
 | **dusk-wolf** | Capture and Actions automation engineer | [Issue #152](https://github.com/AEG-1/veyra-model/issues/152): credentialed game-client capture; [Issue #254](https://github.com/AEG-1/veyra-model/issues/254): parallel bounded jobs |
 
