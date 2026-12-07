@@ -54,6 +54,117 @@ function asClientNumber(value, fallback, path, integer = false) {
   return { value: parsed, fallbackApplied: usedFallback };
 }
 
+function captureGameClientCostFieldEvidenceResearch244(source, field) {
+  objectAt(source, 'skill descriptor');
+  const present = Object.prototype.hasOwnProperty.call(source, field);
+  const rawValue = present ? source[field] : undefined;
+  const rawType = !present ? 'absent'
+    : rawValue === null ? 'null'
+      : Array.isArray(rawValue) ? 'array' : typeof rawValue;
+  const fallbackApplied = rawValue == null || rawValue === '' || rawValue === false;
+  const fallbackReason = !fallbackApplied ? null
+    : !present ? 'absent'
+      : rawValue === null ? 'null'
+        : rawValue === undefined ? 'undefined'
+          : rawValue === '' ? 'empty_string' : 'false_boolean';
+  return {
+    field,
+    present,
+    rawType,
+    rawValue,
+    fallbackApplied,
+    fallbackReason,
+    fallbackValue: fallbackApplied ? 0 : null,
+    fallbackPolicy: 'modeled_client_zero_default_not_live_verified'
+  };
+}
+
+function positiveSafeMatchIdResearch244(value, field, context) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' ' + field + ' must be a positive safe integer', {
+      field, value, valueType: value === null ? 'null' : typeof value
+    });
+  }
+  return number;
+}
+
+/**
+ * Resolve the response's complete populated match identity. Null, empty,
+ * boolean and malformed populated fields are not silently ignored in favor
+ * of another field. `allowMissing` is reserved for response types where the
+ * server may not echo match identity; any identity it does emit is still
+ * validated and bound to the requested match.
+ */
+function resolveGameClientMatchIdentityResearch244(payload, {
+  expectedMatchId = null,
+  allowMissing = false,
+  context = 'battle-state response'
+} = {}) {
+  objectAt(payload, context);
+  if (payload.season_match != null
+      && (typeof payload.season_match !== 'object' || Array.isArray(payload.season_match))) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' season_match must be an object when supplied', {
+      field: 'season_match', valueType: typeof payload.season_match
+    });
+  }
+  if (payload.match != null
+      && (typeof payload.match !== 'object' || Array.isArray(payload.match))) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' match must be an object when supplied', {
+      field: 'match', valueType: typeof payload.match
+    });
+  }
+  const candidates = [];
+  const addField = (record, key, field) => {
+    if (record && typeof record === 'object' && !Array.isArray(record)
+        && Object.prototype.hasOwnProperty.call(record, key)
+        && record[key] !== null && record[key] !== undefined) {
+      candidates.push({ field, rawValue: record[key] });
+    }
+  };
+  addField(payload.season_match, 'id', 'season_match.id');
+  addField(payload, 'match_id', 'match_id');
+  addField(payload.match, 'match_id', 'match.match_id');
+
+  const identities = candidates.map(candidate => ({
+    field: candidate.field,
+    rawValue: candidate.rawValue,
+    value: positiveSafeMatchIdResearch244(candidate.rawValue, candidate.field, context)
+  }));
+  if (identities.length === 0) {
+    if (allowMissing) return null;
+    fail('GAME_CLIENT_MATCH_IDENTITY_REQUIRED', context + ' must contain at least one supported match identity field', {
+      supportedFields: ['season_match.id', 'match_id', 'match.match_id']
+    });
+  }
+  const distinct = [...new Set(identities.map(identity => identity.value))];
+  if (distinct.length !== 1) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_CONFLICT', context + ' contains conflicting populated match identity fields', {
+      identities
+    });
+  }
+  const matchId = distinct[0];
+  let expected = null;
+  if (expectedMatchId !== null && expectedMatchId !== undefined) {
+    expected = positiveSafeMatchIdResearch244(expectedMatchId, 'requestedMatchId', context);
+    if (matchId !== expected) {
+      fail('GAME_CLIENT_MATCH_IDENTITY_MISMATCH', context + ' identity does not match the requested match', {
+        expectedMatchId: expected,
+        actualMatchId: matchId,
+        identities
+      });
+    }
+  }
+  return Object.freeze({
+    matchId,
+    matchIdString: String(matchId),
+    expectedMatchId: expected,
+    sources: Object.freeze(identities.map(identity => Object.freeze({ ...identity })))
+  });
+}
+
 function normalizeSkill(skill, index) {
   objectAt(skill, `me.skills[${index}]`);
   const id = String(skill.id || '0');
@@ -61,6 +172,10 @@ function normalizeSkill(skill, index) {
   const targetType = String(skill.target || 'enemy'); // matches refreshSkillPanels/createSkillButton
   const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
   const resourceCost = asClientNumber(skill.resource_cost, 0, `me.skills[${index}].resource_cost`);
+  const costEvidence = {
+    tokenCost: captureGameClientCostFieldEvidenceResearch244(skill, 'cost'),
+    resourceCost: captureGameClientCostFieldEvidenceResearch244(skill, 'resource_cost')
+  };
   const requiresFullResource = Number(skill.requires_full_resource || 0) > 0;
   const advancedSkillId = Number(skill.advanced_skill_id || 0);
   const advanced = id.startsWith('adv:') || advancedSkillId > 0;
@@ -76,6 +191,7 @@ function normalizeSkill(skill, index) {
     tokenCostFallbackApplied: tokenCost.fallbackApplied,
     resourceCost: resourceCost.value,
     resourceCostFallbackApplied: resourceCost.fallbackApplied,
+    costEvidence,
     requiresFullResource,
     advancedSkillId: Number.isFinite(advancedSkillId) ? advancedSkillId : 0,
     isAdvanced: advanced,
@@ -166,6 +282,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   if (payload.ok !== true) {
     fail('GAME_CLIENT_STATE_NOT_OK', 'battle-state payload must have ok:true', { ok: payload.ok });
   }
+  const matchIdentity = resolveGameClientMatchIdentityResearch244(payload);
   const match = objectAt(payload.match, 'match');
   const me = objectAt(payload.me, 'me');
   const turn = objectAt(payload.turn, 'turn');
@@ -358,6 +475,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       targetPools: 'complete current teams roster partitioned by canonical skill target rules; browser layout/button fields are diagnostics only'
     },
     match: {
+      matchId: matchIdentity.matchId,
+      matchIdentity,
       turnNo: match.turn_no == null ? null : finiteNumber(match.turn_no, 'match.turn_no', { integer: true, min: 0 }),
       ended: matchEnded,
       winnerSide: match.winner_side == null ? null : String(match.winner_side),
@@ -498,6 +617,8 @@ function createGameClientRuntimeSkillInventoryProvider({
 }
 
 module.exports = {
+  captureGameClientCostFieldEvidenceResearch244,
+  resolveGameClientMatchIdentityResearch244,
   normalizeGameClientBattleState,
   createGameClientRuntimeSkillInventoryProvider
 };

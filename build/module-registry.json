@@ -103,8 +103,8 @@
       "id": "runtime/adapters/game_client_action_transport_research245.js",
       "oldId": "src/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 48780,
-      "sha256": "c571e1d487b26517227a870ad4ea1259c3aa9518ceadf8f127be74a7896f1283"
+      "bytes": 57398,
+      "sha256": "f741a1d4c1298c757eca8191bf501da6e445ca5cad6cbfe396362d53828b023a"
     },
     {
       "id": "runtime/adapters/game_client_log_observation_research246.js",
@@ -117,15 +117,15 @@
       "id": "runtime/adapters/game_client_observation_transport_research249.js",
       "oldId": "src/game_client_observation_transport_research249.js",
       "type": "js",
-      "bytes": 11908,
-      "sha256": "a4ca7e4c3e73d09890f128000d2030e321433cc37361c78cd73e7707488cdf51"
+      "bytes": 12496,
+      "sha256": "e4ac20d8727675a7d8057e38cc1a3f5752a8d77e83db74608ab058c34b08dcd2"
     },
     {
       "id": "runtime/adapters/game_client_state_adapter_research244.js",
       "oldId": "src/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 27104,
-      "sha256": "58073b6e5f471483a181b714db9e181eb3b93c37dc15aad7a7ebbd57af25ad60"
+      "bytes": 31944,
+      "sha256": "cd564a2f41bf396b366b658aeacddc24faae7f37729df251bee80033fc91e17f"
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation_research246.js",
@@ -138,15 +138,15 @@
       "id": "runtime/adapters/live_decision_observation_research248.js",
       "oldId": "src/live_decision_observation_research248.js",
       "type": "js",
-      "bytes": 12038,
-      "sha256": "5bdf33f81203f1511042d7068c90446135663787250d4f55300d87d7d3b911b7"
+      "bytes": 12160,
+      "sha256": "2daeeecd9d6bf9c5da4ae6c087f2eb3b694550567ac5f14c1c5293a16702b334"
     },
     {
       "id": "runtime/safety/production_runtime_controls_r459.js",
       "oldId": "src/production_runtime_controls_r459.js",
       "type": "js",
-      "bytes": 28957,
-      "sha256": "25c70ec58ebf6142be9325e1a024cf811b83f7dbd69246e51a3fe06fe81d6222"
+      "bytes": 30604,
+      "sha256": "7a3ce18524d9eb1ea6385cafa716bfcf965d92991504a79def45b8a134684a23"
     },
     {
       "id": "src/actions/aegis_recipient_sets_shared_r448.js",

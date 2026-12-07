@@ -13,6 +13,8 @@
  */
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
+const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
 const DEFAULT_ENDPOINTS = Object.freeze({
@@ -75,8 +77,104 @@ function finiteInteger(value, path, min = 0) {
   return number;
 }
 
-function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo = null } = {}) {
+function strictObservedNonNegativeInteger(value, path) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < 0) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', path + ' is not an explicit nonnegative safe-integer cost', {
+      path, value, valueType: value === null ? 'null' : typeof value
+    });
+  }
+  return number;
+}
+function mapMatchIdentityErrorResearch245(error) {
+  const codes = {
+    GAME_CLIENT_MATCH_IDENTITY_INVALID: 'GAME_CLIENT_ACTION_MATCH_ID_INVALID',
+    GAME_CLIENT_MATCH_IDENTITY_REQUIRED: 'GAME_CLIENT_ACTION_MATCH_ID_MISSING',
+    GAME_CLIENT_MATCH_IDENTITY_CONFLICT: 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT',
+    GAME_CLIENT_MATCH_IDENTITY_MISMATCH: 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH'
+  };
+  if (error && error.code === 'GAME_CLIENT_MATCH_IDENTITY_INVALID'
+      && error.field === 'requestedMatchId') {
+    error.code = 'GAME_CLIENT_ACTION_MATCH_ID_EXPECTED_INVALID';
+  } else if (codes[error && error.code]) {
+    error.code = codes[error.code];
+  }
+  return error;
+}
+
+function resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatchId = null, context = 'battle-state response', options = {}) {
+  try {
+    const identity = GameClientStateR244.resolveGameClientMatchIdentityResearch244(payload, {
+      expectedMatchId, allowMissing: options.allowMissing === true, context
+    });
+    if (!identity) return null;
+    return Object.freeze({
+      matchId: identity.matchId,
+      matchIdString: identity.matchIdString,
+      sources: Object.freeze(identity.sources.map(row => Object.freeze({
+        field: row.field, value: row.value, rawValue: row.rawValue
+      })))
+    });
+  } catch (error) {
+    throw mapMatchIdentityErrorResearch245(error);
+  }
+}
+
+function observedSkillCostEvidenceResearch245(skill, field, integer) {
+  const raw = GameClientStateR244.captureGameClientCostFieldEvidenceResearch244(skill, field);
+  // Preserve current modeled fallback behavior pending Issue #152 source proof.
+  // Raw value/presence stays separate from the effective page-style value.
+  const parsedInput = raw.fallbackApplied ? 0 : raw.rawValue;
+  const effectiveValue = integer ? Number.parseInt(String(parsedInput), 10) : Number(parsedInput);
+  if (!Number.isFinite(effectiveValue)) {
+    fail('GAME_CLIENT_SKILL_NUMBER_INVALID', 'me.skills.' + field + ' is not numerically usable by the modeled client', {
+      path: 'me.skills.' + field, rawType: raw.rawType, rawValue: raw.rawValue
+    });
+  }
+  return Object.freeze({
+    ...raw,
+    observedValue: raw.fallbackApplied ? null : effectiveValue,
+    effectiveValue,
+    effectiveValueSource: raw.fallbackApplied ? 'modeled_client_zero_fallback_not_live_verified' : 'same_response_raw_value'
+  });
+}
+
+function requireContiguousResponseLogCursorResearch245(payload, { matchId, sinceLogId } = {}) {
+  if (sinceLogId === null || sinceLogId === undefined) {
+    fail('GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED', 'decision path requires the exact since_log_id used for this state response');
+  }
+  const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+  if (batch.matchId != null && matchId != null && String(batch.matchId) !== String(matchId)) {
+    fail('GAME_CLIENT_ACTION_LOG_MATCH_ID_MISMATCH', 'R246 log observation belongs to a different match', {
+      expectedMatchId: String(matchId), actualMatchId: String(batch.matchId)
+    });
+  }
+  if (batch.cursor.assessed !== true || batch.cursor.status !== 'contiguous_response_batch_only') {
+    fail('GAME_CLIENT_ACTION_LOG_CURSOR_GAP', 'decision is blocked because this response does not prove contiguous logs from the exact requested cursor', {
+      matchId: batch.matchId == null ? null : String(batch.matchId),
+      cursor: batch.cursor,
+      requestedSinceLogId: sinceLogId,
+      reportedLastLogId: batch.lastLogId
+    });
+  }
+  return Object.freeze({
+    matchId: batch.matchId == null ? null : String(batch.matchId),
+    cursor: Object.freeze({ ...batch.cursor }),
+    lastLogId: batch.lastLogId
+  });
+}
+function observedSkillTokenCost(skill) {
+  return observedSkillCostEvidenceResearch245(skill, 'cost', true);
+}
+
+function observedSkillResourceCost(skill) {
+  return observedSkillCostEvidenceResearch245(skill, 'resource_cost', false);
+}
+function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo = null, expectedMatchId = null } = {}) {
   objectAt(payload, 'battleState');
+  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatchId);
   const match = objectAt(payload.match, 'match');
   const me = objectAt(payload.me, 'me');
   const turn = objectAt(payload.turn, 'turn');
@@ -137,7 +235,9 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     myBattleSide,
     pageUserId,
     pageUserIdType: typeof pageUserId,
-    turnUserIdType: typeof turn.user_id
+    turnUserIdType: typeof turn.user_id,
+    matchId: matchIdentity.matchId,
+    matchIdentity
   };
 }
 
@@ -173,7 +273,8 @@ function buildGameClientUseSkillRequestResearch245({
   matchId,
   lastLogId
 } = {}) {
-  const turn = currentManualTurn(payload, { pageUserId, myBattleSide });
+  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
+  const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedMatchId: matchId });
   if (!turn.eligible) {
     fail('GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN', 'the live state does not identify this account as the living current actor', {
       reasons: turn.reasons, turnNo: turn.turnNo
@@ -209,6 +310,10 @@ function buildGameClientUseSkillRequestResearch245({
   if (!Array.isArray(payload.me.skills)) {
     fail('GAME_CLIENT_ACTION_SKILL_INVENTORY_MISSING', 'live me.skills must be present before submitting a skill');
   }
+  const liveSkillIds = payload.me.skills.filter(row => row && row.id != null).map(row => String(row.id));
+  if (new Set(liveSkillIds).size !== liveSkillIds.length) {
+    fail('GAME_CLIENT_ACTION_SKILL_ID_DUPLICATE', 'live me.skills contains duplicate IDs; exact skill-ID mapping is ambiguous', { liveSkillIds });
+  }
   const matchingSkills = payload.me.skills.filter(row => row && String(row.name || '') === skillName);
   if (matchingSkills.length !== 1) {
     fail(matchingSkills.length === 0 ? 'GAME_CLIENT_ACTION_SKILL_NOT_IN_LIVE_INVENTORY' : 'GAME_CLIENT_ACTION_SKILL_ID_AMBIGUOUS',
@@ -219,14 +324,27 @@ function buildGameClientUseSkillRequestResearch245({
   // The page's disabled-state logic and the native action catalog must agree
   // on the token cost displayed for this exact live skill ID. A name-only match
   // is not enough if the server's current skill row has a changed cost.
-  const liveTokenCost = Number.parseInt(String(liveSkill.cost || 0), 10);
-  const nativeTokenCost = Number(action.skill.cost);
-  if (!Number.isFinite(liveTokenCost) || !Number.isFinite(nativeTokenCost) || liveTokenCost !== nativeTokenCost) {
-    fail('GAME_CLIENT_ACTION_SKILL_COST_MISMATCH', `live ${skillName} token cost does not match the native legal action`, {
-      skillName, liveSkillId: skillId, liveTokenCost: Number.isFinite(liveTokenCost) ? liveTokenCost : null,
-      nativeTokenCost: Number.isFinite(nativeTokenCost) ? nativeTokenCost : null
+  const tokenCostEvidence = observedSkillTokenCost(liveSkill);
+  const resourceCostEvidence = observedSkillResourceCost(liveSkill);
+  if (tokenCostEvidence.fallbackApplied || resourceCostEvidence.fallbackApplied) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', 'selected live skill has a missing/null/empty/false cost field; a modeled UI fallback cannot authorize a request', {
+      skillName, liveSkillId: skillId,
+      tokenCost: tokenCostEvidence,
+      resourceCost: resourceCostEvidence
     });
   }
+  const liveTokenCost = tokenCostEvidence.effectiveValue;
+  const nativeTokenCost = strictObservedNonNegativeInteger(action.skill.cost, 'chosenAction.skill.cost');
+  if (liveTokenCost !== nativeTokenCost) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_MISMATCH', 'live ' + skillName + ' token cost does not match the native legal action', {
+      skillName, liveSkillId: skillId, liveTokenCost, nativeTokenCost
+    });
+  }
+  const costEvidence = Object.freeze({
+    tokenCost: tokenCostEvidence,
+    resourceCost: resourceCostEvidence,
+    semantics: 'raw_presence_and_type_preserved; modeled_page_fallback_retained_pending_issue152_source_verification'
+  });
   const targetType = String(liveSkill.target || 'enemy');
   if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(targetType)) {
     fail('GAME_CLIENT_ACTION_TARGET_TYPE_UNSUPPORTED', `client skill target type ${targetType} is not supported by the known page target panels`, {
@@ -273,10 +391,9 @@ function buildGameClientUseSkillRequestResearch245({
       });
     }
   }
-  const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
   const sinceLogId = finiteInteger(lastLogId ?? payload.last_log_id ?? 0, 'lastLogId', 0);
   return {
-    matchId: String(resolvedMatchId),
+    matchId: matchIdentity.matchIdString,
     sinceLogId: String(sinceLogId),
     action: 'use_skill',
     skillId,
@@ -284,6 +401,8 @@ function buildGameClientUseSkillRequestResearch245({
     expectedTurn: String(turn.turnNo),
     skillName,
     targetType,
+    costEvidence,
+    matchIdentity: turn.matchIdentity,
     actorNativeId: resolvedNativeActorId,
     actorBattleKey: resolvedActorBattleKey,
     targetNativeId: nativeTargetId
@@ -341,6 +460,7 @@ function createGameClientActionTransportResearch245({
         matchId: String(matchId), sinceLogId, error: data?.error ?? null
       });
     }
+    resolveGameClientResponseMatchIdentityResearch250(data, matchId);
     return data;
   }
 
@@ -383,10 +503,14 @@ function createGameClientActionTransportResearch245({
       throw error;
     }
     if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) throw productionSubmissionDisabledError();
-    const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo });
+    const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo, expectedMatchId: matchId });
     if (!turn.eligible) {
       return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
     }
+    const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+      matchId: turn.matchIdentity.matchId,
+      sinceLogId: lastLogId
+    });
     const request = buildGameClientUseSkillRequestResearch245({
       payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
       nativeIdToBattleKey, matchId, lastLogId
@@ -425,7 +549,7 @@ function createGameClientActionTransportResearch245({
       try {
         data = await response.json();
       } catch (cause) {
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         fail('GAME_CLIENT_ACTION_RESPONSE_UNREADABLE', 'action response was not readable JSON; a fresh state is required before retrying', {
           matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null,
           cause: cause && cause.message ? cause.message : String(cause)
@@ -435,7 +559,7 @@ function createGameClientActionTransportResearch245({
         httpOk: Boolean(response && response.ok), data
       });
       if (responseClassification === 'rejected') {
-        submissionLedger.markRejected(matchKey, turn.turnNo);
+        submissionLedger.markRejected(matchKey, turn.turnNo, request.sinceLogId);
         const errorText = data.error ? String(data.error) : '';
         // Match R67's recovery behavior: if the server explicitly reports a
         // CSRF/token problem, discard only the in-memory token cache so the
@@ -451,20 +575,39 @@ function createGameClientActionTransportResearch245({
         // A non-OK HTTP status or incomplete response without an explicit
         // `ok:false` rejection cannot prove the server did not apply the move.
         // Classify it as ambiguous and require a fresh state/turn before retry.
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         return {
           status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
           httpOk: Boolean(response && response.ok), error: data && data.error ? String(data.error) : null,
           response: data ?? null, requestId, request
         };
       }
-      submissionLedger.markAccepted(matchKey, turn.turnNo);
-      return { status: 'accepted', matchId: matchKey, turnNo: turn.turnNo, requestId, request, state: data };
+      let responseMatchIdentity = null;
+      try {
+        responseMatchIdentity = resolveGameClientResponseMatchIdentityResearch250(
+          data, matchKey, 'accepted action response', { allowMissing: true }
+        );
+      } catch (identityError) {
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
+        return {
+          status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo, requestId, request,
+          response: data,
+          responseIdentityError: {
+            code: identityError.code || null,
+            message: String(identityError.message || identityError)
+          },
+          reason: 'accepted_response_match_identity_unverified_requires_fresh_state'
+        };
+      }
+      submissionLedger.markAccepted(matchKey, turn.turnNo, request.sinceLogId);
+      return { status: 'accepted', matchId: matchKey, matchIdentity: request.matchIdentity,
+        turnNo: turn.turnNo, requestId, request, state: data, responseMatchIdentity,
+        responseMatchIdentityStatus: responseMatchIdentity ? 'verified_against_request' : 'not_emitted_request_identity_retained' };
     } catch (error) {
       // Once a POST was sent, a transport failure can mean the server acted but
       // the response was lost. Do not blindly replay the same turn.
       if (sent && error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE') {
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
       }
       throw error;
     } finally {
@@ -472,13 +615,19 @@ function createGameClientActionTransportResearch245({
     }
   }
 
-  function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId } = {}) {
-    const turn = currentManualTurn(payload, { pageUserId, myBattleSide });
-    const matchKey = String(finiteInteger(matchId, 'MATCH_ID', 1));
+  function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId, sinceLogId } = {}) {
+    const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedMatchId: matchId });
+    const matchKey = String(turn.matchIdentity.matchId);
+    const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+      matchId: turn.matchIdentity.matchId,
+      sinceLogId
+    });
     return {
       matchId: matchKey,
+      matchIdentity: turn.matchIdentity,
       currentTurnNo: turn.turnNo,
-      ...submissionLedger.reconcileFreshState(matchKey, turn.turnNo)
+      cursorEvidence,
+      ...submissionLedger.reconcileFreshState(matchKey, turn.turnNo, cursorEvidence)
     };
   }
 
@@ -596,6 +745,7 @@ async function runGameClientEngineTurnResearch245({
   isSoloBattle,
   matchId,
   lastLogId = null,
+  sinceLogId = null,
   expectedTurnNo = null,
   engineInputProvider,
   legalActionsProvider,
@@ -605,7 +755,9 @@ async function runGameClientEngineTurnResearch245({
   transport,
   requireDecisionBindingEcho = true
 } = {}) {
-  const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo });
+  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
+  const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, { matchId: matchIdentity.matchId, sinceLogId });
+  const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo, expectedMatchId: matchIdentity.matchId });
   if (!turn.eligible) return { status: 'not_ready', reasons: turn.reasons, message: turn.message, turnNo: turn.turnNo,
     partyLeadershipStatus: turn.partyLeadershipStatus };
   if (typeof engineInputProvider !== 'function') throw new TypeError('engineInputProvider is required to provide the complete native simulator roster and native-ID mappings');
@@ -615,7 +767,7 @@ async function runGameClientEngineTurnResearch245({
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
-  const engineInput = objectAt(await engineInputProvider({ payload, turn, pageUserId, myBattleSide }), 'engineInput');
+  const engineInput = objectAt(await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity }), 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
   const actorId = nonEmptyString(engineInput.actorId, 'engineInput.actorId');
   const actorBattleKey = nonEmptyString(engineInput.actorBattleKey, 'engineInput.actorBattleKey');
@@ -738,6 +890,9 @@ async function runGameClientEngineTurnResearch245({
   const context = {
     ...(engineInput.context && typeof engineInput.context === 'object' ? engineInput.context : {}),
     gameClientState: payload,
+    gameClientMatchId: matchIdentity.matchId,
+    gameClientMatchIdentity: matchIdentity,
+    gameClientLogCursorEvidence: cursorEvidence,
     gameClientActorId: actorId,
     gameClientActorUserId: String(payload.me.user_id),
     gameClientActorBattleKey: actorBattleKey,
@@ -772,6 +927,8 @@ async function runGameClientEngineTurnResearch245({
   if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
     return {
       status: 'shadow_only',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
       turnNo: turn.turnNo,
       actorId,
       actorBattleKey,
@@ -795,12 +952,14 @@ async function runGameClientEngineTurnResearch245({
     nativeActorId: actorId,
     actorBattleKey,
     nativeIdToBattleKey,
-    matchId,
+    matchId: matchIdentity.matchId,
     lastLogId: lastLogId ?? payload.last_log_id ?? 0,
     expectedTurnNo: turn.turnNo
   });
   return {
     status: submission.status,
+    matchId: matchIdentity.matchIdString,
+    matchIdentity,
     turnNo: turn.turnNo,
     actorId,
     actorBattleKey,
@@ -863,18 +1022,26 @@ function createGameClientAutoPlayerResearch245({
     inFlight = true;
     let observedTurnNo = null;
     try {
-      const payload = await transport.readBattleState(resolvedMatchId, lastLogId);
-      lastLogId = Math.max(lastLogId, finiteInteger(payload.last_log_id ?? 0, 'last_log_id', 0));
+      const requestedSinceLogId = lastLogId;
+      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
       const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
+      const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+        matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
+      });
+      const responseLastLogId = finiteInteger(payload.last_log_id ?? 0, 'last_log_id', 0);
+      // Advance only after this exact response batch is proven contiguous.
+      lastLogId = Math.max(requestedSinceLogId, responseLastLogId);
       observedTurnNo = turnNo;
       if (blockedTurnNo != null && blockedTurnNo !== turnNo) blockedTurnNo = null;
-      transport.reconcileFreshState?.(payload, { pageUserId, myBattleSide, matchId: resolvedMatchId });
+      transport.reconcileFreshState?.(payload, {
+        pageUserId, myBattleSide, matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
+      });
       if (blockedTurnNo === turnNo) {
         return;
       }
       const result = await runGameClientEngineTurnResearch245({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
-        matchId: resolvedMatchId, lastLogId, expectedTurnNo: turnNo,
+        matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
         engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport
       });
       lastResult = result;
@@ -952,6 +1119,12 @@ module.exports = {
   DEFAULT_ENDPOINTS,
   PRODUCTION_SUBMISSION_RELEASE_LOCK,
   currentManualTurn,
+  resolveGameClientResponseMatchIdentityResearch250,
+  requireContiguousResponseLogCursorResearch245,
+  observedSkillTokenCost,
+  observedSkillResourceCost,
+  strictObservedNonNegativeInteger,
+  observedSkillTokenCost,
   buildGameClientUseSkillRequestResearch245,
   parseCsrfToken,
   createGameClientActionTransportResearch245,
