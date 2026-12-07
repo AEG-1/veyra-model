@@ -2,12 +2,14 @@
 'use strict';
 
 /*
- * Plan 07 Phase 1 read-only capture.
+ * Plan 07 Phase 1 read-only lobby-first capture.
  *
- * The only permitted write is one same-origin navigation POST to the sign-in
- * form. All other HTTP traffic must be GET/HEAD, same-origin, and free of
- * mutation path/query markers. WebSocket connections are blocked entirely.
- * Battle-page navigation is opt-in and defaults off.
+ * Capture begins with one same-origin GET to the PvP lobby. No sign-in route is
+ * requested, no credentials are read, and no POST is permitted. HTTP redirects
+ * to sign-in are classified from response metadata but never followed. Any
+ * later sign-in navigation/request is blocked. Battle-page navigation remains
+ * separately gated and defaults off. WebSocket and alternate transports are
+ * blocked entirely.
  *
  * The report contains only allowlisted JSON property names/types, coarse cost
  * categories, static script hashes and boolean source indicators. It never
@@ -442,7 +444,7 @@ export function validateSignInFormCandidates(candidates) {
   return { allow: true, reason: 'unique_sign_in_form' };
 }
 
-export function redirectTargetDecision(currentUrl, status, location, method, authPostPath, allowBattlePage = false, allowedOrigin = ORIGIN) {
+export function redirectTargetDecision(currentUrl, status, location, method, authPostPath, allowBattlePage = false, allowedOrigin = ORIGIN, blockSignInRedirect = false) {
   if (![301, 302, 303, 307, 308].includes(status) || typeof location !== 'string' || !location) {
     return { allow: false, reason: 'unsupported_redirect' };
   }
@@ -456,6 +458,9 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
 
   if (target.origin !== allowedOrigin) {
     return { allow: false, reason: 'cross_origin_redirect' };
+  }
+  if (blockSignInRedirect === true && [SIGN_IN_PATH, '/login.php'].includes(target.pathname)) {
+    return { allow: false, reason: 'sign_in_redirect_blocked' };
   }
   if (target.pathname === BATTLE_PATH && allowBattlePage !== true) {
     return { allow: false, reason: 'battle_page_opt_in_required' };
@@ -483,7 +488,7 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
   return { allow: true, url: target, method: nextMethod };
 }
 
-export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce, { allowBattlePage = false, allowedOrigin = ORIGIN } = {}) {
+export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce, { allowBattlePage = false, allowedOrigin = ORIGIN, blockSignInRedirect = false } = {}) {
   let currentUrl = new URL(initialUrl);
   let currentMethod = String(initialMethod || '').toUpperCase();
   let redirectsInspected = 0;
@@ -501,7 +506,7 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
     }
 
     redirectsInspected += 1;
-    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath, allowBattlePage, allowedOrigin);
+    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath, allowBattlePage, allowedOrigin, blockSignInRedirect);
     if (!next.allow) {
       return { allow: false, response: null, redirectsInspected, reason: next.reason };
     }
@@ -516,6 +521,96 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
 export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   if (!outcome || !Number.isInteger(outcome.status) || outcome.status < 200 || outcome.status >= 300) return false;
   return canonicalPath(outcome.finalUrl) === expectedPath;
+}
+
+
+export function summarizeLobbyNavigationResponse({
+  requestUrl,
+  status,
+  contentType,
+  location = null,
+  allowedOrigin = ORIGIN
+} = {}) {
+  let requestedPageKind = 'unknown';
+  try {
+    const request = new URL(requestUrl);
+    if (request.origin === allowedOrigin && request.pathname === PVP_PATH) requestedPageKind = 'pvp_lobby';
+    else if (request.origin === allowedOrigin && request.pathname === BATTLE_PATH) requestedPageKind = 'battle_page';
+  } catch {}
+
+  const numericStatus = Number.isInteger(status) ? status : null;
+  let redirectTargetCategory = null;
+  let redirectTargetSameOrigin = null;
+  let redirectTargetSecure = null;
+  if (typeof location === 'string' && location !== '') {
+    try {
+      const target = new URL(location, requestUrl);
+      redirectTargetSameOrigin = target.origin === allowedOrigin;
+      redirectTargetSecure = target.protocol === 'https:';
+      redirectTargetCategory = redirectTargetSameOrigin
+        ? signInLocationCategory(target.href, allowedOrigin)
+        : 'other_origin';
+    } catch {
+      redirectTargetCategory = 'unknown';
+    }
+  }
+
+  const httpSuccess = numericStatus !== null && numericStatus >= 200 && numericStatus < 300;
+  return {
+    requestedPageKind,
+    httpStatus: numericStatus,
+    httpStatusClass: numericStatus === null ? 'unknown' :
+      numericStatus >= 200 && numericStatus < 300 ? '2xx' :
+      numericStatus >= 300 && numericStatus < 400 ? '3xx' :
+      numericStatus >= 400 && numericStatus < 500 ? '4xx' :
+      numericStatus >= 500 && numericStatus < 600 ? '5xx' : 'other',
+    contentTypeCategory: safeMediaType(contentType),
+    redirectPresent: redirectTargetCategory !== null,
+    redirectTargetCategory,
+    redirectTargetSameOrigin,
+    redirectTargetSecure,
+    httpSuccess,
+    finalPageKind: httpSuccess ? requestedPageKind :
+      redirectTargetCategory === 'sign_in' || redirectTargetCategory === 'login'
+        ? 'sign_in'
+        : 'other',
+    redirectedToSignIn: redirectTargetCategory === 'sign_in' || redirectTargetCategory === 'login'
+  };
+}
+
+/**
+ * Fetch exactly one lobby/battle navigation response. The caller supplies a
+ * fetcher configured with maxRedirects=0; the response Location is reduced to
+ * fixed same-origin/category booleans and is never followed or retained.
+ */
+export async function inspectLobbyNavigationWithoutRedirects(requestUrl, fetchOnce, { allowedOrigin = ORIGIN } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(requestUrl);
+  } catch {
+    return { allow: false, reason: 'invalid_lobby_navigation_url' };
+  }
+  if (parsed.origin !== allowedOrigin) return { allow: false, reason: 'cross_origin' };
+  if (![PVP_PATH, BATTLE_PATH].includes(parsed.pathname)) {
+    return { allow: false, reason: 'non_lobby_navigation' };
+  }
+  if (isBlockedMutationPath(parsed.pathname, parsed.searchParams)) {
+    return { allow: false, reason: 'mutation_route_or_query' };
+  }
+  if (typeof fetchOnce !== 'function') return { allow: false, reason: 'missing_lobby_fetcher' };
+
+  const response = await fetchOnce(parsed.href);
+  return {
+    allow: true,
+    response,
+    summary: summarizeLobbyNavigationResponse({
+      requestUrl: parsed.href,
+      status: response.status(),
+      contentType: response.headers()['content-type'] || null,
+      location: response.headers().location || null,
+      allowedOrigin
+    })
+  };
 }
 
 const COLLABORATOR_CAPTURE_ACTORS = Object.freeze([
@@ -593,9 +688,9 @@ export function validateWorkflowGate(workflowText) {
   const noActionsHistoryLedger = !text.includes('actions: read') &&
     !text.includes('VEYRA_GITHUB_TOKEN') &&
     !text.includes('--check-one-time-delegation');
-  const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+  const credentialsNotInjected =
+    !text.includes('DEMONICSCANS_LOGIN_USER') &&
+    !text.includes('DEMONICSCANS_LOGIN_PASSWORD');
   const exactPlaywrightPin = text.includes('playwright@1.65.2');
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
@@ -610,7 +705,7 @@ export function validateWorkflowGate(workflowText) {
     lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
     allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      authorizedMainGate && noActionsHistoryLedger && secretsBoundWithoutEscapes &&
+      authorizedMainGate && noActionsHistoryLedger && credentialsNotInjected &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     automaticPushRestricted,
@@ -618,7 +713,7 @@ export function validateWorkflowGate(workflowText) {
     noOtherTriggers,
     authorizedMainGate,
     noActionsHistoryLedger,
-    secretsBoundWithoutEscapes,
+    credentialsNotInjected,
     exactPlaywrightPin,
     oneDayRetention,
     noFeatureMarker,
@@ -839,9 +934,6 @@ async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => 
 }
 
 function checkEnvironment() {
-  if (!process.env.DEMONICSCANS_LOGIN_USER || !process.env.DEMONICSCANS_LOGIN_PASSWORD) {
-    throw safeFailure('missing_required_repository_secrets');
-  }
   if (!/^[0-9a-f]{40}$/i.test(process.env.GITHUB_SHA || '')) {
     throw safeFailure('missing_commit_identity');
   }
@@ -1796,6 +1888,64 @@ async function runSelfTest() {
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
 
+  let lobbyFetchCount = 0;
+  const lobbyRedirectReceipt = await inspectLobbyNavigationWithoutRedirects(
+    ORIGIN + PVP_PATH,
+    async () => {
+      lobbyFetchCount += 1;
+      return {
+        status: () => 302,
+        headers: () => ({
+          'content-type': 'text/html; charset=utf-8',
+          location: '/signin.php?challenge=must-not-be-retained'
+        })
+      };
+    }
+  );
+  assert.equal(lobbyFetchCount, 1, 'lobby-first capture must inspect one response only');
+  assert.equal(lobbyRedirectReceipt.allow, true);
+  assert.equal(lobbyRedirectReceipt.summary.requestedPageKind, 'pvp_lobby');
+  assert.equal(lobbyRedirectReceipt.summary.httpStatus, 302);
+  assert.equal(lobbyRedirectReceipt.summary.httpStatusClass, '3xx');
+  assert.equal(lobbyRedirectReceipt.summary.redirectedToSignIn, true);
+  assert.equal(lobbyRedirectReceipt.summary.redirectTargetCategory, 'sign_in');
+  assert.equal(lobbyRedirectReceipt.summary.redirectTargetSameOrigin, true);
+  assert.equal(JSON.stringify(lobbyRedirectReceipt.summary).includes('must-not-be-retained'), false);
+  assert.equal(JSON.stringify(lobbyRedirectReceipt.summary).includes('/signin.php'), false);
+
+  let publicLobbyFetchCount = 0;
+  const publicLobbyReceipt = await inspectLobbyNavigationWithoutRedirects(
+    ORIGIN + PVP_PATH,
+    async () => {
+      publicLobbyFetchCount += 1;
+      return { status: () => 200, headers: () => ({ 'content-type': 'text/html; charset=utf-8' }) };
+    }
+  );
+  assert.equal(publicLobbyFetchCount, 1);
+  assert.equal(publicLobbyReceipt.summary.httpSuccess, true);
+  assert.equal(publicLobbyReceipt.summary.finalPageKind, 'pvp_lobby');
+  assert.equal(publicLobbyReceipt.summary.redirectPresent, false);
+
+  const deniedSignInRedirect = redirectTargetDecision(
+    ORIGIN + PVP_PATH, 302, '/signin.php?challenge=must-not-be-retained', 'GET', null,
+    false, ORIGIN, true
+  );
+  assert.equal(deniedSignInRedirect.allow, false);
+  assert.equal(deniedSignInRedirect.reason, 'sign_in_redirect_blocked');
+
+  let blockedSignInFetchCount = 0;
+  const blockedSignInRedirect = await followRedirectsWithPolicy(
+    ORIGIN + PVP_PATH, 'GET', null,
+    async () => {
+      blockedSignInFetchCount += 1;
+      return { status: () => 302, headers: () => ({ location: '/signin.php' }) };
+    },
+    { blockSignInRedirect: true }
+  );
+  assert.equal(blockedSignInRedirect.allow, false);
+  assert.equal(blockedSignInRedirect.reason, 'sign_in_redirect_blocked');
+  assert.equal(blockedSignInFetchCount, 1, 'sign-in redirect target must never be fetched');
+
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
     match: { match_id: 456, resource_cost: null },
@@ -1880,19 +2030,20 @@ async function runCapture() {
     ? [{ kind: 'pvp_lobby', path: PVP_PATH }, { kind: 'battle_page', path: BATTLE_PATH }]
     : [{ kind: 'pvp_lobby', path: PVP_PATH }];
 
-  const secrets = [
-    process.env.DEMONICSCANS_LOGIN_USER,
-    process.env.DEMONICSCANS_LOGIN_PASSWORD
-  ];
-
   const report = {
     schema: 'veyra.phase1.readonly_capture.v2',
     generatedAt: new Date().toISOString(),
     repositoryCommit: process.env.GITHUB_SHA,
     workflowRunId: process.env.GITHUB_RUN_ID || null,
-    authorizationScope: 'owner_approved_read_only_authenticated_capture',
+    authorizationScope: 'owner_approved_read_only_lobby_first_capture',
+    captureMode: 'lobby_first_no_authentication',
     origin: ORIGIN,
-    authentication: { attempted: false, succeeded: false },
+    captureStatus: 'not_started',
+    authentication: {
+      attempted: false,
+      succeeded: false,
+      reason: 'not_attempted_lobby_first_mode'
+    },
     battlePageRequested: captureBattlePage,
     pages: [],
     scripts: [],
@@ -1925,11 +2076,11 @@ async function runCapture() {
   const browser = await chromium.launch({ headless: true });
   let context = null;
   try {
-    let authPostPath = null;
-    let authPostConsumed = false;
     const blocked = [];
     const requestTrace = {
       requestsObserved: 0,
+      signInRequestsBlocked: 0,
+      signInRedirectsBlocked: 0,
       signInPostsAllowed: 0,
       otherWriteMethodsAllowed: 0,
       policyDenied: 0,
@@ -1941,11 +2092,10 @@ async function runCapture() {
     };
     const responseTasks = [];
     let webSocketConnectionsBlocked = 0;
-    // route.fulfill() keeps the browser's intercepted URL; retain the validated
-    // redirect destination in memory so authentication status uses the true hop.
     const navigationOutcomes = new Map();
     const scriptResponses = [];
     const stateResponses = [];
+
     context = await createReadOnlyBrowserContext(browser, () => {
       webSocketConnectionsBlocked += 1;
     });
@@ -1961,32 +2111,113 @@ async function runCapture() {
       const method = request.method().toUpperCase();
       requestTrace.requestsObserved += 1;
 
+      // Never request the sign-in endpoint. This also blocks client-side meta
+      // refresh/navigation attempts after a lobby page has loaded.
+      if (requestUrl.origin === ORIGIN && [SIGN_IN_PATH, '/login.php'].includes(requestUrl.pathname)) {
+        requestTrace.signInRequestsBlocked += 1;
+        blocked.push({ method, reason: 'sign_in_route_blocked' });
+        if (request.isNavigationRequest()) {
+          navigationOutcomes.set(request.url(), {
+            requestedPageKind: 'sign_in',
+            httpStatus: null,
+            httpStatusClass: 'blocked',
+            contentTypeCategory: 'unknown',
+            redirectPresent: false,
+            redirectTargetCategory: null,
+            redirectTargetSameOrigin: null,
+            redirectTargetSecure: null,
+            httpSuccess: false,
+            finalPageKind: 'sign_in',
+            redirectedToSignIn: true
+          });
+        }
+        await route.fulfill({ status: 204, contentType: 'text/plain', body: '' }).catch(() => route.abort());
+        return;
+      }
+
+      // Inspect page navigations with redirects disabled. If the server returns
+      // a redirect/non-2xx response, render only an inert local stub so Chromium
+      // cannot follow the sign-in Location or execute an access-denied document.
+      if (
+        requestUrl.origin === ORIGIN &&
+        method === 'GET' &&
+        request.isNavigationRequest() &&
+        (requestUrl.pathname === PVP_PATH || (captureBattlePage && requestUrl.pathname === BATTLE_PATH))
+      ) {
+        try {
+          const inspected = await inspectLobbyNavigationWithoutRedirects(
+            request.url(),
+            async () => route.fetch({ maxRedirects: 0, timeout: 20000 })
+          );
+          if (!inspected.allow) {
+            requestTrace.policyDenied += 1;
+            blocked.push({ method, reason: inspected.reason });
+            navigationOutcomes.set(request.url(), null);
+            await route.fulfill({ status: 204, contentType: 'text/plain', body: '' }).catch(() => route.abort());
+            return;
+          }
+          navigationOutcomes.set(request.url(), inspected.summary);
+          if (inspected.summary.redirectPresent) {
+            requestTrace.redirectsInspected += 1;
+            requestTrace.redirectsDenied += 1;
+            if (inspected.summary.redirectTargetCategory === 'sign_in' ||
+                inspected.summary.redirectTargetCategory === 'login') {
+              requestTrace.signInRedirectsBlocked += 1;
+            }
+          }
+          if (inspected.summary.httpSuccess) {
+            await route.fulfill({ response: inspected.response });
+          } else {
+            blocked.push({ method, reason: inspected.summary.redirectedToSignIn
+              ? 'sign_in_redirect_blocked'
+              : 'lobby_navigation_not_successful' });
+            await route.fulfill({
+              status: 200,
+              contentType: 'text/html; charset=utf-8',
+              body: '<!doctype html><html><head></head><body></body></html>'
+            });
+          }
+        } catch {
+          navigationOutcomes.set(request.url(), {
+            requestedPageKind: requestUrl.pathname === BATTLE_PATH ? 'battle_page' : 'pvp_lobby',
+            httpStatus: null,
+            httpStatusClass: 'unknown',
+            contentTypeCategory: 'unknown',
+            redirectPresent: false,
+            redirectTargetCategory: null,
+            redirectTargetSameOrigin: null,
+            redirectTargetSecure: null,
+            httpSuccess: false,
+            finalPageKind: 'other',
+            redirectedToSignIn: false
+          });
+          blocked.push({ method, reason: 'lobby_navigation_fetch_failed' });
+          await route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: '<!doctype html><html><head></head><body></body></html>'
+          }).catch(() => route.abort());
+        }
+        return;
+      }
+
       const decision = classifyRequestPolicy({
         origin: requestUrl.origin,
         method,
         pathname: requestUrl.pathname,
         searchParams: requestUrl.searchParams,
-        authPostPath,
-        authPostConsumed,
+        authPostPath: null,
+        authPostConsumed: false,
         isNavigationRequest: request.isNavigationRequest()
       });
 
       if (!decision.allow) {
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         requestTrace.policyDenied += 1;
         if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
         if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
-        if (method !== 'GET' && method !== 'HEAD') requestTrace.otherWriteMethodsAllowed += 0;
         blocked.push({ method, reason: decision.reason });
         await route.fulfill({ status: 403, contentType: 'text/plain', body: 'blocked by read-only capture policy' }).catch(() => route.abort());
         return;
-      }
-
-      if (decision.consumeAuthPost) {
-        authPostConsumed = true;
-        requestTrace.signInPostsAllowed += 1;
-      } else if (method !== 'GET' && method !== 'HEAD') {
-        requestTrace.otherWriteMethodsAllowed += 1;
       }
 
       let chain;
@@ -1994,7 +2225,7 @@ async function runCapture() {
         chain = await followRedirectsWithPolicy(
           request.url(),
           method,
-          authPostPath,
+          null,
           async (targetUrl, targetMethod, firstHop) => {
             const options = {
               maxRedirects: 0,
@@ -2015,10 +2246,9 @@ async function runCapture() {
             }
             return route.fetch(options);
           },
-          { allowBattlePage: captureBattlePage }
+          { allowBattlePage: captureBattlePage, blockSignInRedirect: true }
         );
       } catch {
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         blocked.push({ method, reason: 'upstream_request_failed' });
         await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
         return;
@@ -2026,15 +2256,14 @@ async function runCapture() {
 
       requestTrace.redirectsInspected += chain.redirectsInspected;
       if (!chain.allow) {
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         requestTrace.redirectsDenied += 1;
         if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
+        if (chain.reason === 'sign_in_redirect_blocked') requestTrace.signInRedirectsBlocked += 1;
         blocked.push({ method, reason: chain.reason });
         await route.fulfill({ status: 403, contentType: 'text/plain', body: 'redirect blocked by read-only capture policy' }).catch(() => route.abort());
         return;
       }
 
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
       await route.fulfill({ response: chain.response });
     });
 
@@ -2094,82 +2323,22 @@ async function runCapture() {
       responseTasks.push(task);
     });
 
-    const signInNavigationResponse = await page.goto(
-      ORIGIN + SIGN_IN_PATH,
-      { waitUntil: 'domcontentloaded', timeout: 25000 }
-    );
-    const signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
-    if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
-      throw safeFailure('page_transport_guard_not_active');
-    }
-
-    const formCandidates = await collectVisibleSignInFormCandidates(page);
-    const formGate = validateSignInFormCandidates(formCandidates);
-    if (!formGate.allow) {
-      report.authentication.formSelectionResult = formGate.reason;
-      try {
-        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
-        const responseHeaders = signInNavigationResponse?.headers?.() || {};
-        report.authentication.signInDocumentDiagnostics = await inspectSignInDocumentDiagnostics(page, {
-          responseStatus: signInNavigationResponse?.status?.() ?? signInNavigationOutcome?.status ?? null,
-          contentType: responseHeaders['content-type'] || null,
-          finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
-          navigationOutcomeAvailable: signInNavigationOutcome !== null
-        });
-      } catch {
-        report.authentication.formSelectionDiagnostics = { available: false };
-        report.authentication.signInDocumentDiagnostics = { available: false };
-      }
-      await writeReport(report, outputDir);
-      throw safeFailure(formGate.reason);
-    }
-
-    const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
-    if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
-
-    const method = ((await loginForm.getAttribute('method')) || 'get').trim().toUpperCase();
-    if (method !== 'POST') throw safeFailure('sign_in_form_not_post');
-
-    const actionAttribute = await loginForm.getAttribute('action');
-    const actionUrl = new URL(actionAttribute || page.url(), page.url());
-    if (
-      actionUrl.origin !== ORIGIN ||
-      !/^\/(?:signin|login)\.php$/i.test(actionUrl.pathname) ||
-      isBlockedMutationPath(actionUrl.pathname, actionUrl.searchParams)
-    ) {
-      throw safeFailure('sign_in_action_outside_allowlist');
-    }
-    authPostPath = actionUrl.pathname;
-
-    const identityInputs = await visibleLocatorMatches(loginForm.locator(IDENTITY_INPUT_SELECTOR));
-    const passwordInputs = await visibleLocatorMatches(loginForm.locator(PASSWORD_INPUT_SELECTOR));
-    const submitControls = await visibleLocatorMatches(loginForm.locator(SUBMIT_CONTROL_SELECTOR));
-    if (identityInputs.length !== 1 || passwordInputs.length !== 1 || submitControls.length > 1) {
-      report.authentication.formSelectionResult = 'ambiguous_sign_in_controls';
-      try {
-        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
-      } catch {
-        report.authentication.formSelectionDiagnostics = { available: false };
-      }
-      await writeReport(report, outputDir);
-      throw safeFailure('ambiguous_sign_in_controls');
-    }
-    const identityInput = identityInputs[0];
-    const passwordInput = passwordInputs[0];
-
-    report.authentication.attempted = true;
-    await identityInput.fill(secrets[0]);
-    await passwordInput.fill(secrets[1]);
-
-    if (submitControls.length === 1) {
-      await submitControls[0].click({ timeout: 12000 });
-    } else {
-      await passwordInput.press('Enter');
-    }
-    await page.waitForLoadState('domcontentloaded', { timeout: 12000 }).catch(() => {});
-    await page.waitForTimeout(1200);
-
     for (const target of pageTargets) {
+      if (target.kind === 'battle_page' && !report.pages.some(item =>
+        item.kind === 'pvp_lobby' && item.httpSuccess === true
+      )) {
+        report.pages.push({
+          kind: target.kind,
+          attempted: false,
+          reached: false,
+          httpSuccess: false,
+          finalPageKind: 'not_attempted',
+          redirectedToSignIn: false,
+          skipReason: 'lobby_not_reached'
+        });
+        continue;
+      }
+
       let navigationSucceeded = false;
       try {
         await page.goto(ORIGIN + target.path, { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -2182,25 +2351,27 @@ async function runCapture() {
         throw safeFailure('page_transport_guard_not_active');
       }
 
-      const targetUrl = ORIGIN + target.path;
-      const outcome = navigationOutcomes.get(targetUrl) || null;
-      const finalUrl = outcome?.finalUrl || null;
-      const finalPath = finalUrl ? canonicalPath(finalUrl) : null;
-      const reached = navigationSucceeded && finalPath === target.path;
-      const httpSuccess = isSuccessfulNavigationOutcome(outcome, target.path);
-      const finalPageKind = finalPath === target.path
-        ? target.kind
-        : finalPath === SIGN_IN_PATH
-          ? 'sign_in'
-          : 'other';
-
-      if (target.path === PVP_PATH) report.authentication.succeeded = reached && httpSuccess;
+      const outcome = navigationOutcomes.get(ORIGIN + target.path) || null;
+      const httpSuccess = navigationSucceeded && outcome?.httpSuccess === true;
+      const finalPageKind = outcome?.finalPageKind || 'other';
+      const redirectedToSignIn = outcome?.redirectedToSignIn === true ||
+        requestTrace.signInRequestsBlocked > 0 ||
+        requestTrace.signInRedirectsBlocked > 0;
       report.pages.push({
         kind: target.kind,
-        reached,
+        attempted: true,
+        reached: httpSuccess,
         httpSuccess,
         finalPageKind,
-        redirectedToSignIn: finalPageKind === 'sign_in'
+        redirectedToSignIn,
+        responseStatus: outcome?.httpStatus ?? null,
+        responseStatusClass: outcome?.httpStatusClass || 'unknown',
+        contentTypeCategory: outcome?.contentTypeCategory || 'unknown',
+        redirectPresent: outcome?.redirectPresent === true,
+        redirectTargetCategory: outcome?.redirectTargetCategory || null,
+        redirectTargetSameOrigin: outcome?.redirectTargetSameOrigin ?? null,
+        redirectTargetSecure: outcome?.redirectTargetSecure ?? null,
+        navigationError: navigationSucceeded ? null : 'navigation_failed'
       });
     }
 
@@ -2208,11 +2379,20 @@ async function runCapture() {
     report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
     report.stateResponses = stateResponses.slice(0, 20);
     report.blockedNonReadRequests = summarizeBlocked(blocked);
+    const lobbyPage = report.pages.find(item => item.kind === 'pvp_lobby');
+    const signInBlocked = requestTrace.signInRequestsBlocked > 0 ||
+      requestTrace.signInRedirectsBlocked > 0 ||
+      lobbyPage?.redirectedToSignIn === true;
+    report.captureStatus = lobbyPage?.httpSuccess === true
+      ? (signInBlocked ? 'lobby_reached_sign_in_redirect_blocked' : 'lobby_reached')
+      : (signInBlocked ? 'sign_in_redirect_blocked' : 'lobby_not_reached');
     report.securitySummary = {
       requestsObserved: requestTrace.requestsObserved,
+      signInRequestsBlocked: requestTrace.signInRequestsBlocked,
+      signInRedirectsBlocked: requestTrace.signInRedirectsBlocked,
       signInPostsAllowed: requestTrace.signInPostsAllowed,
       signInPostAllowedAtMostOnce: requestTrace.signInPostsAllowed <= 1,
-      signInPostConsumed: authPostConsumed,
+      signInPostConsumed: false,
       otherWriteMethodsAllowed: requestTrace.otherWriteMethodsAllowed,
       allOtherWritesBlocked: requestTrace.otherWriteMethodsAllowed === 0,
       policyDeniedRequests: requestTrace.policyDenied,
@@ -2228,12 +2408,12 @@ async function runCapture() {
     };
 
     await writeReport(report, outputDir);
-    if (!report.authentication.succeeded) throw safeFailure('authenticated_pvp_page_not_reached');
   } finally {
     if (context) await context.close().catch(() => {});
     await browser.close().catch(() => {});
   }
 }
+
 
 const directExecution = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (directExecution) {
