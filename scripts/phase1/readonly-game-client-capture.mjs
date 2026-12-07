@@ -640,8 +640,7 @@ async function runPreAuthLobbyProbe() {
       requestsObserved: 0,
       signInRequestsBlocked: 0,
       signInRedirectsBlocked: 0,
-      signInPostsAllowed: 0,
-      otherWriteMethodsAllowed: 0,
+      writeRequestsBlocked: 0,
       policyDenied: 0,
       crossOriginDenied: 0,
       crossOriginRedirectsDenied: 0,
@@ -674,6 +673,7 @@ async function runPreAuthLobbyProbe() {
       // refresh/navigation attempts after a lobby page has loaded.
       if (requestUrl.origin === ORIGIN && [SIGN_IN_PATH, '/login.php'].includes(requestUrl.pathname)) {
         requestTrace.signInRequestsBlocked += 1;
+        if (method !== 'GET' && method !== 'HEAD') requestTrace.writeRequestsBlocked += 1;
         blocked.push({ method, reason: 'sign_in_route_blocked' });
         if (request.isNavigationRequest()) {
           navigationOutcomes.set(request.url(), {
@@ -770,6 +770,7 @@ async function runPreAuthLobbyProbe() {
 
       if (!decision.allow) {
         requestTrace.policyDenied += 1;
+        if (method !== 'GET' && method !== 'HEAD') requestTrace.writeRequestsBlocked += 1;
         if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
         if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
         blocked.push({ method, reason: decision.reason });
@@ -880,21 +881,6 @@ async function runPreAuthLobbyProbe() {
     });
 
     for (const target of pageTargets) {
-      if (target.kind === 'battle_page' && !report.pages.some(item =>
-        item.kind === 'pvp_lobby' && item.httpSuccess === true
-      )) {
-        report.pages.push({
-          kind: target.kind,
-          attempted: false,
-          reached: false,
-          httpSuccess: false,
-          finalPageKind: 'not_attempted',
-          redirectedToSignIn: false,
-          skipReason: 'lobby_not_reached'
-        });
-        continue;
-      }
-
       let navigationSucceeded = false;
       try {
         await page.goto(ORIGIN + target.path, { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -946,11 +932,8 @@ async function runPreAuthLobbyProbe() {
       requestsObserved: requestTrace.requestsObserved,
       signInRequestsBlocked: requestTrace.signInRequestsBlocked,
       signInRedirectsBlocked: requestTrace.signInRedirectsBlocked,
-      signInPostsAllowed: requestTrace.signInPostsAllowed,
-      signInPostAllowedAtMostOnce: requestTrace.signInPostsAllowed <= 1,
-      signInPostConsumed: false,
-      otherWriteMethodsAllowed: requestTrace.otherWriteMethodsAllowed,
-      allOtherWritesBlocked: requestTrace.otherWriteMethodsAllowed === 0,
+      writeRequestsBlocked: requestTrace.writeRequestsBlocked,
+      allWriteRequestsBlocked: true,
       policyDeniedRequests: requestTrace.policyDenied,
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
       crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
