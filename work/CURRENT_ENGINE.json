@@ -1062,13 +1062,6 @@
     "paused": [
       "Live gameplay action submission is not part of the read-only source-capture or Parquet-dissection workstreams."
     ],
-    "productSequence": [
-      "parallel_parquet_dissection",
-      "parallel_authenticated_client_source_capture",
-      "parallel_bounded_worker_jobs",
-      "evidence_based_engine_integration",
-      "bounded_product_validation_and_release"
-    ],
     "autoplay": {
       "spectatorCanEnable": false,
       "attackingSideTeamLeaderCanSetThroughClient": true,
@@ -1215,7 +1208,8 @@
         "number": 250,
         "status": "closed_unmerged_redundant_privacy_status_sync"
       }
-    ]
+    ],
+    "parallelExecutionRule": "all listed workstreams start and proceed concurrently; the list is not an execution order or dependency chain"
   },
   "phase1Progress": {
     "actionDomainMatrix": {
