@@ -472,12 +472,16 @@ function fitHeldOutWprCalibration({ model, rollouts, method = 'platt' } = {}) {
     ...row,
     weight: 1 / (perCluster.size * perCluster.get(row.cluster))
   }));
+  const calibrationRootClusterPairs = [...rootClusterByHash.entries()]
+    .map(([initialStateSha256, initialStateCluster]) => ({ initialStateSha256, initialStateCluster }))
+    .sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
   const provenance = {
     version: 1,
     foldCount: 1,
     trainingClusters: clusters,
     calibrationCount: outcomes.length,
     calibrationInitialStateHashes: [...new Set(rollouts.map(row => row.initialStateSha256.toLowerCase()))].sort(),
+    calibrationRootClusterPairs,
     calibrationRowsSha256: Learning.digest(rollouts),
     calibrationOutcomesSha256: Learning.digest(outcomes)
   };
@@ -1346,6 +1350,28 @@ function resolveWprCalibrationMethod(mode, requested = null) {
   return resolved;
 }
 
+function validateHeldOutCalibrationRootClusterPairs(calibration) {
+  const pairs = calibration?.calibrationRootClusterPairs;
+  if (!Array.isArray(pairs) || pairs.length === 0) return false;
+  const rootHashes = [];
+  const clusters = new Set();
+  let previousHash = null;
+  for (const pair of pairs) {
+    if (!pair || typeof pair !== 'object' || Array.isArray(pair)
+        || Object.keys(pair).sort().join('|') !== 'initialStateCluster|initialStateSha256'
+        || typeof pair.initialStateSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/.test(pair.initialStateSha256)
+        || typeof pair.initialStateCluster !== 'string' || !pair.initialStateCluster.trim()
+        || (previousHash !== null && previousHash >= pair.initialStateSha256)) return false;
+    previousHash = pair.initialStateSha256;
+    rootHashes.push(pair.initialStateSha256);
+    clusters.add(pair.initialStateCluster);
+  }
+  return new Set(rootHashes).size === rootHashes.length
+    && JSON.stringify(rootHashes) === JSON.stringify(calibration.calibrationInitialStateHashes)
+    && JSON.stringify([...clusters].sort()) === JSON.stringify(calibration.trainingClusters);
+}
+
 function validateWprCalibrationArtifact(calibration) {
   const { calibrationSha256, ...calibrationBody } = calibration || {};
   const heldoutProvenanceValid = calibration?.kind?.startsWith('cluster_heldout_')
@@ -1356,6 +1382,7 @@ function validateWprCalibrationArtifact(calibration) {
     && calibration.calibrationInitialStateHashes.every(value => /^[a-f0-9]{64}$/i.test(value))
     && new Set(calibration.calibrationInitialStateHashes).size === calibration.calibrationInitialStateHashes.length
     && calibration.calibrationInitialStateHashes.every((value, index, values) => index === 0 || values[index - 1] < value)
+    && validateHeldOutCalibrationRootClusterPairs(calibration)
     && Number.isInteger(calibration.calibrationCount) && calibration.calibrationCount >= 20
     && /^[a-f0-9]{64}$/i.test(calibration.calibrationRowsSha256 || '')
     && /^[a-f0-9]{64}$/i.test(calibration.calibrationOutcomesSha256 || '');

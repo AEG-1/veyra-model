@@ -588,8 +588,12 @@ const classRosterContractSha256 = digest(classRosterContract);
 const calibrationRootClusters = Array.from({ length: 10 }, (_, index) => 'calibration-root-' + index);
 const evidenceTrainingClusters = ['training-root-0'];
 const modelTrainingInitialStateHashes = ['c'.repeat(64)];
-const calibrationInitialStateHashes = calibrationRootClusters.map((_, index) =>
+const calibrationInitialStateHashes = Array.from({ length: 11 }, (_, index) =>
   digest({ calibrationRoot: index })).sort();
+const calibrationRootClusterPairs = calibrationInitialStateHashes.map((initialStateSha256, index) => ({
+  initialStateSha256,
+  initialStateCluster: index < 2 ? calibrationRootClusters[0] : calibrationRootClusters[index - 1]
+}));
 const modelSelectionInitialStateClusters = ['selection-root-0'];
 const modelSelectionInitialStateHashes = [digest({ modelSelectionRoot: 1 })];
 const modelSelectionRootRows = [{
@@ -645,6 +649,7 @@ const calibrationArtifact = {
   trainingClusters: calibrationRootClusters,
   calibrationCount: 20,
   calibrationInitialStateHashes,
+  calibrationRootClusterPairs,
   calibrationRowsSha256: 'a'.repeat(64),
   calibrationOutcomesSha256: 'b'.repeat(64),
   coefficients: { intercept: 0, slope: 1 },
@@ -653,7 +658,7 @@ const calibrationArtifact = {
 };
 function makeCalibrationBinding() {
   const core = {
-    schema: 'veyra.wpr.population_calibration_binding.r419.v3',
+    schema: 'veyra.wpr.population_calibration_binding.r419.v4',
     modelSha256: artifactHashes.wpr,
     trainingRowsSha256: 'e'.repeat(64),
     featureNamesSha256: artifactHashes.featureSchema,
@@ -663,6 +668,7 @@ function makeCalibrationBinding() {
     calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
+    calibrationRootClusterPairs,
     calibrationSha256: calibrationArtifact.calibrationSha256,
     artifactHashes: { ...artifactHashes },
     populationDomainContract: domainContract,
@@ -675,8 +681,9 @@ function makeCalibrationBinding() {
   };
 }
 const calibrationBinding = makeCalibrationBinding();
-
-
+assert.equal(calibrationRootClusterPairs.length, 11);
+assert.equal(new Set(calibrationRootClusterPairs.map(pair => pair.initialStateCluster)).size, 10,
+  'multiple distinct initial-state hashes may share one independent cluster');
 
 function makeCellCalibrationBinding(cellArtifactHashes, cellDomainContract = domainContract) {
   const cellCalibrationArtifact = {
@@ -694,6 +701,7 @@ function makeCellCalibrationBinding(cellArtifactHashes, cellDomainContract = dom
     calibrationRowsSha256: calibrationBinding.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
+    calibrationRootClusterPairs,
     calibrationSha256: cellCalibrationArtifact.calibrationSha256,
     artifactHashes: { ...cellArtifactHashes },
     populationDomainContract: cellDomainContract,
@@ -722,6 +730,7 @@ function makeSplitManifest(rows, overrides = {}) {
     trainingRootHashes: modelTrainingInitialStateHashes,
     modelSelectionRootHashes: modelSelectionInitialStateHashes,
     calibrationRootHashes: calibrationInitialStateHashes,
+    calibrationRootClusterPairs,
     finalTestRootHashes: [...new Set(rows.map(row => row.rootSha256))].sort(),
     artifactHashes: { ...splitArtifactHashes },
     populationDomainContract: splitPopulationDomainContract,
@@ -887,6 +896,37 @@ function validateCellEvidence(input) {
     splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
   }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
   'a re-signed calibration binding cannot substitute a Plan §7.1 data-manifest identity');
+
+  const forgedCalibrationRootClusterPairs = [
+    ...calibrationRootClusterPairs,
+    { initialStateSha256: calibrationRootClusterPairs[0].initialStateSha256,
+      initialStateCluster: calibrationRootClusterPairs[1].initialStateCluster }
+  ].sort((a,b)=>a.initialStateSha256.localeCompare(b.initialStateSha256));
+  const forgedArtifactBody = { ...calibrationArtifact, calibrationRootClusterPairs: forgedCalibrationRootClusterPairs };
+  delete forgedArtifactBody.calibrationSha256;
+  const forgedCalibrationSha256 = digest(forgedArtifactBody);
+  const forgedArtifact = { ...forgedArtifactBody, calibrationSha256: forgedCalibrationSha256 };
+  const forgedArtifactHashes = { ...artifactHashes, calibration: forgedCalibrationSha256 };
+  const { bindingSha256: ignoredBindingSha, calibration: ignoredNestedArtifact, ...originalBindingCore } = calibrationBinding;
+  const forgedBindingCore = {
+    ...originalBindingCore,
+    calibrationRootClusterPairs: forgedCalibrationRootClusterPairs,
+    calibrationSha256: forgedCalibrationSha256,
+    artifactHashes: forgedArtifactHashes
+  };
+  const forgedBinding = { ...forgedBindingCore, calibration: forgedArtifact, bindingSha256: digest(forgedBindingCore) };
+  const forgedRow = makeEvidenceRow(31, { artifactHashes: forgedArtifactHashes });
+  const validSplit = makeSplitManifest([forgedRow], { artifactHashes: forgedArtifactHashes });
+  const { sha256: ignoredSplitSha, ...splitCore } = validSplit;
+  const forgedSplitCore = { ...splitCore, calibrationRootClusterPairs: forgedCalibrationRootClusterPairs };
+  const forgedSplit = { ...forgedSplitCore, sha256: digest(forgedSplitCore) };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1', rows: [forgedRow],
+    artifactHashes: forgedArtifactHashes, calibrationBinding: forgedBinding, frozenModel,
+    splitManifest: forgedSplit, evaluationManifest,
+    modelSelectionEvidence: makeModelSelectionEvidence({ artifactHashes: forgedArtifactHashes })
+  }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
+  're-signed calibration artifact, binding and split cannot split one exact root across clusters');
 
   const originalSplit = makeSplitManifest([validBindingProbe]);
   const { sha256: ignoredSplitDigest, ...originalSplitCore } = originalSplit;
@@ -2793,6 +2833,17 @@ function validateCellEvidence(input) {
   assert.equal(heldoutPlatt.trainingClusters.length, 10);
   assert.deepEqual(heldoutPlatt.calibrationInitialStateHashes,
     [...new Set(calibrationRollouts.map(row => row.initialStateSha256))].sort());
+  assert.deepEqual(heldoutPlatt.calibrationRootClusterPairs,
+    [...new Map(calibrationRollouts.map(row => [row.initialStateSha256, row.initialStateCluster])).entries()]
+      .map(([initialStateSha256, initialStateCluster]) => ({ initialStateSha256, initialStateCluster }))
+      .sort((a,b)=>a.initialStateSha256.localeCompare(b.initialStateSha256)));
+  const manyRoots=[...calibrationRollouts,{...calibrationRollouts[0],initialStateSha256:digest({addedRootSameCluster:true})}];
+  const manyRootsFit=realPipeline.fitHeldOutWprCalibration({model:fitModel,rollouts:manyRoots,method:'platt'});
+  assert.equal(manyRootsFit.calibrationRootClusterPairs.length,11);
+  assert.equal(new Set(manyRootsFit.calibrationRootClusterPairs.map(pair=>pair.initialStateCluster)).size,10);
+  const splitRoot=[...calibrationRollouts,{...calibrationRollouts[0],initialStateCluster:calibrationRollouts[0].initialStateCluster+'-forged'}];
+  assert.throws(()=>realPipeline.fitHeldOutWprCalibration({model:fitModel,rollouts:splitRoot,method:'platt'}),
+    error=>error.code==='SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
   assert.equal(heldoutPlatt.calibrationRowsSha256, digest(calibrationRollouts));
   assert.equal(realPipeline.validateWprCalibrationArtifact(heldoutPlatt), true);
   const low = realPipeline.applyWprCalibration(0.35, heldoutPlatt);

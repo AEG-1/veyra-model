@@ -173,7 +173,41 @@
     function sortedUnique(values) { return [...new Set(values)].sort(); }
     function sameArray(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]); }
   
-    const CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v3';
+    const CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v4';
+
+    function normalizeCalibrationRootClusterPairs(values, label = 'calibration', errorCode = 'WPR_CALIBRATION_PROVENANCE_MISMATCH') {
+      const invalid = message => fail(message, errorCode);
+      if (!Array.isArray(values) || values.length === 0) {
+        invalid(label + ' must carry a nonempty canonical root/cluster pair inventory');
+      }
+      const pairs = [];
+      const rootHashes = new Set();
+      for (const pair of values) {
+        if (!isRecord(pair)
+            || Object.keys(pair).sort().join('|') !== 'initialStateCluster|initialStateSha256'
+            || typeof pair.initialStateSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(pair.initialStateSha256)
+            || typeof pair.initialStateCluster !== 'string' || !pair.initialStateCluster.trim()) {
+          invalid(label + ' contains a malformed root/cluster pair');
+        }
+        const initialStateSha256 = pair.initialStateSha256.toLowerCase();
+        if (rootHashes.has(initialStateSha256)) {
+          invalid(label + ' maps one exact initial-state hash more than once');
+        }
+        rootHashes.add(initialStateSha256);
+        pairs.push({ initialStateSha256, initialStateCluster: pair.initialStateCluster });
+      }
+      const sortedPairs = pairs.slice().sort((left, right) =>
+        left.initialStateSha256.localeCompare(right.initialStateSha256));
+      if (!sameArray(pairs.map(pair => pair.initialStateSha256),
+        sortedPairs.map(pair => pair.initialStateSha256))) {
+        invalid(label + ' root/cluster pairs must be sorted by exact initial-state hash');
+      }
+      return {
+        pairs: sortedPairs,
+        rootHashes: sortedPairs.map(pair => pair.initialStateSha256),
+        clusters: sortedUnique(sortedPairs.map(pair => pair.initialStateCluster))
+      };
+    }
   
     function fitWprPopulationCalibration({ model, trainingRollouts, calibrationRollouts, domainContract, method, trainingOptions = {} } = {}) {
       Learning.validateWprModel(model);
@@ -195,6 +229,22 @@
       }
       const calibrationInitialStateClusters = sortedUnique(calibrationRollouts.map(row => row.initialStateCluster));
       const calibrationInitialStateHashes = sortedUnique(calibrationRollouts.map(row => row.initialStateSha256.toLowerCase()));
+      const calibrationRootClusterPairsByHash = new Map();
+      for (const row of calibrationRollouts) {
+        const rootHash = row.initialStateSha256.toLowerCase();
+        const priorCluster = calibrationRootClusterPairsByHash.get(rootHash);
+        if (priorCluster !== undefined && priorCluster !== row.initialStateCluster) {
+          fail('one calibration initial-state hash maps to multiple independent clusters',
+            'WPR_CALIBRATION_ROOT_CLUSTER_IDENTITY_MISMATCH');
+        }
+        calibrationRootClusterPairsByHash.set(rootHash, row.initialStateCluster);
+      }
+      const calibrationRootClusterPairs = [...calibrationRootClusterPairsByHash.entries()]
+        .map(([initialStateSha256, initialStateCluster]) => ({ initialStateSha256, initialStateCluster }))
+        .sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
+      const calibrationPairInventory = normalizeCalibrationRootClusterPairs(
+        calibrationRootClusterPairs, 'calibration rollout inventory'
+      );
       if (calibrationInitialStateHashes.some(rootHash => modelTrainingRoots.includes(rootHash))) {
         fail('calibration initial-state hashes must be disjoint from model-training initial-state hashes',
           'WPR_CALIBRATION_ROOT_HASH_OVERLAP');
@@ -214,10 +264,16 @@
       });
       Pipeline.validateWprCalibrationArtifact(calibration);
       const calibrationArtifactRootHashes = normalizeV2Sha256List(calibration.calibrationInitialStateHashes || []);
+      const calibrationArtifactPairInventory = normalizeCalibrationRootClusterPairs(
+        calibration.calibrationRootClusterPairs, 'held-out calibration artifact'
+      );
       if (!Array.isArray(calibration.calibrationInitialStateHashes)
           || sortedUnique(calibrationArtifactRootHashes).length !== calibration.calibrationInitialStateHashes.length
           || !sameArray(sortedUnique(calibration.trainingClusters || []), calibrationInitialStateClusters)
-          || !sameArray(sortedUnique(calibrationArtifactRootHashes), calibrationInitialStateHashes)) {
+          || !sameArray(sortedUnique(calibrationArtifactRootHashes), calibrationInitialStateHashes)
+          || !sameArray(calibrationPairInventory.rootHashes, calibrationArtifactPairInventory.rootHashes)
+          || !sameArray(calibrationPairInventory.clusters, calibrationArtifactPairInventory.clusters)
+          || canonicalSha(calibrationPairInventory.pairs) !== canonicalSha(calibrationArtifactPairInventory.pairs)) {
         fail('held-out calibration did not use every exact calibration-only root cluster and initial-state hash',
           'WPR_CALIBRATION_PROVENANCE_MISMATCH');
       }
@@ -232,6 +288,7 @@
         calibrationRowsSha256,
         calibrationInitialStateClusters,
         calibrationInitialStateHashes,
+        calibrationRootClusterPairs,
         calibrationSha256: calibration.calibrationSha256
       };
       return Object.freeze({ ...core, calibration: Object.freeze({ ...calibration }), bindingSha256: canonicalSha(core) });
@@ -253,6 +310,12 @@
       const calibrationHashes = sortedUnique(normalizeV2Sha256List(calibrationHashValues || []));
       const artifactCalibrationHashValues = binding.calibration?.calibrationInitialStateHashes;
       const artifactCalibrationHashes = sortedUnique(normalizeV2Sha256List(artifactCalibrationHashValues || []));
+      const calibrationPairInventory = normalizeCalibrationRootClusterPairs(
+        binding.calibrationRootClusterPairs, 'calibration binding'
+      );
+      const artifactCalibrationPairInventory = normalizeCalibrationRootClusterPairs(
+        binding.calibration?.calibrationRootClusterPairs, 'calibration artifact'
+      );
       const trainingHashManifestInvalid = !Array.isArray(modelTrainingHashValues) || !modelTrainingHashValues.length
         || modelTrainingRoots.length !== modelTrainingHashValues.length
         || modelTrainingRoots.some(value => !isV2Sha256(value))
@@ -264,7 +327,13 @@
         || calibrationHashes.some(value => !isV2Sha256(value))
         || !Array.isArray(artifactCalibrationHashValues)
         || artifactCalibrationHashes.length !== artifactCalibrationHashValues.length
-        || !sameArray(calibrationHashes, artifactCalibrationHashes);
+        || !sameArray(calibrationHashes, artifactCalibrationHashes)
+        || !sameArray(calibrationPairInventory.rootHashes, calibrationHashes)
+        || !sameArray(calibrationPairInventory.clusters, calibrationClusters)
+        || !sameArray(artifactCalibrationPairInventory.rootHashes, artifactCalibrationHashes)
+        || !sameArray(artifactCalibrationPairInventory.clusters,
+          sortedUnique(binding.calibration?.trainingClusters || []))
+        || canonicalSha(calibrationPairInventory.pairs) !== canonicalSha(artifactCalibrationPairInventory.pairs);
       const overlap = calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster));
       const rootHashOverlap = calibrationHashes.some(rootHash => modelTrainingRoots.includes(rootHash));
       const core = {
@@ -278,6 +347,7 @@
         calibrationRowsSha256: binding.calibrationRowsSha256,
         calibrationInitialStateClusters: binding.calibrationInitialStateClusters,
         calibrationInitialStateHashes: binding.calibrationInitialStateHashes,
+        calibrationRootClusterPairs: binding.calibrationRootClusterPairs,
         calibrationSha256: binding.calibrationSha256
       };
       if (binding.modelSha256 !== model.modelSha256
@@ -1522,8 +1592,8 @@
 
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters, observedFinalRootHashes,
       expectedTrainingRootHashes, expectedModelSelectionClusters, expectedModelSelectionRootHashes,
-      expectedCalibrationRootHashes, expectedClassRosterContract, expectedArtifactHashes,
-      expectedPopulationDomainContract) {
+      expectedCalibrationRootHashes, expectedCalibrationRootClusterPairs,
+      expectedClassRosterContract, expectedArtifactHashes, expectedPopulationDomainContract) {
       if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
       if (!Array.isArray(observedFinalClusters) || !observedFinalClusters.length
           || observedFinalClusters.some(value => typeof value !== 'string' || !value.trim())) {
@@ -1574,6 +1644,14 @@
       const expectedModelSelection = sortedUnique(normalizeV2Sha256List(expectedModelSelectionRootHashes || []));
       const expectedModelSelectionClusterIds = sortedUnique(expectedModelSelectionClusters || []);
       const expectedCalibration = sortedUnique(normalizeV2Sha256List(expectedCalibrationRootHashes || []));
+      const splitCalibrationPairInventory = normalizeCalibrationRootClusterPairs(
+        splitManifest.calibrationRootClusterPairs, 'V2 split manifest calibration inventory',
+        'WPR_V2_SPLIT_ROOT_CLUSTER_MAPPING_MISMATCH'
+      );
+      const expectedCalibrationPairInventory = normalizeCalibrationRootClusterPairs(
+        expectedCalibrationRootClusterPairs, 'expected calibration binding inventory',
+        'WPR_V2_SPLIT_ROOT_CLUSTER_MAPPING_MISMATCH'
+      );
       const observedFinal = sortedUnique(normalizeV2Sha256List(observedFinalRootHashes || []));
       if (!expectedTraining.length || !expectedModelSelection.length
           || !expectedModelSelectionClusterIds.length || !expectedCalibration.length || !observedFinal.length
@@ -1584,6 +1662,14 @@
           || !sameArray([...rootSets.finalTestRootHashes].sort(), observedFinal)) {
         fail('V2 split root/cluster manifests do not reproduce the exact training, model-selection, calibration and final-test inputs',
           'WPR_V2_SPLIT_ROOT_HASH_MANIFEST_MISMATCH');
+      }
+      if (!sameArray(splitCalibrationPairInventory.rootHashes, expectedCalibration)
+          || !sameArray(splitCalibrationPairInventory.rootHashes, expectedCalibrationPairInventory.rootHashes)
+          || !sameArray(splitCalibrationPairInventory.clusters, [...clusterSets.calibrationClusters].sort())
+          || !sameArray(splitCalibrationPairInventory.clusters, expectedCalibrationPairInventory.clusters)
+          || canonicalSha(splitCalibrationPairInventory.pairs) !== canonicalSha(expectedCalibrationPairInventory.pairs)) {
+        fail('V2 split manifest calibration root/cluster pairs do not reproduce the bound calibration partition',
+          'WPR_V2_SPLIT_ROOT_CLUSTER_MAPPING_MISMATCH');
       }
       if (!Object.hasOwn(splitManifest, 'classRosterContract') || !expectedClassRosterContract) {
         fail('V2 final-test split manifest must carry the class/roster contract body explicitly',
@@ -1612,6 +1698,7 @@
           ...clusterNames.map(name => [name, [...clusterSets[name]].sort()]),
           ...rootNames.map(name => [name, [...rootSets[name]].sort()])
         ]),
+        calibrationRootClusterPairs: splitCalibrationPairInventory.pairs,
         artifactHashes: normalizedArtifactHashes,
         populationDomainContract: normalizedPopulationDomainContract,
         classRosterContract: normalizedClassRosterContract
@@ -1625,6 +1712,12 @@
       const normalizedCore = { ...core };
       for (const name of ['trainingRootHashes','modelSelectionRootHashes','calibrationRootHashes','finalTestRootHashes']) {
         if (Object.hasOwn(normalizedCore, name)) normalizedCore[name] = normalizeV2Sha256List(normalizedCore[name]);
+      }
+      if (Object.hasOwn(normalizedCore, 'calibrationRootClusterPairs')) {
+        normalizedCore.calibrationRootClusterPairs = normalizeCalibrationRootClusterPairs(
+          normalizedCore.calibrationRootClusterPairs, 'V2 split manifest calibration inventory',
+          'WPR_V2_SPLIT_ROOT_CLUSTER_MAPPING_MISMATCH'
+        ).pairs;
       }
       if (Object.hasOwn(normalizedCore, 'artifactHashes')) {
         normalizedCore.artifactHashes = normalizeV2ArtifactHashBundle(normalizedCore.artifactHashes);
@@ -1896,6 +1989,18 @@
       const modelTrainingHashes = normalizeV2Sha256List(calibrationBinding?.modelTrainingInitialStateHashes);
       const calibrationClusters = sortedUnique(calibrationBinding?.calibrationInitialStateClusters || []);
       const calibrationHashes = normalizeV2Sha256List(calibrationBinding?.calibrationInitialStateHashes || []);
+      const calibrationPairInventory = normalizeCalibrationRootClusterPairs(
+        calibrationBinding?.calibrationRootClusterPairs, 'V2 calibration binding',
+        'WPR_V2_CALIBRATION_BINDING_MISMATCH'
+      );
+      const calibrationArtifactPairInventory = normalizeCalibrationRootClusterPairs(
+        calibrationArtifact?.calibrationRootClusterPairs, 'V2 calibration artifact',
+        'WPR_V2_CALIBRATION_BINDING_MISMATCH'
+      );
+      const calibrationSplitPairInventory = normalizeCalibrationRootClusterPairs(
+        splitManifest?.calibrationRootClusterPairs, 'V2 split manifest calibration inventory',
+        'WPR_V2_CALIBRATION_BINDING_MISMATCH'
+      );
       const calibrationCore = {
         schema: CALIBRATION_BINDING_SCHEMA,
         modelSha256: calibrationBinding?.modelSha256,
@@ -1907,6 +2012,7 @@
         calibrationRowsSha256: calibrationBinding?.calibrationRowsSha256,
         calibrationInitialStateClusters: calibrationBinding?.calibrationInitialStateClusters,
         calibrationInitialStateHashes: calibrationBinding?.calibrationInitialStateHashes,
+        calibrationRootClusterPairs: calibrationBinding?.calibrationRootClusterPairs,
         calibrationSha256: calibrationBinding?.calibrationSha256,
         artifactHashes: calibrationBinding?.artifactHashes,
         populationDomainContract: calibrationBinding?.populationDomainContract,
@@ -1929,6 +2035,14 @@
           || calibrationHashes.some(value => !isV2Sha256(value))
           || calibrationHashes.some(value => modelTrainingHashes.includes(value))
           || !sameArray(calibrationHashes, sortedUnique(normalizeV2Sha256List(calibrationArtifact.calibrationInitialStateHashes || [])))
+          || !sameArray(calibrationPairInventory.rootHashes, calibrationHashes)
+          || !sameArray(calibrationPairInventory.clusters, calibrationClusters)
+          || !sameArray(calibrationArtifactPairInventory.rootHashes, calibrationHashes)
+          || !sameArray(calibrationArtifactPairInventory.clusters, calibrationClusters)
+          || !sameArray(calibrationSplitPairInventory.rootHashes, calibrationHashes)
+          || !sameArray(calibrationSplitPairInventory.clusters, calibrationClusters)
+          || canonicalSha(calibrationPairInventory.pairs) !== canonicalSha(calibrationArtifactPairInventory.pairs)
+          || canonicalSha(calibrationPairInventory.pairs) !== canonicalSha(calibrationSplitPairInventory.pairs)
           || calibrationClusters.length !== calibrationBinding.calibrationInitialStateClusters.length
           || calibrationClusters.some(cluster => modelTrainingClusters.includes(cluster))
           || !sameArray(modelTrainingClusters, sortedUnique(splitManifest?.trainingClusters || []))
@@ -2096,7 +2210,8 @@
       const split = validateFinalSplitManifestV2(
         splitManifest, clusters, finalRootHashes, modelTrainingHashes,
         modelSelection.modelSelectionInitialStateClusters, modelSelection.modelSelectionInitialStateHashes,
-        calibrationHashes, normalizedClassRosterContract, artifactHashes, verifiedPopulationDomain.contract
+        calibrationHashes, calibrationPairInventory.pairs,
+        normalizedClassRosterContract, artifactHashes, verifiedPopulationDomain.contract
       );
       const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
       const negatives = validatedRows.length - positives;
@@ -2871,6 +2986,7 @@
           selection.modelSelectionInitialStateClusters,
           selection.modelSelectionInitialStateHashes,
           calibration.calibrationInitialStateHashes,
+          calibration.calibrationRootClusterPairs,
           classRosterContract,
           sample.artifactHashes,
           populationDomainContract.contract
@@ -2937,7 +3053,13 @@
             || !sameArray(sortedUnique(calibrationCore.calibrationInitialStateClusters || []),
               cell.splitManifest.calibrationClusters)
             || !sameArray(sortedUnique(normalizeV2Sha256List(calibrationCore.calibrationInitialStateHashes || [])),
-              normalizeV2Sha256List(cell.splitManifest.calibrationRootHashes))) {
+              normalizeV2Sha256List(cell.splitManifest.calibrationRootHashes))
+            || canonicalSha(normalizeCalibrationRootClusterPairs(
+              calibrationCore.calibrationRootClusterPairs, 'matrix calibration binding'
+            ).pairs) !== canonicalSha(normalizeCalibrationRootClusterPairs(
+              cell.splitManifest.calibrationRootClusterPairs, 'matrix split calibration inventory',
+              'WPR_V2_MATRIX_CALIBRATION_BINDING_MISMATCH'
+            ).pairs)) {
           fail('Matrix calibration binding does not reproduce the frozen training/calibration split partitions',
             'WPR_V2_MATRIX_CALIBRATION_BINDING_MISMATCH');
         }
@@ -2949,6 +3071,7 @@
           sample.modelSelectionEvidence.modelSelectionInitialStateClusters,
           sample.modelSelectionEvidence.modelSelectionInitialStateHashes,
           calibrationCore.calibrationInitialStateHashes,
+          calibrationCore.calibrationRootClusterPairs,
           classRosterContract,
           sample.artifactHashes,
           populationDomainContract.contract

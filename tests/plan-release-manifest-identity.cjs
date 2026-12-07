@@ -343,10 +343,10 @@ for (const name of completionClaims) {
     name + ' must bind the exact checked-in Plan 06 bytes');
   assert.equal(claim.artifactHashes.engine, engineManifest.engine.sha256,
     name + ' must bind the exact current Engine manifest identity');
-  assert.equal(claim.receiptSha256, null,
-    name + ' must not invent a completion receipt');
-  assert.equal(claim.receiptPath, null,
-    name + ' must not invent a receipt path');
+  assert.match(claim.receiptPath, /^qualification\/receipts\/completion-status\//,
+    name + ' must point to a checked-in claim-specific status receipt');
+  assert.match(claim.receiptSha256, /^[a-f0-9]{64}$/,
+    name + ' must bind exact status receipt bytes by SHA-256');
 }
 assert.equal(release.completionClaims.training_complete.status, 'NOT_RUN');
 assert.equal(release.completionClaims.policy_qualified.status, 'BLOCKED');
@@ -396,7 +396,23 @@ assert.ok(validateCompletionClaims(falsePassClaim, {
 
 
 assert.deepEqual(verifyCompletionClaimReceipts(release.completionClaims, root), [],
-  'false completion claims must not require fabricated receipt files');
+  'all non-PASS claims must carry valid status receipts without passing any gate');
+
+const missingStatusPointer = structuredClone(release.completionClaims);
+missingStatusPointer.source_verified.receiptPath = null;
+missingStatusPointer.source_verified.receiptSha256 = null;
+assert.ok(validateCompletionClaims(missingStatusPointer, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimInvalid:source_verified'),
+'a non-PASS claim without its own receipt pointer is rejected');
+
+const missingStatusFile = structuredClone(release.completionClaims);
+missingStatusFile.source_verified.receiptPath = 'qualification/receipts/completion-status/missing-status.json';
+missingStatusFile.source_verified.receiptSha256 = '0'.repeat(64);
+assert.deepEqual(verifyCompletionClaimReceipts(missingStatusFile, root),
+  ['completionClaimReceiptMissing:source_verified'],
+'a safe pointer to a missing non-PASS status receipt is rejected');
 
 const receiptRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-completion-receipt-'));
 try {
