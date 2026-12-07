@@ -1,6 +1,6 @@
 # VEYRA — decision engine and game-client tooling
 
-VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The approved product direction is recorded in [the product charter](docs/PRODUCT_CHARTER.md).
+VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The locked finish-oriented execution baseline is [Operating Plan 07](PLAN.md); owner-approved product decisions remain recorded in [the product charter](docs/PRODUCT_CHARTER.md).
 
 ## Persistent team and current work
 
