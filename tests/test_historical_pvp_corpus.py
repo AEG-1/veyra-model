@@ -183,7 +183,7 @@ class ParquetIntegrationTests(unittest.TestCase):
             archive_path = root / "presence.zip"
             with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
                 output.writestr("presence.ndjson",
-                    "\\n".join(json.dumps(row, separators=(",", ":")) for row in records) + "\\n")
+                    "\n".join(json.dumps(row, separators=(",", ":")) for row in records) + "\n")
             with zipfile.ZipFile(archive_path) as archive:
                 expanded = sum(item.file_size for item in archive.infolist())
             digest = convert.sha256_file(archive_path)
@@ -239,7 +239,7 @@ class ParquetIntegrationTests(unittest.TestCase):
             self.assertEqual(absent["version_raw_type"], "missing")
 
             family = manifest["families"]["misc"]
-            self.assertIn("timestamp: null:explicit_null:explicit_null".replace(" ", ""), family["timestamp_observations"])
+            self.assertIn("timestamp:null:explicit_null:explicit_null", family["timestamp_observations"])
             self.assertTrue(any(key.startswith("version:boolean:boolean") for key in family["version_observations"]))
             self.assertIn("viewer.is_spectator", family["perspective_field_presence"])
             self.assertIn("viewer.is_spectator=null", family["perspective_value_counts"])
