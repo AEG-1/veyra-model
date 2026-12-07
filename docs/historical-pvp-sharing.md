@@ -26,7 +26,7 @@ https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip
 
 The publication workflow is manual only. It requires the full-corpus workflow run ID and a typed WP-A-ACCEPTED acknowledgement. Before creating a release it checks:
 
-1. The source workflow run succeeded and came from the historical-corpus parser branch.
+1. The source workflow run succeeded and came from the accountable historical-corpus parser branch or merged main.
 2. The source archive hash is the pinned 64-character SHA-256 and all ZIP members have CRC receipts.
 3. All 20 NDJSON shards are represented and family counts sum to the full valid-row count.
 4. Match, turn, log and raw families are populated. The current all-misc diagnostic is rejected.
@@ -42,7 +42,7 @@ The workflow refuses to overwrite an existing release tag. Use a new dataset ver
 After an accepted release has been published:
 
 ~~~bash
-python -m pip install -r requirements-historical-pvp.txt
+python -m pip install pyarrow==18.1.0
 python scripts/historical_pvp_corpus/download_release.py \
   --tag historical-pvp-v1 \
   --output ./veyra-historical-pvp

@@ -9,6 +9,33 @@
 
 ---
 
+## 0. Execution priority and deferral status
+
+This section makes the ordering in §6 operational. **Phases are sequential.** A later phase does not become active because an issue, branch, status file or worker comment calls it active. Advance only after the preceding phase's acceptance criteria are met and recorded here. Parallel work is allowed only where this plan explicitly says so.
+
+| Order | Phase | Current status | Evidence / exit condition |
+|---|---|---|---|
+| 1 | Phase 0 — product charter and baseline agreement | **INCOMPLETE — ACTIVE PRIORITY** | §3 still leaves deployment surface, authorized actor, initial mode/class/action scope, autonomy level and WPR value unresolved. Record the owner's decisions and the evidence/authority terminology agreement before advancing. |
+| 2 | Phase 1 — current runtime and observability audit | **BLOCKED** | Issue #152's audit found that the attributable current PvP client artifact/build is not present in accessible project materials. Modeled R244–R250 behavior is not a substitute. Unblock only with the exact current client/build or an owner-supplied sanitized source/network capture. |
+| 3 | Phase 2 — historical corpus integrity and descriptive audit | **DEFERRED** | The initial full-corpus run verified archive identity, CRC and line parsing, but its family output is invalid (all 7,581,330 rows classified as `misc`). The independent 1,280-row structural sample explains the outer-envelope miss; it is diagnostic evidence, not population-wide acceptance. Resume only after Phases 0 and 1 are accepted. |
+| 4 | Phases 3–7 | **DEFERRED** | Each phase waits for acceptance of its predecessor. No architecture expansion, vertical-slice implementation, mechanics promotion, model evaluation or deployment work is authorized ahead of the sequence. |
+
+### Current worker dispositions
+
+- **Issue #169:** Phase 0 owner decision/charter record is the active work item. Resolve the five §3 product-surface decisions explicitly; do not let contributors infer them from Plan 06 artifacts.
+- **Issue #152:** retain as blocked. Its report is useful only with the stated modeled/owner-attested boundaries. Do not spend more cycles restating adapter behavior; the missing current client artifact/build is the blocker.
+- **Issue #153 / PR #154:** closed as a completed modeled-adapter contract. This does not complete Phase 1 or verify live client/server behavior. Do not reopen or duplicate this implementation.
+- **Issue #148 / PR #155:** corpus Work Package A is Phase 2 work and is deferred. Keep #155 draft; do not continue parser changes or rerun the expensive full corpus until Phase 2 is reactivated.
+- **Issue #163 / PR #167:** the bounded structural audit report is complete and retained as diagnostic evidence. It does not satisfy Phase 2 acceptance. The one-off audit does not justify a second permanent parser workflow/tool; close the audit PR unmerged and preserve its branch/history.
+- **Issue #164:** defer profiling/optimization. The baseline converter output is semantically wrong, so performance tuning is not the next valuable task. Run #47740767341 had already started before the deferral; cancel it through Actions UI if write access is available. If cancellation is unavailable, retain only its sanitized report as a one-off diagnostic. No subsequent profile run, optimization PR or shared parser edit is authorized. Resume profiling only after the corrected classifier/report has passed representative-shard checks and Phase 2 is active.
+- **PR #166:** the public distribution plumbing is already merged. It is dormant infrastructure until accepted Parquet output exists; never publish the all-`misc` diagnostic.
+- **Issue #3:** repository hygiene/admin blocker, outside the product phase acceptance gates. The `main` branch currently reports `protected: false` and the repository rulesets collection is empty. Apply required PR review/check/force-push/delete protections through GitHub Settings; the connected integration has no write action for this configuration and the branch-protection detail endpoint is forbidden. Keep open until verified.
+- **Issue #118 and Plan 06/WPR work:** deferred. Revisit only if the Phase 0 product decision confirms outcome prediction/WPR has value and the Phase 6 evaluation design supports it. Do not resume Plan 06 Tier 0/1, WPR identity, holdout, calibration or qualification work by following stale branch/issue descriptions.
+
+Preserve old branches, commits, CI receipts and PR history as required by §9. Preservation is not authorization to continue work or cherry-pick it into the Plan 07 line. Keep one accountable branch per deliverable; do not create duplicate converter, schema-audit or adapter implementations.
+
+---
+
 ## 1. Product mission and outcomes
 
 Build a dependable VEYRA decision system that makes exceptionally strong decisions for the player/actor it is explicitly authorized to control, using the information actually available to that actor at decision time.

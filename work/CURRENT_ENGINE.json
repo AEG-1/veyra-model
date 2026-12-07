@@ -15,8 +15,8 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "8f665bcb6e52316c210c3131b3d846fd4f89c9b0943af07c05d0e35bc39c308e",
-    "sha256Status": "verified_against_main_PLAN.md_utf8_bytes",
+    "sha256": "c5b6fbe9eadfbf1291958442a2ff71ba404e45a3e882f60cc32f45a50ca23366",
+    "sha256Status": "verified_against_exact_PLAN.md_utf8_bytes",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Complete Plan 07 Phase 0/1 product-charter and current-runtime observability discovery, and continue Issue #148 Work Package A read-only archive integrity/schema/Parquet work. Define and accept one minimum controlled-actor vertical slice. No source mechanics changes, training/calibration, qualification or production submission before their explicit acceptance and authorization.",
+  "nextWorkItem": "Resolve the owner-approved Plan 07 Phase 0 product charter and evidence-authority terminology in Issue #169. Then unblock Phase 1 with the attributable current PvP client artifact/build or owner-supplied sanitized source/network capture for Issue #152. Keep Phase 2 corpus conversion, profiling and public output publication deferred until Phases 0 and 1 are accepted. No vertical-slice implementation, mechanics promotion, training/calibration, qualification or production submission before the plan's explicit gates and authorization.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1051,13 +1051,10 @@
   },
   "executionPriority": {
     "authority": "PLAN.md — VEYRA Operating Plan 07, active successor merged to main",
-    "coordinationIssue": null,
-    "phase": "plan07_phase0_1_discovery",
+    "coordinationIssue": 169,
+    "phase": "plan07_phase0_owner_charter_active_phase1_blocked_phase2plus_deferred",
     "activeDeliverables": [
-      "Issue #152 current-client role and observability audit (WerewuIf)",
-      "Issue #153 R245 match identity, cost unknownness and no-network behavioral tests (replithater)",
-      "Issue #148 historical corpus Work Package A read-only integrity/schema/Parquet preparation (dusk-wolf)",
-      "minimum controlled-actor vertical slice definition after input reviews"
+      "Issue #169 owner product-charter and evidence-authority decisions (AEG-1)"
     ],
     "paused": [
       "Plan 06 integration PR merges to main",
@@ -1120,9 +1117,26 @@
     "repositoryGovernance": {
       "issue": 3,
       "mainProtected": false,
+      "rulesetsCount": 0,
       "requiredStatusChecksEnforcement": "off",
-      "next": "repository owner/admin must enable PR review and stable checks; re-verify by GitHub API"
-    }
+      "branchProtectionWriteAvailableThroughConnectedIntegration": false,
+      "next": "repository owner/admin must enable PR review and stable checks; disable force-push/delete; verify by GitHub API"
+    },
+    "blocked": [
+      "Issue #152: current-client role/state/action observability audit; blocked on exact current PvP client artifact/build or owner-supplied sanitized source/network capture",
+      "Issue #3: main branch protection; administrative settings unavailable through connected integration"
+    ],
+    "completed": [
+      "Issue #153 / PR #154 modeled R245 identity/cost/cursor adapter contract; no live-client verification",
+      "Issue #163 bounded 1,280-row independent envelope/schema sample; diagnostic only; PR #167 closed unmerged"
+    ],
+    "deferred": [
+      "Phase 2 historical corpus Work Package A (Issue #148 / PR #155) until Phases 0 and 1 are accepted",
+      "Issue #164 profiling/optimization; one already-dispatched run #47740767341 may only be cancelled or retained as a one-off sanitized diagnostic",
+      "Phases 3–7 until each predecessor is accepted",
+      "Plan 06/WPR identity, Tier 0/1, roots/cohorts, training/calibration, holdout, qualification and production activation",
+      "Public Parquet publishing until Work Package A output and manifest are accepted"
+    ]
   },
   "phase1Progress": {
     "actionDomainMatrix": {
@@ -3410,7 +3424,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "historical_observational_development_corpus_crc_and_line_parse_completed_but_family_classification_rejected_pending_schema_audit",
+    "state": "historical_observational_corpus_integrity_and_line_parse_passed_but_population_schema_classification_rejected; bounded_outer_envelope_cause_identified; full_recount_deferred",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3490,7 +3504,42 @@
         "absent": 7581330
       },
       "classificationAccepted": false,
-      "acceptanceNote": "CRC and strict all-line parsing completed, but every valid row was classified as misc. This conflicts with the bounded sample's match/turn/log/raw families and observed versions/timestamps. Treat run as diagnostic only pending independent schema audit and corrected parser report."
+      "acceptanceNote": "Archive identity, ZIP CRC and strict all-line parsing completed. All 7,581,330 source rows were classified as misc. Independent 1,280-row structural sampling found the outer {d,s} envelope and family shapes under d / d.state; this explains the root-classifier miss but is not a population-wide recount. Treat the converter output as diagnostic only; corrected full-corpus conversion remains deferred until Plan 07 Phases 0 and 1 are accepted."
+    },
+    "parquetOutputStorage": {
+      "state": "public_github_release_distribution_publisher_merged_pending_wp_a_acceptance",
+      "publisherPullRequest": 166,
+      "publisherMergeCommit": "757eadf01078f65cd62299d764ce20c0674190f1",
+      "publisherWorkflow": ".github/workflows/publish-historical-pvp-dataset.yml",
+      "workerDownloader": "scripts/historical_pvp_corpus/download_release.py",
+      "partFormat": "independently readable Parquet files split only at row-group boundaries",
+      "maxAssetBytes": 419430400,
+      "assetCountLimit": 1000,
+      "immutableReleaseTagExample": "historical-pvp-v1",
+      "actualParquetReleasePublished": false,
+      "publishGate": "Only after Issue #148 WP A acceptance; diagnostic run #47737119808 is all-misc and fails closed",
+      "downloaderIntegrity": "Verify release asset byte sizes and SHA-256 before making local output directory available",
+      "currentDiagnosticArtifact": {
+        "runId": 47737119808,
+        "artifactId": 16024853627,
+        "bytes": 626894581,
+        "sha256": "146be36162ed805def12dbe8289687de3a59b1a453013af90836aadc4b42c826",
+        "expiresAt": "2027-01-06T02:53:21Z",
+        "role": "temporary diagnostic staging only; not accepted worker distribution"
+      }
+    },
+    "independentSchemaAudit": {
+      "issue": 163,
+      "pullRequest": 167,
+      "pullRequestState": "closed_unmerged",
+      "status": "completed_bounded_structural_diagnostic_not_population_acceptance",
+      "sampledRows": 1280,
+      "rowsPerShard": 64,
+      "rootEnvelopeKeys": [
+        "d",
+        "s"
+      ],
+      "recommendation": "preserve envelope; classify nested d; inspect d.state for raw-state shapes; keep nested new_logs linked to parent source row"
     }
   },
   "validation": {
