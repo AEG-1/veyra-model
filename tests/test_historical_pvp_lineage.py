@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import pyarrow as pa
@@ -112,10 +113,14 @@ class VerifyLineageTests(unittest.TestCase):
         return artifact, archive_path
 
     def verify_fixture(self, artifact: Path, archive: Path) -> dict:
-        return lineage.verify_lineage(
-            artifact, archive,
-            expected_manifest_sha256=None,
-        )
+        with mock.patch.object(lineage, "PINNED_ARCHIVE_SHA256", digest(archive)), \
+             mock.patch.object(lineage, "PINNED_ARCHIVE_BYTES", archive.stat().st_size), \
+             mock.patch.object(lineage, "PINNED_ARCHIVE_MEMBER_COUNT", 1), \
+             mock.patch.object(lineage, "PINNED_NDJSON_SHARD_COUNT", 1):
+            return lineage.verify_lineage(
+                artifact, archive,
+                expected_manifest_sha256=None,
+            )
 
     def test_verifies_every_source_coordinate_offset_and_hash(self):
         with tempfile.TemporaryDirectory() as directory:
