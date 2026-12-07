@@ -11,6 +11,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - .github/workflows/analyze-pinned-match-log.yml
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
@@ -40,7 +41,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
 
   analyze-pinned-artifact:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review')
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
     timeout-minutes: 60
