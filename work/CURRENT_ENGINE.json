@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "be223c920b0ba46b76efc90ee07ac861bdf4d5bff69802e1ebd430a03c434592",
+    "sha256": "fcdd7534d92f4e625c5789362d3f1dd2d5d7b1a0fda6d5c81b317241b31438f9",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
