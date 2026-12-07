@@ -64,6 +64,19 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertEqual(result["counts"]["match_ids_present_in_both_families"], 1)
         self.assertEqual(result["counts"]["log_match_ids_without_summary"], 1)
         self.assertEqual(result["counts"]["summaries_without_logs"], 1)
+        self.assertEqual(
+            result["match_cohorts"]["0.5.2.0|team"]["result_null"], 1
+        )
+        self.assertEqual(
+            result["match_cohorts"]["0.5.3.0|solo"]["result_nonempty_string"], 1
+        )
+        self.assertEqual(
+            result["match_cohorts"]["0.5.2.0|team"]["ended_at_missing"], 1
+        )
+        self.assertEqual(
+            result["match_cohorts"]["0.5.3.0|solo"]["winner_nonempty_string"], 1
+        )
+        self.assertNotIn("victory", encoded)
         self.assertEqual(result["per_match_reconciliation"]["logs_seen_vs_actual_log_rows"]["equal"], 1)
         self.assertEqual(result["per_match_reconciliation"]["logs_seen_vs_actual_log_rows"]["actual_fewer_than_logsSeen"], 1)
         self.assertEqual(result["event_kind_categories"]["top_level_d_kind"]["damage"], 1)
