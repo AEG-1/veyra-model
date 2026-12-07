@@ -36,6 +36,13 @@ function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function safePathLabel(pathname) {
+  return String(pathname).split('/').map((segment) => {
+    if (/^\\d+$/.test(segment) || /^[a-f0-9-]{16,}$/i.test(segment) || segment.includes('@')) return '[ID]';
+    return segment.replace(/\\d{6,}/g, '[ID]');
+  }).join('/');
+}
+
 export function canonicalPath(input) {
   try {
     const url = new URL(input, ORIGIN);
@@ -87,7 +94,9 @@ export function summarizeJsonShape(value) {
       const entries = Object.entries(current);
       if (entries.length === 0) paths.push(currentPath + ':empty_object');
       for (const [key, child] of entries) {
-        const childPath = currentPath ? currentPath + '.' + key : key;
+        const dynamicMap = /(?:^|\\.)(?:players?|roster|teams?|members?|users?|opponents?|allies|characters?|inventory)(?:\\.|$)/i.test(currentPath);
+        const safeKey = dynamicMap || /^\\d+$/.test(key) || key.includes('@') ? '[dynamic-key]' : key.replace(/\\d{6,}/g, '[ID]');
+        const childPath = currentPath ? currentPath + '.' + safeKey : safeKey;
         paths.push(childPath + ':' + typeName(child));
         if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) {
           paths.push(childPath + ':class=' + costClass(child));
@@ -117,7 +126,7 @@ function redactExcerpt(input, secrets = []) {
     .replace(/https?:\/\/[^\s"'<>]+/gi, (candidate) => {
       try {
         const url = new URL(candidate);
-        return url.origin + url.pathname;
+        return url.origin + safePathLabel(url.pathname);
       } catch {
         return '[URL_REDACTED]';
       }
@@ -190,7 +199,7 @@ async function collectScripts(page, secrets) {
     try {
       response = await page.request.get(new URL(rawUrl, page.url()).toString(), { timeout: 10000 });
     } catch {
-      result.push({ path: safePath, status: 'fetch_failed' });
+      result.push({ path: safePathLabel(safePath), status: 'fetch_failed' });
       continue;
     }
 
@@ -208,7 +217,7 @@ async function collectScripts(page, secrets) {
 
     const source = body.toString('utf8');
     result.push({
-      path: safePath,
+      path: safePathLabel(safePath),
       status: response.status(),
       contentType,
       bytes: body.length,
@@ -254,11 +263,13 @@ async function runSelfTest() {
   assert.ok(!shape.some((entry) => /12345|456|99|hidden-name|never-retain-this/.test(entry)));
 
   const excerpts = extractSourceExcerpts(
-    'const csrfToken = "private-token-value"; fetch("/pvp_battle_state.php?csrf=private-token-value");'
+    'const csrfToken = "private-token-value"; const user_id = 987654321; const email = "player@example.com"; fetch("/pvp_battle_state.php?csrf=private-token-value");'
   );
   assert.ok(excerpts.length > 0);
   const serialized = JSON.stringify(excerpts);
   assert.ok(!serialized.includes('private-token-value'));
+  assert.ok(!serialized.includes('987654321'));
+  assert.ok(!serialized.includes('player@example.com'));
   assert.ok(serialized.includes('[REDACTED]'));
 
   process.stdout.write('Phase 1 capture safety contract tests passed\n');
@@ -319,7 +330,7 @@ async function runCapture() {
     const request = route.request();
     const requestUrl = new URL(request.url());
     const method = request.method().toUpperCase();
-    const requestPath = requestUrl.origin === ORIGIN ? requestUrl.pathname : '[external-origin]';
+    const requestPath = requestUrl.origin === ORIGIN ? safePathLabel(requestUrl.pathname) : '[external-origin]';
 
     if (requestUrl.origin !== ORIGIN) {
       blocked.push({ method, path: requestPath });
