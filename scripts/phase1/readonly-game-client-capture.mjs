@@ -46,6 +46,9 @@ const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|creat
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
+const MAX_ARRAY_ITEMS = 100;
+const MAX_SHAPE_NODES = 2000;
+const PATH_SAMPLE_TRUNCATION_MARKER = '$:path_sample_truncated';
 
 const SAFE_SCHEMA_KEYS = new Set([
   'data', 'state', 'result', 'response', 'success', 'error', 'reason',
@@ -243,7 +246,7 @@ export function isAuthorizedCaptureContext({
   ref,
   runAttempt = 1,
   priorDelegatedCaptureRuns = 0,
-  captureBattlePage = false
+  captureBattlePage
 } = {}) {
   if (eventName !== 'workflow_dispatch' || ref !== 'refs/heads/main') return false;
 
@@ -257,7 +260,7 @@ export function isAuthorizedCaptureContext({
     triggeringActor === actor &&
     runAttempt === 1 &&
     priorDelegatedCaptureRuns === 0 &&
-    captureBattlePage !== true;
+    captureBattlePage === false;
 }
 
 export function isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor } = {}) {
@@ -301,9 +304,9 @@ export async function verifySingleUseDelegation() {
   const apiBase = process.env.GITHUB_API_URL;
   const actor = process.env.GITHUB_ACTOR;
   const triggeringActor = process.env.VEYRA_TRIGGERING_ACTOR;
+  const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'false' ? false : true;
   const currentRunId = process.env.GITHUB_RUN_ID;
   const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
-  const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'true';
   const eventName = process.env.GITHUB_EVENT_NAME;
   const ref = process.env.GITHUB_REF;
 
@@ -365,36 +368,37 @@ export async function verifySingleUseDelegation() {
     throw safeFailure('one_time_delegation_already_used_or_unverifiable');
   }
 
-  process.stdout.write('One-time Phase 1 collaborator delegation verified as unused\n');
+  process.stdout.write('One-time Phase 1 collaborator delegation verified as unused\\n');
 }
 
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
-  const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
-    !/^\s{2}(?:push|pull_request):/m.test(text);
-  const authorizedMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && \(\(github\.actor == 'AEG-1' && github.triggering_actor == 'AEG-1'\) \|\| \(\(github\.actor == 'WerewuIf' \|\| github\.actor == 'replithater' \|\| github.actor == 'dusk-wolf'\) && github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.capture_battle_page != true\)\)/m.test(text);
+  const dispatchOnly = /^on:\\s*\\n\\s+workflow_dispatch:/m.test(text) &&
+    !/^\\s{2}(?:push|pull_request):/m.test(text);
+  const captureJobGate = text.match(/^\\s{4}if:\\s*.+$/m)?.[0] || '';
+  const authorizedMainGate = /if:\\s*github\\.event_name == 'workflow_dispatch' && github\\.ref == 'refs\\/heads\\/main' && \\(\\(github\\.actor == 'AEG-1' && github\\.triggering_actor == 'AEG-1'\\) \\|\\| \\(\\(github\\.actor == 'WerewuIf' \\|\\| github\\.actor == 'replithater' \\|\\| github\\.actor == 'dusk-wolf'\\) && github\\.triggering_actor == github\\.actor && github\\.run_attempt == 1\\)\\)/m.test(captureJobGate) && captureJobGate.includes('inputs.capture_battle_page != true');
   const oneTimeDelegationCheck =
     text.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
-    text.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
-    text.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}') &&
-    text.includes('VEYRA_CAPTURE_BATTLE_PAGE: ' + '$' + '{{ inputs.capture_battle_page }}') &&
-    text.includes('github.run_attempt == 1') &&
-    text.includes('inputs.capture_battle_page != true');
+    text.includes('VEYRA_GITHUB_TOKEN: ${{ github.token }}') &&
+    text.includes('VEYRA_TRIGGERING_ACTOR: ${{ github.triggering_actor }}') &&
+    text.includes('VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}') &&
+    text.includes('inputs.capture_battle_page != true') &&
+    text.includes('github.run_attempt == 1');
   const delegationHistoryPermission =
-    /readonly-capture:[\s\S]*?permissions:\s*\n\s+contents:\s*read\s*\n\s+actions:\s*read/m.test(text);
+    /readonly-capture:[\\s\\S]*?permissions:\\s*\\n\\s+contents:\\s*read\\s*\\n\\s+actions:\\s*read/m.test(text);
   const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+    text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
   const exactPlaywrightPin = text.includes('playwright@1.65.2');
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
-  const actionRefs = [...text.matchAll(/^\s*uses:\s*(\S+)/gm)].map((match) => match[1]);
+  const actionRefs = [...text.matchAll(/^\\s*uses:\\s*(\\S+)/gm)].map((match) => match[1]);
   const immutableActionPins = actionRefs.length === 5 &&
     actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
     actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
     actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
   const checkoutCredentialsNotPersisted =
-    (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
+    (text.match(/^\\s+persist-credentials:\\s*false\\s*$/gm) || []).length === 2;
   return {
     allow: dispatchOnly && authorizedMainGate && oneTimeDelegationCheck &&
       delegationHistoryPermission && secretsBoundWithoutEscapes &&
@@ -439,48 +443,82 @@ function costClass(value) {
 }
 
 export function summarizeJsonShape(value) {
-  const paths = [];
+  const paths = new Set();
+  let nodesVisited = 0;
+  let pathSampleTruncated = false;
+
+  function addMarker(entry) {
+    if (!paths.has(entry) && paths.size < MAX_SHAPE_PATHS) paths.add(entry);
+  }
+
+  function addPath(entry) {
+    if (paths.has(entry) || pathSampleTruncated) return;
+    if (paths.size < MAX_SHAPE_PATHS - 2) paths.add(entry);
+    else {
+      pathSampleTruncated = true;
+      paths.add(PATH_SAMPLE_TRUNCATION_MARKER);
+    }
+  }
 
   function visit(current, currentPath, depth) {
-    if (paths.length >= MAX_SHAPE_PATHS) return;
+    if (pathSampleTruncated) return;
+    if (nodesVisited >= MAX_SHAPE_NODES) {
+      addMarker('$:node_sample_truncated');
+      return;
+    }
+    nodesVisited += 1;
+
     if (depth < 0) {
-      paths.push(currentPath + ':depth_limited');
+      addPath(currentPath + ':depth_limited');
       return;
     }
 
     if (Array.isArray(current)) {
-      paths.push(currentPath + ':array');
-      if (current.length > 0) visit(current[0], currentPath + '[]', depth - 1);
-      else paths.push(currentPath + '[]:empty');
-      return;
-    }
-
-    if (current !== null && typeof current === 'object') {
-      const entries = Object.entries(current);
-      if (entries.length === 0) paths.push(currentPath + ':empty_object');
-      for (const [rawKey, child] of entries) {
-        const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
-        const childPath = currentPath ? currentPath + '.' + key : key;
-        paths.push(childPath + ':' + typeName(child));
-        if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) {
-          paths.push(childPath + ':class=' + costClass(child));
+      addPath(currentPath + ':array');
+      if (current.length === 0) addPath(currentPath + '[]:empty');
+      else {
+        const sampledItems = Math.min(current.length, MAX_ARRAY_ITEMS);
+        for (let index = 0; index < sampledItems; index += 1) {
+          if (pathSampleTruncated || nodesVisited >= MAX_SHAPE_NODES) break;
+          visit(current[index], currentPath + '[]', depth - 1);
         }
-        if (child !== null && typeof child === 'object') visit(child, childPath, depth - 1);
-        if (paths.length >= MAX_SHAPE_PATHS) break;
+        if (current.length > sampledItems) addPath(currentPath + '[]:sample_truncated_after_' + MAX_ARRAY_ITEMS);
+        if (nodesVisited >= MAX_SHAPE_NODES) addMarker('$:node_sample_truncated');
       }
       return;
     }
 
-    paths.push(currentPath + ':' + typeName(current));
+    if (current !== null && typeof current === 'object') {
+      let hasOwnProperties = false;
+      for (const rawKey in current) {
+        if (!Object.hasOwn(current, rawKey)) continue;
+        hasOwnProperties = true;
+        if (pathSampleTruncated) break;
+        if (nodesVisited >= MAX_SHAPE_NODES) {
+          addMarker('$:node_sample_truncated');
+          break;
+        }
+        nodesVisited += 1;
+        const child = current[rawKey];
+        const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
+        const childPath = currentPath ? currentPath + '.' + key : key;
+        addPath(childPath + ':' + typeName(child));
+        if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) addPath(childPath + ':class=' + costClass(child));
+        if (child !== null && typeof child === 'object') visit(child, childPath, depth - 1);
+      }
+      if (!hasOwnProperties) addPath(currentPath + ':empty_object');
+      return;
+    }
+
+    addPath(currentPath + ':' + typeName(current));
     if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(currentPath.split('.').at(-1) || '')) {
-      paths.push(currentPath + ':class=' + costClass(current));
+      addPath(currentPath + ':class=' + costClass(current));
     }
   }
 
   visit(value, '$', 6);
-  return [...new Set(paths)].slice(0, MAX_SHAPE_PATHS);
+  return [...paths];
 }
-
 export function detectScriptSignals(source) {
   const text = String(source);
   return {
@@ -794,9 +832,6 @@ async function runSelfTest() {
   assert.equal(workflowGate.authorizedMainGate, true);
   assert.equal(workflowGate.oneTimeDelegationCheck, true);
   assert.equal(workflowGate.delegationHistoryPermission, true);
-  const withoutBattlePageGuard = workflowText.replace(' && inputs.capture_battle_page != true', '');
-  assert.equal(validateWorkflowGate(withoutBattlePageGuard).allow, false,
-    'workflow must reject collaborator battle-page opt-in without separate owner confirmation');
 
   const ownerMainDispatch = {
     eventName: 'workflow_dispatch',
@@ -807,29 +842,29 @@ async function runSelfTest() {
   assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
+    runAttempt: 3,
     captureBattlePage: true
-  }), true, 'owner retains the separately confirmed battle-page opt-in');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    runAttempt: 3
-  }), true, 'owner rerun of owner-originated run must remain allowed');
+  }), true, 'owner retains the separately authorized battle-page opt-in');
 
   for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
     assert.equal(isAuthorizedCaptureContext({
       ...ownerMainDispatch,
       actor: collaborator,
-      triggeringActor: collaborator
+      triggeringActor: collaborator,
+      captureBattlePage: false
     }), true, 'first collaborator dispatch must be allowed for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
       ...ownerMainDispatch,
       actor: collaborator,
       triggeringActor: collaborator,
+      captureBattlePage: false,
       runAttempt: 2
     }), false, 'collaborator rerun must be denied for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
       ...ownerMainDispatch,
       actor: collaborator,
       triggeringActor: collaborator,
+      captureBattlePage: false,
       priorDelegatedCaptureRuns: 1
     }), false, 'a second delegated capture must be denied for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
@@ -837,30 +872,40 @@ async function runSelfTest() {
       actor: collaborator,
       triggeringActor: collaborator,
       captureBattlePage: true
-    }), false, 'delegated collaborator must not opt into battle-page capture for ' + collaborator);
+    }), false, 'collaborator battle-page opt-in must be denied for ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...ownerMainDispatch,
+      actor: collaborator,
+      triggeringActor: collaborator
+    }), false, 'missing battle-page input must fail closed for ' + collaborator);
   }
 
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
     actor: 'unknown-collaborator',
-    triggeringActor: 'unknown-collaborator'
+    triggeringActor: 'unknown-collaborator',
+    captureBattlePage: false
   }), false, 'unlisted collaborators must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'replithater'
+    triggeringActor: 'replithater',
+    captureBattlePage: false
   }), false, 'collaborator rerun of owner-originated run must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
     actor: 'replithater',
-    triggeringActor: 'AEG-1'
+    triggeringActor: 'AEG-1',
+    captureBattlePage: false
   }), false, 'owner rerun of collaborator-originated run must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    ref: 'refs/heads/work/unreviewed'
+    ref: 'refs/heads/work/unreviewed',
+    captureBattlePage: false
   }), false, 'capture from an unreviewed ref must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    eventName: 'push'
+    eventName: 'push',
+    captureBattlePage: false
   }), false, 'non-dispatch events must be denied');
 
   const freshDelegationHistory = {
@@ -925,6 +970,13 @@ async function runSelfTest() {
     'node scripts/phase1/readonly-game-client-capture.mjs'
   );
   assert.equal(validateWorkflowGate(removedDelegationCheck).allow, false, 'collaborator dispatch must enforce the shared one-time allowance');
+  const removedBattleInputGate = workflowText.replace(' && inputs.capture_battle_page != true', '');
+  assert.equal(validateWorkflowGate(removedBattleInputGate).allow, false, 'collaborator dispatch must remain unable to opt into battle-page capture');
+  const unboundBattleInput = workflowText.replace(
+    'VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}',
+    'VEYRA_CAPTURE_BATTLE_PAGE: false'
+  );
+  assert.equal(validateWorkflowGate(unboundBattleInput).allow, false, 'pre-credential check must bind the actual battle-page input');
 
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
@@ -1119,6 +1171,44 @@ async function runSelfTest() {
   assert.ok(shape.includes('$.me.skills[].cost:class=explicit_zero'));
   assert.ok(shape.includes('$.match.resource_cost:class=null'));
   assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this|players_by_num/.test(entry)));
+  const mixedArrayShape = summarizeJsonShape({
+    me: { skills: [{ id: 1, name: 'first-skill' }, { id: 2, cost: 0, target: 'second-target' }] },
+    players: [{ user_id: 111, name: 'first-player' }, { user_id: 222, side: 'second-side', is_party_leader: true }]
+  });
+  assert.ok(mixedArrayShape.includes('$.me.skills[].cost:number'));
+  assert.ok(mixedArrayShape.includes('$.me.skills[].cost:class=explicit_zero'));
+  assert.ok(mixedArrayShape.includes('$.players[].side:string'));
+  assert.ok(mixedArrayShape.includes('$.players[].is_party_leader:boolean'));
+  assert.ok(!mixedArrayShape.some(entry => /111|222|first-skill|second-target|first-player|second-side/.test(entry)));
+
+  const boundedArrayShape = summarizeJsonShape({
+    players: Array.from({ length: 101 }, (_, index) => index === 100 ? { id: index, side: 'outside-sample' } : { id: index })
+  });
+  assert.ok(boundedArrayShape.includes('$.players[]:sample_truncated_after_100'));
+  assert.ok(!boundedArrayShape.includes('$.players[].side:string'));
+
+  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => ['unlisted_sensitive_field_' + index, 'private_value_' + index]));
+  const wideObjectShape = summarizeJsonShape(wideObject);
+  assert.ok(wideObjectShape.includes('$:node_sample_truncated'));
+  assert.ok(!wideObjectShape.some(entry => /unlisted_sensitive_field|private_value_/.test(entry)));
+
+  const boundaryBudgetObject = Object.fromEntries([
+    ...Array.from({ length: 1998 }, (_, index) => ['unlisted_prefix_' + index, 'private_value']),
+    ['unlisted_final_container', { side: 'not-scanned' }]
+  ]);
+  const boundaryBudgetShape = summarizeJsonShape(boundaryBudgetObject);
+  assert.ok(boundaryBudgetShape.includes('$:node_sample_truncated'));
+  assert.ok(!boundaryBudgetShape.includes('$.*.side:string'));
+  assert.ok(!boundaryBudgetShape.some(entry => /unlisted_prefix|unlisted_final_container|private_value|not-scanned/.test(entry)));
+
+  const pathFixtureKeys = [...SAFE_SCHEMA_KEYS].slice(0, 24);
+  const pathLimitObject = Object.fromEntries(pathFixtureKeys.map(parentKey => [
+    parentKey, Object.fromEntries(pathFixtureKeys.map(childKey => [childKey, 'private_schema_value']))
+  ]));
+  const pathLimitShape = summarizeJsonShape(pathLimitObject);
+  assert.ok(pathLimitShape.includes(PATH_SAMPLE_TRUNCATION_MARKER));
+  assert.ok(pathLimitShape.length <= MAX_SHAPE_PATHS);
+  assert.ok(!pathLimitShape.some(entry => /private_schema_value/.test(entry)));
 
   const signals = detectScriptSignals(
     'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
