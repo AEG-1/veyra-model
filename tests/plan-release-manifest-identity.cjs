@@ -286,6 +286,21 @@ function createStatusCompletionReceiptBytes(name, claim, evidenceRoot, includeDi
   return Buffer.from(JSON.stringify(receipt));
 }
 
+function seedNonPassClaimReceipts(claims, evidenceRoot) {
+  fs.mkdirSync(path.join(evidenceRoot, 'receipts'), { recursive: true });
+  for (const name of CLAIM_NAMES) {
+    const claim = claims[name];
+    if (claim.value === true || claim.status === 'PASS') continue;
+    const receiptPath = `receipts/${name}-status.json`;
+    const receiptBytes = createStatusCompletionReceiptBytes(name, claim, evidenceRoot);
+    fs.writeFileSync(path.join(evidenceRoot, receiptPath), receiptBytes);
+    Object.assign(claim, {
+      receiptPath,
+      receiptSha256: createHash('sha256').update(receiptBytes).digest('hex')
+    });
+  }
+}
+
 const javascriptRows = registry.modules.filter(row => row.type === 'js');
 const nonJavaScriptRows = registry.modules.filter(row => row.type !== 'js');
 const sumModuleBytes = rows => rows.reduce((sum, row) => sum + row.bytes, 0);
@@ -426,6 +441,7 @@ try {
   fs.mkdirSync(path.dirname(absoluteReceiptPath), { recursive: true });
 
   const receiptClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(receiptClaim, receiptRoot);
   receiptClaim.training_complete.value = true;
   receiptClaim.training_complete.status = 'PASS';
   receiptClaim.training_complete.receiptPath = receiptPath;
@@ -460,6 +476,7 @@ try {
   writeAndVerifyReceipt({ claim: 'training_complete' });
 
   const unsupportedPolicyClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(unsupportedPolicyClaim, receiptRoot);
   unsupportedPolicyClaim.policy_qualified.value = true;
   unsupportedPolicyClaim.policy_qualified.status = 'PASS';
   unsupportedPolicyClaim.policy_qualified.receiptPath = 'receipts/policy-qualified.json';
@@ -474,6 +491,7 @@ try {
     'a structurally valid PASS still requires its owning gate verifier');
 
   const wprReceiptClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(wprReceiptClaim, receiptRoot);
   Object.assign(wprReceiptClaim.wpr_qualified, {
     value: true,
     status: 'PASS',
@@ -519,6 +537,7 @@ try {
     'WPR receipts must use exactly the supported 1v1 and 5v5 modes');
 
   const syntheticReceiptClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(syntheticReceiptClaim, receiptRoot);
   Object.assign(syntheticReceiptClaim.synthetic_strength_qualified, {
     value: true,
     status: 'PASS',
@@ -564,6 +583,7 @@ try {
     'synthetic tournament receipts must use exactly the supported 1v1 and 5v5 modes');
 
   const finalEngineReceiptClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(finalEngineReceiptClaim, receiptRoot);
   Object.assign(finalEngineReceiptClaim.final_engine_qualified, {
     value: true,
     status: 'PASS',
@@ -876,6 +896,7 @@ try {
   for (const status of ['BLOCKED','DEFERRED','NOT_RUN','INCOMPLETE','FAILED']) {
     const statusClaim = structuredClone(release.completionClaims);
     statusClaim.training_complete.status = status;
+    seedNonPassClaimReceipts(statusClaim, receiptRoot);
     statusClaim.training_complete.receiptPath = `receipts/training-${status.toLowerCase()}.json`;
     const statusBytes = createStatusCompletionReceiptBytes(
       'training_complete',
@@ -913,6 +934,7 @@ try {
   // Re-labeling the exact INCOMPLETE diagnostic payload as PASS cannot bypass
   // the stricter claim-specific qualification contract.
   const promotedPassClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(promotedPassClaim, receiptRoot);
   promotedPassClaim.training_complete.value = true;
   promotedPassClaim.training_complete.status = 'PASS';
   promotedPassClaim.training_complete.receiptPath = 'receipts/training-incomplete-promoted-to-pass.json';
@@ -933,6 +955,7 @@ try {
     'the exact same incomplete payload is rejected when presented as PASS');
 
   const externalReceiptClaim = structuredClone(release.completionClaims);
+  seedNonPassClaimReceipts(externalReceiptClaim, receiptRoot);
   externalReceiptClaim.external_near_sota_qualified.value = true;
   externalReceiptClaim.external_near_sota_qualified.status = 'PASS';
   externalReceiptClaim.external_near_sota_qualified.receiptPath = 'receipts/external-near-sota.json';
