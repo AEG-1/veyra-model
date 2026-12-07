@@ -1643,7 +1643,7 @@ async function runSelfTest() {
     { httpStatus: null, finalPageCategory: 'unavailable_or_blocked' }
   );
   assert.deepEqual(
-    summarizeSafeNavigationOutcome({ finalUrl: 'not a valid URL %%', status: 700 }),
+    summarizeSafeNavigationOutcome({ finalUrl: 'http://[', status: 700 }),
     { httpStatus: null, finalPageCategory: 'unavailable_or_blocked' }
   );
   const safeNavigationJson = JSON.stringify([
