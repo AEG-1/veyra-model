@@ -274,27 +274,34 @@ export function isSingleUseDelegationAvailable({
     !COLLABORATOR_CAPTURE_ACTORS.includes(actor) ||
     currentRunId == null ||
     !runsByActor ||
-    !Array.isArray(allRunsHistory) ||
+    !allRunsHistory ||
+    !Number.isInteger(allRunsHistory.total_count) ||
+    !Array.isArray(allRunsHistory.workflow_runs) ||
     !Number.isInteger(runNumber) ||
     runNumber < 1
   ) {
     return false;
   }
 
-  // GitHub assigns a monotonic run_number to each new run. Retained run
-  // records must account for every sequence number through this run. If a
-  // writer deletes an old run, the gap remains visible even if the API's
-  // current run list no longer contains that record. Ignore later pending
-  // runs; the workflow-level concurrency group can leave one queued.
-  const observedRunNumbers = new Set();
-  for (const run of allRunsHistory) {
-    if (!Number.isInteger(run?.run_number) || run.run_number < 1) return false;
-    if (run.run_number <= runNumber) {
-      if (observedRunNumbers.has(run.run_number)) return false;
-      observedRunNumbers.add(run.run_number);
-    }
+  // GitHub assigns a monotonic run_number to each new run. The unfiltered
+  // history count must account for every run through this one. Ignore the
+  // at-most-one later pending run allowed by the workflow's concurrency
+  // group. A deleted earlier run leaves total_count below the run_number.
+  const currentRuns = allRunsHistory.workflow_runs.filter(
+    (run) => String(run?.id) === String(currentRunId)
+  );
+  const futureRunCount = allRunsHistory.workflow_runs.filter(
+    (run) => Number.isInteger(run?.run_number) && run.run_number > runNumber
+  ).length;
+  if (
+    currentRuns.length !== 1 ||
+    currentRuns[0].run_number !== runNumber ||
+    allRunsHistory.workflow_runs.some((run) => !Number.isInteger(run?.run_number) || run.run_number < 1) ||
+    futureRunCount > 1 ||
+    allRunsHistory.total_count - futureRunCount !== runNumber
+  ) {
+    return false;
   }
-  if (observedRunNumbers.size !== runNumber) return false;
 
   for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
     const history = runsByActor[collaborator];
@@ -364,50 +371,28 @@ export async function verifySingleUseDelegation() {
     '/repos/' + repository + '/actions/workflows/phase1-readonly-client-capture.yml/runs',
     apiBase
   );
-  const allRunsHistory = [];
-  const observedRunNumbers = new Set();
-  const maxHistoryPages = Math.ceil((runNumber + 100) / 100);
+  const allRunsUrl = new URL(endpoint);
+  allRunsUrl.searchParams.set('per_page', '100');
 
-  for (let page = 1; page <= maxHistoryPages && observedRunNumbers.size < runNumber; page += 1) {
-    const allRunsUrl = new URL(endpoint);
-    allRunsUrl.searchParams.set('per_page', '100');
-    allRunsUrl.searchParams.set('page', String(page));
-
-    let allRunsResponse;
-    try {
-      allRunsResponse = await fetch(allRunsUrl, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: 'Bearer ' + token,
-          'X-GitHub-Api-Version': '2022-11-28'
-        }
-      });
-    } catch {
-      throw safeFailure('delegation_history_unavailable');
-    }
-    if (!allRunsResponse.ok) throw safeFailure('delegation_history_unavailable');
-
-    let pageHistory;
-    try {
-      pageHistory = await allRunsResponse.json();
-    } catch {
-      throw safeFailure('delegation_history_unavailable');
-    }
-    if (!Array.isArray(pageHistory.workflow_runs)) {
-      throw safeFailure('delegation_history_unavailable');
-    }
-
-    for (const run of pageHistory.workflow_runs) {
-      if (!Number.isInteger(run?.run_number) || run.run_number < 1) {
-        throw safeFailure('delegation_history_unavailable');
+  let allRunsResponse;
+  try {
+    allRunsResponse = await fetch(allRunsUrl, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + token,
+        'X-GitHub-Api-Version': '2022-11-28'
       }
-      if (run.run_number <= runNumber && !observedRunNumbers.has(run.run_number)) {
-        observedRunNumbers.add(run.run_number);
-        allRunsHistory.push(run);
-      }
-    }
+    });
+  } catch {
+    throw safeFailure('delegation_history_unavailable');
+  }
+  if (!allRunsResponse.ok) throw safeFailure('delegation_history_unavailable');
 
-    if (pageHistory.workflow_runs.length < 100) break;
+  let allRunsHistory;
+  try {
+    allRunsHistory = await allRunsResponse.json();
+  } catch {
+    throw safeFailure('delegation_history_unavailable');
   }
 
   const runsByActor = {};
