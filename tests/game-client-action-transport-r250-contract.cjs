@@ -109,8 +109,9 @@ async function main() {
   identityError(() => buildRequest(battlePayload({ season_match: { id: 7002 }, match_id: 7002,
     match: { match_id: 7002, turn_no: 4, ended: false } }), 7001), 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
 
-  // A fallback-derived zero remains explicitly marked as a fallback, not an observed zero.
-  for (const disposition of ['absent', 'null', 'empty', 'false']) {
+  // A fallback-derived zero is never allowed to authorize a selected skill request.
+  for (const field of ['cost', 'resource_cost']) {
+    for (const disposition of ['absent', 'null', 'empty', 'false']) {
     const payload = battlePayload();
     if (disposition === 'absent') {
       delete payload.me.skills[0].cost;
@@ -125,15 +126,17 @@ async function main() {
       payload.me.skills[0].cost = false;
       payload.me.skills[0].resource_cost = false;
     }
-    const request = buildRequest(payload);
-    for (const field of ['tokenCost', 'resourceCost']) {
-      const evidence = request.costEvidence[field];
+    assert.throws(() => buildRequest(payload), error => {
+      assert.equal(error.code, 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+      const evidence = error[field === 'cost' ? 'tokenCost' : 'resourceCost'];
       assert.equal(evidence.fallbackApplied, true);
       assert.equal(evidence.observedValue, null);
       assert.equal(evidence.effectiveValue, 0);
       assert.equal(evidence.effectiveValueSource, 'modeled_client_zero_fallback_not_live_verified');
       assert.equal(evidence.rawType, disposition === 'absent' ? 'absent'
         : disposition === 'null' ? 'null' : disposition === 'empty' ? 'string' : 'boolean');
+      return true;
+    });
     }
   }
   const explicitZeroRequest = buildRequest(battlePayload(), 7001, 0);
@@ -212,7 +215,7 @@ async function main() {
 
   let changedTurnProviderCalls = 0;
   const changedTurnResult = await R245.runGameClientEngineTurnResearch245({
-    payload: battlePayload(), matchId: 7001, expectedTurnNo: 3,
+    payload: battlePayload({ last_log_id: 10, new_logs: [] }), matchId: 7001, sinceLogId: 10, expectedTurnNo: 3,
     pageUserId: 'u-1', myBattleSide: 'ally',
     engineInputProvider() { changedTurnProviderCalls += 1; return {}; },
     legalActionsProvider() { return []; },
@@ -220,6 +223,35 @@ async function main() {
   });
   assert.equal(changedTurnResult.status, 'not_ready');
   assert.equal(changedTurnProviderCalls, 0);
+
+  let gapEngineProviderCalls = 0;
+  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+    payload: battlePayload({ last_log_id: 13, new_logs: [{ id: 13 }] }),
+    matchId: 7001, sinceLogId: 10,
+    pageUserId: 'u-1', myBattleSide: 'ally',
+    engineInputProvider() { gapEngineProviderCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: { submit() { throw new Error('must not be reached'); } }
+  }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_GAP');
+  assert.equal(gapEngineProviderCalls, 0);
+
+  const autoPlayerErrors = [];
+  const autoPlayer = R245.createGameClientAutoPlayerResearch245({
+    matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
+    engineInputProvider() { throw new Error('must not run on a cursor gap'); },
+    legalActionsProvider() { return []; },
+    transport: {
+      async readBattleState() { return battlePayload({ last_log_id: 13, new_logs: [{ id: 13 }] }); },
+      async submit() { throw new Error('must not be reached'); }
+    },
+    onError(error) { autoPlayerErrors.push(error); },
+    setTimeoutImpl() { return 1; }, clearTimeoutImpl() {}
+  });
+  assert.equal(autoPlayer.start(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  autoPlayer.stop();
+  assert.equal(autoPlayer.getStatus().lastLogId, 10);
+  assert.equal(autoPlayerErrors[0]?.code, 'GAME_CLIENT_ACTION_LOG_CURSOR_GAP');
 
   const mismatchFetchCalls = [];
   const readTransport = R245.createGameClientActionTransportResearch245({
