@@ -58,10 +58,10 @@ jobs:
 
       - name: Capture minimized current-client evidence
         env:
-          DEMONICSCANS_LOGIN_USER: \${{ secrets.DEMONICSCANS_LOGIN_USER }}
-          DEMONICSCANS_LOGIN_PASSWORD: \${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
-          VEYRA_CAPTURE_DIR: \${{ runner.temp }}/veyra-phase1-capture
-          VEYRA_CAPTURE_BATTLE_PAGE: \${{ inputs.capture_battle_page }}
+          DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
+          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
+          VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
+          VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
       - name: Upload sanitized evidence only
@@ -69,6 +69,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: veyra-phase1-readonly-capture
-          path: \${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
+          path: ${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
           if-no-files-found: ignore
           retention-days: 1
