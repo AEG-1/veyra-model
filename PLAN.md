@@ -143,6 +143,16 @@ Action selection and outcome prediction remain distinct responsibilities. Histor
 
 Keep explicit actor authorization, turn/freshness checks, idempotency, request correlation, reconciliation after ambiguous outcomes, kill switch, structured diagnostics and rollback. Production submission remains disabled by default. A successful build, synthetic match or unit test never grants live-action permission.
 
+### 5.5 Match identity, raw values and behavioral adapter proof
+
+Contributor review of the current #141 adapter branch identified specific pre-authorization acceptance gaps. Treat these as requirements for the first approved controlled-actor slice, not as proof of a live exploit or a live accepted request:
+
+- The R245 modeled action path accepts a caller-supplied match ID separately from the state payload. It does not currently prove that the response's populated `season_match.id`, `match_id` and `match.match_id` agree with one another and with the requested ID before the engine-input provider/policy path runs. R248's read-only match check and R249's observation decorator do not substitute for enforcement in the action path.
+- The successor slice must resolve every populated supported match-identity field, validate it as a positive safe integer, reject conflicting values, compare it with the requested/configured match, and bind the validated identity through state, engine input, decision receipt and request construction. Fail before candidate generation or policy ranking on missing, malformed, conflicting or mismatched identity.
+- R244 preserves source-field presence and fallback metadata, but R245's modeled cost parsing uses a UI-style `value || 0` fallback. Missing, null, empty-string, false and explicit zero costs must remain distinguishable until the current client/server contract is verified. Never elevate a display fallback to an observed zero cost.
+- Contributor review found no registered behavioral test that exercises the complete state-normalization → action-request-builder → acceptance/rejection/ambiguity → fresh-state reconciliation path. Export-shape smoke tests and inert no-network controller tests are not end-to-end proof.
+- Add injected/no-network behavioral tests for actor/turn/match identity, contradictory match IDs, exact skill-ID mapping, duplicate skills, explicit zero vs absent/null/empty/false costs, target/life-state mismatch, changed turn, rejection, acceptance, ambiguous response and cursor gaps. Preserve the production POST lock.
+
 ## 6. Execution sequence
 
 This order deliberately starts by validating reality before expanding the existing architecture.
@@ -158,8 +168,11 @@ This order deliberately starts by validating reality before expanding the existi
 ### Phase 1 — current runtime and observability audit
 
 - Inspect the actual supplied browser client and the repository adapters it is intended to model.
-- Map state reads, same-response actor identity, private/public field scope, skill descriptors, target presentation, turn ownership, team-leader permission, autoplay control, AI-defense/timeout cycling and action request/response behavior.
+- Map state reads, same-response actor identity, private/public field scope, skill descriptors, target presentation, turn ownership, team-leader permission, role-authorized autoplay control, existing AI-defense/timeout cycling and action request/response behavior.
+- Verify all match-identity fields against the requested/configured match before any candidate generation or policy ranking.
+- Preserve raw cost presence/type/value separately from UI fallback semantics; verify explicit zero, missing, null, empty and false cases.
 - Identify exact freshness/cursor semantics and the evidence available for accepted, rejected and ambiguous requests.
+- Add behavioral injected/no-network tests for the complete state-to-request-to-result/reconciliation path; current exported-function smoke coverage is insufficient.
 - Separate client UI validation from server acceptance and state transition evidence.
 - Do not send programmatic live actions as part of this audit.
 - Acceptance: source/field/role map with exact evidence references, gaps and a minimal actor-bound decision contract.
@@ -191,7 +204,7 @@ Choose one owner-approved mode, one authorized controlled actor and one bounded 
 - Build and explain the supported candidates; preserve unresolved conditions and do not claim an exhaustive action domain if the proof is incomplete.
 - Produce a recommendation with provenance, freshness and reason codes.
 - In a non-production controlled test, correlate the selected request (or user-executed action) with explicit acceptance/rejection and the resulting state/log transition. Do not bypass the production lock.
-- Test stale state, actor mismatch, target disappearance, missing/empty/null/zero/false fields, rejected request, timeout/ambiguous response and reconciliation.
+- Test stale state, actor/match mismatch and contradictory match identity, exact skill mapping, duplicate skill IDs/names, target disappearance, missing/null/empty/zero/false cost values, rejected request, accepted response, changed turn, timeout/ambiguous response, cursor gap and fresh-state reconciliation.
 - Acceptance: repeatable end-to-end evidence for this narrow slice, with no claim about unsupported classes, modes or mechanics.
 
 ### Phase 5 — incremental mechanics and scope expansion
