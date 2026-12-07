@@ -326,8 +326,12 @@ def audit_raw_privacy(
         item["occurrences"] for item in safe_key_findings
         if item["category"] in {
             "identifier_field", "match_or_session_identifier",
-            "participant_label_or_identifier", "participant_identifier", "dynamic_identifier_key",
+            "participant_label_or_identifier", "participant_identifier",
+            "dynamic_identifier_key", "source_or_url_reference",
         }
+    ) + sum(
+        item["occurrences"] for item in safe_pattern_findings
+        if item["pattern"] == "url_pattern"
     )
 
     if credential_hits:
