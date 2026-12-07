@@ -368,6 +368,8 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=joinGame')), true);
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), true);
   assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), true);
+  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('unknown=1')), true);
+  assert.equal(isBlockedMutationPath(PVP_PATH, new URLSearchParams('mode=joinGame')), true);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('match_id=1&since_log_id=0&fresh=1')), false);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('operation=attack')), true);
   assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
@@ -429,6 +431,15 @@ async function runSelfTest() {
   });
   assert.equal(otherPost.allow, false);
 
+  for (const method of ['PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    const write = classifyRequestPolicy({
+      origin: ORIGIN, method, pathname: PVP_PATH,
+      searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+      authPostConsumed: false, isNavigationRequest: true
+    });
+    assert.equal(write.allow, false);
+  }
+
   const actionGet = classifyRequestPolicy({
     origin: ORIGIN, method: 'GET', pathname: ACTION_PATH,
     searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
@@ -463,6 +474,17 @@ async function runSelfTest() {
   );
   assert.equal(actionRedirectAfterLogin.allow, false);
   assert.equal(actionRedirectAfterLogin.redirectsInspected, 1);
+
+  const postActionRedirect = await followRedirectsWithPolicy(
+    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
+    async () => ({ status: () => 302, headers: () => ({ location: ACTION_PATH }) })
+  );
+  assert.equal(postActionRedirect.allow, false);
+
+  const mutationQueryRedirect = redirectTargetDecision(
+    ORIGIN + PVP_PATH, 302, '/pvp.php?mode=joinGame', 'GET', SIGN_IN_PATH
+  );
+  assert.equal(mutationQueryRedirect.allow, false);
 
   const redirectMethods = [];
   const safePostRedirect = await followRedirectsWithPolicy(
@@ -634,6 +656,7 @@ async function runCapture() {
               delete headers['content-length'];
               delete headers['content-type'];
               delete headers['transfer-encoding'];
+              delete headers['cookie'];
               options.headers = headers;
             }
           }
