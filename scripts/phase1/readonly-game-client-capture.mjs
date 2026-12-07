@@ -116,10 +116,11 @@ export function classifyRequestPolicy({
   searchParams,
   authPostPath,
   authPostConsumed,
-  isNavigationRequest
+  isNavigationRequest,
+  allowedOrigin = ORIGIN
 }) {
   const normalizedMethod = String(method || '').toUpperCase();
-  if (origin !== ORIGIN) return { allow: false, reason: 'cross_origin' };
+  if (origin !== allowedOrigin) return { allow: false, reason: 'cross_origin' };
   if (isBlockedMutationPath(pathname, searchParams)) {
     return { allow: false, reason: 'mutation_route_or_query' };
   }
@@ -152,7 +153,7 @@ export function validateSignInFormCandidates(candidates) {
   return { allow: true, reason: 'unique_sign_in_form' };
 }
 
-export function redirectTargetDecision(currentUrl, status, location, method, authPostPath, allowBattlePage = false) {
+export function redirectTargetDecision(currentUrl, status, location, method, authPostPath, allowBattlePage = false, allowedOrigin = ORIGIN) {
   if (![301, 302, 303, 307, 308].includes(status) || typeof location !== 'string' || !location) {
     return { allow: false, reason: 'unsupported_redirect' };
   }
@@ -164,7 +165,7 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
     return { allow: false, reason: 'invalid_redirect_target' };
   }
 
-  if (target.origin !== ORIGIN) {
+  if (target.origin !== allowedOrigin) {
     return { allow: false, reason: 'cross_origin_redirect' };
   }
   if (target.pathname === BATTLE_PATH && allowBattlePage !== true) {
@@ -182,7 +183,8 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
     searchParams: target.searchParams,
     authPostPath,
     authPostConsumed: true,
-    isNavigationRequest: false
+    isNavigationRequest: false,
+    allowedOrigin
   });
   if (!decision.allow) return { allow: false, reason: 'redirect_target_denied' };
   if (nextMethod !== 'GET' && nextMethod !== 'HEAD') {
@@ -192,13 +194,13 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
   return { allow: true, url: target, method: nextMethod };
 }
 
-export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce, { allowBattlePage = false } = {}) {
+export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce, { allowBattlePage = false, allowedOrigin = ORIGIN } = {}) {
   let currentUrl = new URL(initialUrl);
   let currentMethod = String(initialMethod || '').toUpperCase();
   let redirectsInspected = 0;
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-    if (currentUrl.origin === ORIGIN && currentUrl.pathname === BATTLE_PATH && allowBattlePage !== true) {
+    if (currentUrl.origin === allowedOrigin && currentUrl.pathname === BATTLE_PATH && allowBattlePage !== true) {
       return { allow: false, response: null, redirectsInspected, reason: 'battle_page_opt_in_required' };
     }
     const response = await fetchOnce(currentUrl.href, currentMethod, hop === 0);
@@ -210,7 +212,7 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
     }
 
     redirectsInspected += 1;
-    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath, allowBattlePage);
+    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath, allowBattlePage, allowedOrigin);
     if (!next.allow) {
       return { allow: false, response: null, redirectsInspected, reason: next.reason };
     }
