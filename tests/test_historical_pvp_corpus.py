@@ -368,6 +368,12 @@ class ParquetIntegrationTests(unittest.TestCase):
                 expected_compressed_bytes=archive_path.stat().st_size,
                 expected_uncompressed_bytes=expanded, expected_shards=1,
             )
+            self.assertEqual(
+                manifest["totals"]["valid_rows"], 3,
+                msg="totals=" + repr(manifest["totals"]) +
+                    " members=" + repr(manifest["members"]) +
+                    " malformed=" + (output_dir / "malformed_rows.jsonl").read_text(),
+            )
             self.assertEqual(manifest["totals"]["family_counts"],
                 {"matches": 0, "turns": 1, "logs": 1, "raw": 1, "misc": 0})
             turn_context = manifest["families"]["turns"]["field_path_coverage_by_context"][0]
