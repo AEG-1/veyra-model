@@ -50,7 +50,7 @@ This section records what repository inspection establishes and what it does not
 
 **Current artifact:** `data/skill_book.json`; registered SHA-256 `48b8a6618849968123595abecdefb4fafa418ac9d019f4f4ea39c6705aefaf74` (5,726 bytes in the source registry). It contains 43 named skill definitions, 12 class-kit lists and 87 class-skill membership cells.
 
-**Artifact's own provenance note:** skill definitions are attributed to an `eng_v3dev.js MODEL` block. The same note says Revive class-kit membership for Cleric, Saint and Inquisitor was capture-audited in Research.23 parts 2–6; other class-kit memberships remain reference data unless separately audited.
+**Artifact's own provenance note:** skill definitions are attributed to an `eng_v3dev.js MODEL` block. The catalogue annotation labels Revive class-kit membership for Cleric, Saint and Inquisitor as capture-audited in Research.23 parts 2–6; other class-kit memberships are labeled reference data unless separately audited. The referenced Research.23 capture/audit artifacts are not present in the tracked repository or accessible file inventory for this review, so the underlying captures and audit result were **not independently verified** here. Preserve this strictly as a catalogue annotation, not as independently inspected evidence.
 
 **Owner provenance to preserve:** the owner describes the catalogue/rules model as reconstructed from historical game logs. The bounded corpus sample records all 43 current names in `logs.details.skill.name`; that is historical observed presence, not proof of source origin, complete kit membership, legality or current availability.
 
