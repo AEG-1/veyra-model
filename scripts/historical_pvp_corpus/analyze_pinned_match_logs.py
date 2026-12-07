@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 import math
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -143,9 +143,20 @@ def value_state(value: Any) -> str:
 def delta_bucket(before: Any, after: Any) -> str | None:
     if not is_number(before) or not is_number(after):
         return None
-    # Decimal(str(...)) avoids float overflow and preserves arbitrary-precision
-    # integer deltas while retaining the finite float values parsed from JSON.
-    delta = Decimal(str(after)) - Decimal(str(before))
+    if isinstance(before, int) and isinstance(after, int):
+        # Keep all-integer deltas exact, regardless of their magnitude.
+        delta = after - before
+    else:
+        # JSON floats are finite by is_number(). Use enough decimal precision to
+        # retain a small difference beside an arbitrary-precision integer.
+        def precision(value: Any) -> int:
+            if isinstance(value, int):
+                return max(1, math.ceil(value.bit_length() * math.log10(2)))
+            return len(Decimal(str(value)).as_tuple().digits)
+
+        with localcontext() as context:
+            context.prec = max(50, precision(before) + precision(after) + 20)
+            delta = Decimal(str(after)) - Decimal(str(before))
     if delta == 0:
         return "unchanged"
     direction = "decreased" if delta < 0 else "increased"
