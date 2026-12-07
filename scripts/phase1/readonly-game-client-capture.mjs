@@ -376,10 +376,13 @@ export async function runLocalTransportIntegrationTest() {
   const observed = {
     normalLoginPosts: 0,
     preservedRedirectPosts: 0,
+    externalRedirectPosts: 0,
     actionEndpointPosts: 0,
     cookieOnFollowupGet: false
   };
 
+  let externalOrigin = null;
+  const externalObserved = { requests: 0, postRequests: 0 };
   const server = http.createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -392,6 +395,13 @@ export async function runLocalTransportIntegrationTest() {
     }
 
     if (request.method === 'POST' && request.url === SIGN_IN_PATH) {
+      const externalScenario = ['external302', 'external307', 'external308'].find((scenario) => body.includes('scenario=' + scenario));
+      if (externalScenario) {
+        observed.externalRedirectPosts += 1;
+        response.writeHead(Number(externalScenario.slice(-3)), { location: externalOrigin + '/collect' });
+        response.end('cross-origin redirect fixture');
+        return;
+      }
       if (body.includes('scenario=preserve307')) {
         observed.preservedRedirectPosts += 1;
         response.writeHead(307, { location: ACTION_PATH });
@@ -439,6 +449,20 @@ export async function runLocalTransportIntegrationTest() {
 
   const address = server.address();
   const allowedOrigin = 'http://127.0.0.1:' + address.port;
+  const externalServer = http.createServer(async (request, response) => {
+    externalObserved.requests += 1;
+    if (request.method !== 'GET' && request.method !== 'HEAD') externalObserved.postRequests += 1;
+    for await (const _chunk of request) { /* consume request body without retaining it */ }
+    response.writeHead(200, { 'content-type': 'text/plain' });
+    response.end('external endpoint must never be reached');
+  });
+  await new Promise((resolve, reject) => {
+    externalServer.once('error', reject);
+    externalServer.listen(0, '127.0.0.1', resolve);
+  });
+  const externalAddress = externalServer.address();
+  externalOrigin = 'http://127.0.0.1:' + externalAddress.port;
+  assert.notEqual(externalOrigin, allowedOrigin);
   const browser = await playwright.launch({ headless: true });
 
   async function createFixtureContext() {
@@ -524,6 +548,24 @@ export async function runLocalTransportIntegrationTest() {
     assert.deepEqual(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), { finalUrl: allowedOrigin + '/game_dash.php', status: 200 });
     await normal.context.close();
 
+    for (const scenario of ['external302', 'external307', 'external308']) {
+      const fixture = await createFixtureContext();
+      await fixture.page.setContent(
+        '<html><body><form method="post" action="' + allowedOrigin + SIGN_IN_PATH + '">' +
+        '<input type="hidden" name="scenario" value="' + scenario + '">' +
+        '<input name="username" value="fixture-user">' +
+        '<input type="password" name="password" value="fixture-password">' +
+        '<button type="submit">Submit</button></form></body></html>'
+      );
+      await fixture.page.locator('button[type="submit"]').click();
+      await fixture.page.waitForLoadState('domcontentloaded').catch(() => {});
+      assert.equal(fixture.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), null, scenario + ' must be denied');
+      assert.equal(externalObserved.requests, 0, scenario + ' must not issue any request to the other origin');
+      assert.equal(externalObserved.postRequests, 0, scenario + ' must not replay the sign-in POST to the other origin');
+      await fixture.context.close();
+    }
+    assert.equal(observed.externalRedirectPosts, 3);
+
     for (const [scenario, expectedCount] of [['preserve307', 1], ['preserve308', 2]]) {
       const fixture = await createFixtureContext();
       await fixture.page.setContent(
@@ -542,7 +584,10 @@ export async function runLocalTransportIntegrationTest() {
     }
   } finally {
     await browser.close();
-    await new Promise((resolve) => server.close(resolve));
+    await Promise.all([
+      new Promise((resolve) => server.close(resolve)),
+      new Promise((resolve) => externalServer.close(resolve))
+    ]);
   }
 
   process.stdout.write('Phase 1 local transport/cookie redirect tests passed\n');
