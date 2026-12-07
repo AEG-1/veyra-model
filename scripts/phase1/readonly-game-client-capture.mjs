@@ -997,6 +997,17 @@ export async function runLocalTransportIntegrationTest() {
       '<form method="post" action="/signin.php"><input name="email"><input type="password" name="password"></form>' +
       '</body></html>'
     );
+    const ambiguousDiagnostics = await inspectSignInFormStructure(ambiguousForms.page);
+    assert.equal(ambiguousDiagnostics.totalForms, 2);
+    assert.equal(ambiguousDiagnostics.perceptiblyVisibleForms, 2);
+    assert.equal(ambiguousDiagnostics.perceptiblyVisiblePasswordForms, 2);
+    assert.equal(ambiguousDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 2);
+    assert.equal(ambiguousDiagnostics.methodCategories.POST, 2);
+    assert.equal(ambiguousDiagnostics.globalControls.passwordPerceptiblyVisible, 2);
+    const serializedAmbiguousDiagnostics = JSON.stringify(ambiguousDiagnostics);
+    assert.equal(serializedAmbiguousDiagnostics.includes('username'), false);
+    assert.equal(serializedAmbiguousDiagnostics.includes('email'), false);
+    assert.equal(serializedAmbiguousDiagnostics.includes('/signin.php'), false);
     const ambiguousCandidates = await collectVisibleSignInFormCandidates(ambiguousForms.page);
     assert.equal(ambiguousCandidates.length, 2, 'two visible password forms must both be considered');
     assert.equal(validateSignInFormCandidates(ambiguousCandidates).reason, 'ambiguous_sign_in_form',
