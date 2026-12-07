@@ -347,6 +347,18 @@ class ParquetIntegrationTests(unittest.TestCase):
                    "id": "opaque", "turnNo": 3, "logId": "opaque",
                    "dt": "2026-11-02T00:02:00Z", "version": "0.5.2.0",
                    "mode": "1v1", "details": {"kind": "attack"},
+                   "viewer": {"is_spectator": False, "side": "enemy"},
+                   "shape_probe": {
+                       "null_value": None, "empty_value": "", "whitespace_value": "  ",
+                       "false_value": False, "true_value": True, "zero_value": 0,
+                       "positive_value": 4, "empty_array": [], "filled_array": [1, 2],
+                       "mixed_array": [0, False, None], "empty_object": {},
+                       "filled_object": {"secret": "private-value-never-in-report"}
+                   }}, "s": {}},
+            {"d": {"matchId": "m-1", "t": 3, "kind": "log", "src": "log",
+                   "id": "opaque-2", "turnNo": 3, "logId": "opaque-2",
+                   "dt": "2026-11-02T00:02:30Z", "version": "0.5.2.0",
+                   "mode": "1v1", "details": {"kind": "heal"},
                    "viewer": {"is_spectator": False, "side": "enemy"}}, "s": {}},
             {"d": {"state": {"viewer": {"is_spectator": True, "side": "spectator"},
                              "match": {}, "teams": {}, "me": {},
@@ -371,13 +383,13 @@ class ParquetIntegrationTests(unittest.TestCase):
                 expected_uncompressed_bytes=expanded, expected_shards=1,
             )
             self.assertEqual(
-                manifest["totals"]["valid_rows"], 3,
+                manifest["totals"]["valid_rows"], 4,
                 msg="totals=" + repr(manifest["totals"]) +
                     " members=" + repr(manifest["members"]) +
                     " malformed=" + (output_dir / "malformed_rows.jsonl").read_text(),
             )
             self.assertEqual(manifest["totals"]["family_counts"],
-                {"matches": 0, "turns": 1, "logs": 1, "raw": 1, "misc": 0})
+                {"matches": 0, "turns": 1, "logs": 2, "raw": 1, "misc": 0})
             turn_context = manifest["families"]["turns"]["field_path_coverage_by_context"][0]
             self.assertEqual((turn_context["perspective"], turn_context["version"], turn_context["match_mode"]),
                              ("unknown", "0.5.2.0", "1v1"))
@@ -387,7 +399,25 @@ class ParquetIntegrationTests(unittest.TestCase):
             self.assertEqual(turn_context["source_path_presence"]["d.src"], 1)
             log_context = manifest["families"]["logs"]["field_path_coverage_by_context"][0]
             self.assertEqual(log_context["perspective"], "player")
+            self.assertEqual(log_context["rows"], 2)
             self.assertIn("d.details.kind", log_context["field_path_row_presence"])
+            self.assertEqual(log_context["field_path_absent_rows"]["d.shape_probe.null_value"], 1)
+            value_states = log_context["field_path_value_states"]
+            self.assertEqual(value_states["d.shape_probe.null_value"], {"null:explicit_null": 1})
+            self.assertEqual(value_states["d.shape_probe.empty_value"], {"string:empty_string": 1})
+            self.assertEqual(value_states["d.shape_probe.whitespace_value"], {"string:whitespace_string": 1})
+            self.assertEqual(value_states["d.shape_probe.false_value"], {"boolean:boolean_false": 1})
+            self.assertEqual(value_states["d.shape_probe.true_value"], {"boolean:boolean_true": 1})
+            self.assertEqual(value_states["d.shape_probe.zero_value"], {"number:number_zero": 1})
+            self.assertEqual(value_states["d.shape_probe.positive_value"], {"number:number_nonzero": 1})
+            self.assertEqual(value_states["d.shape_probe.empty_array"], {"array:empty_array": 1})
+            self.assertEqual(value_states["d.shape_probe.filled_array"], {"array:nonempty_array": 1})
+            self.assertEqual(value_states["d.shape_probe.mixed_array"], {"array:nonempty_array": 1})
+            self.assertEqual(value_states["d.shape_probe.mixed_array[]"], {
+                "number:number_zero": 1, "boolean:boolean_false": 1, "null:explicit_null": 1
+            })
+            self.assertEqual(value_states["d.shape_probe.empty_object"], {"object:empty_object": 1})
+            self.assertEqual(value_states["d.shape_probe.filled_object"], {"object:nonempty_object": 1})
             raw_context = manifest["families"]["raw"]["field_path_coverage_by_context"][0]
             self.assertEqual(raw_context["perspective"], "spectator")
             self.assertIn("d.state.new_logs[].datetime", raw_context["field_path_row_presence"])
@@ -395,6 +425,9 @@ class ParquetIntegrationTests(unittest.TestCase):
             report = (output_dir / "coverage_report.md").read_text()
             self.assertIn("Perspective-stratified field coverage", report)
             self.assertIn("d.state.new_logs[].datetime", report)
+            self.assertIn("d.shape_probe.null_value: null:explicit_null=1", report)
+            self.assertIn("d.shape_probe.null_value=1", report)
+            self.assertNotIn("private-value-never-in-report", report)
             self.assertNotIn("m-1", report)
             self.assertNotIn("opaque", report)
 
