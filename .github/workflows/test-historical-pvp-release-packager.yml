@@ -16,6 +16,8 @@ on:
     paths:
       - "scripts/historical_pvp_corpus/package_release.py"
       - "scripts/historical_pvp_corpus/download_release.py"
+      - "tests/test_historical_pvp_release_download.py"
+      - ".github/workflows/verify-historical-pvp-public-release.yml"
       - "tests/test_historical_pvp_release_packaging.py"
       - ".github/workflows/test-historical-pvp-release-packager.yml"
       - ".github/workflows/publish-historical-pvp-dataset.yml"
