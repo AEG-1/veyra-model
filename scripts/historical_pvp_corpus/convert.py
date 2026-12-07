@@ -227,11 +227,11 @@ def parquet_schema(pa):
         ("source_line_number", pa.int64()), ("source_byte_offset", pa.int64()),
         ("family", pa.string()), ("record_kind", pa.string()),
         ("classification_method", pa.string()), ("row_sha256", pa.string()),
-        ("event_timestamp_present", pa.bool()), ("event_timestamp_raw_type", pa.string()),
+        ("event_timestamp_present", pa.bool_()), ("event_timestamp_raw_type", pa.string()),
         ("event_timestamp_raw_json", pa.string()), ("event_timestamp_raw", pa.string()),
         ("event_timestamp_path", pa.string()), ("event_timestamp_utc", pa.string()),
         ("timestamp_parse_status", pa.string()),
-        ("version_present", pa.bool()), ("version_raw_type", pa.string()),
+        ("version_present", pa.bool_()), ("version_raw_type", pa.string()),
         ("version_value_json", pa.string()), ("version_raw", pa.string()),
         ("version_path", pa.string()), ("original_json", pa.string()),
     ])
