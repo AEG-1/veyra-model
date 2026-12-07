@@ -32,7 +32,7 @@ DYNAMIC_KEY_RE = re.compile(
 )
 CREDENTIAL_KEY_RE = re.compile(
     r"^(?:password|passwd|pwd|secret|authorization|auth|cookie|csrf|"
-    r"access[_-]?token|refresh[_-]?token|api[_-]?key|credential|bearer)$",
+    r"access[_-]?token|refresh[_-]?token|api[_-]?key|credential|bearer|token)$",
     re.IGNORECASE,
 )
 PERSONAL_KEY_RE = re.compile(
@@ -96,7 +96,7 @@ def key_category(key: str, path: str) -> str | None:
         return "identifier_field"
     if normalized in {"matchid", "sessionid", "mykey"}:
         return "match_or_session_identifier"
-    if normalized in {"username", "user"}:
+    if normalized in {"username", "user", "opp", "opponent"}:
         return "participant_label_or_identifier"
     if normalized == "name" and ("roster" in path.casefold() or "player" in path.casefold()):
         return "participant_label_or_identifier"
