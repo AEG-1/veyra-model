@@ -15,8 +15,8 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "23feed7eff7e338dd22ab7a6e58c35da3e429b86ba1264a0bd1fa4af81e3474f",
-    "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
+    "sha256": "5d3318f5970c02be5281d1070d38e37f132adf28366424a6d1028d957a702b39",
+    "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; checked against SHA-256 test vector and existing main Plan pin",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -1051,12 +1051,13 @@
     "note": "Do not interpret sampled spectator me.skills emptiness as missing player inventory. Existing membership capture-audit labels need re-evaluation under the corpus perspective/provenance model."
   },
   "executionPriority": {
-    "authority": "PLAN.md — Operating Plan 07 execution reset; sole execution authority",
-    "phase": "execution_reset_parallel_workstreams_active",
+    "authority": "PLAN.md — current execution authority; parallel workstreams",
+    "phase": "parallel_execution_active",
     "activeDeliverables": [
-      "Parquet dissection — existing five-family bundle (#148), with independent logs/matches (#251), turns (#252), and raw/misc (#253) workers.",
-      "Credentialed current-client source capture (#152) using the existing GitHub Actions login secrets; preserve bounded external JavaScript source, hashes, manifest and sanitized state shapes.",
-      "Parallel bounded Actions jobs (#254): five independent family jobs, max-parallel 5, fail-fast false, 15-minute timeout and selective retry."
+      "WerewuIf: aggregate historical logs/matches analysis in existing PR #248 using pinned Parquet artifact.",
+      "replithater: aggregate turns/raw/misc data dictionary and reproducible report in Issue #252.",
+      "dusk-wolf: credentialed current-client source capture in Issue #152 using existing Actions secrets; external JavaScript source, hashes, manifest and sanitized API/state schema.",
+      "dusk-wolf: independent Actions job matrix in Issue #254; max-parallel 5, fail-fast false, each job <=15 minutes and independently rerunnable."
     ],
     "paused": [
       "Live gameplay action submission is not part of the read-only source-capture or Parquet-dissection workstreams."
@@ -1112,6 +1113,8 @@
     "activeEvidenceIssues": [
       148,
       152,
+      248,
+      252,
       254
     ],
     "repositoryGovernance": {
@@ -1143,25 +1146,74 @@
     "parallelWorkstreams": [
       {
         "issue": 148,
-        "work": "existing Parquet dissection",
+        "work": "historical Parquet dissection parent",
         "workers": [
-          251,
-          252,
-          253
+          "WerewuIf",
+          "replithater"
+        ],
+        "status": "active"
+      },
+      {
+        "issue": 248,
+        "work": "match and combat-log analysis",
+        "workers": [
+          "WerewuIf"
+        ],
+        "status": "active"
+      },
+      {
+        "issue": 252,
+        "work": "turns/raw/misc analysis",
+        "workers": [
+          "replithater"
         ],
         "status": "active"
       },
       {
         "issue": 152,
         "work": "credentialed current-client source capture",
-        "workers": [],
+        "workers": [
+          "dusk-wolf"
+        ],
         "status": "active"
       },
       {
         "issue": 254,
         "work": "parallel bounded Actions orchestration",
-        "workers": [],
+        "workers": [
+          "dusk-wolf"
+        ],
         "status": "active"
+      }
+    ],
+    "redirectedIssues": [
+      {
+        "number": 251,
+        "redirect": "PR #248",
+        "reason": "duplicate logs/matches ticket"
+      },
+      {
+        "number": 253,
+        "redirect": "Issue #252",
+        "reason": "folded raw/misc task into non-log family analysis"
+      }
+    ],
+    "supersededPullRequests": [
+      {
+        "number": 155,
+        "status": "closed_unmerged_archived_converter_snapshot"
+      },
+      {
+        "number": 247,
+        "status": "closed_unmerged_no_auth_capture_experiment"
+      },
+      {
+        "number": 249,
+        "status": "closed_unmerged_stale_capture_plan_sync"
+      },
+      {
+        "number": 250,
+        "status": "closed_unmerged_redundant_privacy_status_sync"
       }
     ]
   },

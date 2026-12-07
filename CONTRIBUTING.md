@@ -1,56 +1,55 @@
 # Contributing to VEYRA
 
-## Plan and authority
+## One execution authority
 
-The owner has adopted the controlled successor rebaseline. The root [PLAN.md](PLAN.md) is Operating Plan 07 and is the **sole authority for product priority, phase sequencing, scope and acceptance**. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim as historical context. Do not resume old Plan 06 work merely because an old PR, issue, branch or CI job remains open or passes.
+[PLAN.md](PLAN.md) is the current project plan. [work/STATUS.md](work/STATUS.md) is a short status snapshot; issues and PRs identify the actual owner and deliverable. The prior plan text is archived in `history/PLAN_07_PRE_RESET_2026-12-07.md`; Plan 06 remains historical.
 
-[work/STATUS.md](work/STATUS.md) is an operational status snapshot subordinate to `PLAN.md`; it is not an independent queue or roadmap. [docs/PRODUCT_REALITY_AND_OBSERVABILITY.md](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) is the common field/perspective/source map. Issues and PRs carry implementation ownership and review, not competing priorities or permission to bypass phase gates.
+## Work model
 
-### Applying the phase gates
+VEYRA work is parallel by default. Data analysis, credentialed source capture and workflow improvement can run concurrently. No task waits for another workstream, a phase handoff, or an owner-only opt-in.
 
-- Read `PLAN.md` §0 for the current phase status and §6 for the governing sequence and acceptance criteria before starting or continuing work.
-- A later phase is not active until the preceding phase's acceptance is explicitly recorded in `PLAN.md`. An issue assignment, open PR, branch name, previous user instruction, status-file entry or passing CI run cannot independently activate a phase.
-- If an issue, PR, branch, status note or contributor instruction conflicts with `PLAN.md`, stop the conflicting work and follow `PLAN.md`. Do not reconcile the conflict by guessing; raise it with the owner when an owner decision is required.
-- Do not infer product-surface choices, controlled-actor authority, mode/class/action scope, autonomy level or WPR value from historical work. Those are owner decisions under Phase 0.
-- Phase-specific blockers remain blockers until the evidence named in `PLAN.md` is supplied. Modeled adapter behavior, historical observations and synthetic fixtures do not substitute for current-source evidence.
-- Preserve deferred work and its history. Do not continue parser/profile work, mechanics promotion, WPR, training/calibration, qualification, live submission or production activation unless `PLAN.md` explicitly reactivates and authorizes that scope.
+Current named responsibilities:
+- **WerewuIf:** match/log analysis in [PR #248](https://github.com/AEG-1/veyra-model/pull/248).
+- **replithater:** turns/raw/misc dissection in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252).
+- **dusk-wolf:** credentialed source capture [#152](https://github.com/AEG-1/veyra-model/issues/152) and parallel Actions jobs [#254](https://github.com/AEG-1/veyra-model/issues/254).
 
-## Evidence discipline
+The assignee owns the outcome, tests, artifact and handoff. Start immediately. If the issue already has a canonical PR or report, continue there; do not create a duplicate branch/ticket. Close and redirect duplicate work as soon as it is found.
 
-- A player-side `me.skills` response describes only that authenticated current actor. A spectator's empty `me.skills` does not mean a combatant has no skills; participant private inventory is hidden.
-- A spectator cannot change autoplay. The attacking-side authorized team leader can set it through the client. The existing AI-defense/timeout-cycle handling is already a client capability to baseline, not a new dependency for move selection.
-- A visible UI control or client-side candidate is not proof of server acceptance. Correlate requests with explicit responses and resulting state/log transitions.
-- Historical logs can reveal observed events, edge cases and discrepancies. Absence is not proof of non-existence; frequency is not legality or a probability distribution; R508 behavior is not current rules authority.
-- Separate current controlled-actor state, server action outcomes, current spectator observations, historical records, Engine/model reconstructions, synthetic assumptions and current source/rule evidence.
-- Preserve absent, null, empty, zero, false, stale, malformed and not-emitted as different states.
-- Never use historical human action choices/winners as optimal-action labels.
+## Execution rules
 
-## Engineering practice
+- Keep Actions jobs at 15 minutes or less. Split large work into independent family/partition jobs. Use `max-parallel`, `fail-fast: false` and selective retries so one failure cannot stop unrelated work.
+- Keep source capture separate from Parquet work. Neither depends on the other's completion.
+- Do not reconvert the existing Parquet corpus for analysis.
+- Avoid two-hour serial workflows, giant mixed-purpose jobs, status-only commit chains, stacked documentation snapshots and repeated hash-only PRs.
+- Group a complete deliverable—code, tests and concise docs—into one coherent PR. Request one independent peer review at exact head, then merge when the normal required checks pass.
+- Use issue/PR comments for milestones and blockers, not permission requests. Do not ask the owner to reconfirm instructions already given.
+- When a fact is uncertain, mark it unknown and continue independent work. Escalate only for genuinely missing credentials/source access, a new product-scope decision or a concrete safety issue.
+- Keep `PLAN.md`, README and status synchronized in one coherent change when execution direction changes. Do not create parallel plan/status PRs.
 
-1. Check `PLAN.md` §0, the subordinate status snapshot and relevant issues/PRs before branching. One accountable worker and one branch per deliverable.
-2. State the product outcome, exact supported scope, observable acceptance test and excluded work before changing behavior.
-3. Inspect the current implementation and actual source contract before changing a mechanic. Do not build a second copy of a provider or resolver without a demonstrated need.
-4. Quarantine only the unsupported field/action envelope where possible; continue independent supported work only when the active plan phase permits it.
-5. Add positive, negative, boundary, adversarial and regression tests. Run exact-head CI; a previous green head does not validate a newer commit.
-6. Keep generated artifacts reproducible and manifests synchronized. Do not hand-edit generated `dist/` outputs.
-7. Preserve exact code, data, configuration, source and decision identities in evidence.
-8. Do not claim model training, qualification, server acceptance, live verification or production readiness from fixtures or synthetic tests.
+## Evidence and data discipline
 
-## Safety and data handling
+- A player-side `me.skills` response applies only to that authenticated actor. A spectator's empty `me.skills` does not prove a combatant lacks skills.
+- A spectator cannot set autoplay. The attacking-side team leader may do so through the client. Existing AI-defense/timeout-cycle handling is a current capability to preserve and baseline.
+- Correlate requests with server responses and resulting state/log transitions; a visible button or modeled adapter is not proof of acceptance.
+- Historical logs reveal observed events and candidate edge cases, not current rules, legal actions or optimal actions. Frequency is not legality or probability.
+- Preserve absent, null, empty, zero, false, stale, malformed and not-emitted as distinct states. Do not invent timestamp units, timezones, cursor semantics or actor perspective.
+- Separate current controlled-actor state, server outcomes, spectator observations, historical records, model reconstructions and synthetic assumptions.
 
-- Programmatic live action submission remains hard-locked. Do not bypass the lock for testing. Any future live action test requires explicit owner authorization.
-- After ambiguous request outcomes, reconcile with fresh state before retrying; never blind-retry a potentially committed action.
-- Preserve role/account/turn checks, idempotency, kill switch, diagnostics and rollback.
-- Keep the ~500 MB compressed / ~10 GB expanded historical archive external because it is a large immutable corpus. Store hashes, parser, schemas and reviewed aggregates in Git.
-- Do not commit cookies, tokens, authorization headers, CSRF values, session data, browser profiles or unrelated personal identifiers.
-- A refreshed post-season capture is a separate immutable corpus, never an overwrite of the historical archive.
+## Credentials and runtime safety
 
-## PR checklist
+- Use only the existing Actions secrets `DEMONICSCANS_LOGIN_USER` and `DEMONICSCANS_LOGIN_PASSWORD` for the approved source capture. Never expose secret values, cookies, authorization headers or CSRF material.
+- One same-origin sign-in POST is allowed for capture; subsequent capture requests are same-origin GET/HEAD. Gameplay mutation endpoints remain blocked.
+- Do not store authenticated HTML, inline scripts, raw state values, user records, HAR or screenshots in artifacts. Retain bounded external JavaScript source assets with hashes and a manifest plus sanitized schemas.
+- Do not submit game actions or change account/team settings in a source-capture or data-analysis job.
+- Live action submission and production activation remain separate runtime/release decisions; they do not block internal source and data analysis.
 
-- [ ] Maps to the approved successor scope or an explicitly assigned issue **and** is permitted by the current `PLAN.md` phase.
-- [ ] Names supported mode, actor role and action/mechanic boundary.
-- [ ] Separates current source/runtime observations from historical or model-derived claims.
-- [ ] Preserves privacy boundaries and unknown/null/zero/false distinctions.
-- [ ] Includes exact-head tests and hashes; skips/failures are explicit.
-- [ ] Does not enable production submission or activation.
-- [ ] Does not create a duplicate plan, provider, engine or integration branch.
+## Pull request checklist
+
+- [ ] One canonical issue/PR owns this deliverable; no duplicate task or branch.
+- [ ] Worker, outcome, exact input and artifact/report are identified.
+- [ ] Actions jobs are <=15 minutes and independently rerunnable.
+- [ ] Tests run against this exact commit; missing/skipped checks are stated honestly.
+- [ ] Credentials and sensitive player/account values are not emitted.
+- [ ] Unknowns remain explicit; no unsupported inference is promoted.
+- [ ] No owner-only task-start gate or cross-workstream dependency was added.
+- [ ] Standard protected-main review and required CI checks pass.

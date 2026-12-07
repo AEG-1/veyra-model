@@ -1,41 +1,44 @@
 # Current work status
 
-**Execution reset:** 2026-12-07  
+**Updated:** 2026-12-07  
 **Authority:** [PLAN.md](../PLAN.md)  
-**Model:** three parallel workstreams; no owner-only workflow gates or cross-workstream sequencing.
+**Execution:** parallel workers; no routine owner-only task-start gates or cross-workstream dependencies.
 
-## Active assignments
+## Worker roles and canonical destinations
 
-| Workstream | Owner | Work |
+| Worker | Role | Active work |
 |---|---|---|
-| Parquet family dissection | WerewuIf | [#148](https://github.com/AEG-1/veyra-model/issues/148), [#251](https://github.com/AEG-1/veyra-model/issues/251) |
-| Parquet turns analysis | replithater | [#252](https://github.com/AEG-1/veyra-model/issues/252) |
-| Parquet raw/misc analysis | dusk-wolf | [#253](https://github.com/AEG-1/veyra-model/issues/253) |
-| Credentialed client-source capture | replithater | [#152](https://github.com/AEG-1/veyra-model/issues/152) |
-| Parallel bounded Actions jobs | dusk-wolf | [#254](https://github.com/AEG-1/veyra-model/issues/254) |
+| WerewuIf | Match/log analyst | [Issue #148](https://github.com/AEG-1/veyra-model/issues/148), existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248) |
+| replithater | Turns/raw/misc analyst | [Issue #252](https://github.com/AEG-1/veyra-model/issues/252) |
+| dusk-wolf | Capture + Actions automation engineer | [Issue #152](https://github.com/AEG-1/veyra-model/issues/152), [Issue #254](https://github.com/AEG-1/veyra-model/issues/254) |
 
-## Parquet inputs
+The assignee owns the result, exact-head tests, artifact/report and handoff. Comments report milestones, not permissions. No unrelated task waits for another.
 
-- Source release asset: `ezyZip.zip`, 502,170,934 bytes, SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
-- Existing Parquet artifact: `16062205690`, source run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681), 633,949,429 bytes, scheduled to expire 2027-01-06.
-- Rows: 7,581,330 total; logs=7,016,751; matches=29,756; turns=492,520; raw=42,296; misc=7.
-- Converter v1.0.3 is preserved on `work/plan07-historical-pvp-workpackage-a` at `b517c73391f62faa79464558abb8dbaeb3dc956a`. PR #155 is closed unmerged; no conversion rerun is planned.
+## Parquet source
 
-## Authenticated source capture
+- Immutable source: `ezyZip.zip`, 502,170,934 bytes, SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
+- Existing Parquet artifact: `16062205690`, run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681), 633,949,429 bytes, expires 2027-01-06.
+- 7,581,330 rows: logs 7,016,751; matches 29,756; turns 492,520; raw 42,296; misc 7.
+- All rows passed independent source-lineage verification in run [#47826188036](https://github.com/AEG-1/veyra-model/actions/runs/47826188036).
+- Converter v1.0.3 is preserved at `work/plan07-historical-pvp-workpackage-a`, head `b517c73391f62faa79464558abb8dbaeb3dc956a`. Do not reconvert.
 
-The main-branch workflow already references Actions secrets `DEMONICSCANS_LOGIN_USER` and `DEMONICSCANS_LOGIN_PASSWORD`; the collector requires both. Secret values are never exposed in repository status. The current collector hashes external JavaScript but does not persist its source body; issue #152 adds source retention and standard authenticated lobby/battle inspection. Remove the battle-page opt-in and actor allowlist. Keep one same-origin sign-in POST, then GET/HEAD only; never submit gameplay actions or store session material.
+## Current-client source
 
-## Run model
+Dusk-wolf owns credentialed source capture in #152. The existing workflow already references Actions secrets `DEMONICSCANS_LOGIN_USER` and `DEMONICSCANS_LOGIN_PASSWORD`; reuse those. There is no external game build. Standard capture is authenticated lobby + battle page, actual bounded external JavaScript source files + hashes/manifest, and sanitized read-only state/API schemas. Remove owner-only actor allowlists, actor equality, single-use opt-ins and battle-page input. One sign-in POST is allowed; afterwards same-origin GET/HEAD only; gameplay mutations remain blocked.
 
-Each Parquet family is a separate job with a 15-minute timeout, `max-parallel: 5` and `fail-fast: false`. Each job uploads its own deterministic artifact and can be rerun without restarting other families. Credentialed capture is independent. The existing full conversion is not repeated.
+## Actions execution model
 
-## Evidence and privacy boundary
+Dusk-wolf owns #254. Parquet analysis is split into independent family/partition jobs with `max-parallel: 5`, `fail-fast: false`, timeouts <=15 minutes, deterministic artifacts and selective retries. Capture is a separate workflow and runs concurrently. PR #248's full-data analysis currently uses a 60-minute job and must be split into <=15-minute independently rerunnable jobs.
 
-The canonical automatic Parquet privacy scan [#47885025626](https://github.com/AEG-1/veyra-model/actions/runs/47885025626) completed and emitted sanitized receipt artifact `16092340933`. It reported personal-data-like and identifier/participant-field patterns and emitted no raw values; its automated disposition is blocked. This does not block aggregate-only internal analysis, but raw values and account/player identifiers must not be put in issues, commits, logs or public artifacts. No privacy clearance or public Parquet release is claimed.
+## Data privacy and distribution
 
-## Repository state
+The canonical automatic privacy scan [#47885025626](https://github.com/AEG-1/veyra-model/actions/runs/47885025626) emitted sanitized receipt `16092340933`. It reports personal-data-like and participant/identifier-field patterns and does not authorize publication of raw Parquet. It does not block aggregate-only internal analysis. No privacy clearance or public Parquet release is claimed.
 
-- PR #245 is merged.
-- PRs #155, #247 and #249 are closed unmerged; their branches/commits remain preserved.
-- Work is tracked in issues #148, #152 and #251–#254.
-- Keep ordinary protected-main pull-request and required-check rules. They do not serialize the assigned worker tasks.
+## PR and issue cleanup
+
+- Active PRs: #255 (execution reset), #248 (match/log analysis).
+- Closed unmerged: #155 (archived converter), #247 (no-auth capture experiment), #249 (stale capture-plan sync), #250 (redundant privacy status sync).
+- #251 closed and redirected to PR #248; #253 closed and folded into #252.
+- #118 and #164 closed as historical/superseded work.
+- Historical branches are preserved; do not reopen or add commits to superseded branches.
+- Ordinary protected-main peer review and required checks remain. There is no additional owner-only task gate.

@@ -1,37 +1,37 @@
-## Plan 06 mapping
-- Requirement / section:
-- Active status or issue:
-- Exact deliverable:
+## Deliverable
+- Canonical issue:
+- Worker / owner:
+- User-visible or research outcome:
 
 ## Scope
 ### Included
+### Excluded
 
-### Explicitly excluded
-
-## Acceptance criteria
-- [ ] Observable, testable result stated.
-- [ ] No Plan 06 threshold, evidence-tier boundary, gate dependency, or release control is changed without authorization.
-
-## Implementation and review
-- Files/interfaces changed:
-- Branch base:
-- Dependency PR(s), if stacked:
-- Known risks or unresolved gaps:
+## Implementation
+- Files / workflows:
+- Source inputs and exact artifact/run identities:
+- Independent job layout and timeout (each job <=15 minutes):
+- Reuse of existing source/data (no unnecessary reconversion):
 
 ## Validation at this exact head
 - Commit SHA:
-- Commands and results:
-- CI run URL(s):
+- Tests and CI runs:
+- Independent reviewer:
 - Checks not run and why:
 
-## Evidence and artifact claims
-- Engine / model / schema / config identities updated, if applicable:
-- Source checksum and module registry synchronized, if applicable:
-- Evidence class and provenance:
-- Qualification/release status (do not infer a gate pass from tests):
+## Outputs
+- Artifact/report location:
+- Reproducibility command/query:
+- Key findings and remaining unknowns:
 
-## Repository hygiene
-- [ ] No duplicate implementation, obsolete working copy, diary, generated dataset, checkpoint, or copied receipt archive.
-- [ ] `work/` still contains only `STATUS.md` and `CURRENT_ENGINE.json`.
-- [ ] Tests cover positive, negative, boundary and relevant adversarial/regression cases.
-- [ ] Live action submission and activation remain hard-locked.
+## Privacy and runtime boundary
+- [ ] Credentials remain in GitHub Actions Secrets.
+- [ ] No cookies, auth/CSRF headers, raw player/account values or raw private-state records are emitted.
+- [ ] Capture is sign-in POST once, then same-origin GET/HEAD only.
+- [ ] Gameplay mutations and live action submission remain outside this work.
+
+## Organization
+- [ ] One canonical issue/PR; no duplicate task or branch.
+- [ ] Work is parallelizable and does not wait on unrelated tasks.
+- [ ] No owner-only opt-in or routine owner approval dependency was added.
+- [ ] Any superseded issue/PR is closed and redirected.

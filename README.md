@@ -1,26 +1,31 @@
 # VEYRA — decision engine and game-client tooling
 
-VEYRA is a browser userscript project for autonomous, evidence-based decisions by the authorized account on its own turn. The owner-approved product direction remains in [the product charter](docs/PRODUCT_CHARTER.md).
+VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The approved product direction is recorded in [the product charter](docs/PRODUCT_CHARTER.md).
 
-## Active execution
+## Active work and ownership
 
-[Operating Plan 07](PLAN.md) is the current execution authority. Work now runs in three parallel lanes:
+Work runs in parallel, with one clear owner per output:
 
-- **Parquet dissection:** [#148](https://github.com/AEG-1/veyra-model/issues/148), with independent family tasks [#251](https://github.com/AEG-1/veyra-model/issues/251), [#252](https://github.com/AEG-1/veyra-model/issues/252) and [#253](https://github.com/AEG-1/veyra-model/issues/253).
-- **Credentialed game-client source capture:** [#152](https://github.com/AEG-1/veyra-model/issues/152). The existing workflow uses GitHub Actions secrets for login and is being extended to preserve external JavaScript source, hashes and sanitized state schemas.
-- **Parallel, bounded worker jobs:** [#254](https://github.com/AEG-1/veyra-model/issues/254). Parquet families run independently with 15-minute limits and selective retries.
+- **WerewuIf — match/log analysis:** existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248), tracked under [#148](https://github.com/AEG-1/veyra-model/issues/148).
+- **replithater — turns/raw/misc analysis:** [Issue #252](https://github.com/AEG-1/veyra-model/issues/252).
+- **dusk-wolf — credentialed client-source capture:** [Issue #152](https://github.com/AEG-1/veyra-model/issues/152).
+- **dusk-wolf — parallel bounded Actions jobs:** [Issue #254](https://github.com/AEG-1/veyra-model/issues/254).
 
-These workstreams do not wait for one another. Do not reconvert the existing corpus.
+The workstreams do not wait on one another. No external game build is required. No Parquet reconversion is required. Routine work does not require owner-only opt-ins or approval comments.
 
 ## Existing data
 
-The pinned source archive is the `dataset` release asset `ezyZip.zip` (SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`). Its existing Parquet conversion contains 7,581,330 rows across logs, matches, turns, raw snapshots and misc. Use existing Actions artifact `16062205690` from run `47816824681`; it is temporary and currently expires 2027-01-06.
+The pinned source is release asset `ezyZip.zip` (SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`). Its existing Parquet conversion contains 7,581,330 rows across logs, matches, turns, raw snapshots and misc. Use Actions artifact `16062205690` from run `47816824681`; it is temporary and currently expires 2027-01-06. The corrected run has all-row source-lineage verification in #47826188036.
 
-The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game site's current client source. Credentialed capture is intended to obtain that source directly.
+The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game's current client source. Issue #152 captures the actual external client JavaScript and sanitized state/API structure using the existing Actions credentials.
 
-## Product boundaries
+## Worker execution
 
-Use only the authenticated account's own fresh turn for character actions. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal player-private inventories or establish current rules. The source-capture workflow may perform one same-origin sign-in POST; all subsequent capture traffic is read-only GET/HEAD and gameplay mutation endpoints remain blocked.
+Parquet family jobs run independently with `max-parallel: 5`, `fail-fast: false`, <=15-minute timeouts, separate artifacts and selective retries. Capture is a separate concurrent workflow. One worker's failure never holds another.
+
+## Product and runtime boundaries
+
+Character actions are limited to the authenticated account's own fresh turn. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal participant-private inventories or prove current rules. Source capture permits one same-origin sign-in POST, then same-origin GET/HEAD only; gameplay mutation endpoints remain blocked. Live action submission and production activation are separate runtime/release decisions, not prerequisites for internal research.
 
 ## Start here
 
@@ -28,7 +33,7 @@ Use only the authenticated account's own fresh turn for character actions. Team-
 - [Current work status](work/STATUS.md)
 - [Owner-approved product charter](docs/PRODUCT_CHARTER.md)
 - [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)
+- [Evidence and qualification](docs/EVIDENCE_AND_QUALIFICATION.md)
 - [Contributor rules](CONTRIBUTING.md)
-- [Evidence interpretation](docs/EVIDENCE_AND_QUALIFICATION.md)
 - [Engine and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
 - [Current Engine manifest](work/CURRENT_ENGINE.json)
