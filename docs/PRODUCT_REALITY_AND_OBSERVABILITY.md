@@ -78,6 +78,9 @@ The R245 transport contains an explicit production lock. No test or contributor 
 4. Determine what current source is authoritative for mechanic definitions, or whether specific mechanics can only be established operationally through controlled server outcomes.
 5. Reconcile `data/skill_book.json` provenance: owner says catalogue/rules were reconstructed from logs; file source metadata names an `eng_v3dev.js MODEL block`. Trace the lineage instead of choosing one story by assumption.
 6. Determine whether the current client already supplies an end-to-end product workflow beyond the modular browser decision library. Do not force the repository artifact layout to define the product surface.
+7. Close the modeled action-path match-identity gap before any future transport authorization: reconcile every populated response identity with the requested match and bind that one identity throughout the decision.
+8. Audit cost fallback semantics across R244/R245 so display defaults cannot turn missing/null/empty/false into factual zero values.
+9. Add the currently absent behavioral adapter tests; exported symbol assertions are not proof of a working current-viewer-to-result path.
 
 ## 6. Smallest credible demonstrator
 
