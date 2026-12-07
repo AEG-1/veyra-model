@@ -17,6 +17,10 @@ The CLI stops on any identity mismatch. Do not override the pinned identity to m
     python3 -m venv .venv
     . .venv/bin/activate
     python -m pip install -r requirements-historical-pvp.txt
+    mkdir -p /shared
+    curl --fail --location 'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' --output /shared/ezyZip.zip
+    test "$(wc -c < /shared/ezyZip.zip)" -eq 502170934
+    printf '%s  %s\n' '0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053' '/shared/ezyZip.zip' | sha256sum --check
     python scripts/historical_pvp_corpus/convert.py --archive /shared/ezyZip.zip --output /datasets/veyra-historical-pvp-v1
 
 The output directory must not already exist. The converter hashes the ZIP, reads every member to EOF (checking member CRCs), parses every nonblank NDJSON line, and never extracts archive paths onto disk. It checks the expanded byte count and NDJSON shard count before publishing output.
@@ -38,6 +42,6 @@ A recognized explicit family discriminator is preferred; high-specificity record
 
 ## Storage and evidence boundary
 
-The original ZIP and generated Parquet files must stay outside normal Git history. Store them in durable team-shared object storage with contributor access. Independently download the remote original and verify its SHA-256 before deleting any local copy.
+The original ZIP is published as the repository's public [dataset release asset](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip). GitHub release metadata reports the expected 502,170,934-byte size and the pinned SHA-256, but every worker must independently download the bytes, verify both size and full SHA-256 (as in the command above), and retain the original copy until verification succeeds. The raw ZIP and generated Parquet files must stay outside normal Git history; store converted outputs in the approved shared dataset location and publish only manifests, schemas, reports, and hashes to the repository.
 
 The historical archive remains observational evidence. This work package does not promote mechanics, infer complete legal kits, create training labels, open holdouts, qualify a model, or enable live action submission.
