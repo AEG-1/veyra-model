@@ -11,6 +11,7 @@
 2. Continue Issue #148 Work Package A only: read-only full historical archive integrity/schema/Parquet preparation. Keep it outside the canonical Engine branch.
 3. Reconcile the repository's modeled client adapters with the supplied client and role/perspective reality. Do not describe modeled endpoint code as live-verified.
 4. After the owner approves the successor, turn the agreed vertical slice into one focused implementation work item and one branch.
+5. Resolve the adapter review findings in the approved slice: match identity must be response-bound before engine-input/policy; raw cost unknownness must survive UI fallbacks; and a dedicated injected/no-network behavioral suite must cover the actual state → request → outcome/reconciliation path.
 
 ## Owner corrections — binding context
 
@@ -18,7 +19,7 @@
 The historical sample is predominantly spectator-view. In spectator rows, `me` is the spectator account and participant private inventories are intentionally hidden. Empty spectator `me.skills` is expected; it is not a zero-skill observation or an unsuccessful player inventory fetch. A player-side `me.skills` response describes only that authorized current actor. Do not infer teammate/opponent inventories.
 
 ### Autoplay and AI/timeout behavior
-A spectator cannot enable autoplay. The attacking-side authorized team leader can set autoplay through the client. Preserve the setting and permission flags with viewer side/role context; do not interpret spectator rows as evidence of player-side permission. The current client already has AI-defense/timeout-cycle detection/handling. Baseline and retain it; autoplay is not a prerequisite for the core decision loop.
+A spectator cannot enable autoplay. The attacking-side authorized team leader can set autoplay through the client. Preserve the setting and permission flags with viewer side/role context; do not interpret spectator rows as evidence of player-side permission. The current client already has AI-defense/timeout-cycle detection/handling. Baseline and retain it; autoplay is not a prerequisite for the core decision loop. The attacking-side authorized team leader can set autoplay via the client; a spectator cannot.
 
 ### Historical source limitations
 The old corpus was used to reconstruct the owner-authored catalogue/rules model and tune R508. It is old and developers subsequently changed mechanics. It supports historical observation and discovery, not current canonical rules or complete legal-action domains. The `skill_book.json` attribution to an `eng_v3dev.js MODEL block` remains a lineage question to resolve, not a fact to overwrite.
@@ -35,6 +36,12 @@ The old corpus was used to reconstruct the owner-authored catalogue/rules model 
 | Mechanics expansion/model work | Paused | Requires verified inputs and approved scope |
 | WPR / old Annex A / external comparison | Reassessment | Not automatic product requirements; no fitting or qualification |
 | Live action submission/activation | Locked | No code path may bypass current release lock |
+
+## Contributor review findings
+
+- **WerewuIf:** no active implementation branch; confirmed #145/#143 are represented only on #141; the #141 adapter code is modeled rather than live-verified. Reported the current-viewer inventory boundary, aggregate shield/effect limitations, cursor-relative log continuity, role/leader controls and the need for a narrow player-side vertical slice.
+- **replithater:** paused #149 and reported that registered smoke does not behaviorally exercise R244/R245/R249; cost fallback collapses absent/null/empty/false to zero; and the action path does not validate every response match-identity field against the requested match before engine-input/policy. These are acceptance requirements for the successor slice.
+- **dusk-wolf:** no active implementation branch; confirmed #141/#144/#147/#149/#146 pause state. Independently identified strict UTF-8 receipt-decoding regression in #149's old Plan 06 receipt path; preserve for later reconciliation, do not extend that duplicate integration branch.
 
 ## Preserved engineering baseline
 
