@@ -333,10 +333,18 @@ export function summarizeJsonShape(value) {
     }
 
     if (current !== null && typeof current === 'object') {
-      const entries = Object.entries(current);
-      if (entries.length === 0) addPath(currentPath + ':empty_object');
-      for (const [rawKey, child] of entries) {
-        if (paths.size >= MAX_SHAPE_PATHS || nodesVisited >= MAX_SHAPE_NODES) break;
+      let hasOwnProperties = false;
+      for (const rawKey in current) {
+        if (!Object.hasOwn(current, rawKey)) continue;
+        hasOwnProperties = true;
+        if (paths.size >= MAX_SHAPE_PATHS) break;
+        if (nodesVisited >= MAX_SHAPE_NODES) {
+          addPath('$:node_sample_truncated');
+          break;
+        }
+        // Account for every property, including primitive values that do not recurse.
+        nodesVisited += 1;
+        const child = current[rawKey];
         const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
         const childPath = currentPath ? currentPath + '.' + key : key;
         addPath(childPath + ':' + typeName(child));
@@ -345,7 +353,7 @@ export function summarizeJsonShape(value) {
         }
         if (child !== null && typeof child === 'object') visit(child, childPath, depth - 1);
       }
-      if (nodesVisited >= MAX_SHAPE_NODES) addPath('$:node_sample_truncated');
+      if (!hasOwnProperties) addPath(currentPath + ':empty_object');
       return;
     }
 
@@ -919,6 +927,14 @@ async function runSelfTest() {
   });
   assert.ok(boundedArrayShape.includes('$.players[]:sample_truncated_after_100'), 'array sample truncation must be explicit');
   assert.ok(!boundedArrayShape.includes('$.players[].side:string'), 'items beyond the bounded sample must not be traversed');
+
+  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => [
+    'unlisted_sensitive_field_' + index,
+    'private_value_' + index
+  ]));
+  const wideObjectShape = summarizeJsonShape(wideObject);
+  assert.ok(wideObjectShape.includes('$:node_sample_truncated'), 'wide objects must stop at the global node budget');
+  assert.ok(!wideObjectShape.some((entry) => /unlisted_sensitive_field|private_value_/.test(entry)), 'wide-object schema union must not retain unapproved keys or values');
 
   const signals = detectScriptSignals(
     'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
