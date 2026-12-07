@@ -8,13 +8,15 @@
 
 ## Current execution queue (subordinate to PLAN.md)
 
-**Phase 0 — INCOMPLETE / ACTIVE PRIORITY.** Product-surface decisions listed in `PLAN.md` §3 are not resolved in the repository: deployment surface, authorized actor, initial mode/class/action scope, autonomy level and whether WPR/outcome prediction has product value. No worker should guess these from Plan 06 branches or prior issue descriptions.
+**Phase 0 — INCOMPLETE / ACTIVE PRIORITY.** Issue #169 is the owner decision record for the five product-surface questions in `PLAN.md` §3 plus the evidence/authority terminology agreement. Deployment surface, authorized actor, initial mode/class/action scope, autonomy level and WPR value remain unresolved; no worker should guess these from Plan 06 branches or prior issue descriptions.
 
 **Phase 1 — BLOCKED.** Issue #152 has delivered a careful report, but the exact current PvP client artifact/build is unavailable in project materials. Its modeled endpoint/role/cursor/freshness claims remain modeled or owner-attested. The Phase 1 modeled-adapter deliverable #153/#154 is complete; it does not remove the client-source blocker.
 
 **Phase 2 — DEFERRED.** Issue #148 / PR #155 (the sole parser implementation branch) is paused in draft. Full archive hash/size, ZIP CRC and all-line parsing passed in diagnostic run #47737119808, but all 7,581,330 records were classified as `misc`, with no family/version/timestamp coverage; do not treat the Parquet artifact as an accepted inventory. Issue #163's independent 1,280-row sample audit explains the outer-envelope classifier miss but is not a population-wide recount. PR #167's one-off audit report is retained as evidence; its extra permanent workflow/tool is not needed. Issue #164 performance profiling/optimization is deferred until classification is correct. The publisher merged in #166 remains disabled for this diagnostic output; PR #168 records the publication gate only.
 
 **Later phases and Plan 06/WPR work — DEFERRED.** Do not start Phase 3–7 work ahead of their §6 predecessors. Issue #118, Plan 06 Tier 0/1 branches, WPR identity/holdout/calibration, mechanics/catalogue promotion, roots/cohorts, training, qualification, live submission and production activation remain paused unless and until this plan explicitly reactivates them.
+
+**Repository hygiene blocker — Issue #3:** `main` is verified unprotected (`protected: false`); the rulesets collection is empty. This connector cannot write branch protection/rulesets and cannot read the protection detail endpoint (403). Apply the required review/check/force-push/delete settings through GitHub Settings and keep #3 open until verified.
 
 The branch inventory is archival. Preserve old Plan 06/WPR/mechanics branches and CI history per §9; do not delete them, resurrect them, or cherry-pick their work without a Plan 07 scope/acceptance review.
 
