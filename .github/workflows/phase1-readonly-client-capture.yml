@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   readonly-capture:
-    if: github.event_name == 'push' || github.actor == 'AEG-1'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/work/phase1-readonly-client-capture') || (github.event_name == 'workflow_dispatch' && github.actor == 'AEG-1' && github.ref == 'refs/heads/main')
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
