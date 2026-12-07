@@ -63,6 +63,10 @@ SECRET_ASSIGNMENT_RE = re.compile(
     r"client[_-]?secret|token)\s*[:=]\s*[^\s,;]{6,}"
 )
 IPV4_CANDIDATE_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9.])")
+IPV6_CANDIDATE_RE = re.compile(
+    r"(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
+    r"(?:%[0-9A-Za-z_.-]+)?(?![0-9A-Fa-f:.])"
+)
 URL_QUERY_SECRET_RE = re.compile(
     r"(?i)[?&](?:token|auth|authToken|authorization|access_token|accessToken|"
     r"refresh_token|refreshToken|oauth_token|oauthToken|session_token|sessionToken|"
@@ -160,6 +164,12 @@ def add_pattern_counts(
             except ValueError:
                 continue
             counts[(family, "ipv4_address_pattern")] += 1
+        for candidate in IPV6_CANDIDATE_RE.findall(value):
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            counts[(family, "ipv6_address_pattern")] += 1
 
 
 def audit_value_tree(
@@ -311,7 +321,7 @@ def audit_raw_privacy(artifact_dir: Path) -> dict[str, Any]:
         if item["category"] == "personal_data_field"
     ) + sum(
         item["occurrences"] for item in safe_pattern_findings
-        if item["pattern"] in {"email_address_pattern", "ipv4_address_pattern"}
+        if item["pattern"] in {"email_address_pattern", "ipv4_address_pattern", "ipv6_address_pattern"}
     )
     identifier_hits = sum(
         item["occurrences"] for item in safe_key_findings
