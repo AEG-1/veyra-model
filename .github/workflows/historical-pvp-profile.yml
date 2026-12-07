@@ -37,7 +37,7 @@ jobs:
       - name: Compile harness and run existing parser fixtures
         run: |
           python -m py_compile scripts/historical_pvp_corpus/convert.py
-          python -m py_compile scripts/historical_pvp_corpus/profile.py
+          python -m py_compile scripts/historical_pvp_corpus/corpus_perf_profile.py
           python -m unittest discover -s tests -p "test_historical_pvp_corpus.py" -v
 
       - name: Download pinned source archive
@@ -58,7 +58,7 @@ jobs:
       - name: Profile full conversion without changing converter semantics
         run: |
           mkdir -p "$PROFILE_OUTPUT"
-          python scripts/historical_pvp_corpus/profile.py \
+          python scripts/historical_pvp_corpus/corpus_perf_profile.py \
             --archive "$ARCHIVE" \
             --output "$OUTPUT" \
             --profile-output "$PROFILE_OUTPUT"
