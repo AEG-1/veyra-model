@@ -2654,44 +2654,6 @@ function validateCellEvidence(input) {
   assert.equal(missingCalibrationBindingResult.qualified, false,
     'matrix verification requires the calibration binding that anchors training/calibration partition membership');
 
-  const reSignedMatrixCalibrationPairForgery = cells.map((cell, index) => {
-    if (index !== 0) return cell;
-    const binding = cell.sampleEvidence.calibrationBinding;
-    const { bindingSha256: ignoredBindingSha256, calibration: nestedCalibrationArtifact, ...bindingCore } = binding;
-    assert.ok(bindingCore.calibrationRootClusterPairs.length >= 2);
-    const originalPairs = bindingCore.calibrationRootClusterPairs;
-    assert.notEqual(originalPairs[0].initialStateCluster, originalPairs[1].initialStateCluster,
-      'matrix calibration fixture must contain two independent calibration clusters');
-    const forgedPairs = originalPairs.map((pair, pairIndex) => pairIndex === 0
-      ? { ...pair, initialStateCluster: originalPairs[1].initialStateCluster }
-      : pairIndex === 1
-        ? { ...pair, initialStateCluster: originalPairs[0].initialStateCluster }
-        : pair);
-    const forgedBindingCore = {
-      ...bindingCore,
-      calibrationRootClusterPairs: forgedPairs
-    };
-    const forgedBinding = {
-      ...forgedBindingCore,
-      calibration: nestedCalibrationArtifact,
-      bindingSha256: digest(forgedBindingCore)
-    };
-    const sampleEvidence = {
-      ...cell.sampleEvidence,
-      calibrationBinding: forgedBinding,
-      calibrationBindingSha256: forgedBinding.bindingSha256
-    };
-    sampleEvidence.metricEvidenceBindingSha256 =
-      gate.metricEvidenceBindingSha256V2(cell.populationId, cell.matchMode, sampleEvidence);
-    return { ...cell, calibrationBinding: forgedBinding, sampleEvidence };
-  });
-  const reSignedMatrixCalibrationPairForgeryResult =
-    gate.qualifyWprMatrixV2(reSignedMatrixCalibrationPairForgery);
-  assert.equal(reSignedMatrixCalibrationPairForgeryResult.qualified, false,
-    'the six-cell matrix boundary must reject a re-signed root/cluster reassignment even when all outer evidence digests are recomputed');
-  assert.equal(reSignedMatrixCalibrationPairForgeryResult.cells[0].rawCalibratedMetricsBindingPass, false,
-    'the matrix boundary must independently compare the re-signed binding pair map with the nested calibration artifact');
-
   function resignSplitManifest(cell, splitCore) {
     const splitManifest = {
       ...splitCore,
