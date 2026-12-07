@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import tempfile
@@ -166,6 +169,50 @@ class AuditRawPrivacyTests(unittest.TestCase):
             ):
                 self.assertNotIn(forbidden, receipt)
             self.assertIn("{redacted_key}", receipt)
+
+    def test_cli_stdout_never_emits_raw_identifier_or_participant_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "unlisted_map": {
+                        "private.participant@example.invalid": {
+                            "PrivateShortKey": "PrivateRawValue",
+                        }
+                    },
+                    "details": {
+                        "actor": {"key": "actor-private-key", "name": "ActorPrivateName"},
+                    },
+                },
+            }
+            root = self.build_artifact(
+                Path(directory) / "artifact", logs_json=json.dumps(raw)
+            )
+            output = Path(directory) / "privacy-review.json"
+            expected_manifest = privacy.sha256_file(root / "manifest.json")
+            stdout = StringIO()
+            argv = [
+                "audit_raw_privacy.py",
+                "--artifact-dir", str(root),
+                "--output", str(output),
+                "--expected-manifest-sha256", expected_manifest,
+            ]
+            with patch("sys.argv", argv), redirect_stdout(stdout):
+                self.assertEqual(privacy.main(), 0)
+
+            emitted = stdout.getvalue() + output.read_text(encoding="utf-8")
+            for forbidden in (
+                "private.participant@example.invalid",
+                "PrivateShortKey", "PrivateRawValue",
+                "actor-private-key", "ActorPrivateName",
+            ):
+                self.assertNotIn(forbidden, emitted)
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertFalse(result["raw_values_emitted"])
+            self.assertEqual(
+                result["public_release_decision"],
+                "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+            )
 
     def test_detects_camelcase_credentials_personal_fields_and_url_query_tokens(self):
         with tempfile.TemporaryDirectory() as directory:
