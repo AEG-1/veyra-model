@@ -1,0 +1,82 @@
+name: Historical PvP converter performance profile
+
+on:
+  push:
+    branches:
+      - work/plan07-historical-pvp-profile-164
+
+permissions:
+  contents: read
+
+# Isolated from engine-validation.yml: do not let routine branch pushes cancel
+# an expensive full-corpus profiling run.
+concurrency:
+  group: historical-pvp-profile-164-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  profile:
+    name: Profile pinned full-corpus conversion
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ARCHIVE: ${{ runner.temp }}/ezyZip.zip
+      OUTPUT: ${{ runner.temp }}/veyra-historical-pvp-profile-output
+      PROFILE_OUTPUT: ${{ github.workspace }}/profile-output
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-historical-pvp.txt
+
+      - name: Install pinned Parquet tooling
+        run: python -m pip install -r requirements-historical-pvp.txt
+
+      - name: Compile harness and run existing parser fixtures
+        run: |
+          python -m py_compile scripts/historical_pvp_corpus/convert.py
+          python -m py_compile scripts/historical_pvp_corpus/profile.py
+          python -m unittest discover -s tests -p "test_historical_pvp_corpus.py" -v
+
+      - name: Download pinned source archive
+        run: |
+          curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
+            'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
+            --output "$ARCHIVE"
+
+      - name: Independently verify pinned archive identity
+        run: |
+          test "$(wc -c < "$ARCHIVE")" -eq 502170934
+          printf '%s  %s\n' \
+            '0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053' \
+            "$ARCHIVE" | sha256sum --check
+
+      - name: Profile full conversion without changing converter semantics
+        run: |
+          mkdir -p "$PROFILE_OUTPUT"
+          python scripts/historical_pvp_corpus/profile.py \
+            --archive "$ARCHIVE" \
+            --output "$OUTPUT" \
+            --profile-output "$PROFILE_OUTPUT"
+
+      - name: Remove raw archive and large Parquet staging files
+        if: always()
+        run: |
+          rm -f "$ARCHIVE"
+          rm -rf "$OUTPUT"
+
+      - name: Upload sanitized performance profile
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-historical-pvp-profile-164
+          path: |
+            profile-output/profile_report.md
+            profile-output/profile.json
+            profile-output/cprofile_top.txt
+            profile-output/conversion.prof
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 30
