@@ -8,15 +8,23 @@ Build VEYRA as an autonomous browser userscript for strong, evidence-based decis
 
 The project runs as **parallel workstreams**. Data analysis, current-client source capture and workflow improvements proceed at the same time. None waits for another. There are no routine owner-only task-start gates, per-task owner opt-ins or cross-workstream approval handoffs.
 
-## 1. Workstreams and named ownership
+## 1. Persistent team roles and shared ownership
 
-| Worker | Role | Canonical work |
+The project is staffed by persistent research and engineering agents, not people confined to one ticket or a queue of short assignments. The role anchors below describe each agent's strongest starting context; they are **not exclusive scopes, permissions or limits**.
+
+| Agent | Role anchor | Current lead responsibilities |
 |---|---|---|
-| **WerewuIf** | Historical match/log analyst | Existing analysis [PR #248](https://github.com/AEG-1/veyra-model/pull/248). [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the parent evidence/distribution tracker only, not a second work queue. |
-| **replithater** | Turn/state data analyst | [Issue #252](https://github.com/AEG-1/veyra-model/issues/252): turns + raw snapshots + misc |
-| **dusk-wolf** | Capture and Actions automation engineer | [Issue #152](https://github.com/AEG-1/veyra-model/issues/152): credentialed game-client capture; [Issue #254](https://github.com/AEG-1/veyra-model/issues/254): parallel bounded jobs |
+| **WerewuIf** | Historical evidence, match/log analysis and quantitative validation | Leads the current match/log implementation in [PR #248](https://github.com/AEG-1/veyra-model/pull/248) |
+| **replithater** | Turn/state schemas, raw snapshots and mechanics discovery | Leads the current state-data report in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252) |
+| **dusk-wolf** | Current-client capture, runtime observation and automation | Leads source capture [#152](https://github.com/AEG-1/veyra-model/issues/152) and Actions reliability [#254](https://github.com/AEG-1/veyra-model/issues/254) |
 
-Each worker owns the stated output end-to-end: implementation/query, tests, artifact, report and handoff. Status comments communicate progress; they are not permission requests. If a fact is unknown, label it unknown and continue independent work. Ask for intervention only when a genuinely missing external fact, unavailable credential, product-scope change or real safety problem prevents the assigned task.
+**Every agent may work across every area.** Any agent can investigate, research, implement, test, review, pair, improve documentation, reconcile evidence or take over a blocked subtask in any workstream. The role anchors make it easier to know where context lives; they do not create silos. Do not wait for the named lead's permission to help.
+
+The listed lead is accountable for keeping a deliverable coherent and communicating its current state, not for being its sole contributor or gatekeeper. Invite help early. When another agent has relevant context or can unblock progress, collaborate directly rather than preserving artificial boundaries.
+
+Work is continuous. Completing an issue or PR does **not** mean an agent's participation ends or that they should wait for a new assignment. After a milestone, each agent should inspect the shared backlog and current work, then take the highest-value unblocked contribution—including reviewing or extending another agent's work. Record meaningful findings in the canonical thread and continue.
+
+[Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the shared research backlog, open-questions index and evidence/distribution tracker. Issues #152, #252 and #254, plus PR #248, are working threads and current deliverable anchors—not exclusive team lanes. Keep work discoverable and avoid duplicating the same change, but never treat ticket ownership as a restriction on collaboration.
 
 ## 2. Parquet dissection — use the data we already have
 
@@ -28,15 +36,15 @@ The immutable source archive is [ezyZip.zip](https://github.com/AEG-1/veyra-mode
 
 **Do not reconvert.** Use the pinned Parquet artifact and produce reproducible family analysis that reveals mechanics and relationships: skill/effect lifecycle, damage/healing/shields, resources/costs, event/action patterns, turn ownership, roster and viewer perspective, match outcomes, chronology and cross-family joins. Distinguish directly observed relationships from inferred semantics. Preserve absent/null/empty/zero/false/malformed separately; do not infer timestamp units, timezone, cursor meaning, current version or legality from frequency.
 
-- WerewuIf's existing logs/matches work continues only in [PR #248](https://github.com/AEG-1/veyra-model/pull/248). Do not open another logs/matches ticket or branch.
-- replithater's one combined turns/raw/misc deliverable is [#252](https://github.com/AEG-1/veyra-model/issues/252). Duplicate ticket #253 is closed and folded into #252.
-- Duplicate ticket #251 is closed and redirected to PR #248.
+- WerewuIf currently leads the logs/matches implementation in [PR #248](https://github.com/AEG-1/veyra-model/pull/248); any agent may contribute research, code, tests or review there. Avoid duplicating the same implementation.
+- replithater currently leads the combined turns/raw/misc analysis in [#252](https://github.com/AEG-1/veyra-model/issues/252); any agent may extend or help reconcile it.
+- Duplicate tickets #251 and #253 remain closed as routing history, not as limits on which agent may work on these subjects.
 
 Each analysis output includes a concise report, machine-readable aggregate JSON and a reproducible query/script. No raw player/account identifiers, names, private inventories or raw rows go into issues, commits, logs or public artifacts. Aggregate-only internal analysis proceeds immediately. The prior heuristic privacy receipt remains a publication warning, not a blocker to this internal work; it is not privacy clearance.
 
 ## 3. Credentialed current-client source capture
 
-Owner: dusk-wolf. Canonical issue: [#152](https://github.com/AEG-1/veyra-model/issues/152).
+Lead: dusk-wolf. Current working thread: [#152](https://github.com/AEG-1/veyra-model/issues/152). All agents may contribute to capture design, source analysis, tests and evidence review.
 
 There is no separate external game build to obtain. The capture source in this repository is how the missing evidence is generated. The existing workflow already references GitHub Actions secrets `DEMONICSCANS_LOGIN_USER` and `DEMONICSCANS_LOGIN_PASSWORD`; reuse those exact secrets in the workflow environment. Do not echo, print, commit or artifact their values, session cookies, auth headers or CSRF material. The secret values themselves have not been verified by this plan.
 
@@ -48,30 +56,32 @@ Invocation uses normal GitHub repository permissions: remove the actor allowlist
 
 Network boundary: only the single same-origin sign-in POST may write; all subsequent requests must be same-origin GET/HEAD. Block gameplay action and mutation endpoints. Do not submit game actions or change account/team settings during capture. On CAPTCHA, 403 or external redirect, emit a sanitized status and stop; never bypass it or repeatedly retry an unchanged blocked route.
 
-## 4. Parallel worker jobs — no two-hour monoliths
+## 4. Automation guidance — machine jobs only
 
-Owner: dusk-wolf. Canonical issue: [#254](https://github.com/AEG-1/veyra-model/issues/254).
+This section constrains **automated GitHub Actions jobs only**. It does not set worker hours, research duration, task sizes, role scope, collaboration limits or a deadline for an agent.
 
-Run Parquet analyses as independent family/partition jobs using the existing artifact:
-- `max-parallel: 5`, `fail-fast: false`.
-- Every job has `timeout-minutes: 15` or less. Split any family that cannot reliably finish within the limit.
-- Each job has a deterministic, independent artifact containing the input artifact/run identity, family/partition, input hash and result.
-- A failure in one job never cancels successful siblings. Retry only the failed job/partition.
-- Credentialed source capture is a separate workflow and can run at the same time.
-- Do not serialize analysis behind capture, privacy disposition or another worker's acceptance.
-- Do not combine conversion, full-data privacy screening, capture, analysis, lineage and publication into one job.
+For CI and batch automation, prefer independent, resumable work:
+- Use a matrix or equivalent with appropriate concurrency (currently target max-parallel 5) and fail-fast false.
+- Keep each individual Actions job at 15 minutes or less where practical; split a long machine process into independently rerunnable partitions. This is a runner/job reliability setting, not a worker work limit.
+- Each job should emit a deterministic artifact with source artifact/run identity, family/partition, input hash and result.
+- A failed machine job should not cancel successful sibling jobs. Retry only failed partitions when possible.
+- Keep credentialed capture separate from Parquet analysis so the workflows can run concurrently.
+- Do not combine conversion, full-data privacy screening, capture, analysis, lineage and publication into one giant workflow.
 
-PR #248's current full-data workflow uses a 60-minute timeout; it must be split to satisfy the same 15-minute rule before its full-data analysis is considered complete.
+The existing 60-minute full-data analysis step in PR #248 needs to be redesigned as resumable machine jobs. This changes how the runner executes the analysis; it does not narrow what any agent may research or contribute.
 
-## 5. How work is coordinated
+## 5. How the team works
 
-1. **No routine owner gates.** Workers start assigned work immediately. No owner-only actor allowlist, task opt-in, one-time token, per-task approval comment or cross-workstream dependency is allowed unless a genuinely new permission or safety boundary is involved.
-2. **One canonical destination per deliverable.** Check existing issues/PRs before creating anything. Update the existing task. If work duplicates another item, close it and redirect it to the canonical issue/PR immediately.
-3. **Parallel by default.** A blocked or failed task does not hold unrelated tasks. Missing external evidence is reported precisely; it is not used as a blanket stop on independent work.
-4. **Small jobs.** Keep each Actions job at 15 minutes or less. Split by family, partition or deliverable; never leave a worker waiting behind a two-hour run.
-5. **One coherent PR per deliverable.** Group related code, tests and docs. Avoid serial hash-only/status-only commits, stacked snapshot PRs and redundant branches. Update the canonical status once per substantive milestone.
-6. **Worker ownership.** The assignee is responsible for the implementation, reproducible output, exact-head checks and concise handoff. Peer reviewers review the exact head; the project owner is not a routine approval queue.
-7. **Normal repository protection remains.** Use protected `main`, a PR, one peer approval and the two required checks. This is normal code integrity, not an owner-only permission gate and not a reason to serialize worker tasks.
+1. **Persistent participation.** Agents remain active members of the project after any one deliverable is complete. They continue into the next useful research, implementation, validation, review or integration need.
+2. **Collaborate freely.** Any agent may help any workstream without reassignment, permission comments or a new ticket. Pairing, code review, shared investigations and cross-area implementation are normal.
+3. **Role anchors, not fences.** Use the named lead to keep context and integration coherent. Do not reserve a subsystem, issue, dataset family or skill area to one person.
+4. **Self-directed next work.** When a current item is complete or blocked, inspect #148 and the active threads, identify the highest-value unblocked gap, and start it. Do not sit idle waiting for an owner to allocate another ticket.
+5. **Keep one source of truth.** Put progress, decisions, evidence and blockers in the relevant existing thread. Create a new issue only for a genuinely distinct body of work that cannot be tracked clearly in the current backlog.
+6. **Unblock, don't hand off and disappear.** If someone is stuck, offer a concrete investigation, test, review or implementation assist. The lead remains accountable for integration, but any agent can take a subtask through completion.
+7. **Avoid process churn.** Prefer complete, reviewable changes. Avoid duplicate status-only PRs, repeated hash-only commits, unnecessary partitions and artificial work boundaries. Split code changes when they are independently useful and easier to review; do not split merely to enforce ownership.
+8. **Normal repository protection remains.** Use protected main, independent peer review and required CI. These protect code quality; they are not work-allocation gates and must not be used to stop parallel investigation or collaboration.
+
+The operating question is not whose ticket is this? It is what is the most useful thing the team can move forward now, and who can help?
 
 ## 6. Product and runtime boundaries
 
