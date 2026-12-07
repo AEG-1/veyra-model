@@ -15,14 +15,14 @@ This section makes the ordering in §6 operational. **Phases are sequential.** A
 
 | Order | Phase | Current status | Evidence / exit condition |
 |---|---|---|---|
-| 1 | Phase 0 — product charter and baseline agreement | **INCOMPLETE — ACTIVE PRIORITY** | §3 still leaves deployment surface, authorized actor, initial mode/class/action scope, autonomy level and WPR value unresolved. Record the owner's decisions and the evidence/authority terminology agreement before advancing. |
+| 1 | Phase 0 — product charter and baseline agreement | **COMPLETE — OWNER-APPROVED** | Owner decisions are recorded in [the approved charter](docs/PRODUCT_CHARTER.md); it adopts §4 evidence terminology and reconciles the owner-supplied MODEL snapshot with the remaining original-source limitation. |
 | 2 | Phase 1 — current runtime and observability audit | **BLOCKED** | Issue #152's audit found that the attributable current PvP client artifact/build is not present in accessible project materials. Modeled R244–R250 behavior is not a substitute. Unblock only with the exact current client/build or an owner-supplied sanitized source/network capture. |
 | 3 | Phase 2 — historical corpus integrity and descriptive audit | **DEFERRED** | The initial full-corpus run verified archive identity, CRC and line parsing, but its family output is invalid (all 7,581,330 rows classified as `misc`). The independent 1,280-row structural sample explains the outer-envelope miss; it is diagnostic evidence, not population-wide acceptance. Resume only after Phases 0 and 1 are accepted. |
 | 4 | Phases 3–7 | **DEFERRED** | Each phase waits for acceptance of its predecessor. No architecture expansion, vertical-slice implementation, mechanics promotion, model evaluation or deployment work is authorized ahead of the sequence. |
 
 ### Current worker dispositions
 
-- **Issue #169:** Phase 0 owner decision/charter record is the active work item. Resolve the five §3 product-surface decisions explicitly; do not let contributors infer them from Plan 06 artifacts.
+- **Issue #169:** Phase 0 owner decisions and provenance reconciliation are recorded in the owner-approved charter. Close after the approved charter PR is merged; do not reopen product choices by inference from Plan 06 artifacts.
 - **Issue #152:** retain as blocked. Its report is useful only with the stated modeled/owner-attested boundaries. Do not spend more cycles restating adapter behavior; the missing current client artifact/build is the blocker.
 - **Issue #153 / PR #154:** closed as a completed modeled-adapter contract. This does not complete Phase 1 or verify live client/server behavior. Do not reopen or duplicate this implementation.
 - **Issue #148 / PR #155:** corpus Work Package A is Phase 2 work and is deferred. Keep #155 draft; do not continue parser changes or rerun the expensive full corpus until Phase 2 is reactivated.
@@ -30,7 +30,7 @@ This section makes the ordering in §6 operational. **Phases are sequential.** A
 - **Issue #164:** defer profiling/optimization. The baseline converter output is semantically wrong, so performance tuning is not the next valuable task. The already-started run #47740767341 was cancelled before profiling completed; its profile-upload step was skipped and no artifact was produced. No profile result is accepted. No subsequent profile run, optimization PR or shared parser edit is authorized. Resume profiling only after the corrected classifier/report has passed representative-shard checks and Phase 2 is active.
 - **PR #166:** the public distribution plumbing is already merged. It is dormant infrastructure until accepted Parquet output exists; never publish the all-`misc` diagnostic.
 - **Issue #3:** repository hygiene/admin blocker, outside the product phase acceptance gates. The `main` branch currently reports `protected: false` and the repository rulesets collection is empty. Apply required PR review/check/force-push/delete protections through GitHub Settings; the connected integration has no write action for this configuration and the branch-protection detail endpoint is forbidden. Keep open until verified.
-- **Issue #118 and Plan 06/WPR work:** deferred. Revisit only if the Phase 0 product decision confirms outcome prediction/WPR has value and the Phase 6 evaluation design supports it. Do not resume Plan 06 Tier 0/1, WPR identity, holdout, calibration or qualification work by following stale branch/issue descriptions.
+- **Issue #118 and Plan 06/WPR work:** the owner has confirmed WPR as an essential product capability. Keep historical Plan 06 implementation and qualification work deferred; specify and evaluate the WPR capability under Plan 07 Phase 6 after Phases 1–5. Do not resume Plan 06 Tier 0/1, WPR identity, holdout, calibration or qualification work by following stale branch/issue descriptions.
 
 Preserve old branches, commits, CI receipts and PR history as required by §9. Preservation is not authorization to continue work or cherry-pick it into the Plan 07 line. Keep one accountable branch per deliverable; do not create duplicate converter, schema-audit or adapter implementations.
 
@@ -60,7 +60,7 @@ This section establishes the starting facts for rebaseline work. It is not a dec
 
 - R508 is the existing cumulative userscript/model baseline and was tuned against the older scraped PvP log corpus.
 - The original skill catalogue and rules model were owner-authored/reconstructed from game logs and may be incomplete.
-- The current `data/skill_book.json` also contains a source annotation referring to an `eng_v3dev.js MODEL block`. Reconcile what that block was and how it relates to the log-derived model. Preserve both provenance statements until the lineage is demonstrated.
+- The current `data/skill_book.json` source annotation refers to an `eng_v3dev.js MODEL block`. The owner-supplied Veyra userscript 2.9.28-dev.8 contains an embedded MODEL whose 43 skill definitions and shared static tables match the catalogue exactly, and whose 83 base kit memberships differ only by four additional catalogue cells. The original `eng_v3dev.js` ancestor and `build_model.py` inputs remain unverified; see [the Phase 0 charter](docs/PRODUCT_CHARTER.md) and [product reality notes](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md).
 - R508 compatibility proves compatibility with that implementation and its historical assumptions. It does not by itself prove correspondence with current game rules or present-day server acceptance.
 - Developers subsequently changed mechanics. The old corpus is a historical snapshot, not a current canonical ruleset.
 
@@ -88,7 +88,7 @@ Autoplay is a role-dependent match/team control, not a spectator capability:
 
 ### 2.4 Current runtime contracts require re-verification
 
-The repository contains modeled client adapters and request/response contracts for the battle-state and action endpoints. They are useful implementation references and should be inspected against the supplied client and actual controlled workflows. Their existence and passing local tests do not, by themselves, prove that the live game currently emits the modeled fields or accepts the modeled request semantics.
+The repository contains modeled client adapters and request/response contracts, and the owner has now supplied a Veyra userscript 2.9.28-dev.8 source snapshot that implements those integration paths. That snapshot is evidence of the Veyra integration, not the game's own browser-client source or a captured live server response. The code and adapter contracts must still be checked against an attributable current game-side source or sanitized live controlled workflow. Their existence and passing local tests do not prove the live game currently emits the modeled fields or accepts the modeled request semantics.
 
 ## 3. Product-surface and scope decisions
 
@@ -102,6 +102,20 @@ Before freezing a new architecture, explicitly decide:
 - Which existing R508 behavior is still useful, which is only a historical approximation, and which parts of the modular/headless code are development tools rather than deployable runtime.
 
 Do not assume that every historical Plan 06 population cell or every external-comparison goal is mandatory. Retain a broad scope only when the owner confirms its value and the evidence/runtime contract supports it.
+
+### Owner decision record — 2026-12-07
+
+The owner approved the following product direction; the complete authorization and evaluation interpretation is recorded in [docs/PRODUCT_CHARTER.md](docs/PRODUCT_CHARTER.md):
+
+- **Deployment:** browser userscript as the primary product; offline/headless tools are internal development and evaluation support.
+- **Actor:** one pinned owner account, acting only on its own current turn. Team-wide operations require explicit team-leader identity and the matching server permission; never submit another participant's character action.
+- **Scope:** target both solo and team/party play, all supported classes and relevant action families, expanded by evidence-backed increments.
+- **Autonomy:** autonomous own-turn action selection and submission is the intended product behavior, subject to all actor, freshness, legality and reconciliation gates.
+- **WPR:** essential core capability, evaluated separately from action selection.
+- **Success:** best achievable decision quality against strong reproducible baselines; calibrated WPR (including Brier score and log loss); and zero-tolerance account/turn/permission safety with reliable accepted-action reconciliation.
+- **Architecture:** modular Engine is the forward browser-product path; R508 remains a historical compatibility/reference baseline; headless/offline modules remain development/evaluation tools unless a later decision changes the deployment target.
+
+Plan 07 §4 evidence/authority vocabulary is retained unchanged. The owner-supplied userscript MODEL snapshot is compared with `data/skill_book.json`; the remaining original `eng_v3dev.js` ancestor and builder lineage limitation is explicitly recorded in the charter.
 
 ## 4. Authority and observability model
 
@@ -186,13 +200,12 @@ This order deliberately starts by validating reality before expanding the existi
 
 ### Phase 0 — product charter and baseline agreement
 
-**Working decision record:** [Phase 0 product charter draft](docs/PRODUCT_CHARTER.md). This record contains no owner-approved choices; Phase 0 remains incomplete.
+**Approved decision record:** [Phase 0 product charter](docs/PRODUCT_CHARTER.md), owner-approved 2026-12-07.
 
-- Confirm the deployment surface, controlled actor, initial mode/class/action scope, autonomy level and product success outcomes.
-- Reconcile the `skill_book.json` / `eng_v3dev.js MODEL` lineage without erasing the owner's log-reconstruction provenance.
-- Freeze the list of claims that are current facts, historical observations, model behavior, unverified source contracts or hypotheses.
-- Record explicit non-goals and features that are not yet required.
-- Acceptance: owner-approved charter and contributor agreement on the evidence/authority terminology.
+- Owner decisions establish the browser userscript as the product, one pinned controlled account acting only on its own turn, broad solo/team and all-class target scope, autonomous own-turn submission, essential WPR, measurable best-achievable product success, and the modular browser Engine as the forward architecture with R508 retained as historical reference.
+- Plan 07 §4 evidence/authority vocabulary is retained unchanged and applied by contributors.
+- The owner-supplied Veyra userscript MODEL snapshot is reconciled against `skill_book.json`; the remaining `eng_v3dev.js` ancestor/build-input limit is explicit and does not prevent recording the current catalogue relationship.
+- Acceptance: the approved charter is merged, exact-head governance/modular CI passes, and the contributor agreement continues to follow Plan 07 §4. **Phase 0 completes on that merge; no later phase is activated by this acceptance.**
 
 ### Phase 1 — current runtime and observability audit
 
@@ -244,7 +257,7 @@ Choose one owner-approved mode, one authorized controlled actor and one bounded 
 - Add effect ownership, scheduler, expiry, shield/source and resource behavior only when the required observations/rules are available.
 - Acceptance: each increment has positive, negative, boundary and regression coverage and improves the supported surface without changing unrelated behavior.
 
-### Phase 6 — decision-quality and optional model evaluation
+### Phase 6 — decision-quality and win-probability evaluation
 
 - Establish simple baseline decision policies and measurable decision outcomes before training.
 - Define evaluation populations from the approved product scope and available observability, not inherited assumptions.
@@ -252,16 +265,19 @@ Choose one owner-approved mode, one authorized controlled actor and one bounded 
 - Use independent data splits where needed; prevent match/actor/root ancestry leakage.
 - Choose sample sizes, subgroup floors, uncertainty intervals and acceptance limits from the intended decision risk and pilot variance. Preregister them before confirmatory evaluation; never relax them after seeing results.
 - Keep synthetic-simulator performance distinct from observed-game performance.
-- Retain WPR or external comparisons only if the owner confirms their value and a feasible evaluation design is demonstrated.
-- Acceptance: published baseline, preregistered protocol and independent reproducible evaluation.
+- Win-probability prediction is an owner-approved core capability. Evaluate Brier score, log loss, calibration intercept/slope, reliability and discrimination against base-rate and existing-engine baselines on the declared target population; keep raw and calibrated probabilities distinct.
+- Evaluate decision quality separately from WPR quality. A better-calibrated win estimate does not, by itself, establish better action selection.
+- External comparisons may supplement the baseline only when their population, rules, source and methodology are reproducible.
+- Acceptance: published baseline, preregistered protocol, defined WPR metrics/thresholds and independent reproducible evaluation.
 
 ### Phase 7 — release hardening and deployment
 
 - Package the actual supported deployment surface; do not assume the historical two-file ZIP contract without validating it.
 - Test start/stop, refresh, recovery, actor changes, stale state, network ambiguity, duplicate request, rollback and kill switch.
 - Verify exact hashes and permissions for the deployed artifact.
-- Require explicit owner authorization before enabling any programmatic live action submission or production activation.
-- Acceptance: offline safety suite passes and the exact package is reviewable/reversible; activation remains a separate explicit decision.
+- The owner has approved autonomous submission as the product target for the one pinned account on its own turn. This does not unlock the current development artifact or bypass Phase 1, Phase 4 behavioral validation or release checks.
+- Require explicit owner release authorization before production activation of the exact package; no broader account, teammate or team-control authority may be inferred.
+- Acceptance: offline safety suite passes, the exact package is reviewable/reversible, and the separate production-activation decision is recorded.
 
 ## 7. Evaluation and completion language
 
