@@ -233,37 +233,70 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
-export function isAuthorizedCaptureContext({ eventName, actor, triggeringActor, ref } = {}) {
-  return eventName === 'workflow_dispatch' &&
-    actor === 'AEG-1' &&
-    triggeringActor === 'AEG-1' &&
-    ref === 'refs/heads/main';
+const COLLABORATOR_CAPTURE_ACTORS = Object.freeze([
+  'WerewuIf',
+  'replithater',
+  'dusk-wolf'
+]);
+
+export function isAuthorizedCaptureContext({
+  eventName,
+  actor,
+  triggeringActor,
+  ref,
+  runAttempt = 1,
+  captureBattlePage
+} = {}) {
+  if (eventName !== 'workflow_dispatch' || ref !== 'refs/heads/main') return false;
+
+  // Preserve the existing owner dispatch and rerun path.
+  if (actor === 'AEG-1' && triggeringActor === 'AEG-1') return true;
+
+  // Allow each named collaborator to start fresh, repeatable lobby-only runs.
+  // A new workflow_dispatch starts at attempt 1. Existing collaborator runs
+  // cannot be rerun or handed off to a different triggering actor.
+  return COLLABORATOR_CAPTURE_ACTORS.includes(actor) &&
+    triggeringActor === actor &&
+    runAttempt === 1 &&
+    captureBattlePage === false;
 }
 
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
-  const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
-    !/^\s{2}(?:push|pull_request):/m.test(text);
-  const ownerMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1' && github\.ref == 'refs\/heads\/main'/m.test(text);
+  const lines = text.split('\n');
+  const dispatchOnly = lines.includes('  workflow_dispatch:') &&
+    !lines.some((line) => line === '  push:' || line === '  pull_request:');
+  const captureJobGate = lines.find((line) => line.startsWith('    if: '))
+    ?.slice('    if: '.length)
+    .trim() || '';
+  const expectedAuthorizedMainGate =
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.capture_battle_page != true))";
+  const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
+  const noActionsHistoryLedger = !text.includes('actions: read') &&
+    !text.includes('VEYRA_GITHUB_TOKEN') &&
+    !text.includes('--check-one-time-delegation');
   const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
   const exactPlaywrightPin = text.includes('playwright@1.65.2');
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
-  const actionRefs = [...text.matchAll(/^\s*uses:\s*(\S+)/gm)].map((match) => match[1]);
+  const actionRefs = lines
+    .filter((line) => line.trim().startsWith('uses: '))
+    .map((line) => line.trim().slice('uses: '.length).split(' # ')[0]);
   const immutableActionPins = actionRefs.length === 5 &&
     actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
     actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
     actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
   const checkoutCredentialsNotPersisted =
-    (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
+    lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
-    allow: dispatchOnly && ownerMainGate && secretsBoundWithoutEscapes &&
-      exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
-      immutableActionPins && checkoutCredentialsNotPersisted,
+    allow: dispatchOnly && authorizedMainGate && noActionsHistoryLedger &&
+      secretsBoundWithoutEscapes && exactPlaywrightPin && oneDayRetention &&
+      noFeatureMarker && immutableActionPins && checkoutCredentialsNotPersisted,
     dispatchOnly,
-    ownerMainGate,
+    authorizedMainGate,
+    noActionsHistoryLedger,
     secretsBoundWithoutEscapes,
     exactPlaywrightPin,
     oneDayRetention,
@@ -685,9 +718,8 @@ async function runSelfTest() {
   const workflowGate = validateWorkflowGate(workflowText);
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.dispatchOnly, true);
-  assert.equal(workflowGate.ownerMainGate, true);
-  const rerunnableByCollaborator = workflowText.replace(" && github.triggering_actor == 'AEG-1'", '');
-  assert.equal(validateWorkflowGate(rerunnableByCollaborator).allow, false, 'credentialed workflow must reject reruns initiated by collaborators');
+  assert.equal(workflowGate.authorizedMainGate, true);
+  assert.equal(workflowGate.noActionsHistoryLedger, true);
 
   const ownerMainDispatch = {
     eventName: 'workflow_dispatch',
@@ -698,25 +730,78 @@ async function runSelfTest() {
   assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    actor: 'collaborator',
-    triggeringActor: 'collaborator'
-  }), false, 'non-owner dispatch must be denied');
+    runAttempt: 3,
+    captureBattlePage: true
+  }), true, 'owner retains the separately authorized battle-page opt-in');
+
+  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
+    const collaboratorDispatch = {
+      ...ownerMainDispatch,
+      actor: collaborator,
+      triggeringActor: collaborator,
+      captureBattlePage: false
+    };
+    assert.equal(isAuthorizedCaptureContext(collaboratorDispatch), true,
+      'allowlisted collaborator can capture while the owner is offline: ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext(collaboratorDispatch), true,
+      'standing access permits repeated fresh captures: ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...collaboratorDispatch,
+      runAttempt: 2
+    }), false, 'rerunning the same collaborator workflow run must be denied: ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...collaboratorDispatch,
+      captureBattlePage: true
+    }), false, 'collaborator battle-page opt-in must be denied: ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...collaboratorDispatch,
+      captureBattlePage: undefined
+    }), false, 'missing collaborator battle-page input must fail closed: ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...collaboratorDispatch,
+      triggeringActor: 'AEG-1'
+    }), false, 'collaborator workflow reruns cannot be handed off to the owner: ' + collaborator);
+  }
+
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'collaborator'
-  }), false, 'collaborator rerun of owner-originated run must be denied');
+    actor: 'unknown-collaborator',
+    triggeringActor: 'unknown-collaborator',
+    captureBattlePage: false
+  }), false, 'unlisted collaborators must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'AEG-1'
-  }), true, 'owner rerun of owner-originated run must be allowed');
+    actor: 'replithater',
+    triggeringActor: 'AEG-1',
+    captureBattlePage: false
+  }), false, 'collaborator-originated runs cannot be rerun by the owner');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    ref: 'refs/heads/work/unreviewed'
+    ref: 'refs/heads/work/unreviewed',
+    captureBattlePage: false
   }), false, 'capture from an unreviewed ref must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    eventName: 'push'
+    eventName: 'push',
+    captureBattlePage: false
   }), false, 'non-dispatch events must be denied');
+
+  const bypassedTriggerGate = workflowText.replace(
+    'github.triggering_actor == github.actor && github.run_attempt == 1',
+    'github.run_attempt == 1'
+  );
+  assert.equal(validateWorkflowGate(bypassedTriggerGate).allow, false,
+    'collaborator dispatches must bind original actor and triggering actor');
+  const removedLobbyOnlyGate = workflowText.replace(' && inputs.capture_battle_page != true', '');
+  assert.equal(validateWorkflowGate(removedLobbyOnlyGate).allow, false,
+    'collaborator battle-page opt-in must remain blocked');
+  const addedActionsReadPermission = workflowText.replace(
+    'permissions:\n      contents: read',
+    'permissions:\n      contents: read\n      actions: read'
+  );
+  assert.equal(validateWorkflowGate(addedActionsReadPermission).allow, false,
+    'capture workflow must not regain Actions-history permissions');
+
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
   assert.equal(workflowGate.oneDayRetention, true);
