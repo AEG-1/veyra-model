@@ -274,15 +274,27 @@ export function isSingleUseDelegationAvailable({
     !COLLABORATOR_CAPTURE_ACTORS.includes(actor) ||
     currentRunId == null ||
     !runsByActor ||
-    !allRunsHistory ||
+    !Array.isArray(allRunsHistory) ||
     !Number.isInteger(runNumber) ||
-    runNumber < 1 ||
-    !Number.isInteger(allRunsHistory.total_count) ||
-    allRunsHistory.total_count !== runNumber ||
-    !Array.isArray(allRunsHistory.workflow_runs)
+    runNumber < 1
   ) {
     return false;
   }
+
+  // GitHub assigns a monotonic run_number to each new run. Retained run
+  // records must account for every sequence number through this run. If a
+  // writer deletes an old run, the gap remains visible even if the API's
+  // current run list no longer contains that record. Ignore later pending
+  // runs; the workflow-level concurrency group can leave one queued.
+  const observedRunNumbers = new Set();
+  for (const run of allRunsHistory) {
+    if (!Number.isInteger(run?.run_number) || run.run_number < 1) return false;
+    if (run.run_number <= runNumber) {
+      if (observedRunNumbers.has(run.run_number)) return false;
+      observedRunNumbers.add(run.run_number);
+    }
+  }
+  if (observedRunNumbers.size !== runNumber) return false;
 
   for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
     const history = runsByActor[collaborator];
@@ -352,28 +364,50 @@ export async function verifySingleUseDelegation() {
     '/repos/' + repository + '/actions/workflows/phase1-readonly-client-capture.yml/runs',
     apiBase
   );
-  const allRunsUrl = new URL(endpoint);
-  allRunsUrl.searchParams.set('per_page', '1');
+  const allRunsHistory = [];
+  const observedRunNumbers = new Set();
+  const maxHistoryPages = Math.ceil((runNumber + 100) / 100);
 
-  let allRunsResponse;
-  try {
-    allRunsResponse = await fetch(allRunsUrl, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: 'Bearer ' + token,
-        'X-GitHub-Api-Version': '2022-11-28'
+  for (let page = 1; page <= maxHistoryPages && observedRunNumbers.size < runNumber; page += 1) {
+    const allRunsUrl = new URL(endpoint);
+    allRunsUrl.searchParams.set('per_page', '100');
+    allRunsUrl.searchParams.set('page', String(page));
+
+    let allRunsResponse;
+    try {
+      allRunsResponse = await fetch(allRunsUrl, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: 'Bearer ' + token,
+          'X-GitHub-Api-Version': '2022-11-28'
+        }
+      });
+    } catch {
+      throw safeFailure('delegation_history_unavailable');
+    }
+    if (!allRunsResponse.ok) throw safeFailure('delegation_history_unavailable');
+
+    let pageHistory;
+    try {
+      pageHistory = await allRunsResponse.json();
+    } catch {
+      throw safeFailure('delegation_history_unavailable');
+    }
+    if (!Array.isArray(pageHistory.workflow_runs)) {
+      throw safeFailure('delegation_history_unavailable');
+    }
+
+    for (const run of pageHistory.workflow_runs) {
+      if (!Number.isInteger(run?.run_number) || run.run_number < 1) {
+        throw safeFailure('delegation_history_unavailable');
       }
-    });
-  } catch {
-    throw safeFailure('delegation_history_unavailable');
-  }
-  if (!allRunsResponse.ok) throw safeFailure('delegation_history_unavailable');
+      if (run.run_number <= runNumber && !observedRunNumbers.has(run.run_number)) {
+        observedRunNumbers.add(run.run_number);
+        allRunsHistory.push(run);
+      }
+    }
 
-  let allRunsHistory;
-  try {
-    allRunsHistory = await allRunsResponse.json();
-  } catch {
-    throw safeFailure('delegation_history_unavailable');
+    if (pageHistory.workflow_runs.length < 100) break;
   }
 
   const runsByActor = {};
