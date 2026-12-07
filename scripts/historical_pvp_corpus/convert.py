@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""Verify and convert the pinned historical PvP NDJSON archive to Parquet."""
+from __future__ import annotations
+import argparse, collections, datetime as dt, hashlib, json, os, shutil, sys, tempfile, zipfile
+from pathlib import Path
+from typing import Any
+
+PARSER_VERSION = "1.0.0"
+EXPECTED_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
+EXPECTED_COMPRESSED_BYTES = 502_170_934
+EXPECTED_UNCOMPRESSED_BYTES = 9_995_754_059
+EXPECTED_SHARDS = 20
+FAMILIES = ("matches", "turns", "logs", "raw", "misc")
+TYPE_FIELDS = ("record_family", "family", "record_type", "recordType", "type")
+ALIASES = {
+    "header": ("misc", "header"), "archive_header": ("misc", "header"),
+    "match": ("matches", "match"), "matches": ("matches", "match"),
+    "match_summary": ("matches", "match_summary"),
+    "turn": ("turns", "turn"), "turn_snapshot": ("turns", "turn_snapshot"),
+    "turn_state": ("turns", "turn_state"),
+    "log": ("logs", "log"), "combat_log": ("logs", "combat_log"),
+    "battle_log": ("logs", "battle_log"),
+    "raw": ("raw", "raw"), "raw_state": ("raw", "raw_state"),
+    "state_snapshot": ("raw", "state_snapshot"),
+    "misc": ("misc", "misc"), "ancillary": ("misc", "ancillary"),
+}
+TIMESTAMP_PATHS = (
+    "event_timestamp", "timestamp", "created_at", "captured_at", "datetime",
+    "started_at", "ended_at", "date", "meta.timestamp", "header.timestamp", "match.timestamp",
+    "match.created_at", "event.timestamp", "details.timestamp",
+)
+VERSION_PATHS = (
+    "game_version", "version", "build_version", "client_version", "build",
+    "schema_version", "meta.version", "header.version", "match.version",
+)
+PERSPECTIVE_PATHS = (
+    "viewer.is_spectator", "viewer.side", "viewer.can_toggle_auto",
+    "viewer.is_party_leader", "viewer.role", "me.is_spectator", "me.side",
+)
+PERSPECTIVE_VALUE_PATHS = frozenset(PERSPECTIVE_PATHS)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def get_path(value: Any, path: str) -> Any:
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+def scalar(value: Any) -> str | None:
+    if value is None or isinstance(value, (dict, list, bool)):
+        return None
+    return str(value)
+
+def first_path(record: Any, paths: tuple[str, ...]) -> tuple[str | None, str | None]:
+    for path in paths:
+        value = scalar(get_path(record, path))
+        if value is not None and value.strip():
+            return value, path
+    return None, None
+
+def timestamp(raw: str | None) -> tuple[str | None, str]:
+    if raw is None:
+        return None, "absent"
+    try:
+        value = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        if raw.lstrip("-+").replace(".", "", 1).isdigit():
+            return None, "numeric_unit_unverified"
+        return None, "unparsed"
+    if value.tzinfo is None:
+        return None, "timezone_naive_unverified"
+    return value.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "parsed_utc"
+
+def parse_json_strict(text: str) -> Any:
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON object key: " + str(key))
+            result[key] = value
+        return result
+
+    def reject_nonstandard_constant(value):
+        raise ValueError("non-standard JSON constant: " + value)
+
+    return json.loads(text, object_pairs_hook=reject_duplicate_keys,
+                      parse_constant=reject_nonstandard_constant)
+
+def perspective_inventory(record: Any) -> tuple[dict[str, int], dict[str, int]]:
+    presence, values = {}, {}
+    for path in PERSPECTIVE_PATHS:
+        value = get_path(record, path)
+        if value is None:
+            continue
+        presence[path] = 1
+        if path in PERSPECTIVE_VALUE_PATHS and isinstance(value, (str, int, float, bool)):
+            key = path + "=" + json.dumps(value, ensure_ascii=False, sort_keys=True)
+            values[key] = 1
+    return presence, values
+
+def classify(record: Any) -> tuple[str, str, str]:
+    if not isinstance(record, dict):
+        return "misc", "non_object_json", "shape:non_object"
+    for field in TYPE_FIELDS:
+        value = record.get(field)
+        if isinstance(value, str):
+            key = value.strip().lower().replace("-", "_").replace(" ", "_")
+            if key in ALIASES:
+                family, kind = ALIASES[key]
+                return family, kind, "explicit:" + field
+    keys = set(record)
+    if {"viewer", "match", "teams", "me"}.issubset(keys):
+        return "raw", "raw_state", "shape:viewer_match_teams_me"
+    if "details" in keys and keys.intersection({"id", "log_id", "timestamp", "datetime", "created_at"}):
+        return "logs", "combat_log", "shape:details_with_log_identity"
+    nested_turn = record.get("turn") if isinstance(record.get("turn"), dict) else {}
+    if ("turn_no" in keys and keys.intersection({"actor", "turn", "state", "user_id", "side"})) or (
+        "turn" in keys and any(k in nested_turn for k in ("turn_no", "user_id", "side", "actor"))
+    ):
+        return "turns", "turn_snapshot", "shape:turn_snapshot"
+    if ({"match_id", "season_match", "match"} & keys) and keys.intersection(
+        {"players", "result", "winner", "started_at", "ended_at"}
+    ):
+        return "matches", "match_summary", "shape:match_summary"
+    if isinstance(record.get("header"), dict):
+        return "misc", "header", "shape:header_object"
+    return "misc", "unclassified", "shape:unclassified"
+
+def field_paths(value: Any, prefix: str = "", depth: int = 0):
+    if depth >= 8:
+        return
+    if isinstance(value, dict):
+        for key in sorted(value, key=str):
+            path = f"{prefix}.{key}" if prefix else str(key)
+            yield path
+            yield from field_paths(value[key], path, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            yield from field_paths(item, prefix + "[]", depth + 1)
+
+def arrow():
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError as error:
+        raise RuntimeError("Install requirements-historical-pvp.txt to use Parquet conversion") from error
+    return pa, pq
+
+def parquet_schema(pa):
+    return pa.schema([
+        ("source_archive_sha256", pa.string()), ("source_shard", pa.string()),
+        ("source_line_number", pa.int64()), ("source_byte_offset", pa.int64()),
+        ("family", pa.string()), ("record_kind", pa.string()),
+        ("classification_method", pa.string()), ("row_sha256", pa.string()),
+        ("event_timestamp_raw", pa.string()), ("event_timestamp_path", pa.string()),
+        ("event_timestamp_utc", pa.string()), ("timestamp_parse_status", pa.string()),
+        ("version_raw", pa.string()), ("version_path", pa.string()),
+        ("original_json", pa.string()),
+    ])
+
+def render_report(manifest: dict[str, Any]) -> str:
+    lines = [
+        "# Historical PvP corpus coverage report", "",
+        f"- Archive: {manifest['archive']['filename']}",
+        f"- SHA-256: {manifest['archive']['sha256']}",
+        f"- CRC verified members: {manifest['archive']['crc_verified_member_count']}/{manifest['archive']['member_count']}",
+        f"- NDJSON shards: {manifest['archive']['ndjson_shard_count']}",
+        f"- Valid rows: {manifest['totals']['valid_rows']}",
+        f"- Blank lines: {manifest['totals']['blank_lines']}",
+        f"- Malformed rows: {manifest['totals']['malformed_rows']}", "",
+        "## Family coverage", "",
+        "| Family | Rows | UTC timestamp range | Versions |",
+        "|---|---:|---|---|",
+    ]
+    for family in FAMILIES:
+        row = manifest["families"][family]
+        span = "not available"
+        if row["timestamp_utc_min"] and row["timestamp_utc_max"]:
+            span = row["timestamp_utc_min"] + " — " + row["timestamp_utc_max"]
+        versions = ", ".join(f"{v} ({n})" for v, n in row["versions"].items()) or "not emitted"
+        lines.append(f"| {family} | {row['rows']} | {span} | {versions} |")
+    lines += ["", "## Perspective inventory", "",
+              "| Family | Observed role/side flags |",
+              "|---|---|"]
+    for family in FAMILIES:
+        values = manifest["families"][family]["perspective_value_counts"]
+        summary = ", ".join(f"{key} ({count})" for key, count in values.items()) or "not emitted"
+        lines.append(f"| {family} | {summary} |")
+    lines += ["", "## Per-shard inventory", "",
+              "| Shard | Lines | Valid | Malformed | Blank | Family counts |",
+              "|---|---:|---:|---:|---:|---|"]
+    for member in manifest["members"]:
+        if member["ndjson"]:
+            counts = ", ".join(f"{f}={member['family_counts'][f]}" for f in FAMILIES
+                               if member["family_counts"][f]) or "none"
+            lines.append(f"| {member['name']} | {member['line_count']} | {member['valid_rows']} | "
+                         f"{member['malformed_rows']} | {member['blank_lines']} | {counts} |")
+    lines += ["", "## Interpretation", "",
+              "- Explicit record tags take precedence; high-specificity shapes are fallback only.",
+              "- Unclassified rows remain in misc; no record is silently dropped.",
+              "- Timezone-naive and numeric timestamps are not normalized without verified semantics.",
+              "- Version strings are reported as observed and are not reconciled across record families.",
+              "- Malformed-line metadata omits raw line contents.", ""]
+    return "\n".join(lines)
+
+def convert_archive(archive_path: Path, output_dir: Path, *,
+                    expected_sha256: str = EXPECTED_SHA256,
+                    expected_compressed_bytes: int | None = EXPECTED_COMPRESSED_BYTES,
+                    expected_uncompressed_bytes: int | None = EXPECTED_UNCOMPRESSED_BYTES,
+                    expected_shards: int | None = EXPECTED_SHARDS,
+                    batch_size: int = 5000) -> dict[str, Any]:
+    archive_path, output_dir = Path(archive_path), Path(output_dir)
+    if output_dir.exists():
+        raise FileExistsError(f"Output already exists: {output_dir}")
+    if not archive_path.is_file():
+        raise FileNotFoundError(archive_path)
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
+    archive_bytes = archive_path.stat().st_size
+    archive_hash = sha256_file(archive_path)
+    if expected_sha256 and archive_hash.lower() != expected_sha256.lower():
+        raise ValueError(f"Archive SHA-256 mismatch: expected {expected_sha256}, got {archive_hash}")
+    if expected_compressed_bytes is not None and archive_bytes != expected_compressed_bytes:
+        raise ValueError(f"Archive byte-size mismatch: expected {expected_compressed_bytes}, got {archive_bytes}")
+
+    pa, pq = arrow()
+    parquet_schema_value = parquet_schema(pa)
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{output_dir.name}.staging-", dir=output_dir.parent))
+    writers, buffers = {}, {family: [] for family in FAMILIES}
+    family_stats = {family: {"rows": 0, "kinds": collections.Counter(),
+        "methods": collections.Counter(), "fields": collections.Counter(),
+        "perspective_fields": collections.Counter(), "perspective_values": collections.Counter(),
+        "versions": collections.Counter(), "timestamp_status": collections.Counter(),
+        "timestamp_utc_min": None, "timestamp_utc_max": None} for family in FAMILIES}
+    family_counts = collections.Counter()
+    members, total_valid, total_blank, total_bad, total_read = [], 0, 0, 0, 0
+    bad_path = staging / "malformed_rows.jsonl"
+    bad_stream = bad_path.open("w", encoding="utf-8", newline="\n")
+    bad_count = 0
+
+    def record_bad(row):
+        nonlocal bad_count
+        bad_stream.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+        bad_count += 1
+
+    def flush(family):
+        if buffers[family]:
+            table = pa.Table.from_pylist(buffers[family], schema=parquet_schema_value)
+            writers[family].write_table(table, row_group_size=len(buffers[family]))
+            buffers[family].clear()
+
+    try:
+        for family in FAMILIES:
+            writers[family] = pq.ParquetWriter(
+                staging / f"{family}.parquet", parquet_schema_value,
+                compression="zstd", compression_level=9, use_dictionary=False,
+                write_statistics=True, version="2.6", data_page_version="1.0",
+            )
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            infos = sorted((i for i in archive.infolist() if not i.is_dir()), key=lambda i: i.filename)
+            # ZIP permits repeated member names. Because row provenance uses
+            # source_shard + line + byte offset + row hash, duplicate names
+            # would make otherwise distinct source members indistinguishable.
+            name_counts = collections.Counter(info.filename for info in infos)
+            duplicate_names = sorted(name for name, count in name_counts.items() if count > 1)
+            if duplicate_names:
+                rendered = ", ".join(repr(name) for name in duplicate_names)
+                raise ValueError(f"Duplicate ZIP member filenames are ambiguous: {rendered}")
+            shards = [i for i in infos if i.filename.lower().endswith((".ndjson", ".jsonl"))]
+            if expected_shards is not None and len(shards) != expected_shards:
+                raise ValueError(f"Expected {expected_shards} NDJSON shards, found {len(shards)}")
+            declared_uncompressed = sum(i.file_size for i in infos)
+            if expected_uncompressed_bytes is not None and declared_uncompressed != expected_uncompressed_bytes:
+                raise ValueError(f"Uncompressed-size mismatch: expected {expected_uncompressed_bytes}, got {declared_uncompressed}")
+
+            for info in infos:
+                is_ndjson = info.filename.lower().endswith((".ndjson", ".jsonl"))
+                member = {"name": info.filename, "compressed_bytes": info.compress_size,
+                    "uncompressed_bytes": info.file_size, "crc32": f"{info.CRC:08x}",
+                    "ndjson": is_ndjson, "line_count": 0, "valid_rows": 0,
+                    "blank_lines": 0, "malformed_rows": 0,
+                    "family_counts": {f: 0 for f in FAMILIES}, "bytes_read": 0,
+                    "crc_verified": False}
+                with archive.open(info, "r") as stream:
+                    if is_ndjson:
+                        line_no = offset = 0
+                        while True:
+                            raw_with_ending = stream.readline()
+                            if not raw_with_ending:
+                                break
+                            line_no += 1
+                            line_offset = offset
+                            offset += len(raw_with_ending)
+                            raw = raw_with_ending.rstrip(b"\r\n")
+                            if not raw.strip():
+                                member["blank_lines"] += 1
+                                continue
+                            try:
+                                text_value = raw.decode("utf-8", errors="strict")
+                                record = parse_json_strict(text_value)
+                            except UnicodeDecodeError as error:
+                                record_bad({"source_shard": info.filename, "source_line_number": line_no,
+                                    "source_byte_offset": line_offset, "raw_bytes": len(raw),
+                                    "raw_sha256": hashlib.sha256(raw).hexdigest(),
+                                    "error_code": "invalid_utf8", "error": str(error)})
+                                member["malformed_rows"] += 1
+                                total_bad += 1
+                                continue
+                            except ValueError as error:
+                                error_message = getattr(error, "msg", str(error))
+                                error_column = getattr(error, "colno", None)
+                                detail = f"{error_message} at column {error_column}" if error_column else error_message
+                                code = "ambiguous_json_object" if error_message.startswith("duplicate JSON object key") else "invalid_json"
+                                record_bad({"source_shard": info.filename, "source_line_number": line_no,
+                                    "source_byte_offset": line_offset, "raw_bytes": len(raw),
+                                    "raw_sha256": hashlib.sha256(raw).hexdigest(),
+                                    "error_code": code, "error": detail})
+                                member["malformed_rows"] += 1
+                                total_bad += 1
+                                continue
+
+                            family, kind, method = classify(record)
+                            ts_raw, ts_path = first_path(record, TIMESTAMP_PATHS)
+                            ts_utc, ts_status = timestamp(ts_raw)
+                            version, version_path = first_path(record, VERSION_PATHS)
+                            row = {
+                                "source_archive_sha256": archive_hash, "source_shard": info.filename,
+                                "source_line_number": line_no, "source_byte_offset": line_offset,
+                                "family": family, "record_kind": kind, "classification_method": method,
+                                "row_sha256": hashlib.sha256(raw).hexdigest(),
+                                "event_timestamp_raw": ts_raw, "event_timestamp_path": ts_path,
+                                "event_timestamp_utc": ts_utc, "timestamp_parse_status": ts_status,
+                                "version_raw": version, "version_path": version_path,
+                                "original_json": text_value,
+                            }
+                            buffers[family].append(row)
+                            stats = family_stats[family]
+                            stats["rows"] += 1
+                            stats["kinds"][kind] += 1
+                            stats["methods"][method] += 1
+                            for path in field_paths(record):
+                                stats["fields"][path] += 1
+                            perspective_presence, perspective_values = perspective_inventory(record)
+                            for path in perspective_presence:
+                                stats["perspective_fields"][path] += 1
+                            for value_key in perspective_values:
+                                stats["perspective_values"][value_key] += 1
+                            if version is not None:
+                                stats["versions"][version] += 1
+                            stats["timestamp_status"][ts_status] += 1
+                            if ts_utc:
+                                if stats["timestamp_utc_min"] is None or ts_utc < stats["timestamp_utc_min"]:
+                                    stats["timestamp_utc_min"] = ts_utc
+                                if stats["timestamp_utc_max"] is None or ts_utc > stats["timestamp_utc_max"]:
+                                    stats["timestamp_utc_max"] = ts_utc
+                            family_counts[family] += 1
+                            member["family_counts"][family] += 1
+                            member["valid_rows"] += 1
+                            total_valid += 1
+                            if len(buffers[family]) >= batch_size:
+                                flush(family)
+                        member["line_count"] = line_no
+                        member["bytes_read"] = offset
+                    else:
+                        while True:
+                            chunk = stream.read(8 * 1024 * 1024)
+                            if not chunk:
+                                break
+                            member["bytes_read"] += len(chunk)
+                if member["bytes_read"] != info.file_size:
+                    raise IOError(f"Member size mismatch for {info.filename}")
+                member["crc_verified"] = True
+                total_read += member["bytes_read"]
+                total_blank += member["blank_lines"]
+                members.append(member)
+
+        for family in FAMILIES:
+            flush(family)
+            writers[family].close()
+        writers.clear()
+        if total_read != declared_uncompressed:
+            raise IOError(f"Read {total_read} uncompressed bytes; ZIP declares {declared_uncompressed}")
+        if expected_uncompressed_bytes is not None and total_read != expected_uncompressed_bytes:
+            raise IOError("Actual uncompressed byte count does not match pinned archive identity")
+
+        bad_stream.close()
+        parquet = {}
+        for family in FAMILIES:
+            path = staging / f"{family}.parquet"
+            parquet[family] = {"path": path.name, "rows": family_counts[family],
+                "bytes": path.stat().st_size, "sha256": sha256_file(path), "compression": "ZSTD"}
+        family_manifest = {}
+        for family in FAMILIES:
+            stats = family_stats[family]
+            family_manifest[family] = {
+                "rows": stats["rows"], "record_kinds": dict(sorted(stats["kinds"].items())),
+                "classification_methods": dict(sorted(stats["methods"].items())),
+                "field_path_occurrences": dict(sorted(stats["fields"].items())),
+                "perspective_field_presence": dict(sorted(stats["perspective_fields"].items())),
+                "perspective_value_counts": dict(sorted(stats["perspective_values"].items())),
+                "versions": dict(sorted(stats["versions"].items())),
+                "timestamp_parse_status": dict(sorted(stats["timestamp_status"].items())),
+                "timestamp_utc_min": stats["timestamp_utc_min"],
+                "timestamp_utc_max": stats["timestamp_utc_max"],
+            }
+        manifest = {
+            "schema": "veyra.historical_pvp_corpus_manifest.v1",
+            "parser": {"name": "veyra-historical-pvp-corpus-converter", "version": PARSER_VERSION,
+                "python_version": sys.version.split()[0], "pyarrow_version": pa.__version__,
+                "parquet_compression": "ZSTD", "parquet_compression_level": 9,
+                "row_hash_definition": "SHA-256 of UTF-8 source line bytes after removing CR/LF terminators"},
+            "archive": {"filename": archive_path.name, "sha256": archive_hash,
+                "compressed_bytes": archive_bytes, "declared_uncompressed_bytes": declared_uncompressed,
+                "actual_uncompressed_bytes_read": total_read,
+                "ndjson_shard_count": len(shards), "member_count": len(members),
+                "crc_verified": all(m["crc_verified"] for m in members),
+                "crc_verified_member_count": sum(m["crc_verified"] for m in members)},
+            "totals": {"valid_rows": total_valid, "blank_lines": total_blank,
+                "malformed_rows": total_bad, "family_counts": {f: family_counts[f] for f in FAMILIES}},
+            "families": family_manifest, "members": members, "parquet": parquet,
+            "malformed_rows_file": {"path": bad_path.name, "rows": bad_count,
+                "contains_raw_line_content": False, "sha256": sha256_file(bad_path)},
+        }
+        report_path = staging / "coverage_report.md"
+        report_path.write_text(render_report(manifest), encoding="utf-8")
+        manifest["coverage_report"] = {"path": report_path.name, "sha256": sha256_file(report_path)}
+        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(staging, output_dir)
+        return manifest
+    except Exception:
+        try:
+            bad_stream.close()
+        except Exception:
+            pass
+        for writer in writers.values():
+            try:
+                writer.close()
+            except Exception:
+                pass
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--batch-size", type=int, default=5000)
+    args = parser.parse_args()
+    # The public CLI is pinned to the owner-attested archive identity. Tests may
+    # pass fixture identities to convert_archive directly; operators cannot
+    # relabel a different archive as the original through CLI flags.
+    result = convert_archive(args.archive, args.output, batch_size=args.batch_size)
+    print(json.dumps({"archive_sha256": result["archive"]["sha256"],
+        "valid_rows": result["totals"]["valid_rows"], "malformed_rows": result["totals"]["malformed_rows"],
+        "family_counts": result["totals"]["family_counts"], "output": str(args.output)}, indent=2))
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

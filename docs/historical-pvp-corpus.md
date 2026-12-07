@@ -1,0 +1,43 @@
+# Historical PvP corpus — Work Package A
+
+This read-only converter verifies and converts the pinned historical PvP archive. It does not change the skill catalogue, mechanics kernel, training data, qualification state, or live runtime.
+
+## Pinned input
+
+- File: ezyZip.zip
+- SHA-256: 0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053
+- Compressed bytes: 502170934
+- Declared expanded bytes: 9995754059
+- NDJSON shards: 20
+
+The CLI stops on any identity mismatch. Do not override the pinned identity to make a different archive appear to be the original. A future capture must receive its own immutable identity and manifest.
+
+## Run
+
+    python3 -m venv .venv
+    . .venv/bin/activate
+    python -m pip install -r requirements-historical-pvp.txt
+    python scripts/historical_pvp_corpus/convert.py --archive /shared/ezyZip.zip --output /datasets/veyra-historical-pvp-v1
+
+The output directory must not already exist. The converter hashes the ZIP, reads every member to EOF (checking member CRCs), parses every nonblank NDJSON line, and never extracts archive paths onto disk. It checks the expanded byte count and NDJSON shard count before publishing output.
+
+## Outputs
+
+- matches.parquet, turns.parquet, logs.parquet, raw.parquet, misc.parquet (Zstandard compression)
+- manifest.json (archive/member identities, CRC status, row/family counts, nested schema inventory, versions, timestamp coverage, parser/tool versions, Parquet hashes)
+- coverage_report.md (descriptive family, version, timestamp, and per-shard summary)
+- malformed_rows.jsonl (line/offset/length/hash/error metadata only; no raw malformed line content)
+
+Every valid Parquet row retains exact source JSON text plus archive SHA-256, shard, 1-based line number, byte offset, and row SHA-256. Nested field-path counts are recorded to depth eight; unknown fields remain in original_json.
+
+Explicitly offset ISO timestamps are normalized to UTC. Timezone-naive strings and numeric timestamps are retained as raw values with unverified status; no timezone or epoch unit is guessed. Version strings are counted independently by family, preserving header/match-summary discrepancies. The manifest also counts viewer/actor perspective flags (spectator, side, autoplay permission, party-leader and related fields) without retaining account identifiers or row samples.
+
+## Family classification
+
+A recognized explicit family discriminator is preferred; high-specificity record-shape checks are fallback. Unclassified records remain in misc and are never dropped. The pinned archive must be run before making population-wide family or schema claims. The synthetic fixtures validate parser mechanics, not the complete archive schema.
+
+## Storage and evidence boundary
+
+The original ZIP and generated Parquet files must stay outside normal Git history. Store them in durable team-shared object storage with contributor access. Independently download the remote original and verify its SHA-256 before deleting any local copy.
+
+The historical archive remains observational evidence. This work package does not promote mechanics, infer complete legal kits, create training labels, open holdouts, qualify a model, or enable live action submission.
