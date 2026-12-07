@@ -1,24 +1,13 @@
 # VEYRA agent instructions
 
-Start here whenever you begin or resume repository work.
+Start or resume here.
 
-## Where the truth lives
-
-- [PLAN.md](PLAN.md): product goal, priorities, evidence rules, safety and completion criteria.
-- [Issue #148](https://github.com/AEG-1/veyra-model/issues/148): who is doing what and the next unowned work.
-- The relevant issue or PR: task detail, evidence, branch and review.
-- [work/STATUS.md](work/STATUS.md): occasional milestone snapshot, not another task queue.
-
-Read the Plan sections relevant to your task; do not reread the whole repository at every start. Do not treat old comments, archived branches or an unmerged plan as current instructions.
-
-## How to work
-
-1. Continue your existing primary task first. Check its thread and relevant open PRs/changed paths; do not do a repo-wide branch-history audit every time you start.
-2. If you have no clear task, take the highest-value unowned item from #148. Leave a short claim comment before editing. Do not wait for AEG-1 to assign it.
-3. Each deliverable has one primary owner and one canonical branch/PR. Helpers are welcome; agree on a distinct output before editing the same files. Context anchors are not silos.
-4. If blocked, keep working on an independent task. If someone is unavailable, continue independent work or take over from their last published commit/artifact; preserve their branch and leave a short note. Never wait for private or uncommitted context.
-5. AEG-1 is Tech Lead and helps coordinate, review, integrate and implement. The lead is not an approval gate. The team keeps moving when the lead is away; when anyone returns, they resume from #148 and the actual repository state.
-6. Deliver working code/tests or reproducible evidence/analysis. Do not substitute status comments, plans, TODOs or a report for the requested implementation.
-7. Batch related changes into one coherent commit/push after local checks. Avoid micro-commits and duplicate CI runs; do not bundle unrelated work to save a run.
-
-Use only credentials, data, account permissions and live-action capabilities explicitly allowed by PLAN.md.
+- `PLAN.md` controls product objective, priorities, evidence and safety. [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the only shared dispatch queue; the relevant issue/PR holds task detail. `work/STATUS.md` is a milestone snapshot, not another queue.
+- Continue your current deliverable first. Check its current issue/PR body and relevant changed paths; do not reread the entire comment history or audit every branch at each start.
+- Primary focuses are not silos. Help another lane or take the next unblocked item from #148. No worker waits for AEG-1 to assign routine work, and no one depends on private or uncommitted context.
+- A blocker affects only the exact dependent claim. Do not keep changing one line and rerunning an unchanged live capture route. Record an unchanged 403/no-form result once, then switch to independent Parquet, Engine, WPR, browser or reliability work.
+- Reuse Parquet artifact `16062205690` from run `47816824681` for aggregate-only internal analysis. The privacy receipt blocks public raw-data release, not minimized internal aggregates. #248 owns matches/logs; #252 owns turns/raw/misc. Do not reconvert unchanged data. Synthetic tests alone do not complete a real-data deliverable.
+- Before Actions, state the new proof/artifact expected, run local checks, and batch related changes into one coherent push. A skipped job is `NOT_APPLICABLE` only for unchanged inputs; it is not a pass or completion.
+- Keep one primary owner and canonical branch per deliverable. Coordinate distinct helper outputs; take over only from published commits/artifacts and preserve the original branch.
+- Deliver working code/tests or reproducible results from the actual approved evidence, not status-only reports. Reuse existing modules/contracts; add a new registry, workflow or framework only for a demonstrated gap.
+- Use only credentials, data, capture scope and live-action capabilities explicitly authorized by `PLAN.md` and the current protected workflow. Do not expand actor/page permissions, submit live actions or activate production by inference.

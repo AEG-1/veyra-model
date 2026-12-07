@@ -5,7 +5,7 @@ Start with [AGENTS.md](AGENTS.md) for the team's working arrangement and [PLAN.m
 ## Engineering
 
 - Inspect the current implementation, consumers and relevant open PRs before changing behavior. Extend the existing source of truth; do not add duplicate providers or registries without a demonstrated need.
-- Add focused tests for changed behavior, including negative and boundary cases. Validate the exact pushed head and state clearly what passed, failed or was skipped.
+- Add focused tests for changed behavior, including negative and boundary cases. Validate the exact pushed head; a skipped job is not a pass. Data-analysis deliverables require an actual pinned-artifact result, not only synthetic tests.
 - For research/data work, provide a reproducible script or query, source/artifact identity, useful denominators and sanitized outputs. Preserve unknowns instead of guessing.
 - Generate build outputs through the project's generator. Do not hand-edit generated files or rerun expensive jobs for unchanged inputs.
 - Make related changes together and push one coherent deliverable. Use change-aware CI and retry only failed work.

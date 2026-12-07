@@ -70,32 +70,34 @@ The A–F capability sections and final acceptance checklist remain required out
 
 ### Stage A — Establish the real client and data evidence
 
-**A1. Current-client capture**
-- Complete credentialed capture through the repository's approved capture source using the existing Actions secrets `DEMONICSCANS_LOGIN_USER` and `DEMONICSCANS_LOGIN_PASSWORD`. Do not create a new credential or expose secret values.
-- The standard capture includes authenticated lobby **and battle page**. Battle capture is not an optional owner opt-in.
-- Retain bounded external `.js`/`.mjs` source assets with stable index, content type, byte count and SHA-256 manifest. Produce endpoint and state/API schema summaries from read-only JSON responses.
-- Permit one same-origin sign-in POST; after authentication, only same-origin GET/HEAD. Block gameplay and account/team-setting mutations.
-- Do not retain authenticated page HTML, inline scripts, raw state values, request/response headers, cookies, CSRF material, request bodies, HAR or screenshots.
-- Remove collaborator actor allowlists, actor/triggering-actor equality gates, one-time handoffs and separate battle-page opt-ins. Normal GitHub write permission and protected-main review are the repository permission model.
-- On CAPTCHA, 403 or external redirect, record only sanitized status and stop. Do not bypass, inspect/retain blocked content, guess a destination or repeatedly retry an unchanged route. Investigate a materially different permitted capture path or source; do not call the blocked diagnostic a successful capture.
+**A1. Current-client evidence (bounded to the approved workflow)**
+- Use only the behavior and permission controls already present in `.github/workflows/phase1-readonly-client-capture.yml` on protected `main`. Reuse its existing secret references; never expose secret values.
+- The current collaborator path is the authenticated lobby capture under the existing actor allowlist, actor/triggering-actor equality and first-attempt guards. The optional battle-page input remains restricted to AEG-1 as implemented in the workflow. Do not remove these gates, make battle capture the default, add routes or widen account/page scope without explicit owner authorization.
+- Permit at most one validated same-origin sign-in POST; after authentication, allow only same-origin GET/HEAD. Keep gameplay actions, unknown/mutation endpoints, cross-origin requests/redirects and account/team-setting changes blocked.
+- Keep output within the current minimized receipt: bounded external-script fingerprints/hashes and safe discovery signals plus sanitized read-only state/API response shapes. Do not upload raw JavaScript bodies, authenticated HTML, raw state values, request/response headers, cookies, CSRF material, HAR, screenshots or credential/session values.
+- The recorded no-form/403 attempts are pre-auth diagnostics, not current-client source or state-shape evidence. Do not repeat the unchanged sign-in request or edit one selector/line at a time to force another live run. Re-run capture only after a materially changed, still-authorized input/source condition makes new evidence plausible; local self-tests must pass first and capture changes must be batched.
+- A capture blocker delays only claims that require current external-client evidence. It does not block existing-Parquet analysis, work on the maintained Engine, offline adapter/contract tests or WPR/data-baseline work.
 
 **A2. Historical corpus research**
-- Reuse the existing Parquet bundle `16062205690` from run `47816824681`; do not rerun conversion for unchanged data.
-- Complete the match/log analysis in PR #248 and the turns/raw/misc analysis in Issue #252. These are collaborative work threads, not exclusive assignments.
-- Produce field/type/presence profiles, turn and actor chronology, match/log joins, roster and viewer perspective, skill/effect lifecycle evidence, resource/cost fields, damage/healing/shield evidence, action/target descriptors, result/outcome coverage and cursor/sequence observations.
-- Preserve absent, null, empty, zero, false and malformed as separate states. State denominators and distinguish direct observations from inference.
-- Every analysis result must have a useful report, machine-readable aggregate output and reproducible query/script. No raw identifiers, raw rows or private values in public artifacts.
+- Reuse the existing Parquet bundle `16062205690` from run `47816824681` (7,581,330 rows); do not reconvert unchanged data.
+- The current privacy receipt blocks public raw-Parquet publication, not minimized aggregate-only internal analysis. Do not wait for human privacy disposition or public release before using the existing corpus internally. Keep raw identifiers, names, private values and raw rows out of logs, source-controlled files and published artifacts.
+- PR #248 owns match/log analysis; Issue #252 owns turns/raw/misc and mechanics discovery. Both use the existing pinned artifact and proceed independently of capture, raw-data publication and each other.
+- Produce field/type/presence profiles, chronology and actor/turn observations, cross-family joins, viewer perspective, mechanic-bearing paths/signatures and result/outcome coverage. Preserve absent, null, empty, zero, false and malformed as separate states; state denominators and distinguish direct observations from inference.
+- Compile and synthetic tests validate code, not the real corpus. A data-analysis deliverable must include an actual pinned-artifact result on its exact code head (full analysis or a deterministic bounded real-data partition). Do not leave all real-data work behind a workflow redesign or count a synthetic-only run as analysis completion.
+- Partition large analysis only where it improves restartability; record exact input identity, row/partition counts and sanitized output identity. Preserve successful partitions and combine only matching source/schema identities. Reuse successful results for unchanged code and data; do not reconvert or rerun unchanged scans just to create a new run ID.
 
 **A3. Evidence integration**
-- Reconcile current-client scripts and state schemas against historical observations and the existing Engine.
+- Reconcile current-client evidence, historical observations and the existing Engine where those sources overlap; do not wait for capture to fix behavior already supported by current code, fixtures or historical evidence.
 - Record each important mechanic/field as **observed**, **cross-source corroborated**, **inferred**, **synthetic-only** or **unresolved**.
 - For each unresolved item, record the exact product impact and the next permitted experiment or source needed. Do not make the entire project wait on an unrelated unknown.
 
-**Exit for Stage A:** actual source assets and sanitized state/API shape evidence are captured or a precise access blocker and alternative evidence path are recorded; both historical family reports are reproducible; a shared evidence map identifies what the Engine may safely consume. Pre-auth 403/no-form diagnostics alone do not satisfy current-client capture.
+**Stage A outputs (not a gate):** #248 and #252 produce reproducible, aggregate-only results from the pinned artifact. Current-client capture is accepted only when it produces positive source/state evidence; a 403/no-form receipt is a blocker record, not a successful capture. No Stage A output is a prerequisite for independent work in Stages B–F; only the exact claim or behavior that depends on missing evidence is held.
 
 ### Stage B — Make the game model implementable
 
-Create and maintain one canonical, versioned mechanics/state contract used by the adapter, Engine, tests and evidence reports. It must describe, where evidence supports it:
+Use and extend the existing canonical contract in `docs/ENGINE_AND_SOURCE_CONTRACT.md`, the existing mechanic data and maintained Engine modules. The adapter, Engine, tests and evidence reports must share one authoritative contract. Add a separate registry or parallel contract only when an inspected, concrete traceability gap cannot be represented by the existing structures; record that gap first. Do not duplicate rule definitions.
+
+It must describe, where evidence supports it:
 
 - Actor, viewer, side, team, turn, alive/dead and leadership semantics.
 - State freshness, match identity, event cursor and sequence completeness.
@@ -109,9 +111,9 @@ Do not create a second catalogue or parallel rules provider without a demonstrat
 
 **Exit for Stage B:** every implemented action family has explicit input fields, preconditions, cost, target rules, effect/result semantics and evidence classification, plus positive/negative/boundary tests. Unknown families remain visible as unresolved; they are not silently guessed or falsely marked complete.
 
-### Cross-cutting mandatory deliverable — exhaustive mechanics coverage and verification
+### Cross-cutting deliverable — mechanics coverage and verification
 
-This is not satisfied by a first-pass data dictionary, a hand-picked list of interesting skills, or a few isolated audit tests. Start it **in parallel immediately** and continue it as new source/data evidence arrives.
+This is an ongoing completeness objective, not a separate phase or a prerequisite for improving already-supported Engine behavior. Start with real, bounded slices from the available source/data and expand continuously. A partial report must not be called exhaustive, but an unfinished census must not block the first useful result or an independently supported Engine, WPR or browser increment.
 
 **Census boundary:** account for every mechanic-bearing field family and every distinct observed mechanic/action signature in all available evidence:
 - Every row/field path in the pinned historical families: matches, logs, turns, raw snapshots and misc/header records.
@@ -123,13 +125,13 @@ This is not satisfied by a first-pass data dictionary, a hand-picked list of int
 1. Perform a complete path/type/presence census, preserving absent, null, empty, zero, false and malformed as different states. For each family report denominators, counts, joins, version/mode/class slices and unknown/unclassified values. Do not silently discard fields or event kinds because they are unfamiliar.
 2. Enumerate all distinct mechanic-bearing values/signatures, not just common or already implemented examples. Use independent partitions by data family and/or mechanic domain. Each partition must be reproducible and publish a deterministic sanitized aggregate plus its input identity and coverage counts; one slow/failed partition must not hold back the others.
 3. Reconcile historical evidence with current-client source and the existing Engine. Historical frequency, a skill-book row, a spectator event or a simulated result alone does not establish current legality, full semantics or an optimal choice. Preserve viewer perspective and privacy boundaries.
-4. Maintain one canonical, versioned mechanics coverage registry/contract at data/mechanics/coverage_registry.json (schema: veyra.mechanics_coverage.v1). This registry maps to existing rule/data files and Engine modules; it must not duplicate their full rule definitions. For each mechanic/signature record: stable non-sensitive key; category and source field/path; mode/class/action scope; observed presence and denominator; preconditions; resource/cost rules; actor/target rules; effect/result semantics; lifecycle/timing/stacking/ownership where relevant; evidence provenance and class; confidence; current Engine module; tests; and status.
-5. Assign each entry one honest status: **supported and corroborated**, **observed but semantics incomplete**, **inferred**, **unresolved/not observable**, or **explicitly unsupported**. Record contradictory evidence and version drift instead of choosing a convenient interpretation. A skill reference row does not prove current actor inventory, equip status, readiness, legality or server acceptance.
-6. Every mechanic marked supported must map end-to-end to the canonical contract, one maintained implementation path, and positive, negative, boundary and relevant interaction/regression tests. Where semantics are not established, retain the entry as unresolved and make the Engine abstain or exclude it safely.
-7. Build automated coverage checks in scripts/verify-mechanics-coverage.js with contract tests in tests/mechanics-coverage-contract.cjs. Every discovered mechanic-bearing field family and unique signature must be mapped to a registry entry or a documented exclusion with a reason. New/unrecognized values must surface as coverage failures or explicit unresolved entries, never disappear into a default branch. Report coverage as a fraction with its denominator; no hand-waved "mostly complete" status.
-8. Obtain independent cross-review of the registry against the source/data and of implementation/tests against the registry. A researcher must not self-certify the completeness of their own audit.
+4. Keep the coverage mapping in the existing canonical contract and/or reproducible analysis output. Create a separate `data/mechanics/coverage_registry.json` only if the existing structures cannot express a demonstrated source-to-code-to-test gap; it must map to existing definitions, not duplicate them.
+5. Assign each item an honest status: **supported and corroborated**, **observed but semantics incomplete**, **inferred**, **unresolved/not observable**, or **explicitly unsupported**. Record contradictory evidence and version drift. A skill reference row does not prove current actor inventory, equip status, readiness, legality or server acceptance.
+6. Every mechanic marked supported must map to one maintained implementation path and positive, negative, boundary and relevant interaction/regression tests. Where semantics are not established, retain the item as unresolved and make the Engine abstain or exclude it safely.
+7. Extend existing tests and build checks to catch concrete missing mappings or newly observed signatures. Add a dedicated checker only when an actual gap in the existing tests is demonstrated; it is not a prerequisite to the first useful analysis or a supported feature.
+8. Obtain independent cross-review of the source-to-contract and implementation-to-test mapping. A researcher must not self-certify the completeness of their own audit.
 
-**Non-negotiable completion definition:** 100% accounting of the mechanic-bearing paths and distinct signatures actually present in the enumerated available source/data corpus, with every item classified and traceable. 100% implementation-and-test traceability for every mechanic claimed as supported. This does **not** permit claiming knowledge of mechanics absent from all available evidence; genuinely unobserved/hidden behavior remains explicitly unknown and fail-closed. No phase, report, partial skill list or small selected test set can waive this requirement.
+**Completion definition:** 100% accounting of mechanic-bearing paths and distinct signatures in the enumerated available source/data corpus is the final completeness target, delivered incrementally rather than as an upfront gate. Every mechanic claimed as supported must already have evidence-to-contract-to-code-to-test traceability. Uncovered or unobserved behavior remains explicitly unknown and fail-closed; it does not prevent work on independent supported behavior.
 
 ### Stage C — Complete the decision Engine
 
@@ -182,29 +184,26 @@ WPR is essential, not optional polish. Treat outcome prediction and action selec
 
 Before release, produce one exact versioned package and its source/build provenance once. Verify installation, supported pages, actor binding, turn/permission guards, action reconciliation, kill switch, error reporting, rollback and supported browser behavior. Publish concise install/update/troubleshooting instructions. Preserve the prior known-good package for rollback.
 
-Production activation is a distinct owner release decision. Do not enable live programmatic submission or claim readiness solely because unit tests, synthetic runs or a build pass. The exact candidate must first meet all prior exit conditions and the owner must explicitly authorize the release.
-
 After launch, maintain a rolling evidence and defect backlog. Game updates trigger targeted recapture/revalidation of affected contracts, not automatic full-corpus reconversion or every workflow in the repository.
 
 **Project completion means:** an installable userscript, verified current client contract, evidence-backed mechanics coverage, autonomous safe own-turn decision/submission flow, validated WPR, demonstrated decision quality against baselines, exact release package, kill switch/rollback and usable operating instructions.
 
 ## 4. Team and continuity
 
-VEYRA has one Tech Lead, **AEG-1**, and three persistent workers:
+The team is one Tech Lead and three persistent workers. Role anchors make contribution easier; they are not silos or exclusive authorities.
 
-| Contributor | Strongest current context | Current primary focus |
+| Person | Primary context | Continue with |
 |---|---|---|
-| **WerewuIf** | Historical evidence and quantitative validation | Match/log work in #248 |
-| **replithater** | Turn/state data and mechanics discovery | Turn/state work in #252 |
-| **dusk-wolf** | Current-client capture and automation | Capture work in #152 |
+| **AEG-1** | Tech Lead, integration, automation, shared architecture | Align priorities/interfaces, remove bottlenecks, review and integrate; take direct implementation work |
+| **WerewuIf** | Historical evidence, match/log analysis, quantitative validation | PR #248 and useful follow-on evidence/integration |
+| **replithater** | Turn/state data, raw snapshots, mechanics discovery | Issue #252 and the existing mechanic/source model |
+| **dusk-wolf** | Current-client capture, runtime observation, automation | Issue #152 and relevant reliability/integration work |
 
-These are context anchors, not exclusive territories. All four may research, implement, test, review and integrate across the repository.
+**The Tech Lead is a force multiplier, not a gate.** AEG-1 keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. AEG-1 can also take implementation work directly. Routine task starts, ordinary technical decisions and independent work do not wait for the Tech Lead. When the lead is unavailable, workers continue from this Plan, #148 and the actual repository state.
 
-**The Tech Lead is a force multiplier, not a gate.** AEG-1 keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. AEG-1 can also take implementation work directly. Routine task starts, ordinary technical decisions and independent worker progress do not wait for the Tech Lead.
+**No person is a project dependency.** If AEG-1 is unavailable, workers continue from the Plan and dispatch queue and claim the next unowned useful task. If a worker is unavailable, others continue independent work and may take over a needed deliverable from its last published branch, commit or artifact. Preserve the original branch and leave a concise handoff; do not depend on private or uncommitted context. Returning contributors resume from the issue/PR and current repo state.
 
-**No person is a project dependency.** If AEG-1 is unavailable, workers continue from the Plan and dispatch queue and claim the next unowned useful task. If a worker is unavailable, others continue independent work and may take over a needed deliverable from its last published branch, commit or artifact. Preserve the old branch and findings; do not overwrite work or wait for private/uncommitted context. When someone returns, they resume from the current repository and task thread rather than restarting the work.
-
-The arrangement is deliberately lightweight: [AGENTS.md](AGENTS.md) explains where to start and how to coordinate; [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue; each existing issue or PR is the detail and evidence record for its own deliverable. Do not add another board, worker ledger, handoff form or status system.
+For each deliverable, keep one primary owner and one canonical branch/PR. Other contributors may review, investigate or take a distinct implementation/test slice. Before touching the same paths, agree on the division of work. A blocked deliverable does not block its independent siblings.
 
 ## 5. Work execution rules — no task avoidance
 
@@ -217,7 +216,9 @@ Every substantial piece of work must end in a concrete result: merged code, repr
 - Do not mark a task complete because a PR was opened, a workflow started, a hash was recorded, documentation was rewritten or a status comment was posted.
 - A blocker must state: the exact operation attempted, the sanitized observed result, why the next obvious attempt is not valid, the best alternative being pursued, and which independent work continues. Do not repeatedly report the same blocker without new evidence.
 - If a required source is unavailable, try another permitted existing source, code path, artifact, replay, test fixture or cross-agent investigation. Do not invent access, bypass access controls or wait indefinitely.
-- When one agent finishes its current deliverable, it selects the next open high-value contribution or helps another agent. Ticket closure is not permission to stop contributing.
+- Before Actions, state the new proof/artifact expected and what input/code changed since the last run. Run local checks first, batch related work, and never rerun an unchanged blocked live route merely to try another selector or line.
+- A skipped job is `NOT_APPLICABLE` only when its inputs were not affected; it is not a pass or completion for an active deliverable. Synthetic tests validate code but do not complete a real-data analysis.
+- When one agent finishes its current deliverable or a dependent subtask is blocked, it immediately selects the next unblocked high-value contribution or helps another agent. Ticket closure or a blocker is not permission to stop contributing.
 - Keep changes coherent and reviewable. Do not fragment one implementation into serial branches/PRs solely to create task boundaries.
 - Keep user/owner comments for genuine product decisions, safety issues or missing external authorization. Do not ask the owner to reconfirm instructions already recorded here.
 
@@ -263,6 +264,8 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 7. **No duplicate dispatch.** Before manual dispatch, check whether the same exact input/head already has a successful canonical run/receipt. If it does, use it; do not spend compute to create another identical receipt.
 8. **Exact-head evidence once.** Run the relevant suite after code changes settle. Do not rerun unchanged green checks just to refresh a timestamp or status.
 9. **Preserve required protection.** Keep one independent review and the required code checks for protected `main`. Do not weaken branch protection to save time; make irrelevant jobs skip rather than removing real integrity checks.
+10. **Real-data evidence.** A deliverable whose purpose is analysis of an existing artifact must include an actual artifact-backed result on its exact code head: a full run or a deterministic bounded real-data partition. Synthetic fixtures alone are not corpus validation. Run the full aggregate once after the implementation/partitions settle, then reuse it while inputs remain unchanged.
+11. **Skip semantics.** A skipped job is not a pass. State whether it is `NOT_APPLICABLE` because inputs were unchanged, `NOT_RUN`, or `BLOCKED`; never present a skipped Parquet/capture job as completed evidence.
 
 ### Hash and identity policy
 
@@ -346,8 +349,12 @@ Until these conditions are met, the project remains in progress. Do not relabel 
 
 ## 11. Immediate execution focus
 
-The current staffed work is the three primary focuses in §3: current-client capture (#152), match/log evidence (#248), and turn/state/raw/misc plus mechanics discovery (#252). Keep these moving independently.
+The immediate independent work is:
 
-The Tech Lead may work directly on the next high-impact integration or shared automation problem (#254). As evidence becomes usable, continue contract/mechanics verification, Engine fixes, WPR/baseline work and browser integration without waiting for an artificial phase change. Workers may take any independent slice that fits their capacity and does not collide with an existing owner.
+- **#248:** produce match/log aggregates from the pinned Parquet artifact. Do not wait for current-client capture or public raw-data release.
+- **#252:** produce turns/raw/misc and mechanic-bearing field/signature aggregates from the same pinned Parquet artifact, independently of #248 and #152.
+- **#152:** pursue only materially new evidence through the existing approved capture workflow. The unchanged 403/no-form route is stopped; no one-line edit/retry loop.
+- **#254:** remove the measured Actions bottleneck that leaves #248 synthetic-only in PR validation and its full-data analysis in one 60-minute post-merge job. Coordinate with #248's primary owner; make the smallest useful change, not a general framework.
+- **Engine, browser adapter and WPR:** continue supported increments from the existing 74 registered modules, canonical contracts, current data and offline tests. Do not wait for the full corpus census or live capture for behavior already supported by evidence.
 
-These are not sequential phases and not a requirement to create seven simultaneous workstreams. A missing source, one unavailable worker, one failed partition or one incomplete report delays only the exact behavior that depends on it. Publish useful outputs as they become ready, integrate them into the product, and keep the full §10 acceptance checklist intact.
+These are parallel deliverables, not seven mandatory workstreams. A capture, privacy-publication or single-partition blocker delays only the exact claim or behavior that depends on it. Reuse existing artifacts, publish useful outputs as they are ready, and keep the full §10 product acceptance checklist intact.

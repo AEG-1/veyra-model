@@ -91,7 +91,7 @@
     "collector": "scripts/phase1/readonly-game-client-capture.mjs",
     "credentials": "existing GitHub Actions secrets DEMONICSCANS_LOGIN_USER and DEMONICSCANS_LOGIN_PASSWORD",
     "status": "authenticated game source not yet captured; prior no-form/403 attempts are diagnostics only",
-    "target": "authenticated lobby and battle page, bounded external JavaScript assets and sanitized state/API schemas"
+    "target": "approved authenticated lobby capture with minimized external-script fingerprints and sanitized state/API shapes; battle-page access remains an AEG-1-only optional input in the current workflow"
   },
   "privacy": {
     "canonicalReceiptArtifactId": 16092340933,
@@ -141,6 +141,6 @@
   "completion": {
     "state": "in_progress",
     "governingChecklist": "PLAN.md §10",
-    "nextMilestone": "capture current client source while completing historical evidence and Engine work concurrently"
+    "nextMilestone": "produce real aggregate results from the existing Parquet artifact while continuing supported Engine, browser and WPR work in parallel; resume capture only when a materially changed authorized condition can yield new evidence"
   }
 }

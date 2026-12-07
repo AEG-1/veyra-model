@@ -14,7 +14,7 @@ Independent work proceeds in parallel where useful, without forcing every possib
 
 The pinned source is release asset `ezyZip.zip` (SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`). Its existing Parquet conversion contains 7,581,330 rows across logs, matches, turns, raw snapshots and misc. Use Actions artifact `16062205690` from run `47816824681`; it is temporary and currently expires 2027-01-06. The corrected run has all-row source-lineage verification in #47826188036.
 
-The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game's current client source. Issue #152 captures the actual external client JavaScript and sanitized state/API structure using the existing Actions credentials.
+The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game's current client source. Issue #152 uses the approved workflow to record minimized external-script fingerprints and sanitized state/API shapes. The existing no-form/403 receipts are pre-auth diagnostics, not current-client evidence; raw page and script bodies are not uploaded.
 
 ## Worker execution
 
