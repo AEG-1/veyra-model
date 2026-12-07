@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "242389bae8bcc3ebe38841c639f18b7debc58f1ddc685a64fbc791f55f9074db",
+    "sha256": "be223c920b0ba46b76efc90ee07ac861bdf4d5bff69802e1ebd430a03c434592",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
@@ -3425,7 +3425,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "privacy_safe_v1_0_3_corpus_completed_compact_report_manifest_partially_reviewed_full_parquet_lineage_raw_privacy_and_durable_distribution_pending_phase2_acceptance_pending",
+    "state": "privacy_safe_v1_0_3_corpus_completed_compact_report_partially_reviewed_all_row_parquet_lineage_verified_raw_field_privacy_and_durable_distribution_pending_phase2_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3513,7 +3513,7 @@
       "acceptanceNote": "Archive identity, ZIP CRC and strict all-line parsing completed. All 7,581,330 source rows were classified as misc. Independent 1,280-row structural sampling found the outer {d,s} envelope and family shapes under d / d.state; this explains the root-classifier miss but is not a population-wide recount. Treat the converter output as diagnostic only; corrected full-corpus conversion remains deferred until Plan 07 Phases 0 and 1 are accepted."
     },
     "parquetOutputStorage": {
-      "state": "temporary_github_actions_artifact_only_full_parquet_lineage_raw_privacy_and_durable_distribution_pending",
+      "state": "temporary_github_actions_artifact_only_raw_field_privacy_and_durable_distribution_pending",
       "publisherPullRequest": 166,
       "publisherMergeCommit": "757eadf01078f65cd62299d764ce20c0674190f1",
       "publisherWorkflow": ".github/workflows/publish-historical-pvp-dataset.yml",
@@ -3532,7 +3532,7 @@
         "sha256": "c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
         "digestScope": "GitHub Actions artifact ZIP archive digest; distinct from per-family Parquet SHA-256 values in the parser manifest",
         "expiresAt": "2027-01-06T12:45:23Z",
-        "role": "privacy-safe v1.0.3 replacement full Parquet output; temporary Actions staging only; all-row lineage/raw-field privacy review and durable distribution pending; not accepted worker distribution"
+        "role": "privacy-safe v1.0.3 replacement full Parquet output; all-row source-lineage independently verified by #47826188036; temporary Actions staging only; raw-field privacy review and durable distribution pending; not accepted worker distribution"
       },
       "previousDiagnosticArtifact": {
         "runId": 47743380686,
@@ -3559,6 +3559,19 @@
         "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
         "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
         "reviewState": "partial_independent_compact_report_manifest_review_by_WerewuIf",
+        "durable": false
+      },
+      "lineageReviewArtifact": {
+        "runId": 47826188036,
+        "sourceRunId": 47816824681,
+        "sourceHeadSha": "b517c73391f62faa79464558abb8dbaeb3dc956a",
+        "artifactId": 16063370512,
+        "name": "veyra-historical-pvp-lineage-review",
+        "bytes": 1142,
+        "zipSha256": "29344ca0837e57d6da9031f56c793048a2764759fc7aefce5275717caeca5e33",
+        "expiresAt": "2027-01-06T13:04:15Z",
+        "validRowsVerified": 7581330,
+        "rawRowValuesEmitted": false,
         "durable": false
       }
     },
@@ -3888,13 +3901,44 @@
       "independentReportReview": "partial_compact_report_manifest_review_by_WerewuIf; not WP-A acceptance",
       "durableDistribution": "pending_actions_artifacts_are_temporary_not_shared_worker_distribution",
       "phase2Acceptance": false,
-      "note": "Pinned full-corpus conversion and compact report/manifest inspection completed. WerewuIf's independent review is partial and does not accept WP-A. The requested second full-data review, full-Parquet row-lineage/raw-field privacy review, and durable distribution remain pending. Preserve unknown perspective/time/cursor/source semantics; do not infer current mechanics, legality, probabilities or complete actor permissions.",
+      "note": "Pinned full-corpus conversion, compact report/manifest inspection, and all-row source-coordinate/hash lineage verification are complete. The read-only verifier checked all 7,581,330 rows against the pinned source archive and verified all five Parquet family hashes/sizes and ZSTD row groups. WerewuIf's compact report/manifest review remains partial. Raw-field privacy review and durable shared distribution remain pending; no WP-A receipt, publisher dispatch, or Phase 2 acceptance is authorized.",
       "secondIndependentReviewer": {
         "requested": "replithater",
         "status": "no_response_as_of_2026-12-07"
       },
-      "fullParquetLineageReview": "pending_full_payload_not_independently_sampled_or_rehashed_through_connected_downloader_512_MiB_limit",
-      "rawFieldPrivacyReview": "pending_full_payload_contains_raw_source_columns_version_raw_version_value_json_original_json; retain temporary pending review"
+      "fullParquetLineageReview": "verified_all_7581330_source_rows_exactly_once_against_pinned_zip_run_47826188036",
+      "rawFieldPrivacyReview": "pending_separate_review_of_raw_source_fields_including_original_json_version_raw_version_value_json; lineage verifier intentionally emits no raw values",
+      "lineageVerification": {
+        "status": "verified_all_source_rows",
+        "runId": 47826188036,
+        "verifierCommit": "61f455cfd63e3570c56aa6f4a32db404d0525a83",
+        "verifierBranch": "work/wp-a-lineage-verification",
+        "verifierPR": 214,
+        "verifierPRMergeCommit": "6d985e1fea46e6f483356332f090f8fb99f63145",
+        "sourceRunId": 47816824681,
+        "sourceHeadSha": "b517c73391f62faa79464558abb8dbaeb3dc956a",
+        "archiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+        "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
+        "matchedRows": 7581330,
+        "uniqueSourceCoordinates": 7581330,
+        "expandedBytesStreamed": 9995754059,
+        "crcVerifiedMembers": 20,
+        "sourceShards": 20,
+        "familyCounts": {
+          "logs": 7016751,
+          "matches": 29756,
+          "turns": 492520,
+          "raw": 42296,
+          "misc": 7
+        },
+        "allFiveParquetFamilyHashesAndSizesVerified": true,
+        "allRowGroupColumnChunksZstdVerified": true,
+        "sourceByteOffsetsAndRowHashesVerified": true,
+        "compactReceiptArtifactId": 16063370512,
+        "compactReceiptBytes": 1142,
+        "compactReceiptZipSha256": "29344ca0837e57d6da9031f56c793048a2764759fc7aefce5275717caeca5e33",
+        "rawRowValuesEmitted": false
+      }
     }
   },
   "validation": {
