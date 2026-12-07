@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -59,6 +61,16 @@ class SourceReviewHelperTests(unittest.TestCase):
             source_review.EXPECTED_SKILL_BOOK_GIT_BLOB_SHA1,
         ):
             self.assertRegex(digest, r"^[0-9a-f]{40}$")
+
+    def test_git_blob_sha1_matches_git_object_identity(self):
+        payload = b"pinned converter fixture"
+        with tempfile.NamedTemporaryFile() as stream:
+            stream.write(payload)
+            stream.flush()
+            expected = hashlib.sha1(
+                f"blob {len(payload)}\\0".encode("ascii") + payload
+            ).hexdigest()
+            self.assertEqual(source_review.git_blob_sha1(Path(stream.name)), expected)
 
     def test_values_at_path_expands_only_explicit_array_segments(self):
         record = {
