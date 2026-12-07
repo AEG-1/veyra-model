@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate and package small, independently readable Parquet parts for a GitHub Release."""
 from __future__ import annotations
-import argparse, hashlib, json, shutil
+import argparse, hashlib, json, re, shutil
 from pathlib import Path
 from typing import Any
 
@@ -185,8 +185,10 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
     source_dir, output_dir = Path(source_dir), Path(output_dir)
     if output_dir.exists():
         raise FileExistsError(output_dir)
-    if max_bytes < 1024 * 1024 or not release_tag or "/" in release_tag or ".." in release_tag:
-        raise ValueError("Invalid max_bytes or release tag")
+    if max_bytes < 1024 * 1024 or max_bytes >= 2 * 1024 * 1024 * 1024:
+        raise ValueError("max_bytes must be between 1 MiB and GitHub's under-2-GiB asset limit")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", release_tag):
+        raise ValueError("release_tag contains unsupported characters")
     manifest, source_manifest_sha = validate_corpus(source_dir)
     output_dir.mkdir(parents=True)
     families, assets = {}, []
@@ -224,11 +226,15 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
         "source_workflow_head_sha": source_run_sha,
         "source_archive_sha256": manifest["archive"]["sha256"],
         "source_archive_bytes": manifest["archive"]["compressed_bytes"],
+        "source_archive_url": "https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip",
         "source_manifest_sha256": source_manifest_sha,
         "parser": manifest["parser"], "totals": manifest["totals"],
         "families": families, "asset_max_bytes": max_bytes, "assets": assets,
         "access": "Public GitHub Release assets; no external account required.",
     }
+    if len(assets) + 3 > 1000:
+        raise ValueError("GitHub Releases allow at most 1,000 assets per release")
+
     distribution_path = output_dir / "distribution_manifest.json"
     distribution_path.write_text(json.dumps(distribution, indent=2, sort_keys=True) + "\n",
                                  encoding="utf-8")
