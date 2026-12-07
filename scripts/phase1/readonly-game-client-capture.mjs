@@ -303,65 +303,116 @@ export async function verifyCaptureAuthorization() {
   process.stdout.write('Phase 1 capture authorization context verified\\n');
 }
 
-export function validateWorkflowGate(workflowText) {
-  const text = String(workflowText);
-  const lines = text.split('\n');
-  const dispatchOnly = lines.includes('  workflow_dispatch:') &&
+function workflowDispatchOnly(text) {
+  const lines = String(text).split('\\n');
+  return lines.includes('  workflow_dispatch:') &&
     !lines.some((line) => line === '  push:' || line === '  pull_request:');
-  const captureJobGate = lines.find((line) => line.startsWith('    if: '))
-    ?.slice('    if: '.length)
-    .trim() || '';
-  const expectedAuthorizedMainGate =
-    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.capture_battle_page != true))";
-  const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
-  const delegationStepStart = lines.findIndex((line) =>
-    line.trim() === '- name: Verify shared one-time collaborator delegation before credential access');
-  const delegationStepEnd = lines.findIndex((line, index) =>
-    index > delegationStepStart && line.startsWith('      - name: '));
-  const delegationStepLines = delegationStepStart < 0
-    ? []
-    : lines.slice(delegationStepStart, delegationStepEnd < 0 ? lines.length : delegationStepEnd);
-  const delegationStepBlock = delegationStepLines.join('\n');
-  const oneTimeDelegationCheck =
-    delegationStepBlock.includes("if: github.actor != 'AEG-1'") &&
-    delegationStepBlock.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
-    delegationStepBlock.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
-    delegationStepBlock.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}') &&
-    delegationStepBlock.includes('VEYRA_CAPTURE_BATTLE_PAGE: ' + '$' + '{{ inputs.capture_battle_page }}');
-  const readonlyCaptureIndex = lines.indexOf('  readonly-capture:');
-  const readonlyCaptureLines = readonlyCaptureIndex < 0 ? [] : lines.slice(readonlyCaptureIndex);
-  const permissionIndex = readonlyCaptureLines.indexOf('    permissions:');
-  const delegationHistoryPermission = permissionIndex >= 0 &&
-    readonlyCaptureLines[permissionIndex + 1] === '      contents: read' &&
-    readonlyCaptureLines[permissionIndex + 2] === '      actions: read';
-  const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
-  const exactPlaywrightPin = text.includes('playwright@1.65.2');
-  const oneDayRetention = text.includes('retention-days: 1');
-  const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
-  const actionRefs = lines
+}
+
+function reusableCaptureCallIsPresent(text, authorizationMode, captureBattlePageLiteral) {
+  const value = String(text);
+  return value.includes('uses: ./.github/workflows/phase1-readonly-capture-reusable.yml') &&
+    value.includes('authorization_mode: ' + authorizationMode) &&
+    value.includes('capture_battle_page: ' + captureBattlePageLiteral) &&
+    value.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    value.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+}
+
+export function validateWorkflowGate(ownerWorkflowText, collaboratorWorkflowText, reusableWorkflowText) {
+  const ownerText = String(ownerWorkflowText);
+  const collaboratorText = String(collaboratorWorkflowText);
+  const reusableText = String(reusableWorkflowText);
+  const ownerLines = ownerText.split('\\n');
+  const collaboratorLines = collaboratorText.split('\\n');
+  const reusableLines = reusableText.split('\\n');
+
+  const ownerGate = ownerLines.find((line) => line.startsWith('    if: '))?.slice('    if: '.length).trim() || '';
+  const expectedOwnerGate =
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1'";
+  const ownerMainGate = ownerGate === expectedOwnerGate;
+  const ownerDispatchOnly = workflowDispatchOnly(ownerText);
+  const ownerReusableCall = reusableCaptureCallIsPresent(ownerText, 'owner', '${{ inputs.capture_battle_page }}');
+
+  const collaboratorGate = collaboratorLines.find((line) => line.startsWith('    if: '))?.slice('    if: '.length).trim() || '';
+  const expectedCollaboratorGate =
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.actor == github.triggering_actor && github.run_number == '1' && github.run_attempt == '1'";
+  const collaboratorMainGate = collaboratorGate === expectedCollaboratorGate;
+  const collaboratorDispatchOnly = workflowDispatchOnly(collaboratorText);
+  const collaboratorReusableCall = reusableCaptureCallIsPresent(collaboratorText, 'collaborator', 'false');
+
+  const reusableCalledOnly = reusableLines.includes('  workflow_call:') &&
+    !reusableLines.includes('  workflow_dispatch:') &&
+    !reusableLines.includes('  push:') &&
+    !reusableLines.includes('  pull_request:');
+  const authStepStart = reusableLines.findIndex((line) =>
+    line.trim() === '- name: Verify caller identity and single-use authorization before credential access');
+  const captureStepStart = reusableLines.findIndex((line) =>
+    line.trim() === '- name: Capture minimized current-client evidence');
+  const secretBindingStart = reusableLines.findIndex((line) =>
+    line.includes('secrets.DEMONICSCANS_LOGIN_USER') ||
+    line.includes('secrets.DEMONICSCANS_LOGIN_PASSWORD'));
+  const authorizationBeforeCredentials = authStepStart >= 0 &&
+    captureStepStart > authStepStart &&
+    secretBindingStart > captureStepStart;
+  const authorizationUsesCallerWorkflowRef =
+    reusableText.includes('VEYRA_AUTHORIZATION_MODE: ' + '$' + '{{ inputs.authorization_mode }}') &&
+    reusableText.includes('VEYRA_WORKFLOW_REF: ' + '$' + '{{ github.workflow_ref }}') &&
+    reusableText.includes('VEYRA_RUN_NUMBER: ' + '$' + '{{ github.run_number }}') &&
+    reusableText.includes('VEYRA_RUN_ATTEMPT: ' + '$' + '{{ github.run_attempt }}') &&
+    reusableText.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}');
+  const authorizationCommand =
+    reusableText.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-capture-authorization');
+  const sharedCaptureScript =
+    reusableText.includes('run: node scripts/phase1/readonly-game-client-capture.mjs');
+  const secretsDefinedAndRequired =
+    reusableText.includes('      DEMONICSCANS_LOGIN_USER:') &&
+    reusableText.includes('      DEMONICSCANS_LOGIN_PASSWORD:') &&
+    reusableText.includes('        required: true');
+  const secretsBoundAtCaptureStep =
+    reusableLines.slice(captureStepStart).join('\\n').includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    reusableLines.slice(captureStepStart).join('\\n').includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+  const exactPlaywrightPin = reusableText.includes('playwright@1.65.2');
+  const oneDayRetention = reusableText.includes('retention-days: 1');
+  const noFeatureMarker = !reusableText.includes('.capture/phase1-readonly-authorized.txt');
+  const noMutableHistoryLedger =
+    !reusableText.includes('/actions/workflows/phase1-readonly-client-capture.yml/runs') &&
+    !reusableText.includes('VEYRA_GITHUB_TOKEN') &&
+    !reusableText.includes('actions: read');
+  const actionRefs = reusableLines
     .filter((line) => line.trim().startsWith('uses: '))
     .map((line) => line.trim().slice('uses: '.length).split(' # ')[0]);
-  const immutableActionPins = actionRefs.length === 5 &&
-    actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
-    actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
+  const immutableActionPins = actionRefs.length === 3 &&
+    actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 1 &&
+    actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 1 &&
     actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
   const checkoutCredentialsNotPersisted =
-    lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
+    reusableLines.filter((line) => line.trim() === 'persist-credentials: false').length === 1;
+
   return {
-    allow: dispatchOnly && authorizedMainGate && oneTimeDelegationCheck &&
-      delegationHistoryPermission && secretsBoundWithoutEscapes &&
+    allow: ownerDispatchOnly && ownerMainGate && ownerReusableCall &&
+      collaboratorDispatchOnly && collaboratorMainGate && collaboratorReusableCall &&
+      reusableCalledOnly && authorizationBeforeCredentials &&
+      authorizationUsesCallerWorkflowRef && authorizationCommand &&
+      sharedCaptureScript && secretsDefinedAndRequired && secretsBoundAtCaptureStep &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
-      immutableActionPins && checkoutCredentialsNotPersisted,
-    dispatchOnly,
-    authorizedMainGate,
-    oneTimeDelegationCheck,
-    delegationHistoryPermission,
-    secretsBoundWithoutEscapes,
+      noMutableHistoryLedger && immutableActionPins && checkoutCredentialsNotPersisted,
+    ownerDispatchOnly,
+    ownerMainGate,
+    ownerReusableCall,
+    collaboratorDispatchOnly,
+    collaboratorMainGate,
+    collaboratorReusableCall,
+    reusableCalledOnly,
+    authorizationBeforeCredentials,
+    authorizationUsesCallerWorkflowRef,
+    authorizationCommand,
+    sharedCaptureScript,
+    secretsDefinedAndRequired,
+    secretsBoundAtCaptureStep,
     exactPlaywrightPin,
     oneDayRetention,
     noFeatureMarker,
+    noMutableHistoryLedger,
     immutableActionPins,
     checkoutCredentialsNotPersisted
   };
