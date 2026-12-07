@@ -1,8 +1,6 @@
 name: VEYRA Engine validation
 
 on:
-  push:
-    branches: [main, "work/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
