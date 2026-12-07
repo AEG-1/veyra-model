@@ -65,7 +65,7 @@ jobs:
           path: ${{ runner.temp }}/historical-pvp-input
 
       - name: Install pinned Parquet tooling
-        run: python -m pip install -r requirements-historical-pvp.txt
+        run: python -m pip install pyarrow==18.1.0
 
       - name: Validate WP A receipts and build worker-sized Parquet assets
         env:
