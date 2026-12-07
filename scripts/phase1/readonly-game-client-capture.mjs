@@ -249,10 +249,10 @@ export function validateWorkflowGate(workflowText) {
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
   const actionRefs = [...text.matchAll(/^\s*uses:\s*(\S+)/gm)].map((match) => match[1]);
-  const immutableActionPins = actionRefs.length === 3 &&
-    actionRefs.includes('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1') &&
-    actionRefs.includes('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce') &&
-    actionRefs.includes('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
+  const immutableActionPins = actionRefs.length === 5 &&
+    actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
+    actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
+    actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
   const checkoutCredentialsNotPersisted =
     (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
   return {
