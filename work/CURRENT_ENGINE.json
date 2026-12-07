@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no credentialed dispatch or sanitized current-client artifact exists; continue only the authorized lobby-only read-only capture or attributable current game-side source/build review, and do not submit gameplay actions or alter settings. PR #203 adds fail-closed non-HTTP transport guards but remains open and unmerged pending an active formal write-access approval; do not bypass protection. Phase 2 is ACTIVE only for read-only Work Package A on the single parser branch/PR #155. The privacy-safe v1.0.3 baseline #47772985274 completed and its report exposed missing root ver/d.ver candidates; commit b517c733 fixes the candidate paths and fixtures, and pinned full-corpus run #47816824681 is in progress. Inspect its actual report/manifest after completion; keep #155 Draft and do not start another full-corpus run while active. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification, publication and production deferred. Phases 3–7 and historical Plan 06/WPR work remain deferred. Preserve historical branches and keep one accountable implementation branch per deliverable.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no credentialed dispatch or sanitized current-client artifact exists; continue only the authorized lobby-only read-only capture or attributable current game-side source/build review, and do not submit gameplay actions or alter settings. PR #203 merged to main at 4ea348aa936074fbb401f1f817d0ee91a4cc7ada; it adds fail-closed page-init guards for WebTransport, WebRTC, EventSource, sendBeacon, Worker and SharedWorker in the temporary read-only capture BrowserContext. Post-merge main validation #47820194110 passed Repository preflight and modular integrity/build/smoke; the legacy monolith suite was skipped because its source is absent. This does not dispatch a capture or satisfy Phase 1 evidence acceptance. Phase 2 is ACTIVE only for read-only Work Package A on the single parser branch/PR #155. The privacy-safe v1.0.3 baseline #47772985274 completed and its report exposed missing root ver/d.ver candidates; commit b517c733 fixes the candidate paths and fixtures, and pinned full-corpus run #47816824681 remains in progress. Inspect its actual report/manifest after completion; keep #155 Draft and do not start another full-corpus run while active. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification, publication and production deferred. Phases 3–7 and historical Plan 06/WPR work remain deferred. Preserve historical branches and keep one accountable implementation branch per deliverable.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3705,5 +3705,16 @@
       "headSha": "4b6bfc3253be8d3af276f30833daecbc72eadd95",
       "legacyMonolith": "skipped_source_absent"
     }
+  },
+  "phase1TransportGuard": {
+    "status": "merged_main",
+    "pullRequest": 203,
+    "mergeCommit": "4ea348aa936074fbb401f1f817d0ee91a4cc7ada",
+    "changedPath": "scripts/phase1/readonly-game-client-capture.mjs",
+    "currentValidationRun": 47820194110,
+    "validation": "Repository preflight and R508 modular integrity/build/smoke passed; legacy monolith skipped because source absent",
+    "scope": "fail_closed_page_init_guard_inside_temporary_read_only_capture_context",
+    "captureDispatched": false,
+    "phase1Accepted": false
   }
 }
