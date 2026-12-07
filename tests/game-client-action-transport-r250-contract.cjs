@@ -376,11 +376,46 @@ async function main() {
   assert.equal(R459.classifyActionResponseR459({ httpOk: false, data: { ok: false } }), 'rejected');
   assert.equal(R459.classifyActionResponseR459({ httpOk: false, data: { ok: true } }), 'ambiguous');
   const ledger = R459.createSubmissionLedgerR459();
-  ledger.markUnknown('7001', 4);
+  ledger.markUnknown('7001', 4, 12);
   assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
   assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
-  assert.equal(ledger.reconcileFreshState('7001', 5).clearedUnknownOutcome, true);
+  const completeReconciliationState = battlePayload({ last_log_id: 12, new_logs: [] });
+  const completeReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    completeReconciliationState, { matchId: 7001, sinceLogId: 12 }
+  );
+  assert.equal(completeReconciliationEvidence.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(ledger.reconcileFreshState('7001', 5).clearedUnknownOutcome, false,
+    'turn advancement alone cannot clear an ambiguous outcome');
+  assert.equal(ledger.reconcileFreshState('7001', 5, {
+    ...completeReconciliationEvidence, matchId: '7002'
+  }).clearedUnknownOutcome, false, 'cross-match cursor evidence cannot clear an ambiguous outcome');
+  assert.equal(ledger.reconcileFreshState('7001', 5, {
+    ...completeReconciliationEvidence, cursor: { ...completeReconciliationEvidence.cursor, sinceLogId: 11 }
+  }).clearedUnknownOutcome, false, 'cursor evidence from a different poll cannot clear an ambiguous outcome');
+  assert.equal(ledger.reconcileFreshState('7001', 5, {
+    ...completeReconciliationEvidence, cursor: { ...completeReconciliationEvidence.cursor, status: 'response_batch_has_cursor_gaps' }
+  }).clearedUnknownOutcome, false, 'gapped cursor evidence cannot clear an ambiguous outcome');
+  const unknownClear = ledger.reconcileFreshState('7001', 5, completeReconciliationEvidence);
+  assert.equal(unknownClear.clearedUnknownOutcome, true, 'matching contiguous cursor evidence plus a new turn clears ambiguity');
+  assert.equal(unknownClear.reconciliationBlocked, false);
   assert.equal(ledger.blockStatus('7001', 5), null);
+
+  ledger.markRejected('7001', 5, 13);
+  assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
+  const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    battlePayload({ last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
+  );
+  assert.equal(ledger.reconcileFreshState('7001', 6).reconciliationBlocked, true);
+  assert.equal(ledger.reconcileFreshState('7001', 6, rejectedEvidence).rejectedTurnNo, null);
+  assert.equal(ledger.blockStatus('7001', 6), null);
+
+  ledger.markAccepted('7001', 6, 14);
+  assert.equal(ledger.blockStatus('7001', 6), 'already_accepted_this_turn');
+  const acceptedEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    battlePayload({ last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
+  );
+  assert.equal(ledger.reconcileFreshState('7001', 7, acceptedEvidence).acceptedTurnNo, null);
+  assert.equal(ledger.blockStatus('7001', 7), null);
 
   // Direct strict helpers also keep zero distinct from missing/fallback.
   assert.equal(R245.strictObservedNonNegativeInteger(0, 'cost'), 0);
