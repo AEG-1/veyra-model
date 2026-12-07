@@ -1,16 +1,122 @@
 'use strict';
+
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const root = path.resolve(__dirname, '..');
-const registry = JSON.parse(fs.readFileSync(path.join(root, 'build/module-registry.json'), 'utf8'));
-const failures = [];
-for (const row of registry.modules) {
-  const file = path.join(root, row.id);
-  if (!fs.existsSync(file)) { failures.push({ id: row.id, reason: 'missing' }); continue; }
-  const bytes = fs.readFileSync(file);
-  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
-  if (bytes.length !== row.bytes || sha !== row.sha256) failures.push({ id: row.id, reason: 'identity_mismatch', bytes: bytes.length, sha256: sha });
+
+const DEFAULT_ROOT = path.resolve(__dirname, '..');
+
+function sha256(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
 }
-if (failures.length) { console.error(JSON.stringify(failures,null,2)); process.exit(1); }
-console.log(`verified ${registry.modules.length} extracted source/data modules`);
+
+function resolveContainedPath(root, relativePath) {
+  if (typeof relativePath !== 'string' || !relativePath || path.isAbsolute(relativePath)) return null;
+  const resolved = path.resolve(root, relativePath);
+  return resolved === root || resolved.startsWith(root + path.sep) ? resolved : null;
+}
+
+function verifyFileIdentity(root, failures, { id, relativePath, expectedSha256 }) {
+  const file = resolveContainedPath(root, relativePath);
+  if (!file) {
+    failures.push({ id, reason: 'invalid_repository_relative_path' });
+    return false;
+  }
+  if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+    failures.push({ id, reason: 'invalid_expected_sha256' });
+    return false;
+  }
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    failures.push({ id, reason: 'missing' });
+    return false;
+  }
+  const actualSha256 = sha256(fs.readFileSync(file));
+  if (actualSha256.toLowerCase() !== expectedSha256.toLowerCase()) {
+    failures.push({ id, reason: 'identity_mismatch', expectedSha256, actualSha256 });
+    return false;
+  }
+  return true;
+}
+
+function readJson(root, relativePath, failures, id) {
+  const file = resolveContainedPath(root, relativePath);
+  if (!file) {
+    failures.push({ id, reason: 'invalid_repository_relative_path' });
+    return null;
+  }
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    failures.push({ id, reason: 'unreadable_or_invalid_json', message: error.message });
+    return null;
+  }
+}
+
+function verifySourceIntegrity(repositoryRoot = DEFAULT_ROOT) {
+  const root = path.resolve(repositoryRoot);
+  const failures = [];
+  const registry = readJson(root, 'build/module-registry.json', failures, 'build/module-registry.json');
+  const manifest = readJson(root, 'work/CURRENT_ENGINE.json', failures, 'work/CURRENT_ENGINE.json');
+
+  let verifiedModules = 0;
+  if (registry && !Array.isArray(registry.modules)) {
+    failures.push({ id: 'build/module-registry.json', reason: 'modules_must_be_array' });
+  } else if (registry) {
+    for (const row of registry.modules) {
+      const ok = verifyFileIdentity(root, failures, {
+        id: row.id,
+        relativePath: row.id,
+        expectedSha256: row.sha256
+      });
+      if (ok) {
+        const file = resolveContainedPath(root, row.id);
+        if (fs.statSync(file).size !== row.bytes) {
+          failures.push({ id: row.id, reason: 'byte_count_mismatch', expectedBytes: row.bytes, actualBytes: fs.statSync(file).size });
+        } else {
+          verifiedModules += 1;
+        }
+      }
+    }
+  }
+
+  if (manifest) {
+    if (!manifest.plan) {
+      failures.push({ id: 'work/CURRENT_ENGINE.json.plan', reason: 'missing_plan_identity' });
+    } else {
+      verifyFileIdentity(root, failures, {
+        id: manifest.plan.path || 'PLAN.md',
+        relativePath: manifest.plan.path,
+        expectedSha256: manifest.plan.sha256
+      });
+      const predecessor = manifest.plan.predecessor;
+      if (!predecessor) {
+        failures.push({ id: 'work/CURRENT_ENGINE.json.plan.predecessor', reason: 'missing_predecessor_identity' });
+      } else {
+        verifyFileIdentity(root, failures, {
+          id: predecessor.path || 'history/PLAN_06_LOCKED.md',
+          relativePath: predecessor.path,
+          expectedSha256: predecessor.priorSha256
+        });
+      }
+    }
+  }
+
+  return {
+    failures,
+    verifiedModules,
+    checkedPlanIdentities: manifest?.plan && manifest.plan.predecessor ? 2 : 0
+  };
+}
+
+if (require.main === module) {
+  const result = verifySourceIntegrity();
+  if (result.failures.length) {
+    console.error(JSON.stringify(result.failures, null, 2));
+    process.exitCode = 1;
+  } else {
+    console.log(`verified ${result.verifiedModules} extracted source/data modules`);
+    console.log('verified active Plan 07 and preserved Plan 06 SHA-256 identities');
+  }
+}
+
+module.exports = { verifySourceIntegrity };
