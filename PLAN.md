@@ -1,11 +1,11 @@
 # VEYRA — OPERATING PLAN 07 (SUCCESSOR DRAFT)
 
 **Plan ID:** `VEYRA-OPERATING-PLAN-07`  
-**State:** **DRAFT — OWNER / CONTRIBUTOR REVIEW REQUIRED**  
+**State:** **ACTIVE — OWNER-DIRECTED SUCCESSOR BASELINE (2026-12-07)**  
 **Predecessor:** [Operating Plan 06, preserved verbatim](history/PLAN_06_LOCKED.md)  
 **Purpose:** rebaseline VEYRA around the product outcomes, current game observability, actual client/runtime capabilities and evidence the project can genuinely support.
 
-> This successor draft replaces the old execution direction only after explicit owner approval and acceptance into the default branch. Until then, it is a review candidate, not an authorization to start training, send live actions, access protected holdouts or claim qualification. Plan 06 and all prior receipts remain preserved as historical artifacts with their original meanings.
+> By the owner's explicit direction on 2026-12-07, this successor replaces Plan 06 as the governing product direction and execution sequence when merged to the default branch. Plan 06 and all prior receipts remain preserved as historical artifacts with their original meanings. This rebaseline does not authorize training, protected holdout access, live action submission or production activation.
 
 ---
 
@@ -263,7 +263,7 @@ Every report must name the artifact, code/data version, source perspective, supp
 ## 9. Change control and migration from Plan 06
 
 - Plan 06 is preserved unchanged at [`history/PLAN_06_LOCKED.md`](history/PLAN_06_LOCKED.md). Its prior thresholds, gates, receipts and claims retain their original historical meanings; they are not retroactively rewritten.
-- This Plan 07 is a successor draft. It becomes the governing plan only after explicit owner approval and merge to the default branch.
+- This Plan 07 successor is owner-approved and becomes the governing plan on merge to the default branch. The archived Plan 06 retains historical validity only for work and receipts produced under its original definitions.
 - Until then, do not merge Plan-06 implementation PRs into `main`, start the old post-#141 Tier 0/1 sequence, open any protected final holdout, run confirmatory training/calibration, enable live submission or activate production.
 - Preserve all old branches, CI records and PR histories. Reuse code only after checking it against the approved successor's actual product scope and acceptance contracts.
 - Keep one consolidated execution queue. One accountable owner/branch per deliverable; no parallel duplicate integration branches.
