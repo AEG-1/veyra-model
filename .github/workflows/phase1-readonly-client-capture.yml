@@ -45,8 +45,7 @@ jobs:
 
   readonly-capture:
     needs: capture-safety
-    # Owner-approved one-time collaborator delegation; remove collaborator actors after the capture.
-    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["AEG-1","dusk-wolf","replithater","WerewuIf"]'), github.actor) && github.actor == github.triggering_actor && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1' && github.ref == 'refs/heads/main'
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
