@@ -200,6 +200,7 @@ export async function inspectSignInFormStructure(page) {
   let perceptiblyVisibleForms = 0;
   let formsWithPasswordInputs = 0;
   let perceptiblyVisiblePasswordForms = 0;
+  let perceptiblyVisibleFormsWithPasswordInputs = 0;
   let nonPerceptiblePasswordForms = 0;
   let perceptiblyVisibleFormsWithNoPerceptiblePasswordControl = 0;
 
@@ -222,6 +223,7 @@ export async function inspectSignInFormStructure(page) {
 
     if (passwordPresent > 0) {
       formsWithPasswordInputs += 1;
+      if (formVisible) perceptiblyVisibleFormsWithPasswordInputs += 1;
       if (formVisible && passwordVisible > 0) perceptiblyVisiblePasswordForms += 1;
       if (!formVisible) nonPerceptiblePasswordForms += 1;
       if (formVisible && passwordVisible === 0) {
@@ -246,12 +248,13 @@ export async function inspectSignInFormStructure(page) {
     perceptiblyVisibleForms,
     formsWithPasswordInputs,
     perceptiblyVisiblePasswordForms,
+    perceptiblyVisibleFormsWithPasswordInputs,
     nonPerceptiblePasswordForms,
     perceptiblyVisibleFormsWithNoPerceptiblePasswordControl,
     methodCategories,
     globalControls,
-    visiblePasswordFormSummaries: summaries,
-    visiblePasswordFormSummariesTruncated: summaries.length < perceptiblyVisiblePasswordForms
+    perceptiblyVisibleFormPasswordSummaries: summaries,
+    perceptiblyVisibleFormPasswordSummariesTruncated: summaries.length < perceptiblyVisibleFormsWithPasswordInputs
   };
 }
 
@@ -900,6 +903,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(formDiagnostics.perceptiblyVisibleForms, 1);
     assert.equal(formDiagnostics.formsWithPasswordInputs, 3);
     assert.equal(formDiagnostics.perceptiblyVisiblePasswordForms, 1);
+    assert.equal(formDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 1);
     assert.equal(formDiagnostics.nonPerceptiblePasswordForms, 2);
     assert.deepEqual(formDiagnostics.methodCategories, { POST: 3, GET: 0, OTHER: 0, MISSING: 0 });
     assert.equal(formDiagnostics.globalControls.passwordPerceptiblyVisible, 1);
@@ -990,6 +994,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleForms, 2);
     assert.equal(zeroVisibleDiagnostics.formsWithPasswordInputs, 1);
     assert.equal(zeroVisibleDiagnostics.perceptiblyVisiblePasswordForms, 0);
+    assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 0);
     assert.equal(zeroVisibleDiagnostics.nonPerceptiblePasswordForms, 1);
     assert.deepEqual(zeroVisibleDiagnostics.methodCategories, { POST: 0, GET: 1, OTHER: 1, MISSING: 1 });
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-field'), false);
