@@ -1,0 +1,29 @@
+{
+  "schema": "veyra.plan06.completion_claim_receipt.v1",
+  "claimName": "synthetic_strength_qualified",
+  "value": false,
+  "status": "NOT_RUN",
+  "planSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+  "engineSha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+  "artifactHashes": {
+    "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+    "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+  },
+  "evidence": {
+    "schema": "veyra.plan06.completion_status_evidence.synthetic_strength_qualified.not_run.v1",
+    "claimName": "synthetic_strength_qualified",
+    "artifactHashes": {
+      "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+      "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+    },
+    "payload": {
+      "status": "NOT_RUN",
+      "reasonCode": "GATE_B_STAGE1_NOT_RUN",
+      "summary": "The paired synthetic tournament and its qualification thresholds have not been evaluated.",
+      "evidenceArtifactHashes": {},
+      "notRunReason": "The Gate B Stage 1 synthetic-strength qualification run has not been authorized or performed."
+    },
+    "payloadSha256": "1b218d1339af3e268a97ba46012a3eeaf55e781d0fd462830943a5940d3b4156",
+    "evidenceArtifacts": []
+  }
+}

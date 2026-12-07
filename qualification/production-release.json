@@ -27,8 +27,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "2d5ce14f3cc27ae4aeb4945d4cb08cb6fc522d8b643b636123908a47855fa1b5",
+      "receiptPath": "qualification/receipts/completion-claims/training_complete.json"
     },
     "policy_qualified": {
       "value": false,
@@ -37,8 +37,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "b6f75f7eace0267b326b572e360aae1f57d3be8d7cde363bc59de122127611a6",
+      "receiptPath": "qualification/receipts/completion-claims/policy_qualified.json"
     },
     "wpr_qualified": {
       "value": false,
@@ -47,8 +47,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "1ce3ebc6c715fbdae24370e17871c74cadb102d27260d9efe4a56cbbe3c389dd",
+      "receiptPath": "qualification/receipts/completion-claims/wpr_qualified.json"
     },
     "synthetic_strength_qualified": {
       "value": false,
@@ -57,8 +57,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "e5436782d277497ab07e1ac1175db70d7c6c6df098e2231670ae7ce786c42efd",
+      "receiptPath": "qualification/receipts/completion-claims/synthetic_strength_qualified.json"
     },
     "external_near_sota_qualified": {
       "value": false,
@@ -67,8 +67,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "03865abe2eb356fb0c00e6937253b62a54145bbb49de41bc039a9595a6fe3a0e",
+      "receiptPath": "qualification/receipts/completion-claims/external_near_sota_qualified.json"
     },
     "source_verified": {
       "value": false,
@@ -77,8 +77,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "b0d8dfa2c254873566b951f6f6647a77a1f1c6a369ea8696c64ec353a3234577",
+      "receiptPath": "qualification/receipts/completion-claims/source_verified.json"
     },
     "strategic_move_elo_qualified": {
       "value": false,
@@ -87,8 +87,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "8f437231de977fd902b9c0d9bdf9734d333c86641da7f2748df4a23bc4665574",
+      "receiptPath": "qualification/receipts/completion-claims/strategic_move_elo_qualified.json"
     },
     "production_ready": {
       "value": false,
@@ -97,8 +97,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "a13d0e29f0243dc89216d87a0493d2ab2802c00133d9d05061b2b92eb10e1b3e",
+      "receiptPath": "qualification/receipts/completion-claims/production_ready.json"
     },
     "final_engine_qualified": {
       "value": false,
@@ -107,8 +107,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "a2c053e1b461dfe5920af3767f1c0d697a2cfead18c6d47805022703781acb2f",
+      "receiptPath": "qualification/receipts/completion-claims/final_engine_qualified.json"
     },
     "production_activated": {
       "value": false,
@@ -117,8 +117,8 @@
         "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
         "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
       },
-      "receiptSha256": null,
-      "receiptPath": null
+      "receiptSha256": "3ede980ec036087734e3d8067bf65019406d7c5410cda0c48668835f8c3b6d50",
+      "receiptPath": "qualification/receipts/completion-claims/production_activated.json"
     }
   }
 }
