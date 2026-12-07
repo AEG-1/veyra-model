@@ -57,6 +57,31 @@ jobs:
           test ! -e training/receipts/R455_GATE_A_TRAINING.json
           test ! -e qualification/receipts/R457_WPR_QUALIFICATION.json
           test ! -e dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify active Plan 07 identity
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const manifest = JSON.parse(fs.readFileSync('work/CURRENT_ENGINE.json', 'utf8'));
+          const plan = manifest.plan;
+          if (plan?.id !== 'VEYRA-OPERATING-PLAN-07') {
+            throw new Error('active Plan identity mismatch');
+          }
+          if (plan.path !== 'PLAN.md' || plan.state !== 'active_successor_merged_to_main') {
+            throw new Error('active Plan path/state mismatch');
+          }
+          if (!/^[0-9a-f]{64}$/.test(plan.sha256 || '')) {
+            throw new Error('active Plan SHA-256 is missing or malformed');
+          }
+          const actual = crypto.createHash('sha256').update(fs.readFileSync(plan.path)).digest('hex');
+          if (actual !== plan.sha256) {
+            throw new Error('active Plan 07 SHA-256 does not match CURRENT_ENGINE.json');
+          }
+          console.log('Active Plan 07 identity and SHA-256 verified by always-on repository preflight');
+          NODE
       - name: Explain source import gate
         run: |
           if test -s Veyra_Headless_Automator_R508.cjs; then
