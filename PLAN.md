@@ -28,7 +28,7 @@ Work is continuous. Completing an issue or PR does **not** mean an agent's parti
 
 ## 2. Parquet dissection — use the data we already have
 
-Parent tracker: [#148](https://github.com/AEG-1/veyra-model/issues/148).
+Shared team backlog and evidence index: [#148](https://github.com/AEG-1/veyra-model/issues/148).
 
 The existing Parquet bundle is Actions artifact `16062205690`, produced by [run #47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681). It contains 7,581,330 rows across 20 NDJSON shards: logs=7,016,751; matches=29,756; turns=492,520; raw=42,296; misc=7. Artifact size is 633,949,429 bytes; current expiry is 2027-01-06.
 
