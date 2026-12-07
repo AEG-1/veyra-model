@@ -80,6 +80,72 @@ export function canonicalPath(input) {
   }
 }
 
+const SAFE_PAGE_CATEGORIES = Object.freeze({
+  SIGN_IN: 'sign_in',
+  GAME_DASHBOARD: 'game_dashboard',
+  PVP_LOBBY: 'pvp_lobby',
+  BATTLE_PAGE: 'battle_page',
+  OTHER_SAME_ORIGIN: 'other_same_origin',
+  EXTERNAL_ORIGIN: 'external_origin',
+  UNAVAILABLE_OR_BLOCKED: 'unavailable_or_blocked'
+});
+
+/**
+ * Reduce a navigation outcome to a status and fixed page category.
+ * Never return or retain the destination URL, path, query, title or page content.
+ */
+export function summarizeSafeNavigationOutcome(outcome) {
+  if (!outcome || typeof outcome !== 'object' || typeof outcome.finalUrl !== 'string') {
+    return {
+      httpStatus: null,
+      finalPageCategory: SAFE_PAGE_CATEGORIES.UNAVAILABLE_OR_BLOCKED
+    };
+  }
+
+  let destination;
+  try {
+    destination = new URL(outcome.finalUrl, ORIGIN);
+  } catch {
+    return {
+      httpStatus: Number.isInteger(outcome.status) && outcome.status >= 100 && outcome.status <= 599
+        ? outcome.status
+        : null,
+      finalPageCategory: SAFE_PAGE_CATEGORIES.UNAVAILABLE_OR_BLOCKED
+    };
+  }
+
+  let finalPageCategory;
+  if (destination.origin !== ORIGIN) {
+    finalPageCategory = SAFE_PAGE_CATEGORIES.EXTERNAL_ORIGIN;
+  } else {
+    switch (destination.pathname) {
+      case SIGN_IN_PATH:
+      case '/login.php':
+        finalPageCategory = SAFE_PAGE_CATEGORIES.SIGN_IN;
+        break;
+      case '/game_dash.php':
+        finalPageCategory = SAFE_PAGE_CATEGORIES.GAME_DASHBOARD;
+        break;
+      case PVP_PATH:
+        finalPageCategory = SAFE_PAGE_CATEGORIES.PVP_LOBBY;
+        break;
+      case BATTLE_PATH:
+        finalPageCategory = SAFE_PAGE_CATEGORIES.BATTLE_PAGE;
+        break;
+      default:
+        finalPageCategory = SAFE_PAGE_CATEGORIES.OTHER_SAME_ORIGIN;
+        break;
+    }
+  }
+
+  return {
+    httpStatus: Number.isInteger(outcome.status) && outcome.status >= 100 && outcome.status <= 599
+      ? outcome.status
+      : null,
+    finalPageCategory
+  };
+}
+
 function hasMutationMarker(value) {
   return MUTATION_TERM.test(String(value || '').replace(/\+/g, ' '));
 }
@@ -1548,6 +1614,45 @@ async function runSelfTest() {
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
 
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH + '?private=not-retained', status: 200 }),
+    { httpStatus: 200, finalPageCategory: 'sign_in' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: ORIGIN + '/game_dash.php?account=123456', status: 200 }),
+    { httpStatus: 200, finalPageCategory: 'game_dashboard' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH + '?match_id=private', status: 200 }),
+    { httpStatus: 200, finalPageCategory: 'pvp_lobby' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: ORIGIN + BATTLE_PATH + '?match_id=private', status: 200 }),
+    { httpStatus: 200, finalPageCategory: 'battle_page' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: ORIGIN + '/challenge.php?user=private', status: 403 }),
+    { httpStatus: 403, finalPageCategory: 'other_same_origin' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: 'https://outside.example/private?token=secret', status: 302 }),
+    { httpStatus: 302, finalPageCategory: 'external_origin' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome(null),
+    { httpStatus: null, finalPageCategory: 'unavailable_or_blocked' }
+  );
+  assert.deepEqual(
+    summarizeSafeNavigationOutcome({ finalUrl: 'not a valid URL %%', status: 700 }),
+    { httpStatus: null, finalPageCategory: 'unavailable_or_blocked' }
+  );
+  const safeNavigationJson = JSON.stringify([
+    summarizeSafeNavigationOutcome({ finalUrl: ORIGIN + '/game_dash.php?account=123456&token=secret', status: 200 }),
+    summarizeSafeNavigationOutcome({ finalUrl: 'https://outside.example/private?token=secret', status: 302 })
+  ]);
+  assert.ok(!/123456|secret|game_dash\.php|outside\.example|account=|token=/.test(safeNavigationJson),
+    'navigation receipt must not retain URL, path, query or identifier values');
+
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
     match: { match_id: 456, resource_cost: null },
@@ -1847,6 +1952,9 @@ async function runCapture() {
     });
 
     await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    report.authentication.signInPageNavigation = summarizeSafeNavigationOutcome(
+      navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null
+    );
     if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
       throw safeFailure('page_transport_guard_not_active');
     }
