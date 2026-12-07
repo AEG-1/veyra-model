@@ -108,10 +108,11 @@ class PackageReleaseTests(unittest.TestCase):
             output = root / "package"
             result = package.package_release(
                 source, output, release_tag="historical-pvp-test",
-                source_run_id=123456, max_bytes=1024 * 1024,
+                source_run_id=123456, source_run_sha="c" * 40, max_bytes=1024 * 1024,
             )
             self.assertEqual(result["totals"]["valid_rows"], 5)
             self.assertEqual(result["source_archive_sha256"], package.PINNED_SHA256)
+            self.assertEqual(result["source_workflow_head_sha"], "c" * 40)
             self.assertTrue((output / "distribution_manifest.json").is_file())
             self.assertTrue((output / "SHA256SUMS").is_file())
             self.assertTrue((output / "README.md").is_file())
