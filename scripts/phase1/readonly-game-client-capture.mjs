@@ -46,6 +46,9 @@ const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|creat
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
+const MAX_ARRAY_ITEMS = 100;
+const MAX_SHAPE_NODES = 2000;
+const PATH_SAMPLE_TRUNCATION_MARKER = '$:path_sample_truncated';
 
 const SAFE_SCHEMA_KEYS = new Set([
   'data', 'state', 'result', 'response', 'success', 'error', 'reason',
@@ -296,48 +299,82 @@ function costClass(value) {
 }
 
 export function summarizeJsonShape(value) {
-  const paths = [];
+  const paths = new Set();
+  let nodesVisited = 0;
+  let pathSampleTruncated = false;
+
+  function addMarker(entry) {
+    if (!paths.has(entry) && paths.size < MAX_SHAPE_PATHS) paths.add(entry);
+  }
+
+  function addPath(entry) {
+    if (paths.has(entry) || pathSampleTruncated) return;
+    if (paths.size < MAX_SHAPE_PATHS - 2) paths.add(entry);
+    else {
+      pathSampleTruncated = true;
+      paths.add(PATH_SAMPLE_TRUNCATION_MARKER);
+    }
+  }
 
   function visit(current, currentPath, depth) {
-    if (paths.length >= MAX_SHAPE_PATHS) return;
+    if (pathSampleTruncated) return;
+    if (nodesVisited >= MAX_SHAPE_NODES) {
+      addMarker('$:node_sample_truncated');
+      return;
+    }
+    nodesVisited += 1;
+
     if (depth < 0) {
-      paths.push(currentPath + ':depth_limited');
+      addPath(currentPath + ':depth_limited');
       return;
     }
 
     if (Array.isArray(current)) {
-      paths.push(currentPath + ':array');
-      if (current.length > 0) visit(current[0], currentPath + '[]', depth - 1);
-      else paths.push(currentPath + '[]:empty');
-      return;
-    }
-
-    if (current !== null && typeof current === 'object') {
-      const entries = Object.entries(current);
-      if (entries.length === 0) paths.push(currentPath + ':empty_object');
-      for (const [rawKey, child] of entries) {
-        const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
-        const childPath = currentPath ? currentPath + '.' + key : key;
-        paths.push(childPath + ':' + typeName(child));
-        if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) {
-          paths.push(childPath + ':class=' + costClass(child));
+      addPath(currentPath + ':array');
+      if (current.length === 0) addPath(currentPath + '[]:empty');
+      else {
+        const sampledItems = Math.min(current.length, MAX_ARRAY_ITEMS);
+        for (let index = 0; index < sampledItems; index += 1) {
+          if (pathSampleTruncated || nodesVisited >= MAX_SHAPE_NODES) break;
+          visit(current[index], currentPath + '[]', depth - 1);
         }
-        if (child !== null && typeof child === 'object') visit(child, childPath, depth - 1);
-        if (paths.length >= MAX_SHAPE_PATHS) break;
+        if (current.length > sampledItems) addPath(currentPath + '[]:sample_truncated_after_' + MAX_ARRAY_ITEMS);
+        if (nodesVisited >= MAX_SHAPE_NODES) addMarker('$:node_sample_truncated');
       }
       return;
     }
 
-    paths.push(currentPath + ':' + typeName(current));
+    if (current !== null && typeof current === 'object') {
+      let hasOwnProperties = false;
+      for (const rawKey in current) {
+        if (!Object.hasOwn(current, rawKey)) continue;
+        hasOwnProperties = true;
+        if (pathSampleTruncated) break;
+        if (nodesVisited >= MAX_SHAPE_NODES) {
+          addMarker('$:node_sample_truncated');
+          break;
+        }
+        nodesVisited += 1;
+        const child = current[rawKey];
+        const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
+        const childPath = currentPath ? currentPath + '.' + key : key;
+        addPath(childPath + ':' + typeName(child));
+        if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) addPath(childPath + ':class=' + costClass(child));
+        if (child !== null && typeof child === 'object') visit(child, childPath, depth - 1);
+      }
+      if (!hasOwnProperties) addPath(currentPath + ':empty_object');
+      return;
+    }
+
+    addPath(currentPath + ':' + typeName(current));
     if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(currentPath.split('.').at(-1) || '')) {
-      paths.push(currentPath + ':class=' + costClass(current));
+      addPath(currentPath + ':class=' + costClass(current));
     }
   }
 
   visit(value, '$', 6);
-  return [...new Set(paths)].slice(0, MAX_SHAPE_PATHS);
+  return [...paths];
 }
-
 export function detectScriptSignals(source) {
   const text = String(source);
   return {
@@ -873,6 +910,44 @@ async function runSelfTest() {
   assert.ok(shape.includes('$.me.skills[].cost:class=explicit_zero'));
   assert.ok(shape.includes('$.match.resource_cost:class=null'));
   assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this|players_by_num/.test(entry)));
+  const mixedArrayShape = summarizeJsonShape({
+    me: { skills: [{ id: 1, name: 'first-skill' }, { id: 2, cost: 0, target: 'second-target' }] },
+    players: [{ user_id: 111, name: 'first-player' }, { user_id: 222, side: 'second-side', is_party_leader: true }]
+  });
+  assert.ok(mixedArrayShape.includes('$.me.skills[].cost:number'));
+  assert.ok(mixedArrayShape.includes('$.me.skills[].cost:class=explicit_zero'));
+  assert.ok(mixedArrayShape.includes('$.players[].side:string'));
+  assert.ok(mixedArrayShape.includes('$.players[].is_party_leader:boolean'));
+  assert.ok(!mixedArrayShape.some(entry => /111|222|first-skill|second-target|first-player|second-side/.test(entry)));
+
+  const boundedArrayShape = summarizeJsonShape({
+    players: Array.from({ length: 101 }, (_, index) => index === 100 ? { id: index, side: 'outside-sample' } : { id: index })
+  });
+  assert.ok(boundedArrayShape.includes('$.players[]:sample_truncated_after_100'));
+  assert.ok(!boundedArrayShape.includes('$.players[].side:string'));
+
+  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => ['unlisted_sensitive_field_' + index, 'private_value_' + index]));
+  const wideObjectShape = summarizeJsonShape(wideObject);
+  assert.ok(wideObjectShape.includes('$:node_sample_truncated'));
+  assert.ok(!wideObjectShape.some(entry => /unlisted_sensitive_field|private_value_/.test(entry)));
+
+  const boundaryBudgetObject = Object.fromEntries([
+    ...Array.from({ length: 1998 }, (_, index) => ['unlisted_prefix_' + index, 'private_value']),
+    ['unlisted_final_container', { side: 'not-scanned' }]
+  ]);
+  const boundaryBudgetShape = summarizeJsonShape(boundaryBudgetObject);
+  assert.ok(boundaryBudgetShape.includes('$:node_sample_truncated'));
+  assert.ok(!boundaryBudgetShape.includes('$.*.side:string'));
+  assert.ok(!boundaryBudgetShape.some(entry => /unlisted_prefix|unlisted_final_container|private_value|not-scanned/.test(entry)));
+
+  const pathFixtureKeys = [...SAFE_SCHEMA_KEYS].slice(0, 24);
+  const pathLimitObject = Object.fromEntries(pathFixtureKeys.map(parentKey => [
+    parentKey, Object.fromEntries(pathFixtureKeys.map(childKey => [childKey, 'private_schema_value']))
+  ]));
+  const pathLimitShape = summarizeJsonShape(pathLimitObject);
+  assert.ok(pathLimitShape.includes(PATH_SAMPLE_TRUNCATION_MARKER));
+  assert.ok(pathLimitShape.length <= MAX_SHAPE_PATHS);
+  assert.ok(!pathLimitShape.some(entry => /private_schema_value/.test(entry)));
 
   const signals = detectScriptSignals(
     'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
