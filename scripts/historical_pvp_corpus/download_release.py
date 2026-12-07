@@ -198,7 +198,7 @@ def validate_source_run(run: Any, distribution: dict[str, Any]) -> dict[str, Any
             )
         )
     ):
-        raise ValueError("Source workflow run does not match the guarded publisher identity")
+        raise ValueError("source workflow run does not match the guarded publisher identity")
     return run
 
 
