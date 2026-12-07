@@ -191,6 +191,30 @@ class AuditRawPrivacyTests(unittest.TestCase):
             ):
                 self.assertNotIn(forbidden, receipt)
 
+    def test_detects_url_query_credential_without_other_credential_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "url": "https://example.invalid/watch?token=query-only-secret-value",
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertEqual(
+                result["status"],
+                "BLOCKED_CREDENTIAL_LIKE_FIELDS_OR_VALUES_PRESENT",
+            )
+            self.assertGreater(result["credential_like_occurrences"], 0)
+            self.assertIn("url_query_credential_pattern", receipt)
+            self.assertNotIn("query-only-secret-value", receipt)
+            self.assertEqual(
+                result["public_release_decision"],
+                "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+            )
+
     def test_rejects_missing_expected_raw_timestamp_or_version_column(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self.build_artifact(
