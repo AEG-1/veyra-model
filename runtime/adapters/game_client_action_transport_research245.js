@@ -507,6 +507,10 @@ function createGameClientActionTransportResearch245({
     if (!turn.eligible) {
       return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
     }
+    const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+      matchId: turn.matchIdentity.matchId,
+      sinceLogId: lastLogId
+    });
     const request = buildGameClientUseSkillRequestResearch245({
       payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
       nativeIdToBattleKey, matchId, lastLogId
