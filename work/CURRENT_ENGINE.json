@@ -1050,14 +1050,14 @@
     "note": "Do not interpret sampled spectator me.skills emptiness as missing player inventory. Existing membership capture-audit labels need re-evaluation under the corpus perspective/provenance model."
   },
   "executionPriority": {
-    "authority": "PLAN.md — VEYRA Operating Plan 07, owner-directed active successor baseline",
+    "authority": "PLAN.md — VEYRA Operating Plan 07, active successor merged to main",
     "coordinationIssue": 150,
-    "phase": "phase0_product_charter_and_phase1_runtime_observability",
+    "phase": "plan07_phase0_1_discovery",
     "activeDeliverables": [
-      "owner/product surface charter and contributor alignment",
-      "current client/runtime role, field, permission, match identity, cost and request/response audit",
-      "Issue #148 Work Package A read-only archive integrity/schema/Parquet pipeline",
-      "minimum controlled-actor vertical slice definition and no-network behavioral acceptance"
+      "Issue #152 current-client role and observability audit (WerewuIf)",
+      "Issue #153 R245 match identity, cost unknownness and no-network behavioral tests (replithater)",
+      "Issue #148 historical corpus Work Package A read-only integrity/schema/Parquet preparation (dusk-wolf)",
+      "minimum controlled-actor vertical slice definition after input reviews"
     ],
     "paused": [
       "Plan 06 integration PR merges to main",
@@ -1084,17 +1084,37 @@
       "isCoreDecisionDependency": false
     },
     "contributorBranches": {
-      "plan07": "work/plan07-observability-first-successor",
-      "plan06IntegrationPrs": [
-        141,
-        144,
-        147,
-        149
-      ],
-      "deferredGateP": [
-        146
-      ],
-      "historicalCorpusIssue": 148
+      "plan07": {
+        "state": "merged_main",
+        "pullRequest": 151,
+        "mergeCommitSha": "15ff28775c6c812048d9088a1ab0ed712f3b301d"
+      },
+      "plan06IntegrationPrs": {
+        "closedWithoutMerge": [
+          113,
+          120,
+          121,
+          122,
+          130,
+          131,
+          132,
+          133,
+          134,
+          135,
+          136,
+          137,
+          138,
+          141,
+          144,
+          146,
+          147,
+          149
+        ],
+        "branchesPreserved": true
+      },
+      "historicalCorpusIssue": 148,
+      "clientObservabilityIssue": 152,
+      "adapterHardeningIssue": 153
     }
   },
   "phase1Progress": {
@@ -3404,5 +3424,25 @@
       "autoplayIsCoreDependency": false
     },
     "currentness": "old_build; developers subsequently changed mechanics; next-season refresh separate immutable corpus"
+  },
+  "validation": {
+    "plan07PullRequestRun": {
+      "id": 47725702092,
+      "conclusion": "success",
+      "headSha": "04aedbd3764bf2642b8db8c9e75f69011df65dd7",
+      "legacyMonolith": "skipped_source_absent"
+    },
+    "postMergeMainRun": {
+      "id": 47725765341,
+      "conclusion": "success",
+      "headSha": "15ff28775c6c812048d9088a1ab0ed712f3b301d",
+      "legacyMonolith": "skipped_source_absent"
+    },
+    "manifestUpdateMainRun": {
+      "id": 47725828736,
+      "conclusion": "success",
+      "headSha": "e21dc737405bb54c5c3b4166f079e5daba94b574",
+      "legacyMonolith": "skipped_source_absent"
+    }
   }
 }
