@@ -92,13 +92,13 @@ jobs:
             exit 1
           fi
 
-      - name: Create public versioned dataset release
+      - name: Create draft dataset release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           SOURCE_RUN_SHA: ${{ steps.verify-source-run.outputs.head_sha }}
         run: |
-          gh release create "$RELEASE_TAG" \
+          gh release create "$RELEASE_TAG" --draft \
             --target "$SOURCE_RUN_SHA" \
             --title "VEYRA historical PvP dataset $RELEASE_TAG" \
             --notes-file "${{ runner.temp }}/historical-pvp-release/README.md"
@@ -113,10 +113,43 @@ jobs:
           test "${#files[@]}" -gt 0
           gh release upload "$RELEASE_TAG" "${files[@]}"
 
-      - name: Verify published release asset inventory
+      - name: Verify uploaded release names, sizes and server digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PACKAGE_DIR: ${{ runner.temp }}/historical-pvp-release
+          RELEASE_JSON: ${{ runner.temp }}/release.json
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RELEASE_JSON"
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          root = Path(os.environ["PACKAGE_DIR"])
+          release = json.loads(Path(os.environ["RELEASE_JSON"]).read_text())
+          expected = {}
+          for path in root.rglob("*"):
+              if path.is_file():
+                  digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                  expected[path.name] = (path.stat().st_size, "sha256:" + digest)
+          actual = {item["name"]: item for item in release["assets"]}
+          if set(actual) != set(expected):
+              raise SystemExit("Release asset names do not match the locally packaged set")
+          for name, (size, digest) in expected.items():
+              if actual[name]["size"] != size:
+                  raise SystemExit(f"Release asset size mismatch: {name}")
+              if actual[name].get("digest") and actual[name]["digest"] != digest:
+                  raise SystemExit(f"GitHub asset digest mismatch: {name}")
+          print(f"Verified {len(expected)} release assets and their sizes/digests")
+          PY
+
+      - name: Publish only after every uploaded asset is verified
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.id')"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --method PATCH -F draft=false >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft' | grep -qx false
           gh release view "$RELEASE_TAG" --json tagName,assets,url \
             | jq '{tagName, url, assets: [.assets[] | {name, size, url}]}'
