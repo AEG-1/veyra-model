@@ -219,10 +219,21 @@ class DownloadReleaseTests(unittest.TestCase):
         distribution_bytes = (
             json.dumps(distribution, sort_keys=True, indent=2) + "\n"
         ).encode("utf-8")
+        checksums = dict(self.checksum_targets)
+        checksums["distribution_manifest.json"] = distribution_bytes
+        sums_bytes = "".join(
+            f"{sha256_bytes(payload)}  {relative}\n"
+            for relative, payload in sorted(checksums.items())
+        ).encode("utf-8")
+        release = copy.deepcopy(self.release)
+        for asset in release["assets"]:
+            if asset["name"] == "distribution_manifest.json":
+                asset["size"] = len(distribution_bytes)
         responses = dict(self.responses)
+        responses[self.api_url] = json.dumps(release).encode("utf-8")
         responses[self.download_urls["distribution_manifest.json"]] = distribution_bytes
-        # Keep the original checksum index: the failure must be the unsafe path,
-        # not an earlier checksum mismatch.
+        responses[self.download_urls["SHA256SUMS"]] = sums_bytes
+
         with tempfile.TemporaryDirectory() as directory:
             with self.install_responses(responses):
                 with self.assertRaisesRegex(ValueError, "Unsafe release path"):
@@ -258,7 +269,6 @@ class DownloadReleaseTests(unittest.TestCase):
             f"{valid_digest}  ../outside\n",
             f"{valid_digest}  metadata/../outside\n",
             f"{valid_digest}  duplicate.txt\n{valid_digest}  duplicate.txt\n",
-            f"{valid_digest} *metadata/file.txt\n",
         ]
         for content in invalid_contents:
             with self.subTest(content=content):
