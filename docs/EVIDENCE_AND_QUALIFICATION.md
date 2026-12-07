@@ -1,6 +1,6 @@
 # Evidence, provenance and evaluation
 
-**Current design authority candidate:** [Operating Plan 07 draft](../PLAN.md). Until owner approval and merge, it is a proposal only. [Plan 06](archive/PLAN_06_LOCKED.md) is preserved as historical context; its old tiers, gates and Annex A thresholds are not automatically the current evaluation protocol.
+**Current design authority candidate:** [Operating Plan 07 draft](../PLAN.md). Until owner approval and merge, it is a proposal only. [Plan 06](history/PLAN_06_LOCKED.md) is preserved as historical context; its old tiers, gates and Annex A thresholds are not automatically the current evaluation protocol.
 
 ## Evidence classes
 
