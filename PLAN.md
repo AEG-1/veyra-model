@@ -230,20 +230,7 @@ If the next task is not obvious, do a targeted gap check against §10 and the re
 
 Every substantial piece of work must end in a concrete result: merged code, reproducible analysis, tested fix, usable source/evidence artifact or a precisely documented external blocker with the next permitted action.
 
-
-- Start from the product outcome and current evidence. Do not start by creating a new issue, plan, status file, branch or hash ledger.
-- Investigate and implement in the existing canonical thread. Open a new issue only for genuinely distinct work that cannot be tracked clearly in #148 or an active implementation thread.
-- A report is not a substitute for implementation when implementation is the requested outcome. After research, connect findings to a code change, test, mechanics entry or explicit unresolved dependency.
-- A test plan is not a test result. A green preflight is not evidence that the product behavior works. Synthetic tests do not prove live game behavior.
-- Do not mark a task complete because a PR was opened, a workflow started, a hash was recorded, documentation was rewritten or a status comment was posted.
-- A blocker must state: the exact operation attempted, the sanitized observed result, why the next obvious attempt is not valid, the best alternative being pursued, and which independent work continues. Do not repeatedly report the same blocker without new evidence.
-- If a required source is unavailable, try another permitted existing source, code path, artifact, replay, test fixture or cross-agent investigation. Do not invent access, bypass access controls or wait indefinitely.
-- Before an expensive or live Actions run, know what new proof it should produce and what relevant input/code changed. Run focused local checks first, batch related changes, and run the relevant workflow once after the batch settles. Do not rerun unchanged routes, reconvert unchanged data, or rerun successful checks merely to refresh a run ID.
-- Use risk-based verification: prove the changed behavior and important boundaries. Do not repeat checks for every intermediate line, hash every document, rescan unrelated data or rerun the whole repository for a narrow change. Expand verification only when failure or real risk justifies it.
-- A skipped job is `NOT_APPLICABLE` only when its inputs were not affected; it is not a pass or completion for an active deliverable. Synthetic tests validate code but do not complete a real-data analysis.
-- When one agent finishes its current deliverable or a dependent subtask is blocked, it immediately selects the next unblocked high-value contribution or helps another agent. Ticket closure or a blocker is not permission to stop contributing.
-- Keep changes coherent and reviewable. Do not fragment one implementation into serial branches/PRs solely to create task boundaries.
-- Keep user/owner comments for genuine product decisions, safety issues or missing external authorization. Do not ask the owner to reconfirm instructions already recorded here.
+Research must connect to implementation when implementation is the requested outcome: land the change, test, contract/mechanics update or evidence artifact, or state the exact unresolved dependency. Keep routine execution procedure in `AGENTS.md` and `CONTRIBUTING.md`; this Plan remains focused on product outcomes, required evidence, boundaries and acceptance.
 
 ## 6. Repository and automation discipline — protect engineering time
 
@@ -380,14 +367,4 @@ Until these conditions are met, the project remains in progress. Do not relabel 
 
 ## 11. Initial execution focus (not permanent assignments or a stop condition)
 
-These threads give each worker a starting point. They do not replace the full §10 checklist or limit later work. Once their current acceptance criteria are met, each person immediately follows the next-work loop in §5.
-
-The immediate independent work is:
-
-- **#248:** produce match/log aggregates from the pinned Parquet artifact. Do not wait for current-client capture or public raw-data release.
-- **#252:** produce turns/raw/misc and mechanic-bearing field/signature aggregates from the same pinned Parquet artifact, independently of #248 and #152.
-- **#152:** pursue only materially new evidence through the existing approved capture workflow. The unchanged 403/no-form route is stopped; no one-line edit/retry loop.
-- **#254:** remove the measured Actions bottleneck that leaves #248 synthetic-only in PR validation and its full-data analysis in one 60-minute post-merge job. Coordinate with #248's primary owner; make the smallest useful change, not a general framework.
-- **Engine, browser adapter and WPR:** continue supported increments from the existing 74 registered modules, canonical contracts, current data and offline tests. Do not wait for the full corpus census or live capture for behavior already supported by evidence.
-
-These are parallel deliverables, not seven mandatory workstreams. A capture, privacy-publication or single-partition blocker delays only the exact claim or behavior that depends on it. Reuse existing artifacts, publish useful outputs as they are ready, and keep the full §10 product acceptance checklist intact.
+Current priorities and ownership live in #148 and each deliverable's canonical issue/PR; this section does not duplicate that changing queue. The starting threads in §3 are orientation only, not exclusive roles, limits or completion gates. Continue through §5 and the full §10 product finish line.
