@@ -567,8 +567,25 @@ export async function runLocalTransportIntegrationTest() {
     const body = Buffer.concat(chunks).toString('utf8');
 
     if (request.method === 'GET' && request.url === SIGN_IN_PATH) {
+      const beaconTarget = JSON.stringify(externalOrigin + '/phase1-init-script-beacon');
+      const firstPageProbe =
+        'const beaconResult = navigator.sendBeacon(' + beaconTarget + ', "phase1-init-script-probe");' +
+        'window.__VEYRA_CONTEXT_INIT_PROBE__ = {' +
+          'guardInstalled: globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true,' +
+          'webTransportBlocked: typeof WebTransport === "undefined",' +
+          'peerConnectionBlocked: typeof RTCPeerConnection === "undefined",' +
+          'eventSourceBlocked: typeof EventSource === "undefined",' +
+          'workerBlocked: typeof Worker === "undefined",' +
+          'sendBeaconMarked: navigator.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true,' +
+          'sendBeaconReturnedFalse: beaconResult === false' +
+        '};';
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      response.end('<html><body><form method="post" action="/signin.php"><input name="scenario" value="normal"><input name="username"><input type="password" name="password"><button type="submit">Sign in</button></form></body></html>');
+      response.end(
+        '<html><head><script>' + firstPageProbe + '</script></head><body>' +
+        '<form method="post" action="/signin.php"><input name="scenario" value="normal">' +
+        '<input name="username"><input type="password" name="password">' +
+        '<button type="submit">Sign in</button></form></body></html>'
+      );
       return;
     }
 
@@ -652,9 +669,6 @@ export async function runLocalTransportIntegrationTest() {
       observed.webSocketConnectionsBlocked += 1;
     });
     const page = await context.newPage();
-    await page.evaluate(installReadOnlyPageTransportGuards);
-    assert.equal(await page.evaluate(isReadOnlyPageTransportGuardActive), true,
-      'non-HTTP transports must be disabled before fixture scripts run');
     let authPostConsumed = false;
     const navigationOutcomes = new Map();
 
@@ -720,6 +734,18 @@ export async function runLocalTransportIntegrationTest() {
   try {
     const normal = await createFixtureContext();
     await normal.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    const firstPageTransportProbe = await normal.page.evaluate(() => window.__VEYRA_CONTEXT_INIT_PROBE__);
+    assert.deepEqual(firstPageTransportProbe, {
+      guardInstalled: true,
+      webTransportBlocked: true,
+      peerConnectionBlocked: true,
+      eventSourceBlocked: true,
+      workerBlocked: true,
+      sendBeaconMarked: true,
+      sendBeaconReturnedFalse: true
+    }, 'context addInitScript must disable alternate transports before the first inline page script executes');
+    assert.equal(externalObserved.requests, 0,
+      'the first inline page script beacon probe must not reach the external fixture server');
     await normal.page.locator('input[name="username"]').fill('fixture-user');
     await normal.page.locator('input[name="password"]').fill('fixture-password');
     await normal.page.locator('button[type="submit"]').click();
