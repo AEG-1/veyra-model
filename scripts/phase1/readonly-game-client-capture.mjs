@@ -247,10 +247,10 @@ async function runSelfTest() {
     match: { match_id: 456, resource_cost: null },
     csrf_token: 'never-retain-this'
   });
-  assert.ok(shape.includes('me.user_id:number'));
-  assert.ok(shape.includes('me.skills[].cost:number'));
+  assert.ok(shape.includes('$.me.user_id:number'));
+  assert.ok(shape.includes('$.me.skills[].cost:number'));
   assert.ok(shape.includes('me.skills[].cost:class=explicit_zero'));
-  assert.ok(shape.includes('match.resource_cost:class=null'));
+  assert.ok(shape.includes('$.match.resource_cost:class=null'));
   assert.ok(!shape.some((entry) => /12345|456|99|hidden-name|never-retain-this/.test(entry)));
 
   const excerpts = extractSourceExcerpts(
