@@ -2,7 +2,7 @@
 
 **Direction:** owner-directed rebaseline from Plan 06 to an observability-first successor.  
 **Successor:** [Operating Plan 07 draft](../PLAN.md) — not approved until owner approval and merge.  
-**Historical predecessor:** [Plan 06 locked archive](../docs/archive/PLAN_06_LOCKED.md), preserved verbatim.  
+**Historical predecessor:** [Plan 06 locked archive](../history/PLAN_06_LOCKED.md), preserved verbatim.  
 **Coordination:** [Issue #150](https://github.com/AEG-1/veyra-model/issues/150).
 
 ## Active priorities
