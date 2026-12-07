@@ -91,6 +91,20 @@ class ClassificationTests(unittest.TestCase):
         self.assertNotIn("viewer.user_id", presence)
         self.assertFalse(any("private-id" in key for key in values))
 
+    def test_perspective_inventory_redacts_identifiers_inside_allowlisted_values(self):
+        record = {"viewer": {
+            "is_spectator": False,
+            "side": "enemy:144576",
+            "role": "player:987654",
+            "can_toggle_auto": False
+        }}
+        presence, values, types = convert.perspective_inventory(record)
+        self.assertIn("viewer.side=string", types)
+        self.assertIn("viewer.role=string", types)
+        self.assertIn('viewer.side="redacted_or_unrecognized"', values)
+        self.assertIn('viewer.role="redacted_or_unrecognized"', values)
+        self.assertFalse(any("144576" in key or "987654" in key for key in values))
+
     def test_path_presence_distinguishes_missing_from_explicit_null(self):
         record = {"viewer": {"side": None}}
         self.assertEqual(convert.get_path_observation(record, "viewer.side"), (True, None))
