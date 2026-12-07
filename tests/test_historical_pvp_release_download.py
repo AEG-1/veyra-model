@@ -234,29 +234,78 @@ class DownloadReleaseTests(unittest.TestCase):
 
     def test_public_get_request_never_adds_an_authorization_header(self):
         url = "https://api.github.com/repos/example/repository"
+
+        class FakeOpener:
+            def __init__(self):
+                self.request = None
+
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                return FakeResponse(b"ok", request.full_url)
+
+        fake_opener = FakeOpener()
         with patch.object(
             download_release.urllib.request,
-            "urlopen",
-            return_value=FakeResponse(b"ok", url),
-        ) as urlopen:
+            "build_opener",
+            return_value=fake_opener,
+        ) as build_opener:
             with download_release.request(url) as response:
                 self.assertEqual(response.read(), b"ok")
 
-        request = urlopen.call_args.args[0]
-        self.assertIsNone(request.get_header("Authorization"))
-        self.assertEqual(request.get_header("User-agent"), download_release.USER_AGENT)
+        self.assertEqual(
+            build_opener.call_args.args[0].__class__,
+            download_release.AllowlistedRedirectHandler,
+        )
+        self.assertEqual(fake_opener.timeout, 60)
+        self.assertIsNotNone(fake_opener.request)
+        self.assertIsNone(fake_opener.request.get_header("Authorization"))
+        self.assertEqual(fake_opener.request.get_header("User-agent"), download_release.USER_AGENT)
 
-    def test_request_rejects_untrusted_hosts_and_redirects(self):
+    def test_request_rejects_untrusted_hosts_and_redirects_before_following(self):
         with self.assertRaisesRegex(ValueError, "allowed HTTPS host"):
             download_release.request("https://example.test/public-release")
 
-        with patch.object(
-            download_release.urllib.request,
-            "urlopen",
-            return_value=FakeResponse(b"ok", "https://example.test/redirected"),
+        handler = download_release.AllowlistedRedirectHandler()
+        original = download_release.urllib.request.Request(
+            "https://api.github.com/repos/example/repository"
+        )
+        with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
+            handler.redirect_request(
+                original,
+                FakeResponse(b""),
+                302,
+                "Found",
+                {},
+                "https://example.test/redirected",
+            )
+
+        allowed = handler.redirect_request(
+            original,
+            FakeResponse(b""),
+            302,
+            "Found",
+            {},
+            "https://release-assets.githubusercontent.com/asset",
+        )
+        self.assertEqual(
+            allowed.full_url,
+            "https://release-assets.githubusercontent.com/asset",
+        )
+
+    def test_redirect_rejects_nonstandard_ports_and_url_credentials(self):
+        handler = download_release.AllowlistedRedirectHandler()
+        original = download_release.urllib.request.Request("https://api.github.com/start")
+        for target in (
+            "https://release-assets.githubusercontent.com:444/asset",
+            "https://user:password@release-assets.githubusercontent.com/asset",
+            "http://release-assets.githubusercontent.com/asset",
         ):
-            with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
-                download_release.request("https://api.github.com/repos/example/repository")
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
+                    handler.redirect_request(
+                        original, FakeResponse(b""), 302, "Found", {}, target
+                    )
 
     def test_rejects_missing_null_malformed_and_mismatched_server_digest_for_sha256sums(self):
         cases = [

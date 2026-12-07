@@ -30,17 +30,46 @@ ALLOWED_REDIRECT_HOSTS = {
 }
 
 
-def request(url: str):
-    """Make an unauthenticated HTTPS GET and reject unexpected redirect hosts."""
+def validate_allowed_https_url(url: str, *, redirect: bool = False) -> None:
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_REDIRECT_HOSTS:
+    try:
+        valid_port = parsed.port in (None, 443)
+    except ValueError:
+        valid_port = False
+    valid = (
+        parsed.scheme == "https"
+        and parsed.hostname in ALLOWED_REDIRECT_HOSTS
+        and parsed.username is None
+        and parsed.password is None
+        and valid_port
+    )
+    if not valid:
+        if redirect:
+            raise ValueError("Public release request redirected to an unexpected host")
         raise ValueError("Public release requests must use an allowed HTTPS host")
+
+
+class AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject untrusted redirect targets before urllib issues the follow-up GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        validate_allowed_https_url(target, redirect=True)
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def request(url: str):
+    """Make an unauthenticated HTTPS GET with pre-follow redirect validation."""
+    validate_allowed_https_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    response = urllib.request.urlopen(req, timeout=60)
-    final = urllib.parse.urlparse(response.geturl())
-    if final.scheme != "https" or final.hostname not in ALLOWED_REDIRECT_HOSTS:
+    opener = urllib.request.build_opener(AllowlistedRedirectHandler())
+    response = opener.open(req, timeout=60)
+    # Defense in depth: the redirect handler enforces this before each hop.
+    try:
+        validate_allowed_https_url(response.geturl(), redirect=True)
+    except ValueError:
         response.close()
-        raise ValueError("Public release request redirected to an unexpected host")
+        raise
     return response
 
 
