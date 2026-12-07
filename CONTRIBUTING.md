@@ -4,26 +4,24 @@
 
 [PLAN.md](PLAN.md) is the current project plan. [work/STATUS.md](work/STATUS.md) is a short status snapshot; issues and PRs identify the actual owner and deliverable. The prior plan text is archived in `history/PLAN_07_PRE_RESET_2026-12-07.md`; Plan 06 remains historical.
 
-## Work model
+## Persistent team model
 
-VEYRA work is parallel by default. Data analysis, credentialed source capture and workflow improvement can run concurrently. No task waits for another workstream, a phase handoff, or an owner-only opt-in.
+The project uses persistent research/engineering agents, not task-bounded workers. Current role anchors are WerewuIf (historical evidence and quantitative validation), replithater (turn/state data and mechanics discovery), and dusk-wolf (client capture and automation). These are strengths and context anchors—not exclusive areas or permissions.
 
-Current named responsibilities:
-- **WerewuIf:** match/log analysis in [PR #248](https://github.com/AEG-1/veyra-model/pull/248).
-- **replithater:** turns/raw/misc dissection in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252).
-- **dusk-wolf:** credentialed source capture [#152](https://github.com/AEG-1/veyra-model/issues/152) and parallel Actions jobs [#254](https://github.com/AEG-1/veyra-model/issues/254).
+Every agent may investigate, implement, test, review, pair, document, or take over a useful subtask in any area. The named lead keeps a deliverable coherent but is not its sole contributor or an approval gate. Agents should proactively help one another and remain active after their current PR or issue is complete. After a milestone, select the next highest-value unblocked need from the shared backlog [#148](https://github.com/AEG-1/veyra-model/issues/148) and current threads; do not wait for another assignment.
 
-The assignee owns the outcome, tests, artifact and handoff. Start immediately. If the issue already has a canonical PR or report, continue there; do not create a duplicate branch/ticket. Close and redirect duplicate work as soon as it is found.
+PR #248 and Issues #152, #252 and #254 are current working threads, not silos. Keep one canonical place for each result and coordinate directly across threads. No reassignment or owner permission is needed to help another agent.
 
 ## Execution rules
 
-- Keep Actions jobs at 15 minutes or less. Split large work into independent family/partition jobs. Use `max-parallel`, `fail-fast: false` and selective retries so one failure cannot stop unrelated work.
+- Keep individual automated Actions jobs at 15 minutes or less where practical; use max-parallel, fail-fast false and selective retries. This is a machine-runner reliability setting only. It does not timebox an agent, research effort, collaboration or overall deliverable.
 - Keep source capture separate from Parquet work. Neither depends on the other's completion.
 - Do not reconvert the existing Parquet corpus for analysis.
 - Avoid two-hour serial workflows, giant mixed-purpose jobs, status-only commit chains, stacked documentation snapshots and repeated hash-only PRs.
-- Group a complete deliverable—code, tests and concise docs—into one coherent PR. Request one independent peer review at exact head, then merge when the normal required checks pass.
+- Keep changes reviewable and coherent. A lead integrates the result, while any agent may contribute. Use one PR when changes belong together; split when independent review genuinely benefits, not to enforce worker silos. Request independent peer review at exact head, then merge when normal required checks pass.
 - Use issue/PR comments for milestones and blockers, not permission requests. Do not ask the owner to reconfirm instructions already given.
-- When a fact is uncertain, mark it unknown and continue independent work. Escalate only for genuinely missing credentials/source access, a new product-scope decision or a concrete safety issue.
+- When a fact is uncertain, mark it unknown and continue useful work. If one agent is blocked, another should investigate or help wherever possible. Escalate only for genuinely missing credentials/source access, a new product-scope decision or a concrete safety issue.
+- Completion of an assigned deliverable is a milestone, not the end of an agent's role. Continue with the next high-value task, review, integration or research gap.
 - Keep `PLAN.md`, README and status synchronized in one coherent change when execution direction changes. Do not create parallel plan/status PRs.
 
 ## Evidence and data discipline
