@@ -56,23 +56,47 @@ function run() {
     fs.writeFileSync(path.join(root, 'history', 'PLAN_06_LOCKED.md'), predecessor);
     const manifestPath = path.join(root, 'work', 'CURRENT_ENGINE.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+    // A valid digest for a different repository file must not stand in for PLAN.md.
+    const alternate = '# Alternate in-repository file\n';
+    fs.writeFileSync(path.join(root, 'README.md'), alternate);
+    manifest.plan.path = 'README.md';
+    manifest.plan.sha256 = digest(alternate);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    result = verifySourceIntegrity(root);
+    assert.ok(result.failures.some(row => row.id === 'work/CURRENT_ENGINE.json.plan.path'
+      && row.reason === 'unexpected_plan_path'));
+
+    // The preserved predecessor path is pinned independently.
+    manifest.plan.path = 'PLAN.md';
+    manifest.plan.sha256 = digest(plan);
+    manifest.plan.predecessor.path = 'README.md';
+    manifest.plan.predecessor.priorSha256 = digest(alternate);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    result = verifySourceIntegrity(root);
+    assert.ok(result.failures.some(row =>
+      row.id === 'work/CURRENT_ENGINE.json.plan.predecessor.path'
+      && row.reason === 'unexpected_predecessor_path'));
+
+    // Noncanonical traversal is rejected before any alternate path is read.
     manifest.plan.path = '../PLAN.md';
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     result = verifySourceIntegrity(root);
-    assert.ok(result.failures.some(row => row.id === '../PLAN.md'
-      && row.reason === 'invalid_repository_relative_path'));
+    assert.ok(result.failures.some(row => row.id === 'work/CURRENT_ENGINE.json.plan.path'
+      && row.reason === 'unexpected_plan_path'));
 
-    // A lexically contained symlink must not permit reading an external file.
+    // A canonical PLAN.md symlink must not permit reading an external file.
     outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-plan-'));
-    const externalPlan = '# External plan fixture\\n';
+    const externalPlan = '# External plan fixture\n';
     const externalFile = path.join(outsideRoot, 'PLAN.md');
     fs.writeFileSync(externalFile, externalPlan);
-    fs.symlinkSync(externalFile, path.join(root, 'external-plan.md'));
-    manifest.plan.path = 'external-plan.md';
+    fs.rmSync(path.join(root, 'PLAN.md'));
+    fs.symlinkSync(externalFile, path.join(root, 'PLAN.md'));
+    manifest.plan.path = 'PLAN.md';
     manifest.plan.sha256 = digest(externalPlan);
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     result = verifySourceIntegrity(root);
-    assert.ok(result.failures.some(row => row.id === 'external-plan.md'
+    assert.ok(result.failures.some(row => row.id === 'PLAN.md'
       && row.reason === 'invalid_repository_relative_path'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
