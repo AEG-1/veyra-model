@@ -185,6 +185,12 @@ def audit_value_tree(
             component = safe_component(raw_key)
             is_dynamic_key = component == "{redacted_key}"
             child_path = f"{path}.{component}" if path else component
+            # Object keys are source text too: an email address, IP, URL,
+            # or embedded credential can be stored as a map key. Scan the raw
+            # key before replacing it with the redacted path component.
+            # Counts remain aggregate-only; the key itself is never emitted.
+            if isinstance(raw_key, str):
+                add_pattern_counts(raw_key, family, pattern_counts)
             category = key_category(str(raw_key), child_path)
             if category:
                 key_counts[(family, child_path, category)] += 1
@@ -367,6 +373,7 @@ def audit_raw_privacy(artifact_dir: Path) -> dict[str, Any]:
             "Heuristic privacy screening is not a proof of anonymity.",
             "Only sanitized field paths and aggregate counts are emitted; raw source values are never emitted.",
             "Participant labels and opaque identifiers require human distribution review.",
+            "Value-pattern counts include string leaves and raw JSON object-key text; counts are repeated occurrences, not unique people or values.",
             "This audit does not alter, redact, classify or rewrite Parquet rows.",
         ],
         "public_release_decision": "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
