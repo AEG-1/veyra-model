@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no credentialed dispatch or sanitized current-client artifact exists; continue only the authorized lobby-only read-only capture or attributable current game-side source/build review, and do not submit gameplay actions or alter settings. PR #203 merged to main at 4ea348aa936074fbb401f1f817d0ee91a4cc7ada; it adds fail-closed page-init guards for WebTransport, WebRTC, EventSource, sendBeacon, Worker and SharedWorker in the temporary read-only capture BrowserContext. Post-merge main validation #47820194110 passed Repository preflight and modular integrity/build/smoke; the legacy monolith suite was skipped because its source is absent. This does not dispatch a capture or satisfy Phase 1 evidence acceptance. Phase 2 is ACTIVE only for read-only Work Package A on the single parser branch/PR #155. The privacy-safe v1.0.3 baseline #47772985274 completed and its report exposed missing root ver/d.ver candidates; commit b517c733 fixes the candidate paths and fixtures, and pinned full-corpus run #47816824681 remains in progress. Inspect its actual report/manifest after completion; keep #155 Draft and do not start another full-corpus run while active. The dormant publisher guard was hardened and merged in PR #209 at 9b44f32925d043ac703aa33c156ca0aa7c318364: publication now requires closed Issue #148 to contain the exact source run ID/head SHA/parser manifest SHA-256/coverage-report SHA-256 acceptance receipt and rechecks it immediately before publishing. Issue #148 remains open; no Parquet release is published or authorized. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification, publication and production deferred. Phases 3–7 and historical Plan 06/WPR work remain deferred. Preserve historical branches and keep one accountable implementation branch per deliverable.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no credentialed dispatch or sanitized current-client artifact exists; continue only the authorized lobby-only read-only capture or attributable current game-side source/build review, and do not submit gameplay actions or alter settings. PR #203 merged to main at 4ea348aa936074fbb401f1f817d0ee91a4cc7ada; it adds fail-closed page-init guards for WebTransport, WebRTC, EventSource, sendBeacon, Worker and SharedWorker in the temporary read-only capture BrowserContext. Post-merge main validation #47820194110 passed Repository preflight and modular integrity/build/smoke; the legacy monolith suite was skipped because its source is absent. This does not dispatch a capture or satisfy Phase 1 evidence acceptance. Phase 2 is ACTIVE only for read-only Work Package A on the single parser branch/PR #155. The privacy-safe v1.0.3 baseline #47772985274 completed and its report exposed missing root ver/d.ver candidates; commit b517c733 fixes the candidate paths and fixtures, and pinned full-corpus run #47816824681 completed successfully on b517c733; its compact report/manifest have been inspected and the version split is recorded. Full Parquet row-level lineage and raw-field privacy review remain pending because the 633,949,429-byte temporary artifact exceeds the connected downloader's 512-MiB limit; keep #155 Draft, do not publish, and do not rerun the corpus. The dormant publisher guard was hardened and merged in PR #209 at 9b44f32925d043ac703aa33c156ca0aa7c318364: publication now requires closed Issue #148 to contain the exact source run ID/head SHA/parser manifest SHA-256/coverage-report SHA-256 acceptance receipt and rechecks it immediately before publishing. Issue #148 remains open; no Parquet release is published or authorized. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification, publication and production deferred. Phases 3–7 and historical Plan 06/WPR work remain deferred. Preserve historical branches and keep one accountable implementation branch per deliverable.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3425,7 +3425,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "privacy_safe_v1_0_3_baseline_reviewed_version_path_correction_in_progress_phase2_acceptance_pending",
+    "state": "privacy_safe_v1_0_3_replacement_run_complete_compact_report_reviewed_row_lineage_privacy_and_durable_distribution_pending_phase2_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3513,7 +3513,7 @@
       "acceptanceNote": "Archive identity, ZIP CRC and strict all-line parsing completed. All 7,581,330 source rows were classified as misc. Independent 1,280-row structural sampling found the outer {d,s} envelope and family shapes under d / d.state; this explains the root-classifier miss but is not a population-wide recount. Treat the converter output as diagnostic only; corrected full-corpus conversion remains deferred until Plan 07 Phases 0 and 1 are accepted."
     },
     "parquetOutputStorage": {
-      "state": "public_github_release_distribution_publisher_merged_pending_wp_a_acceptance",
+      "state": "temporary_github_actions_artifact_only_full_parquet_lineage_privacy_and_durable_distribution_review_pending",
       "publisherPullRequest": 166,
       "publisherMergeCommit": "757eadf01078f65cd62299d764ce20c0674190f1",
       "publisherWorkflow": ".github/workflows/publish-historical-pvp-dataset.yml",
@@ -3523,15 +3523,15 @@
       "assetCountLimit": 1000,
       "immutableReleaseTagExample": "historical-pvp-v1",
       "actualParquetReleasePublished": false,
-      "publishGate": "Publish only after Issue #148 Work Package A acceptance. Corrected conversion run #47743380686 has non-misc family counts but its perspective-stratified coverage report/manifest remain under independent review; no Parquet release is currently published.",
+      "publishGate": "PR #209 requires a closed Issue #148 receipt bound to exact source run/head/manifest/report hashes and revalidates before publishing; PR #211 requires complete timestamp observation accounting without inferred UTC. Issue #148 remains open; no public Parquet release is published or authorized.",
       "downloaderIntegrity": "Verify release asset byte sizes and SHA-256 before making local output directory available",
       "currentDiagnosticArtifact": {
-        "runId": 47743380686,
-        "artifactId": 16027888661,
-        "bytes": 633226512,
-        "sha256": "9aa76ffbdd8dd33db8a29fb741bb4adc2521b8b28ce756d4fb9ea206dc8f8cd6",
-        "expiresAt": "2027-01-06T03:59:38Z",
-        "role": "corrected full-corpus conversion diagnostic; coverage report review pending; temporary staging only; not accepted worker distribution"
+        "runId": 47816824681,
+        "artifactId": 16062205690,
+        "bytes": 633949429,
+        "sha256": "c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
+        "expiresAt": "2027-01-06T12:45:23Z",
+        "role": "latest privacy-safe v1.0.3 replacement output; full parquet is temporary staging; row-lineage and raw privacy review pending; not accepted worker distribution"
       },
       "previousDiagnosticArtifact": {
         "runId": 47737119808,
@@ -3540,6 +3540,14 @@
         "sha256": "146be36162ed805def12dbe8289687de3a59b1a453013af90836aadc4b42c826",
         "expiresAt": "2027-01-06T02:53:21Z",
         "role": "temporary diagnostic staging only; not accepted worker distribution"
+      },
+      "currentCompactReviewArtifact": {
+        "runId": 47816824681,
+        "artifactId": 16062205698,
+        "bytes": 92904,
+        "sha256": "3cc108229be7820ee59d0f57f4e551586c0316bbcca1a14a723481494bc4ee5f",
+        "expiresAt": "2027-01-06T12:45:32Z",
+        "role": "compact coverage report and manifest; independently inspected; not durable publication"
       }
     },
     "independentSchemaAudit": {
@@ -3675,9 +3683,124 @@
       "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47816824681",
       "workflowHeadSha": "b517c73391f62faa79464558abb8dbaeb3dc956a",
       "parserVersion": "1.0.3",
-      "status": "in_progress",
+      "status": "completed_success",
+      "archiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+      "compressedBytes": 502170934,
+      "expandedBytesRead": 9995754059,
+      "crcVerifiedMembers": 20,
+      "totalMembers": 20,
+      "ndjsonShards": 20,
+      "validRows": 7581330,
+      "blankLines": 0,
+      "malformedRows": 0,
+      "familyCounts": {
+        "logs": 7016751,
+        "matches": 29756,
+        "turns": 492520,
+        "raw": 42296,
+        "misc": 7
+      },
+      "versionsByFamily": {
+        "matches": {
+          "0.5.2.0": 10191,
+          "0.5.3.0": 19565
+        },
+        "misc": {
+          "0.5.3.0": 1
+        }
+      },
+      "versionObservationPaths": {
+        "matches": "d.ver",
+        "misc": "ver"
+      },
+      "versionSemantics": "observed_safe_allowlisted_labels_only; preserved by family; not current live version; not reconciled",
+      "timestampCoverageByFamily": {
+        "logs": {
+          "timezone_naive_unverified": 7016751
+        },
+        "matches": {
+          "absent": 29756
+        },
+        "turns": {
+          "numeric_unit_unverified": 492520
+        },
+        "raw": {
+          "numeric_unit_unverified": 42296
+        },
+        "misc": {
+          "absent": 2,
+          "numeric_unit_unverified": 5
+        }
+      },
+      "perspectiveKnown": {
+        "raw": {
+          "player": 56,
+          "spectator": 42240
+        }
+      },
+      "perspectiveUnknownFamilies": [
+        "logs",
+        "turns",
+        "matches",
+        "misc"
+      ],
+      "cursorCandidates": {
+        "logs": "d.logId",
+        "raw": "d.state.last_log_id",
+        "turns": "none",
+        "matches": "none"
+      },
+      "sourcePathCoverage": {
+        "logs": {
+          "d_src": 7016751
+        },
+        "matches": {
+          "d_src": 29756
+        },
+        "raw": {
+          "d_src": 30161,
+          "no_candidate_path": 12135
+        },
+        "turns": {
+          "no_candidate_path": 492520
+        }
+      },
+      "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
+      "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
+      "compactPrivacyScan": "no_dynamic_identifier_tokens_emails_uuids_or_credential_like_strings_detected; dynamic_keys_redacted; only type_state_aggregates",
+      "reportReviewStatus": "compact_coverage_report_and_manifest_inspected",
+      "fullParquetArtifact": {
+        "artifactId": 16062205690,
+        "name": "veyra-historical-pvp-v1",
+        "bytes": 633949429,
+        "zipSha256": "c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
+        "expiresAt": "2027-01-06T12:45:23Z",
+        "durable": false,
+        "rawSourceFieldsPresent": [
+          "version_raw",
+          "version_value_json",
+          "original_json"
+        ],
+        "rowLineageSchemaFields": [
+          "source_archive_sha256",
+          "source_shard",
+          "source_line_number",
+          "source_byte_offset",
+          "row_sha256"
+        ],
+        "independentAllRowLineageVerification": "pending_artifact_exceeds_connected_downloader_512_MiB_limit"
+      },
+      "compactReviewArtifact": {
+        "artifactId": 16062205698,
+        "name": "veyra-historical-pvp-coverage-review",
+        "bytes": 92904,
+        "zipSha256": "3cc108229be7820ee59d0f57f4e551586c0316bbcca1a14a723481494bc4ee5f",
+        "expiresAt": "2027-01-06T12:45:32Z",
+        "durable": false
+      },
       "phase2Acceptance": false,
-      "note": "Root ver and envelope d.ver candidate paths are covered by exact-head parser fixtures; inspect the real report and manifest after this run completes."
+      "publicationAuthorized": false,
+      "note": "Workflow completed and compact output inspected; this does not accept WP-A. Full Parquet row lineage and raw-field privacy review remain pending, and temporary Actions artifacts are not durable distribution."
     }
   },
   "validation": {
@@ -3704,6 +3827,17 @@
       "conclusion": "success",
       "headSha": "4b6bfc3253be8d3af276f30833daecbc72eadd95",
       "legacyMonolith": "skipped_source_absent"
+    },
+    "latestMainEngineValidationRun": {
+      "id": 47823303980,
+      "conclusion": "success",
+      "headSha": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30",
+      "legacyMonolith": "skipped_source_absent"
+    },
+    "latestMainPackagerTestRun": {
+      "id": 47823304053,
+      "conclusion": "success",
+      "headSha": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30"
     }
   },
   "phase1TransportGuard": {
