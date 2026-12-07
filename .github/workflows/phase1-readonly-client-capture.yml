@@ -1,6 +1,8 @@
 name: Phase 1 read-only authenticated client capture
 
 on:
+  push:
+    branches: [work/phase1-readonly-client-capture]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out the reviewed default branch
+      - name: Check out the reviewed source
         uses: actions/checkout@v4
 
       - name: Set up Node.js
@@ -24,16 +26,22 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check script syntax
+        run: node --check scripts/phase1/readonly-game-client-capture.mjs
+
+      - name: Verify capture safety contract (no credentials or network)
+        run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
+
       - name: Install isolated browser dependency
+        if: github.event_name == 'workflow_dispatch'
         run: npm install --no-save --no-package-lock playwright
 
       - name: Install Chromium
+        if: github.event_name == 'workflow_dispatch'
         run: npx playwright install --with-deps chromium
 
-      - name: Verify capture safety contract
-        run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
-
       - name: Capture minimized current-client evidence
+        if: github.event_name == 'workflow_dispatch'
         env:
           DEMONICSCANS_LOGIN_USER: \${{ secrets.DEMONICSCANS_LOGIN_USER }}
           DEMONICSCANS_LOGIN_PASSWORD: \${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
@@ -41,7 +49,7 @@ jobs:
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
       - name: Upload sanitized evidence only
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: veyra-phase1-readonly-capture
