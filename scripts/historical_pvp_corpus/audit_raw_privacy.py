@@ -69,7 +69,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-DYNAMIC_MAP_PARENTS = frozenset({"roster", "cls", "comps", "matchup", "skill", "live"})
+DYNAMIC_MAP_PARENTS = frozenset({"roster", "cls", "comps", "matchup", "skill", "live", "vs"})
 
 
 def dynamic_map_key(parent_path: str) -> bool:
