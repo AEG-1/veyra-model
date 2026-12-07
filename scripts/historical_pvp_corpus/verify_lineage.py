@@ -20,6 +20,8 @@ from typing import Any
 PINNED_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 PINNED_ARCHIVE_BYTES = 502170934
 PINNED_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
+PINNED_ARCHIVE_MEMBER_COUNT = 20
+PINNED_NDJSON_SHARD_COUNT = 20
 ROW_HASH_DEFINITION = "SHA-256 of UTF-8 source line bytes after removing CR/LF terminators"
 FAMILIES = ("logs", "matches", "turns", "raw", "misc")
 FAMILY_CODES = {name: index + 1 for index, name in enumerate(FAMILIES)}
@@ -64,7 +66,7 @@ def load_manifest(artifact_dir: Path, expected_manifest_sha256: str | None):
         raise LineageError("Manifest archive byte count differs from the pinned source")
     if archive.get("crc_verified") is not True:
         raise LineageError("Manifest does not attest complete ZIP CRC verification")
-    if archive.get("member_count") != 20 or archive.get("ndjson_shard_count") != 20:
+    if archive.get("member_count") != PINNED_ARCHIVE_MEMBER_COUNT or archive.get("ndjson_shard_count") != PINNED_NDJSON_SHARD_COUNT:
         raise LineageError("Pinned archive member/shard count is not 20")
     if archive.get("crc_verified_member_count") != archive.get("member_count"):
         raise LineageError("Not every ZIP member has a CRC receipt")
@@ -73,7 +75,7 @@ def load_manifest(artifact_dir: Path, expected_manifest_sha256: str | None):
         raise LineageError("Manifest row-hash definition is absent or unexpected")
 
     members = manifest.get("members")
-    if not isinstance(members, list) or len(members) != 20:
+    if not isinstance(members, list) or len(members) != PINNED_ARCHIVE_MEMBER_COUNT:
         raise LineageError("Manifest member inventory is incomplete")
     member_map: dict[str, dict[str, Any]] = {}
     for member in members:
