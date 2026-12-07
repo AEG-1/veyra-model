@@ -143,6 +143,19 @@ class PackageReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "timestamp source/type/status observations"):
                 package.validate_corpus(root)
 
+    def test_rejects_boolean_timestamp_observation_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            manifest = self.build_source(root)
+            # bool is a subclass of int in Python; a one-row family must not
+            # accept true as the numeric observation count 1.
+            manifest["families"]["logs"]["timestamp_observations"] = {
+                "d.dt:string:nonempty_string:timezone_naive_unverified": True
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "timestamp source/type/status observations"):
+                package.validate_corpus(root)
+
     def test_rejects_all_misc_diagnostic_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "source"
