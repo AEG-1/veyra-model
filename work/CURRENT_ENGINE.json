@@ -15,8 +15,8 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "5d3318f5970c02be5281d1070d38e37f132adf28366424a6d1028d957a702b39",
-    "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; checked against SHA-256 test vector and existing main Plan pin",
+    "sha256": "38044167009f0aefaf899519202bc0d2cc78da70074d91bac926293998609dbc",
+    "sha256Status": "computed from exact PLAN.md UTF-8 bytes in this branch; verified against the previous pinned Plan hash before editing",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -139,7 +139,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Run the three parallel workstreams: Parquet dissection (#148; family tasks #251-#253), credentialed client-source capture (#152), and bounded parallel Actions jobs (#254). No workstream waits for another; no Parquet reconversion.",
+  "nextWorkItem": "Advance the four assigned deliverables concurrently: PR #248 (match/log analysis), Issue #252 (turns/raw/misc), Issue #152 (credentialed client capture), and Issue #254 (bounded Actions orchestration). Issue #148 is a parent evidence/distribution tracker only, not a fifth workstream. Reuse the existing Parquet artifact; do not reconvert.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1104,10 +1104,9 @@
     "completedRebaselineIssue": 150,
     "completedPhase0Issue": 169,
     "activeEvidenceIssues": [
-      148,
-      152,
       248,
       252,
+      152,
       254
     ],
     "repositoryGovernance": {
@@ -1137,15 +1136,6 @@
     ],
     "deferred": [],
     "parallelWorkstreams": [
-      {
-        "issue": 148,
-        "work": "historical Parquet dissection parent",
-        "workers": [
-          "WerewuIf",
-          "replithater"
-        ],
-        "status": "active"
-      },
       {
         "issue": 248,
         "work": "match and combat-log analysis",
@@ -1209,7 +1199,11 @@
         "status": "closed_unmerged_redundant_privacy_status_sync"
       }
     ],
-    "parallelExecutionRule": "all listed workstreams start and proceed concurrently; the list is not an execution order or dependency chain"
+    "parallelExecutionRule": "all listed workstreams start and proceed concurrently; the list is not an execution order or dependency chain",
+    "parentTracker": {
+      "issue": 148,
+      "purpose": "Historical Parquet evidence and distribution tracker; not a separate worker assignment or execution lane."
+    }
   },
   "phase1Progress": {
     "actionDomainMatrix": {
