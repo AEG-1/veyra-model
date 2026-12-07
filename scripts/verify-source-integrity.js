@@ -5,6 +5,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
+const ACTIVE_PLAN_PATH = 'PLAN.md';
+const PREDECESSOR_PLAN_PATH = 'history/PLAN_06_LOCKED.md';
 
 function sha256(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
@@ -122,18 +124,35 @@ function verifySourceIntegrity(repositoryRoot = DEFAULT_ROOT) {
     if (!manifest.plan) {
       failures.push({ id: 'work/CURRENT_ENGINE.json.plan', reason: 'missing_plan_identity' });
     } else {
-      verifyFileIdentity(root, failures, {
-        id: manifest.plan.path || 'PLAN.md',
-        relativePath: manifest.plan.path,
-        expectedSha256: manifest.plan.sha256
-      });
+      if (manifest.plan.path !== ACTIVE_PLAN_PATH) {
+        failures.push({
+          id: 'work/CURRENT_ENGINE.json.plan.path',
+          reason: 'unexpected_plan_path',
+          expectedPath: ACTIVE_PLAN_PATH,
+          actualPath: manifest.plan.path
+        });
+      } else {
+        verifyFileIdentity(root, failures, {
+          id: ACTIVE_PLAN_PATH,
+          relativePath: ACTIVE_PLAN_PATH,
+          expectedSha256: manifest.plan.sha256
+        });
+      }
+
       const predecessor = manifest.plan.predecessor;
       if (!predecessor) {
         failures.push({ id: 'work/CURRENT_ENGINE.json.plan.predecessor', reason: 'missing_predecessor_identity' });
+      } else if (predecessor.path !== PREDECESSOR_PLAN_PATH) {
+        failures.push({
+          id: 'work/CURRENT_ENGINE.json.plan.predecessor.path',
+          reason: 'unexpected_predecessor_path',
+          expectedPath: PREDECESSOR_PLAN_PATH,
+          actualPath: predecessor.path
+        });
       } else {
         verifyFileIdentity(root, failures, {
-          id: predecessor.path || 'history/PLAN_06_LOCKED.md',
-          relativePath: predecessor.path,
+          id: PREDECESSOR_PLAN_PATH,
+          relativePath: PREDECESSOR_PLAN_PATH,
           expectedSha256: predecessor.priorSha256
         });
       }
