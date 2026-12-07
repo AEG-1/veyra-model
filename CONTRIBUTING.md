@@ -2,7 +2,7 @@
 
 ## Plan and authority
 
-The owner has initiated a controlled successor rebaseline. The root [PLAN.md](PLAN.md) is Operating Plan 07, the owner-directed active successor baseline. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim as historical context. Do not resume the old Plan 06 Tier 0/1 sequence merely because an old PR or CI job passes.
+The owner has adopted the controlled successor rebaseline. The root [PLAN.md](PLAN.md) is Operating Plan 07, the owner-directed active successor baseline. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim as historical context. Do not resume the old Plan 06 Tier 0/1 sequence merely because an old PR or CI job passes.
 
 [work/STATUS.md](work/STATUS.md) is the single shared queue. [docs/PRODUCT_REALITY_AND_OBSERVABILITY.md](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) is the common field/perspective/source map. Issues and PRs carry implementation ownership and review, not competing roadmaps.
 
