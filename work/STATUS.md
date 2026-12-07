@@ -2,13 +2,13 @@
 
 **Active authority:** [Operating Plan 07](../PLAN.md), owner-directed successor merged to `main` as `15ff28775c6c812048d9088a1ab0ed712f3b301d`.  
 **Plan SHA-256:** `8f665bcb6e52316c210c3131b3d846fd4f89c9b0943af07c05d0e35bc39c308e`.  
-**Historical predecessor:** [Plan 06, preserved verbatim](../history/PLAN_06_LOCKED.md), prior SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.  
+**Historical predecessor:** [Plan 06, preserved verbatim](../history/PLAN_06_LOCKED.md), prior SHA-256 `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`.  
 **Rebaseline PR:** [#151](https://github.com/AEG-1/veyra-model/pull/151), merged.  
 **Plan 07 post-merge CI:** [run #47725765341](https://github.com/AEG-1/veyra-model/actions/runs/47725765341) passed on merge commit; manifest update [run #47725828736](https://github.com/AEG-1/veyra-model/actions/runs/47725828736) also passed.
 
 ## Historical corpus storage blocker
 
-The original `ezyZip.zip` (502,170,934 bytes; SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`; 9,995,754,059 expanded bytes) remains in the current ChatGPT working storage only. It is **not yet hosted in a durable team-shared location**, so collaborators cannot retrieve it from this repo's manifest alone. Do not treat the description, hash or local sandbox link as a shared backup. Upload the unchanged original to a shared object store, create a contributor-accessible download link, verify a complete download and matching SHA-256, then record that exact URI here and in Issue #148. Do not delete the local copy until remote verification succeeds.
+The original `ezyZip.zip` (502,170,934 bytes; SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053`; 9,995,754,059 expanded bytes) remains in the current ChatGPT working storage only. It is **not yet hosted in a durable team-shared location**, so collaborators cannot retrieve it from this repo's manifest alone. Do not treat the description, hash or local sandbox link as a shared backup. Upload the unchanged original to a shared object store, create a contributor-accessible download link, verify a complete download and matching SHA-256, then record that exact URI here and in Issue #148. Do not delete the local copy until remote verification succeeds.
 
 ## Active work queue
 
@@ -34,7 +34,7 @@ Contributor review found that the registered smoke tests do not behaviorally exe
 
 ## Preserved engineering baseline
 
-- R508 historical cumulative Engine baseline: 12,785,202 bytes; SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
+- R508 historical cumulative Engine baseline: 12,785,202 bytes; SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`.
 - 74 registered modular source modules remain on `main`; the browser decision kernel is not by itself a complete userscript/host runtime.
 - Existing R509–R545 provider, scheduler and skill-audit work remains historical implementation/evidence. Its Tier 1 assumed loadouts and limited sibling proofs are not upgraded by this reset.
 - CI run #47725765341 and #47725828736 passed repository preflight, all registered source/data hashes, deterministic builds, output hashes/syntax, modular smoke/equivalence and fail-closed release checks. The legacy monolith suite was skipped because the source is not in the repository.
