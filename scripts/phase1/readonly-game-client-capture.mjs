@@ -65,6 +65,26 @@ function typeName(value) {
   return typeof value;
 }
 
+const KEYED_MAP_CONTAINERS = new Set([
+  'players', 'roster', 'members', 'users', 'opponents', 'allies',
+  'characters', 'inventory', 'players_by_num', 'players_by_id',
+  'members_by_id', 'users_by_id', 'participants_by_id', 'accounts_by_id',
+  'units_by_id', 'by_user_id', 'by_match_id', 'by_id'
+]);
+
+function safeShapeKey(key, parentPath) {
+  const value = String(key);
+  const parent = String(parentPath || '').split('.').at(-1);
+  const dynamicIdentifier =
+    /^\d+$/.test(value) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ||
+    /^[A-Za-z0-9_-]{32,}$/.test(value) ||
+    value.includes('@') ||
+    value.length > 80;
+  if (dynamicIdentifier || KEYED_MAP_CONTAINERS.has(parent)) return '[dynamic-key]';
+  return value.replace(/\d{6,}/g, '[ID]').slice(0, 96);
+}
+
 function costClass(value) {
   if (value === null) return 'null';
   if (typeof value === 'number') return value === 0 ? 'explicit_zero' : 'nonzero_number';
@@ -94,8 +114,7 @@ export function summarizeJsonShape(value) {
       const entries = Object.entries(current);
       if (entries.length === 0) paths.push(currentPath + ':empty_object');
       for (const [key, child] of entries) {
-        const dynamicMap = /(?:^|\.)(?:players?|roster|teams?|members?|users?|opponents?|allies|characters?|inventory)(?:\.|$)/i.test(currentPath);
-        const safeKey = dynamicMap || /^\d+$/.test(key) || key.includes('@') ? '[dynamic-key]' : key.replace(/\d{6,}/g, '[ID]');
+        const safeKey = safeShapeKey(key, currentPath);
         const childPath = currentPath ? currentPath + '.' + safeKey : safeKey;
         paths.push(childPath + ':' + typeName(child));
         if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) {
