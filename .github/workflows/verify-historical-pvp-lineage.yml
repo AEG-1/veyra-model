@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   verify-lineage:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/work/wp-a-lineage-verification')
     name: Verify every Parquet row against its pinned source line
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -62,11 +62,28 @@ jobs:
             --source-head-sha b517c73391f62faa79464558abb8dbaeb3dc956a \
             --output "${{ runner.temp }}/lineage-review.json"
 
+      - name: Audit raw Parquet columns for privacy-sensitive fields
+        run: |
+          python scripts/historical_pvp_corpus/audit_raw_privacy.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output "${{ runner.temp }}/privacy-review.json" \
+            --source-run-id 47816824681 \
+            --source-head-sha b517c73391f62faa79464558abb8dbaeb3dc956a
+
       - name: Upload compact row-lineage receipt
         uses: actions/upload-artifact@v4
         with:
           name: veyra-historical-pvp-lineage-review
           path: ${{ runner.temp }}/lineage-review.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+
+      - name: Upload compact raw-field privacy receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-historical-pvp-privacy-review
+          path: ${{ runner.temp }}/privacy-review.json
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
@@ -83,7 +100,9 @@ jobs:
           python-version: "3.11"
       - name: Install pinned Parquet reader
         run: python -m pip install pyarrow==18.1.0
-      - name: Compile verifier and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py tests/test_historical_pvp_lineage.py
+      - name: Compile verifiers and tests
+        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py
       - name: Run synthetic lineage tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_lineage.py" -v
+      - name: Run synthetic raw-field privacy tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_privacy.py" -v
