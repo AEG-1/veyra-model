@@ -306,7 +306,11 @@ export function summarizeJsonShape(value) {
   }
 
   function visit(current, currentPath, depth) {
-    if (paths.size >= MAX_SHAPE_PATHS || nodesVisited >= MAX_SHAPE_NODES) return;
+    if (paths.size >= MAX_SHAPE_PATHS) return;
+    if (nodesVisited >= MAX_SHAPE_NODES) {
+      addPath('$:node_sample_truncated');
+      return;
+    }
     nodesVisited += 1;
 
     if (depth < 0) {
@@ -935,6 +939,15 @@ async function runSelfTest() {
   const wideObjectShape = summarizeJsonShape(wideObject);
   assert.ok(wideObjectShape.includes('$:node_sample_truncated'), 'wide objects must stop at the global node budget');
   assert.ok(!wideObjectShape.some((entry) => /unlisted_sensitive_field|private_value_/.test(entry)), 'wide-object schema union must not retain unapproved keys or values');
+
+  const boundaryBudgetObject = Object.fromEntries([
+    ...Array.from({ length: 1998 }, (_, index) => ['unlisted_prefix_' + index, 'private_value']),
+    ['unlisted_final_container', { side: 'not-scanned' }]
+  ]);
+  const boundaryBudgetShape = summarizeJsonShape(boundaryBudgetObject);
+  assert.ok(boundaryBudgetShape.includes('$:node_sample_truncated'), 'nested values blocked at the node boundary must emit a truncation marker');
+  assert.ok(!boundaryBudgetShape.includes('$.*.side:string'), 'nested values beyond the node budget must not be traversed');
+  assert.ok(!boundaryBudgetShape.some((entry) => /unlisted_prefix|unlisted_final_container|private_value|not-scanned/.test(entry)), 'boundary truncation must not retain unapproved keys or values');
 
   const signals = detectScriptSignals(
     'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
