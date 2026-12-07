@@ -1,4 +1,4 @@
-name: Phase 1 read-only authenticated client capture
+name: Phase 1 read-only lobby-first client capture
 
 on:
   push:
@@ -51,7 +51,7 @@ jobs:
   readonly-capture:
     needs: capture-safety
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.run_attempt == 1) && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && (github.event_name == 'push' || inputs.capture_battle_page != true)))
-    name: Read-only current-client evidence capture
+    name: Read-only lobby-first current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -71,10 +71,8 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Capture minimized current-client evidence
+      - name: Capture minimized lobby-first current-client evidence
         env:
-          DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
-          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
           VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
           VEYRA_CAPTURE_BATTLE_PAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_battle_page == true }}
         run: node scripts/phase1/readonly-game-client-capture.mjs
