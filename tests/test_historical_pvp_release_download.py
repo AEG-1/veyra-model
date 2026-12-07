@@ -23,6 +23,13 @@ def sha256_bytes(value: bytes) -> str:
 
 
 class FakeResponse(io.BytesIO):
+    def __init__(self, content: bytes, url: str):
+        super().__init__(content)
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
     def __enter__(self):
         return self
 
@@ -33,35 +40,81 @@ class FakeResponse(io.BytesIO):
 class DownloadReleaseTests(unittest.TestCase):
     def setUp(self):
         self.tag = "test-release-v1"
-        self.readme = b"# VEYRA historical PvP dataset\n"
+        self.source_run_id = 123456
+        self.source_head_sha = "c" * 40
+        self.readme = (
+            "# VEYRA historical PvP dataset\n\n"
+            f"- Release: {self.tag}\n"
+            f"- Source archive SHA-256: {download_release.PINNED_SOURCE_ARCHIVE_SHA256}\n"
+            f"- Full-corpus workflow run: {self.source_run_id}\n"
+            f"- Parser/workflow commit: {self.source_head_sha}\n"
+            "- Total valid rows: 4\n"
+        ).encode("utf-8")
+
         self.payloads = {
-            "manifest.json": b'{"schema":"test-parser-manifest"}\n',
-            "coverage_report.md": b"# Coverage report\n",
+            "coverage_report.md": b"# Perspective-stratified field coverage\nspectator player unknown\n",
             "malformed_rows.jsonl": b"",
             "matches-part-00000.parquet": b"PAR1-test-parquet-payload-PAREND",
         }
-        self.distribution_assets = []
-        for name, payload in self.payloads.items():
-            if name.endswith(".parquet"):
-                relative = f"parquet/matches/{name}"
-            else:
-                relative = f"metadata/{name}"
-            self.distribution_assets.append({
-                "name": name,
-                "path": relative,
-                "kind": "parquet_part" if name.endswith(".parquet") else "metadata",
-                "bytes": len(payload),
-                "sha256": sha256_bytes(payload),
-            })
+        self.parser_manifest = {
+            "schema": "veyra.historical_pvp_corpus_manifest.v1",
+            "archive": {
+                "sha256": download_release.PINNED_SOURCE_ARCHIVE_SHA256,
+                "crc_verified": True,
+                "crc_verified_member_count": 20,
+                "member_count": 20,
+                "ndjson_shard_count": 20,
+            },
+            "totals": {"valid_rows": 4},
+            "coverage_report": {
+                "path": "coverage_report.md",
+                "sha256": sha256_bytes(self.payloads["coverage_report.md"]),
+            },
+        }
+        self.payloads["manifest.json"] = (
+            json.dumps(self.parser_manifest, sort_keys=True, indent=2) + "\n"
+        ).encode("utf-8")
 
+        self.distribution_assets = [
+            {
+                "name": "manifest.json",
+                "path": "metadata/manifest.json",
+                "kind": "parser_manifest",
+                "bytes": len(self.payloads["manifest.json"]),
+                "sha256": sha256_bytes(self.payloads["manifest.json"]),
+            },
+            {
+                "name": "coverage_report.md",
+                "path": "metadata/coverage_report.md",
+                "kind": "coverage_report",
+                "bytes": len(self.payloads["coverage_report.md"]),
+                "sha256": sha256_bytes(self.payloads["coverage_report.md"]),
+            },
+            {
+                "name": "malformed_rows.jsonl",
+                "path": "metadata/malformed_rows.jsonl",
+                "kind": "malformed_rows",
+                "bytes": len(self.payloads["malformed_rows.jsonl"]),
+                "sha256": sha256_bytes(self.payloads["malformed_rows.jsonl"]),
+            },
+            {
+                "name": "matches-part-00000.parquet",
+                "path": "parquet/matches/matches-part-00000.parquet",
+                "kind": "parquet_part",
+                "bytes": len(self.payloads["matches-part-00000.parquet"]),
+                "sha256": sha256_bytes(self.payloads["matches-part-00000.parquet"]),
+            },
+        ]
         self.distribution = {
             "schema": "veyra.historical_pvp_distribution_manifest.v1",
             "release_tag": self.tag,
             "repository": download_release.REPOSITORY,
-            "source_workflow_run_id": 123456,
-            "source_workflow_head_sha": "c" * 40,
-            "source_archive_sha256": "a" * 64,
-            "totals": {"valid_rows": 4},
+            "source_workflow_run_id": self.source_run_id,
+            "source_workflow_head_sha": self.source_head_sha,
+            "source_archive_sha256": download_release.PINNED_SOURCE_ARCHIVE_SHA256,
+            "source_manifest_sha256": sha256_bytes(self.payloads["manifest.json"]),
+            "source_coverage_report_sha256": sha256_bytes(self.payloads["coverage_report.md"]),
+            "totals": self.parser_manifest["totals"],
             "assets": self.distribution_assets,
         }
         self.distribution_bytes = (
@@ -89,17 +142,19 @@ class DownloadReleaseTests(unittest.TestCase):
             "https://api.github.com/repos/"
             f"{download_release.REPOSITORY}/releases/tags/{self.tag}"
         )
+        self.run_url = (
+            "https://api.github.com/repos/"
+            f"{download_release.REPOSITORY}/actions/runs/{self.source_run_id}"
+        )
         self.download_urls = {
-            name: (
-                "https://github.com/"
-                f"{download_release.REPOSITORY}/releases/download/{self.tag}/{name}"
-            )
+            name: download_release.expected_asset_url(self.tag, name)
             for name in self.asset_bytes
         }
         self.release = {
             "tag_name": self.tag,
             "draft": False,
             "published_at": "2026-12-07T00:00:00Z",
+            "target_commitish": self.source_head_sha,
             "html_url": (
                 f"https://github.com/{download_release.REPOSITORY}/releases/tag/{self.tag}"
             ),
@@ -112,8 +167,18 @@ class DownloadReleaseTests(unittest.TestCase):
                 for name, payload in self.asset_bytes.items()
             ],
         }
+        self.source_run = {
+            "id": self.source_run_id,
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": self.source_head_sha,
+            "path": download_release.SOURCE_WORKFLOW_PATH,
+            "event": "workflow_dispatch",
+            "head_branch": "work/plan07-historical-pvp-workpackage-a",
+        }
         self.responses = {
             self.api_url: json.dumps(self.release).encode("utf-8"),
+            self.run_url: json.dumps(self.source_run).encode("utf-8"),
             **{
                 self.download_urls[name]: payload
                 for name, payload in self.asset_bytes.items()
@@ -126,11 +191,11 @@ class DownloadReleaseTests(unittest.TestCase):
         def fake_request(url):
             if url not in response_map:
                 raise AssertionError(f"Unexpected public GET URL: {url}")
-            return FakeResponse(response_map[url])
+            return FakeResponse(response_map[url], url)
 
         return patch.object(download_release, "request", side_effect=fake_request)
 
-    def test_fetches_every_public_asset_without_credentials_and_writes_receipt(self):
+    def test_fetches_every_public_asset_and_binds_receipt_to_source_run(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "dataset"
             with self.install_responses():
@@ -143,7 +208,19 @@ class DownloadReleaseTests(unittest.TestCase):
                 receipt["verified_asset_bytes"],
                 sum(item["size"] for item in self.release["assets"]),
             )
-            self.assertEqual(receipt["source_workflow_run_id"], 123456)
+            self.assertEqual(receipt["source_workflow_run_id"], self.source_run_id)
+            self.assertEqual(receipt["source_workflow_event"], "workflow_dispatch")
+            self.assertEqual(
+                receipt["source_workflow_branch"],
+                "work/plan07-historical-pvp-workpackage-a",
+            )
+            self.assertEqual(receipt["source_workflow_head_sha"], self.source_head_sha)
+            self.assertEqual(
+                receipt["source_archive_sha256"],
+                download_release.PINNED_SOURCE_ARCHIVE_SHA256,
+            )
+            self.assertEqual(receipt["source_manifest_sha256"], self.distribution["source_manifest_sha256"])
+            self.assertEqual(receipt["source_coverage_report_sha256"], self.distribution["source_coverage_report_sha256"])
             self.assertEqual(receipt["valid_rows"], 4)
             self.assertTrue((output / "parquet/matches/matches-part-00000.parquet").is_file())
             self.assertTrue((output / "metadata/manifest.json").is_file())
@@ -153,24 +230,32 @@ class DownloadReleaseTests(unittest.TestCase):
                 (output / "metadata/SHA256SUMS").read_bytes(),
                 (output / "SHA256SUMS").read_bytes(),
             )
-            self.assertEqual(
-                {item["path"] for item in receipt["assets"]},
-                {"distribution_manifest.json", "SHA256SUMS", "README.md"}
-                | {item["path"] for item in self.distribution_assets},
-            )
 
     def test_public_get_request_never_adds_an_authorization_header(self):
+        url = "https://api.github.com/repos/example/repository"
         with patch.object(
             download_release.urllib.request,
             "urlopen",
-            return_value=FakeResponse(b"ok"),
+            return_value=FakeResponse(b"ok", url),
         ) as urlopen:
-            with download_release.request("https://example.test/public-release") as response:
+            with download_release.request(url) as response:
                 self.assertEqual(response.read(), b"ok")
 
         request = urlopen.call_args.args[0]
         self.assertIsNone(request.get_header("Authorization"))
         self.assertEqual(request.get_header("User-agent"), download_release.USER_AGENT)
+
+    def test_request_rejects_untrusted_hosts_and_redirects(self):
+        with self.assertRaisesRegex(ValueError, "allowed HTTPS host"):
+            download_release.request("https://example.test/public-release")
+
+        with patch.object(
+            download_release.urllib.request,
+            "urlopen",
+            return_value=FakeResponse(b"ok", "https://example.test/redirected"),
+        ):
+            with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
+                download_release.request("https://api.github.com/repos/example/repository")
 
     def test_rejects_draft_or_unpublished_release(self):
         for field, value in (("draft", True), ("published_at", None)):
@@ -186,15 +271,25 @@ class DownloadReleaseTests(unittest.TestCase):
                             download_release.fetch_release(self.tag, output)
                     self.assertFalse(output.exists())
 
+    def test_rejects_asset_url_bound_to_a_different_tag(self):
+        release = copy.deepcopy(self.release)
+        release["assets"][0]["browser_download_url"] = (
+            f"https://github.com/{download_release.REPOSITORY}/releases/download/other-tag/"
+            f"{release['assets'][0]['name']}"
+        )
+        responses = dict(self.responses)
+        responses[self.api_url] = json.dumps(release).encode("utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.install_responses(responses):
+                with self.assertRaisesRegex(ValueError, "exact release tag"):
+                    download_release.fetch_release(self.tag, Path(directory) / "dataset")
+
     def test_rejects_release_inventory_that_differs_from_distribution_manifest(self):
         release = copy.deepcopy(self.release)
         release["assets"].append({
             "name": "unexpected.txt",
             "size": 1,
-            "browser_download_url": (
-                f"https://github.com/{download_release.REPOSITORY}/releases/download/"
-                f"{self.tag}/unexpected.txt"
-            ),
+            "browser_download_url": download_release.expected_asset_url(self.tag, "unexpected.txt"),
         })
         responses = dict(self.responses)
         responses[self.api_url] = json.dumps(release).encode("utf-8")
@@ -219,6 +314,61 @@ class DownloadReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "SHA256SUMS inventory mismatch"):
                     download_release.fetch_release(self.tag, Path(directory) / "dataset")
 
+    def test_rejects_source_workflow_run_identity_mismatch(self):
+        for field, value in (
+            ("head_sha", "d" * 40),
+            ("conclusion", "failure"),
+            ("path", ".github/workflows/other.yml"),
+            ("event", "pull_request"),
+            ("head_branch", "work/plan06-stale-branch"),
+        ):
+            with self.subTest(field=field):
+                run = copy.deepcopy(self.source_run)
+                run[field] = value
+                responses = dict(self.responses)
+                responses[self.run_url] = json.dumps(run).encode("utf-8")
+                with tempfile.TemporaryDirectory() as directory:
+                    with self.install_responses(responses):
+                        with self.assertRaisesRegex(ValueError, "source workflow run does not match"):
+                            download_release.fetch_release(self.tag, Path(directory) / "dataset")
+
+    def test_rejects_release_target_commit_that_differs_from_source_head(self):
+        release = copy.deepcopy(self.release)
+        release["target_commitish"] = "d" * 40
+        responses = dict(self.responses)
+        responses[self.api_url] = json.dumps(release).encode("utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.install_responses(responses):
+                with self.assertRaisesRegex(ValueError, "target commit does not match"):
+                    download_release.fetch_release(self.tag, Path(directory) / "dataset")
+
+    def test_rejects_unpinned_source_archive_identity(self):
+        distribution = copy.deepcopy(self.distribution)
+        distribution["source_archive_sha256"] = "a" * 64
+        distribution_bytes = (
+            json.dumps(distribution, sort_keys=True, indent=2) + "\n"
+        ).encode("utf-8")
+        sums = dict(self.checksum_targets)
+        sums["distribution_manifest.json"] = distribution_bytes
+        sums_bytes = "".join(
+            f"{sha256_bytes(payload)}  {relative}\n"
+            for relative, payload in sorted(sums.items())
+        ).encode("utf-8")
+        release = copy.deepcopy(self.release)
+        for asset in release["assets"]:
+            if asset["name"] == "distribution_manifest.json":
+                asset["size"] = len(distribution_bytes)
+            elif asset["name"] == "SHA256SUMS":
+                asset["size"] = len(sums_bytes)
+        responses = dict(self.responses)
+        responses[self.api_url] = json.dumps(release).encode("utf-8")
+        responses[self.download_urls["distribution_manifest.json"]] = distribution_bytes
+        responses[self.download_urls["SHA256SUMS"]] = sums_bytes
+        with tempfile.TemporaryDirectory() as directory:
+            with self.install_responses(responses):
+                with self.assertRaisesRegex(ValueError, "does not match the pinned corpus"):
+                    download_release.fetch_release(self.tag, Path(directory) / "dataset")
+
     def test_rejects_path_traversal_in_distribution_manifest(self):
         distribution = copy.deepcopy(self.distribution)
         distribution["assets"][0]["path"] = "../escape.json"
@@ -235,6 +385,8 @@ class DownloadReleaseTests(unittest.TestCase):
         for asset in release["assets"]:
             if asset["name"] == "distribution_manifest.json":
                 asset["size"] = len(distribution_bytes)
+            elif asset["name"] == "SHA256SUMS":
+                asset["size"] = len(sums_bytes)
         responses = dict(self.responses)
         responses[self.api_url] = json.dumps(release).encode("utf-8")
         responses[self.download_urls["distribution_manifest.json"]] = distribution_bytes
