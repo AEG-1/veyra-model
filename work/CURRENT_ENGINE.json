@@ -4009,8 +4009,8 @@
       }
     },
     "sourceContentReview": {
-      "status": "archive_download_verified_source_zip_aggregation_in_progress",
-      "branch": "work/wp-a-lineage-verification",
+      "status": "source_zip_aggregation_in_progress_on_merged_head_manual_privacy_dispatch_ref_main",
+      "branch": "main",
       "parserVersion": "1.0.3",
       "parserCommit": "b517c73391f62faa79464558abb8dbaeb3dc956a",
       "sourceRunId": 47816824681,
@@ -4070,7 +4070,12 @@
       },
       "mergedMainCommitSha": "59794ac4c3aa199f7dde84de6a22356f878426ac",
       "mergedMainAt": "2026-12-07T16:34:51Z",
-      "mergedPR": 215
+      "mergedPR": 215,
+      "originalTriggerBranch": "work/wp-a-lineage-verification",
+      "originalTriggerBranchDeletedAfterMerge": true,
+      "canonicalManualPrivacyDispatchRef": "main",
+      "manualPrivacyWorkflowDispatchAvailable": true,
+      "manualPrivacyWorkflowDispatchDefaultVerifyLineage": false
     }
   },
   "validation": {
