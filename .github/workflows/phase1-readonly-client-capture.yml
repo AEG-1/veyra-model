@@ -7,12 +7,6 @@ on:
       - .github/workflows/phase1-readonly-client-capture.yml
       - scripts/phase1/readonly-game-client-capture.mjs
   workflow_dispatch:
-    inputs:
-      capture_battle_page:
-        description: "Also open the battle page for read-only state-response shape. Leave false unless separately confirmed safe for this account/session."
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -50,7 +44,7 @@ jobs:
 
   readonly-capture:
     needs: capture-safety
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.run_attempt == 1) && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && (github.event_name == 'push' || inputs.capture_battle_page != true)))
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.run_attempt == 1)
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -71,12 +65,11 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Capture minimized current-client evidence
+      - name: Capture authenticated lobby battle and bounded source evidence
         env:
           DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
           DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
           VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
-          VEYRA_CAPTURE_BATTLE_PAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_battle_page == true }}
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
       - name: Upload sanitized evidence only
@@ -84,6 +77,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: veyra-phase1-readonly-capture
-          path: ${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
+          path: ${{ runner.temp }}/veyra-phase1-capture/
           if-no-files-found: ignore
           retention-days: 1

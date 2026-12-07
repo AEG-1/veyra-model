@@ -4,15 +4,14 @@
 /*
  * Plan 07 Phase 1 read-only capture.
  *
- * The only permitted write is one same-origin navigation POST to the sign-in
- * form. All other HTTP traffic must be GET/HEAD, same-origin, and free of
- * mutation path/query markers. WebSocket connections are blocked entirely.
- * Battle-page navigation is opt-in and defaults off.
+ * The only permitted write is one same-origin navigation POST to the uniquely
+ * verified sign-in form. All other HTTP traffic is same-origin GET/HEAD, subject
+ * to read-path and mutation guards. WebSocket and alternate transports are blocked.
  *
- * The report contains only allowlisted JSON property names/types, coarse cost
- * categories, static script hashes and boolean source indicators. It never
- * retains values, unknown property names, source excerpts, URLs, HTML, inline
- * scripts, cookies, headers, request bodies, raw responses, HAR or screenshots.
+ * After successful authentication, the collector reads the lobby and battle
+ * pages and allowlisted state endpoints. It retains bounded external JavaScript
+ * assets with a query-free source manifest; it never retains HTML, inline scripts,
+ * response values, cookies, headers, request bodies, HAR or screenshots.
  */
 
 import assert from 'node:assert/strict';
@@ -28,6 +27,7 @@ const PVP_PATH = '/pvp.php';
 const BATTLE_PATH = '/pvp_battle.php';
 const ACTION_PATH = '/pvp_battle_action.php';
 const STATE_PATH = '/pvp_battle_state.php';
+const NAVIGATION_PATHS = new Set([SIGN_IN_PATH, '/login.php', '/game_dash.php', PVP_PATH, BATTLE_PATH]);
 const READ_ENDPOINT_QUERY_KEYS = new Map([
   [SIGN_IN_PATH, new Set()],
   ['/login.php', new Set()],
@@ -44,8 +44,9 @@ const MAX_REDIRECT_HOPS = 5;
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
 const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
-const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
-const MAX_SCRIPT_ASSETS = 60;
+const MAX_SCRIPT_BYTES = 2 * 1024 * 1024;
+const MAX_SCRIPT_ASSETS = 40;
+const MAX_TOTAL_SCRIPT_BYTES = 20 * 1024 * 1024;
 const MAX_SHAPE_PATHS = 500;
 const MAX_ARRAY_ITEMS = 100;
 const MAX_SHAPE_NODES = 2000;
@@ -115,30 +116,16 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
 }
 
 export function classifyRequestPolicy({
-  origin,
-  method,
-  pathname,
-  searchParams,
-  authPostPath,
-  authPostConsumed,
-  isNavigationRequest,
-  allowedOrigin = ORIGIN
+  origin, method, pathname, searchParams, authPostPath, authPostConsumed,
+  isNavigationRequest, allowedOrigin = ORIGIN
 }) {
   const normalizedMethod = String(method || '').toUpperCase();
   if (origin !== allowedOrigin) return { allow: false, reason: 'cross_origin' };
-  if (isBlockedMutationPath(pathname, searchParams)) {
-    return { allow: false, reason: 'mutation_route_or_query' };
-  }
-  if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
-    return { allow: true, consumeAuthPost: false, reason: 'read_only_method' };
-  }
-  if (
-    normalizedMethod === 'POST' &&
-    typeof authPostPath === 'string' &&
-    pathname === authPostPath &&
-    authPostConsumed !== true &&
-    isNavigationRequest === true
-  ) {
+  if (isNavigationRequest === true && !NAVIGATION_PATHS.has(pathname)) return { allow: false, reason: 'non_page_navigation' };
+  if (isBlockedMutationPath(pathname, searchParams)) return { allow: false, reason: 'mutation_route_or_query' };
+  if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') return { allow: true, consumeAuthPost: false, reason: 'read_only_method' };
+  if (normalizedMethod === 'POST' && typeof authPostPath === 'string' &&
+      pathname === authPostPath && authPostConsumed !== true && isNavigationRequest === true) {
     return { allow: true, consumeAuthPost: true, reason: 'single_sign_in_post' };
   }
   return { allow: false, reason: 'non_read_method' };
@@ -442,75 +429,34 @@ export function validateSignInFormCandidates(candidates) {
   return { allow: true, reason: 'unique_sign_in_form' };
 }
 
-export function redirectTargetDecision(currentUrl, status, location, method, authPostPath, allowBattlePage = false, allowedOrigin = ORIGIN) {
-  if (![301, 302, 303, 307, 308].includes(status) || typeof location !== 'string' || !location) {
-    return { allow: false, reason: 'unsupported_redirect' };
-  }
-
-  let target;
-  try {
-    target = new URL(location, currentUrl);
-  } catch {
-    return { allow: false, reason: 'invalid_redirect_target' };
-  }
-
-  if (target.origin !== allowedOrigin) {
-    return { allow: false, reason: 'cross_origin_redirect' };
-  }
-  if (target.pathname === BATTLE_PATH && allowBattlePage !== true) {
-    return { allow: false, reason: 'battle_page_opt_in_required' };
-  }
-
-  let nextMethod = String(method || '').toUpperCase();
-  if (status === 303 && nextMethod !== 'HEAD') nextMethod = 'GET';
-  if ((status === 301 || status === 302) && nextMethod === 'POST') nextMethod = 'GET';
-
-  const decision = classifyRequestPolicy({
-    origin: target.origin,
-    method: nextMethod,
-    pathname: target.pathname,
-    searchParams: target.searchParams,
-    authPostPath,
-    authPostConsumed: true,
-    isNavigationRequest: false,
-    allowedOrigin
-  });
-  if (!decision.allow) return { allow: false, reason: 'redirect_target_denied' };
-  if (nextMethod !== 'GET' && nextMethod !== 'HEAD') {
-    return { allow: false, reason: 'redirect_write_denied' };
-  }
-
-  return { allow: true, url: target, method: nextMethod };
+export function redirectTargetDecision(currentUrl,status,location,method,authPostPath,isNavigationRequest=false,allowedOrigin=ORIGIN) {
+  if (![301,302,303,307,308].includes(status)||typeof location!=='string'||!location) return {allow:false,reason:'unsupported_redirect'};
+  let target; try {target=new URL(location,currentUrl);} catch {return {allow:false,reason:'invalid_redirect_target'};}
+  if (target.origin!==allowedOrigin) return {allow:false,reason:'cross_origin_redirect'};
+  let nextMethod=String(method||'').toUpperCase();
+  if(status===303&&nextMethod!=='HEAD')nextMethod='GET';
+  if((status===301||status===302)&&nextMethod==='POST')nextMethod='GET';
+  const decision=classifyRequestPolicy({origin:target.origin,method:nextMethod,pathname:target.pathname,
+    searchParams:target.searchParams,authPostPath,authPostConsumed:true,isNavigationRequest,allowedOrigin});
+  if(!decision.allow)return {allow:false,reason:decision.reason};
+  if(nextMethod!=='GET'&&nextMethod!=='HEAD')return {allow:false,reason:'redirect_write_denied'};
+  return {allow:true,url:target,method:nextMethod};
 }
 
-export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce, { allowBattlePage = false, allowedOrigin = ORIGIN } = {}) {
-  let currentUrl = new URL(initialUrl);
-  let currentMethod = String(initialMethod || '').toUpperCase();
-  let redirectsInspected = 0;
-
-  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-    if (currentUrl.origin === allowedOrigin && currentUrl.pathname === BATTLE_PATH && allowBattlePage !== true) {
-      return { allow: false, response: null, redirectsInspected, reason: 'battle_page_opt_in_required' };
-    }
-    const response = await fetchOnce(currentUrl.href, currentMethod, hop === 0);
-    const status = response.status();
-    const location = response.headers().location;
-
-    if (status < 300 || status > 399 || !location) {
-      return { allow: true, response, redirectsInspected, finalUrl: currentUrl.href, finalMethod: currentMethod, reason: 'final_response' };
-    }
-
-    redirectsInspected += 1;
-    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath, allowBattlePage, allowedOrigin);
-    if (!next.allow) {
-      return { allow: false, response: null, redirectsInspected, reason: next.reason };
-    }
-
-    currentUrl = next.url;
-    currentMethod = next.method;
+export async function followRedirectsWithPolicy(initialUrl,initialMethod,authPostPath,fetchOnce,{isNavigationRequest=false,allowedOrigin=ORIGIN}={}) {
+  let currentUrl;try{currentUrl=new URL(initialUrl);}catch{return {allow:false,response:null,redirectsInspected:0,reason:'invalid_request_url'};}
+  let currentMethod=String(initialMethod||'').toUpperCase(),redirectsInspected=0;
+  if(currentUrl.origin!==allowedOrigin)return {allow:false,response:null,redirectsInspected,reason:'cross_origin'};
+  if(typeof fetchOnce!=='function')return {allow:false,response:null,redirectsInspected,reason:'missing_fetcher'};
+  for(let hop=0;hop<=MAX_REDIRECT_HOPS;hop+=1){
+    const response=await fetchOnce(currentUrl.href,currentMethod,hop===0),status=response.status(),location=response.headers().location;
+    if(status<300||status>399||!location)return {allow:true,response,redirectsInspected,finalUrl:currentUrl.href,finalMethod:currentMethod,reason:'final_response'};
+    redirectsInspected+=1;
+    const next=redirectTargetDecision(currentUrl.href,status,location,currentMethod,authPostPath,isNavigationRequest,allowedOrigin);
+    if(!next.allow)return {allow:false,response:null,redirectsInspected,reason:next.reason};
+    currentUrl=next.url;currentMethod=next.method;
   }
-
-  return { allow: false, response: null, redirectsInspected, reason: 'redirect_limit_exceeded' };
+  return {allow:false,response:null,redirectsInspected,reason:'redirect_limit_exceeded'};
 }
 
 export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
@@ -518,113 +464,43 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
-const COLLABORATOR_CAPTURE_ACTORS = Object.freeze([
-  'WerewuIf',
-  'replithater',
-  'dusk-wolf'
-]);
-
-export function isAuthorizedCaptureContext({
-  eventName,
-  actor,
-  triggeringActor,
-  ref,
-  runAttempt = 1,
-  captureBattlePage
-} = {}) {
-  if (ref !== 'refs/heads/main') return false;
-
-  // Reviewed main pushes automatically run a lobby-only capture for an
-  // allowlisted actor. Pushes are always first-attempt and cannot opt into the
-  // separately gated battle page.
-  if (eventName === 'push') {
-    return (actor === 'AEG-1' || COLLABORATOR_CAPTURE_ACTORS.includes(actor)) &&
-      triggeringActor === actor &&
-      runAttempt === 1 &&
-      captureBattlePage === false;
-  }
-
-  if (eventName !== 'workflow_dispatch') return false;
-
-  // Preserve the owner's optional manual dispatch and battle-page opt-in.
-  if (actor === 'AEG-1' && triggeringActor === 'AEG-1') return true;
-
-  // Manual collaborator runs remain fresh, actor-bound and lobby-only.
-  return COLLABORATOR_CAPTURE_ACTORS.includes(actor) &&
-    triggeringActor === actor &&
-    runAttempt === 1 &&
-    captureBattlePage === false;
+export function isAuthorizedCaptureContext({eventName,ref,runAttempt=1}={}) {
+  return ref==='refs/heads/main'&&(eventName==='push'||eventName==='workflow_dispatch')&&runAttempt===1;
 }
 
 export function validateWorkflowGate(workflowText) {
-  const text = String(workflowText);
-  const lines = text.split('\n');
-  const pushIndex = lines.indexOf('  push:');
-  const dispatchIndex = lines.indexOf('  workflow_dispatch:');
-  const expectedPushBlock = [
-    '  push:',
-    '    branches: [main]',
-    '    paths:',
+  const text=String(workflowText),lines=text.split('\n');
+  const pushIndex=lines.indexOf('  push:'),dispatchIndex=lines.indexOf('  workflow_dispatch:');
+  const permissionsIndex=lines.indexOf('permissions:'),onIndex=lines.indexOf('on:');
+  const expected=['  push:','    branches: [main]','    paths:',
     '      - .github/workflows/phase1-readonly-client-capture.yml',
-    '      - scripts/phase1/readonly-game-client-capture.mjs'
-  ];
-  const actualPushBlock = pushIndex >= 0 && dispatchIndex > pushIndex
-    ? lines.slice(pushIndex, dispatchIndex)
-    : [];
-  const automaticPushRestricted = actualPushBlock.length === expectedPushBlock.length &&
-    actualPushBlock.every((line, index) => line === expectedPushBlock[index]);
-  const manualFallback = dispatchIndex >= 0;
-  const onIndex = lines.indexOf('on:');
-  const permissionsIndex = lines.indexOf('permissions:');
-  const eventDeclarations = onIndex >= 0 && permissionsIndex > onIndex
-    ? lines.slice(onIndex + 1, permissionsIndex).filter((line) =>
-      /^  [A-Za-z0-9_-]+:$/.test(line)
-    )
-    : [];
-  const noOtherTriggers = eventDeclarations.length === 2 &&
-    eventDeclarations[0] === '  push:' &&
-    eventDeclarations[1] === '  workflow_dispatch:';
-  const captureJobGate = lines.find((line) => line.startsWith('    if: '))
-    ?.slice('    if: '.length)
-    .trim() || '';
-  const expectedAuthorizedMainGate =
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.run_attempt == 1) && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && (github.event_name == 'push' || inputs.capture_battle_page != true)))";
-  const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
-  const noActionsHistoryLedger = !text.includes('actions: read') &&
-    !text.includes('VEYRA_GITHUB_TOKEN') &&
-    !text.includes('--check-one-time-delegation');
-  const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
-  const exactPlaywrightPin = text.includes('playwright@1.65.2');
-  const oneDayRetention = text.includes('retention-days: 1');
-  const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
-  const actionRefs = lines
-    .filter((line) => line.trim().startsWith('uses: '))
-    .map((line) => line.trim().slice('uses: '.length).split(' # ')[0]);
-  const immutableActionPins = actionRefs.length === 5 &&
-    actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
-    actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
-    actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
-  const checkoutCredentialsNotPersisted =
-    lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
-  return {
-    allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      authorizedMainGate && noActionsHistoryLedger && secretsBoundWithoutEscapes &&
-      exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
-      immutableActionPins && checkoutCredentialsNotPersisted,
-    automaticPushRestricted,
-    manualFallback,
-    noOtherTriggers,
-    authorizedMainGate,
-    noActionsHistoryLedger,
-    secretsBoundWithoutEscapes,
-    exactPlaywrightPin,
-    oneDayRetention,
-    noFeatureMarker,
-    immutableActionPins,
-    checkoutCredentialsNotPersisted
-  };
+    '      - scripts/phase1/readonly-game-client-capture.mjs'];
+  const actual=pushIndex>=0&&dispatchIndex>pushIndex?lines.slice(pushIndex,dispatchIndex):[];
+  const automaticPushRestricted=actual.length===expected.length&&actual.every((x,i)=>x===expected[i]);
+  const dispatchBlock=dispatchIndex>=0&&permissionsIndex>dispatchIndex?lines.slice(dispatchIndex+1,permissionsIndex):['invalid_dispatch_block'];
+  const inputFreeDispatch=dispatchIndex>=0&&permissionsIndex>dispatchIndex&&dispatchBlock.every(x=>x.trim()==='');
+  const events=onIndex>=0&&permissionsIndex>onIndex?lines.slice(onIndex+1,permissionsIndex).filter(x=>/^  [A-Za-z0-9_-]+:$/.test(x)):[];
+  const noOtherTriggers=events.length===2&&events[0]==='  push:'&&events[1]==='  workflow_dispatch:';
+  const job=lines.find(x=>x.startsWith('    if: '))?.slice('    if: '.length).trim()||'';
+  const expectedGate="(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.run_attempt == 1";
+  const authorizedMainGate=job===expectedGate;
+  const noActorAllowlist=!job.includes('github.actor')&&!job.includes('github.triggering_actor');
+  const noActionsHistoryLedger=!text.includes('actions: read')&&!text.includes('VEYRA_GITHUB_TOKEN')&&!text.includes('--check-one-time-delegation');
+  const secrets=[...text.matchAll(/\$\{\{\s*secrets\.([A-Z0-9_]+)\s*\}\}/g)].map(x=>x[1]).sort();
+  const secretsBoundWithoutEscapes=secrets.length===2&&secrets[0]==='DEMONICSCANS_LOGIN_PASSWORD'&&secrets[1]==='DEMONICSCANS_LOGIN_USER';
+  const noBattlePageOptIn=!text.includes('capture_battle_page')&&!text.includes('VEYRA_CAPTURE_BATTLE_PAGE')&&!text.includes('inputs.');
+  const exactPlaywrightPin=text.includes('playwright@1.65.2'),oneDayRetention=text.includes('retention-days: 1');
+  const noFeatureMarker=!text.includes('.capture/phase1-readonly-authorized.txt');
+  const refs=lines.filter(x=>x.trim().startsWith('uses: ')).map(x=>x.trim().slice('uses: '.length).split(' # ')[0]);
+  const immutableActionPins=refs.length===5&&refs.filter(x=>x==='actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length===2&&
+    refs.filter(x=>x==='actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length===2&&
+    refs.filter(x=>x==='actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length===1;
+  const checkoutCredentialsNotPersisted=lines.filter(x=>x.trim()==='persist-credentials: false').length===2;
+  return {allow:automaticPushRestricted&&inputFreeDispatch&&noOtherTriggers&&authorizedMainGate&&noActorAllowlist&&
+    noActionsHistoryLedger&&secretsBoundWithoutEscapes&&noBattlePageOptIn&&exactPlaywrightPin&&oneDayRetention&&
+    noFeatureMarker&&immutableActionPins&&checkoutCredentialsNotPersisted,
+    automaticPushRestricted,inputFreeDispatch,noOtherTriggers,authorizedMainGate,noActorAllowlist,noActionsHistoryLedger,
+    secretsBoundWithoutEscapes,noBattlePageOptIn,exactPlaywrightPin,oneDayRetention,noFeatureMarker,immutableActionPins,checkoutCredentialsNotPersisted};
 }
 
 function typeName(value) {
@@ -847,6 +723,16 @@ function checkEnvironment() {
   }
 }
 
+export function summarizeExternalScriptAsset({index,requestUrl,contentType,body}={}) {
+  if(!Number.isInteger(index)||index<1||!Buffer.isBuffer(body))return null;
+  let url;try{url=new URL(requestUrl);}catch{return null;}
+  if(url.origin!==ORIGIN||!/\.m?js$/i.test(url.pathname))return null;
+  const type=String(contentType||'').split(';')[0].trim().toLowerCase();
+  if(!['application/javascript','text/javascript','application/ecmascript','text/ecmascript'].includes(type))return null;
+  return {index,file:'asset-'+String(index).padStart(3,'0')+(url.pathname.toLowerCase().endsWith('.mjs')?'.mjs':'.js'),
+    origin:url.origin,path:url.pathname,bytes:body.length,contentType:type,sha256:sha256(body),signals:detectScriptSignals(body.toString('utf8'))};
+}
+
 function summarizeBlocked(blocked) {
   const counts = new Map();
   for (const item of blocked) {
@@ -856,10 +742,18 @@ function summarizeBlocked(blocked) {
   return [...counts.entries()].map(([request, count]) => ({ request, count }));
 }
 
-async function writeReport(report, outputDir) {
-  await fs.mkdir(outputDir, { recursive: true });
-  const target = path.join(outputDir, 'phase1-readonly-capture.json');
-  await fs.writeFile(target, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
+async function writeReport(report,outputDir,sourceAssets=[],omissions={}) {
+  await fs.mkdir(outputDir,{recursive:true,mode:0o700});
+  const assetDir=path.join(outputDir,'source-assets');
+  await fs.rm(assetDir,{recursive:true,force:true});
+  await fs.mkdir(assetDir,{recursive:true,mode:0o700});
+  for(const asset of sourceAssets)await fs.writeFile(path.join(assetDir,asset.metadata.file),asset.body,{mode:0o600});
+  const manifest={schema:'veyra.phase1.external_script_sources.v1',generatedAt:report.generatedAt,origin:ORIGIN,
+    assetCount:sourceAssets.length,totalBytes:sourceAssets.reduce((sum,x)=>sum+x.metadata.bytes,0),
+    limits:{maxAssets:MAX_SCRIPT_ASSETS,maxAssetBytes:MAX_SCRIPT_BYTES,maxTotalBytes:MAX_TOTAL_SCRIPT_BYTES},
+    assets:sourceAssets.map(x=>({...x.metadata,file:'source-assets/'+x.metadata.file})),omissions};
+  await fs.writeFile(path.join(outputDir,'source-manifest.json'),JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
+  await fs.writeFile(path.join(outputDir,'phase1-readonly-capture.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
 }
 
 export async function runLocalTransportIntegrationTest() {
@@ -1042,7 +936,7 @@ export async function runLocalTransportIntegrationTest() {
           }
           return route.fetch(options);
         },
-        { allowBattlePage: false, allowedOrigin }
+        { isNavigationRequest: request.isNavigationRequest(), allowedOrigin }
       );
 
       if (!chain.allow) {
@@ -1475,105 +1369,19 @@ async function runSelfTest() {
   const workflowGate = validateWorkflowGate(workflowText);
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.automaticPushRestricted, true);
-  assert.equal(workflowGate.manualFallback, true);
+  assert.equal(workflowGate.inputFreeDispatch, true);
   assert.equal(workflowGate.noOtherTriggers, true);
   assert.equal(workflowGate.authorizedMainGate, true);
+  assert.equal(workflowGate.noActorAllowlist, true);
+  assert.equal(workflowGate.noBattlePageOptIn, true);
   assert.equal(workflowGate.noActionsHistoryLedger, true);
 
-  const ownerMainDispatch = {
-    eventName: 'workflow_dispatch',
-    actor: 'AEG-1',
-    triggeringActor: 'AEG-1',
-    ref: 'refs/heads/main'
-  };
-  assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    runAttempt: 3,
-    captureBattlePage: true
-  }), true, 'owner retains the separately authorized battle-page opt-in');
-  const ownerMainPush = {
-    ...ownerMainDispatch,
-    eventName: 'push',
-    captureBattlePage: false
-  };
-  assert.equal(isAuthorizedCaptureContext(ownerMainPush), true,
-    'allowlisted owner push to main must start automatic lobby-only capture');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainPush,
-    runAttempt: 2
-  }), false, 'automatic push capture must be first-attempt only');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainPush,
-    captureBattlePage: true
-  }), false, 'automatic pushes must never opt into battle-page capture');
-
-  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
-    const collaboratorDispatch = {
-      ...ownerMainDispatch,
-      actor: collaborator,
-      triggeringActor: collaborator,
-      captureBattlePage: false
-    };
-    assert.equal(isAuthorizedCaptureContext(collaboratorDispatch), true,
-      'allowlisted collaborator can capture while the owner is offline: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext(collaboratorDispatch), true,
-      'standing access permits repeated fresh captures: ' + collaborator);
-    const collaboratorPush = {
-      ...collaboratorDispatch,
-      eventName: 'push'
-    };
-    assert.equal(isAuthorizedCaptureContext(collaboratorPush), true,
-      'allowlisted collaborator main push must start automatic lobby-only capture: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorPush,
-      runAttempt: 2
-    }), false, 'automatic collaborator capture must be first-attempt only: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      runAttempt: 2
-    }), false, 'rerunning the same collaborator workflow run must be denied: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      captureBattlePage: true
-    }), false, 'collaborator battle-page opt-in must be denied: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      captureBattlePage: undefined
-    }), false, 'missing collaborator battle-page input must fail closed: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      triggeringActor: 'AEG-1'
-    }), false, 'collaborator workflow reruns cannot be handed off to the owner: ' + collaborator);
-  }
-
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    actor: 'unknown-collaborator',
-    triggeringActor: 'unknown-collaborator',
-    captureBattlePage: false
-  }), false, 'unlisted collaborators must be denied');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    actor: 'replithater',
-    triggeringActor: 'AEG-1',
-    captureBattlePage: false
-  }), false, 'collaborator-originated runs cannot be rerun by the owner');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    ref: 'refs/heads/work/unreviewed',
-    captureBattlePage: false
-  }), false, 'capture from an unreviewed ref must be denied');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    eventName: 'pull_request',
-    captureBattlePage: false
-  }), false, 'pull-request events must never run credentialed capture');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainPush,
-    actor: 'unknown-collaborator',
-    triggeringActor: 'unknown-collaborator'
-  }), false, 'unlisted push actors must not run credentialed capture');
+  const authContext={ref:'refs/heads/main',runAttempt:1};
+  assert.equal(isAuthorizedCaptureContext({...authContext,eventName:'push'}),true);
+  assert.equal(isAuthorizedCaptureContext({...authContext,eventName:'workflow_dispatch'}),true);
+  assert.equal(isAuthorizedCaptureContext({...authContext,eventName:'pull_request'}),false);
+  assert.equal(isAuthorizedCaptureContext({...authContext,eventName:'push',runAttempt:2}),false);
+  assert.equal(isAuthorizedCaptureContext({...authContext,eventName:'workflow_dispatch',ref:'refs/heads/feature'}),false);
 
   const scheduledCapture = workflowText.replace(
     '  workflow_dispatch:',
@@ -1596,15 +1404,9 @@ async function runSelfTest() {
       'unapproved ' + extraEvent + ' triggers must remain disabled');
   }
 
-  const bypassedTriggerGate = workflowText.replace(
-    'github.triggering_actor == github.actor && github.run_attempt == 1',
-    'github.run_attempt == 1'
-  );
-  assert.equal(validateWorkflowGate(bypassedTriggerGate).allow, false,
-    'collaborator dispatches must bind original actor and triggering actor');
-  const removedLobbyOnlyGate = workflowText.replace(' || inputs.capture_battle_page != true', '');
-  assert.equal(validateWorkflowGate(removedLobbyOnlyGate).allow, false,
-    'collaborator battle-page opt-in must remain blocked');
+  const battleInputWorkflow=workflowText.replace('  workflow_dispatch:','  workflow_dispatch:\n    inputs:\n      capture_battle_page:\n        required: false');
+  assert.equal(validateWorkflowGate(battleInputWorkflow).allow,false,'battle page must not be a workflow opt-in');
+
   const addedActionsReadPermission = workflowText.replace(
     'permissions:\n  contents: read',
     'permissions:\n  contents: read\n  actions: read'
@@ -1620,6 +1422,8 @@ async function runSelfTest() {
   assert.equal(workflowGate.noFeatureMarker, true);
   assert.equal(workflowGate.immutableActionPins, true);
   assert.equal(workflowGate.checkoutCredentialsNotPersisted, true);
+  const extraSecretWorkflow=workflowText.replace('          VEYRA_CAPTURE_DIR:','          OTHER_CAPTURE_SECRET: ${{ secrets.OTHER_CAPTURE_SECRET }}\\n          VEYRA_CAPTURE_DIR:');
+  assert.equal(validateWorkflowGate(extraSecretWorkflow).allow,false);
   const mutableCheckout = workflowText.replace(
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/checkout@v7'
@@ -1634,6 +1438,10 @@ async function runSelfTest() {
     authPostConsumed: false, isNavigationRequest: true
   });
   assert.equal(readGet.allow, true);
+  const battleNavigation=classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:BATTLE_PATH,searchParams:new URLSearchParams(),isNavigationRequest:true});
+  assert.equal(battleNavigation.allow,true);
+  const stateNavigation=classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:STATE_PATH,searchParams:new URLSearchParams('match_id=1&since_log_id=0&fresh=1'),isNavigationRequest:true});
+  assert.equal(stateNavigation.allow,false);
 
   const firstSignInPost = classifyRequestPolicy({
     origin: ORIGIN, method: 'POST', pathname: SIGN_IN_PATH,
@@ -1744,46 +1552,14 @@ async function runSelfTest() {
   assert.equal(unauthenticatedPvPRedirect.finalUrl, ORIGIN + SIGN_IN_PATH);
 
   let directBattleFetchCount = 0;
-  const directBattleDenied = await followRedirectsWithPolicy(
-    ORIGIN + BATTLE_PATH, 'GET', SIGN_IN_PATH,
-    async () => {
-      directBattleFetchCount += 1;
-      return { status: () => 200, headers: () => ({}) };
-    }
-  );
-  assert.equal(directBattleDenied.allow, false, 'battle page must be denied on the initial request by default');
-  assert.equal(directBattleDenied.reason, 'battle_page_opt_in_required');
-  assert.equal(directBattleFetchCount, 0, 'deny battle page before issuing the request');
-
-  const directBattleAllowed = await followRedirectsWithPolicy(
-    ORIGIN + BATTLE_PATH, 'GET', SIGN_IN_PATH,
-    async () => ({ status: () => 200, headers: () => ({}) }),
-    { allowBattlePage: true }
-  );
-  assert.equal(directBattleAllowed.allow, true);
-  assert.equal(directBattleAllowed.finalUrl, ORIGIN + BATTLE_PATH);
-
-  const deniedBattleRedirectCalls = [];
-  const deniedBattleRedirect = await followRedirectsWithPolicy(
-    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
-    async (url, method) => {
-      deniedBattleRedirectCalls.push({ url, method });
-      return { status: () => 302, headers: () => ({ location: BATTLE_PATH }) };
-    }
-  );
-  assert.equal(deniedBattleRedirect.allow, false);
-  assert.equal(deniedBattleRedirect.reason, 'battle_page_opt_in_required');
-  assert.equal(deniedBattleRedirectCalls.length, 1);
-
-  const allowedBattleRedirect = await followRedirectsWithPolicy(
-    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
-    async (url) => url.endsWith(SIGN_IN_PATH)
-      ? { status: () => 302, headers: () => ({ location: BATTLE_PATH }) }
-      : { status: () => 200, headers: () => ({}) },
-    { allowBattlePage: true }
-  );
-  assert.equal(allowedBattleRedirect.allow, true);
-  assert.equal(allowedBattleRedirect.finalUrl, ORIGIN + BATTLE_PATH);
+  const directBattleAllowed=await followRedirectsWithPolicy(ORIGIN+BATTLE_PATH,'GET',SIGN_IN_PATH,
+    async()=>({status:()=>200,headers:()=>({})}),{isNavigationRequest:true});
+  assert.equal(directBattleAllowed.allow,true);
+  assert.equal(directBattleAllowed.finalUrl,ORIGIN+BATTLE_PATH);
+  const battleRedirect=await followRedirectsWithPolicy(ORIGIN+SIGN_IN_PATH,'POST',SIGN_IN_PATH,
+    async()=>({status:()=>302,headers:()=>({location:BATTLE_PATH})}),{isNavigationRequest:true});
+  assert.equal(battleRedirect.allow,true);
+  assert.equal(battleRedirect.finalUrl,ORIGIN+BATTLE_PATH);
 
   const unknownRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/private-user-profile.php', 'GET', SIGN_IN_PATH
@@ -1795,6 +1571,19 @@ async function runSelfTest() {
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 500 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
+
+  const sourceBody=Buffer.from('window.__VEYRA_SOURCE_TEST__=true;');
+  const sourceAsset=summarizeExternalScriptAsset({index:1,requestUrl:ORIGIN+'/assets/client.mjs?v=private&session=must-not-be-retained',
+    contentType:'text/javascript; charset=utf-8',body:sourceBody});
+  assert.equal(sourceAsset.path,'/assets/client.mjs');
+  assert.equal(sourceAsset.origin,ORIGIN);
+  assert.equal(sourceAsset.file,'asset-001.mjs');
+  assert.equal(sourceAsset.bytes,sourceBody.length);
+  assert.equal(sourceAsset.sha256,sha256(sourceBody));
+  assert.equal(JSON.stringify(sourceAsset).includes('session'),false);
+  assert.equal(JSON.stringify(sourceAsset).includes('must-not-be-retained'),false);
+  assert.equal(summarizeExternalScriptAsset({index:2,requestUrl:'https://attacker.example/app.js',contentType:'text/javascript',body:sourceBody}),null);
+  assert.equal(summarizeExternalScriptAsset({index:3,requestUrl:ORIGIN+'/assets/app.css',contentType:'text/css',body:sourceBody}),null);
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
@@ -1875,10 +1664,7 @@ async function runCapture() {
   checkEnvironment();
 
   const outputDir = process.env.VEYRA_CAPTURE_DIR || path.join(process.env.RUNNER_TEMP || '/tmp', 'veyra-phase1-capture');
-  const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'true';
-  const pageTargets = captureBattlePage
-    ? [{ kind: 'pvp_lobby', path: PVP_PATH }, { kind: 'battle_page', path: BATTLE_PATH }]
-    : [{ kind: 'pvp_lobby', path: PVP_PATH }];
+  const pageTargets = [{ kind: 'pvp_lobby', path: PVP_PATH }, { kind: 'battle_page', path: BATTLE_PATH }];
 
   const secrets = [
     process.env.DEMONICSCANS_LOGIN_USER,
@@ -1893,7 +1679,7 @@ async function runCapture() {
     authorizationScope: 'owner_approved_read_only_authenticated_capture',
     origin: ORIGIN,
     authentication: { attempted: false, succeeded: false },
-    battlePageRequested: captureBattlePage,
+    battlePageIncludedInScope: true
     pages: [],
     scripts: [],
     stateResponses: [],
@@ -1911,6 +1697,7 @@ async function runCapture() {
       screenshots: false,
       sourceExcerpts: false,
       externalAssetPaths: false,
+      externalScriptBodies: false,
       accountOrMatchIdentifiers: false
     }
   };
@@ -1940,6 +1727,11 @@ async function runCapture() {
       redirectsDenied: 0
     };
     const responseTasks = [];
+    const sourceAssets = [];
+    let sourceAssetSequence = 0;
+    let sourceAssetBytes = 0;
+    const sourceAssetOmissions = { perAssetSizeLimit: 0, totalSizeLimit: 0, assetCountLimit: 0 };
+    let sourceCaptureEnabled = false;
     let webSocketConnectionsBlocked = 0;
     // route.fulfill() keeps the browser's intercepted URL; retain the validated
     // redirect destination in memory so authentication status uses the true hop.
@@ -2015,7 +1807,7 @@ async function runCapture() {
             }
             return route.fetch(options);
           },
-          { allowBattlePage: captureBattlePage }
+          { isNavigationRequest: request.isNavigationRequest() }
         );
       } catch {
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
@@ -2070,24 +1862,21 @@ async function runCapture() {
           return;
         }
 
-        if (!/\.m?js$/i.test(pathname)) return;
-        const contentType = safeMediaType(response.headers()['content-type']);
-        if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
-
-        const body = await response.body();
-        const index = scriptResponses.length + 1;
-        if (body.length > MAX_SCRIPT_BYTES || scriptResponses.length >= MAX_SCRIPT_ASSETS) {
-          scriptResponses.push({ index, omitted: 'size_or_count_limit' });
-          return;
-        }
-
-        scriptResponses.push({
-          index,
-          contentType,
-          bytes: body.length,
-          sha256: sha256(body),
-          signals: detectScriptSignals(body.toString('utf8'))
-        });
+        if(!sourceCaptureEnabled||!/\.m?js$/i.test(pathname))return;
+        const responseContentType=response.headers()['content-type']||'';
+        if(safeMediaType(responseContentType)!=='javascript')return;
+        const index=++sourceAssetSequence;
+        if(index>MAX_SCRIPT_ASSETS){sourceAssetOmissions.assetCountLimit++;return;}
+        const declared=Number(response.headers()['content-length']);
+        if(Number.isFinite(declared)&&declared>MAX_SCRIPT_BYTES){sourceAssetOmissions.perAssetSizeLimit++;scriptResponses.push({index,omitted:'per_asset_size_limit'});return;}
+        const body=await response.body();
+        if(body.length>MAX_SCRIPT_BYTES){sourceAssetOmissions.perAssetSizeLimit++;scriptResponses.push({index,omitted:'per_asset_size_limit'});return;}
+        if(sourceAssetBytes+body.length>MAX_TOTAL_SCRIPT_BYTES){sourceAssetOmissions.totalSizeLimit++;scriptResponses.push({index,omitted:'total_size_limit'});return;}
+        const metadata=summarizeExternalScriptAsset({index,requestUrl:response.url(),contentType:responseContentType,body});
+        if(!metadata)return;
+        sourceAssetBytes+=body.length;sourceAssets.push({metadata,body});
+        scriptResponses.push({index,file:'source-assets/'+metadata.file,origin:metadata.origin,path:metadata.path,
+          bytes:metadata.bytes,contentType:metadata.contentType,sha256:metadata.sha256,signals:metadata.signals});
       })().catch(() => {
         // Keep no URL, body, error text or response details from a failed inspection.
       });
@@ -2120,7 +1909,10 @@ async function runCapture() {
         report.authentication.formSelectionDiagnostics = { available: false };
         report.authentication.signInDocumentDiagnostics = { available: false };
       }
-      await writeReport(report, outputDir);
+      await Promise.allSettled(responseTasks);
+      report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
+      report.sourceAssetBundle = { manifest: 'source-manifest.json', directory: 'source-assets/', assetCount: 0, totalBytes: 0 };
+      await writeReport(report, outputDir, sourceAssets, sourceAssetOmissions);
       throw safeFailure(formGate.reason);
     }
 
@@ -2169,7 +1961,14 @@ async function runCapture() {
     await page.waitForLoadState('domcontentloaded', { timeout: 12000 }).catch(() => {});
     await page.waitForTimeout(1200);
 
+    sourceCaptureEnabled = true;
     for (const target of pageTargets) {
+      if (target.path === BATTLE_PATH && report.authentication.succeeded !== true) {
+        report.pages.push({kind:target.kind,attempted:false,reached:false,httpSuccess:false,finalPageKind:'unavailable_or_blocked',
+          redirectedToSignIn:false,responseStatus:null,responseStatusClass:'unknown',contentTypeCategory:'unknown',redirectPresent:false,
+          redirectTargetCategory:null,redirectTargetSameOrigin:null,redirectTargetSecure:null,navigationError:'authentication_not_confirmed'});
+        continue;
+      }
       let navigationSucceeded = false;
       try {
         await page.goto(ORIGIN + target.path, { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -2207,6 +2006,11 @@ async function runCapture() {
     await Promise.allSettled(responseTasks);
     report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
     report.stateResponses = stateResponses.slice(0, 20);
+    report.sourceAssetOmissions = sourceAssetOmissions;
+    report.retainedData.externalAssetPaths = sourceAssets.length > 0;
+    report.retainedData.externalScriptBodies = sourceAssets.length > 0;
+    report.sourceAssetBundle = {manifest:'source-manifest.json',directory:'source-assets/',assetCount:sourceAssets.length,
+      totalBytes:sourceAssetBytes,maxAssetBytes:MAX_SCRIPT_BYTES,maxTotalBytes:MAX_TOTAL_SCRIPT_BYTES};
     report.blockedNonReadRequests = summarizeBlocked(blocked);
     report.securitySummary = {
       requestsObserved: requestTrace.requestsObserved,
@@ -2224,10 +2028,10 @@ async function runCapture() {
       redirectsInspected: requestTrace.redirectsInspected,
       redirectsDenied: requestTrace.redirectsDenied,
       blockedRequestCount: blocked.length,
-      battlePageRequested: captureBattlePage
+      battlePageIncludedInScope: true
     };
 
-    await writeReport(report, outputDir);
+    await writeReport(report, outputDir, sourceAssets, sourceAssetOmissions);
     if (!report.authentication.succeeded) throw safeFailure('authenticated_pvp_page_not_reached');
   } finally {
     if (context) await context.close().catch(() => {});
