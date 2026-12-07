@@ -1,6 +1,6 @@
 # Evidence, provenance and evaluation
 
-**Current design authority candidate:** [Operating Plan 07 draft](../PLAN.md). Until owner approval and merge, it is a proposal only. [Plan 06](history/PLAN_06_LOCKED.md) is preserved as historical context; its old tiers, gates and Annex A thresholds are not automatically the current evaluation protocol.
+**Current governing authority:** [Operating Plan 07](../PLAN.md), active on `main` since PR #151. [Plan 06](../history/PLAN_06_LOCKED.md) is preserved as historical context; its old tiers, gates and Annex A thresholds are not automatically the current evaluation protocol.
 
 ## Evidence classes
 
@@ -31,7 +31,7 @@ A log field named `derived` or a reconstructed model value is not an independent
 
 ## Historical PvP corpus
 
-The supplied ~502 MB compressed / ~10 GB expanded corpus is a historical development archive, used to reconstruct the owner's catalogue/rules model and tune R508. It is kept external to normal Git history due to size and immutable-data lineage. Its full CRC/line parse is still a required Work Package A output; bounded sample statistics must remain sample-scoped.
+The ~502 MB compressed / ~10 GB expanded historical development archive is available from the public [dataset release asset](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip), pinned at SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`. Workflow [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/47737119808) verified source identity, CRC-checked all 20 members and parsed 7,581,330 nonblank lines. Family/schema acceptance failed because all rows were classified as `misc`. The 1,280-row outer-envelope sample is diagnostic, not population-wide acceptance. Phase 2 remains deferred; do not publish or rely on the diagnostic Parquet output.
 
 The sample is predominantly spectator view. The 7,588 empty spectator `me.skills` arrays are expected private-inventory hiding, not a missing controlled-player read. The attacking-side team leader can set autoplay through the client; a spectator cannot. The 2,478 sampled true autoplay values do not demonstrate spectator capability. Current client AI-defense/timeout-cycle handling already exists and should be preserved/baselined rather than made dependent on autoplay.
 
@@ -51,4 +51,5 @@ The sample is predominantly spectator view. The 7,588 empty spectator `me.skills
 - No successor evaluation thresholds have been approved.
 - No WPR fitting/calibration or final model qualification is authorized in the current rebaseline.
 - Old Plan 06 receipts keep their original historical definitions and cannot be relabeled as Plan 07 passes.
+- The current client source/build is not available in the repository; modeled adapter contracts are not live-client verification.
 - Production action submission and activation remain disabled.

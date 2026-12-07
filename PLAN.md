@@ -186,6 +186,8 @@ This order deliberately starts by validating reality before expanding the existi
 
 ### Phase 0 — product charter and baseline agreement
 
+**Working decision record:** [Phase 0 product charter draft](docs/PRODUCT_CHARTER.md). This record contains no owner-approved choices; Phase 0 remains incomplete.
+
 - Confirm the deployment surface, controlled actor, initial mode/class/action scope, autonomy level and product success outcomes.
 - Reconcile the `skill_book.json` / `eng_v3dev.js MODEL` lineage without erasing the owner's log-reconstruction provenance.
 - Freeze the list of claims that are current facts, historical observations, model behavior, unverified source contracts or hypotheses.
