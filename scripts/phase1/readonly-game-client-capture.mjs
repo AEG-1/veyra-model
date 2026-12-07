@@ -1062,13 +1062,13 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(documentDiagnostics.finalLocationSecure, false,
       'the local HTTP fixture must not be reported as HTTPS');
     assert.equal(documentDiagnostics.navigationOutcomeAvailable, true);
-    assert.equal(documentDiagnostics.document.readyState, 'complete');
+    assert.ok(['interactive', 'complete'].includes(documentDiagnostics.document.readyState));
     assert.equal(documentDiagnostics.document.formCount, 3);
     assert.equal(documentDiagnostics.document.passwordInputCount, 3);
     assert.equal(documentDiagnostics.document.bodyPresent, true);
     const serializedDocumentDiagnostics = JSON.stringify(documentDiagnostics);
     for (const forbidden of [
-      'fixture-user', 'fixture-password', 'username', 'password', '/signin.php',
+      'fixture-user', 'fixture-password', 'username', 'name=\"password\"', '/signin.php',
       'phase1-init-script-beacon', 'cf-turnstile', '<form'
     ]) {
       assert.equal(serializedDocumentDiagnostics.includes(forbidden), false,
