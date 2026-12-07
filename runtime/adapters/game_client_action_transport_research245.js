@@ -151,7 +151,7 @@ function requireContiguousResponseLogCursorResearch245(payload, { matchId, since
       expectedMatchId: String(matchId), actualMatchId: String(batch.matchId)
     });
   }
-  if (batch.cursor.assessed !== true || batch.cursor.contiguous !== true) {
+  if (batch.cursor.assessed !== true || batch.cursor.status !== 'contiguous_response_batch_only') {
     fail('GAME_CLIENT_ACTION_LOG_CURSOR_GAP', 'decision is blocked because this response does not prove contiguous logs from the exact requested cursor', {
       matchId: batch.matchId == null ? null : String(batch.matchId),
       cursor: batch.cursor,
