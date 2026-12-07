@@ -33,6 +33,10 @@ Owner-confirmed client capabilities to preserve and baseline include role-author
 - Production action submission and activation remain disabled until separately authorized by the owner.
 - `main` branch protection is currently disabled; see [Issue #3](https://github.com/AEG-1/veyra-model/issues/3). Do not assume review/check enforcement until it is enabled and verified.
 
+## Historical corpus availability
+
+The ~502 MB original ZIP is not stored in Git history and is not yet available from a durable shared team URL. Current source-file status and required handoff are tracked in [Issue #148](https://github.com/AEG-1/veyra-model/issues/148). The file is locally retained pending upload; do not assume the manifest alone gives collaborators access.
+
 ## Active work
 
 - [Issue #152 — current client observability audit](https://github.com/AEG-1/veyra-model/issues/152)
