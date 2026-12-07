@@ -549,7 +549,7 @@ function createGameClientActionTransportResearch245({
       try {
         data = await response.json();
       } catch (cause) {
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         fail('GAME_CLIENT_ACTION_RESPONSE_UNREADABLE', 'action response was not readable JSON; a fresh state is required before retrying', {
           matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null,
           cause: cause && cause.message ? cause.message : String(cause)
@@ -559,7 +559,7 @@ function createGameClientActionTransportResearch245({
         httpOk: Boolean(response && response.ok), data
       });
       if (responseClassification === 'rejected') {
-        submissionLedger.markRejected(matchKey, turn.turnNo);
+        submissionLedger.markRejected(matchKey, turn.turnNo, request.sinceLogId);
         const errorText = data.error ? String(data.error) : '';
         // Match R67's recovery behavior: if the server explicitly reports a
         // CSRF/token problem, discard only the in-memory token cache so the
@@ -575,7 +575,7 @@ function createGameClientActionTransportResearch245({
         // A non-OK HTTP status or incomplete response without an explicit
         // `ok:false` rejection cannot prove the server did not apply the move.
         // Classify it as ambiguous and require a fresh state/turn before retry.
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         return {
           status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
           httpOk: Boolean(response && response.ok), error: data && data.error ? String(data.error) : null,
@@ -588,7 +588,7 @@ function createGameClientActionTransportResearch245({
           data, matchKey, 'accepted action response', { allowMissing: true }
         );
       } catch (identityError) {
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         return {
           status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo, requestId, request,
           response: data,
@@ -599,7 +599,7 @@ function createGameClientActionTransportResearch245({
           reason: 'accepted_response_match_identity_unverified_requires_fresh_state'
         };
       }
-      submissionLedger.markAccepted(matchKey, turn.turnNo);
+      submissionLedger.markAccepted(matchKey, turn.turnNo, request.sinceLogId);
       return { status: 'accepted', matchId: matchKey, matchIdentity: request.matchIdentity,
         turnNo: turn.turnNo, requestId, request, state: data, responseMatchIdentity,
         responseMatchIdentityStatus: responseMatchIdentity ? 'verified_against_request' : 'not_emitted_request_identity_retained' };
@@ -607,7 +607,7 @@ function createGameClientActionTransportResearch245({
       // Once a POST was sent, a transport failure can mean the server acted but
       // the response was lost. Do not blindly replay the same turn.
       if (sent && error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE') {
-        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
       }
       throw error;
     } finally {
@@ -615,14 +615,19 @@ function createGameClientActionTransportResearch245({
     }
   }
 
-  function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId } = {}) {
+  function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId, sinceLogId } = {}) {
     const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedMatchId: matchId });
-    const matchKey = String(finiteInteger(matchId, 'MATCH_ID', 1));
+    const matchKey = String(turn.matchIdentity.matchId);
+    const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+      matchId: turn.matchIdentity.matchId,
+      sinceLogId
+    });
     return {
       matchId: matchKey,
       matchIdentity: turn.matchIdentity,
       currentTurnNo: turn.turnNo,
-      ...submissionLedger.reconcileFreshState(matchKey, turn.turnNo)
+      cursorEvidence,
+      ...submissionLedger.reconcileFreshState(matchKey, turn.turnNo, cursorEvidence)
     };
   }
 
@@ -1028,7 +1033,9 @@ function createGameClientAutoPlayerResearch245({
       lastLogId = Math.max(requestedSinceLogId, responseLastLogId);
       observedTurnNo = turnNo;
       if (blockedTurnNo != null && blockedTurnNo !== turnNo) blockedTurnNo = null;
-      transport.reconcileFreshState?.(payload, { pageUserId, myBattleSide, matchId: resolvedMatchId });
+      transport.reconcileFreshState?.(payload, {
+        pageUserId, myBattleSide, matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
+      });
       if (blockedTurnNo === turnNo) {
         return;
       }
