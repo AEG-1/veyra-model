@@ -4,12 +4,9 @@ from pathlib import Path
 import unittest
 
 
-WORKFLOW_PATH = (
-    Path(__file__).resolve().parents[1]
-    / ".github"
-    / "workflows"
-    / "verify-historical-pvp-lineage.yml"
-)
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "verify-historical-pvp-lineage.yml"
+ENGINE_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "engine-validation.yml"
 
 
 class TestAutomaticPrivacyWorkflow(unittest.TestCase):
@@ -59,6 +56,12 @@ class TestAutomaticPrivacyWorkflow(unittest.TestCase):
             ".expired == false",
         ):
             self.assertIn(required, self.workflow)
+
+    def test_upstream_engine_workflow_identity_is_stable(self) -> None:
+        engine_workflow = ENGINE_WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertIn("name: VEYRA Engine validation", engine_workflow)
+        self.assertIn("  push:", engine_workflow)
+        self.assertIn("    branches: [main, \"work/**\"]", engine_workflow)
 
 
 if __name__ == "__main__":
