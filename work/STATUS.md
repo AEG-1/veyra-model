@@ -2,17 +2,17 @@
 
 **Updated:** 2026-12-07  
 **Authority:** [PLAN.md](../PLAN.md)  
-**Execution:** parallel workers; no routine owner-only task-start gates or cross-workstream dependencies.
+**Execution:** persistent collaborative agent team; parallel work by default, no exclusive ticket silos or routine owner-only task-start gates.
 
-## Worker roles and canonical destinations
+## Persistent team roles and collaboration
 
-| Worker | Role | Active work |
+| Agent | Role anchor | Current lead focus |
 |---|---|---|
-| WerewuIf | Match/log analyst | Existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248); parent tracker [#148](https://github.com/AEG-1/veyra-model/issues/148) is not a separate assignment |
-| replithater | Turns/raw/misc analyst | [Issue #252](https://github.com/AEG-1/veyra-model/issues/252) |
-| dusk-wolf | Capture + Actions automation engineer | [Issue #152](https://github.com/AEG-1/veyra-model/issues/152), [Issue #254](https://github.com/AEG-1/veyra-model/issues/254) |
+| WerewuIf | Historical evidence and quantitative validation | Match/log analysis in [PR #248](https://github.com/AEG-1/veyra-model/pull/248) |
+| replithater | Turn/state data and mechanics discovery | Research in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252) |
+| dusk-wolf | Current-client capture and automation | [Issue #152](https://github.com/AEG-1/veyra-model/issues/152) and [Issue #254](https://github.com/AEG-1/veyra-model/issues/254) |
 
-The assignee owns the result, exact-head tests, artifact/report and handoff. Comments report milestones, not permissions. No unrelated task waits for another.
+Role anchors are not exclusive assignments. All agents can help in every workstream: research, implementation, tests, review, pairing, evidence reconciliation and integration. Leads coordinate outcomes; they do not gate contributions. Completing a ticket is a milestone, not the end of an agent's participation. Continue with the next valuable open gap in shared backlog [#148](https://github.com/AEG-1/veyra-model/issues/148) or assist another agent. No one waits for reassignment.
 
 ## Parquet source
 
@@ -28,7 +28,7 @@ Dusk-wolf owns credentialed source capture in #152. The existing workflow alread
 
 ## Actions execution model
 
-Dusk-wolf owns #254. Parquet analysis is split into independent family/partition jobs with `max-parallel: 5`, `fail-fast: false`, timeouts <=15 minutes, deterministic artifacts and selective retries. Capture is a separate workflow and runs concurrently. PR #248's full-data analysis currently uses a 60-minute job and must be split into <=15-minute independently rerunnable jobs.
+Automated Actions jobs (not agent work) use max-parallel 5, fail-fast false, practical <=15-minute timeouts, deterministic artifacts and selective retries. The timeout applies only to each machine job; it does not limit research, agents or collaboration. PR #248's 60-minute machine step must be redesigned into resumable chunks.
 
 ## Data privacy and distribution
 
