@@ -8,6 +8,7 @@ from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
     delta_bucket,
     event_kind_category,
     exact_integer,
+    AnalysisError,
 )
 
 
@@ -95,6 +96,18 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertFalse(result["scope"]["raw_values_emitted"])
         self.assertFalse(result["scope"]["phase2_acceptance"])
         self.assertFalse(result["scope"]["public_release_authorization"])
+
+    def test_invalid_match_family_rows_fail_closed_instead_of_being_skipped(self):
+        with self.assertRaisesRegex(AnalysisError, "Pinned match row has an invalid data object"):
+            aggregate_match_log_records(
+                [{"type": "match_summary", "d": None}],
+                [],
+            )
+        with self.assertRaisesRegex(AnalysisError, "Pinned match row has an invalid data object"):
+            aggregate_match_log_records(
+                [{"type": "match_summary"}],
+                [],
+            )
 
     def test_event_kinds_are_only_mapped_to_fixed_allowlist(self):
         self.assertEqual(event_kind_category("Effect-Apply"), "effect_apply")
