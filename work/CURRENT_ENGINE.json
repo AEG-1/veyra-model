@@ -139,7 +139,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Advance the four assigned deliverables concurrently: PR #248 (match/log analysis), Issue #252 (turns/raw/misc), Issue #152 (credentialed client capture), and Issue #254 (bounded Actions orchestration). Issue #148 is a parent evidence/distribution tracker only, not a fifth workstream. Reuse the existing Parquet artifact; do not reconvert.",
+  "nextWorkItem": "Persistent agents collaboratively advance the highest-value unblocked work across PR #248 and Issues #152, #252 and #254. Shared backlog Issue #148 is the rolling cross-workstream backlog and evidence index. Role anchors are not exclusive assignments. Continue after milestones by helping another agent or taking the next useful research/engineering gap. Reuse the existing Parquet artifact; do not reconvert.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1054,10 +1054,10 @@
     "authority": "PLAN.md — current execution authority; parallel workstreams",
     "phase": "parallel_execution_active",
     "activeDeliverables": [
-      "WerewuIf: aggregate historical logs/matches analysis in existing PR #248 using pinned Parquet artifact.",
-      "replithater: aggregate turns/raw/misc data dictionary and reproducible report in Issue #252.",
-      "dusk-wolf: credentialed current-client source capture in Issue #152 using existing Actions secrets; external JavaScript source, hashes, manifest and sanitized API/state schema.",
-      "dusk-wolf: independent Actions job matrix in Issue #254; max-parallel 5, fail-fast false, each job <=15 minutes and independently rerunnable."
+      "WerewuIf leads match/log analysis in PR #248; the whole team may contribute research, code, tests and review.",
+      "replithater leads turn/state/raw-snapshot research in Issue #252; the whole team may contribute analysis and integration.",
+      "dusk-wolf leads credentialed source capture in Issue #152; the whole team may contribute source research, tests and evidence review.",
+      "dusk-wolf leads Actions automation reliability in Issue #254; the whole team may contribute workflow design, artifact validation and tests."
     ],
     "paused": [
       "Live gameplay action submission is not part of the read-only source-capture or Parquet-dissection workstreams."
@@ -1139,42 +1139,42 @@
       {
         "issue": 248,
         "work": "match and combat-log analysis",
-        "workers": [
-          "WerewuIf"
-        ],
         "status": "active",
         "workersMayCrossContribute": true,
-        "leadIsCoordinatorNotExclusiveOwner": true
+        "leadIsCoordinatorNotExclusiveOwner": true,
+        "leadContext": "WerewuIf",
+        "contributors": "all agents welcome",
+        "exclusiveOwnership": false
       },
       {
         "issue": 252,
         "work": "turns/raw/misc analysis",
-        "workers": [
-          "replithater"
-        ],
         "status": "active",
         "workersMayCrossContribute": true,
-        "leadIsCoordinatorNotExclusiveOwner": true
+        "leadIsCoordinatorNotExclusiveOwner": true,
+        "leadContext": "replithater",
+        "contributors": "all agents welcome",
+        "exclusiveOwnership": false
       },
       {
         "issue": 152,
         "work": "credentialed current-client source capture",
-        "workers": [
-          "dusk-wolf"
-        ],
         "status": "active",
         "workersMayCrossContribute": true,
-        "leadIsCoordinatorNotExclusiveOwner": true
+        "leadIsCoordinatorNotExclusiveOwner": true,
+        "leadContext": "dusk-wolf",
+        "contributors": "all agents welcome",
+        "exclusiveOwnership": false
       },
       {
         "issue": 254,
         "work": "parallel bounded Actions orchestration",
-        "workers": [
-          "dusk-wolf"
-        ],
         "status": "active",
         "workersMayCrossContribute": true,
-        "leadIsCoordinatorNotExclusiveOwner": true
+        "leadIsCoordinatorNotExclusiveOwner": true,
+        "leadContext": "dusk-wolf",
+        "contributors": "all agents welcome",
+        "exclusiveOwnership": false
       }
     ],
     "redirectedIssues": [
@@ -1210,9 +1210,10 @@
     "parallelExecutionRule": "all listed workstreams start and proceed concurrently; the list is not an execution order or dependency chain",
     "parentTracker": {
       "issue": 148,
-      "purpose": "Historical Parquet evidence and distribution tracker; not a separate worker assignment or execution lane."
+      "purpose": "Shared rolling research backlog, cross-workstream coordination, open questions, evidence index and privacy/distribution record; open to all agents."
     },
-    "teamModel": "persistent_collaborative_agents_not_exclusive_ticket_silos"
+    "teamModel": "persistent_collaborative_agents_not_exclusive_ticket_silos",
+    "nextWorkPolicy": "Persistent agents remain active after milestones. Select the highest-value unblocked need from shared backlog issue 148 and all current work; contribute across areas, pair and help unblock others without reassignment."
   },
   "phase1Progress": {
     "actionDomainMatrix": {
@@ -4440,6 +4441,7 @@
     "collaboration": "Every agent may research, implement, test, review, pair, reconcile evidence, integrate, or take over a subtask in any workstream without reassignment or owner permission.",
     "continuity": "Completing a deliverable is a milestone, not the end of an agent's participation. Agents select the next high-value unblocked need from shared backlog issue 148 and current work, including cross-agent assistance.",
     "accountability": "A named lead coordinates and integrates a deliverable; the lead is not its sole contributor or a gatekeeper.",
-    "timeoutBoundary": "The <=15-minute timeout applies only to individual automated GitHub Actions jobs. It does not limit workers, research duration, agent participation, task scope, or collaboration."
+    "timeoutBoundary": "The <=15-minute timeout applies only to individual automated GitHub Actions jobs. It does not limit workers, research duration, agent participation, task scope, or collaboration.",
+    "sharedBacklogIssue": 148
   }
 }
