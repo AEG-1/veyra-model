@@ -5,7 +5,7 @@ VEYRA is being rebaselined around the real controlled-player workflow, current g
 ## Current plan state
 
 - [PLAN.md](PLAN.md) on the successor branch is **Operating Plan 07 — DRAFT**. It is not an approved execution authority until the owner approves and merges the successor PR.
-- [Operating Plan 06](docs/archive/PLAN_06_LOCKED.md) is preserved verbatim as historical plan/receipt context. Its old gates, tiers and thresholds are not silently carried forward as the new roadmap.
+- [Operating Plan 06](history/PLAN_06_LOCKED.md) is preserved verbatim as historical plan/receipt context. Its old gates, tiers and thresholds are not silently carried forward as the new roadmap.
 - [Current work status](work/STATUS.md) is the shared queue and contributor handoff.
 - [Product reality and observability map](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) explains what each current data source can and cannot establish.
 
@@ -35,7 +35,7 @@ Owner-confirmed client capabilities to preserve and baseline include role-author
 ## Start here
 
 - [Successor Plan 07 draft](PLAN.md)
-- [Plan 06 historical archive](docs/archive/PLAN_06_LOCKED.md)
+- [Plan 06 historical archive](history/PLAN_06_LOCKED.md)
 - [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)
 - [Current work status](work/STATUS.md)
 - [Current Engine manifest](work/CURRENT_ENGINE.json)
