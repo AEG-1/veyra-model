@@ -1,6 +1,6 @@
 # Evidence, provenance and evaluation
 
-**Execution:** [Operating Plan 07](../PLAN.md). Evidence meanings are stable; the old Plan 06 tiers and thresholds remain historical and are not silently reused.
+**Execution authority:** [Locked Operating Plan 07](../PLAN.md). Evidence meanings are stable; old Plan 06 tiers and thresholds remain historical and are not silently reused.
 
 ## Evidence classes
 
