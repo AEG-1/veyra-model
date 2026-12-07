@@ -372,7 +372,8 @@ export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
     !/^\s{2}(?:push|pull_request):/m.test(text);
-  const authorizedMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && \(\(github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1'\) \|\| \(\(github\.actor == 'WerewuIf' \|\| github\.actor == 'replithater' \|\| github\.actor == 'dusk-wolf'\) && github\.triggering_actor == github\.actor && github\.run_attempt == 1\)\)/m.test(text) && text.includes('inputs.capture_battle_page != true');
+  const captureJobGate = text.match(/^\\s{4}if:\\s*.+$/m)?.[0] || '';
+  const authorizedMainGate = /if:\\s*github\\.event_name == 'workflow_dispatch' && github\\.ref == 'refs\\/heads\\/main' && \\(\\(github\\.actor == 'AEG-1' && github\\.triggering_actor == 'AEG-1'\\) \\|\\| \\(\\(github\\.actor == 'WerewuIf' \\|\\| github\\.actor == 'replithater' \\|\\| github\\.actor == 'dusk-wolf'\\) && github\\.triggering_actor == github\\.actor && github\\.run_attempt == 1\\)\\)/m.test(captureJobGate) && captureJobGate.includes('inputs.capture_battle_page != true');
   const oneTimeDelegationCheck =
     text.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
     text.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
