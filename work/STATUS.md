@@ -56,7 +56,7 @@ This is a **modeled-contract implementation and test result**, not current-clien
 
 ## Superseded Plan 06 work and branch inventory
 
-All open Plan 06 PRs were closed without merge after #151; their branches, commits, tests and review/CI receipts remain preserved. The current open PR set is Plan 07 only: #155 remains the parser-preparation review candidate; #154 is merged. The repository has a large set of retained Plan 06 and prior research branches (187 branches were visible in the current inventory). Preserve these histories; do not resume them, create duplicate integration branches, or delete them as a substitute for scope control. Reuse a code delta only after checking it against Plan 07 and its acceptance requirements.
+All open Plan 06 PRs were closed without merge after #151; their branches, commits, tests and review/CI receipts remain preserved. Implementation PR state: #154 is merged; #155 remains the only active code PR and is the parser-preparation review candidate. This status-only reconciliation is PR #156 and does not add another engineering workstream. The repository has a large set of retained Plan 06 and prior research branches (187 branches were visible in the current inventory). Preserve these histories; do not resume them, create duplicate integration branches, or delete them as a substitute for scope control. Reuse a code delta only after checking it against Plan 07 and its acceptance requirements.
 
 ## Deferred and administrative items
 
