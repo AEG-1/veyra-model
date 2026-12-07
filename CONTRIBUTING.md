@@ -2,7 +2,7 @@
 
 ## Plan and authority
 
-The owner has initiated a controlled successor rebaseline. The root [PLAN.md](PLAN.md) on the successor branch is Operating Plan 07, **DRAFT — OWNER / CONTRIBUTOR REVIEW REQUIRED**. The previous [Operating Plan 06](docs/archive/PLAN_06_LOCKED.md) is archived verbatim. Do not treat the successor draft as approved until the owner approves and merges its PR. Do not resume the old Plan 06 Tier 0/1 sequence merely because an old PR or CI job passes.
+The owner has initiated a controlled successor rebaseline. The root [PLAN.md](PLAN.md) on the successor branch is Operating Plan 07, **DRAFT — OWNER / CONTRIBUTOR REVIEW REQUIRED**. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim. Do not treat the successor draft as approved until the owner approves and merges its PR. Do not resume the old Plan 06 Tier 0/1 sequence merely because an old PR or CI job passes.
 
 [work/STATUS.md](work/STATUS.md) is the single shared queue. [docs/PRODUCT_REALITY_AND_OBSERVABILITY.md](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) is the common field/perspective/source map. Issues and PRs carry implementation ownership and review, not competing roadmaps.
 
