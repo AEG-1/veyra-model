@@ -38,8 +38,8 @@ function sha256(value) {
 
 function safePathLabel(pathname) {
   return String(pathname).split('/').map((segment) => {
-    if (/^\\d+$/.test(segment) || /^[a-f0-9-]{16,}$/i.test(segment) || segment.includes('@')) return '[ID]';
-    return segment.replace(/\\d{6,}/g, '[ID]');
+    if (/^\d+$/.test(segment) || /^[a-f0-9-]{16,}$/i.test(segment) || segment.includes('@')) return '[ID]';
+    return segment.replace(/\d{6,}/g, '[ID]');
   }).join('/');
 }
 
@@ -94,8 +94,8 @@ export function summarizeJsonShape(value) {
       const entries = Object.entries(current);
       if (entries.length === 0) paths.push(currentPath + ':empty_object');
       for (const [key, child] of entries) {
-        const dynamicMap = /(?:^|\\.)(?:players?|roster|teams?|members?|users?|opponents?|allies|characters?|inventory)(?:\\.|$)/i.test(currentPath);
-        const safeKey = dynamicMap || /^\\d+$/.test(key) || key.includes('@') ? '[dynamic-key]' : key.replace(/\\d{6,}/g, '[ID]');
+        const dynamicMap = /(?:^|\.)(?:players?|roster|teams?|members?|users?|opponents?|allies|characters?|inventory)(?:\\.|$)/i.test(currentPath);
+        const safeKey = dynamicMap || /^\d+$/.test(key) || key.includes('@') ? '[dynamic-key]' : key.replace(/\d{6,}/g, '[ID]');
         const childPath = currentPath ? currentPath + '.' + safeKey : safeKey;
         paths.push(childPath + ':' + typeName(child));
         if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) {
@@ -121,6 +121,10 @@ function redactExcerpt(input, secrets = []) {
   let output = String(input)
     .replace(/((?:csrf|token|password|cookie|authorization|session)[\w-]*\s*[:=]\s*)["'\x60][^"'\x60]*["'\x60]/gi, '$1[REDACTED]')
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+    .replace(/((?:user|player|character|account|match|battle|team)[_-]?id\s*[:=]\s*)(?:"[^"]*"|'[^']*'|`[^`]*`|\d+)/gi, '$1[IDENTIFIER_REDACTED]')
+    .replace(/((?:user|player|character|account|display)[_-]?(?:name|email)\s*[:=]\s*)["'\x60][^"'\x60]*["'\x60]/gi, '$1[PERSONAL_VALUE_REDACTED]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[EMAIL_REDACTED]')
+    .replace(/\b\d{6,}\b/g, '[NUMERIC_ID_REDACTED]')
     .replace(/([?&](?:csrf|token|session|auth|key|signature)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[LONG_VALUE_REDACTED]')
     .replace(/https?:\/\/[^\s"'<>]+/gi, (candidate) => {
