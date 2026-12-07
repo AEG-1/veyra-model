@@ -10,10 +10,16 @@ from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
     exact_integer,
     value_state,
     AnalysisError,
+    EXPECTED_ARCHIVE_SHA256,
 )
+from scripts.historical_pvp_corpus.verify_lineage import PINNED_ARCHIVE_SHA256
 
 
 class MatchLogAnalysisTests(unittest.TestCase):
+    def test_analysis_archive_pin_matches_independent_lineage_verifier(self):
+        self.assertEqual(len(EXPECTED_ARCHIVE_SHA256), 64)
+        self.assertEqual(EXPECTED_ARCHIVE_SHA256, PINNED_ARCHIVE_SHA256)
+
     def test_match_log_reconciliation_and_sanitized_result(self):
         match_records = [
             {"type": "match_summary", "d": {
