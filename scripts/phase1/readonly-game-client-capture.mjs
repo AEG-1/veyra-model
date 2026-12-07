@@ -258,6 +258,106 @@ export async function inspectSignInFormStructure(page) {
   };
 }
 
+function signInLocationCategory(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== ORIGIN || url.protocol !== 'https:') return 'other_origin';
+    if (url.pathname === SIGN_IN_PATH) return 'sign_in';
+    if (url.pathname === '/login.php') return 'login';
+    if (url.pathname === PVP_PATH) return 'lobby';
+    if (url.pathname === '/game_dash.php') return 'dashboard';
+    if (url.pathname === '/') return 'root';
+    return 'other_same_origin';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function signInContentTypeCategory(contentType) {
+  if (typeof contentType !== 'string' || contentType.trim() === '') return 'unknown';
+  const normalized = contentType.toLowerCase();
+  if (normalized.includes('text/html') || normalized.includes('application/xhtml+xml')) return 'html';
+  if (normalized.includes('application/json') || normalized.includes('+json')) return 'json';
+  if (normalized.startsWith('text/')) return 'other_text';
+  return 'other';
+}
+
+/**
+ * Fixed-schema document diagnostics for a failed sign-in form gate.
+ * Emits status classes, enumerated location/content categories, booleans and
+ * counts only. No URL, title, text, selector, attribute, source or response body
+ * is retained.
+ */
+export async function inspectSignInDocumentDiagnostics(page, {
+  responseStatus = null,
+  contentType = null,
+  finalUrl = null,
+  navigationOutcomeAvailable = false
+} = {}) {
+  const location = signInLocationCategory(finalUrl || page.url());
+  const documentShape = await page.evaluate(() => {
+    const body = document.body;
+    const count = (selector) => document.querySelectorAll(selector).length;
+    const challengeFramePresent = Boolean(document.querySelector(
+      'iframe[src*="challenge" i], iframe[title*="challenge" i]'
+    ));
+    const recaptchaPresent = Boolean(document.querySelector(
+      '.g-recaptcha, [data-sitekey], iframe[src*="recaptcha" i]'
+    ));
+    const turnstilePresent = Boolean(document.querySelector(
+      '.cf-turnstile, iframe[src*="challenges.cloudflare.com" i]'
+    ));
+    const hcaptchaPresent = Boolean(document.querySelector(
+      '.h-captcha, iframe[src*="hcaptcha" i]'
+    ));
+    return {
+      readyState: ['loading', 'interactive', 'complete'].includes(document.readyState)
+        ? document.readyState : 'unknown',
+      documentElementPresent: Boolean(document.documentElement),
+      headPresent: Boolean(document.head),
+      bodyPresent: Boolean(body),
+      titleCharacters: document.title.length,
+      bodyTextCharacters: (body?.innerText || '').length,
+      totalElementCount: count('*'),
+      bodyChildElementCount: body?.children.length || 0,
+      formCount: count('form'),
+      inputCount: count('input'),
+      passwordInputCount: count('input[type="password"]'),
+      identityInputCount: count(
+        'input[type="email"], input[name="email"], input[name="username"], input[type="text"]'
+      ),
+      buttonCount: count('button'),
+      submitControlCount: count('button[type="submit"], input[type="submit"]'),
+      anchorCount: count('a'),
+      scriptCount: count('script'),
+      iframeCount: count('iframe'),
+      imageCount: count('img'),
+      canvasCount: count('canvas'),
+      headingCount: count('h1, h2, h3, h4, h5, h6'),
+      metaRefreshCount: count('meta[http-equiv="refresh" i]'),
+      challengeFramePresent,
+      recaptchaPresent,
+      turnstilePresent,
+      hcaptchaPresent
+    };
+  });
+  const numericStatus = Number.isInteger(responseStatus) ? responseStatus : null;
+  return {
+    navigationOutcomeAvailable: navigationOutcomeAvailable === true,
+    httpStatus: numericStatus,
+    httpStatusClass: numericStatus === null ? 'unknown' :
+      numericStatus >= 200 && numericStatus < 300 ? '2xx' :
+      numericStatus >= 300 && numericStatus < 400 ? '3xx' :
+      numericStatus >= 400 && numericStatus < 500 ? '4xx' :
+      numericStatus >= 500 && numericStatus < 600 ? '5xx' : 'other',
+    contentTypeCategory: signInContentTypeCategory(contentType),
+    finalLocationCategory: location,
+    finalLocationSameOrigin: location !== 'other_origin' && location !== 'unknown',
+    finalLocationSecure: location !== 'other_origin',
+    document: documentShape
+  };
+}
+
 /**
  * Enumerate only visible sign-in forms and controls. Hidden password forms
  * (for example, recovery dialogs or inactive responsive templates) must not
@@ -921,7 +1021,11 @@ export async function runLocalTransportIntegrationTest() {
 
   try {
     const normal = await createFixtureContext();
-    await normal.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    const normalNavigationResponse = await normal.page.goto(
+      allowedOrigin + SIGN_IN_PATH,
+      { waitUntil: 'domcontentloaded' }
+    );
+    const normalNavigationOutcome = normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH);
     const firstPageTransportProbe = await normal.page.evaluate(() => window.__VEYRA_CONTEXT_INIT_PROBE__);
     assert.deepEqual(firstPageTransportProbe, {
       guardInstalled: true,
@@ -934,6 +1038,32 @@ export async function runLocalTransportIntegrationTest() {
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
     assert.equal(externalObserved.requests, 0,
       'the first inline page script beacon probe must not reach the external fixture server');
+    const documentDiagnostics = await inspectSignInDocumentDiagnostics(normal.page, {
+      responseStatus: normalNavigationResponse?.status() ?? null,
+      contentType: normalNavigationResponse?.headers?.()['content-type'] || null,
+      finalUrl: normalNavigationOutcome?.finalUrl || normal.page.url(),
+      navigationOutcomeAvailable: normalNavigationOutcome !== null
+    });
+    assert.equal(documentDiagnostics.httpStatus, 200);
+    assert.equal(documentDiagnostics.httpStatusClass, '2xx');
+    assert.equal(documentDiagnostics.contentTypeCategory, 'html');
+    assert.equal(documentDiagnostics.finalLocationCategory, 'sign_in');
+    assert.equal(documentDiagnostics.finalLocationSameOrigin, true);
+    assert.equal(documentDiagnostics.finalLocationSecure, true);
+    assert.equal(documentDiagnostics.navigationOutcomeAvailable, true);
+    assert.equal(documentDiagnostics.document.readyState, 'complete');
+    assert.equal(documentDiagnostics.document.formCount, 3);
+    assert.equal(documentDiagnostics.document.passwordInputCount, 3);
+    assert.equal(documentDiagnostics.document.bodyPresent, true);
+    const serializedDocumentDiagnostics = JSON.stringify(documentDiagnostics);
+    for (const forbidden of [
+      'fixture-user', 'fixture-password', 'username', 'password', '/signin.php',
+      'phase1-init-script-beacon', 'cf-turnstile', '<form'
+    ]) {
+      assert.equal(serializedDocumentDiagnostics.includes(forbidden), false,
+        'document diagnostics must not emit content or selectors: ' + forbidden);
+    }
+
     const formDiagnostics = await inspectSignInFormStructure(normal.page);
     assert.equal(formDiagnostics.totalForms, 3);
     assert.equal(formDiagnostics.perceptiblyVisibleForms, 1);
@@ -1028,8 +1158,35 @@ export async function runLocalTransportIntegrationTest() {
       '<input name="private-field"><input type="password" value="private-value"></form>' +
       '<form method="PATCH"><input name="ordinary"></form>' +
       '<form><input name="blank-method"></form>' +
+      '<div id="challenge-form"><iframe title="private challenge" src="https://example.test/challenge/private"></iframe></div>' +
+      '<div class="cf-turnstile"></div><div class="g-recaptcha"></div><div class="h-captcha"></div>' +
+      '<h1>Private diagnostic text</h1>' +
       '</body></html>'
     );
+    const zeroDocumentDiagnostics = await inspectSignInDocumentDiagnostics(zeroVisibleForms.page, {
+      responseStatus: 403,
+      contentType: 'text/html; charset=utf-8',
+      finalUrl: allowedOrigin + '/unknown-route',
+      navigationOutcomeAvailable: true
+    });
+    assert.equal(zeroDocumentDiagnostics.httpStatus, 403);
+    assert.equal(zeroDocumentDiagnostics.httpStatusClass, '4xx');
+    assert.equal(zeroDocumentDiagnostics.finalLocationCategory, 'other_same_origin');
+    assert.equal(zeroDocumentDiagnostics.document.readyState, 'complete');
+    assert.equal(zeroDocumentDiagnostics.document.formCount, 3);
+    assert.equal(zeroDocumentDiagnostics.document.iframeCount, 1);
+    assert.equal(zeroDocumentDiagnostics.document.challengeFramePresent, true);
+    assert.equal(zeroDocumentDiagnostics.document.recaptchaPresent, true);
+    assert.equal(zeroDocumentDiagnostics.document.turnstilePresent, true);
+    assert.equal(zeroDocumentDiagnostics.document.hcaptchaPresent, true);
+    const serializedZeroDocumentDiagnostics = JSON.stringify(zeroDocumentDiagnostics);
+    for (const forbidden of [
+      'Private diagnostic text', 'private challenge', 'private-field',
+      'private-value', 'example.test', '/unknown-route', 'challenge-form'
+    ]) {
+      assert.equal(serializedZeroDocumentDiagnostics.includes(forbidden), false,
+        'zero-form document diagnostics must not emit page content: ' + forbidden);
+    }
     const zeroVisibleDiagnostics = await inspectSignInFormStructure(zeroVisibleForms.page);
     assert.equal(zeroVisibleDiagnostics.totalForms, 3);
     assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleForms, 2);
@@ -1846,7 +2003,11 @@ async function runCapture() {
       responseTasks.push(task);
     });
 
-    await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    const signInNavigationResponse = await page.goto(
+      ORIGIN + SIGN_IN_PATH,
+      { waitUntil: 'domcontentloaded', timeout: 25000 }
+    );
+    const signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
     if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
       throw safeFailure('page_transport_guard_not_active');
     }
@@ -1857,8 +2018,16 @@ async function runCapture() {
       report.authentication.formSelectionResult = formGate.reason;
       try {
         report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+        const responseHeaders = signInNavigationResponse?.headers?.() || {};
+        report.authentication.signInDocumentDiagnostics = await inspectSignInDocumentDiagnostics(page, {
+          responseStatus: signInNavigationResponse?.status?.() ?? signInNavigationOutcome?.status ?? null,
+          contentType: responseHeaders['content-type'] || null,
+          finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
+          navigationOutcomeAvailable: signInNavigationOutcome !== null
+        });
       } catch {
         report.authentication.formSelectionDiagnostics = { available: false };
+        report.authentication.signInDocumentDiagnostics = { available: false };
       }
       await writeReport(report, outputDir);
       throw safeFailure(formGate.reason);
