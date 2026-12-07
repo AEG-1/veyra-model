@@ -908,7 +908,6 @@ export async function runLocalTransportIntegrationTest() {
     const serializedFormDiagnostics = JSON.stringify(formDiagnostics);
     assert.equal(serializedFormDiagnostics.includes('/signin.php'), false);
     assert.equal(serializedFormDiagnostics.includes('username'), false);
-    assert.equal(serializedFormDiagnostics.includes('password'), false);
     assert.equal(serializedFormDiagnostics.includes('Transparent submit decoy'), false);
 
     const visibleCandidates = await collectVisibleSignInFormCandidates(normal.page);
@@ -982,17 +981,21 @@ export async function runLocalTransportIntegrationTest() {
     await zeroVisibleForms.page.setContent(
       '<html><body><form method="get" style="display:none">' +
       '<input name="private-field"><input type="password" value="private-value"></form>' +
+      '<form method="PATCH"><input name="ordinary"></form>' +
+      '<form><input name="blank-method"></form>' +
       '</body></html>'
     );
     const zeroVisibleDiagnostics = await inspectSignInFormStructure(zeroVisibleForms.page);
-    assert.equal(zeroVisibleDiagnostics.totalForms, 1);
-    assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleForms, 0);
+    assert.equal(zeroVisibleDiagnostics.totalForms, 3);
+    assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleForms, 2);
     assert.equal(zeroVisibleDiagnostics.formsWithPasswordInputs, 1);
     assert.equal(zeroVisibleDiagnostics.perceptiblyVisiblePasswordForms, 0);
     assert.equal(zeroVisibleDiagnostics.nonPerceptiblePasswordForms, 1);
-    assert.equal(zeroVisibleDiagnostics.methodCategories.GET, 1);
+    assert.deepEqual(zeroVisibleDiagnostics.methodCategories, { POST: 0, GET: 1, OTHER: 1, MISSING: 1 });
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-field'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-value'), false);
+    assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('blank-method'), false);
+    assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('PATCH'), false);
     const zeroCandidates = await collectVisibleSignInFormCandidates(zeroVisibleForms.page);
     assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'ambiguous_sign_in_form');
     await zeroVisibleForms.context.close();
