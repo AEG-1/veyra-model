@@ -2,7 +2,7 @@
 
 ## One execution authority
 
-[PLAN.md](PLAN.md) is the current project plan. [work/STATUS.md](work/STATUS.md) is a short status snapshot; issues and PRs identify the actual owner and deliverable. The prior plan text is archived in `history/PLAN_07_PRE_RESET_2026-12-07.md`; Plan 06 remains historical.
+[PLAN.md](PLAN.md) is the locked finish-oriented execution authority. [work/STATUS.md](work/STATUS.md) is a short milestone snapshot; [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the shared backlog and evidence index. The predecessor phase-oriented Plan 07 text is archived in `history/PLAN_07_PRE_RESET_2026-12-07.md`; Plan 06 remains historical.
 
 ## Persistent team model
 
@@ -14,10 +14,12 @@ PR #248 and Issues #152, #252 and #254 are current working threads, not silos. K
 
 ## Execution rules
 
-- Keep individual automated Actions jobs at 15 minutes or less where practical; use max-parallel, fail-fast false and selective retries. This is a machine-runner reliability setting only. It does not timebox an agent, research effort, collaboration or overall deliverable.
+- Use change-aware CI: docs-only changes run the lightweight required preflight; Engine tests run only for Engine/source/data/build/test changes; privacy/lineage tests run only when their code/workflow/tests change. Reuse successful receipts and retry failed jobs only.
+- Individual automated Actions jobs should be short and independently rerunnable where practical. Any 15-minute machine-job target is a runner reliability setting only; it does not timebox an agent, research effort, collaboration or overall deliverable.
+- Hashes are for immutable inputs, module integrity and release artifacts. Do not hash Plan/status text or create hash-only commits.
 - Keep source capture separate from Parquet work. Neither depends on the other's completion.
 - Do not reconvert the existing Parquet corpus for analysis.
-- Avoid two-hour serial workflows, giant mixed-purpose jobs, status-only commit chains, stacked documentation snapshots and repeated hash-only PRs.
+- Avoid two-hour serial workflows, giant mixed-purpose jobs, status-only commit chains, stacked documentation snapshots, unnecessary Action runs and repeated hash-only PRs.
 - Keep changes reviewable and coherent. A lead integrates the result, while any agent may contribute. Use one PR when changes belong together; split when independent review genuinely benefits, not to enforce worker silos. Request independent peer review at exact head, then merge when normal required checks pass.
 - Use issue/PR comments for milestones and blockers, not permission requests. Do not ask the owner to reconfirm instructions already given.
 - When a fact is uncertain, mark it unknown and continue useful work. If one agent is blocked, another should investigate or help wherever possible. Escalate only for genuinely missing credentials/source access, a new product-scope decision or a concrete safety issue.
