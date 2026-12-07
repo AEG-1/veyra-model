@@ -364,6 +364,8 @@ class DownloadReleaseTests(unittest.TestCase):
             ("path", ".github/workflows/other.yml"),
             ("event", "pull_request"),
             ("head_branch", "work/plan06-stale-branch"),
+            ("head_branch", "work/plan07-historical-pvp-workpackage-a-untrusted"),
+            ("head_branch", "work/plan07-historical-pvp-workpackage-a/extra"),
         ):
             with self.subTest(field=field):
                 run = copy.deepcopy(self.source_run)
