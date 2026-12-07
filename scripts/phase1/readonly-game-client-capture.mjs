@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -359,6 +360,189 @@ async function writeReport(report, outputDir) {
   await fs.writeFile(target, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
 }
 
+export async function runLocalTransportIntegrationTest() {
+  let playwright;
+  try {
+    ({ chromium: playwright } = await import('playwright'));
+  } catch {
+    throw safeFailure('playwright_dependency_unavailable');
+  }
+
+  const observed = {
+    normalLoginPosts: 0,
+    preservedRedirectPosts: 0,
+    actionEndpointPosts: 0,
+    cookieOnFollowupGet: false
+  };
+
+  const server = http.createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString('utf8');
+
+    if (request.method === 'GET' && request.url === SIGN_IN_PATH) {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end('<html><body><form method="post" action="/signin.php"><input name="scenario" value="normal"><input name="username"><input type="password" name="password"><button type="submit">Sign in</button></form></body></html>');
+      return;
+    }
+
+    if (request.method === 'POST' && request.url === SIGN_IN_PATH) {
+      if (body.includes('scenario=preserve307')) {
+        observed.preservedRedirectPosts += 1;
+        response.writeHead(307, { location: ACTION_PATH });
+        response.end('preserve method/body');
+        return;
+      }
+      if (body.includes('scenario=preserve308')) {
+        observed.preservedRedirectPosts += 1;
+        response.writeHead(308, { location: ACTION_PATH });
+        response.end('preserve method/body');
+        return;
+      }
+
+      observed.normalLoginPosts += 1;
+      response.writeHead(302, {
+        location: '/game_dash.php',
+        'set-cookie': 'phase1_fixture_session=local-only; HttpOnly; Path=/; SameSite=Lax'
+      });
+      response.end('login redirect');
+      return;
+    }
+
+    if (request.method === 'GET' && request.url === '/game_dash.php') {
+      observed.cookieOnFollowupGet = /(?:^|;\s*)phase1_fixture_session=local-only(?:;|$)/.test(request.headers.cookie || '');
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end('<html><body>fixture private page</body></html>');
+      return;
+    }
+
+    if (request.method === 'POST' && request.url === ACTION_PATH) {
+      observed.actionEndpointPosts += 1;
+      response.writeHead(200, { 'content-type': 'text/plain' });
+      response.end('must not be reached');
+      return;
+    }
+
+    response.writeHead(404, { 'content-type': 'text/plain' });
+    response.end('not found');
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  const address = server.address();
+  const allowedOrigin = 'http://127.0.0.1:' + address.port;
+  const browser = await playwright.launch({ headless: true });
+
+  async function createFixtureContext() {
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    const page = await context.newPage();
+    let authPostConsumed = false;
+    const navigationOutcomes = new Map();
+
+    await context.route('**/*', async (route) => {
+      const request = route.request();
+      const requestUrl = new URL(request.url());
+      const method = request.method().toUpperCase();
+      const decision = classifyRequestPolicy({
+        origin: requestUrl.origin,
+        method,
+        pathname: requestUrl.pathname,
+        searchParams: requestUrl.searchParams,
+        authPostPath: SIGN_IN_PATH,
+        authPostConsumed,
+        isNavigationRequest: request.isNavigationRequest(),
+        allowedOrigin
+      });
+
+      if (!decision.allow) {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'local fixture policy deny' });
+        return;
+      }
+      if (decision.consumeAuthPost) authPostConsumed = true;
+
+      const chain = await followRedirectsWithPolicy(
+        request.url(),
+        method,
+        SIGN_IN_PATH,
+        async (targetUrl, targetMethod, firstHop) => {
+          const options = { maxRedirects: 0, timeout: 10000 };
+          if (!firstHop) {
+            options.url = targetUrl;
+            options.method = targetMethod;
+            if (targetMethod === 'GET' || targetMethod === 'HEAD') {
+              options.postData = Buffer.alloc(0);
+              const headers = { ...request.headers() };
+              delete headers['content-length'];
+              delete headers['content-type'];
+              delete headers['transfer-encoding'];
+              delete headers['cookie'];
+              options.headers = headers;
+            }
+          }
+          return route.fetch(options);
+        },
+        { allowBattlePage: false, allowedOrigin }
+      );
+
+      if (!chain.allow) {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'local fixture redirect deny' });
+        return;
+      }
+
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), chain.finalUrl);
+      await route.fulfill({ response: chain.response });
+    });
+
+    return { context, page, navigationOutcomes };
+  }
+
+  try {
+    const normal = await createFixtureContext();
+    await normal.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    await normal.page.locator('input[name="username"]').fill('fixture-user');
+    await normal.page.locator('input[name="password"]').fill('fixture-password');
+    await normal.page.locator('button[type="submit"]').click();
+    await normal.page.waitForLoadState('domcontentloaded').catch(() => {});
+
+    assert.equal(observed.normalLoginPosts, 1, 'the local sign-in POST should be sent exactly once');
+    assert.equal(observed.cookieOnFollowupGet, true, 'the manually followed GET must receive the HttpOnly session cookie');
+    const cookies = await normal.context.cookies(allowedOrigin);
+    const fixtureCookie = cookies.find((cookie) => cookie.name === 'phase1_fixture_session');
+    assert.ok(fixtureCookie, 'Set-Cookie from route.fetch must update the browser context cookie jar');
+    assert.equal(fixtureCookie.value, 'local-only');
+    assert.equal(fixtureCookie.httpOnly, true);
+    assert.equal(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), allowedOrigin + '/game_dash.php');
+    await normal.context.close();
+
+    for (const [scenario, expectedCount] of [['preserve307', 1], ['preserve308', 2]]) {
+      const fixture = await createFixtureContext();
+      await fixture.page.setContent(
+        '<html><body><form method="post" action="' + allowedOrigin + SIGN_IN_PATH + '">' +
+        '<input type="hidden" name="scenario" value="' + scenario + '">' +
+        '<input name="username" value="fixture-user">' +
+        '<input type="password" name="password" value="fixture-password">' +
+        '<button type="submit">Submit</button></form></body></html>'
+      );
+      await fixture.page.locator('button[type="submit"]').click();
+      await fixture.page.waitForLoadState('domcontentloaded').catch(() => {});
+      assert.equal(observed.preservedRedirectPosts, expectedCount);
+      assert.equal(observed.actionEndpointPosts, 0, scenario + ' must not replay the POST body to the action endpoint');
+      assert.equal(fixture.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), null);
+      await fixture.context.close();
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  process.stdout.write('Phase 1 local transport/cookie redirect tests passed\n');
+}
+
 async function runSelfTest() {
   assert.equal(canonicalPath('https://demonicscans.org/pvp.php?id=123&token=secret'), PVP_PATH);
   assert.equal(canonicalPath('https://attacker.example/pvp.php'), null);
@@ -588,6 +772,7 @@ async function runSelfTest() {
   assert.equal(signals.currentActorSkills, true);
   assert.equal(signals.costDescriptor, true);
 
+  await runLocalTransportIntegrationTest();
   process.stdout.write('Phase 1 capture safety contract tests passed\n');
 }
 
