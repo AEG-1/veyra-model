@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "historical_pvp_corpus"))
+import audit_raw_privacy as privacy
+
+
+SCHEMA = pa.schema([
+    ("original_json", pa.string()),
+    ("event_timestamp_raw", pa.string()),
+    ("event_timestamp_raw_json", pa.string()),
+    ("version_raw", pa.string()),
+    ("version_value_json", pa.string()),
+])
+
+
+class AuditRawPrivacyTests(unittest.TestCase):
+    def build_artifact(self, root: Path, *, logs_json: str | None = None) -> Path:
+        root.mkdir(parents=True, exist_ok=True)
+        parquet_meta = {}
+        counts = {family: 1 for family in privacy.FAMILIES}
+        for family in privacy.FAMILIES:
+            if family == "logs":
+                original = logs_json or json.dumps({
+                    "type": "log",
+                    "d": {
+                        "ver": "0.5.3.0",
+                        "dt": "2026-11-01 12:00:00",
+                    },
+                })
+            else:
+                original = json.dumps({"type": family, "d": {"ver": "0.5.3.0"}})
+            rows = [{
+                "original_json": original,
+                "event_timestamp_raw": None,
+                "event_timestamp_raw_json": None,
+                "version_raw": "0.5.3.0",
+                "version_value_json": '"0.5.3.0"',
+            }]
+            table = pa.Table.from_pylist(rows, schema=SCHEMA)
+            path = root / f"{family}.parquet"
+            pq.write_table(table, path, compression="zstd")
+            parquet_meta[family] = {
+                "path": path.name,
+                "rows": 1,
+                "bytes": path.stat().st_size,
+                "sha256": privacy.sha256_file(path),
+                "compression": "ZSTD",
+            }
+        manifest = {
+            "archive": {"sha256": privacy.PINNED_ARCHIVE_SHA256},
+            "totals": {"valid_rows": 5, "family_counts": counts},
+            "parquet": parquet_meta,
+        }
+        (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return root
+
+    def audit_fixture(self, root: Path) -> dict:
+        return privacy.audit_raw_privacy(root, expected_manifest_sha256=None)
+
+    def test_detects_identity_credential_and_personal_data_without_emitting_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "matchId": "opaque-match-value-771",
+                    "sessionId": "opaque-session-value-992",
+                    "myKey": "self-actor-key-123",
+                    "email": "person@example.invalid",
+                    "authorization": "Bearer never-print-this-credential-value",
+                    "roster": {
+                        "player_123456": {
+                            "name": "PrivatePlayerName",
+                            "raw": {
+                                "username": "PrivateUsername",
+                                "key": "PrivateRosterKey",
+                            },
+                        }
+                    },
+                    "url": "https://example.invalid/private?token=not-to-be-printed",
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertEqual(result["rows_scanned"], 5)
+            self.assertEqual(result["status"], "BLOCKED_CREDENTIAL_LIKE_FIELDS_OR_VALUES_PRESENT")
+            self.assertGreater(result["credential_like_occurrences"], 0)
+            self.assertGreater(result["personal_data_like_occurrences"], 0)
+            self.assertGreater(result["identifier_or_participant_occurrences"], 0)
+            self.assertFalse(result["raw_values_emitted"])
+            self.assertEqual(result["public_release_decision"], "NOT_AUTHORIZED_BY_AUTOMATED_SCAN")
+            for forbidden in (
+                "opaque-match-value-771",
+                "opaque-session-value-992",
+                "self-actor-key-123",
+                "person@example.invalid",
+                "never-print-this-credential-value",
+                "PrivatePlayerName",
+                "PrivateUsername",
+                "PrivateRosterKey",
+                "player_123456",
+                "not-to-be-printed",
+            ):
+                self.assertNotIn(forbidden, receipt)
+            self.assertIn("d.roster.{redacted_key}.name", receipt)
+            self.assertIn("dynamic_identifier_key", receipt)
+
+    def test_scans_clean_observational_rows_but_never_auto_authorizes_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.build_artifact(Path(directory) / "artifact")
+            result = self.audit_fixture(root)
+            self.assertEqual(result["rows_scanned"], 5)
+            self.assertEqual(result["credential_like_occurrences"], 0)
+            self.assertEqual(result["personal_data_like_occurrences"], 0)
+            self.assertEqual(result["identifier_or_participant_occurrences"], 0)
+            self.assertEqual(
+                result["status"],
+                "NO_KNOWN_HIGH_RISK_PATTERN_DETECTED_HUMAN_REVIEW_REQUIRED",
+            )
+            self.assertEqual(result["public_release_decision"], "NOT_AUTHORIZED_BY_AUTOMATED_SCAN")
+
+    def test_rejects_malformed_original_json_without_writing_a_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.build_artifact(
+                Path(directory) / "artifact", logs_json='{"type":"log","d":'
+            )
+            with self.assertRaisesRegex(
+                privacy.PrivacyAuditError, "malformed original_json"
+            ):
+                self.audit_fixture(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
