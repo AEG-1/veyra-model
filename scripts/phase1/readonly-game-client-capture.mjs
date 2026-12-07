@@ -238,137 +238,69 @@ const COLLABORATOR_CAPTURE_ACTORS = Object.freeze([
   'replithater',
   'dusk-wolf'
 ]);
+const OWNER_CAPTURE_WORKFLOW_REF =
+  'AEG-1/veyra-model/.github/workflows/phase1-readonly-client-capture.yml@refs/heads/main';
+const COLLABORATOR_CAPTURE_WORKFLOW_REF =
+  'AEG-1/veyra-model/.github/workflows/phase1-collaborator-capture.yml@refs/heads/main';
 
 export function isAuthorizedCaptureContext({
+  authorizationMode,
   eventName,
   actor,
   triggeringActor,
   ref,
-  runAttempt = 1,
-  priorDelegatedCaptureRuns = 0,
+  workflowRef,
+  runNumber,
+  runAttempt,
   captureBattlePage
 } = {}) {
   if (eventName !== 'workflow_dispatch' || ref !== 'refs/heads/main') return false;
 
-  // Preserve the existing owner dispatch/rerun path.
-  if (actor === 'AEG-1' && triggeringActor === 'AEG-1') return true;
+  if (authorizationMode === 'owner') {
+    return actor === 'AEG-1' &&
+      triggeringActor === 'AEG-1' &&
+      workflowRef === OWNER_CAPTURE_WORKFLOW_REF;
+  }
 
-  // Collaborators may initiate exactly one fresh run. A collaborator cannot
-  // inherit an owner run by rerunning it, rerun their own run, or re-dispatch
-  // after the shared one-time delegation has been consumed.
+  if (authorizationMode !== 'collaborator') return false;
+
   return COLLABORATOR_CAPTURE_ACTORS.includes(actor) &&
     triggeringActor === actor &&
-    runAttempt === 1 &&
-    priorDelegatedCaptureRuns === 0 &&
+    workflowRef === COLLABORATOR_CAPTURE_WORKFLOW_REF &&
+    String(runNumber) === '1' &&
+    String(runAttempt) === '1' &&
     captureBattlePage === false;
 }
 
-export function isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor } = {}) {
-  if (!COLLABORATOR_CAPTURE_ACTORS.includes(actor) || currentRunId == null || !runsByActor) {
-    return false;
-  }
-
-  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
-    const history = runsByActor[collaborator];
-    if (
-      !history ||
-      !Number.isInteger(history.total_count) ||
-      !Array.isArray(history.workflow_runs)
-    ) {
-      return false;
-    }
-
-    if (collaborator !== actor) {
-      if (history.total_count !== 0 || history.workflow_runs.length !== 0) return false;
-      continue;
-    }
-
-    if (history.total_count !== 1 || history.workflow_runs.length !== 1) return false;
-    const [run] = history.workflow_runs;
-    if (
-      String(run?.id) !== String(currentRunId) ||
-      run?.actor?.login !== actor ||
-      run?.event !== 'workflow_dispatch' ||
-      run?.head_branch !== 'main'
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-export async function verifySingleUseDelegation() {
-  const token = process.env.VEYRA_GITHUB_TOKEN;
+export async function verifyCaptureAuthorization() {
+  const authorizationMode = process.env.VEYRA_AUTHORIZATION_MODE;
   const repository = process.env.GITHUB_REPOSITORY;
-  const apiBase = process.env.GITHUB_API_URL;
   const actor = process.env.GITHUB_ACTOR;
   const triggeringActor = process.env.VEYRA_TRIGGERING_ACTOR;
-  const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'false' ? false : true;
-  const currentRunId = process.env.GITHUB_RUN_ID;
-  const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
-  const eventName = process.env.GITHUB_EVENT_NAME;
-  const ref = process.env.GITHUB_REF;
+  const workflowRef = process.env.VEYRA_WORKFLOW_REF;
+  const captureBattlePageValue = process.env.VEYRA_CAPTURE_BATTLE_PAGE;
+  const captureBattlePage = captureBattlePageValue === 'true'
+    ? true
+    : captureBattlePageValue === 'false'
+      ? false
+      : undefined;
 
-  if (
-    !token ||
-    repository !== 'AEG-1/veyra-model' ||
-    apiBase !== 'https://api.github.com' ||
-    !COLLABORATOR_CAPTURE_ACTORS.includes(actor) ||
-    !currentRunId ||
-    !Number.isInteger(runAttempt) ||
-    !isAuthorizedCaptureContext({
-      eventName,
+  const authorized = repository === 'AEG-1/veyra-model' &&
+    isAuthorizedCaptureContext({
+      authorizationMode,
+      eventName: process.env.GITHUB_EVENT_NAME,
       actor,
       triggeringActor,
-      ref,
-      runAttempt,
+      ref: process.env.GITHUB_REF,
+      workflowRef,
+      runNumber: process.env.VEYRA_RUN_NUMBER,
+      runAttempt: process.env.VEYRA_RUN_ATTEMPT,
       captureBattlePage
-    })
-  ) {
-    throw safeFailure('capture_delegation_context_invalid');
-  }
+    });
 
-  const endpoint = new URL(
-    '/repos/' + repository + '/actions/workflows/phase1-readonly-client-capture.yml/runs',
-    apiBase
-  );
-  const runsByActor = {};
+  if (!authorized) throw safeFailure('capture_authorization_context_invalid');
 
-  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
-    const url = new URL(endpoint);
-    url.searchParams.set('actor', collaborator);
-    url.searchParams.set('event', 'workflow_dispatch');
-    url.searchParams.set('branch', 'main');
-    url.searchParams.set('per_page', '1');
-
-    let response;
-    try {
-      response = await fetch(url, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: 'Bearer ' + token,
-          'X-GitHub-Api-Version': '2022-11-28'
-        }
-      });
-    } catch {
-      throw safeFailure('delegation_history_unavailable');
-    }
-
-    if (!response.ok) throw safeFailure('delegation_history_unavailable');
-
-    try {
-      runsByActor[collaborator] = await response.json();
-    } catch {
-      throw safeFailure('delegation_history_unavailable');
-    }
-  }
-
-  if (!isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor })) {
-    throw safeFailure('one_time_delegation_already_used_or_unverifiable');
-  }
-
-  process.stdout.write('One-time Phase 1 collaborator delegation verified as unused\\n');
+  process.stdout.write('Phase 1 capture authorization context verified\\n');
 }
 
 export function validateWorkflowGate(workflowText) {
