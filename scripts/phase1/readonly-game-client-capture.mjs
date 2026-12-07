@@ -173,6 +173,91 @@ async function visibleLocatorMatches(locator) {
   return visible;
 }
 
+function signInMethodCategory(method) {
+  if (typeof method !== 'string' || method.trim() === '') return 'MISSING';
+  const normalized = method.trim().toUpperCase();
+  return normalized === 'POST' || normalized === 'GET' ? normalized : 'OTHER';
+}
+
+/**
+ * Aggregate-only diagnostic: fixed method categories and counts only.
+ * Never retain indices, field names, arbitrary attributes, action paths,
+ * HTML, text, values, or URLs.
+ */
+export async function inspectSignInFormStructure(page) {
+  const forms = page.locator('form');
+  const totalForms = await forms.count();
+  const methodCategories = { POST: 0, GET: 0, OTHER: 0, MISSING: 0 };
+  const globalControls = {
+    passwordPresent: await page.locator(PASSWORD_INPUT_SELECTOR).count(),
+    passwordPerceptiblyVisible: (await visibleLocatorMatches(page.locator(PASSWORD_INPUT_SELECTOR))).length,
+    identityPresent: await page.locator(IDENTITY_INPUT_SELECTOR).count(),
+    identityPerceptiblyVisible: (await visibleLocatorMatches(page.locator(IDENTITY_INPUT_SELECTOR))).length,
+    submitPresent: await page.locator(SUBMIT_CONTROL_SELECTOR).count(),
+    submitPerceptiblyVisible: (await visibleLocatorMatches(page.locator(SUBMIT_CONTROL_SELECTOR))).length
+  };
+  const summaries = [];
+  let perceptiblyVisibleForms = 0;
+  let formsWithPasswordInputs = 0;
+  let perceptiblyVisiblePasswordForms = 0;
+  let perceptiblyVisibleFormsWithPasswordInputs = 0;
+  let nonPerceptiblePasswordForms = 0;
+  let perceptiblyVisibleFormsWithNoPerceptiblePasswordControl = 0;
+
+  for (let index = 0; index < totalForms; index += 1) {
+    const form = forms.nth(index);
+    const formVisible = await isPerceptiblyVisible(form);
+    const method = signInMethodCategory(await form.getAttribute('method'));
+    methodCategories[method] += 1;
+    if (formVisible) perceptiblyVisibleForms += 1;
+
+    const password = form.locator(PASSWORD_INPUT_SELECTOR);
+    const identity = form.locator(IDENTITY_INPUT_SELECTOR);
+    const submit = form.locator(SUBMIT_CONTROL_SELECTOR);
+    const passwordPresent = await password.count();
+    const passwordVisible = (await visibleLocatorMatches(password)).length;
+    const identityPresent = await identity.count();
+    const identityVisible = (await visibleLocatorMatches(identity)).length;
+    const submitPresent = await submit.count();
+    const submitVisible = (await visibleLocatorMatches(submit)).length;
+
+    if (passwordPresent > 0) {
+      formsWithPasswordInputs += 1;
+      if (formVisible) perceptiblyVisibleFormsWithPasswordInputs += 1;
+      if (formVisible && passwordVisible > 0) perceptiblyVisiblePasswordForms += 1;
+      if (!formVisible) nonPerceptiblePasswordForms += 1;
+      if (formVisible && passwordVisible === 0) {
+        perceptiblyVisibleFormsWithNoPerceptiblePasswordControl += 1;
+      }
+      if (formVisible && summaries.length < 10) {
+        summaries.push({
+          methodCategory: method,
+          passwordPresent,
+          passwordPerceptiblyVisible: passwordVisible,
+          identityPresent,
+          identityPerceptiblyVisible: identityVisible,
+          submitPresent,
+          submitPerceptiblyVisible: submitVisible
+        });
+      }
+    }
+  }
+
+  return {
+    totalForms,
+    perceptiblyVisibleForms,
+    formsWithPasswordInputs,
+    perceptiblyVisiblePasswordForms,
+    perceptiblyVisibleFormsWithPasswordInputs,
+    nonPerceptiblePasswordForms,
+    perceptiblyVisibleFormsWithNoPerceptiblePasswordControl,
+    methodCategories,
+    globalControls,
+    perceptiblyVisibleFormPasswordSummaries: summaries,
+    perceptiblyVisibleFormPasswordSummariesTruncated: summaries.length < perceptiblyVisibleFormsWithPasswordInputs
+  };
+}
+
 /**
  * Enumerate only visible sign-in forms and controls. Hidden password forms
  * (for example, recovery dialogs or inactive responsive templates) must not
@@ -813,6 +898,22 @@ export async function runLocalTransportIntegrationTest() {
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
     assert.equal(externalObserved.requests, 0,
       'the first inline page script beacon probe must not reach the external fixture server');
+    const formDiagnostics = await inspectSignInFormStructure(normal.page);
+    assert.equal(formDiagnostics.totalForms, 3);
+    assert.equal(formDiagnostics.perceptiblyVisibleForms, 1);
+    assert.equal(formDiagnostics.formsWithPasswordInputs, 3);
+    assert.equal(formDiagnostics.perceptiblyVisiblePasswordForms, 1);
+    assert.equal(formDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 1);
+    assert.equal(formDiagnostics.nonPerceptiblePasswordForms, 2);
+    assert.deepEqual(formDiagnostics.methodCategories, { POST: 3, GET: 0, OTHER: 0, MISSING: 0 });
+    assert.equal(formDiagnostics.globalControls.passwordPerceptiblyVisible, 1);
+    assert.equal(formDiagnostics.globalControls.identityPerceptiblyVisible, 1);
+    assert.equal(formDiagnostics.globalControls.submitPerceptiblyVisible, 1);
+    const serializedFormDiagnostics = JSON.stringify(formDiagnostics);
+    assert.equal(serializedFormDiagnostics.includes('/signin.php'), false);
+    assert.equal(serializedFormDiagnostics.includes('username'), false);
+    assert.equal(serializedFormDiagnostics.includes('Transparent submit decoy'), false);
+
     const visibleCandidates = await collectVisibleSignInFormCandidates(normal.page);
     const visibleFormGate = validateSignInFormCandidates(visibleCandidates);
     assert.equal(visibleFormGate.allow, true, 'a hidden password form must not make the visible sign-in form ambiguous');
@@ -868,11 +969,56 @@ export async function runLocalTransportIntegrationTest() {
       '<form method="post" action="/signin.php"><input name="email"><input type="password" name="password"></form>' +
       '</body></html>'
     );
+    const ambiguousDiagnostics = await inspectSignInFormStructure(ambiguousForms.page);
+    assert.equal(ambiguousDiagnostics.totalForms, 2);
+    assert.equal(ambiguousDiagnostics.perceptiblyVisibleForms, 2);
+    assert.equal(ambiguousDiagnostics.perceptiblyVisiblePasswordForms, 2);
+    assert.equal(ambiguousDiagnostics.methodCategories.POST, 2);
+    assert.equal(ambiguousDiagnostics.globalControls.passwordPerceptiblyVisible, 2);
     const ambiguousCandidates = await collectVisibleSignInFormCandidates(ambiguousForms.page);
     assert.equal(ambiguousCandidates.length, 2, 'two visible password forms must both be considered');
     assert.equal(validateSignInFormCandidates(ambiguousCandidates).reason, 'ambiguous_sign_in_form',
       'the collector must keep failing closed when multiple visible sign-in forms exist');
     await ambiguousForms.context.close();
+
+    const zeroVisibleForms = await createFixtureContext();
+    await zeroVisibleForms.page.setContent(
+      '<html><body><form method="get" style="display:none">' +
+      '<input name="private-field"><input type="password" value="private-value"></form>' +
+      '<form method="PATCH"><input name="ordinary"></form>' +
+      '<form><input name="blank-method"></form>' +
+      '</body></html>'
+    );
+    const zeroVisibleDiagnostics = await inspectSignInFormStructure(zeroVisibleForms.page);
+    assert.equal(zeroVisibleDiagnostics.totalForms, 3);
+    assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleForms, 2);
+    assert.equal(zeroVisibleDiagnostics.formsWithPasswordInputs, 1);
+    assert.equal(zeroVisibleDiagnostics.perceptiblyVisiblePasswordForms, 0);
+    assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 0);
+    assert.equal(zeroVisibleDiagnostics.nonPerceptiblePasswordForms, 1);
+    assert.deepEqual(zeroVisibleDiagnostics.methodCategories, { POST: 0, GET: 1, OTHER: 1, MISSING: 1 });
+    assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-field'), false);
+    assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-value'), false);
+    assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('blank-method'), false);
+    assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('PATCH'), false);
+    const zeroCandidates = await collectVisibleSignInFormCandidates(zeroVisibleForms.page);
+    assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'ambiguous_sign_in_form');
+    await zeroVisibleForms.context.close();
+
+    const manyForms = await createFixtureContext();
+    await manyForms.page.setContent(
+      '<html><body>' +
+      Array.from({ length: 11 }, () =>
+        '<form method="POST"><input type="password"></form>'
+      ).join('') +
+      '</body></html>'
+    );
+    const manyFormDiagnostics = await inspectSignInFormStructure(manyForms.page);
+    assert.equal(manyFormDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 11);
+    assert.equal(manyFormDiagnostics.perceptiblyVisibleFormPasswordSummaries.length, 10);
+    assert.equal(manyFormDiagnostics.perceptiblyVisibleFormPasswordSummariesTruncated, true);
+    assert.equal(JSON.stringify(manyFormDiagnostics).includes('<form'), false);
+    await manyForms.context.close();
 
     const alternateTransportFixture = await createFixtureContext();
     const externalRequestsBeforeTransportProbe = externalObserved.requests;
@@ -1613,7 +1759,16 @@ async function runCapture() {
 
     const formCandidates = await collectVisibleSignInFormCandidates(page);
     const formGate = validateSignInFormCandidates(formCandidates);
-    if (!formGate.allow) throw safeFailure(formGate.reason);
+    if (!formGate.allow) {
+      report.authentication.formSelectionResult = formGate.reason;
+      try {
+        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+      } catch {
+        report.authentication.formSelectionDiagnostics = { available: false };
+      }
+      await writeReport(report, outputDir);
+      throw safeFailure(formGate.reason);
+    }
 
     const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
     if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
@@ -1636,6 +1791,13 @@ async function runCapture() {
     const passwordInputs = await visibleLocatorMatches(loginForm.locator(PASSWORD_INPUT_SELECTOR));
     const submitControls = await visibleLocatorMatches(loginForm.locator(SUBMIT_CONTROL_SELECTOR));
     if (identityInputs.length !== 1 || passwordInputs.length !== 1 || submitControls.length > 1) {
+      report.authentication.formSelectionResult = 'ambiguous_sign_in_controls';
+      try {
+        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+      } catch {
+        report.authentication.formSelectionDiagnostics = { available: false };
+      }
+      await writeReport(report, outputDir);
       throw safeFailure('ambiguous_sign_in_controls');
     }
     const identityInput = identityInputs[0];
@@ -1726,9 +1888,19 @@ if (directExecution) {
   task.catch((error) => {
     const code = /^[a-z0-9_]+$/.test(error?.code || '') ? error.code : 'capture_failed';
     process.stderr.write('Phase 1 read-only capture failed: ' + code + '\n');
-    if (mode === '--self-test' && error?.code === 'ERR_ASSERTION') {
-      process.stderr.write('Self-test assertion: ' + String(error.message || '').replace(/\s+/g, ' ').slice(0, 240) + '\n');
-      process.stderr.write(String(error.stack || '').split('\n').slice(1, 3).join('\n') + '\n');
+    if (mode === '--self-test') {
+      if (error?.code === 'ERR_ASSERTION') {
+        process.stderr.write('Self-test assertion: ' + String(error.message || '').replace(/\s+/g, ' ').slice(0, 240) + '\n');
+      } else {
+        const knownTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TimeoutError']);
+        const errorType = knownTypes.has(error?.name) ? error.name : 'OtherError';
+        process.stderr.write('Self-test failure type: ' + errorType + '\n');
+      }
+      const frames = String(error?.stack || '').split('\n').slice(1, 8).map((line) => {
+        const match = line.match(/(?:^|\()([^()\s]*readonly-game-client-capture\.mjs):(\d+):(\d+)\)?$/);
+        return match ? 'readonly-game-client-capture.mjs:' + match[2] : null;
+      }).filter(Boolean).slice(0, 3);
+      if (frames.length) process.stderr.write('Self-test source frames: ' + frames.join(', ') + '\n');
     }
     process.exitCode = 1;
   });
