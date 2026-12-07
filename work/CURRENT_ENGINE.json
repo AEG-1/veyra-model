@@ -4027,7 +4027,7 @@
       "rawValuesEmitted": false,
       "isPhase2Acceptance": false,
       "isPublicationAuthorization": false,
-      "latestCodeHeadSha": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
+      "latestCodeHeadSha": "c3438a1a2f60418c2740278394d73e906e9b1f76",
       "latestSyntheticEvidence": {
         "workflowRunId": 47865981974,
         "workflowConclusion": "success",
@@ -4066,7 +4066,10 @@
         "sha256MatchesPin": true,
         "memberCrcAndAggregation": "in_progress",
         "receiptAvailable": false
-      }
+      },
+      "mergedMainCommitSha": "59794ac4c3aa199f7dde84de6a22356f878426ac",
+      "mergedMainAt": "2026-12-07T16:34:51Z",
+      "mergedPR": 215
     }
   },
   "validation": {
