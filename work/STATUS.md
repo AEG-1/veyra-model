@@ -5,7 +5,7 @@
 
 ## Current execution queue
 
-**Phase 0 — INCOMPLETE / ACTIVE PRIORITY.** [Issue #169](https://github.com/AEG-1/veyra-model/issues/169) is the only active product workstream. The [Phase 0 charter](PRODUCT_CHARTER.md) is a draft decision record, not owner approval. The five decisions remain open: deployment surface, authorized actor/permission boundary, initial mode/class/action scope, autonomy level and WPR value. The evidence/authority vocabulary and skill-book source-lineage question are recorded there without inventing answers.
+**Phase 0 — INCOMPLETE / ACTIVE PRIORITY.** [Issue #169](https://github.com/AEG-1/veyra-model/issues/169) is the only active product workstream. The [Phase 0 charter](../docs/PRODUCT_CHARTER.md) is a draft decision record, not owner approval. The five decisions remain open: deployment surface, authorized actor/permission boundary, initial mode/class/action scope, autonomy level and WPR value. The evidence/authority vocabulary and skill-book source-lineage question are recorded there without inventing answers.
 
 **Phase 1 — BLOCKED.** [Issue #152](https://github.com/AEG-1/veyra-model/issues/152) has a consolidated report of repository-modeled behavior and owner-attested facts. The attributable current PvP client artifact/build is unavailable. Do not expand or duplicate R244–R250 adapter documentation. Resume source-specific verification only when the exact client/build or an owner-supplied sanitized source/network capture is available.
 
