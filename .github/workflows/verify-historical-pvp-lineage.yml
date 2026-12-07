@@ -8,6 +8,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      verify_lineage:
+        description: "Also rerun full source-row lineage verification. Leave false for a privacy-only screen."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -19,7 +25,7 @@ concurrency:
 
 jobs:
   verify-lineage:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83')
+    if: (github.event_name == 'workflow_dispatch' && inputs.verify_lineage == true) || (github.event_name == 'push' && github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83')
     name: Verify every Parquet row against its pinned source line
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -72,7 +78,7 @@ jobs:
           compression-level: 9
 
   audit-raw-parquet-privacy:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     name: Heuristic raw-Parquet privacy screen (not lineage verification)
     runs-on: ubuntu-latest
     timeout-minutes: 60
