@@ -993,6 +993,7 @@ try {
 
   const unpairedReceipt = structuredClone(release.completionClaims);
   unpairedReceipt.training_complete.receiptPath = receiptPath;
+  unpairedReceipt.training_complete.receiptSha256 = null;
   assert.ok(validateCompletionClaims(unpairedReceipt, {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
