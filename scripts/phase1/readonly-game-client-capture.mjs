@@ -1888,9 +1888,19 @@ if (directExecution) {
   task.catch((error) => {
     const code = /^[a-z0-9_]+$/.test(error?.code || '') ? error.code : 'capture_failed';
     process.stderr.write('Phase 1 read-only capture failed: ' + code + '\n');
-    if (mode === '--self-test' && error?.code === 'ERR_ASSERTION') {
-      process.stderr.write('Self-test assertion: ' + String(error.message || '').replace(/\s+/g, ' ').slice(0, 240) + '\n');
-      process.stderr.write(String(error.stack || '').split('\n').slice(1, 3).join('\n') + '\n');
+    if (mode === '--self-test') {
+      if (error?.code === 'ERR_ASSERTION') {
+        process.stderr.write('Self-test assertion: ' + String(error.message || '').replace(/\s+/g, ' ').slice(0, 240) + '\n');
+      } else {
+        const knownTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TimeoutError']);
+        const errorType = knownTypes.has(error?.name) ? error.name : 'OtherError';
+        process.stderr.write('Self-test failure type: ' + errorType + '\n');
+      }
+      const frames = String(error?.stack || '').split('\n').slice(1, 8).map((line) => {
+        const match = line.match(/(?:^|\()([^()\s]*readonly-game-client-capture\.mjs):(\d+):(\d+)\)?$/);
+        return match ? 'readonly-game-client-capture.mjs:' + match[2] : null;
+      }).filter(Boolean).slice(0, 3);
+      if (frames.length) process.stderr.write('Self-test source frames: ' + frames.join(', ') + '\n');
     }
     process.exitCode = 1;
   });
