@@ -14,6 +14,7 @@
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
 const DEFAULT_ENDPOINTS = Object.freeze({
@@ -140,6 +141,30 @@ function observedSkillCostEvidenceResearch245(skill, field, integer) {
   });
 }
 
+function requireContiguousResponseLogCursorResearch245(payload, { matchId, sinceLogId } = {}) {
+  if (sinceLogId === null || sinceLogId === undefined) {
+    fail('GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED', 'decision path requires the exact since_log_id used for this state response');
+  }
+  const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+  if (batch.matchId != null && matchId != null && String(batch.matchId) !== String(matchId)) {
+    fail('GAME_CLIENT_ACTION_LOG_MATCH_ID_MISMATCH', 'R246 log observation belongs to a different match', {
+      expectedMatchId: String(matchId), actualMatchId: String(batch.matchId)
+    });
+  }
+  if (batch.cursor.assessed !== true || batch.cursor.contiguous !== true) {
+    fail('GAME_CLIENT_ACTION_LOG_CURSOR_GAP', 'decision is blocked because this response does not prove contiguous logs from the exact requested cursor', {
+      matchId: batch.matchId == null ? null : String(batch.matchId),
+      cursor: batch.cursor,
+      requestedSinceLogId: sinceLogId,
+      reportedLastLogId: batch.lastLogId
+    });
+  }
+  return Object.freeze({
+    matchId: batch.matchId == null ? null : String(batch.matchId),
+    cursor: Object.freeze({ ...batch.cursor }),
+    lastLogId: batch.lastLogId
+  });
+}
 function observedSkillTokenCost(skill) {
   return observedSkillCostEvidenceResearch245(skill, 'cost', true);
 }
@@ -301,6 +326,13 @@ function buildGameClientUseSkillRequestResearch245({
   // is not enough if the server's current skill row has a changed cost.
   const tokenCostEvidence = observedSkillTokenCost(liveSkill);
   const resourceCostEvidence = observedSkillResourceCost(liveSkill);
+  if (tokenCostEvidence.fallbackApplied || resourceCostEvidence.fallbackApplied) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', 'selected live skill has a missing/null/empty/false cost field; a modeled UI fallback cannot authorize a request', {
+      skillName, liveSkillId: skillId,
+      tokenCost: tokenCostEvidence,
+      resourceCost: resourceCostEvidence
+    });
+  }
   const liveTokenCost = tokenCostEvidence.effectiveValue;
   const nativeTokenCost = strictObservedNonNegativeInteger(action.skill.cost, 'chosenAction.skill.cost');
   if (liveTokenCost !== nativeTokenCost) {
@@ -704,6 +736,7 @@ async function runGameClientEngineTurnResearch245({
   isSoloBattle,
   matchId,
   lastLogId = null,
+  sinceLogId = null,
   expectedTurnNo = null,
   engineInputProvider,
   legalActionsProvider,
@@ -713,8 +746,9 @@ async function runGameClientEngineTurnResearch245({
   transport,
   requireDecisionBindingEcho = true
 } = {}) {
-  const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo, expectedMatchId: matchId });
-  const matchIdentity = turn.matchIdentity;
+  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
+  const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, { matchId: matchIdentity.matchId, sinceLogId });
+  const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo, expectedMatchId: matchIdentity.matchId });
   if (!turn.eligible) return { status: 'not_ready', reasons: turn.reasons, message: turn.message, turnNo: turn.turnNo,
     partyLeadershipStatus: turn.partyLeadershipStatus };
   if (typeof engineInputProvider !== 'function') throw new TypeError('engineInputProvider is required to provide the complete native simulator roster and native-ID mappings');
@@ -849,6 +883,7 @@ async function runGameClientEngineTurnResearch245({
     gameClientState: payload,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
+    gameClientLogCursorEvidence: cursorEvidence,
     gameClientActorId: actorId,
     gameClientActorUserId: String(payload.me.user_id),
     gameClientActorBattleKey: actorBattleKey,
@@ -978,9 +1013,15 @@ function createGameClientAutoPlayerResearch245({
     inFlight = true;
     let observedTurnNo = null;
     try {
-      const payload = await transport.readBattleState(resolvedMatchId, lastLogId);
-      lastLogId = Math.max(lastLogId, finiteInteger(payload.last_log_id ?? 0, 'last_log_id', 0));
+      const requestedSinceLogId = lastLogId;
+      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
       const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
+      const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+        matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
+      });
+      const responseLastLogId = finiteInteger(payload.last_log_id ?? 0, 'last_log_id', 0);
+      // Advance only after this exact response batch is proven contiguous.
+      lastLogId = Math.max(requestedSinceLogId, responseLastLogId);
       observedTurnNo = turnNo;
       if (blockedTurnNo != null && blockedTurnNo !== turnNo) blockedTurnNo = null;
       transport.reconcileFreshState?.(payload, { pageUserId, myBattleSide, matchId: resolvedMatchId });
@@ -989,7 +1030,7 @@ function createGameClientAutoPlayerResearch245({
       }
       const result = await runGameClientEngineTurnResearch245({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
-        matchId: resolvedMatchId, lastLogId, expectedTurnNo: turnNo,
+        matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
         engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport
       });
       lastResult = result;
@@ -1068,6 +1109,7 @@ module.exports = {
   PRODUCTION_SUBMISSION_RELEASE_LOCK,
   currentManualTurn,
   resolveGameClientResponseMatchIdentityResearch250,
+  requireContiguousResponseLogCursorResearch245,
   observedSkillTokenCost,
   observedSkillResourceCost,
   strictObservedNonNegativeInteger,
