@@ -3432,18 +3432,26 @@
     },
     "currentness": "old_build; developers subsequently changed mechanics; next-season refresh separate immutable corpus",
     "sharedStorage": {
-      "state": "locally_retained_not_yet_team_hosted",
+      "state": "public_repository_release_asset_uploaded_and_independently_download_verified",
       "archiveFilename": "ezyZip.zip",
       "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
       "bytes": 502170934,
       "expandedBytes": 9995754059,
-      "requiredDestination": "durable_team-shared object storage or repository release asset with direct download access for project contributors",
-      "uploadBlocker": "No binary upload action is available through current GitHub connection; Dropbox integration must be connected before upload",
-      "accessRequirement": "all assigned Veyra collaborators must have direct retrieval access to the archive itself, not only its manifest or derived descriptions",
-      "deleteLocalCopyOnlyAfter": "remote object download is verified and remote SHA-256 matches this manifest",
+      "requiredDestination": "repository dataset release asset with direct download access for all project contributors",
+      "uploadBlocker": null,
+      "accessRequirement": "all assigned Veyra collaborators can retrieve the immutable archive directly from the public dataset release asset",
+      "deleteLocalCopyOnlyAfter": "remote asset size and SHA-256 are independently verified; retain an immutable verified remote copy",
       "retainedInCurrentConversationWorkspace": true,
-      "durableSharedUrl": null,
-      "remoteVerified": false
+      "durableSharedUrl": "https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip",
+      "remoteVerified": true,
+      "remoteVerification": {
+        "workflowRunId": 47737119808,
+        "workflowHeadSha": "debee876c182e7fb419237ffa0906f48186a2e87",
+        "downloadedBytes": 502170934,
+        "byteCountVerified": true,
+        "sha256Verified": true,
+        "fullZipCrcAndLineParse": "in_progress"
+      }
     }
   },
   "validation": {
