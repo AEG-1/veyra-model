@@ -68,7 +68,7 @@ class SourceReviewHelperTests(unittest.TestCase):
             stream.write(payload)
             stream.flush()
             expected = hashlib.sha1(
-                f"blob {len(payload)}\\0".encode("ascii") + payload
+                f"blob {len(payload)}\0".encode("ascii") + payload
             ).hexdigest()
             self.assertEqual(source_review.git_blob_sha1(Path(stream.name)), expected)
 
