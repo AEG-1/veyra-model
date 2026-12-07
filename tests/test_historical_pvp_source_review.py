@@ -34,6 +34,32 @@ class FakeConverter:
 
 
 class SourceReviewHelperTests(unittest.TestCase):
+    def test_pinned_git_blob_identity_rejects_modified_dependencies(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dependency.py"
+            path.write_bytes(b"pinned dependency\n")
+            expected = source_review.git_blob_sha1(path)
+
+            self.assertEqual(
+                source_review.require_pinned_git_blob(path, expected, "Fixture"),
+                expected,
+            )
+
+            path.write_bytes(b"modified dependency\n")
+            with self.assertRaisesRegex(
+                ValueError, "does not match its pinned Git blob identity"
+            ):
+                source_review.require_pinned_git_blob(path, expected, "Fixture")
+
+        for digest in (
+            source_review.EXPECTED_CONVERTER_GIT_BLOB_SHA1,
+            source_review.EXPECTED_PRIVACY_AUDITOR_GIT_BLOB_SHA1,
+            source_review.EXPECTED_SKILL_BOOK_GIT_BLOB_SHA1,
+        ):
+            self.assertRegex(digest, r"^[0-9a-f]{40}$")
+
     def test_values_at_path_expands_only_explicit_array_segments(self):
         record = {
             "d": {
