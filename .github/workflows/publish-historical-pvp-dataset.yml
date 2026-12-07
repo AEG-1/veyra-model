@@ -53,7 +53,7 @@ jobs:
           echo "$run_json" | jq -e '
             .conclusion == "success" and
             .path == ".github/workflows/engine-validation.yml" and
-            (.head_branch | startswith("work/plan07-historical-pvp-workpackage-a"))
+            (.head_branch == "main" or (.head_branch | startswith("work/plan07-historical-pvp-workpackage-a")))
           ' >/dev/null
           echo "head_sha=$(echo "$run_json" | jq -r '.head_sha')" >> "$GITHUB_OUTPUT"
 
