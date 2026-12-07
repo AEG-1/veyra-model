@@ -55,12 +55,25 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(convert.perspective_bucket({"viewer": {"side": "undocumented"}}), "unknown")
 
     def test_field_paths_redact_dynamic_identifier_keys(self):
-        paths = set(convert.field_paths({"players": {"enemy:144576": {"hp": 10},
-                                                     "0123456789abcdef0123456789abcdef": {"skills": []}}}))
+        paths = set(convert.field_paths({"players": {
+            "enemy:144576": {"hp": 10},
+            "0123456789abcdef0123456789abcdef": {"skills": []},
+            "match_123456": {"id": 1},
+            "turn_123456": {"actor": "enemy"},
+            "team_123456": {"side": "attacking"},
+            "room_123456": {"mode": "1v1"},
+            "session_123456": {"created_at": "redacted"},
+            "match_id": "stable-schema-field",
+        }}))
         self.assertIn("players.{redacted_key}.hp", paths)
         self.assertIn("players.{redacted_key}.skills", paths)
-        self.assertNotIn("144576", " ".join(paths))
-        self.assertNotIn("0123456789abcdef0123456789abcdef", " ".join(paths))
+        self.assertIn("players.{redacted_key}.id", paths)
+        self.assertIn("players.match_id", paths)
+        rendered = " ".join(paths)
+        for secret in ("144576", "0123456789abcdef0123456789abcdef",
+                       "match_123456", "turn_123456", "team_123456",
+                       "room_123456", "session_123456"):
+            self.assertNotIn(secret, rendered)
 
     def test_timestamp_never_guesses_timezone_or_epoch_unit(self):
         self.assertEqual(convert.timestamp("2026-11-02T00:00:00Z"),
