@@ -17,13 +17,14 @@ Never interpret an empty spectator `me.skills` as zero skills or a missing playe
 
 ## 2. Historical corpus observations
 
-Archive identity:
+Archive identity (source file locally retained; team-hosting pending):
 - Filename: `ezyZip.zip`
 - SHA-256: `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`
 - Compressed: 502,170,934 bytes
 - Expanded: 9,995,754,059 bytes
 - 20 NDJSON shards
 - Full ZIP CRC validation and every-line parse remain pending. The available initial sample is bounded and must not be described as a full-corpus audit.
+- **Storage/access status:** the unchanged ZIP is currently present only in the working ChatGPT file area. No shared external object URI has been created or verified yet. A manifest/hash is not a substitute for the archive itself. Before the only local copy is discarded, upload to durable team-shared storage, verify it can be downloaded by a collaborator, and recompute the same SHA-256 from the downloaded bytes.
 
 Bounded sample:
 - 97,602 records from the first up to 5,000 rows per shard; zero sample parse errors.
