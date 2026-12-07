@@ -1051,19 +1051,23 @@
     "note": "Do not interpret sampled spectator me.skills emptiness as missing player inventory. Existing membership capture-audit labels need re-evaluation under the corpus perspective/provenance model."
   },
   "executionPriority": {
-    "authority": "PLAN.md — VEYRA Operating Plan 07, active successor merged to main",
-    "coordinationIssue": 169,
-    "phase": "plan07_phase0_owner_charter_active_phase1_blocked_phase2plus_deferred",
+    "authority": "PLAN.md — VEYRA Operating Plan 07; sole execution-priority authority on protected main",
+    "phase": "plan07_phase1_and_phase2_work_package_a_active_in_parallel; phases3_to7_deferred",
     "activeDeliverables": [
-      "Issue #169 owner product-charter and evidence-authority decisions (AEG-1)"
+      "Phase 1 / Issue #152 — owner-approved lobby-only current-client evidence audit; evidence remains blocked until attributable current game-side source/build or valid owner-supplied sanitized evidence is independently reviewed.",
+      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — complete raw-source privacy/content review and durable Parquet distribution review; keep the single parser branch frozen and Draft until the exact acceptance gates are met.",
+      "One-off source-content review / run #47865964021 — pinned source ZIP aggregation on the exact reviewed code head c3438a1a2f60418c2740278394d73e906e9b1f76; aggregation is in progress and no receipt artifact is available."
     ],
     "paused": [
-      "Plan 06 integration PR merges to main",
-      "new Tier 0 or Tier 1 root/cohort generation or admission",
-      "skill catalogue/mechanics rule promotion",
-      "confirmatory training or WPR calibration/qualification",
-      "protected final holdout opening",
-      "programmatic live action submission or production activation"
+      "Issue #164 profiling/optimization until Work Package A acceptance and explicit Plan reactivation",
+      "Work Packages B–D",
+      "Phase 3–7 implementation until both active evidence lanes (Phases 1 and 2) are independently accepted",
+      "New Tier 0 or Tier 1 root/cohort generation or admission",
+      "Skill catalogue/mechanics promotion",
+      "Confirmatory training or WPR calibration/qualification",
+      "Protected final holdout access",
+      "Programmatic live action submission or production activation",
+      "Plan 06 integration work and WPR qualification by following historical branches/issues"
     ],
     "productSequence": [
       "owner_product_charter",
@@ -1115,29 +1119,45 @@
       "adapterHardeningIssue": 153
     },
     "completedRebaselineIssue": 150,
+    "completedPhase0Issue": 169,
+    "activeEvidenceIssues": [
+      152,
+      148
+    ],
     "repositoryGovernance": {
       "issue": 3,
-      "mainProtected": false,
-      "rulesetsCount": 0,
-      "requiredStatusChecksEnforcement": "off",
+      "status": "complete_verified_2026-12-07",
+      "mainProtected": true,
+      "activeRulesetId": 28909127,
+      "rulesetsCount": 1,
+      "requiredStatusChecksEnforcement": "on",
+      "requiredStatusChecks": [
+        "Repository preflight",
+        "R508 modular integrity, builds and smoke tests"
+      ],
+      "pullRequestRequiredApprovingReviews": 1,
+      "staleApprovalsDismissed": true,
+      "deletionRestricted": true,
+      "forcePushRestricted": true,
       "branchProtectionWriteAvailableThroughConnectedIntegration": false,
-      "next": "repository owner/admin must enable PR review and stable checks; disable force-push/delete; verify by GitHub API"
+      "next": "Maintain protected main; deliver changes through reviewed pull requests and the two required status checks."
     },
     "blocked": [
-      "Issue #152: current-client role/state/action observability audit; blocked on exact current PvP client artifact/build or owner-supplied sanitized source/network capture",
-      "Issue #3: main branch protection; administrative settings unavailable through connected integration"
+      "Issue #152: current-client evidence is blocked after the sanitized lobby-only capture returned HTTP 403 at the same-origin sign-in route with no form; no authentication was attempted. Do not retry without a material access-side change or bypass the response.",
+      "Issue #148: raw-source privacy/content disposition and durable shared Parquet distribution remain pending. The corrected full-Parquet privacy-only workflow_dispatch must be launched exactly once from main with verify_lineage=false and independently reviewed; the separate source ZIP aggregation run #47865964021 has not yet produced its sanitized receipt."
     ],
     "completed": [
-      "Issue #153 / PR #154 modeled R245 identity/cost/cursor adapter contract; no live-client verification",
-      "Issue #163 bounded 1,280-row independent envelope/schema sample; diagnostic only; PR #167 closed unmerged",
-      "Issue #164's in-flight run #47740767341 cancelled; profile artifact upload skipped; no report produced"
+      "Phase 0 owner product charter accepted; Issue #169 closed.",
+      "Repository governance verified; Issue #3 closed with protected-main rules and required checks active.",
+      "Issue #153 / PR #154 modeled adapter contract completed; live client/server behavior remains unverified.",
+      "Issue #163 bounded structural audit completed as diagnostic evidence only; PR #167 closed unmerged."
     ],
     "deferred": [
-      "Phase 2 historical corpus Work Package A (Issue #148 / PR #155) until Phases 0 and 1 are accepted",
-      "Issue #164 profiling/optimization; run #47740767341 was cancelled before profile completion and produced no artifact; no rerun or optimization PR until Phase 2 is active",
-      "Phases 3–7 until each predecessor is accepted",
-      "Plan 06/WPR identity, Tier 0/1, roots/cohorts, training/calibration, holdout, qualification and production activation",
-      "Public Parquet publishing until Work Package A output and manifest are accepted"
+      "Issue #164 profiling/optimization until WP-A acceptance and explicit Plan reactivation.",
+      "Work Packages B–D until the Plan activates them.",
+      "Phases 3–7 until each predecessor gate is independently accepted; Phase 3 requires acceptance of both Phase 1 and Phase 2.",
+      "Plan 06/WPR identity, Tier 0/1, roots/cohorts, training/calibration, holdout, qualification and production activation.",
+      "Public Parquet publishing until the exact Issue #148 WP-A receipt is accepted and the publisher gate's required checks are satisfied."
     ]
   },
   "phase1Progress": {
