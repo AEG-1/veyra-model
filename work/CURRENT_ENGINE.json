@@ -3564,7 +3564,7 @@
       "artifactProduced": false,
       "interpretation": "deferred task stopped before profiling completion; no performance result accepted"
     },
-    "previousFullCorpusDiagnosticDisposition": "The prior fullCorpusDiagnostic below is preserved unchanged above as the superseded all-misc diagnostic; it is not the latest conversion result.",
+    "previousFullCorpusDiagnosticDisposition": "The prior all-misc fullCorpusDiagnostic entry above is preserved unchanged as the superseded historical diagnostic; it is not the latest conversion result.",
     "correctedFullCorpusDiagnostic": {
       "workflowRunId": 47743380686,
       "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47743380686",
