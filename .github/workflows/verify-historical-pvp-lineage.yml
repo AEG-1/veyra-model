@@ -1,90 +1,83 @@
 name: Historical PvP Parquet evidence checks
 
 on:
-  push:
+  workflow_run:
+    workflows:
+      - "VEYRA Engine validation"
+    types:
+      - completed
     branches:
-      - work/wp-a-lineage-verification
+      - main
   pull_request:
     branches:
       - main
-  workflow_dispatch:
-    inputs:
-      verify_lineage:
-        description: "Also rerun full source-row lineage verification. Leave false for a privacy-only screen."
-        required: false
-        type: boolean
-        default: false
+    paths:
+      - ".github/workflows/verify-historical-pvp-lineage.yml"
+      - "scripts/historical_pvp_corpus/audit_raw_privacy.py"
+      - "tests/test_historical_pvp_privacy.py"
+      - "tests/test_historical_pvp_privacy_workflow.py"
+      - "PLAN.md"
+      - "work/STATUS.md"
+      - "work/CURRENT_ENGINE.json"
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: veyra-wp-a-privacy-review-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: veyra-wp-a-privacy-\${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
-  verify-lineage:
-    if: (github.event_name == 'workflow_dispatch' && inputs.verify_lineage == true) || (github.event_name == 'push' && github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83')
-    name: Verify every Parquet row against its pinned source line
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Check out the read-only verifier
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install pinned Parquet reader
-        run: python -m pip install pyarrow==18.1.0
-
-      - name: Download the exact completed full-corpus artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: veyra-historical-pvp-v1
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: 47816824681
-          path: ${{ runner.temp }}/veyra-historical-pvp-v1
-
-      - name: Download and pin the immutable source archive
-        env:
-          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-        run: |
-          curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
-            'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
-            --output "$ARCHIVE"
-          echo "Downloaded pinned source archive."
-
-      - name: Audit every row hash and byte offset against the original ZIP
-        run: |
-          python scripts/historical_pvp_corpus/verify_lineage.py \
-            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
-            --archive "${{ runner.temp }}/ezyZip.zip" \
-            --source-run-id 47816824681 \
-            --source-head-sha b517c73391f62faa79464558abb8dbaeb3dc956a \
-            --output "${{ runner.temp }}/lineage-review.json"
-
-      - name: Upload compact row-lineage receipt
-        uses: actions/upload-artifact@v4
-        with:
-          name: veyra-historical-pvp-lineage-review
-          path: ${{ runner.temp }}/lineage-review.json
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 9
-
   audit-raw-parquet-privacy:
-    if: github.event_name == 'workflow_dispatch'
-    name: Heuristic raw-Parquet privacy screen (not lineage verification)
+    if: >-
+      \${{ github.event_name == 'workflow_run' &&
+            github.event.workflow_run.name == 'VEYRA Engine validation' &&
+            github.event.workflow_run.path == '.github/workflows/engine-validation.yml' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.head_branch == 'main' &&
+            github.event.workflow_run.run_attempt == 1 &&
+            startsWith(github.event.workflow_run.head_commit.message, 'Enable automatic WP-A privacy-only scan') }}
+    name: Automatically scan pinned Parquet raw fields (privacy only)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Check out the read-only privacy auditor
+      - name: Check out the protected-main privacy auditor
         uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Verify the exact pinned source run and Parquet artifact exist
+        env:
+          GH_TOKEN: \${{ github.token }}
+          SOURCE_RUN_ID: "47816824681"
+        run: |
+          set -euo pipefail
+          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")"
+          echo "$run_json" | jq -e '
+            .conclusion == "success" and
+            .event == "push" and
+            .path == ".github/workflows/engine-validation.yml" and
+            .head_branch == "work/plan07-historical-pvp-workpackage-a" and
+            .head_sha == "b517c73391f62faa79464558abb8dbaeb3dc956a"
+          ' >/dev/null
+          artifacts_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts")"
+          echo "$artifacts_json" | jq -e '
+            any(.artifacts[];
+              .name == "veyra-historical-pvp-v1" and
+              .expired == false and
+              .size_in_bytes > 0
+            )
+          ' >/dev/null
+          {
+            echo "## Automatic WP-A raw-Parquet privacy screen"
+            echo
+            echo "Trigger: successful first-attempt VEYRA Engine validation on protected main."
+            echo "Pinned source: run #47816824681, parser head b517c73391f62faa79464558abb8dbaeb3dc956a."
+            echo "This job verifies and scans raw-field privacy only; it does not rerun source-lineage or corpus conversion."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -94,33 +87,57 @@ jobs:
       - name: Install pinned Parquet reader
         run: python -m pip install pyarrow==18.1.0
 
-      - name: Download the exact completed full-corpus artifact
+      - name: Download the exact completed full-corpus Parquet artifact
         uses: actions/download-artifact@v4
         with:
           name: veyra-historical-pvp-v1
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
+          github-token: \${{ github.token }}
+          repository: \${{ github.repository }}
           run-id: 47816824681
-          path: ${{ runner.temp }}/veyra-historical-pvp-v1
+          path: \${{ runner.temp }}/veyra-historical-pvp-v1
 
-      - name: Scan the pinned Parquet raw columns for privacy-sensitive fields
+      - name: Scan all pinned Parquet raw columns for privacy-sensitive fields
         run: |
+          set -euo pipefail
           python scripts/historical_pvp_corpus/audit_raw_privacy.py \
-            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
-            --output "${{ runner.temp }}/privacy-review.json"
+            --artifact-dir "\${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output "\${{ runner.temp }}/privacy-review.json"
 
-      - name: Upload compact raw-field privacy receipt
+      - name: Record sanitized scan counts and non-authorization
+        env:
+          RECEIPT: \${{ runner.temp }}/privacy-review.json
+          TRIGGER_RUN_ID: \${{ github.event.workflow_run.id }}
+          TRIGGER_HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          test -s "$RECEIPT"
+          rows="$(jq -r '.rows_scanned' "$RECEIPT")"
+          credentials="$(jq -r '.credential_like_occurrences' "$RECEIPT")"
+          personal="$(jq -r '.personal_data_like_occurrences' "$RECEIPT")"
+          {
+            echo "## Sanitized privacy scan result"
+            echo
+            echo "- Triggering Engine run: #$TRIGGER_RUN_ID"
+            echo "- Triggering main commit: \`$TRIGGER_HEAD_SHA\`"
+            echo "- Rows scanned: $rows"
+            echo "- Credential-like occurrences: $credentials"
+            echo "- Personal-data-like occurrences: $personal"
+            echo
+            echo "**This heuristic receipt is not privacy clearance, WP-A acceptance, or publication authorization.** Human review remains mandatory."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload compact sanitized raw-field privacy receipt
         uses: actions/upload-artifact@v4
         with:
           name: veyra-historical-pvp-privacy-review
-          path: ${{ runner.temp }}/privacy-review.json
+          path: \${{ runner.temp }}/privacy-review.json
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
 
   test-lineage-verifier:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
-    name: Test read-only lineage and privacy verifiers
+    if: github.event_name == 'pull_request'
+    name: Test synthetic corpus evidence verifiers and automatic privacy trigger
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -131,69 +148,20 @@ jobs:
       - name: Install pinned Parquet reader
         run: python -m pip install pyarrow==18.1.0
       - name: Compile verifiers and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py scripts/historical_pvp_corpus/review_pinned_source_content.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py tests/test_historical_pvp_source_review.py
+        run: |
+          python -m py_compile \
+            scripts/historical_pvp_corpus/verify_lineage.py \
+            scripts/historical_pvp_corpus/audit_raw_privacy.py \
+            scripts/historical_pvp_corpus/review_pinned_source_content.py \
+            tests/test_historical_pvp_lineage.py \
+            tests/test_historical_pvp_privacy.py \
+            tests/test_historical_pvp_source_review.py \
+            tests/test_historical_pvp_privacy_workflow.py
       - name: Run synthetic lineage tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_lineage.py" -v
       - name: Run synthetic raw-field privacy tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_privacy.py" -v
       - name: Run synthetic source-review aggregation tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_source_review.py" -v
-
-  source-content-review:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/work/wp-a-lineage-verification' && github.event.head_commit.message == 'Run one-off pinned source content review'
-    name: One-off read-only source ZIP content review
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - name: Check out the privacy review branch
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Check out the exact pinned parser and skill-book reference
-        uses: actions/checkout@v4
-        with:
-          repository: AEG-1/veyra-model
-          ref: b517c73391f62faa79464558abb8dbaeb3dc956a
-          path: .pinned-parser
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/historical_pvp_corpus/convert.py
-            data/skill_book.json
-          sparse-checkout-cone-mode: false
-
-      - name: Download and verify the pinned original source ZIP
-        env:
-          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-        run: |
-          curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
-            'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
-            --output "$ARCHIVE"
-          test "$(stat -c %s "$ARCHIVE")" = "502170934"
-          echo "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053  $ARCHIVE" | sha256sum --check -
-
-      - name: Aggregate source skills, matches, logs, contexts and field paths
-        env:
-          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-          OUTPUT: ${{ runner.temp }}/source-content-review.json
-        run: |
-          python scripts/historical_pvp_corpus/review_pinned_source_content.py \
-            --archive "$ARCHIVE" \
-            --converter .pinned-parser/scripts/historical_pvp_corpus/convert.py \
-            --privacy-auditor scripts/historical_pvp_corpus/audit_raw_privacy.py \
-            --skill-book .pinned-parser/data/skill_book.json \
-            --output "$OUTPUT"
-
-      - name: Upload sanitized source-content review only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: veyra-historical-pvp-source-content-review
-          path: ${{ runner.temp }}/source-content-review.json
-          if-no-files-found: ignore
-          retention-days: 30
+      - name: Assert privacy scan has no manual trigger and is gated once
+        run: python -m unittest discover -s tests -p "test_historical_pvp_privacy_workflow.py" -v
