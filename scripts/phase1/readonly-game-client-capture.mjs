@@ -485,6 +485,9 @@ if (directExecution) {
   task.catch(async (error) => {
     const code = /^[a-z0-9_]+$/.test(error?.code || '') ? error.code : 'capture_failed';
     process.stderr.write('Phase 1 read-only capture failed: ' + code + '\n');
+    if (mode === '--self-test' && error?.code === 'ERR_ASSERTION') {
+      process.stderr.write('Self-test assertion: ' + String(error.message || '').replace(/\\s+/g, ' ').slice(0, 240) + '\n');
+    }
     process.exitCode = 1;
   });
 }
