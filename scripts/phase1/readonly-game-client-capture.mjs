@@ -26,6 +26,14 @@ const PVP_PATH = '/pvp.php';
 const BATTLE_PATH = '/pvp_battle.php';
 const ACTION_PATH = '/pvp_battle_action.php';
 const STATE_PATH = '/pvp_battle_state.php';
+const READ_ENDPOINT_QUERY_KEYS = new Map([
+  [SIGN_IN_PATH, new Set(['next', 'return', 'redirect', 'redirect_to'])],
+  ['/login.php', new Set(['next', 'return', 'redirect', 'redirect_to'])],
+  ['/game_dash.php', new Set()],
+  [PVP_PATH, new Set(['id', 'match_id', 'ladder', 'mode', 'tab'])],
+  [BATTLE_PATH, new Set(['id', 'match_id', 'mode'])],
+  [STATE_PATH, new Set(['match_id', 'since_log_id', 'fresh'])]
+]);
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
 const MUTATION_TERM = /(?:^|[^a-z0-9])(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:$|[^a-z0-9])/i;
@@ -75,9 +83,19 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
     if (hasMutationMarker(key) || hasMutationMarker(value)) return true;
   }
 
-  if (pathname === ACTION_PATH) return true;
+  if (pathname === ACTION_PATH || MUTATING_PATH.test(pathname)) return true;
+
+  // Static same-origin assets are read-only resources; mutation markers above
+  // are still rejected even when the path has a static extension.
   if (STATIC_ASSET_PATH.test(pathname)) return false;
-  return MUTATING_PATH.test(pathname);
+
+  const allowedQueryKeys = READ_ENDPOINT_QUERY_KEYS.get(pathname);
+  if (!allowedQueryKeys) return true;
+
+  for (const key of params.keys()) {
+    if (!allowedQueryKeys.has(key.toLowerCase())) return true;
+  }
+  return false;
 }
 
 export function classifyRequestPolicy({
@@ -218,8 +236,14 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('action=join')), true);
   assert.equal(isBlockedMutationPath(BATTLE_PATH, new URLSearchParams('start=1')), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('tab=join')), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('mode=join')), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('operation=attack')), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('unknown=1')), true);
+  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
   assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
-  assert.equal(isBlockedMutationPath(STATE_PATH), false);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=20261207')), false);
+  assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('match_id=1&since_log_id=0&fresh=1')), false);
+  assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('operation=attack')), true);
 
   const readGet = classifyRequestPolicy({
     origin: ORIGIN, method: 'GET', pathname: PVP_PATH,
