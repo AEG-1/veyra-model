@@ -977,22 +977,40 @@ async function runSelfTest() {
     replithater: { total_count: 0, workflow_runs: [] },
     'dusk-wolf': { total_count: 0, workflow_runs: [] }
   };
+  const intactRunHistory = { total_count: 1, workflow_runs: [{ id: 9001 }] };
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
-    runsByActor: freshDelegationHistory
-  }), true, 'the only matching collaborator run must be the current run');
+    runsByActor: freshDelegationHistory,
+    allRunsHistory: intactRunHistory,
+    runNumber: 1
+  }), true, 'the current run is accepted when the monotonic run number matches intact history');
+  const secondActorRunHistory = {
+    WerewuIf: freshDelegationHistory.WerewuIf,
+    replithater: {
+      total_count: 1,
+      workflow_runs: [{ id: 9002, actor: { login: 'replithater' }, event: 'workflow_dispatch', head_branch: 'main' }]
+    },
+    'dusk-wolf': freshDelegationHistory['dusk-wolf']
+  };
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'replithater',
+    currentRunId: 9002,
+    runsByActor: secondActorRunHistory,
+    allRunsHistory: { total_count: 2, workflow_runs: [{ id: 9002 }, { id: 9001 }] },
+    runNumber: 2
+  }), false, 'a prior collaborator dispatch must consume the shared delegation');
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'replithater',
     currentRunId: 9002,
     runsByActor: {
-      ...freshDelegationHistory,
-      replithater: {
-        total_count: 1,
-        workflow_runs: [{ id: 9002, actor: { login: 'replithater' }, event: 'workflow_dispatch', head_branch: 'main' }]
-      }
-    }
-  }), false, 'a prior collaborator dispatch must consume the shared delegation');
+      WerewuIf: { total_count: 0, workflow_runs: [] },
+      replithater: secondActorRunHistory.replithater,
+      'dusk-wolf': { total_count: 0, workflow_runs: [] }
+    },
+    allRunsHistory: { total_count: 1, workflow_runs: [{ id: 9002 }] },
+    runNumber: 2
+  }), false, 'deleting a prior run must not reset the one-time grant: total_count must match run_number');
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
@@ -1002,13 +1020,24 @@ async function runSelfTest() {
         total_count: 1,
         workflow_runs: [{ id: 8999, actor: { login: 'dusk-wolf' }, event: 'workflow_dispatch', head_branch: 'main' }]
       }
-    }
+    },
+    allRunsHistory: { total_count: 2, workflow_runs: [{ id: 9001 }, { id: 8999 }] },
+    runNumber: 2
   }), false, 'a different collaborator cannot reuse an already-consumed delegation');
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
-    runsByActor: { ...freshDelegationHistory, replithater: undefined }
-  }), false, 'missing workflow history must fail closed');
+    runsByActor: { ...freshDelegationHistory, replithater: undefined },
+    allRunsHistory: intactRunHistory,
+    runNumber: 1
+  }), false, 'missing actor-filtered workflow history must fail closed');
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'WerewuIf',
+    currentRunId: 9001,
+    runsByActor: freshDelegationHistory,
+    allRunsHistory: undefined,
+    runNumber: 1
+  }), false, 'missing unfiltered run history must fail closed');
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
@@ -1018,7 +1047,9 @@ async function runSelfTest() {
         total_count: 1,
         workflow_runs: [{ id: 9001, actor: { login: 'WerewuIf' }, event: 'workflow_dispatch', head_branch: 'work/unreviewed' }]
       }
-    }
+    },
+    allRunsHistory: intactRunHistory,
+    runNumber: 1
   }), false, 'the current run must be a main-branch dispatch by the collaborator');
 
   const bypassedTriggerGate = workflowText.replace(
