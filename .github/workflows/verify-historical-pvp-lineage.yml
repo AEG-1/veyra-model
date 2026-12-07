@@ -169,7 +169,7 @@ jobs:
 
       - name: Download and verify the pinned original source ZIP
         env:
-          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
+          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
         run: |
           curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
             'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
@@ -179,8 +179,8 @@ jobs:
 
       - name: Aggregate source skills, matches, logs, contexts and field paths
         env:
-          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
-          OUTPUT: \${{ runner.temp }}/source-content-review.json
+          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
+          OUTPUT: ${{ runner.temp }}/source-content-review.json
         run: |
           python scripts/historical_pvp_corpus/review_pinned_source_content.py \
             --archive "$ARCHIVE" \
@@ -194,6 +194,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: veyra-historical-pvp-source-content-review
-          path: \${{ runner.temp }}/source-content-review.json
+          path: ${{ runner.temp }}/source-content-review.json
           if-no-files-found: ignore
           retention-days: 30
