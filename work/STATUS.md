@@ -1,7 +1,7 @@
 # Current work status
 
 **Active authority:** [Operating Plan 07](../PLAN.md), sole priority authority on `main`. Plan 06 remains preserved verbatim as historical context.  
-**Governance:** PR [#170](https://github.com/AEG-1/veyra-model/pull/170) merged the canonical active/predecessor plan identity verifier; PR [#168](https://github.com/AEG-1/veyra-model/pull/168) merged the Plan 07 phase/queue reconciliation. Post-merge CI [#47743743197](https://github.com/AEG-1/veyra-model/actions/runs/47743743197) passed Repository preflight and modular integrity/build/smoke. The legacy R508 monolith suite was skipped because its standalone source is absent; skipped is not passed.
+**Governance:** PR [#170](https://github.com/AEG-1/veyra-model/pull/170) merged the canonical active/predecessor plan identity verifier; PR [#168](https://github.com/AEG-1/veyra-model/pull/168) merged the phase/status reconciliation; PR [#171](https://github.com/AEG-1/veyra-model/pull/171) aligned contributor guidance with the sole-authority phase gates. Post-merge CI [#47743743197](https://github.com/AEG-1/veyra-model/actions/runs/47743743197) passed Repository preflight and modular integrity/build/smoke. The legacy R508 monolith suite was skipped because its standalone source is absent; skipped is not passed.
 
 ## Current Plan 07 status snapshot
 
