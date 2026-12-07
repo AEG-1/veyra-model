@@ -836,12 +836,14 @@ async function runSelfTest() {
       ...ownerMainDispatch,
       actor: collaborator,
       triggeringActor: collaborator,
+      captureBattlePage: false,
       runAttempt: 2
     }), false, 'collaborator rerun must be denied for ' + collaborator);
     assert.equal(isAuthorizedCaptureContext({
       ...ownerMainDispatch,
       actor: collaborator,
       triggeringActor: collaborator,
+      captureBattlePage: false,
       priorDelegatedCaptureRuns: 1
     }), false, 'a second delegated capture must be denied for ' + collaborator);
   }
@@ -934,8 +936,10 @@ async function runSelfTest() {
   const removedBattleInputGate = workflowText.replace(' && inputs.capture_battle_page != true', '');
   assert.equal(validateWorkflowGate(removedBattleInputGate).allow, false, 'collaborator dispatch must remain unable to opt into battle-page capture');
   const unboundBattleInput = workflowText.replace(
-    'VEYRA_CAPTURE_BATTLE_PAGE: ' + '
-
+    'VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}',
+    'VEYRA_CAPTURE_BATTLE_PAGE: false'
+  );
+  assert.equal(validateWorkflowGate(unboundBattleInput).allow, false, 'pre-credential check must bind the actual battle-page input');
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
   assert.equal(workflowGate.oneDayRetention, true);
