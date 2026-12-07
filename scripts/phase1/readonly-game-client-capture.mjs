@@ -230,12 +230,18 @@ async function collectScripts(page, secrets) {
   const result = [];
 
   for (const rawUrl of unique) {
-    const safePath = canonicalPath(new URL(rawUrl, page.url()).toString());
-    if (!safePath || !/\.js$/i.test(safePath)) continue;
+    let resourceUrl;
+    try {
+      resourceUrl = new URL(rawUrl, page.url());
+    } catch {
+      continue;
+    }
+    const safePath = canonicalPath(resourceUrl.toString());
+    if (!safePath || !/\.js$/i.test(safePath) || isBlockedMutationRequest(resourceUrl)) continue;
 
     let response;
     try {
-      response = await page.request.get(new URL(rawUrl, page.url()).toString(), { timeout: 10000 });
+      response = await page.request.get(resourceUrl.toString(), { timeout: 10000 });
     } catch {
       result.push({ path: safePathLabel(safePath), status: 'fetch_failed' });
       continue;
@@ -249,7 +255,7 @@ async function collectScripts(page, secrets) {
 
     const body = await response.body();
     if (body.length > MAX_SCRIPT_BYTES) {
-      result.push({ path: safePath, status: response.status(), contentType, omitted: 'size_limit' });
+      result.push({ path: safePathLabel(safePath), status: response.status(), contentType, omitted: 'size_limit' });
       continue;
     }
 
