@@ -1015,8 +1015,8 @@ export async function runLocalTransportIntegrationTest() {
     );
     const manyFormDiagnostics = await inspectSignInFormStructure(manyForms.page);
     assert.equal(manyFormDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 11);
-    assert.equal(manyFormDiagnostics.visiblePasswordFormSummaries.length, 10);
-    assert.equal(manyFormDiagnostics.visiblePasswordFormSummariesTruncated, true);
+    assert.equal(manyFormDiagnostics.perceptiblyVisibleFormPasswordSummaries.length, 10);
+    assert.equal(manyFormDiagnostics.perceptiblyVisibleFormPasswordSummariesTruncated, true);
     assert.equal(JSON.stringify(manyFormDiagnostics).includes('<form'), false);
     await manyForms.context.close();
 
