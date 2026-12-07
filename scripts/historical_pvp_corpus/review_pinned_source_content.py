@@ -24,6 +24,9 @@ SOURCE_RUN_ID = 47816824681
 SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
 SOURCE_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
 SOURCE_REPORT_SHA256 = "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1"
+EXPECTED_CONVERTER_GIT_BLOB_SHA1 = "338467e3cd14eaef8fefacd35f9db1d6dc59adeb"
+EXPECTED_PRIVACY_AUDITOR_GIT_BLOB_SHA1 = "0d9e08990f245beed4ab6bfc4985823e13fdcccb"
+EXPECTED_SKILL_BOOK_GIT_BLOB_SHA1 = "14ea5f9118cb7c1d26f1aed4e7ab6818e91c4cc9"
 FAMILIES = ("logs", "matches", "turns", "raw", "misc")
 EXPECTED_FAMILY_ROWS = {
     "logs": 7_016_751, "matches": 29_756, "turns": 492_520,
@@ -59,6 +62,20 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def git_blob_sha1(path: Path) -> str:
+    """Return Git's content-addressed blob SHA-1 for an exact file."""
+    data = Path(path).read_bytes()
+    header = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(header + data).hexdigest()
+
+
+def require_pinned_git_blob(path: Path, expected_sha1: str, label: str) -> str:
+    actual_sha1 = git_blob_sha1(path)
+    if actual_sha1 != expected_sha1:
+        raise ValueError(f"{label} does not match its pinned Git blob identity")
+    return actual_sha1
 
 
 def load_module(path: Path, module_name: str):
@@ -511,6 +528,9 @@ def review_archive(
             "sourceArchiveBytes": actual_size,
             "parserVersion": getattr(converter, "PARSER_VERSION", "unknown"),
             "parserCommit": SOURCE_HEAD_SHA,
+            "converterGitBlobSha1": EXPECTED_CONVERTER_GIT_BLOB_SHA1,
+            "privacyAuditorGitBlobSha1": EXPECTED_PRIVACY_AUDITOR_GIT_BLOB_SHA1,
+            "skillBookGitBlobSha1": EXPECTED_SKILL_BOOK_GIT_BLOB_SHA1,
             "coverageManifestSha256": SOURCE_MANIFEST_SHA256,
             "coverageReportSha256": SOURCE_REPORT_SHA256,
             "skillBookDefinitionCount": len(skill_map),
@@ -624,6 +644,15 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
+    require_pinned_git_blob(
+        args.converter, EXPECTED_CONVERTER_GIT_BLOB_SHA1, "Converter"
+    )
+    require_pinned_git_blob(
+        args.privacy_auditor, EXPECTED_PRIVACY_AUDITOR_GIT_BLOB_SHA1, "Privacy auditor"
+    )
+    require_pinned_git_blob(
+        args.skill_book, EXPECTED_SKILL_BOOK_GIT_BLOB_SHA1, "Skill-book reference"
+    )
     converter = load_module(args.converter, "veyra_pinned_converter")
     privacy = load_module(args.privacy_auditor, "veyra_pinned_privacy_auditor")
     skill_book = json.loads(args.skill_book.read_text(encoding="utf-8"))
