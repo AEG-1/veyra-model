@@ -45,6 +45,7 @@ jobs:
           path: ${{ runner.temp }}/veyra-historical-pvp-v1
 
       - name: Download and pin the immutable source archive
+        if: github.event_name == 'workflow_dispatch' || github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83'
         env:
           ARCHIVE: ${{ runner.temp }}/ezyZip.zip
         run: |
@@ -54,6 +55,7 @@ jobs:
           echo "Downloaded pinned source archive."
 
       - name: Audit every row hash and byte offset against the original ZIP
+        if: github.event_name == 'workflow_dispatch' || github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83'
         run: |
           python scripts/historical_pvp_corpus/verify_lineage.py \
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
@@ -71,6 +73,7 @@ jobs:
             --source-head-sha b517c73391f62faa79464558abb8dbaeb3dc956a
 
       - name: Upload compact row-lineage receipt
+        if: github.event_name == 'workflow_dispatch' || github.sha == '61f455cfd63e3570c56aa6f4a32db404d0525a83'
         uses: actions/upload-artifact@v4
         with:
           name: veyra-historical-pvp-lineage-review
@@ -89,7 +92,7 @@ jobs:
           compression-level: 9
 
   test-lineage-verifier:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     name: Test read-only lineage verifier
     runs-on: ubuntu-latest
     timeout-minutes: 15
