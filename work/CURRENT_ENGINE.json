@@ -3410,7 +3410,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "historical_observational_development_corpus_full_crc_and_line_parse_pending",
+    "state": "historical_observational_development_corpus_crc_and_line_parse_completed_but_family_classification_rejected_pending_schema_audit",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3450,8 +3450,47 @@
         "downloadedBytes": 502170934,
         "byteCountVerified": true,
         "sha256Verified": true,
-        "fullZipCrcAndLineParse": "in_progress"
+        "fullZipCrcAndLineParse": "completed_in_diagnostic_run_but_classification_unaccepted",
+        "artifactId": 16024853627,
+        "artifactName": "veyra-historical-pvp-v1",
+        "artifactBytes": 626894581,
+        "artifactSha256": "146be36162ed805def12dbe8289687de3a59b1a453013af90836aadc4b42c826",
+        "artifactRetentionDays": 30,
+        "artifactDurable": false
+      },
+      "parquetOutputStorage": {
+        "state": "temporary_github_actions_artifact_only",
+        "artifactId": 16024853627,
+        "expiresAt": "2027-01-06T02:53:21Z",
+        "note": "The 626,894,581-byte artifact is temporary staging; it is not the approved durable shared dataset location."
       }
+    },
+    "fullCorpusDiagnostic": {
+      "workflowRunId": 47737119808,
+      "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47737119808",
+      "workflowHeadSha": "debee876c182e7fb419237ffa0906f48186a2e87",
+      "parserVersion": "1.0.1",
+      "crcVerifiedMembers": 20,
+      "totalMembers": 20,
+      "ndjsonShards": 20,
+      "compressedBytes": 502170934,
+      "expandedBytesRead": 9995754059,
+      "validRows": 7581330,
+      "blankLines": 0,
+      "malformedRows": 0,
+      "familyCounts": {
+        "matches": 0,
+        "turns": 0,
+        "logs": 0,
+        "raw": 0,
+        "misc": 7581330
+      },
+      "versionsObserved": {},
+      "timestampCoverage": {
+        "absent": 7581330
+      },
+      "classificationAccepted": false,
+      "acceptanceNote": "CRC and strict all-line parsing completed, but every valid row was classified as misc. This conflicts with the bounded sample's match/turn/log/raw families and observed versions/timestamps. Treat run as diagnostic only pending independent schema audit and corrected parser report."
     }
   },
   "validation": {
