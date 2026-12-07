@@ -9,6 +9,8 @@ global.__require = id => require(path.join(repositoryRoot, id));
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
+const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
+const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 
 function battlePayload(overrides = {}) {
   const payload = {
@@ -71,7 +73,8 @@ async function main() {
     { season_match: { id: 7001 } },
     { match_id: '7001' },
     { match: { match_id: 7001 } },
-    { season_match: { id: 7001 }, match_id: '7001', match: { match_id: 7001 } }
+    { season_match: { id: 7001 }, match_id: '7001', match: { match_id: 7001 } },
+    { season_match: { id: 7001 }, match_id: null, match: { match_id: 7001 } }
   ]) {
     const result = resolve(payload, 7001);
     assert.equal(result.matchId, 7001);
@@ -105,31 +108,89 @@ async function main() {
   identityError(() => buildRequest(battlePayload({ season_match: { id: 7002 }, match_id: 7002,
     match: { match_id: 7002, turn_no: 4, ended: false } }), 7001), 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
 
-  // A fallback-derived zero is not evidence of an explicit zero token cost.
+  // A fallback-derived zero remains explicitly marked as a fallback, not an observed zero.
   for (const disposition of ['absent', 'null', 'empty', 'false']) {
     const payload = battlePayload();
-    if (disposition === 'absent') delete payload.me.skills[0].cost;
-    else if (disposition === 'null') payload.me.skills[0].cost = null;
-    else if (disposition === 'empty') payload.me.skills[0].cost = '';
-    else payload.me.skills[0].cost = false;
-    assert.throws(() => buildRequest(payload), error =>
-      error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+    if (disposition === 'absent') {
+      delete payload.me.skills[0].cost;
+      delete payload.me.skills[0].resource_cost;
+    } else if (disposition === 'null') {
+      payload.me.skills[0].cost = null;
+      payload.me.skills[0].resource_cost = null;
+    } else if (disposition === 'empty') {
+      payload.me.skills[0].cost = '';
+      payload.me.skills[0].resource_cost = '';
+    } else {
+      payload.me.skills[0].cost = false;
+      payload.me.skills[0].resource_cost = false;
+    }
+    const request = buildRequest(payload);
+    for (const field of ['tokenCost', 'resourceCost']) {
+      const evidence = request.costEvidence[field];
+      assert.equal(evidence.fallbackApplied, true);
+      assert.equal(evidence.observedValue, null);
+      assert.equal(evidence.effectiveValue, 0);
+      assert.equal(evidence.effectiveValueSource, 'modeled_client_zero_fallback_not_live_verified');
+      assert.equal(evidence.rawType, disposition === 'absent' ? 'absent'
+        : disposition === 'null' ? 'null' : disposition === 'empty' ? 'string' : 'boolean');
+    }
   }
-  assert.equal(buildRequest(battlePayload(), 7001, 0).skillId, 'live-skill-0');
+  const explicitZeroRequest = buildRequest(battlePayload(), 7001, 0);
+  assert.equal(explicitZeroRequest.skillId, 'live-skill-0');
+  assert.equal(explicitZeroRequest.costEvidence.tokenCost.fallbackApplied, false);
+  assert.equal(explicitZeroRequest.costEvidence.tokenCost.observedValue, 0);
+  assert.equal(explicitZeroRequest.costEvidence.tokenCost.rawType, 'number');
+  assert.equal(explicitZeroRequest.costEvidence.resourceCost.fallbackApplied, false);
+  assert.equal(explicitZeroRequest.costEvidence.resourceCost.observedValue, 0);
   const stringZero = battlePayload();
   stringZero.me.skills[0].cost = '0';
-  assert.equal(buildRequest(stringZero, 7001, 0).skillId, 'live-skill-0');
+  const stringZeroRequest = buildRequest(stringZero, 7001, 0);
+  assert.equal(stringZeroRequest.skillId, 'live-skill-0');
+  assert.equal(stringZeroRequest.costEvidence.tokenCost.fallbackApplied, false);
+  assert.equal(stringZeroRequest.costEvidence.tokenCost.rawType, 'string');
+  assert.equal(stringZeroRequest.costEvidence.tokenCost.observedValue, 0);
   assert.throws(() => buildRequest(battlePayload(), 7001, 1),
     error => error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_MISMATCH');
-  for (const invalidCost of [true, -1, 1.5, '0.5', '0x0', Number.MAX_SAFE_INTEGER + 1]) {
+  for (const invalidCost of [true, 'not-a-number']) {
     const payload = battlePayload();
     payload.me.skills[0].cost = invalidCost;
     assert.throws(() => buildRequest(payload), error =>
-      error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+      error && error.code === 'GAME_CLIENT_SKILL_NUMBER_INVALID');
+  }
+  for (const pageParsedCost of ['0.5', '0x0']) {
+    const payload = battlePayload();
+    payload.me.skills[0].cost = pageParsedCost;
+    const request = buildRequest(payload, 7001, 0);
+    assert.equal(request.costEvidence.tokenCost.effectiveValue, 0);
+    assert.equal(request.costEvidence.tokenCost.rawValue, pageParsedCost);
+  }
+  for (const mismatchCost of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const payload = battlePayload();
+    payload.me.skills[0].cost = mismatchCost;
+    assert.throws(() => buildRequest(payload), error =>
+      error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_MISMATCH');
   }
   assert.throws(() => buildRequest(battlePayload(), 7001, null), error =>
     error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
 
+  const duplicateSkillId = battlePayload();
+  duplicateSkillId.me.skills.push({ id: 'live-skill-0', name: 'Other', target: 'enemy', cost: 0 });
+  assert.throws(() => buildRequest(duplicateSkillId), error =>
+    error && error.code === 'GAME_CLIENT_ACTION_SKILL_ID_DUPLICATE');
+
+  const targetSideMismatch = battlePayload();
+  assert.throws(() => R245.buildGameClientUseSkillRequestResearch245({
+    payload: targetSideMismatch,
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-ally' },
+    pageUserId: 'u-1', myBattleSide: 'ally', nativeActorId: 'native-ally', actorBattleKey: 'ally:1',
+    nativeIdToBattleKey: { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' }, matchId: 7001, lastLogId: 12
+  }), error => error && error.code === 'GAME_CLIENT_ACTION_TARGET_SIDE_MISMATCH');
+
+  const targetLifeMismatch = battlePayload();
+  targetLifeMismatch.teams.enemy.players_by_num['1'].alive = false;
+  targetLifeMismatch.teams.enemy.players_by_num['1'].hp = 0;
+  assert.throws(() => buildRequest(targetLifeMismatch), error =>
+    error && error.code === 'GAME_CLIENT_ACTION_TARGET_LIFE_STATE_MISMATCH');
   const duplicateSkillName = battlePayload();
   duplicateSkillName.me.skills.push({ id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0 });
   assert.throws(() => buildRequest(duplicateSkillName), error =>
@@ -148,6 +209,17 @@ async function main() {
   }), error => error && error.code === 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
   assert.equal(engineInputProviderCalls, 0);
 
+  let changedTurnProviderCalls = 0;
+  const changedTurnResult = await R245.runGameClientEngineTurnResearch245({
+    payload: battlePayload(), matchId: 7001, expectedTurnNo: 3,
+    pageUserId: 'u-1', myBattleSide: 'ally',
+    engineInputProvider() { changedTurnProviderCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: { submit() { throw new Error('must not be reached'); } }
+  });
+  assert.equal(changedTurnResult.status, 'not_ready');
+  assert.equal(changedTurnProviderCalls, 0);
+
   const mismatchFetchCalls = [];
   const readTransport = R245.createGameClientActionTransportResearch245({
     fetchImpl: async (url, options) => {
@@ -165,6 +237,28 @@ async function main() {
     battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
     { pageUserId: 'u-1', myBattleSide: 'ally', matchId: 7001 }
   ), error => error && error.code === 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+
+  assert.throws(() => R248.buildLiveDecisionObservationResearch248(
+    battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
+    { myBattleSide: 'ally', pageUserId: 'u-1', sinceLogId: 12, expectedMatchId: 7001 }
+  ), error => error && error.code === 'R248_MATCH_ID_CONFLICT');
+
+  const conflictPayload = battlePayload({ season_match: { id: 7001 }, match_id: 7002 });
+  const observationErrors = [];
+  const observedTransport = R249.createGameClientObservationTransportResearch249({
+    transport: {
+      async readBattleState() { return conflictPayload; },
+      async submit() { throw new Error('read-only observer test must not submit'); }
+    },
+    matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally',
+    onObservationError(details) { observationErrors.push(details); }
+  });
+  const observedPayload = await observedTransport.readBattleState(7001, 12);
+  assert.equal(observedPayload, conflictPayload);
+  assert.ok(observationErrors.some(row => row.error.code === 'R248_MATCH_ID_CONFLICT'));
+  assert.equal(observedTransport.getObservationStatus().lastPoll.responseMatchId, null);
+  assert.equal(observedTransport.getObservationStatus().lastPoll.responseMatchIdentityError.code,
+    'GAME_CLIENT_MATCH_IDENTITY_CONFLICT');
 
   // R244 retains raw descriptor presence and explicitly labels fallback use for
   // token/resource costs. Explicit numeric zero is not a fallback.
@@ -188,12 +282,18 @@ async function main() {
   assert.equal(explicitZero.resourceCostFallbackApplied, false);
   assert.equal(explicitZero.sourceFieldsPresent.cost, true);
   assert.equal(explicitZero.sourceFieldsPresent.resource_cost, true);
+  assert.equal(explicitZero.costEvidence.tokenCost.rawType, 'number');
+  assert.equal(explicitZero.costEvidence.resourceCost.rawType, 'number');
 
   const omitted = normalizeCostPair(undefined, undefined, true, true);
   assert.equal(omitted.tokenCostFallbackApplied, true);
   assert.equal(omitted.resourceCostFallbackApplied, true);
   assert.equal(omitted.sourceFieldsPresent.cost, false);
   assert.equal(omitted.sourceFieldsPresent.resource_cost, false);
+  assert.equal(omitted.costEvidence.tokenCost.rawType, 'absent');
+  assert.equal(omitted.costEvidence.tokenCost.fallbackApplied, true);
+  assert.equal(omitted.costEvidence.resourceCost.rawType, 'absent');
+  assert.equal(omitted.costEvidence.resourceCost.fallbackApplied, true);
 
   for (const raw of [null, '', false]) {
     const normalized = normalizeCostPair(raw, raw);
@@ -205,6 +305,11 @@ async function main() {
     assert.equal(normalized.sourceFieldsPresent.resource_cost, true);
     assert.equal(normalized.descriptorMetadata.rawDescriptor.cost, raw);
     assert.equal(normalized.descriptorMetadata.rawDescriptor.resource_cost, raw);
+    const expectedRawType = raw === null ? 'null' : raw === '' ? 'string' : 'boolean';
+    assert.equal(normalized.costEvidence.tokenCost.rawType, expectedRawType);
+    assert.equal(normalized.costEvidence.resourceCost.rawType, expectedRawType);
+    assert.equal(normalized.costEvidence.tokenCost.fallbackApplied, true);
+    assert.equal(normalized.costEvidence.resourceCost.fallbackApplied, true);
   }
 
   // The production POST path remains fail-closed; its guard runs before fetch.
