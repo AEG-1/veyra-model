@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 import math
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -74,7 +75,11 @@ def sha256_file(path: Path) -> str:
 
 
 def is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def exact_integer(value: Any) -> int | None:
@@ -138,7 +143,9 @@ def value_state(value: Any) -> str:
 def delta_bucket(before: Any, after: Any) -> str | None:
     if not is_number(before) or not is_number(after):
         return None
-    delta = float(after) - float(before)
+    # Decimal(str(...)) avoids float overflow and preserves arbitrary-precision
+    # integer deltas while retaining the finite float values parsed from JSON.
+    delta = Decimal(str(after)) - Decimal(str(before))
     if delta == 0:
         return "unchanged"
     direction = "decreased" if delta < 0 else "increased"
