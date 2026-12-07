@@ -5,6 +5,12 @@ on:
     branches:
       - work/phase1-readonly-client-capture
   workflow_dispatch:
+    inputs:
+      capture_battle_page:
+        description: "Also open the battle page to inspect state-response shape. Leave false unless explicitly safe for this account/session."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -74,6 +80,7 @@ jobs:
           DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
           DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
           VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
+          VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
       - name: Upload sanitized evidence only
