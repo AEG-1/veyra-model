@@ -6,6 +6,10 @@
 **Rebaseline PR:** [#151](https://github.com/AEG-1/veyra-model/pull/151), merged.  
 **Plan 07 post-merge CI:** [run #47725765341](https://github.com/AEG-1/veyra-model/actions/runs/47725765341) passed on merge commit; manifest update [run #47725828736](https://github.com/AEG-1/veyra-model/actions/runs/47725828736) also passed.
 
+## Historical corpus storage blocker
+
+The original `ezyZip.zip` (502,170,934 bytes; SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053`; 9,995,754,059 expanded bytes) remains in the current ChatGPT working storage only. It is **not yet hosted in a durable team-shared location**, so collaborators cannot retrieve it from this repo's manifest alone. Do not treat the description, hash or local sandbox link as a shared backup. Upload the unchanged original to a shared object store, create a contributor-accessible download link, verify a complete download and matching SHA-256, then record that exact URI here and in Issue #148. Do not delete the local copy until remote verification succeeds.
+
 ## Active work queue
 
 1. **Issue #152 — current-client role and observability audit**, assigned to WerewuIf. Read-only audit of the current client source, same-response actor state, spectator/player/team-leader permissions, autoplay, AI-defense/timeout cycle, match identity, cursor and action outcomes. Do not claim live verification without the source/build evidence.
