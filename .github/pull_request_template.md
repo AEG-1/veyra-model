@@ -1,37 +1,29 @@
-## Deliverable
-- Canonical issue:
-- Worker / owner:
-- User-visible or research outcome:
+## Product outcome
+- User-visible behavior or research outcome:
+- Canonical backlog / working thread:
+- Lead coordinator (not exclusive owner):
+- Cross-team contributors:
 
-## Scope
-### Included
-### Excluded
+## Scope and implementation
+- Changed code/interfaces/workflow:
+- Existing sources/artifacts reused:
+- Important assumptions and evidence class:
+- Known unknowns and follow-on work:
 
-## Implementation
-- Files / workflows:
-- Source inputs and exact artifact/run identities:
-- Independent job layout and timeout (each job <=15 minutes):
-- Reuse of existing source/data (no unnecessary reconversion):
+## Validation — only relevant checks
+- Exact commit:
+- Relevant tests / Actions runs:
+- Expensive workflows intentionally skipped and why:
+- Reproducibility / artifact location:
 
-## Validation at this exact head
-- Commit SHA:
-- Tests and CI runs:
-- Independent reviewer:
-- Checks not run and why:
+## Safety and privacy
+- [ ] Owner-account / own-turn / permission boundaries preserved where applicable.
+- [ ] No credentials, cookies, CSRF material, raw private-state values or unnecessary identifiers emitted.
+- [ ] Unknowns remain explicit; synthetic evidence is not claimed as live evidence.
 
-## Outputs
-- Artifact/report location:
-- Reproducibility command/query:
-- Key findings and remaining unknowns:
-
-## Privacy and runtime boundary
-- [ ] Credentials remain in GitHub Actions Secrets.
-- [ ] No cookies, auth/CSRF headers, raw player/account values or raw private-state records are emitted.
-- [ ] Capture is sign-in POST once, then same-origin GET/HEAD only.
-- [ ] Gameplay mutations and live action submission remain outside this work.
-
-## Organization
-- [ ] One canonical issue/PR; no duplicate task or branch.
-- [ ] Work is parallelizable and does not wait on unrelated tasks.
-- [ ] No owner-only opt-in or routine owner approval dependency was added.
-- [ ] Any superseded issue/PR is closed and redirected.
+## Repository efficiency
+- [ ] No status-only, hash-only or manifest-only change.
+- [ ] No duplicate issue, branch, workflow run or unchanged data scan.
+- [ ] Any CI run is justified by changed code/data/workflow paths.
+- [ ] Existing task threads are used; all agents may contribute.
+- [ ] This change advances a stated Plan 07 deliverable.
