@@ -8,10 +8,10 @@ The owner has initiated a controlled successor rebaseline. The root [PLAN.md](PL
 
 ## Current queue
 
-1. Phase 0/1 discovery under Plan 07: finalize the target product surface, role/actor contract and current client observability map.
-2. Historical archive preparation: Issue #148 Work Package A only — immutable archive integrity, full schema inventory and reproducible family-separated Parquet. The assigned worker must keep this read-only and outside the Engine branch.
-3. Define and test the minimum controlled-actor vertical slice, including response-bound match identity, raw cost unknownness and injected/no-network state-to-result coverage.
-4. Old Plan 06 PRs are closed as superseded/deferred; their branches and evidence remain preserved. Reuse only after checking each delta against Plan 07.
+1. Issue #152 — current-client role/observability audit (WerewuIf).
+2. Issue #153 — response-bound match identity, cost unknownness and behavioral no-network tests (replithater).
+3. Issue #148 Work Package A — read-only historical archive integrity/schema/Parquet preparation (dusk-wolf).
+4. Define the minimum controlled-actor vertical slice after the audits. Old Plan 06 PRs are closed without merge; branches/evidence remain preserved.
 
 ## Evidence discipline
 
