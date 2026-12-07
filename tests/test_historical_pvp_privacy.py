@@ -310,6 +310,30 @@ class AuditRawPrivacyTests(unittest.TestCase):
             ):
                 self.assertNotIn(forbidden, receipt)
 
+    def test_participant_context_matches_exact_segments_not_substrings(self):
+        for positive in (
+            "d.me.id",
+            "d.actor.id",
+            "d.target.id",
+            "d.team.id",
+            "d.teams.ally.players_by_num[].id",
+            "d.players[].id",
+        ):
+            with self.subTest(path=positive):
+                self.assertEqual(
+                    privacy.key_category("id", positive),
+                    "participant_identifier",
+                )
+
+        for negative in (
+            "d.metadata.id",
+            "d.some_metadata.id",
+            "d.details.metadata.id",
+            "d.details.some_metadata.id",
+        ):
+            with self.subTest(path=negative):
+                self.assertIsNone(privacy.key_category("id", negative))
+
     def test_reports_all_field_key_findings_without_silent_truncation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self.build_artifact(Path(directory) / "artifact")
