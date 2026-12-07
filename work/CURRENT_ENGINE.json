@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "926f5240c9932728a4b085430632beb6d086762aa8e4976a827a55f4eb03661d",
+    "sha256": "14aa328be7152d312ac0036f684df447a1055230c8183a58fac089ba8a44ec69",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no credentialed dispatch or sanitized current-client artifact exists; continue only the authorized lobby-only read-only capture or attributable current game-side source/build review, and do not submit gameplay actions or alter settings. PR #203 merged to main at 4ea348aa936074fbb401f1f817d0ee91a4cc7ada; it adds fail-closed page-init guards for WebTransport, WebRTC, EventSource, sendBeacon, Worker and SharedWorker in the temporary read-only capture BrowserContext. Post-merge main validation #47820194110 passed Repository preflight and modular integrity/build/smoke; the legacy monolith suite was skipped because its source is absent. This does not dispatch a capture or satisfy Phase 1 evidence acceptance. Phase 2 is ACTIVE only for read-only Work Package A on the single parser branch/PR #155. The privacy-safe v1.0.3 baseline #47772985274 completed and its report exposed missing root ver/d.ver candidates; commit b517c733 fixes the candidate paths and fixtures, and pinned full-corpus run #47816824681 completed successfully on b517c733; its compact report/manifest have been inspected and the version split is recorded. Full Parquet row-level lineage and raw-field privacy review remain pending because the 633,949,429-byte temporary artifact exceeds the connected downloader's 512-MiB limit; keep #155 Draft, do not publish, and do not rerun the corpus. The dormant publisher guard was hardened and merged in PR #209 at 9b44f32925d043ac703aa33c156ca0aa7c318364: publication now requires closed Issue #148 to contain the exact source run ID/head SHA/parser manifest SHA-256/coverage-report SHA-256 acceptance receipt and rechecks it immediately before publishing. Issue #148 remains open; no Parquet release is published or authorized. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification, publication and production deferred. Phases 3–7 and historical Plan 06/WPR work remain deferred. Preserve historical branches and keep one accountable implementation branch per deliverable.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no current-client source artifact or sanitized capture exists. PR #203 transport guard is merged and post-merge checks passed. The authorized dispatcher WerewuIf reported the connected GitHub integration has no workflow_dispatch operation; no capture was dispatched or credentials used. The next allowed step is a manual first-attempt lobby-only workflow_dispatch from main with capture_battle_page=false and existing actor/trigger checks; no gameplay POST, battle-page capture, rerun, or setting change. Phase 2 remains ACTIVE only for read-only WP-A on the single parser branch/PR #155. Pinned full-corpus run #47816824681 completed successfully at b517c733; 20/20 CRC, 7,581,330 valid rows, zero blank/malformed, and the actual compact report/manifest were inspected. Report/manifest SHA-256 values are recorded in historicalCorpus.versionPathCorrectionFullCorpusRun. Independent report review is pending in Issue #148; keep #155 Draft. WP-A content acceptance must be recorded with the exact closed Issue #148 receipt before the publisher can run. PR #209 enforces exact run/head/manifest/report hashes and rechecks before publication; PR #211 validates full timestamp observation coverage without UTC inference. Final Phase 2 acceptance requires verifying public release asset names, sizes, hashes and contributor access. No second full-corpus run is needed absent a material parser/report change. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification and production deferred. Phases 3–7 and historical Plan 06/WPR remain deferred.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -3425,7 +3425,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "privacy_safe_v1_0_3_replacement_run_complete_compact_report_reviewed_row_lineage_privacy_and_durable_distribution_pending_phase2_acceptance_pending",
+    "state": "privacy_safe_v1_0_3_full_corpus_completed_report_review_pending_durable_distribution_pending_phase2_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -3513,7 +3513,7 @@
       "acceptanceNote": "Archive identity, ZIP CRC and strict all-line parsing completed. All 7,581,330 source rows were classified as misc. Independent 1,280-row structural sampling found the outer {d,s} envelope and family shapes under d / d.state; this explains the root-classifier miss but is not a population-wide recount. Treat the converter output as diagnostic only; corrected full-corpus conversion remains deferred until Plan 07 Phases 0 and 1 are accepted."
     },
     "parquetOutputStorage": {
-      "state": "temporary_github_actions_artifact_only_full_parquet_lineage_privacy_and_durable_distribution_review_pending",
+      "state": "public_github_release_distribution_publisher_merged_pending_wp_a_acceptance",
       "publisherPullRequest": 166,
       "publisherMergeCommit": "757eadf01078f65cd62299d764ce20c0674190f1",
       "publisherWorkflow": ".github/workflows/publish-historical-pvp-dataset.yml",
@@ -3523,15 +3523,15 @@
       "assetCountLimit": 1000,
       "immutableReleaseTagExample": "historical-pvp-v1",
       "actualParquetReleasePublished": false,
-      "publishGate": "PR #209 requires a closed Issue #148 receipt bound to exact source run/head/manifest/report hashes and revalidates before publishing; PR #211 requires complete timestamp observation accounting without inferred UTC. Issue #148 remains open; no public Parquet release is published or authorized.",
+      "publishGate": "Publish only after Issue #148 Work Package A acceptance. Corrected conversion run #47743380686 has non-misc family counts but its perspective-stratified coverage report/manifest remain under independent review; no Parquet release is currently published.",
       "downloaderIntegrity": "Verify release asset byte sizes and SHA-256 before making local output directory available",
       "currentDiagnosticArtifact": {
-        "runId": 47816824681,
-        "artifactId": 16062205690,
-        "bytes": 633949429,
-        "sha256": "c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
-        "expiresAt": "2027-01-06T12:45:23Z",
-        "role": "latest privacy-safe v1.0.3 replacement output; full parquet is temporary staging; row-lineage and raw privacy review pending; not accepted worker distribution"
+        "runId": 47743380686,
+        "artifactId": 16027888661,
+        "bytes": 633226512,
+        "sha256": "9aa76ffbdd8dd33db8a29fb741bb4adc2521b8b28ce756d4fb9ea206dc8f8cd6",
+        "expiresAt": "2027-01-06T03:59:38Z",
+        "role": "corrected full-corpus conversion diagnostic; coverage report review pending; temporary staging only; not accepted worker distribution"
       },
       "previousDiagnosticArtifact": {
         "runId": 47737119808,
@@ -3540,14 +3540,6 @@
         "sha256": "146be36162ed805def12dbe8289687de3a59b1a453013af90836aadc4b42c826",
         "expiresAt": "2027-01-06T02:53:21Z",
         "role": "temporary diagnostic staging only; not accepted worker distribution"
-      },
-      "currentCompactReviewArtifact": {
-        "runId": 47816824681,
-        "artifactId": 16062205698,
-        "bytes": 92904,
-        "sha256": "3cc108229be7820ee59d0f57f4e551586c0316bbcca1a14a723481494bc4ee5f",
-        "expiresAt": "2027-01-06T12:45:32Z",
-        "role": "compact coverage report and manifest; independently inspected; not durable publication"
       }
     },
     "independentSchemaAudit": {
@@ -3688,7 +3680,7 @@
       "compressedBytes": 502170934,
       "expandedBytesRead": 9995754059,
       "crcVerifiedMembers": 20,
-      "totalMembers": 20,
+      "uniqueMembers": 20,
       "ndjsonShards": 20,
       "validRows": 7581330,
       "blankLines": 0,
@@ -3700,107 +3692,183 @@
         "raw": 42296,
         "misc": 7
       },
-      "versionsByFamily": {
-        "matches": {
-          "0.5.2.0": 10191,
-          "0.5.3.0": 19565
+      "matchVersions": {
+        "0.5.2.0": 10191,
+        "0.5.3.0": 19565
+      },
+      "matchModes": {
+        "solo": 27773,
+        "team": 1983
+      },
+      "perspectiveByFamily": {
+        "raw": {
+          "player": 56,
+          "spectator": 42240
         },
-        "misc": {
-          "0.5.3.0": 1
-        }
+        "logs": "unknown",
+        "matches": "unknown",
+        "turns": "unknown"
       },
-      "versionObservationPaths": {
-        "matches": "d.ver",
-        "misc": "ver"
+      "rawRoleObservations": {
+        "playerRows": {
+          "rows": 56,
+          "canAct": {
+            "false": 55,
+            "true": 1
+          },
+          "canToggleAuto": {
+            "false": 55,
+            "true": 1
+          },
+          "isPartyLeader": {
+            "false": 37,
+            "true": 19
+          }
+        },
+        "spectatorRows": {
+          "rows": 42240,
+          "canAct": {
+            "false": 42240
+          },
+          "canToggleAuto": {
+            "false": 42240
+          },
+          "isPartyLeader": {
+            "false": 39502,
+            "true": 2738
+          }
+        },
+        "interpretation": "Historical field observations only; is_party_leader is not equated to team-leader identity or permission."
       },
-      "versionSemantics": "observed_safe_allowlisted_labels_only; preserved by family; not current live version; not reconciled",
       "timestampCoverageByFamily": {
         "logs": {
-          "timezone_naive_unverified": 7016751
+          "timezone_naive_unverified": 7016751,
+          "primaryPath": "d.dt"
         },
         "matches": {
           "absent": 29756
         },
         "turns": {
-          "numeric_unit_unverified": 492520
+          "numeric_unit_unverified": 492520,
+          "path": "d.t"
         },
         "raw": {
-          "numeric_unit_unverified": 42296
+          "numeric_unit_unverified": 42296,
+          "path": "d.t",
+          "nestedNewLogsDatetimeParentRows": 12135
         },
         "misc": {
-          "absent": 2,
-          "numeric_unit_unverified": 5
+          "numeric_unit_unverified": 5,
+          "absent": 2
         }
       },
-      "perspectiveKnown": {
-        "raw": {
-          "player": 56,
-          "spectator": 42240
-        }
-      },
-      "perspectiveUnknownFamilies": [
-        "logs",
-        "turns",
-        "matches",
-        "misc"
-      ],
-      "cursorCandidates": {
-        "logs": "d.logId",
-        "raw": "d.state.last_log_id",
-        "turns": "none",
-        "matches": "none"
-      },
-      "sourcePathCoverage": {
+      "cursorPathPresence": {
         "logs": {
-          "d_src": 7016751
+          "d.logId": 7016751
+        },
+        "raw": {
+          "d.state.last_log_id": 42296
         },
         "matches": {
-          "d_src": 29756
+          "no_candidate_path": 29756
+        },
+        "turns": {
+          "no_candidate_path": 492520
+        },
+        "misc": {
+          "no_candidate_path": 7
+        }
+      },
+      "sourcePathPresence": {
+        "logs": {
+          "d.src": 7016751
+        },
+        "matches": {
+          "d.src": 29756
         },
         "raw": {
-          "d_src": 30161,
+          "d.src": 30161,
           "no_candidate_path": 12135
         },
         "turns": {
           "no_candidate_path": 492520
+        },
+        "misc": {
+          "no_candidate_path": 7
         }
       },
-      "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
-      "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
-      "compactPrivacyScan": "no_dynamic_identifier_tokens_emails_uuids_or_credential_like_strings_detected; dynamic_keys_redacted; only type_state_aggregates",
-      "reportReviewStatus": "compact_coverage_report_and_manifest_inspected",
-      "fullParquetArtifact": {
-        "artifactId": 16062205690,
-        "name": "veyra-historical-pvp-v1",
-        "bytes": 633949429,
-        "zipSha256": "c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
-        "expiresAt": "2027-01-06T12:45:23Z",
-        "durable": false,
-        "rawSourceFieldsPresent": [
-          "version_raw",
-          "version_value_json",
-          "original_json"
-        ],
-        "rowLineageSchemaFields": [
+      "outputArtifacts": {
+        "compactReview": {
+          "artifactId": 16062205698,
+          "name": "veyra-historical-pvp-coverage-review",
+          "bytes": 92904,
+          "digest": "sha256:3cc108229be7820ee59d0f57f4e551586c0316bbcca1a14a723481494bc4ee5f",
+          "expiresAt": "2027-01-06T12:45:32Z",
+          "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
+          "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
+          "durable": false
+        },
+        "parquetBundle": {
+          "artifactId": 16062205690,
+          "name": "veyra-historical-pvp-v1",
+          "bytes": 633949429,
+          "digest": "sha256:c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
+          "expiresAt": "2027-01-06T12:45:23Z",
+          "durable": false
+        }
+      },
+      "parquetFamilies": {
+        "logs": {
+          "rows": 7016751,
+          "bytes": 559525865,
+          "sha256": "a994910a2c5cfeabcabda7e4c6ba29025672a1786dea3693e8c7fa513869a90d",
+          "compression": "ZSTD"
+        },
+        "matches": {
+          "rows": 29756,
+          "bytes": 5749925,
+          "sha256": "0eaf4b765099a4b1107fb6a5c5921996bd342b350e1dfca27cb75e1d1505d4f3",
+          "compression": "ZSTD"
+        },
+        "misc": {
+          "rows": 7,
+          "bytes": 113823,
+          "sha256": "591844a352c17183dea44234d61463147e46e327c86006856dc2517a0e377e7e",
+          "compression": "ZSTD"
+        },
+        "raw": {
+          "rows": 42296,
+          "bytes": 25628590,
+          "sha256": "766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c",
+          "compression": "ZSTD"
+        },
+        "turns": {
+          "rows": 492520,
+          "bytes": 41821980,
+          "sha256": "86554db187c9b38ea24d0348680992c9b6e5791cabda1788ace62c7c5e62e650",
+          "compression": "ZSTD"
+        }
+      },
+      "lineage": {
+        "sourceFields": [
           "source_archive_sha256",
           "source_shard",
           "source_line_number",
           "source_byte_offset",
           "row_sha256"
         ],
-        "independentAllRowLineageVerification": "pending_artifact_exceeds_connected_downloader_512_MiB_limit"
+        "rowHashDefinition": "SHA-256 of UTF-8 source line bytes after removing CR/LF terminators",
+        "memberRowsSum": 7581330,
+        "familyRowsSum": 7581330,
+        "uniqueZipMemberNames": true
       },
-      "compactReviewArtifact": {
-        "artifactId": 16062205698,
-        "name": "veyra-historical-pvp-coverage-review",
-        "bytes": 92904,
-        "zipSha256": "3cc108229be7820ee59d0f57f4e551586c0316bbcca1a14a723481494bc4ee5f",
-        "expiresAt": "2027-01-06T12:45:32Z",
-        "durable": false
-      },
+      "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
+      "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
+      "techLeadReportInspection": "completed; independent reviewer requested",
+      "independentReportReview": "pending",
+      "durableDistribution": "pending",
       "phase2Acceptance": false,
-      "publicationAuthorized": false,
-      "note": "Workflow completed and compact output inspected; this does not accept WP-A. Full Parquet row lineage and raw-field privacy review remain pending, and temporary Actions artifacts are not durable distribution."
+      "note": "Full-corpus conversion and report inspection completed. Unknown perspective/time/cursor/source semantics are preserved. Do not infer current mechanics, legality, probabilities or complete actor permissions. Actions artifacts are temporary; final Phase 2 acceptance requires independent report review and durable release verification."
     }
   },
   "validation": {
@@ -3827,17 +3895,6 @@
       "conclusion": "success",
       "headSha": "4b6bfc3253be8d3af276f30833daecbc72eadd95",
       "legacyMonolith": "skipped_source_absent"
-    },
-    "latestMainEngineValidationRun": {
-      "id": 47823303980,
-      "conclusion": "success",
-      "headSha": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30",
-      "legacyMonolith": "skipped_source_absent"
-    },
-    "latestMainPackagerTestRun": {
-      "id": 47823304053,
-      "conclusion": "success",
-      "headSha": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30"
     }
   },
   "phase1TransportGuard": {
@@ -3871,6 +3928,9 @@
     ],
     "rechecksImmediatelyBeforePublicRelease": true,
     "issue148CurrentState": "open",
-    "actualParquetReleasePublished": false
+    "actualParquetReleasePublished": false,
+    "timestampObservationRequirement": "Per-family timestamp_observations must be nonnegative exact-integer counts summing to the family row count; parsed_utc is not required and timezone/epoch are never inferred.",
+    "timestampValidationPullRequest": 211,
+    "timestampValidationMergeCommit": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30"
   }
 }
