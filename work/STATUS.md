@@ -1,13 +1,13 @@
 # Current work status
 
 **Direction:** owner-directed rebaseline from Plan 06 to an observability-first successor.  
-**Successor:** [Operating Plan 07 draft](../PLAN.md) — not approved until owner approval and merge.  
+**Active successor:** [Operating Plan 07](../PLAN.md), owner-directed 2026-12-07.  
 **Historical predecessor:** [Plan 06 locked archive](../history/PLAN_06_LOCKED.md), preserved verbatim.  
 **Coordination:** [Issue #150](https://github.com/AEG-1/veyra-model/issues/150).
 
 ## Active priorities
 
-1. Complete owner/contributor review of the product charter, actual deployment surface, controlled-actor contract, source authority and minimum vertical slice.
+1. Implement the approved Phase 0/1 discovery: finalize the product surface/charter and current runtime/observability map from the existing client, contributors and read-only evidence.
 2. Continue Issue #148 Work Package A only: read-only full historical archive integrity/schema/Parquet preparation. Keep it outside the canonical Engine branch.
 3. Reconcile the repository's modeled client adapters with the supplied client and role/perspective reality. Do not describe modeled endpoint code as live-verified.
 4. After the owner approves the successor, turn the agreed vertical slice into one focused implementation work item and one branch.
@@ -42,6 +42,10 @@ The old corpus was used to reconstruct the owner-authored catalogue/rules model 
 - **WerewuIf:** no active implementation branch; confirmed #145/#143 are represented only on #141; the #141 adapter code is modeled rather than live-verified. Reported the current-viewer inventory boundary, aggregate shield/effect limitations, cursor-relative log continuity, role/leader controls and the need for a narrow player-side vertical slice.
 - **replithater:** paused #149 and reported that registered smoke does not behaviorally exercise R244/R245/R249; cost fallback collapses absent/null/empty/false to zero; and the action path does not validate every response match-identity field against the requested match before engine-input/policy. These are acceptance requirements for the successor slice.
 - **dusk-wolf:** no active implementation branch; confirmed #141/#144/#147/#149/#146 pause state. Independently identified strict UTF-8 receipt-decoding regression in #149's old Plan 06 receipt path; preserve for later reconciliation, do not extend that duplicate integration branch.
+
+## Successor approval and validation
+
+The owner explicitly directed the Plan 07 rebaseline on 2026-12-07. PR #151 implements the successor and exact-head workflow #47725374029 passed repository preflight, registered source/data integrity, deterministic builds, output identity/syntax, modular smoke/equivalence and fail-closed release validation. The original monolith suite was skipped because its source is absent from the repository.
 
 ## Preserved engineering baseline
 
