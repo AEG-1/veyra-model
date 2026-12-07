@@ -8,6 +8,14 @@ on:
       - scripts/phase1/readonly-game-client-capture.mjs
   workflow_dispatch:
     inputs:
+      capture_mode:
+        description: "Select the approved capture path. The pre-auth lobby probe never reads credentials or follows sign-in redirects."
+        required: false
+        type: choice
+        options:
+          - authenticated_capture
+          - pre_auth_lobby_probe
+        default: authenticated_capture
       capture_battle_page:
         description: "Also open the battle page for read-only state-response shape. Leave false unless separately confirmed safe for this account/session."
         required: false
@@ -73,7 +81,10 @@ jobs:
 
       - name: Capture minimized lobby-first current-client evidence
         env:
+          DEMONICSCANS_LOGIN_USER: ${{ inputs.capture_mode == 'pre_auth_lobby_probe' && '' || secrets.DEMONICSCANS_LOGIN_USER }}
+          DEMONICSCANS_LOGIN_PASSWORD: ${{ inputs.capture_mode == 'pre_auth_lobby_probe' && '' || secrets.DEMONICSCANS_LOGIN_PASSWORD }}
           VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
+          VEYRA_CAPTURE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_mode || 'authenticated_capture' }}
           VEYRA_CAPTURE_BATTLE_PAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_battle_page == true }}
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
