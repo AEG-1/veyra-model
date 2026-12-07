@@ -45,7 +45,10 @@ jobs:
 
   readonly-capture:
     needs: capture-safety
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && github.run_number == 1 && inputs.capture_battle_page != true))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.capture_battle_page != true))
+    permissions:
+      contents: read
+      actions: read
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -59,6 +62,14 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+
+      - name: Verify shared one-time collaborator delegation before credential access
+        if: github.actor != 'AEG-1'
+        env:
+          VEYRA_GITHUB_TOKEN: ${{ github.token }}
+          VEYRA_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          VEYRA_CAPTURE_BATTLE_PAGE: ${{ inputs.capture_battle_page }}
+        run: node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation
 
       - name: Install reviewed Playwright version
         run: npm install --no-save --no-package-lock playwright@1.65.2
