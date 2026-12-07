@@ -1,0 +1,39 @@
+name: Phase 1 capture safety contract
+
+on:
+  push:
+    branches: [work/phase1-readonly-client-capture]
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/phase1/readonly-game-client-capture.mjs
+      - .github/workflows/phase1-readonly-client-capture.yml
+      - .github/workflows/phase1-readonly-capture-safety.yml
+
+permissions:
+  contents: read
+
+jobs:
+  offline-safety-contract:
+    name: Phase 1 capture safety contract
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pinned Playwright for local integration fixture
+        run: npm install --no-save --no-package-lock playwright@1.65.2
+
+      - name: Install Chromium for local integration fixture
+        run: npx playwright install --with-deps chromium
+
+      - name: Check capture script syntax
+        run: node --check scripts/phase1/readonly-game-client-capture.mjs
+
+      - name: Run fail-closed route, redaction and schema tests
+        run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
