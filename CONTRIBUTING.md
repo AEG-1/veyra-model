@@ -8,7 +8,16 @@
 
 The project uses persistent research/engineering agents, not task-bounded workers. Current role anchors are WerewuIf (historical evidence and quantitative validation), replithater (turn/state data and mechanics discovery), and dusk-wolf (client capture and automation). These are strengths and context anchors—not exclusive areas or permissions.
 
-Every agent may investigate, implement, test, review, pair, document, or take over a useful subtask in any area. The named lead keeps a deliverable coherent but is not its sole contributor or an approval gate. Agents should proactively help one another and remain active after their current PR or issue is complete. After a milestone, select the next highest-value unblocked need from the shared backlog [#148](https://github.com/AEG-1/veyra-model/issues/148) and current threads; do not wait for another assignment.
+Every agent may investigate, implement, test, review, pair, document, or take over a useful subtask in any area. The named lead keeps a deliverable coherent but is not its sole contributor or an approval gate. Agents remain active after a PR or issue is complete.
+
+### Idle-worker dispatch
+Issue [#148](https://github.com/AEG-1/veyra-model/issues/148) is the single dispatch point. On completion, blockage, or lack of a clear next task, post an event-driven `READY`, `BLOCKED`, or `COMPLETE` handoff there with the current issue/branch/head, actual artifact or changed paths, reproducible validation, blocker/alternative, and one proposed next result. Do not send periodic heartbeat/status-only comments.
+
+The lead must answer with a specific assignment: one accountable primary agent, parent thread, concrete deliverable/output, acceptance tests/evidence, immediate first action, and integration destination. Record it in the canonical thread and make the GitHub assignee reflect accountability. Other agents remain free to contribute. One task has one primary owner; avoid assigning all agents to all issues.
+
+If the lead is unavailable, a ready agent claims the highest-priority unclaimed, unblocked task in #148, announces the claim before editing and proceeds. A blocker on one task never means waiting: the lead redirects that agent to independent work, or the agent self-claims it. Do not create duplicate tasks or parallel implementations; coordinate overlapping claims into distinct outputs or review.
+
+
 
 PR #248 and Issues #152, #252 and #254 are current working threads, not silos. Keep one canonical place for each result and coordinate directly across threads. No reassignment or owner permission is needed to help another agent.
 
