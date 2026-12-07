@@ -3997,10 +3997,16 @@
         "metadataIdNegativeFixtures": true,
         "fullPrivacyScanManualOnly": true,
         "verifyLineageInputDefaultFalse": true
+      },
+      "latestImplementationReview": {
+        "status": "fresh_independent_review_pending",
+        "previouslyApprovedHead": "266d22ce292c00e0cf0a5609cda3fcb55d030046",
+        "previouslyApprovedScope": "scanner implementation only; not privacy clearance or publication authorization",
+        "currentHead": "1b1ab9679332b5a7f6f42e979e45765fbd315a81"
       }
     },
     "sourceContentReview": {
-      "status": "one_off_source_zip_review_implemented_synthetic_checks_green_pending_exact_triggered_run",
+      "status": "synthetic_checks_passed_exact_head_source_zip_review_not_yet_run",
       "branch": "work/wp-a-lineage-verification",
       "parserVersion": "1.0.3",
       "parserCommit": "b517c73391f62faa79464558abb8dbaeb3dc956a",
@@ -4018,7 +4024,29 @@
       "scheduledFullPrivacyScan": false,
       "rawValuesEmitted": false,
       "isPhase2Acceptance": false,
-      "isPublicationAuthorization": false
+      "isPublicationAuthorization": false,
+      "latestCodeHeadSha": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
+      "latestSyntheticEvidence": {
+        "workflowRunId": 47865048469,
+        "workflowConclusion": "success",
+        "lineageSyntheticTests": 3,
+        "privacySyntheticTests": 16,
+        "sourceReviewSyntheticTests": 8,
+        "engineValidationRunId": 47865048208,
+        "engineValidationConclusion": "success",
+        "fullDataPrivacyJob": "skipped_on_push_by_design",
+        "fullLineageJob": "skipped_on_push_by_design"
+      },
+      "implementationCorrections": [
+        {
+          "commit": "88a7a8befe74552904ac098357874bba3d5aeeb8",
+          "change": "removed duplicate git_blob_sha1 definition that shadowed the NUL-byte Git object hash implementation"
+        },
+        {
+          "commit": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
+          "change": "corrected synthetic NDJSON fixture to append a newline rather than literal backslash-n"
+        }
+      ]
     }
   },
   "validation": {
