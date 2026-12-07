@@ -247,7 +247,13 @@
     const acceptedTurnByMatch = new Map();
     const rejectedTurnByMatch = new Map();
     const unknownOutcomeByMatch = new Map();
+    const outcomeCursorByMatch = new Map();
     const pendingMatches = new Set();
+    function recordOutcomeCursor(matchId, sinceLogId) {
+      const key = String(matchId);
+      const cursor = Number(sinceLogId);
+      outcomeCursorByMatch.set(key, Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null);
+    }
     function blockStatus(matchId, turnNo) {
       const key = String(matchId), turn = Number(turnNo);
       if (pendingMatches.has(key)) return 'already_pending';
@@ -256,16 +262,37 @@
       if (unknownOutcomeByMatch.get(key) === turn) return 'outcome_unknown_requires_fresh_state';
       return null;
     }
-    function reconcileFreshState(matchId, currentTurnNo) {
+    function reconcileFreshState(matchId, currentTurnNo, evidence = null) {
       const key = String(matchId), turn = Number(currentTurnNo);
       const unknownTurn = unknownOutcomeByMatch.get(key);
       const acceptedTurn = acceptedTurnByMatch.get(key);
       const rejectedTurn = rejectedTurnByMatch.get(key);
-      if (unknownTurn != null && turn !== unknownTurn) unknownOutcomeByMatch.delete(key);
-      if (rejectedTurn != null && turn !== rejectedTurn) rejectedTurnByMatch.delete(key);
-      if (acceptedTurn != null && turn !== acceptedTurn) acceptedTurnByMatch.delete(key);
+      const hasPendingOutcome = unknownTurn != null || acceptedTurn != null || rejectedTurn != null;
+      const expectedCursor = outcomeCursorByMatch.get(key);
+      const evidenceCursor = Number(evidence?.cursor?.sinceLogId);
+      const evidenceValid = isRecord(evidence)
+        && String(evidence.matchId) === key
+        && evidence.cursor?.assessed === true
+        && evidence.cursor?.status === 'contiguous_response_batch_only'
+        && expectedCursor != null
+        && Number.isSafeInteger(evidenceCursor)
+        && evidenceCursor === expectedCursor;
+      const turnAdvanced = (unknownTurn != null && turn !== unknownTurn)
+        || (acceptedTurn != null && turn !== acceptedTurn)
+        || (rejectedTurn != null && turn !== rejectedTurn);
+      const cleared = hasPendingOutcome && turnAdvanced && evidenceValid;
+      if (cleared) {
+        unknownOutcomeByMatch.delete(key);
+        rejectedTurnByMatch.delete(key);
+        acceptedTurnByMatch.delete(key);
+        outcomeCursorByMatch.delete(key);
+      }
       return {
-        clearedUnknownOutcome: unknownTurn != null && turn !== unknownTurn,
+        clearedUnknownOutcome: cleared && unknownTurn != null && turn !== unknownTurn,
+        reconciliationBlocked: hasPendingOutcome && turnAdvanced && !evidenceValid,
+        reconciliationBlockReason: hasPendingOutcome && turnAdvanced && !evidenceValid
+          ? 'fresh_contiguous_match_bound_cursor_evidence_required' : null,
+        expectedSinceLogId: expectedCursor ?? null,
         unknownOutcomeTurnNo: unknownOutcomeByMatch.get(key) ?? null,
         acceptedTurnNo: acceptedTurnByMatch.get(key) ?? null,
         rejectedTurnNo: rejectedTurnByMatch.get(key) ?? null
@@ -275,12 +302,21 @@
       blockStatus,
       begin: matchId => pendingMatches.add(String(matchId)),
       finish: matchId => pendingMatches.delete(String(matchId)),
-      markAccepted: (matchId, turnNo) => {
+      markAccepted: (matchId, turnNo, sinceLogId = null) => {
         const key = String(matchId), turn = Number(turnNo);
         acceptedTurnByMatch.set(key, turn); rejectedTurnByMatch.delete(key); unknownOutcomeByMatch.delete(key);
+        recordOutcomeCursor(key, sinceLogId);
       },
-      markRejected: (matchId, turnNo) => rejectedTurnByMatch.set(String(matchId), Number(turnNo)),
-      markUnknown: (matchId, turnNo) => unknownOutcomeByMatch.set(String(matchId), Number(turnNo)),
+      markRejected: (matchId, turnNo, sinceLogId = null) => {
+        const key = String(matchId);
+        rejectedTurnByMatch.set(key, Number(turnNo));
+        recordOutcomeCursor(key, sinceLogId);
+      },
+      markUnknown: (matchId, turnNo, sinceLogId = null) => {
+        const key = String(matchId);
+        unknownOutcomeByMatch.set(key, Number(turnNo));
+        recordOutcomeCursor(key, sinceLogId);
+      },
       reconcileFreshState
     });
   }
