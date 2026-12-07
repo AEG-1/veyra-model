@@ -1,0 +1,250 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const repositoryRoot = path.resolve(__dirname, '..');
+global.__require = id => require(path.join(repositoryRoot, id));
+
+const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
+const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
+
+function battlePayload(overrides = {}) {
+  const payload = {
+    ok: true,
+    season_match: { id: 7001 },
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      tokens: 10,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100 } } },
+      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100 } } }
+    },
+    last_log_id: 12,
+    new_logs: []
+  };
+  return {
+    ...payload,
+    ...overrides,
+    season_match: overrides.season_match === undefined ? payload.season_match : overrides.season_match,
+    match: overrides.match === undefined ? payload.match : overrides.match,
+    me: overrides.me === undefined ? payload.me : overrides.me,
+    turn: overrides.turn === undefined ? payload.turn : overrides.turn,
+    teams: overrides.teams === undefined ? payload.teams : overrides.teams
+  };
+}
+
+function identityError(fn, code) {
+  assert.throws(fn, error => error && error.code === code);
+}
+
+function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0) {
+  return R245.buildGameClientUseSkillRequestResearch245({
+    payload,
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: nativeCost }, targetId: 'native-enemy' },
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    nativeActorId: 'native-ally',
+    actorBattleKey: 'ally:1',
+    nativeIdToBattleKey: { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' },
+    matchId,
+    lastLogId: 12
+  });
+}
+
+async function main() {
+  const resolve = R245.resolveGameClientResponseMatchIdentityResearch250;
+
+  // Any one supported identity field is sufficient, but every populated field
+  // must be valid and all populated identities must agree.
+  for (const payload of [
+    { season_match: { id: 7001 } },
+    { match_id: '7001' },
+    { match: { match_id: 7001 } },
+    { season_match: { id: 7001 }, match_id: '7001', match: { match_id: 7001 } }
+  ]) {
+    const result = resolve(payload, 7001);
+    assert.equal(result.matchId, 7001);
+    assert.equal(result.matchIdString, '7001');
+    assert.ok(result.sources.length >= 1);
+  }
+
+  identityError(() => resolve({ season_match: {}, match_id: null, match: {} }, 7001),
+    'GAME_CLIENT_ACTION_MATCH_ID_MISSING');
+  identityError(() => resolve({ season_match: { id: 7001 }, match_id: 7002 }, 7001),
+    'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+  identityError(() => resolve({ season_match: { id: 7002 } }, 7001),
+    'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
+  identityError(() => resolve({ season_match: { id: 7001 }, match_id: true }, 7001),
+    'GAME_CLIENT_ACTION_MATCH_ID_INVALID');
+  identityError(() => resolve({ match_id: 7001 }, 0),
+    'GAME_CLIENT_ACTION_MATCH_ID_EXPECTED_INVALID');
+
+  for (const invalid of [0, -1, false, true, 1.5, '1x', '', Number.MAX_SAFE_INTEGER + 1]) {
+    identityError(() => resolve({ match_id: invalid }, 7001), 'GAME_CLIENT_ACTION_MATCH_ID_INVALID');
+  }
+
+  // The actual request builder uses the validated response identity, not an
+  // unrelated caller-provided value.
+  const request = buildRequest();
+  assert.equal(request.matchId, '7001');
+  assert.equal(request.skillId, 'live-skill-0');
+  assert.equal(request.targetKey, 'enemy:1');
+  identityError(() => buildRequest(battlePayload({ match_id: 7002 })),
+    'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+  identityError(() => buildRequest(battlePayload({ season_match: { id: 7002 }, match_id: null }),
+    7001), 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
+
+  // A fallback-derived zero is not evidence of an explicit zero token cost.
+  for (const disposition of ['absent', 'null', 'empty', 'false']) {
+    const payload = battlePayload();
+    if (disposition === 'absent') delete payload.me.skills[0].cost;
+    else if (disposition === 'null') payload.me.skills[0].cost = null;
+    else if (disposition === 'empty') payload.me.skills[0].cost = '';
+    else payload.me.skills[0].cost = false;
+    assert.throws(() => buildRequest(payload), error =>
+      error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+  }
+  assert.equal(buildRequest(battlePayload(), 7001, 0).skillId, 'live-skill-0');
+  const stringZero = battlePayload();
+  stringZero.me.skills[0].cost = '0';
+  assert.equal(buildRequest(stringZero, 7001, 0).skillId, 'live-skill-0');
+  assert.throws(() => buildRequest(battlePayload(), 7001, 1),
+    error => error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_MISMATCH');
+  for (const invalidCost of [true, -1, 1.5, '0.5', '0x0', Number.MAX_SAFE_INTEGER + 1]) {
+    const payload = battlePayload();
+    payload.me.skills[0].cost = invalidCost;
+    assert.throws(() => buildRequest(payload), error =>
+      error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+  }
+  assert.throws(() => buildRequest(battlePayload(), 7001, null), error =>
+    error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+
+  const duplicateSkillName = battlePayload();
+  duplicateSkillName.me.skills.push({ id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0 });
+  assert.throws(() => buildRequest(duplicateSkillName), error =>
+    error && error.code === 'GAME_CLIENT_ACTION_SKILL_ID_AMBIGUOUS');
+
+  // The match interlock runs before the engine-input callback or policy path.
+  let engineInputProviderCalls = 0;
+  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+    payload: battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
+    matchId: 7001,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    engineInputProvider() { engineInputProviderCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: { submit() { throw new Error('must not be reached'); } }
+  }), error => error && error.code === 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+  assert.equal(engineInputProviderCalls, 0);
+
+  const mismatchFetchCalls = [];
+  const readTransport = R245.createGameClientActionTransportResearch245({
+    fetchImpl: async (url, options) => {
+      mismatchFetchCalls.push({ url, options });
+      return { ok: true, status: 200, json: async () => battlePayload({ season_match: { id: 7001 }, match_id: 7002 }) };
+    },
+    URLSearchParamsCtor: URLSearchParams
+  });
+  await assert.rejects(() => readTransport.readBattleState(7001, 12), error =>
+    error && error.code === 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+  assert.equal(mismatchFetchCalls.length, 1);
+  assert.equal(mismatchFetchCalls[0].options.method, 'GET');
+
+  assert.throws(() => readTransport.reconcileFreshState(
+    battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
+    { pageUserId: 'u-1', myBattleSide: 'ally', matchId: 7001 }
+  ), error => error && error.code === 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
+
+  // R244 retains raw descriptor presence and explicitly labels fallback use for
+  // token/resource costs. Explicit numeric zero is not a fallback.
+  function normalizeCostPair(tokenCost, resourceCost, omitToken = false, omitResource = false) {
+    const payload = battlePayload();
+    const skill = payload.me.skills[0];
+    if (omitToken) delete skill.cost;
+    else skill.cost = tokenCost;
+    if (omitResource) delete skill.resource_cost;
+    else skill.resource_cost = resourceCost;
+    return R244.normalizeGameClientBattleState(payload, {
+      myBattleSide: 'ally',
+      pageUserId: 'u-1'
+    }).me.skills[0];
+  }
+
+  const explicitZero = normalizeCostPair(0, 0);
+  assert.equal(explicitZero.tokenCost, 0);
+  assert.equal(explicitZero.tokenCostFallbackApplied, false);
+  assert.equal(explicitZero.resourceCost, 0);
+  assert.equal(explicitZero.resourceCostFallbackApplied, false);
+  assert.equal(explicitZero.sourceFieldsPresent.cost, true);
+  assert.equal(explicitZero.sourceFieldsPresent.resource_cost, true);
+
+  const omitted = normalizeCostPair(undefined, undefined, true, true);
+  assert.equal(omitted.tokenCostFallbackApplied, true);
+  assert.equal(omitted.resourceCostFallbackApplied, true);
+  assert.equal(omitted.sourceFieldsPresent.cost, false);
+  assert.equal(omitted.sourceFieldsPresent.resource_cost, false);
+
+  for (const raw of [null, '', false]) {
+    const normalized = normalizeCostPair(raw, raw);
+    assert.equal(normalized.tokenCost, 0);
+    assert.equal(normalized.resourceCost, 0);
+    assert.equal(normalized.tokenCostFallbackApplied, true);
+    assert.equal(normalized.resourceCostFallbackApplied, true);
+    assert.equal(normalized.sourceFieldsPresent.cost, true);
+    assert.equal(normalized.sourceFieldsPresent.resource_cost, true);
+    assert.equal(normalized.descriptorMetadata.rawDescriptor.cost, raw);
+    assert.equal(normalized.descriptorMetadata.rawDescriptor.resource_cost, raw);
+  }
+
+  // The production POST path remains fail-closed; its guard runs before fetch.
+  let postFetchCalls = 0;
+  const lockedTransport = R245.createGameClientActionTransportResearch245({
+    fetchImpl: async () => { postFetchCalls += 1; throw new Error('unexpected network access'); },
+    URLSearchParamsCtor: URLSearchParams
+  });
+  await assert.rejects(() => lockedTransport.submit({
+    payload: battlePayload(),
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-enemy' },
+    pageUserId: 'u-1', myBattleSide: 'ally', nativeActorId: 'native-ally',
+    actorBattleKey: 'ally:1',
+    nativeIdToBattleKey: { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' },
+    matchId: 7001, lastLogId: 12
+  }), error => error && error.code === 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'
+    && error.requestSent === false);
+  assert.equal(postFetchCalls, 0);
+
+  // Classification and turn reconciliation remain separate from identity proof.
+  assert.equal(R459.classifyActionResponseR459({ httpOk: true, data: { ok: true, match: {} } }), 'accepted');
+  assert.equal(R459.classifyActionResponseR459({ httpOk: false, data: { ok: false } }), 'rejected');
+  assert.equal(R459.classifyActionResponseR459({ httpOk: false, data: { ok: true } }), 'ambiguous');
+  const ledger = R459.createSubmissionLedgerR459();
+  ledger.markUnknown('7001', 4);
+  assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
+  assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
+  assert.equal(ledger.reconcileFreshState('7001', 5).clearedUnknownOutcome, true);
+  assert.equal(ledger.blockStatus('7001', 5), null);
+
+  // Direct strict helpers also keep zero distinct from missing/fallback.
+  assert.equal(R245.strictObservedNonNegativeInteger(0, 'cost'), 0);
+  assert.equal(R245.strictObservedNonNegativeInteger('0', 'cost'), 0);
+  assert.throws(() => R245.strictObservedNonNegativeInteger(false, 'cost'),
+    error => error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
+
+  console.log('Plan 07 R245 identity/cost contract tests passed; production remains locked');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
