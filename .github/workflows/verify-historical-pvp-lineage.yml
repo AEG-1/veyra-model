@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-wp-a-lineage-verification
+  group: veyra-wp-a-lineage-verification-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
