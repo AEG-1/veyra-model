@@ -1,0 +1,34 @@
+{
+  "schema": "veyra.plan06.completion_claim_receipt.v1",
+  "claimName": "final_engine_qualified",
+  "value": false,
+  "status": "BLOCKED",
+  "planSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+  "engineSha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+  "artifactHashes": {
+    "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+    "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+  },
+  "evidence": {
+    "schema": "veyra.plan06.completion_status_evidence.final_engine_qualified.blocked.v1",
+    "claimName": "final_engine_qualified",
+    "artifactHashes": {
+      "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+      "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+    },
+    "payload": {
+      "status": "BLOCKED",
+      "reasonCode": "GATE_Q_NOT_PASSED",
+      "summary": "Final Engine qualification is blocked by the unqualified policy, synthetic-strength and WPR prerequisites.",
+      "evidenceArtifactHashes": {},
+      "blockerCodes": [
+        "policy_qualified_not_passed",
+        "synthetic_strength_qualified_not_passed",
+        "wpr_qualified_not_passed",
+        "gate_q_not_passed"
+      ]
+    },
+    "payloadSha256": "8aa3c9e2da5c4c4b2784209b20c62007bbc90e7c668890bd6556459814da3337",
+    "evidenceArtifacts": []
+  }
+}
