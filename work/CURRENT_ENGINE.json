@@ -14,15 +14,17 @@
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
-    "state": "owner_approved_active_successor",
-    "sha256": null,
-    "sha256Status": "compute_after_final_main_commit",
+    "state": "active_successor_merged_to_main",
+    "sha256": "8f665bcb6e52316c210c3131b3d846fd4f89c9b0943af07c05d0e35bc39c308e",
+    "sha256Status": "verified_against_main_PLAN.md_utf8_bytes",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
       "path": "history/PLAN_06_LOCKED.md",
       "priorSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
-    }
+    },
+    "mergeCommitSha": "15ff28775c6c812048d9088a1ab0ed712f3b301d",
+    "approvedAt": "2026-12-07"
   },
   "modularSource": {
     "moduleCount": 74,
