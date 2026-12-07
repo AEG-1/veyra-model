@@ -56,11 +56,56 @@ class ClassificationTests(unittest.TestCase):
         record = {"viewer": {"is_spectator": True, "side": "attacking",
             "can_toggle_auto": False, "is_party_leader": True, "user_id": "private-id"},
             "me": {"side": "spectator"}}
-        presence, values = convert.perspective_inventory(record)
+        presence, values, types = convert.perspective_inventory(record)
         self.assertIn("viewer.is_spectator", presence)
         self.assertIn('viewer.side="attacking"', values)
+        self.assertIn("viewer.is_spectator=boolean", types)
         self.assertNotIn("viewer.user_id", presence)
         self.assertFalse(any("private-id" in key for key in values))
+
+    def test_path_presence_distinguishes_missing_from_explicit_null(self):
+        record = {"viewer": {"side": None}}
+        self.assertEqual(convert.get_path_observation(record, "viewer.side"), (True, None))
+        self.assertEqual(convert.get_path_observation(record, "viewer.role"), (False, None))
+        self.assertEqual(convert.get_path_observation(record, "missing.side"), (False, None))
+
+    def test_preferred_timestamp_and_version_fields_do_not_fall_through(self):
+        fallback = "2026-11-02T00:00:00Z"
+        for value, expected_status in (
+            (None, "explicit_null"),
+            ("", "empty_string"),
+            (False, "boolean_unusable"),
+            (0, "numeric_unit_unverified"),
+        ):
+            with self.subTest(value=value):
+                path, present, observed = convert.first_path_observation(
+                    {"timestamp": value, "created_at": fallback}, convert.TIMESTAMP_PATHS
+                )
+                self.assertEqual((path, present, observed), ("timestamp", True, value))
+                self.assertEqual(convert.timestamp(observed, present=present)[1], expected_status)
+
+        path, present, observed = convert.first_path_observation(
+            {"version": None, "build_version": "0.5.2.0"}, convert.VERSION_PATHS
+        )
+        self.assertEqual((path, present, observed), ("version", True, None))
+        self.assertEqual(convert.evidence_value_state(observed, present=present), "explicit_null")
+
+    def test_perspective_inventory_preserves_null_empty_false_and_zero(self):
+        record = {"viewer": {
+            "is_spectator": None, "side": "", "can_toggle_auto": False, "is_party_leader": 0
+        }}
+        presence, values, types = convert.perspective_inventory(record)
+        self.assertEqual(set(presence), {
+            "viewer.is_spectator", "viewer.side", "viewer.can_toggle_auto", "viewer.is_party_leader"
+        })
+        self.assertIn("viewer.is_spectator=null", values)
+        self.assertIn('viewer.side=""', values)
+        self.assertIn("viewer.can_toggle_auto=false", values)
+        self.assertIn("viewer.is_party_leader=0", values)
+        self.assertIn("viewer.is_spectator=null", types)
+        self.assertIn("viewer.side=string", types)
+        self.assertIn("viewer.can_toggle_auto=boolean", types)
+        self.assertIn("viewer.is_party_leader=number", types)
 
     def test_archive_hash_mismatch_stops_before_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,6 +166,86 @@ class ParquetIntegrationTests(unittest.TestCase):
                     expected_shards=2,
                 )
             self.assertFalse((root / "out").exists())
+
+    def test_conversion_preserves_missing_null_empty_false_and_zero(self):
+        import pyarrow.parquet as pq
+        records = [
+            {"type": "header", "timestamp": None, "created_at": "2026-11-02T00:00:00Z",
+             "version": False, "build_version": "0.5.2.0",
+             "viewer": {"is_spectator": None, "side": "", "can_toggle_auto": False, "is_party_leader": 0}},
+            {"type": "header", "timestamp": "", "version": ""},
+            {"type": "header", "timestamp": 0, "version": 0},
+            {"type": "header", "timestamp": False, "version": False},
+            {"type": "header"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "presence.zip"
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
+                output.writestr("presence.ndjson",
+                    "\\n".join(json.dumps(row, separators=(",", ":")) for row in records) + "\\n")
+            with zipfile.ZipFile(archive_path) as archive:
+                expanded = sum(item.file_size for item in archive.infolist())
+            digest = convert.sha256_file(archive_path)
+            output_dir = root / "out"
+            manifest = convert.convert_archive(
+                archive_path, output_dir, expected_sha256=digest,
+                expected_compressed_bytes=archive_path.stat().st_size,
+                expected_uncompressed_bytes=expanded, expected_shards=1,
+            )
+            rows = pq.read_table(output_dir / "misc.parquet").to_pylist()
+            self.assertEqual(len(rows), 5)
+
+            explicit_null = rows[0]
+            self.assertTrue(explicit_null["event_timestamp_present"])
+            self.assertEqual(explicit_null["event_timestamp_path"], "timestamp")
+            self.assertEqual(explicit_null["event_timestamp_raw_type"], "null")
+            self.assertEqual(explicit_null["event_timestamp_raw_json"], "null")
+            self.assertIsNone(explicit_null["event_timestamp_raw"])
+            self.assertEqual(explicit_null["timestamp_parse_status"], "explicit_null")
+            self.assertTrue(explicit_null["version_present"])
+            self.assertEqual(explicit_null["version_path"], "version")
+            self.assertEqual(explicit_null["version_raw_type"], "boolean")
+            self.assertEqual(explicit_null["version_value_json"], "false")
+            self.assertIsNone(explicit_null["version_raw"])
+
+            empty = rows[1]
+            self.assertEqual(empty["event_timestamp_raw_type"], "string")
+            self.assertEqual(empty["event_timestamp_raw_json"], '""')
+            self.assertEqual(empty["timestamp_parse_status"], "empty_string")
+            self.assertEqual(empty["version_value_json"], '""')
+            self.assertEqual(empty["version_raw"], "")
+
+            zero = rows[2]
+            self.assertEqual(zero["event_timestamp_raw_type"], "number")
+            self.assertEqual(zero["event_timestamp_raw_json"], "0")
+            self.assertEqual(zero["timestamp_parse_status"], "numeric_unit_unverified")
+            self.assertEqual(zero["version_value_json"], "0")
+            self.assertEqual(zero["version_raw"], "0")
+
+            false_value = rows[3]
+            self.assertEqual(false_value["event_timestamp_raw_type"], "boolean")
+            self.assertEqual(false_value["event_timestamp_raw_json"], "false")
+            self.assertEqual(false_value["timestamp_parse_status"], "boolean_unusable")
+            self.assertEqual(false_value["version_raw_type"], "boolean")
+            self.assertEqual(false_value["version_value_json"], "false")
+
+            absent = rows[4]
+            self.assertFalse(absent["event_timestamp_present"])
+            self.assertEqual(absent["event_timestamp_raw_type"], "missing")
+            self.assertIsNone(absent["event_timestamp_raw_json"])
+            self.assertEqual(absent["timestamp_parse_status"], "absent")
+            self.assertFalse(absent["version_present"])
+            self.assertEqual(absent["version_raw_type"], "missing")
+
+            family = manifest["families"]["misc"]
+            self.assertIn("timestamp: null:explicit_null:explicit_null".replace(" ", ""), family["timestamp_observations"])
+            self.assertTrue(any(key.startswith("version:boolean:boolean") for key in family["version_observations"]))
+            self.assertIn("viewer.is_spectator", family["perspective_field_presence"])
+            self.assertIn("viewer.is_spectator=null", family["perspective_value_counts"])
+            self.assertIn("viewer.can_toggle_auto=false", family["perspective_value_counts"])
+            self.assertIn("viewer.is_party_leader=number", family["perspective_value_types"])
+            self.assertIn("Field-presence observations", (output_dir / "coverage_report.md").read_text())
 
     def test_conversion_lineage_crc_families_zstd_and_determinism(self):
         import pyarrow.parquet as pq
