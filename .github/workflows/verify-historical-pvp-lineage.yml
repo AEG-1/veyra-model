@@ -131,8 +131,69 @@ jobs:
       - name: Install pinned Parquet reader
         run: python -m pip install pyarrow==18.1.0
       - name: Compile verifiers and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py
+        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py scripts/historical_pvp_corpus/review_pinned_source_content.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py tests/test_historical_pvp_source_review.py
       - name: Run synthetic lineage tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_lineage.py" -v
       - name: Run synthetic raw-field privacy tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_privacy.py" -v
+      - name: Run synthetic source-review aggregation tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_source_review.py" -v
+
+  source-content-review:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/work/wp-a-lineage-verification' && github.event.head_commit.message == 'Run one-off pinned source content review'
+    name: One-off read-only source ZIP content review
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out the privacy review branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check out the exact pinned parser and skill-book reference
+        uses: actions/checkout@v4
+        with:
+          repository: AEG-1/veyra-model
+          ref: b517c73391f62faa79464558abb8dbaeb3dc956a
+          path: .pinned-parser
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/historical_pvp_corpus/convert.py
+            data/skill_book.json
+          sparse-checkout-cone-mode: false
+
+      - name: Download and verify the pinned original source ZIP
+        env:
+          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
+        run: |
+          curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
+            'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
+            --output "$ARCHIVE"
+          test "$(stat -c %s "$ARCHIVE")" = "502170934"
+          echo "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053  $ARCHIVE" | sha256sum --check -
+
+      - name: Aggregate source skills, matches, logs, contexts and field paths
+        env:
+          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
+          OUTPUT: \${{ runner.temp }}/source-content-review.json
+        run: |
+          python scripts/historical_pvp_corpus/review_pinned_source_content.py \
+            --archive "$ARCHIVE" \
+            --converter .pinned-parser/scripts/historical_pvp_corpus/convert.py \
+            --privacy-auditor scripts/historical_pvp_corpus/audit_raw_privacy.py \
+            --skill-book .pinned-parser/data/skill_book.json \
+            --output "$OUTPUT"
+
+      - name: Upload sanitized source-content review only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-historical-pvp-source-content-review
+          path: \${{ runner.temp }}/source-content-review.json
+          if-no-files-found: ignore
+          retention-days: 30
