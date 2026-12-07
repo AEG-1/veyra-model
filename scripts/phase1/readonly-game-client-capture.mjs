@@ -106,9 +106,19 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
   return false;
 }
 
-export function classifyRequestPolicy({ origin, method, pathname, searchParams, allowedOrigin = ORIGIN } = {}) {
+export function classifyRequestPolicy({
+  origin,
+  method,
+  pathname,
+  searchParams,
+  isNavigationRequest = false,
+  allowedOrigin = ORIGIN
+} = {}) {
   const normalizedMethod = String(method || '').toUpperCase();
   if (origin !== allowedOrigin) return { allow: false, reason: 'cross_origin' };
+  if (isNavigationRequest && (normalizedMethod !== 'GET' || pathname !== PVP_PATH)) {
+    return { allow: false, reason: 'non_lobby_navigation' };
+  }
   if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') return { allow: false, reason: 'non_read_method' };
   if (isBlockedMutationPath(pathname, searchParams)) return { allow: false, reason: 'mutation_route_or_query' };
   return { allow: true, reason: 'read_only_method' };
@@ -552,8 +562,15 @@ async function runSelfTest() {
   assert.equal(isAuthorizedCaptureContext({...owner,eventName:'pull_request'}),false);
   assert.equal(isAuthorizedCaptureContext({...owner,runAttempt:2}),false);
   assert.equal(isAuthorizedCaptureContext({...owner,triggeringActor:'dusk-wolf'}),false);
-  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:PVP_PATH,searchParams:new URLSearchParams()}).allow,true);
-  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:STATE_PATH,searchParams:new URLSearchParams('match_id=1&since_log_id=0&fresh=1')}).allow,true);
+  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:PVP_PATH,searchParams:new URLSearchParams(),isNavigationRequest:true}).allow,true);
+  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:STATE_PATH,searchParams:new URLSearchParams('match_id=1&since_log_id=0&fresh=1')}).allow,true,
+    'state endpoint remains readable as a subresource');
+  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:STATE_PATH,searchParams:new URLSearchParams('match_id=1&since_log_id=0&fresh=1'),isNavigationRequest:true}).allow,false,
+    'state endpoint cannot become a top-level page navigation');
+  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:'/assets/app.js',searchParams:new URLSearchParams(),isNavigationRequest:true}).allow,false,
+    'static assets cannot become top-level page navigations');
+  assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'HEAD',pathname:PVP_PATH,searchParams:new URLSearchParams(),isNavigationRequest:true}).allow,false,
+    'the lobby navigation must use GET');
   for(const method of ['POST','PUT','PATCH','DELETE','OPTIONS'])assert.equal(classifyRequestPolicy({origin:ORIGIN,method,pathname:PVP_PATH,searchParams:new URLSearchParams()}).allow,false);
   assert.equal(classifyRequestPolicy({origin:ORIGIN,method:'GET',pathname:SIGN_IN_PATH,searchParams:new URLSearchParams()}).allow,false);
   assert.equal(classifyRequestPolicy({origin:'https://attacker.example',method:'GET',pathname:PVP_PATH,searchParams:new URLSearchParams()}).allow,false);
