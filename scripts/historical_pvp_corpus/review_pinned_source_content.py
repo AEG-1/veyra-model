@@ -88,13 +88,6 @@ def require_pinned_git_blob(path: Path, expected_sha1: str, label: str) -> str:
     return actual_sha1
 
 
-
-def git_blob_sha1(path: Path) -> str:
-    payload = Path(path).read_bytes()
-    header = f"blob {len(payload)}\\0".encode("ascii")
-    return hashlib.sha1(header + payload).hexdigest()
-
-
 def load_module(path: Path, module_name: str):
     spec = importlib.util.spec_from_file_location(module_name, Path(path))
     if spec is None or spec.loader is None:
