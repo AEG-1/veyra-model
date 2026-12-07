@@ -8,7 +8,7 @@
 
 | Worker | Role | Active work |
 |---|---|---|
-| WerewuIf | Match/log analyst | [Issue #148](https://github.com/AEG-1/veyra-model/issues/148), existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248) |
+| WerewuIf | Match/log analyst | Existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248); parent tracker [#148](https://github.com/AEG-1/veyra-model/issues/148) is not a separate assignment |
 | replithater | Turns/raw/misc analyst | [Issue #252](https://github.com/AEG-1/veyra-model/issues/252) |
 | dusk-wolf | Capture + Actions automation engineer | [Issue #152](https://github.com/AEG-1/veyra-model/issues/152), [Issue #254](https://github.com/AEG-1/veyra-model/issues/254) |
 
