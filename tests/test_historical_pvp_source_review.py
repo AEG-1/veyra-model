@@ -6,8 +6,10 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "historical_pvp_corpus" / "review_pinned_source_content.py"
 spec = importlib.util.spec_from_file_location("veyra_source_review", SCRIPT)
@@ -212,6 +214,167 @@ class SourceReviewHelperTests(unittest.TestCase):
         })
         self.assertNotIn("private-known-name", encoded)
         self.assertNotIn("another-private-known-name", encoded)
+
+
+
+class SourceReviewArchiveIntegrationTests(unittest.TestCase):
+    def test_keyed_player_maps_expand_values_without_emitting_identifiers(self):
+        record = {
+            "d": {
+                "teams": {
+                    "ally": {
+                        "players_by_num": {
+                            "private-player-key-123": {
+                                "skills": [{"name": "Private Unknown Skill", "id": "secret-skill-id"}]
+                            },
+                            "another-private-player-key": {"skills": []},
+                        }
+                    }
+                }
+            }
+        }
+        present, values = source_review.values_at_path(
+            record, "d.teams.ally.players_by_num{}.skills"
+        )
+        self.assertTrue(present)
+        self.assertEqual(len(values), 2)
+        self.assertEqual(values[0][0]["name"], "Private Unknown Skill")
+        self.assertEqual(values[1], [])
+
+    def test_streamed_source_archive_receipt_contains_aggregates_only(self):
+        class Converter(FakeConverter):
+            PARSER_VERSION = "synthetic-test-parser"
+            TIMESTAMP_COVERAGE_PATHS = ("d.dt",)
+            CURSOR_PATHS = ("d.logId",)
+            SOURCE_PATHS = ("d.src",)
+            VERSION_PATHS = ("d.ver",)
+            MATCH_MODE_PATHS = ("d.mode",)
+
+            @staticmethod
+            def parse_json_strict(text):
+                return json.loads(text)
+
+            @staticmethod
+            def classify(record):
+                return "matches", "match_summary", "explicit:type"
+
+            @staticmethod
+            def perspective_bucket(record):
+                return "unknown"
+
+            @staticmethod
+            def context_value_label(record, paths):
+                if paths == Converter.VERSION_PATHS:
+                    return record.get("d", {}).get("ver", "absent")
+                if paths == Converter.MATCH_MODE_PATHS:
+                    return record.get("d", {}).get("mode", "absent")
+                return "unknown"
+
+            @staticmethod
+            def timestamp(value, present=True):
+                if not present:
+                    return None, "absent"
+                if isinstance(value, str):
+                    return None, "timezone_naive_unverified"
+                return None, "numeric_unit_unverified"
+
+            @staticmethod
+            def get_path_observation(record, path):
+                present, values = source_review.values_at_path(record, path)
+                if not present:
+                    return False, None
+                return True, values[0] if len(values) == 1 else values
+
+        class PrivacyAuditor:
+            @staticmethod
+            def audit_value_tree(record, *, family, path, key_counts, pattern_counts):
+                return None
+
+        record = {
+            "type": "match_summary",
+            "d": {
+                "ver": "0.5.3.0",
+                "mode": "solo",
+                "dt": "2026-12-07 10:00:00",
+                "logId": "private-log-cursor-123",
+                "src": "private-source-path",
+                "skills": [{
+                    "name": "Frost Bolt",
+                    "id": "private-skill-id-987",
+                    "cost": 0,
+                    "full": False,
+                    "target": ["enemy"],
+                    "mult": 1.25,
+                }],
+                "teams": {
+                    "ally": {
+                        "players_by_num": {
+                            "private-player-map-key": {
+                                "skills": [{
+                                    "name": "Unknown Private Skill",
+                                    "id": "private-player-skill-id",
+                                }]
+                            }
+                        }
+                    }
+                },
+            },
+        }
+        line = (json.dumps(record, separators=(",", ":")) + "\\n").encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "fixture.zip"
+            output_path = root / "review.json"
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("shard-000.ndjson", line)
+
+            archive_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            expected_rows = {
+                family: (1 if family == "matches" else 0)
+                for family in source_review.FAMILIES
+            }
+            with (
+                patch.object(source_review, "EXPECTED_COMPRESSED_BYTES", archive_path.stat().st_size),
+                patch.object(source_review, "EXPECTED_ARCHIVE_SHA256", archive_sha),
+                patch.object(source_review, "EXPECTED_EXPANDED_BYTES", len(line)),
+                patch.object(source_review, "EXPECTED_MEMBERS", 1),
+                patch.object(source_review, "EXPECTED_SHARDS", 1),
+                patch.object(source_review, "EXPECTED_FAMILY_ROWS", expected_rows),
+            ):
+                receipt = source_review.review_archive(
+                    archive_path,
+                    output_path,
+                    Converter,
+                    PrivacyAuditor,
+                    {"skills": {"frost bolt": {}}, "kits": {}},
+                )
+
+            encoded = output_path.read_text(encoding="utf-8")
+            self.assertTrue(receipt["acceptance"]["sourceArchiveStructureAndCountsReconciled"])
+            self.assertEqual(receipt["archive"]["validRows"], 1)
+            self.assertEqual(receipt["familyCounts"]["matches"], 1)
+            self.assertFalse(receipt["skills"]["reference"]["rawSkillNamesEmitted"])
+            self.assertFalse(receipt["skills"]["reference"]["rawSkillIdsEmitted"])
+
+            known_path = receipt["skills"]["bySourcePath"]["d.skills"]
+            self.assertEqual(known_path["knownNameOccurrences"], 1)
+            self.assertEqual(known_path["uniqueKnownNames"], 1)
+            player_path = "d.teams.ally.players_by_num{}.skills"
+            player_stats = receipt["skills"]["bySourcePath"][player_path]
+            self.assertEqual(player_stats["unrecognizedNameOccurrences"], 1)
+            self.assertEqual(player_stats["uniqueUnrecognizedNames"], 1)
+
+            for forbidden in (
+                "Frost Bolt", "Unknown Private Skill", "private-skill-id-987",
+                "private-player-map-key", "private-player-skill-id",
+                "private-log-cursor-123", "private-source-path", "2026-12-07",
+                "1.25",
+            ):
+                self.assertNotIn(forbidden, encoded)
+
+            self.assertFalse(receipt["acceptance"]["isPhase2Acceptance"])
+            self.assertFalse(receipt["acceptance"]["isPublicationAuthorization"])
 
 
 if __name__ == "__main__":
