@@ -17,14 +17,15 @@ Never interpret an empty spectator `me.skills` as zero skills or a missing playe
 
 ## 2. Historical corpus observations
 
-Archive identity (source file locally retained; team-hosting pending):
+Archive identity (public release asset; independent download/hash passed in workflow #47737119808; full CRC/parse in progress):
 - Filename: `ezyZip.zip`
 - SHA-256: `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`
 - Compressed: 502,170,934 bytes
 - Expanded: 9,995,754,059 bytes
 - 20 NDJSON shards
-- Full ZIP CRC validation and every-line parse remain pending. The available initial sample is bounded and must not be described as a full-corpus audit.
-- **Storage/access status:** the unchanged ZIP is currently present only in the working ChatGPT file area. No shared external object URI has been created or verified yet. A manifest/hash is not a substitute for the archive itself. Before the only local copy is discarded, upload to durable team-shared storage, verify it can be downloaded by a collaborator, and recompute the same SHA-256 from the downloaded bytes.
+- **Shared source:** unchanged `ezyZip.zip` is available from the public [dataset release asset](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip). The full-corpus CI independently downloaded 502,170,934 bytes and passed SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
+- **Full validation:** ZIP-member CRC verification, all 20 NDJSON shards and every-line parsing remain in progress in #47737119808. The 97,602-row initial sample is bounded evidence, not a full-corpus audit.
+- **Derived-data storage:** no validated Parquet outputs or accepted full-corpus manifest are available yet. Any 30-day Actions artifact is temporary staging, not durable team storage. Transfer validated outputs to approved external storage and verify their hashes/access before closing Work Package A.
 
 Bounded sample:
 - 97,602 records from the first up to 5,000 rows per shard; zero sample parse errors.
