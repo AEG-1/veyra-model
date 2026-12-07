@@ -1005,6 +1005,21 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'ambiguous_sign_in_form');
     await zeroVisibleForms.context.close();
 
+    const manyForms = await createFixtureContext();
+    await manyForms.page.setContent(
+      '<html><body>' +
+      Array.from({ length: 11 }, () =>
+        '<form method="POST"><input type="password"></form>'
+      ).join('') +
+      '</body></html>'
+    );
+    const manyFormDiagnostics = await inspectSignInFormStructure(manyForms.page);
+    assert.equal(manyFormDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 11);
+    assert.equal(manyFormDiagnostics.visiblePasswordFormSummaries.length, 10);
+    assert.equal(manyFormDiagnostics.visiblePasswordFormSummariesTruncated, true);
+    assert.equal(JSON.stringify(manyFormDiagnostics).includes('<form'), false);
+    await manyForms.context.close();
+
     const alternateTransportFixture = await createFixtureContext();
     const externalRequestsBeforeTransportProbe = externalObserved.requests;
     const alternateTransportStatus = await alternateTransportFixture.page.evaluate((url) => ({
