@@ -346,8 +346,11 @@ class AuditRawPrivacyTests(unittest.TestCase):
             "d.actor.id",
             "d.target.id",
             "d.team.id",
+            "d.viewer.id",
             "d.teams.ally.players_by_num[].id",
             "d.players[].id",
+            "d.roster{}.id",
+            "d.players_by_num{}.id",
         ):
             with self.subTest(path=positive):
                 self.assertEqual(
@@ -355,11 +358,24 @@ class AuditRawPrivacyTests(unittest.TestCase):
                     "participant_identifier",
                 )
 
+        for positive in (
+            "d.viewer.name",
+            "d.roster{}.name",
+            "d.players_by_num{}.name",
+        ):
+            with self.subTest(path=positive):
+                self.assertEqual(
+                    privacy.key_category("name", positive),
+                    "participant_label_or_identifier",
+                )
+
         for negative in (
             "d.metadata.id",
             "d.some_metadata.id",
             "d.details.metadata.id",
             "d.details.some_metadata.id",
+            "d.metadata{}.id",
+            "d.some_metadata{}.id",
         ):
             with self.subTest(path=negative):
                 self.assertIsNone(privacy.key_category("id", negative))
