@@ -10,10 +10,49 @@ function sha256(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
+function pathEntryExists(file) {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    return true;
+  }
+}
+
 function resolveContainedPath(root, relativePath) {
   if (typeof relativePath !== 'string' || !relativePath || path.isAbsolute(relativePath)) return null;
-  const resolved = path.resolve(root, relativePath);
-  return resolved === root || resolved.startsWith(root + path.sep) ? resolved : null;
+
+  const rootPath = path.resolve(root);
+  const resolved = path.resolve(rootPath, relativePath);
+  if (resolved === rootPath || !resolved.startsWith(rootPath + path.sep)) return null;
+
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(rootPath);
+  } catch {
+    return null;
+  }
+
+  // Resolve the nearest existing entry, including symlinks and dangling symlinks.
+  // Checking only the lexical path would allow an in-repository symlink to escape
+  // the checkout and make the verifier hash files outside the repository.
+  let existing = resolved;
+  while (!pathEntryExists(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return null;
+    existing = parent;
+  }
+
+  let realExisting;
+  try {
+    realExisting = fs.realpathSync(existing);
+  } catch {
+    return null;
+  }
+
+  if (realExisting !== realRoot && !realExisting.startsWith(realRoot + path.sep)) return null;
+  return path.resolve(realExisting, path.relative(existing, resolved));
 }
 
 function verifyFileIdentity(root, failures, { id, relativePath, expectedSha256 }) {
