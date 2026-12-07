@@ -396,6 +396,49 @@ class AuditRawPrivacyTests(unittest.TestCase):
             self.assertFalse(result["field_key_findings_truncated"])
             self.assertEqual(result["public_release_decision"], "NOT_AUTHORIZED_BY_AUTOMATED_SCAN")
 
+    def test_scans_redacted_object_keys_for_sensitive_patterns_without_emitting_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private_keys = (
+                "person@example.invalid",
+                "198.51.100.42",
+                "2001:db8:85a3::8a2e:370:7334",
+                "https://example.invalid/watch?token=embedded-secret-value",
+            )
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "unlisted_map": {
+                        private_keys[0]: "opaque",
+                        private_keys[1]: "opaque",
+                        private_keys[2]: "opaque",
+                        private_keys[3]: "opaque",
+                    }
+                },
+            }
+            root = self.build_artifact(
+                Path(directory) / "artifact", logs_json=json.dumps(raw)
+            )
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertGreaterEqual(result["personal_data_like_occurrences"], 3)
+            self.assertGreater(result["credential_like_occurrences"], 0)
+            self.assertIn("email_address_pattern", receipt)
+            self.assertIn("ipv4_address_pattern", receipt)
+            self.assertIn("ipv6_address_pattern", receipt)
+            self.assertIn("url_pattern", receipt)
+            self.assertIn("url_query_credential_pattern", receipt)
+            self.assertIn("dynamic_identifier_key", receipt)
+            self.assertIn("not unique people or values", receipt)
+            for private_key in private_keys:
+                self.assertNotIn(private_key, receipt)
+            self.assertNotIn("embedded-secret-value", receipt)
+            self.assertFalse(result["raw_values_emitted"])
+            self.assertEqual(
+                result["public_release_decision"],
+                "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+            )
+
     def test_cli_rejects_non_pinned_manifest_without_writing_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self.build_artifact(Path(directory) / "artifact")
