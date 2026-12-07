@@ -234,7 +234,7 @@ export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
     !/^\s{2}(?:push|pull_request):/m.test(text);
-  const ownerMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.actor == 'AEG-1' && github\.ref == 'refs\/heads\/main'/m.test(text);
+  const ownerMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1' && github\.ref == 'refs\/heads\/main'/m.test(text);
   const secretsBoundWithoutEscapes =
     text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
     text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
@@ -632,6 +632,8 @@ async function runSelfTest() {
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.dispatchOnly, true);
   assert.equal(workflowGate.ownerMainGate, true);
+  const rerunnableByCollaborator = workflowText.replace(" && github.triggering_actor == 'AEG-1'", '');
+  assert.equal(validateWorkflowGate(rerunnableByCollaborator).allow, false, 'credentialed workflow must reject reruns initiated by collaborators');
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
   assert.equal(workflowGate.oneDayRetention, true);
