@@ -5,7 +5,7 @@ import argparse, collections, datetime as dt, hashlib, json, os, shutil, sys, te
 from pathlib import Path
 from typing import Any
 
-PARSER_VERSION = "1.0.0"
+PARSER_VERSION = "1.0.1"
 EXPECTED_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 EXPECTED_COMPRESSED_BYTES = 502_170_934
 EXPECTED_UNCOMPRESSED_BYTES = 9_995_754_059
