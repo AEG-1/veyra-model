@@ -179,7 +179,8 @@ def partition_parquet(source: Path, output_dir: Path, family: str,
 
 
 def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
-                    source_run_id: int, max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
+                    source_run_id: int, source_run_sha: str | None = None,
+                    max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     import pyarrow.parquet  # noqa: F401
     source_dir, output_dir = Path(source_dir), Path(output_dir)
     if output_dir.exists():
@@ -220,6 +221,7 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
         "schema": "veyra.historical_pvp_distribution_manifest.v1",
         "release_tag": release_tag, "repository": "AEG-1/veyra-model",
         "source_workflow_run_id": source_run_id,
+        "source_workflow_head_sha": source_run_sha,
         "source_archive_sha256": manifest["archive"]["sha256"],
         "source_archive_bytes": manifest["archive"]["compressed_bytes"],
         "source_manifest_sha256": source_manifest_sha,
@@ -237,6 +239,7 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
         f"- Release: {release_tag}",
         f"- Source archive SHA-256: {manifest['archive']['sha256']}",
         f"- Full-corpus workflow run: {source_run_id}",
+        f"- Parser/workflow commit: {source_run_sha or 'not supplied'}",
         f"- Total valid rows: {manifest['totals']['valid_rows']}",
         "- Historical observational data only; not current canonical rules or a complete legal-action inventory.",
         "",
@@ -271,10 +274,12 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--release-tag", required=True)
     parser.add_argument("--source-run-id", required=True, type=int)
+    parser.add_argument("--source-run-sha", required=True)
     parser.add_argument("--max-asset-bytes", type=int, default=DEFAULT_MAX_BYTES)
     args = parser.parse_args()
     result = package_release(args.source, args.output, release_tag=args.release_tag,
-                             source_run_id=args.source_run_id, max_bytes=args.max_asset_bytes)
+                             source_run_id=args.source_run_id, source_run_sha=args.source_run_sha,
+                             max_bytes=args.max_asset_bytes)
     print(json.dumps({
         "release_tag": result["release_tag"], "rows": result["totals"]["valid_rows"],
         "assets": len(result["assets"]),
