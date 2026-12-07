@@ -15,11 +15,11 @@ permissions:
 
 concurrency:
   group: veyra-wp-a-privacy-review-${{ github.event_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify-lineage:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/work/wp-a-lineage-verification')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
     name: Verify every Parquet row against its pinned source line
     runs-on: ubuntu-latest
     timeout-minutes: 60
