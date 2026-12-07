@@ -39,6 +39,10 @@ Contributor review found that the registered smoke tests do not behaviorally exe
 
 All open Plan 06 PRs were closed without merge after #151; their branches, commits, tests and review/CI receipts remain preserved. No Plan 06 child code was merged to `main`. Selectively reuse a code delta only after checking it against Plan 07 scope and tests.
 
+## Repository governance
+
+The current GitHub API state for `main` is `protected=false`, with required status-check enforcement off. Issue #3 remains open for the repository owner/admin to enable PR review and the required stable checks. Do not describe `main` as protected until the setting is applied and verified.
+
 ## Non-claims and safety
 
 No current canonical ruleset is fully authenticated. Full archive CRC/parse remains pending. No Tier 0 roots are admitted. No confirmatory training/calibration or model qualification is underway. No WPR/old Annex A qualification is implied. Programmatic live action submission and production activation remain disabled.
