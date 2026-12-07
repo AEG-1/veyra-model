@@ -129,7 +129,9 @@ def key_category(key: str, path: str) -> str | None:
     return None
 
 
-def add_pattern_counts(value: str, family: str, counts: Counter) -> None:
+def add_pattern_counts(
+    value: str, family: str, counts: Counter, *, path: str = ""
+) -> None:
     if EMAIL_RE.search(value):
         counts[(family, "email_address_pattern")] += 1
     if JWT_RE.search(value):
@@ -142,12 +144,17 @@ def add_pattern_counts(value: str, family: str, counts: Counter) -> None:
         counts[(family, "url_query_credential_pattern")] += 1
     if URL_RE.search(value):
         counts[(family, "url_pattern")] += 1
-    for candidate in IPV4_CANDIDATE_RE.findall(value):
-        try:
-            ipaddress.ip_address(candidate)
-        except ValueError:
-            continue
-        counts[(family, "ipv4_address_pattern")] += 1
+
+    # Dotted numeric game versions such as 0.5.3.0 are not IPv4 addresses.
+    # Preserve IP detection elsewhere, but skip version-valued fields/columns.
+    leaf = path.rsplit(".", 1)[-1].casefold() if path else ""
+    if leaf not in {"ver", "version", "version_raw", "version_value_json"}:
+        for candidate in IPV4_CANDIDATE_RE.findall(value):
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            counts[(family, "ipv4_address_pattern")] += 1
 
 
 def audit_value_tree(
@@ -185,7 +192,7 @@ def audit_value_tree(
             )
         return
     if isinstance(value, str):
-        add_pattern_counts(value, family, pattern_counts)
+        add_pattern_counts(value, family, pattern_counts, path=path)
 
 
 def audit_raw_privacy(
@@ -271,7 +278,7 @@ def audit_raw_privacy(
                     if value is not None and value != "":
                         column_nonempty[column_name] += 1
                     if isinstance(value, str) and column_name != "original_json":
-                        add_pattern_counts(value, family, pattern_counts)
+                        add_pattern_counts(value, family, pattern_counts, path=column_name)
 
         if row_count != expected_rows:
             raise PrivacyAuditError(f"{family}: not every Parquet row was privacy-scanned")
