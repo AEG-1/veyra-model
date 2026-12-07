@@ -1,39 +1,40 @@
-# Modular Engine and player-build architecture
+# Modular Engine and client-build architecture
 
-R508's original 12,785,202-byte CommonJS bundle contains a 6.43 MB R455 training receipt and a 2.90 MB R457 WPR receipt. The compact R455 model is only 7.1 KB as a JSON artifact, with 66 features. The receipts are separate audit inputs, not per-decision dependencies.
+This document inventories the existing repository build outputs. It does not decide the final product surface; that decision belongs to the Plan 07 product charter and observability audit.
 
 ## Layout
 
-- `src/core`: combat rules, state, effects, resources and scheduler
-- `src/actions`: native action catalog, inventory/target/action-envelope providers
+- `src/core`: historical R508 mechanics/state/effects/resources/scheduler implementation
+- `src/actions`: action catalogue and inventory/target/action-envelope providers
 - `src/strategy`: feature construction, Strategic Move and isolated model inference
-- `runtime/adapters`, `runtime/safety`: game-client adapters and hard safety controls
-- `training/`: training, evaluation, WPR and opponent logic; full receipts live separately
-- `qualification/receipts/`: WPR and other qualification evidence
+- `runtime/adapters`, `runtime/safety`: modeled game-client adapters and safety controls
+- `training/`: training, evaluation, WPR and opponent research
+- `qualification/receipts/`: historical/diagnostic qualification artifacts
 - `research/`, `data/`: capture/counterfactual diagnostics and rule data
-- `ui/`: separate status panel and CSS
+- `ui/`: status panel and CSS
 - `scripts/`, `tests/`, `build/`: build, regression and integrity tools
 
-## Local verified outputs
+## Current outputs (last recorded local manifest)
 
 | Target | Size | Format | Purpose |
 |---|---:|---|---|
-| `veyra-engine-kernel-r508.cjs` | 345,887 bytes | Node CommonJS | Mechanics only |
-| `veyra-player-decision-kernel-r508.js` | 907,353 bytes | Browser IIFE, no Node built-ins | Selected action/target providers plus compact R455 selector/model |
-| `veyra-headless-runtime-r508.cjs` | 1,601,839 bytes | Node CommonJS | Full research/headless integration, includes offline self-play tooling |
+| Mechanics kernel | 345,887 bytes | Node CommonJS | Reusable R508 mechanics subset |
+| Browser decision kernel | 907,353 bytes | Browser IIFE | Decision library; not by itself a complete userscript/host runtime |
+| Headless runtime | 1,668,321 bytes | Node CommonJS | Research/headless integration and offline tooling |
 
-The browser decision bundle is 92.9% smaller than the monolith and excludes the full Gate A training receipt, WPR receipt and training pipeline. Its gzip transfer copy is 197,589 bytes. This is a decision library, not a complete userscript.
+Sizes are tied to the recorded build manifest and can change when the source changes. Rebuild generated outputs rather than editing them manually.
 
-## Separate concerns
+## Important distinctions
 
-- Training code and receipts are separate from player runtime.
-- The model's pure inference/validation function is in `src/strategy/model_inference.js`, not the training pipeline.
-- The UI is a separate component and must not define legal actions.
-- Build outputs in `dist/` are generated, never edited by hand.
-- Browser release requires the verified page/host adapter and full request transport, plus all Plan 06 gates.
+- R508 is a historical cumulative Engine/model baseline, not verified current game rules.
+- The supplied client has role-aware autoplay control and AI-defense/timeout-cycle handling per owner confirmation; this existing capability should be baselined, not reimplemented by default.
+- A same-response player-side state describes that current controlled actor. It cannot reveal hidden participant inventories to a spectator or to another actor.
+- Browser decision library, headless research runtime and the complete user-facing client are different artifacts. The final product composition remains to be chosen.
+- Research/evaluation code and deployable decision code should remain separable where it improves safety and maintainability.
+- Build outputs in `dist/` are generated and must never be edited by hand.
 
-## Verification and status
+## Validation boundary
 
-The modular source is merged on `main`; post-merge GitHub Actions passed 74/74 source hashes, all three deterministic builds, generated output hashes, headless/browser/inference/UI smoke and the inventory-provenance guard. The original monolith's 107/107 fast and 76/76 slow results remain local-only and are not claimed as GitHub replay. The production build remains blocked by the Plan 06 qualification/release sequence and missing reviewed browser host adapter. **That does not block Phase 1 offline synthetic work.**
+A passing source-integrity/build/smoke workflow proves the registered modules and tested contracts on that exact commit. It does not prove current server behavior, complete legal-action coverage, model quality, production readiness or authorization to submit live actions.
 
-R455 remains a frozen synthetic research policy; its source-domain authentication and production eligibility flags are false. R457's WPR receipt is synthetic-only and says no real-match/production qualification. Current complete canonical action domains: 0/960; Tier 0 roots admitted: 0.
+No Plan 07 evaluation thresholds or model qualification claims have been approved. Production submission remains hard-locked.

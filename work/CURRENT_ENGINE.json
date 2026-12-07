@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "product_architecture_and_gate_map_design_active_tier_0_1_2_evidence_work_deferred",
+  "status": "plan07_active_successor_baseline",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -12,9 +12,17 @@
     }
   },
   "plan": {
-    "id": "VEYRA-OPERATING-PLAN-06",
-    "locked": true,
-    "sha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
+    "id": "VEYRA-OPERATING-PLAN-07",
+    "path": "PLAN.md",
+    "state": "owner_approved_active_successor",
+    "sha256": null,
+    "sha256Status": "compute_after_final_main_commit",
+    "predecessor": {
+      "id": "VEYRA-OPERATING-PLAN-06",
+      "state": "preserved_verbatim_historical_baseline",
+      "path": "history/PLAN_06_LOCKED.md",
+      "priorSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
+    }
   },
   "modularSource": {
     "moduleCount": 74,
@@ -125,9 +133,10 @@
     "gateD": false,
     "gateE": false,
     "productionSubmissionEnabled": false,
-    "activationAuthorized": false
+    "activationAuthorized": false,
+    "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Develop the implementation-facing Product Architecture and Gate Map from Plan 06 Sections 4–5. Specify the single cumulative Engine's logical components, responsibilities, interfaces, data/control flows, trust boundaries and artifact identity contracts; then map Gates A/B/C/Q/P/D/E/X with entry/exit criteria, dependencies, required evidence and exact blocked/deferred/not-run states. Tier 0 evidence generation/admission and Tier 1/2 research are [SKIPPED — DEFERRED RESEARCH] for the present work cycle only: their definitions, permitted uses, qualification boundaries and gate dependencies remain unchanged. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped. No Tier 0-dependent qualification is claimed while Tier 0 evidence work is deferred. Do not open pinned data, run live captures, train/qualify models, enable action submission or activate production as part of architecture/gate-map design.",
+  "nextWorkItem": "Complete Plan 07 Phase 0/1 product-charter and current-runtime observability discovery, and continue Issue #148 Work Package A read-only archive integrity/schema/Parquet work. Define and accept one minimum controlled-actor vertical slice. No source mechanics changes, training/calibration, qualification or production submission before their explicit acceptance and authorization.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1034,104 +1043,57 @@
     "referenceOnlyMemberships": 84,
     "actorLoadoutAuthenticated": false,
     "tier0Eligible": false,
-    "rootAdmissionEnabled": false
+    "rootAdmissionEnabled": false,
+    "legacyPlan06Status": "historical_diagnostic_not_revalidated_as_current_rules_or_private_inventory",
+    "note": "Do not interpret sampled spectator me.skills emptiness as missing player inventory. Existing membership capture-audit labels need re-evaluation under the corpus perspective/provenance model."
   },
   "executionPriority": {
-    "authority": "PLAN.md",
-    "planSection": "Sections 4–5 — Product Architecture and Gate Map",
-    "phase0": "complete",
-    "phase1": "defined_not_current_design_priority",
-    "objective": "Produce an implementation-facing Product Architecture and dependency-aware Gate Map that faithfully operationalize Plan 06 Sections 4–5 without changing locked requirements.",
-    "liveCapturePrerequisite": false,
-    "pinnedDatasetOpenAuthorized": false,
-    "rowClassifications": [
-      "complete",
-      "conditional",
-      "synthetic-assumption-only",
-      "unresolved"
+    "authority": "PLAN.md — VEYRA Operating Plan 07, owner-directed active successor baseline",
+    "coordinationIssue": 150,
+    "phase": "phase0_product_charter_and_phase1_runtime_observability",
+    "activeDeliverables": [
+      "owner/product surface charter and contributor alignment",
+      "current client/runtime role, field, permission, match identity, cost and request/response audit",
+      "Issue #148 Work Package A read-only archive integrity/schema/Parquet pipeline",
+      "minimum controlled-actor vertical slice definition and no-network behavioral acceptance"
     ],
-    "policy": "quarantine only exact incomplete rows/envelopes and continue independent work; never promote reference or Tier 1 assumptions to Tier 0",
-    "acceptance": "Architecture specifies one cumulative Engine, component responsibilities/interfaces, data and control flow, evidence/artifact contracts and safety boundaries; Gate Map specifies every gate's entry/exit criteria, evidence, dependencies, deferred/blocked states and release constraints.",
-    "parallelWorkstreams": [
-      {
-        "id": "wpr-annex-a-v2",
-        "status": "pr_open_ci_passed_draft_review_pending",
-        "branch": "work/wpr-annex-a-v2-hardening",
-        "next": "After workspace sync, PR-head run #47558156026 passed; obtain independent review of v3 calibration root-hash binding and four-way split-root disjointness; keep model training/qualification blocked until Plan 06 prerequisites and every Annex A v2 point/confidence gate are met",
-        "guard": "Plan Annex A v2 immutable; no train/calibrate/qualify or post-hoc threshold changes"
-      },
-      {
-        "id": "issue5-root-provider",
-        "status": "parallel",
-        "issue": 5,
-        "next": "complete canonical arbitrary-actor inventory/availability, exact decision/scheduler binding, full sibling domains and private/unknown/future feature boundary",
-        "guard": "viewer inventory is not arbitrary actor inventory; all unresolved values remain unknown"
-      },
-      {
-        "id": "r511-strict-input-boundaries",
-        "status": "active_pr63_ci_passed",
-        "next": "PR-head run #47554187984 passed; review PR #63, then continue dependent #64–68 in order; strict HP and Stun knownness do not establish Tier 0 actor inventory or root admission",
-        "guard": "no root admission/Tier0 change",
-        "branch": "work/phase1-r550-strict-hp-stun-root-validation",
-        "pullRequest": 63
-      },
-      {
-        "id": "phase1-root-provider-sibling-stack",
-        "status": "active_stacked_prs_64_68",
-        "pullRequests": [
-          64,
-          65,
-          66,
-          67,
-          68
-        ],
-        "next": "review and validate the dependent R188/R182 cohorts in stack order after PR #63; preserve class/mode/resource scope and Tier 1 evidence limits"
-      },
-      {
-        "id": "action-domain-matrix",
-        "status": "parallel",
-        "baseline": "174 rows: 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 0/960 complete; 0 Tier0 roots",
-        "next": "resolve exact matrix rows only from canonical/rule-derived evidence"
-      },
-      {
-        "id": "off_target_skill_audit_cleanup",
-        "status": "pending_review",
-        "pr": 60,
-        "next": "decide whether to merge test-only removal of R545 smoke audit so main focus matches WPR Annex A v2; no runtime behavior change"
-      },
-      {
-        "id": "release_governance",
-        "status": "administrative_follow_up",
-        "issue": 3,
-        "next": "maintainer to protect main; production submission/activation disabled; Gate D after Gate P"
-      }
+    "paused": [
+      "Plan 06 integration PR merges to main",
+      "new Tier 0 or Tier 1 root/cohort generation or admission",
+      "skill catalogue/mechanics rule promotion",
+      "confirmatory training or WPR calibration/qualification",
+      "protected final holdout opening",
+      "programmatic live action submission or production activation"
     ],
-    "currentFocus": [
-      "product_architecture",
-      "gate_map"
+    "productSequence": [
+      "owner_product_charter",
+      "current_runtime_observability_audit",
+      "historical_corpus_integrity_and_descriptive_audit",
+      "R508_historical_compatibility_and_current_client_baseline",
+      "minimum_controlled_actor_vertical_slice",
+      "incremental_mechanics_and_supported_scope_expansion",
+      "risk_based_preregistered_evaluation",
+      "release_hardening_and_explicit_owner_authorization"
     ],
-    "phase2": "defined_not_current_design_priority",
-    "deferredEvidenceTiers": [
-      {
-        "tier": 0,
-        "label": "[SKIPPED — DEFERRED RESEARCH]",
-        "scope": "canonical/rule-derived evidence generation and admission",
-        "qualificationEffect": "no Tier 0 roots are admitted and no Tier 0-dependent qualification is claimed while deferred"
-      },
-      {
-        "tier": 1,
-        "label": "[SKIPPED — DEFERRED RESEARCH]",
-        "scope": "new synthetic-assumption sensitivity research",
-        "qualificationEffect": "existing Tier 1 diagnostics remain historical and non-qualifying; no new sensitivity work in this cycle"
-      },
-      {
-        "tier": 2,
-        "label": "[SKIPPED — DEFERRED RESEARCH]",
-        "scope": "alternative-mechanics hypothesis research",
-        "qualificationEffect": "research only; no new Tier 2 work in this cycle and no qualification effect"
-      }
-    ],
-    "evidenceTierSkipScope": "Tier 0, Tier 1 and Tier 2 evidence work only. Gate B Stages 1 and 2 remain defined and are not independently skipped; evidence tier definitions and gate requirements are unchanged."
+    "autoplay": {
+      "spectatorCanEnable": false,
+      "attackingSideTeamLeaderCanSetThroughClient": true,
+      "existingAiDefenseTimeoutCycleHandling": "owner_confirmed_present",
+      "isCoreDecisionDependency": false
+    },
+    "contributorBranches": {
+      "plan07": "work/plan07-observability-first-successor",
+      "plan06IntegrationPrs": [
+        141,
+        144,
+        147,
+        149
+      ],
+      "deferredGateP": [
+        146
+      ],
+      "historicalCorpusIssue": 148
+    }
   },
   "phase1Progress": {
     "actionDomainMatrix": {
@@ -3412,5 +3374,33 @@
       "qualificationEligible": false,
       "rootAdmissionEnabled": false
     }
+  },
+  "historicalCorpus": {
+    "archive": "ezyZip.zip",
+    "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053",
+    "compressedBytes": 502170934,
+    "uncompressedBytes": 9995754059,
+    "shards": 20,
+    "state": "historical_observational_development_corpus_full_crc_and_line_parse_pending",
+    "use": "historical observed-skill/event/edge-case/schema/version discovery only",
+    "spectatorSample": {
+      "sampledRawRows": 7596,
+      "spectatorRows": 7588,
+      "nonSpectatorRows": 8,
+      "emptyMeSkillsOnSpectatorRows": 7588,
+      "note": "Spectator me refers to the spectator account; participant private inventories are intentionally hidden."
+    },
+    "autoplaySample": {
+      "false": 5118,
+      "true": 2478,
+      "viewerCanToggleAutoFalse": 7596,
+      "roleRule": "Spectators cannot enable autoplay. The authorized attacking-side team leader can set it through the client.",
+      "interpretation": "Preserve source values with viewer role; true values do not imply spectator permission."
+    },
+    "clientCapabilities": {
+      "aiDefenseTimeoutCycleDetection": "owner-confirmed-existing-client-capability_to_baseline_and_preserve",
+      "autoplayIsCoreDependency": false
+    },
+    "currentness": "old_build; developers subsequently changed mechanics; next-season refresh separate immutable corpus"
   }
 }

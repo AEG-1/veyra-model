@@ -1,78 +1,54 @@
 # Contributing to VEYRA
 
-## Authority
+## Plan and authority
 
-The active requirements are defined only by [`PLAN.md`](PLAN.md) (VEYRA Operating Plan 06, LOCKED). Do not change its thresholds, evidence tiers, population definitions, acceptance criteria or release controls unless the user explicitly authorizes an unlock or controlled successor plan. Any authorized change must precede confirmatory evaluation; never change thresholds after observing results.
+The owner has initiated a controlled successor rebaseline. The root [PLAN.md](PLAN.md) is Operating Plan 07, the owner-directed active successor baseline. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim as historical context. Do not resume the old Plan 06 Tier 0/1 sequence merely because an old PR or CI job passes.
 
-R508 is the current cumulative Engine candidate. Its 74-module source tree is merged on `main`; GitHub Actions has passed source integrity, all three deterministic builds, generated-output hashes and the modular smoke/equivalence suite, including the Phase 1 inventory-provenance guard. Do not create or maintain parallel cumulative Engines.
+[work/STATUS.md](work/STATUS.md) is the single shared queue. [docs/PRODUCT_REALITY_AND_OBSERVABILITY.md](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) is the common field/perspective/source map. Issues and PRs carry implementation ownership and review, not competing roadmaps.
 
-## Execution priority and conflict resolution
+## Current queue
 
-1. Root `PLAN.md`, especially Section 6, is the sole authority for phase order, requirements and acceptance.
-2. `work/STATUS.md` records the current active deliverable and next implementation step. `work/CURRENT_ENGINE.json` is its machine-readable identity/status companion.
-3. Other documents are scoped references, not independent backlogs. An issue/comment or a source-contract document must not override the Plan or current status. When they conflict, correct the reference/issue; do not silently change the Plan.
+1. Phase 0/1 discovery under Plan 07: finalize the target product surface, role/actor contract and current client observability map.
+2. Historical archive preparation: Issue #148 Work Package A only — immutable archive integrity, full schema inventory and reproducible family-separated Parquet. The assigned worker must keep this read-only and outside the Engine branch.
+3. Define and test the minimum controlled-actor vertical slice, including response-bound match identity, raw cost unknownness and injected/no-network state-to-result coverage.
+4. Old Plan 06 PRs are closed as superseded/deferred; their branches and evidence remain preserved. Reuse only after checking each delta against Plan 07.
 
-**Current design focus: Plan 06 Sections 4–5 — Product Architecture and Gate Map.** Tier 0 evidence generation/admission, Tier 1 sensitivity research and Tier 2 alternative-mechanics research are **[SKIPPED — DEFERRED RESEARCH]** for the present work cycle only. Their definitions, permitted-use boundaries and qualification criteria remain unchanged. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped. Section 6 Phases 1 and 2 remain defined and unchanged. Use `work/STATUS.md` for the active design deliverable and the next handoff.
+## Evidence discipline
 
-When Section 6 implementation resumes, Plan 06 §2.10 still applies: synthetic work does not wait for captures. Use fixed canonical rules, complete known synthetic state and native reducers/schedulers. Label incomplete rows as `conditional`, `synthetic-assumption-only` or `unresolved`; never promote reference data or an assumption to Tier 0.
+- A player-side `me.skills` response describes only that authenticated current actor. A spectator's empty `me.skills` does not mean a combatant has no skills; participant private inventory is hidden.
+- A spectator cannot change autoplay. The attacking-side authorized team leader can set it through the client. The existing AI-defense/timeout-cycle handling is already a client capability to baseline, not a new dependency for move selection.
+- A visible UI control or client-side candidate is not proof of server acceptance. Correlate requests with explicit responses and resulting state/log transitions.
+- Historical logs can reveal observed events, edge cases and discrepancies. Absence is not proof of non-existence; frequency is not legality or a probability distribution; R508 behavior is not current rules authority.
+- Separate current controlled-actor state, server action outcomes, current spectator observations, historical records, Engine/model reconstructions, synthetic assumptions and current source/rule evidence.
+- Preserve absent, null, empty, zero, false, stale, malformed and not-emitted as different states.
+- Never use historical human action choices/winners as optimal-action labels.
 
-The client API/HAR/source contract is deferred reference material for later adapter hardening and Gate D. Do not make live captures, authentic live-player identity, or opening the pinned dataset a prerequisite for Phase 1. Plan 06 places Gate D after Gate P and explicitly says not to open the pinned dataset before Gate D.
+## Engineering practice
 
-## Non-negotiable engineering rules
+1. Check the shared status and relevant issues/PRs before branching. One accountable worker and one branch per deliverable.
+2. State the product outcome, exact supported scope, observable acceptance test and excluded work before changing behavior.
+3. Inspect the current implementation and actual source contract before changing a mechanic. Do not build a second copy of a provider or resolver without a demonstrated need.
+4. Quarantine only the unsupported field/action envelope where possible; continue independent supported work.
+5. Add positive, negative, boundary, adversarial and regression tests. Run exact-head CI; a previous green head does not validate a newer commit.
+6. Keep generated artifacts reproducible and manifests synchronized. Do not hand-edit generated `dist/` outputs.
+7. Preserve exact code, data, configuration, source and decision identities in evidence.
+8. Do not claim model training, qualification, server acceptance, live verification or production readiness from fixtures or synthetic tests.
 
-1. Maintain one integrated cumulative Engine. Do not create a competing production Engine or disconnected runtime implementation.
-2. Inspect the exact current Engine, canonical rule/reducer/provider path, source contract and tests before changing behavior.
-3. Prefer native rules, state, providers, reducers and schedulers. Do not introduce duplicate mechanics resolvers for behavior the Engine already owns.
-4. Preserve Tier 0 canonical evidence, Tier 1 labelled synthetic assumptions and Tier 2 alternative-mechanics hypotheses as separate evidence classes.
-5. Unknown is not zero, false, null or an empty collection. Quarantine only the affected action/field/envelope and continue independent work.
-6. Never use historical human choices or winners as optimal-action labels.
-7. Keep Strategic Move selection separate from WPR outcome prediction.
-8. Keep live action submission and activation hard-locked. A green test suite or production-ready package is not release authorization.
-9. Every change must advance an implementation, qualification, production-readiness or evidence deliverable. Cosmetic-only changes do not satisfy Plan 06's forward-progress rule.
-10. Do not claim that a fixture, smoke test or synthetic result proves live-source behavior or final-engine qualification.
+## Safety and data handling
 
-## Research and artifact lifecycle
+- Programmatic live action submission remains hard-locked. Do not bypass the lock for testing. Any future live action test requires explicit owner authorization.
+- After ambiguous request outcomes, reconcile with fresh state before retrying; never blind-retry a potentially committed action.
+- Preserve role/account/turn checks, idempotency, kill switch, diagnostics and rollback.
+- Keep the ~500 MB compressed / ~10 GB expanded historical archive external because it is a large immutable corpus. Store hashes, parser, schemas and reviewed aggregates in Git.
+- Do not commit cookies, tokens, authorization headers, CSRF values, session data, browser profiles or unrelated personal identifiers.
+- A refreshed post-season capture is a separate immutable corpus, never an overwrite of the historical archive.
 
-- `research/` is not a general-purpose dumping ground. Keep a research-named module only while it is referenced by the module registry/build graph, a test, or an active issue with a concrete next acceptance test.
-- When an experimental implementation becomes the canonical implementation, integrate it into the appropriate `src/`, `runtime/` or `training/` domain. Update imports, registry entries, hashes and tests in the same change; do not keep two live copies of the same implementation.
-- Remove a research module only after a repository-wide consumer/dependency scan and regression tests prove it is redundant. Its historical evidence may be retained separately by hash; do not keep obsolete code in the active build just for a revision diary.
-- Do not commit one-file-per-run research notes, numbered audit diaries, raw capture dumps, large matrices, generated datasets, checkpoints, duplicate plans, upload instructions or full training/WPR receipt archives. Put active blockers and decisions in the relevant GitHub issue; retain only compact manifests/checksums needed to reproduce the current acceptance result.
-- Generated `dist/` outputs are rebuilt by scripts and must not be hand-edited or committed. Large immutable evidence packages remain separate from runtime source; record their identity in the current manifest or an issue when needed.
-- Keep `work/` to exactly two current files: `STATUS.md` and `CURRENT_ENGINE.json`. Update them in place; never create a run-numbered work log.
-- Use one focused work branch per deliverable. After a change is merged, close or remove superseded branches when the repository maintainer can do so; do not use old branches as a second workspace.
+## PR checklist
 
-## Parallel worker coordination
-
-The repository has one maintainer-led execution queue. Parallelism is for independent deliverables, not parallel copies of the same work.
-
-1. **Check before branching.** Before creating a branch, read Plan 06, this file, `work/STATUS.md`, relevant open issues and open PRs. Confirm that the exact deliverable is active, not deferred, already owned, superseded or covered by another PR. The queue owner records one accountable worker/branch per deliverable.
-2. **One branch, one reviewable outcome.** Use `work/<issue-or-plan-step>-<short-scope>`. Keep one coherent Plan-mapped deliverable per branch. Do not create branches for individual files, tests, run numbers or speculative follow-ups. Do not push to another worker's branch or take over its commits without an explicit handoff.
-3. **Base and stacking.** Base on current `main` by default. Stack on another work branch only when a concrete prerequisite makes an independent diff impossible; name the prerequisite PR and exact merge order in the PR body. Keep stacks short and linear. Do not stack unrelated work or create competing integration PRs for the same deliverable. Once a prerequisite merges, retarget/rebase the dependent work to `main` and verify its diff contains only its own change.
-4. **No branch-specific governance debris.** All workers follow this file and the shared PR template. Do not add duplicate plans, branch-specific cleanup guides, progress diaries, run-numbered status files, copied receipts or extra `work/` files. Put review discussion in the PR, current handoff in `work/STATUS.md`, and durable requirements in Plan 06 only through an explicitly authorized plan change.
-5. **Required PR description.** State the exact Plan 06 section/requirement, objective, included and excluded scope, observable acceptance criteria, affected files/interfaces, branch dependency, verification commands and results at the exact head SHA, and any remaining gaps. List exact CI run URLs; do not cite an earlier green commit as validation of a newer head.
-6. **Review and merge discipline.** The queue owner checks scope, architecture, tests, artifact hashes, source registry/checksum synchronization, status accuracy and release/evidence claims. A change is not complete until current-head CI passes all applicable jobs and the review finds no unresolved blocker. Close superseded PRs as superseded, not as completed work. Remove merged/superseded branches when permissions allow; never delete a branch still used by an open dependent PR.
-7. **Priority lock.** Current scheduling is Plan 06 §§4–5. Tier 0, Tier 1 and Tier 2 evidence work are deferred. Do not start new Phase 1 evidence audits, WPR model fitting/calibration, pinned-dataset access, live captures or Gate D work under the guise of parallel progress. Do not weaken gates, thresholds, evidence requirements or production locks.
-
-## Required change workflow
-
-- Map the change to a Plan 06 requirement and state its acceptance test before implementation.
-- Work on a focused branch. Keep the one cumulative Engine identity traceable; do not retain obsolete working branches or duplicate version snapshots as project artifacts.
-- Add positive, negative, boundary, adversarial and regression tests for changed behavior.
-- Validate source integrity; build every affected target; run smoke, syntax and relevant fast/slow suites. Record incomplete or skipped checks explicitly.
-- Preserve reproducible root/action/roster/seed/policy/simulator/assumption hashes and complete terminal receipts for synthetic work.
-- Verify exact Engine, model, evaluator, configuration and package hashes before a handoff.
-
-## Sensitive data and generated artifacts
-
-Never commit raw HAR files, browser profiles, session cookies, authorization headers, personal access tokens or unredacted response captures. HAR files can contain active credentials. Use the approved local source-admission workflow only at the Plan 06 stage that authorizes it (Gate D follows Gate P); commit only sanitized manifests, derived evidence permitted by Plan 06, and integrity receipts. This security rule does not block Phase 1 offline synthetic work. Do not commit generated training datasets, checkpoints or model artifacts unless their storage and retention have been explicitly approved.
-
-## Pull request checklist
-
-- [ ] The change maps to a named Plan 06 requirement.
-- [ ] The exact cumulative Engine baseline and relevant source identities are pinned.
-- [ ] No canonical mechanic was inferred from a synthetic assumption or UI-only signal.
-- [ ] The appropriate tests and syntax check pass; unrun checks are clearly identified.
-- [ ] Production action submission remains hard-locked.
-- [ ] Evidence claims are supported by immutable manifests and hashes.
-- [ ] No secrets, raw HAR files or private captures are included.
-- [ ] No duplicate Engine, obsolete plan copy or non-essential historical run report is added.
+- [ ] Maps to the approved successor scope or an explicitly assigned issue.
+- [ ] Names supported mode, actor role and action/mechanic boundary.
+- [ ] Separates current source/runtime observations from historical or model-derived claims.
+- [ ] Preserves privacy boundaries and unknown/null/zero/false distinctions.
+- [ ] Includes exact-head tests and hashes; skips/failures are explicit.
+- [ ] Does not enable production submission or activation.
+- [ ] Does not create a duplicate plan, provider, engine or integration branch.
