@@ -9,6 +9,7 @@ global.__require = id => require(path.join(repositoryRoot, id));
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
+const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 
@@ -242,6 +243,15 @@ async function main() {
     battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
     { myBattleSide: 'ally', pageUserId: 'u-1', sinceLogId: 12, expectedMatchId: 7001 }
   ), error => error && error.code === 'R248_MATCH_ID_CONFLICT');
+
+  const gapBatch = R246.extractLiveCombatStatObservationsResearch246(battlePayload(), { sinceLogId: 10 });
+  assert.equal(gapBatch.cursor.status, 'response_batch_has_cursor_gaps');
+  assert.deepEqual(gapBatch.cursor.missingLogIds, [11, 12]);
+  const gapFrame = R248.buildLiveDecisionObservationResearch248(battlePayload(), {
+    myBattleSide: 'ally', pageUserId: 'u-1', sinceLogId: 10, expectedMatchId: 7001
+  });
+  assert.equal(gapFrame.qualification.responseBatchContiguous, false);
+  assert.ok(gapFrame.qualification.blockers.includes('current_response_log_batch_has_cursor_gaps'));
 
   const conflictPayload = battlePayload({ season_match: { id: 7001 }, match_id: 7002 });
   const observationErrors = [];
