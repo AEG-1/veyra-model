@@ -20,7 +20,7 @@
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
-      "path": "docs/archive/PLAN_06_LOCKED.md",
+      "path": "history/PLAN_06_LOCKED.md",
       "priorSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a"
     }
   },
