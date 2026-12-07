@@ -24,7 +24,10 @@ SCHEMA = pa.schema([
 
 
 class AuditRawPrivacyTests(unittest.TestCase):
-    def build_artifact(self, root: Path, *, logs_json: str | None = None) -> Path:
+    def build_artifact(
+        self, root: Path, *, logs_json: str | None = None,
+        drop_column: str | None = None,
+    ) -> Path:
         root.mkdir(parents=True, exist_ok=True)
         parquet_meta = {}
         counts = {family: 1 for family in privacy.FAMILIES}
@@ -46,7 +49,10 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "version_raw": "0.5.3.0",
                 "version_value_json": '"0.5.3.0"',
             }]
-            table = pa.Table.from_pylist(rows, schema=SCHEMA)
+            schema = pa.schema([field for field in SCHEMA if field.name != drop_column])
+            if drop_column:
+                rows[0].pop(drop_column, None)
+            table = pa.Table.from_pylist(rows, schema=schema)
             path = root / f"{family}.parquet"
             pq.write_table(table, path, compression="zstd")
             parquet_meta[family] = {
@@ -133,6 +139,67 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "NO_KNOWN_HIGH_RISK_PATTERN_DETECTED_HUMAN_REVIEW_REQUIRED",
             )
             self.assertEqual(result["public_release_decision"], "NOT_AUTHORIZED_BY_AUTOMATED_SCAN")
+
+    def test_redacts_arbitrary_keys_under_unlisted_and_nested_map_parents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "unlisted_map": {
+                        "private.person@example.invalid": {
+                            "PrivateShortKey": "must-not-appear",
+                        }
+                    },
+                    "list_map": [
+                        {"AnotherPrivateParticipant": {"authToken": "must-not-appear-either"}}
+                    ],
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            receipt = json.dumps(self.audit_fixture(root), sort_keys=True)
+            for forbidden in (
+                "private.person@example.invalid",
+                "PrivateShortKey",
+                "must-not-appear",
+                "AnotherPrivateParticipant",
+                "must-not-appear-either",
+            ):
+                self.assertNotIn(forbidden, receipt)
+            self.assertIn("{redacted_key}", receipt)
+
+    def test_detects_camelcase_credentials_personal_fields_and_url_query_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "authToken": "camelcase-secret-value",
+                    "url": "https://example.invalid/item?token=url-secret-value",
+                    "displayName": "private display label",
+                    "phoneNumber": "555-0101",
+                    "ipAddress": "192.0.2.55",
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+            self.assertGreater(result["credential_like_occurrences"], 0)
+            self.assertGreater(result["personal_data_like_occurrences"], 0)
+            self.assertIn("url_query_credential_pattern", receipt)
+            for forbidden in (
+                "camelcase-secret-value", "url-secret-value", "private display label",
+                "555-0101", "192.0.2.55",
+            ):
+                self.assertNotIn(forbidden, receipt)
+
+    def test_rejects_missing_expected_raw_timestamp_or_version_column(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.build_artifact(
+                Path(directory) / "artifact", drop_column="event_timestamp_raw"
+            )
+            with self.assertRaisesRegex(
+                privacy.PrivacyAuditError, "expected raw columns are missing"
+            ):
+                self.audit_fixture(root)
 
     def test_rejects_malformed_original_json_without_writing_a_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
