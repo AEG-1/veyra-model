@@ -2,13 +2,13 @@
 
 VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The product objective and release criteria are in [PLAN.md](PLAN.md).
 
-## Team and current work
+## Team and execution
 
-The team is Tech Lead **AEG-1** and three persistent workers. Their current focus areas are starting points, not permanent jobs or silos. After each accepted deliverable, each person selects the next unfulfilled, unowned requirement in the Plan; no one stops at the first ticket. [AGENT_PROMPTS.md](AGENT_PROMPTS.md) contains the first-use and reusable continuation prompt for every role.
+The operating model uses a Tech Lead and up to three worker contributors, but identities, availability, current ownership and task focus are determined from live GitHub state—not hardcoded into this README or a reusable prompt. [AGENTS.md](AGENTS.md) explains how to start, resume, claim and hand off work.
 
-[AGENTS.md](AGENTS.md) explains how to start and resume work. [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. Current work threads are [#152](https://github.com/AEG-1/veyra-model/issues/152), [PR #248](https://github.com/AEG-1/veyra-model/pull/248), [#252](https://github.com/AEG-1/veyra-model/issues/252) and shared automation work [#254](https://github.com/AEG-1/veyra-model/issues/254). Workers may contribute across all areas; claim useful work rather than waiting for reassignment.
+[Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. Current assignments and next work are maintained there and in their canonical issues/PRs. The Tech Lead coordinates and integrates but is not a task-start or approval gate. Contributors may work across areas, and any available contributor may take over a needed deliverable from its last published state when someone is unavailable. No workstream depends on one person.
 
-Independent work proceeds in parallel where useful, without forcing every possible stream to start at once. No external game build or Parquet reconversion is required.
+Independent work proceeds in parallel where useful, without forcing every possible stream to start at once. A blocker delays only the exact behavior or claim that depends on it. No external game build or Parquet reconversion is required.
 
 ## Existing data
 
@@ -16,9 +16,9 @@ The pinned source is release asset `ezyZip.zip` (SHA-256 `0d4cce1d2e396dd41f06b1
 
 The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game's current client source. Issue #152 uses the approved workflow to record minimized external-script fingerprints and sanitized state/API shapes. The existing no-form/403 receipts are pre-auth diagnostics, not current-client evidence; raw page and script bodies are not uploaded.
 
-## Worker execution
+## Machine automation
 
-Automated Actions work uses independent jobs with max-parallel 5, fail-fast false, practical <=15-minute job timeouts, separate artifacts and selective retries. **This limits individual machine jobs only—not agents, research time, role scope or collaboration.** Capture is a separate concurrent workflow.
+Automated Actions work uses independent jobs with max-parallel 5, fail-fast false, practical <=15-minute job timeouts, separate artifacts and selective retries. These limits govern machine jobs only—not agent availability, research time, role scope or collaboration. Capture is a separate concurrent workflow.
 
 ## Product and runtime boundaries
 
@@ -27,6 +27,8 @@ Character actions are limited to the authenticated account's own fresh turn. Tea
 ## Start here
 
 - [Operating Plan 07](PLAN.md)
+- [Agent and contributor instructions](AGENTS.md)
+- [Team dispatch queue](https://github.com/AEG-1/veyra-model/issues/148)
 - [Current work status](work/STATUS.md)
 - [Owner-approved product charter](docs/PRODUCT_CHARTER.md)
 - [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)

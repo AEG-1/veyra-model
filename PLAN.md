@@ -190,18 +190,11 @@ After launch, maintain a rolling evidence and defect backlog. Game updates trigg
 
 ## 4. Team and continuity
 
-The team is one Tech Lead and three persistent workers. Role anchors make contribution easier; they are not silos or exclusive authorities.
+The operating model supports one Tech Lead and up to three worker contributors. The number, identity and availability of contributors may vary. Current ownership and active work are live GitHub state recorded in [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) and the relevant issue/PR; they are not permanent username-to-job assignments.
 
-| Person | Primary context | Continue with |
-|---|---|---|
-| **AEG-1** | Tech Lead, integration, automation, shared architecture | Align priorities/interfaces, remove bottlenecks, review and integrate; take direct implementation work |
-| **WerewuIf** | Historical evidence, match/log analysis, quantitative validation | PR #248 and useful follow-on evidence/integration |
-| **replithater** | Turn/state data, raw snapshots, mechanics discovery | Issue #252 and the existing mechanic/source model |
-| **dusk-wolf** | Current-client capture, runtime observation, automation | Issue #152 and relevant reliability/integration work |
+**The Tech Lead is a force multiplier, not a gate.** The lead keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. The lead can also take implementation work directly. Routine task starts, ordinary technical decisions and independent work do not wait for the Tech Lead.
 
-**The Tech Lead is a force multiplier, not a gate.** AEG-1 keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. AEG-1 can also take implementation work directly. Routine task starts, ordinary technical decisions and independent work do not wait for the Tech Lead. When the lead is unavailable, workers continue from this Plan, #148 and the actual repository state.
-
-**No person is a project dependency.** If AEG-1 is unavailable, workers continue from the Plan and dispatch queue and claim the next unowned useful task. If a worker is unavailable, others continue independent work and may take over a needed deliverable from its last published branch, commit or artifact. Preserve the original branch and leave a concise handoff; do not depend on private or uncommitted context. Returning contributors resume from the issue/PR and current repo state.
+**No person is a project dependency.** If the Tech Lead is unavailable, any available contributor may temporarily coordinate #148 and keep dispatch/handoffs moving; workers continue without waiting for a replacement. If a worker is unavailable, others continue independent work and may take over the needed deliverable from its last published branch, commit or artifact. When the absence is known, do not wait for acknowledgement. When availability is uncertain and a task is genuinely waiting on that person, make one clear handoff request and proceed from published state rather than waiting indefinitely. Announce the takeover, update live ownership where useful, preserve the original branch and do not rely on private or uncommitted context. Returning contributors resume from current GitHub state.
 
 For each deliverable, keep one primary owner and one canonical branch/PR. Other contributors may review, investigate or take a distinct implementation/test slice. Before touching the same paths, agree on the division of work. A blocked deliverable does not block its independent siblings.
 
@@ -209,7 +202,7 @@ For each deliverable, keep one primary owner and one canonical branch/PR. Other 
 
 ### Starting assignments are not permanent roles or the full backlog
 
-The three worker threads in §3 and the immediate focus in §11 are starting assignments only. They are not exclusive silos, permanent job descriptions, or the complete list of product work. A worker does not stop, wait for reassignment, or declare their role finished when the starting ticket closes. The Tech Lead may also take or hand off any engineering slice. Anyone may continue into another unowned area when that is the best use of capacity.
+The starting threads in §3 and the immediate focus in §11 are starting assignments only. They are not exclusive silos, permanent job descriptions, or the complete list of product work. A worker does not stop, wait for reassignment, or declare their role finished when the starting ticket closes. The Tech Lead may also take or hand off any engineering slice. Anyone may continue into another unowned area when that is the best use of capacity.
 
 ### Definition of done
 
@@ -348,7 +341,7 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 - Any change to this locked plan must be an explicit owner-directed amendment in one reviewed PR. Comments, issue edits, worker branches, status files and stale docs do not amend it.
 - Before PR #255 is merged, the independent plan review must explicitly verify this **one-time freeze-readiness checklist**:
   1. **Standing objective:** the installable autonomous own-turn product, WPR, measurable decision quality, safety and release requirements are concrete; no task/phase can dilute them.
-  2. **Parallel execution:** independent work proceeds without artificial phase waits, while the three workers keep clear primary focuses and shared engineering work is picked up according to evidence and capacity.
+  2. **Parallel execution:** independent work proceeds without artificial phase waits, while available contributors use live ownership in #148 and shared engineering work is picked up according to evidence and capacity.
   3. **Worker continuity:** #148 is the single dispatch point; any worker can claim when the Tech Lead is unavailable, and work continues from published state when any person is absent. Cross-team contribution remains open.
   4. **Lead accountability:** AEG-1 coordinates, reviews, redirects and can implement directly, but is not a task-start gate or a single point of failure. Deliverables are judged by real outputs, tests and evidence.
   5. **Evidence/mechanics:** all available data/source families are enumerated; observed paths/signatures require 100% accounting; supported mechanics require evidence-to-contract-to-code-to-test traceability; hidden/unobserved behavior remains unknown and fails closed.
