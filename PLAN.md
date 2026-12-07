@@ -209,6 +209,7 @@ This order deliberately starts by validating reality before expanding the existi
 
 ### Phase 1 — current runtime and observability audit
 
+- **Owner-approved capture access (2026-12-07):** the owner approved the standing, repeatable lobby-only read-only capture path for `WerewuIf`, `replithater` and `dusk-wolf` in [Issue #152](https://github.com/AEG-1/veyra-model/issues/152#issuecomment-7473645133). They may initiate fresh `workflow_dispatch` runs from `main` only when `github.actor == github.triggering_actor` and `github.run_attempt == 1`; collaborator `capture_battle_page` must remain false. Existing owner dispatch/rerun and owner-only battle-page opt-in remain unchanged. Collaborators may not rerun an existing run, hand off another actor's run, navigate to the battle page, submit gameplay actions or activate production. This permission authorizes only the credentialed read-only capture workflow; it does not constitute current-client evidence or satisfy Phase 1 acceptance.
 - Inspect the actual supplied browser client and the repository adapters it is intended to model.
 - Map state reads, same-response actor identity, private/public field scope, skill descriptors, target presentation, turn ownership, team-leader permission, role-authorized autoplay control, existing AI-defense/timeout cycling and action request/response behavior.
 - Verify all match-identity fields against the requested/configured match before any candidate generation or policy ranking.
