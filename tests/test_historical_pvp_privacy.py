@@ -78,7 +78,7 @@ class AuditRawPrivacyTests(unittest.TestCase):
                     "email": "person@example.invalid",
                     "authorization": "Bearer never-print-this-credential-value",
                     "roster": {
-                        "player_123456": {
+                        "PrivateMapKeyValue": {
                             "name": "PrivatePlayerName",
                             "raw": {
                                 "username": "PrivateUsername",
@@ -109,7 +109,7 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "PrivatePlayerName",
                 "PrivateUsername",
                 "PrivateRosterKey",
-                "player_123456",
+                "PrivateMapKeyValue",
                 "not-to-be-printed",
             ):
                 self.assertNotIn(forbidden, receipt)
