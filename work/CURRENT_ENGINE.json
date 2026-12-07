@@ -3425,7 +3425,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "privacy_safe_v1_0_3_full_corpus_completed_report_review_pending_durable_distribution_pending_phase2_acceptance_pending",
+    "state": "privacy_safe_v1_0_3_corpus_completed_compact_report_manifest_partially_reviewed_full_parquet_lineage_raw_privacy_and_durable_distribution_pending_phase2_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
