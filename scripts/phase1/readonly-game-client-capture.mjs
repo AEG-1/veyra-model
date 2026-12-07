@@ -225,6 +225,11 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
   return { allow: false, response: null, redirectsInspected, reason: 'redirect_limit_exceeded' };
 }
 
+export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
+  if (!outcome || !Number.isInteger(outcome.status) || outcome.status < 200 || outcome.status >= 300) return false;
+  return canonicalPath(outcome.finalUrl) === expectedPath;
+}
+
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
@@ -494,7 +499,7 @@ export async function runLocalTransportIntegrationTest() {
         return;
       }
 
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), chain.finalUrl);
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
       await route.fulfill({ response: chain.response });
     });
 
@@ -516,7 +521,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.ok(fixtureCookie, 'Set-Cookie from route.fetch must update the browser context cookie jar');
     assert.equal(fixtureCookie.value, 'local-only');
     assert.equal(fixtureCookie.httpOnly, true);
-    assert.equal(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), allowedOrigin + '/game_dash.php');
+    assert.deepEqual(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), { finalUrl: allowedOrigin + '/game_dash.php', status: 200 });
     await normal.context.close();
 
     for (const [scenario, expectedCount] of [['preserve307', 1], ['preserve308', 2]]) {
@@ -749,6 +754,12 @@ async function runSelfTest() {
   );
   assert.equal(unknownRedirect.allow, false);
 
+  assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 200 }, PVP_PATH), true);
+  assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 403 }, PVP_PATH), false);
+  assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 500 }, PVP_PATH), false);
+  assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
+  assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
+
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
     match: { match_id: 456, resource_cost: null },
@@ -930,7 +941,7 @@ async function runCapture() {
       return;
     }
 
-    if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), chain.finalUrl);
+    if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
     await route.fulfill({ response: chain.response });
   });
 
@@ -1055,19 +1066,22 @@ async function runCapture() {
       }
 
       const targetUrl = ORIGIN + target.path;
-      const finalUrl = navigationOutcomes.get(targetUrl) || null;
+      const outcome = navigationOutcomes.get(targetUrl) || null;
+      const finalUrl = outcome?.finalUrl || null;
       const finalPath = finalUrl ? canonicalPath(finalUrl) : null;
       const reached = navigationSucceeded && finalPath === target.path;
+      const httpSuccess = isSuccessfulNavigationOutcome(outcome, target.path);
       const finalPageKind = finalPath === target.path
         ? target.kind
         : finalPath === SIGN_IN_PATH
           ? 'sign_in'
           : 'other';
 
-      if (target.path === PVP_PATH) report.authentication.succeeded = reached;
+      if (target.path === PVP_PATH) report.authentication.succeeded = reached && httpSuccess;
       report.pages.push({
         kind: target.kind,
         reached,
+        httpSuccess,
         finalPageKind,
         redirectedToSignIn: finalPageKind === 'sign_in'
       });
