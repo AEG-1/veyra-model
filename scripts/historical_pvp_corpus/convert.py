@@ -331,8 +331,49 @@ def field_paths(value: Any, prefix: str = "", depth: int = 0):
             yield from field_paths(item, prefix + "[]", depth + 1)
 
 
+def field_value_state(value: Any) -> str:
+    """Return a non-identifying state that keeps common JSON distinctions."""
+    if value is None:
+        return "explicit_null"
+    if isinstance(value, bool):
+        return "boolean_true" if value else "boolean_false"
+    if isinstance(value, (int, float)):
+        return "number_zero" if value == 0 else "number_nonzero"
+    if isinstance(value, str):
+        if value == "":
+            return "empty_string"
+        if not value.strip():
+            return "whitespace_string"
+        return "nonempty_string"
+    if isinstance(value, list):
+        return "empty_array" if not value else "nonempty_array"
+    if isinstance(value, dict):
+        return "empty_object" if not value else "nonempty_object"
+    return "unknown"
+
+
+def field_path_value_observations(value: Any, prefix: str = "", depth: int = 0):
+    """Yield sanitized paths with raw values for in-memory state classification only."""
+    if depth >= 8:
+        return
+    if isinstance(value, dict):
+        for key in sorted(value, key=str):
+            path = f"{prefix}.{safe_field_segment(key)}" if prefix else safe_field_segment(key)
+            child = value[key]
+            yield path, child
+            if isinstance(child, (dict, list)):
+                yield from field_path_value_observations(child, path, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            item_path = prefix + "[]"
+            yield item_path, item
+            if isinstance(item, (dict, list)):
+                yield from field_path_value_observations(item, item_path, depth + 1)
+
+
 def update_field_coverage(stats: dict[str, Any], record: Any) -> None:
-    paths = set(field_paths(record))
+    observations = list(field_path_value_observations(record))
+    paths = set(field_paths(record)) | {path for path, _ in observations}
     perspective = perspective_bucket(record)
     version = context_value_label(record, VERSION_PATHS)
     mode = context_value_label(record, MATCH_MODE_PATHS)
@@ -342,6 +383,7 @@ def update_field_coverage(stats: dict[str, Any], record: Any) -> None:
         context = {
             "perspective": perspective, "version": version, "match_mode": mode,
             "rows": 0, "field_path_rows": collections.Counter(),
+            "field_path_value_states": collections.defaultdict(collections.Counter),
             "timestamp_path_rows": collections.Counter(),
             "cursor_path_rows": collections.Counter(), "source_path_rows": collections.Counter(),
         }
@@ -350,6 +392,12 @@ def update_field_coverage(stats: dict[str, Any], record: Any) -> None:
     for path in paths:
         stats["field_path_rows"][path] += 1
         context["field_path_rows"][path] += 1
+    states_by_path = collections.defaultdict(set)
+    for path, value in observations:
+        states_by_path[path].add(json_value_type(value) + ":" + field_value_state(value))
+    for path, states in states_by_path.items():
+        for state in sorted(states):
+            context["field_path_value_states"][path][state] += 1
     for counter_key, candidates in (
         ("timestamp_path_rows", TIMESTAMP_COVERAGE_PATHS),
         ("cursor_path_rows", CURSOR_PATHS),
@@ -425,13 +473,15 @@ def render_report(manifest: dict[str, Any]) -> str:
     lines += ["", "## Perspective-stratified field coverage", "",
               "Every discovered field path is counted once per source row. Context labels use safe perspective, version, and match-mode values; raw row values and identifiers are not emitted.",
               "",
-              "| Family | Perspective | Version | Match mode | Rows | Field paths (rows) | Timestamp paths (rows) | Cursor paths (rows) | Source paths (rows) |",
-              "|---|---|---|---|---:|---|---|---|---|"]
+              "| Family | Perspective | Version | Match mode | Rows | Field paths present (rows) | Field paths absent (rows) | Field value states (rows) | Timestamp paths (rows) | Cursor paths (rows) | Source paths (rows) |",
+              "|---|---|---|---|---:|---|---|---|---|---|---|"]
     for family in FAMILIES:
         for context in manifest["families"][family]["field_path_coverage_by_context"]:
             lines.append(
                 f"| {family} | {context['perspective']} | {context['version']} | {context['match_mode']} | "
                 f"{context['rows']} | {_counter_cell(context['field_path_row_presence'])} | "
+                f"{_counter_cell(context['field_path_absent_rows'])} | "
+                f"{_counter_cell({path + ':' + state: count for path, states in context['field_path_value_states'].items() for state, count in states.items()})} | "
                 f"{_counter_cell(context['timestamp_path_presence'])} | "
                 f"{_counter_cell(context['cursor_path_presence'])} | "
                 f"{_counter_cell(context['source_path_presence'])} |"
@@ -461,6 +511,8 @@ def render_report(manifest: dict[str, Any]) -> str:
               "- Nested d.state.new_logs[] entries stay linked to the parent row and are not emitted as independent source records.",
               "- Timestamp/cursor/source path presence is descriptive and does not prove protocol semantics.",
               "- Dynamic identifier-like object keys are redacted from field-path reporting.",
+              "- Per-context missing counts are computed against the union of field paths observed in that family; value-state counts are row-presence counts and may overlap for arrays with mixed item states.",
+              "- Field-state reporting emits only type/state categories (including explicit null, empty, false and zero distinctions), never raw field values.",
               "- Unclassified rows remain in misc; no source row is silently dropped.",
               "- Timezone-naive and numeric timestamps are not normalized without verified semantics.",
               "- Version strings are reported as observed and are not reconciled across record families.",
@@ -692,6 +744,15 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                         "match_mode": context["match_mode"],
                         "rows": context["rows"],
                         "field_path_row_presence": dict(sorted(context["field_path_rows"].items())),
+                        "field_path_absent_rows": {
+                            path: context["rows"] - context["field_path_rows"].get(path, 0)
+                            for path in sorted(stats["field_path_rows"])
+                            if context["rows"] > context["field_path_rows"].get(path, 0)
+                        },
+                        "field_path_value_states": {
+                            path: dict(sorted(states.items()))
+                            for path, states in sorted(context["field_path_value_states"].items())
+                        },
                         "timestamp_path_presence": dict(sorted(context["timestamp_path_rows"].items())),
                         "cursor_path_presence": dict(sorted(context["cursor_path_rows"].items())),
                         "source_path_presence": dict(sorted(context["source_path_rows"].items())),
