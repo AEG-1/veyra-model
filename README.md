@@ -6,7 +6,7 @@ VEYRA is a browser userscript for autonomous, evidence-based decisions by the au
 
 Work runs in parallel, with one clear owner per output:
 
-- **WerewuIf — match/log analysis:** existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248), tracked under [#148](https://github.com/AEG-1/veyra-model/issues/148).
+- **WerewuIf — match/log analysis:** existing [PR #248](https://github.com/AEG-1/veyra-model/pull/248). Parent tracker [#148](https://github.com/AEG-1/veyra-model/issues/148) is not a second work queue.
 - **replithater — turns/raw/misc analysis:** [Issue #252](https://github.com/AEG-1/veyra-model/issues/252).
 - **dusk-wolf — credentialed client-source capture:** [Issue #152](https://github.com/AEG-1/veyra-model/issues/152).
 - **dusk-wolf — parallel bounded Actions jobs:** [Issue #254](https://github.com/AEG-1/veyra-model/issues/254).
