@@ -382,18 +382,20 @@ export function validateWorkflowGate(workflowText) {
   const expectedAuthorizedMainGate =
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.capture_battle_page != true))";
   const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
-  const delegationStepStart = text.indexOf('      - name: Verify shared one-time collaborator delegation before credential access');
-  const delegationStepEnd = text.indexOf('      - name: Install reviewed Playwright version', delegationStepStart);
-  const delegationStep = delegationStepStart >= 0 && delegationStepEnd > delegationStepStart
-    ? text.slice(delegationStepStart, delegationStepEnd)
-    : '';
+  const delegationStepStart = lines.findIndex((line) =>
+    line.trim() === '- name: Verify shared one-time collaborator delegation before credential access');
+  const delegationStepEnd = lines.findIndex((line, index) =>
+    index > delegationStepStart && line.startsWith('      - name: '));
+  const delegationStepLines = delegationStepStart < 0
+    ? []
+    : lines.slice(delegationStepStart, delegationStepEnd < 0 ? lines.length : delegationStepEnd);
+  const delegationStepBlock = delegationStepLines.join('\n');
   const oneTimeDelegationCheck =
-    delegationStep.includes('run: node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
-    delegationStep.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
-    delegationStep.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}') &&
-    delegationStep.includes('VEYRA_CAPTURE_BATTLE_PAGE: ' + '$' + '{{ inputs.capture_battle_page }}') &&
-    captureJobGate.includes('inputs.capture_battle_page != true') &&
-    captureJobGate.includes('github.run_attempt == 1');
+    delegationStepBlock.includes("if: github.actor != 'AEG-1'") &&
+    delegationStepBlock.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
+    delegationStepBlock.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
+    delegationStepBlock.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}') &&
+    delegationStepBlock.includes('VEYRA_CAPTURE_BATTLE_PAGE: ' + '$' + '{{ inputs.capture_battle_page }}');
   const readonlyCaptureIndex = lines.indexOf('  readonly-capture:');
   const readonlyCaptureLines = readonlyCaptureIndex < 0 ? [] : lines.slice(readonlyCaptureIndex);
   const permissionIndex = readonlyCaptureLines.indexOf('    permissions:');
