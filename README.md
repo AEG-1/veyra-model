@@ -32,6 +32,12 @@ Owner-confirmed client capabilities to preserve and baseline include role-author
 - Preserve source hashes, version, perspective and lineage for every dataset and evaluation.
 - Production action submission and activation remain disabled until separately authorized by the owner.
 
+## Active work
+
+- [Issue #152 — current client observability audit](https://github.com/AEG-1/veyra-model/issues/152)
+- [Issue #153 — match identity and cost unknownness](https://github.com/AEG-1/veyra-model/issues/153)
+- [Issue #148 — read-only historical corpus preparation](https://github.com/AEG-1/veyra-model/issues/148)
+
 ## Start here
 
 - [Successor Plan 07 draft](PLAN.md)
