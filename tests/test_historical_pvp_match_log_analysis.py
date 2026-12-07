@@ -7,6 +7,7 @@ from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
     aggregate_match_log_records,
     delta_bucket,
     event_kind_category,
+    exact_integer,
 )
 
 
@@ -101,6 +102,49 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertEqual(event_kind_category("customer-name-123"), "other_redacted")
         self.assertEqual(event_kind_category("email@example.invalid"), "other_redacted")
         self.assertEqual(event_kind_category({"kind": "damage"}), "other_redacted")
+
+    def test_counters_and_turns_require_exact_integers(self):
+        self.assertEqual(exact_integer(0), 0)
+        self.assertEqual(exact_integer(2.0), 2)
+        self.assertIsNone(exact_integer(2.5))
+        self.assertIsNone(exact_integer(True))
+        self.assertIsNone(exact_integer("2"))
+
+        result = aggregate_match_log_records(
+            [{"type": "match_summary", "d": {
+                "matchId": "fractional-counter-match",
+                "ver": "0.5.3.0",
+                "mode": "solo",
+                "logsSeen": 1.5,
+                "lastTurnNo": 2.5,
+            }}],
+            [{"type": "combat_log", "d": {
+                "matchId": "fractional-counter-match",
+                "logId": 3.5,
+                "turnNo": 2.5,
+            }}],
+        )
+        self.assertEqual(
+            result["per_match_reconciliation"]["logs_seen_vs_actual_log_rows"],
+            {"missing_or_non_numeric": 1},
+        )
+        self.assertEqual(
+            result["per_match_reconciliation"]["last_turn_no_vs_max_log_turn"],
+            {"missing_or_non_numeric": 1},
+        )
+        self.assertEqual(
+            result["per_match_reconciliation"]["log_id_source_order"]["nonincreasing_steps_total"],
+            0,
+        )
+
+    def test_generic_lifecycle_words_are_not_assumed_to_be_effect_events(self):
+        for value in ("apply", "applied", "tick", "expire", "expired", "clear", "cleared"):
+            self.assertEqual(event_kind_category(value), "other_redacted")
+        self.assertEqual(event_kind_category("effect_apply"), "effect_apply")
+        self.assertEqual(event_kind_category("apply_effect"), "effect_apply")
+        self.assertEqual(event_kind_category("effect_tick"), "effect_tick")
+        self.assertEqual(event_kind_category("effect_expire"), "effect_expire")
+        self.assertEqual(event_kind_category("effect_clear"), "effect_clear")
 
     def test_delta_buckets_never_expose_numeric_values(self):
         self.assertEqual(delta_bucket(100, 90), "decreased_10_to_99")
