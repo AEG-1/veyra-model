@@ -80,6 +80,47 @@ export function canonicalPath(input) {
   }
 }
 
+export function capturePageCategory(pathname) {
+  if (pathname === SIGN_IN_PATH) return 'sign_in';
+  if (pathname === PVP_PATH) return 'pvp_lobby';
+  if (pathname === BATTLE_PATH) return 'battle_page';
+  if (pathname === null || pathname === undefined) return 'unknown';
+  return 'other';
+}
+
+/**
+ * Reduce a navigation result and DOM readiness snapshot to fixed categories.
+ * The input URL/path is never returned or serialized.
+ */
+export function summarizeSignInNavigation({
+  navigationOutcome = null,
+  currentUrl = null,
+  documentState = null,
+  frameCount = 0
+} = {}) {
+  const finalPath = navigationOutcome?.finalUrl
+    ? canonicalPath(navigationOutcome.finalUrl)
+    : null;
+  const currentPath = currentUrl ? canonicalPath(currentUrl) : null;
+  const readyState = documentState?.readyState;
+  return {
+    navigationOutcomeAvailable: Boolean(
+      navigationOutcome && Number.isInteger(navigationOutcome.status)
+    ),
+    responseStatus: Number.isInteger(navigationOutcome?.status)
+      ? navigationOutcome.status
+      : null,
+    finalPageCategory: capturePageCategory(finalPath),
+    currentPageCategory: capturePageCategory(currentPath),
+    documentReadyState: ['loading', 'interactive', 'complete'].includes(readyState)
+      ? readyState
+      : 'unknown',
+    htmlElementPresent: documentState?.htmlElementPresent === true,
+    bodyElementPresent: documentState?.bodyElementPresent === true,
+    frameCount: Number.isInteger(frameCount) && frameCount >= 0 ? frameCount : 0
+  };
+}
+
 function hasMutationMarker(value) {
   return MUTATION_TERM.test(String(value || '').replace(/\+/g, ' '));
 }
@@ -184,6 +225,35 @@ function signInMethodCategory(method) {
  * Never retain indices, field names, arbitrary attributes, action paths,
  * HTML, text, values, or URLs.
  */
+async function inspectSignInPageContext(page, navigationOutcome) {
+  let documentState = null;
+  try {
+    documentState = await page.evaluate(() => ({
+      readyState: document.readyState,
+      htmlElementPresent: Boolean(document.documentElement),
+      bodyElementPresent: Boolean(document.body)
+    }));
+  } catch {
+    documentState = null;
+  }
+
+  let frameCount = 0;
+  try {
+    frameCount = page.frames().length;
+  } catch {
+    frameCount = 0;
+  }
+
+  return summarizeSignInNavigation({
+    navigationOutcome,
+    currentUrl: (() => {
+      try { return page.url(); } catch { return null; }
+    })(),
+    documentState,
+    frameCount
+  });
+}
+
 export async function inspectSignInFormStructure(page) {
   const forms = page.locator('form');
   const totalForms = await forms.count();
@@ -1140,6 +1210,49 @@ export async function runLocalTransportIntegrationTest() {
 async function runSelfTest() {
   assert.equal(canonicalPath('https://demonicscans.org/pvp.php?id=123&token=secret'), PVP_PATH);
   assert.equal(canonicalPath('https://attacker.example/pvp.php'), null);
+  assert.equal(capturePageCategory(SIGN_IN_PATH), 'sign_in');
+  assert.equal(capturePageCategory(PVP_PATH), 'pvp_lobby');
+  assert.equal(capturePageCategory(BATTLE_PATH), 'battle_page');
+  assert.equal(capturePageCategory('/challenge-check'), 'other');
+  assert.equal(capturePageCategory(null), 'unknown');
+
+  const signInNavigationSummary = summarizeSignInNavigation({
+    navigationOutcome: {
+      finalUrl: ORIGIN + '/signin.php?token=fixture-secret',
+      status: 200
+    },
+    currentUrl: ORIGIN + '/signin.php?account=fixture-account',
+    documentState: {
+      readyState: 'complete',
+      htmlElementPresent: true,
+      bodyElementPresent: true
+    },
+    frameCount: 2
+  });
+  assert.deepEqual(signInNavigationSummary, {
+    navigationOutcomeAvailable: true,
+    responseStatus: 200,
+    finalPageCategory: 'sign_in',
+    currentPageCategory: 'sign_in',
+    documentReadyState: 'complete',
+    htmlElementPresent: true,
+    bodyElementPresent: true,
+    frameCount: 2
+  });
+  assert.equal(JSON.stringify(signInNavigationSummary).includes('fixture-secret'), false);
+  assert.equal(JSON.stringify(signInNavigationSummary).includes('fixture-account'), false);
+
+  const unknownNavigationSummary = summarizeSignInNavigation();
+  assert.deepEqual(unknownNavigationSummary, {
+    navigationOutcomeAvailable: false,
+    responseStatus: null,
+    finalPageCategory: 'unknown',
+    currentPageCategory: 'unknown',
+    documentReadyState: 'unknown',
+    htmlElementPresent: false,
+    bodyElementPresent: false,
+    frameCount: 0
+  });
 
   assert.equal(isBlockedMutationPath(ACTION_PATH), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('action=join')), true);
@@ -1856,7 +1969,12 @@ async function runCapture() {
     if (!formGate.allow) {
       report.authentication.formSelectionResult = formGate.reason;
       try {
-        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+        const diagnostics = await inspectSignInFormStructure(page);
+        diagnostics.pageContext = await inspectSignInPageContext(
+          page,
+          navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null
+        );
+        report.authentication.formSelectionDiagnostics = diagnostics;
       } catch {
         report.authentication.formSelectionDiagnostics = { available: false };
       }
