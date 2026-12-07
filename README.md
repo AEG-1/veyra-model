@@ -31,6 +31,7 @@ Owner-confirmed client capabilities to preserve and baseline include role-author
 - Keep absent, null, empty, zero, false, malformed, stale and not-emitted distinct.
 - Preserve source hashes, version, perspective and lineage for every dataset and evaluation.
 - Production action submission and activation remain disabled until separately authorized by the owner.
+- `main` branch protection is currently disabled; see [Issue #3](https://github.com/AEG-1/veyra-model/issues/3). Do not assume review/check enforcement until it is enabled and verified.
 
 ## Active work
 
