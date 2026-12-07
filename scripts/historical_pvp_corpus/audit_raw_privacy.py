@@ -45,7 +45,8 @@ PERSONAL_KEY_RE = re.compile(
 IDENTIFIER_KEY_RE = re.compile(
     r"^(?:username|user_name|user_id|userid|account_id|accountid|"
     r"player_id|playerid|character_id|characterid|match_id|matchid|"
-    r"session_id|sessionid|my_key|mykey|uuid|device_id|deviceid|"
+    r"session_id|sessionid|my_key|mykey|npc_id|team_id|turn_id|actor_id|target_id|"
+    r"uuid|device_id|deviceid|"
     r"client_id|clientid)$",
     re.IGNORECASE,
 )
@@ -120,9 +121,16 @@ def key_category(key: str, path: str) -> str | None:
         return "match_or_session_identifier"
     if normalized in {"username", "user", "opp", "opponent"}:
         return "participant_label_or_identifier"
-    if normalized == "name" and ("roster" in path.casefold() or "player" in path.casefold()):
+    participant_context = any(
+        marker in path.casefold()
+        for marker in (
+            "roster", "player", "players_by_num", "actor", "target",
+            "turn", "units", "opponent", "ally", "enemy",
+        )
+    )
+    if normalized == "name" and participant_context:
         return "participant_label_or_identifier"
-    if normalized == "key" and ("roster" in path.casefold() or "player" in path.casefold()):
+    if normalized == "key" and participant_context:
         return "participant_identifier"
     if normalized in {"src", "url"}:
         return "source_or_url_reference"
