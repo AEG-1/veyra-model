@@ -5,8 +5,9 @@
  * Plan 07 Phase 1 read-only capture.
  *
  * The only permitted write is one same-origin navigation POST to the sign-in
- * form. Everything else must be GET/HEAD, same-origin, and free of mutation
- * path/query markers. Battle-page navigation is opt-in and defaults off.
+ * form. All other HTTP traffic must be GET/HEAD, same-origin, and free of
+ * mutation path/query markers. WebSocket connections are blocked entirely.
+ * Battle-page navigation is opt-in and defaults off.
  *
  * The report contains only allowlisted JSON property names/types, coarse cost
  * categories, static script hashes and boolean source indicators. It never
@@ -428,6 +429,23 @@ function safeFailure(code) {
   return error;
 }
 
+async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+  if (typeof context.routeWebSocket !== 'function') {
+    await context.close().catch(() => {});
+    throw safeFailure('websocket_interception_unavailable');
+  }
+
+  // Do not call connectToServer(): routed sockets remain local mocks and never
+  // reach the game server. This closes the connection before page code can
+  // send a message over it.
+  await context.routeWebSocket('**/*', async (websocket) => {
+    onWebSocketBlocked();
+    await websocket.close({ code: 1008, reason: 'blocked by read-only capture policy' });
+  });
+  return context;
+}
+
 function checkEnvironment() {
   if (!process.env.DEMONICSCANS_LOGIN_USER || !process.env.DEMONICSCANS_LOGIN_PASSWORD) {
     throw safeFailure('missing_required_repository_secrets');
@@ -465,11 +483,12 @@ export async function runLocalTransportIntegrationTest() {
     preservedRedirectPosts: 0,
     externalRedirectPosts: 0,
     actionEndpointPosts: 0,
+    webSocketConnectionsBlocked: 0,
     cookieOnFollowupGet: false
   };
 
   let externalOrigin = null;
-  const externalObserved = { requests: 0, postRequests: 0 };
+  const externalObserved = { requests: 0, postRequests: 0, webSocketUpgrades: 0 };
   const server = http.createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -547,13 +566,19 @@ export async function runLocalTransportIntegrationTest() {
     externalServer.once('error', reject);
     externalServer.listen(0, '127.0.0.1', resolve);
   });
+  externalServer.on('upgrade', (_request, socket) => {
+    externalObserved.webSocketUpgrades += 1;
+    socket.destroy();
+  });
   const externalAddress = externalServer.address();
   externalOrigin = 'http://127.0.0.1:' + externalAddress.port;
   assert.notEqual(externalOrigin, allowedOrigin);
   const browser = await playwright.launch({ headless: true });
 
   async function createFixtureContext() {
-    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    const context = await createReadOnlyBrowserContext(browser, () => {
+      observed.webSocketConnectionsBlocked += 1;
+    });
     const page = await context.newPage();
     let authPostConsumed = false;
     const navigationOutcomes = new Map();
@@ -652,6 +677,27 @@ export async function runLocalTransportIntegrationTest() {
       await fixture.context.close();
     }
     assert.equal(observed.externalRedirectPosts, 3);
+
+    const websocketFixture = await createFixtureContext();
+    const websocketOutcome = await websocketFixture.page.evaluate((url) => new Promise((resolve) => {
+      const socket = new WebSocket(url);
+      const timeout = setTimeout(() => {
+        socket.close();
+        resolve({ event: 'timeout' });
+      }, 2000);
+      socket.addEventListener('close', (event) => {
+        clearTimeout(timeout);
+        resolve({ event: 'close', code: event.code });
+      }, { once: true });
+      socket.addEventListener('error', () => {
+        clearTimeout(timeout);
+        resolve({ event: 'error' });
+      }, { once: true });
+    }), externalOrigin.replace(/^http:/, 'ws:') + '/socket');
+    assert.deepEqual(websocketOutcome, { event: 'close', code: 1008 }, 'WebSocket must be closed by the read-only context policy');
+    assert.equal(observed.webSocketConnectionsBlocked, 1, 'the WebSocket policy must record one blocked connection without retaining its URL');
+    assert.equal(externalObserved.webSocketUpgrades, 0, 'the blocked WebSocket must never reach the external server');
+    await websocketFixture.context.close();
 
     for (const [scenario, expectedCount] of [['preserve307', 1], ['preserve308', 2]]) {
       const fixture = await createFixtureContext();
@@ -1118,12 +1164,15 @@ async function runCapture() {
     redirectsDenied: 0
   };
   const responseTasks = [];
+  let webSocketConnectionsBlocked = 0;
   // route.fulfill() keeps the browser's intercepted URL; retain the validated
   // redirect destination in memory so authentication status uses the true hop.
   const navigationOutcomes = new Map();
   const scriptResponses = [];
   const stateResponses = [];
-  const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+  const context = await createReadOnlyBrowserContext(browser, () => {
+    webSocketConnectionsBlocked += 1;
+  });
   const page = await context.newPage();
 
   await context.route('**/*', async (route) => {
@@ -1365,6 +1414,7 @@ async function runCapture() {
       policyDeniedRequests: requestTrace.policyDenied,
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
       crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
+      webSocketConnectionsBlocked,
       mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
       redirectsInspected: requestTrace.redirectsInspected,
       redirectsDenied: requestTrace.redirectsDenied,
