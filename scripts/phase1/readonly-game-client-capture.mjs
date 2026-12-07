@@ -506,9 +506,11 @@ async function runSelfTest() {
 
   const unauthenticatedPvPRedirect = await followRedirectsWithPolicy(
     ORIGIN + PVP_PATH, 'GET', SIGN_IN_PATH,
-    async () => ({ status: () => 302, headers: () => ({ location: SIGN_IN_PATH }) })
+    async (url) => url.endsWith(PVP_PATH)
+      ? { status: () => 302, headers: () => ({ location: SIGN_IN_PATH }) }
+      : { status: () => 200, headers: () => ({}) }
   );
-  assert.equal(unauthenticatedPvPRedirect.allow, true);
+  assert.equal(unauthenticatedPvPRedirect.allow, true, 'PvP-to-sign-in redirect should reach the sign-in response');
   assert.equal(unauthenticatedPvPRedirect.finalUrl, ORIGIN + SIGN_IN_PATH);
 
   const deniedBattleRedirectCalls = [];
