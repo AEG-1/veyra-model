@@ -428,10 +428,20 @@ class ParquetIntegrationTests(unittest.TestCase):
             self.assertEqual(turn_context["timestamp_path_presence"]["d.dt"], 1)
             self.assertEqual(turn_context["cursor_path_presence"]["d.logId"], 1)
             self.assertEqual(turn_context["source_path_presence"]["d.src"], 1)
-            log_context = manifest["families"]["logs"]["field_path_coverage_by_context"][0]
+            log_contexts = manifest["families"]["logs"]["field_path_coverage_by_context"]
+            log_context = next(context for context in log_contexts
+                               if context["version"] == "0.5.2.0" and context["match_mode"] == "1v1")
             self.assertEqual(log_context["perspective"], "player")
-            self.assertEqual(log_context["rows"], 3)
+            self.assertEqual(log_context["rows"], 2)
             self.assertIn("d.details.kind", log_context["field_path_row_presence"])
+            redacted_context = next(context for context in log_contexts
+                                    if context["version"] == "redacted_or_unrecognized")
+            self.assertEqual(redacted_context["rows"], 1)
+            self.assertEqual(redacted_context["match_mode"], "redacted_or_unrecognized")
+            self.assertEqual(
+                manifest["families"]["logs"]["versions"],
+                {"0.5.2.0": 2, "redacted_or_unrecognized": 1},
+            )
             self.assertEqual(log_context["field_path_absent_rows"]["d.shape_probe.null_value"], 1)
             value_states = log_context["field_path_value_states"]
             self.assertEqual(value_states["d.shape_probe.null_value"], {"null:explicit_null": 1})
