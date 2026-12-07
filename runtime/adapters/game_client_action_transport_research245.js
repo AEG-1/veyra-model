@@ -83,7 +83,12 @@ function mapMatchIdentityErrorResearch245(error) {
     GAME_CLIENT_MATCH_IDENTITY_CONFLICT: 'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT',
     GAME_CLIENT_MATCH_IDENTITY_MISMATCH: 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH'
   };
-  if (codes[error && error.code]) error.code = codes[error.code];
+  if (error && error.code === 'GAME_CLIENT_MATCH_IDENTITY_INVALID'
+      && error.field === 'requestedMatchId') {
+    error.code = 'GAME_CLIENT_ACTION_MATCH_ID_EXPECTED_INVALID';
+  } else if (codes[error && error.code]) {
+    error.code = codes[error.code];
+  }
   return error;
 }
 
@@ -530,10 +535,27 @@ function createGameClientActionTransportResearch245({
           response: data ?? null, requestId, request
         };
       }
-      const responseMatchIdentity = resolveGameClientResponseMatchIdentityResearch250(data, matchKey, 'accepted action response');
+      let responseMatchIdentity = null;
+      try {
+        responseMatchIdentity = resolveGameClientResponseMatchIdentityResearch250(
+          data, matchKey, 'accepted action response', { allowMissing: true }
+        );
+      } catch (identityError) {
+        submissionLedger.markUnknown(matchKey, turn.turnNo);
+        return {
+          status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo, requestId, request,
+          response: data,
+          responseIdentityError: {
+            code: identityError.code || null,
+            message: String(identityError.message || identityError)
+          },
+          reason: 'accepted_response_match_identity_unverified_requires_fresh_state'
+        };
+      }
       submissionLedger.markAccepted(matchKey, turn.turnNo);
-      return { status: 'accepted', matchId: matchKey, turnNo: turn.turnNo, requestId, request, state: data,
-        responseMatchIdentity };
+      return { status: 'accepted', matchId: matchKey, matchIdentity: request.matchIdentity,
+        turnNo: turn.turnNo, requestId, request, state: data, responseMatchIdentity,
+        responseMatchIdentityStatus: responseMatchIdentity ? 'verified_against_request' : 'not_emitted_request_identity_retained' };
     } catch (error) {
       // Once a POST was sent, a transport failure can mean the server acted but
       // the response was lost. Do not blindly replay the same turn.
@@ -551,6 +573,7 @@ function createGameClientActionTransportResearch245({
     const matchKey = String(finiteInteger(matchId, 'MATCH_ID', 1));
     return {
       matchId: matchKey,
+      matchIdentity: turn.matchIdentity,
       currentTurnNo: turn.turnNo,
       ...submissionLedger.reconcileFreshState(matchKey, turn.turnNo)
     };
