@@ -1,0 +1,33 @@
+{
+  "schema": "veyra.plan06.completion_claim_receipt.v1",
+  "claimName": "policy_qualified",
+  "value": false,
+  "status": "BLOCKED",
+  "planSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+  "engineSha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+  "artifactHashes": {
+    "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+    "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+  },
+  "evidence": {
+    "schema": "veyra.plan06.completion_status_evidence.policy_qualified.blocked.v1",
+    "claimName": "policy_qualified",
+    "artifactHashes": {
+      "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+      "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+    },
+    "payload": {
+      "status": "BLOCKED",
+      "reasonCode": "GATE_A_NOT_QUALIFIED",
+      "summary": "Strategic Move remains research-only; Gate A and complete authoritative legal-action qualification have not passed.",
+      "evidenceArtifactHashes": {},
+      "blockerCodes": [
+        "gate_a_not_passed",
+        "complete_legal_action_domain_not_established",
+        "source_authentication_not_established"
+      ]
+    },
+    "payloadSha256": "0d4b621ae3256202c3379308d1050fa1aa248f98d5ba115a51f0491db728d189",
+    "evidenceArtifacts": []
+  }
+}

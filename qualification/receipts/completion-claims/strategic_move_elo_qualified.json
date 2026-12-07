@@ -1,0 +1,33 @@
+{
+  "schema": "veyra.plan06.completion_claim_receipt.v1",
+  "claimName": "strategic_move_elo_qualified",
+  "value": false,
+  "status": "BLOCKED",
+  "planSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+  "engineSha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+  "artifactHashes": {
+    "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+    "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+  },
+  "evidence": {
+    "schema": "veyra.plan06.completion_status_evidence.strategic_move_elo_qualified.blocked.v1",
+    "claimName": "strategic_move_elo_qualified",
+    "artifactHashes": {
+      "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+      "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+    },
+    "payload": {
+      "status": "BLOCKED",
+      "reasonCode": "SOURCE_ADMISSION_NOT_PASSED",
+      "summary": "Stage 2 Strategic Move Elo cannot proceed before source verification and Gate D admission/closeout.",
+      "evidenceArtifactHashes": {},
+      "blockerCodes": [
+        "source_verified_not_passed",
+        "gate_d_admission_not_closed",
+        "stage_2_elo_not_run"
+      ]
+    },
+    "payloadSha256": "0f0a4568b23b94fcd729d26bf591a3d2efa2f39aa987b93e365f3123e9dc1b2c",
+    "evidenceArtifacts": []
+  }
+}

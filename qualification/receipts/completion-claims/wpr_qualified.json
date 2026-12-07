@@ -1,0 +1,29 @@
+{
+  "schema": "veyra.plan06.completion_claim_receipt.v1",
+  "claimName": "wpr_qualified",
+  "value": false,
+  "status": "NOT_RUN",
+  "planSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+  "engineSha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+  "artifactHashes": {
+    "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+    "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+  },
+  "evidence": {
+    "schema": "veyra.plan06.completion_status_evidence.wpr_qualified.not_run.v1",
+    "claimName": "wpr_qualified",
+    "artifactHashes": {
+      "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+      "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+    },
+    "payload": {
+      "status": "NOT_RUN",
+      "reasonCode": "WPR_QUALIFICATION_NOT_RUN",
+      "summary": "Confirmatory WPR fitting and calibration have not been run; the pinned final holdout remains unopened.",
+      "evidenceArtifactHashes": {},
+      "notRunReason": "No confirmatory WPR qualification run was authorized or performed. Final holdout access remains deferred."
+    },
+    "payloadSha256": "10a017523242109f3fb7f35319807068c19fdbc1861f13385b33545a99d7752c",
+    "evidenceArtifacts": []
+  }
+}
