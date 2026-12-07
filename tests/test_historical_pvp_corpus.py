@@ -374,6 +374,10 @@ class ParquetIntegrationTests(unittest.TestCase):
                    "dt": "2026-11-02T00:02:30Z", "version": "0.5.2.0",
                    "mode": "1v1", "details": {"kind": "heal"},
                    "viewer": {"is_spectator": False, "side": "enemy"}}, "s": {}},
+            {"d": {"matchId": "m-1", "t": 4, "kind": "log", "src": "log",
+                   "id": "opaque-3", "turnNo": 3, "logId": "opaque-3",
+                   "version": "908", "mode": "private-mode-token-42",
+                   "details": {"kind": "unknown"}, "viewer": {"is_spectator": False, "side": "enemy"}}, "s": {}},
             {"d": {"state": {"viewer": {"is_spectator": True, "side": "spectator"},
                              "match": {}, "teams": {}, "me": {},
                              "new_logs": [{"datetime": "2026-11-02T00:03:00Z"}],
@@ -397,13 +401,13 @@ class ParquetIntegrationTests(unittest.TestCase):
                 expected_uncompressed_bytes=expanded, expected_shards=1,
             )
             self.assertEqual(
-                manifest["totals"]["valid_rows"], 4,
+                manifest["totals"]["valid_rows"], 5,
                 msg="totals=" + repr(manifest["totals"]) +
                     " members=" + repr(manifest["members"]) +
                     " malformed=" + (output_dir / "malformed_rows.jsonl").read_text(),
             )
             self.assertEqual(manifest["totals"]["family_counts"],
-                {"matches": 0, "turns": 1, "logs": 2, "raw": 1, "misc": 0})
+                {"matches": 0, "turns": 1, "logs": 3, "raw": 1, "misc": 0})
             turn_context = manifest["families"]["turns"]["field_path_coverage_by_context"][0]
             self.assertEqual((turn_context["perspective"], turn_context["version"], turn_context["match_mode"]),
                              ("unknown", "0.5.2.0", "1v1"))
@@ -413,7 +417,7 @@ class ParquetIntegrationTests(unittest.TestCase):
             self.assertEqual(turn_context["source_path_presence"]["d.src"], 1)
             log_context = manifest["families"]["logs"]["field_path_coverage_by_context"][0]
             self.assertEqual(log_context["perspective"], "player")
-            self.assertEqual(log_context["rows"], 2)
+            self.assertEqual(log_context["rows"], 3)
             self.assertIn("d.details.kind", log_context["field_path_row_presence"])
             self.assertEqual(log_context["field_path_absent_rows"]["d.shape_probe.null_value"], 1)
             value_states = log_context["field_path_value_states"]
@@ -442,6 +446,15 @@ class ParquetIntegrationTests(unittest.TestCase):
             self.assertIn("d.shape_probe.null_value:null:explicit_null=1", report)
             self.assertIn("d.shape_probe.null_value=1", report)
             self.assertNotIn("private-value-never-in-report", report)
+            self.assertNotIn("908", report)
+            self.assertNotIn("private-mode-token-42", report)
+            manifest_text = (output_dir / "manifest.json").read_text()
+            self.assertNotIn("908", manifest_text)
+            self.assertNotIn("private-mode-token-42", manifest_text)
+            self.assertIn("redacted_or_unrecognized", report)
+            self.assertIn("redacted_or_unrecognized", manifest_text)
+            self.assertIn("0.5.2.0", report)
+            self.assertIn("1v1", report)
             self.assertNotIn("m-1", report)
             self.assertNotIn("opaque", report)
 
