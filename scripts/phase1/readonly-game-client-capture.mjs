@@ -1475,7 +1475,7 @@ async function runCapture() {
     generatedAt: new Date().toISOString(),
     repositoryCommit: process.env.GITHUB_SHA,
     workflowRunId: process.env.GITHUB_RUN_ID || null,
-    authorizationScope: 'manual_read_only_authenticated_capture',
+    authorizationScope: 'owner_approved_read_only_authenticated_capture',
     origin: ORIGIN,
     authentication: { attempted: false, succeeded: false },
     battlePageRequested: captureBattlePage,
