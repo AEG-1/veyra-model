@@ -25,13 +25,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-wp-a-privacy-\${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.sha }}
+  group: veyra-wp-a-privacy-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
   audit-raw-parquet-privacy:
     if: >-
-      \${{ github.event_name == 'workflow_run' &&
+      ${{ github.event_name == 'workflow_run' &&
             github.event.workflow_run.name == 'VEYRA Engine validation' &&
             github.event.workflow_run.path == '.github/workflows/engine-validation.yml' &&
             github.event.workflow_run.event == 'push' &&
@@ -51,7 +51,7 @@ jobs:
 
       - name: Verify the exact pinned source run and Parquet artifact exist
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: "47816824681"
         run: |
           set -euo pipefail
@@ -91,23 +91,23 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: veyra-historical-pvp-v1
-          github-token: \${{ github.token }}
-          repository: \${{ github.repository }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
           run-id: 47816824681
-          path: \${{ runner.temp }}/veyra-historical-pvp-v1
+          path: ${{ runner.temp }}/veyra-historical-pvp-v1
 
       - name: Scan all pinned Parquet raw columns for privacy-sensitive fields
         run: |
           set -euo pipefail
           python scripts/historical_pvp_corpus/audit_raw_privacy.py \
-            --artifact-dir "\${{ runner.temp }}/veyra-historical-pvp-v1" \
-            --output "\${{ runner.temp }}/privacy-review.json"
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output "${{ runner.temp }}/privacy-review.json"
 
       - name: Record sanitized scan counts and non-authorization
         env:
-          RECEIPT: \${{ runner.temp }}/privacy-review.json
-          TRIGGER_RUN_ID: \${{ github.event.workflow_run.id }}
-          TRIGGER_HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+          RECEIPT: ${{ runner.temp }}/privacy-review.json
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           test -s "$RECEIPT"
@@ -130,7 +130,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: veyra-historical-pvp-privacy-review
-          path: \${{ runner.temp }}/privacy-review.json
+          path: ${{ runner.temp }}/privacy-review.json
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
