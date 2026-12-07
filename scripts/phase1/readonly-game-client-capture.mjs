@@ -664,8 +664,11 @@ async function runSelfTest() {
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.dispatchOnly, true);
   assert.equal(workflowGate.delegatedMainGate, true);
-  const ownerOnlyGateRemoved = workflowText.replace(/\(\(github\.actor == 'AEG-1'[\s\S]*?inputs\.capture_battle_page != true\)\)/, "github.actor != 'AEG-1'");
-  assert.equal(validateWorkflowGate(ownerOnlyGateRemoved).allow, false, 'workflow must retain the complete one-time delegated gate');
+  const repeatableCollaboratorGate = workflowText.replace(
+    "github.run_number == '1'",
+    "github.run_number == '2'"
+  );
+  assert.equal(validateWorkflowGate(repeatableCollaboratorGate).allow, false, 'workflow must retain the one-time run-number guard');
 
   const ownerMainDispatch = {
     eventName: 'workflow_dispatch',
