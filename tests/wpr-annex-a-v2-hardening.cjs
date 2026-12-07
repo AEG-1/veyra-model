@@ -1024,6 +1024,29 @@ function validateCellEvidence(input) {
   }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
   'a re-signed calibration binding cannot substitute a Plan §7.1 data-manifest identity');
 
+  const rootClusterPairs = calibrationCore.calibrationRootClusterPairs;
+  assert.ok(rootClusterPairs.length >= 2, 'cell binding fixture must contain multiple calibration roots');
+  const forgedCellRootClusterPairs = rootClusterPairs.map((pair, index) => index === 0
+    ? { ...pair, initialStateCluster: rootClusterPairs[1].initialStateCluster }
+    : index === 1
+      ? { ...pair, initialStateCluster: rootClusterPairs[0].initialStateCluster }
+      : pair);
+  const forgedCellBindingCore = {
+    ...calibrationCore,
+    calibrationRootClusterPairs: forgedCellRootClusterPairs
+  };
+  const forgedCellBinding = {
+    ...forgedCellBindingCore,
+    calibration: boundCalibrationArtifact,
+    bindingSha256: digest(forgedCellBindingCore)
+  };
+  assert.throws(() => validateCellEvidence({
+    populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    rows: [validBindingProbe], artifactHashes, calibrationBinding: forgedCellBinding, frozenModel,
+    splitManifest: makeSplitManifest([validBindingProbe]), evaluationManifest
+  }), error => error.code === 'WPR_V2_CALIBRATION_BINDING_MISMATCH',
+  'a re-signed cell binding cannot substitute a different canonical root/cluster assignment from its calibration artifact');
+
   const originalSplit = makeSplitManifest([validBindingProbe]);
   const { sha256: ignoredSplitDigest, ...originalSplitCore } = originalSplit;
   const alteredSplitCore = {

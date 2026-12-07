@@ -62,18 +62,25 @@ non-binary terminal inventory. Hash the canonical split core, including the
 complete artifact bundle and both normalized contract bodies, with
 `finalSplitManifestSha256V2(core)` and include the result as `sha256`.
 
-The §7.2 inverse-cardinality correction is carried by the sole active
-child PR #131. It enforces one exact root hash to one cluster while allowing
-multiple distinct hashes in one shared mirrored/derived ancestry cluster.
-Do not mark §7.2 complete until #131 is integrated on this exact §7.1 base
-and its full exact-head CI passes.
+The §7.2 root/cluster ancestry correction is implemented in child PR #144,
+stacked directly on the frozen Plan 06 parent PR #141. The held-out calibration
+artifact is version 2 and persists a canonical `calibrationRootClusterPairs`
+inventory: every exact root hash maps to exactly one cluster, while multiple
+distinct root hashes may share one independent mirrored/derived-ancestry
+cluster. The mapping is reconstructed and checked at calibration fitting,
+binding verification, cell-evidence validation, and six-cell matrix validation.
+
+Do not mark §7.2 complete until #144 has independent review and is integrated
+into #141 on this exact base, with exact-head repository preflight, modular
+integrity/build, smoke/equivalence, and fail-closed checks passing.
 
 Use `fitWprPopulationCalibration({ model, trainingRollouts,
 calibrationRollouts, domainContract })` for the separate-root binding. The
 calibration rollouts must match the frozen model's policy and simulator identity,
 and neither their cluster IDs nor initial-state hashes may overlap model-training
-roots. The fitted artifact records the held-out calibration rows digest and
-calibration-only root IDs. Do not use the final holdout for calibration fitting.
+roots. The version-2 artifact records the held-out calibration rows digest,
+calibration-only root IDs, and the canonical root-to-cluster pair inventory.
+Do not use the final holdout for calibration fitting.
 
 ## Cell row shape
 
