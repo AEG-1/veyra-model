@@ -767,13 +767,18 @@ function makeModelSelectionEvidence(overrides = {}) {
 
 }
 
+const calibrationRootClusterPairs = calibrationInitialStateHashes.map((initialStateSha256, index) => ({
+  initialStateSha256,
+  initialStateCluster: 'calibration-root-' + index
+})).sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
 const calibrationArtifact = {
   kind: 'cluster_heldout_platt',
-  version: 1,
+  version: 2,
   foldCount: 1,
   trainingClusters: calibrationRootClusters,
   calibrationCount: 20,
   calibrationInitialStateHashes,
+  calibrationRootClusterPairs,
   calibrationRowsSha256: 'a'.repeat(64),
   calibrationOutcomesSha256: 'b'.repeat(64),
   coefficients: { intercept: 0, slope: 1 },
@@ -782,7 +787,7 @@ const calibrationArtifact = {
 };
 function makeCalibrationBinding() {
   const core = {
-    schema: 'veyra.wpr.population_calibration_binding.r419.v3',
+    schema: 'veyra.wpr.population_calibration_binding.r419.v4',
     modelSha256: artifactHashes.wpr,
     trainingRowsSha256: 'e'.repeat(64),
     featureNamesSha256: artifactHashes.featureSchema,
@@ -792,6 +797,7 @@ function makeCalibrationBinding() {
     calibrationRowsSha256: calibrationArtifact.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
+    calibrationRootClusterPairs,
     calibrationSha256: calibrationArtifact.calibrationSha256,
     artifactHashes: { ...artifactHashes },
     populationDomainContract: domainContract,
@@ -823,6 +829,7 @@ function makeCellCalibrationBinding(cellArtifactHashes, cellDomainContract = dom
     calibrationRowsSha256: calibrationBinding.calibrationRowsSha256,
     calibrationInitialStateClusters: calibrationRootClusters,
     calibrationInitialStateHashes,
+    calibrationRootClusterPairs,
     calibrationSha256: cellCalibrationArtifact.calibrationSha256,
     artifactHashes: { ...cellArtifactHashes },
     populationDomainContract: cellDomainContract,
