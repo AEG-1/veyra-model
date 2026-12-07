@@ -373,10 +373,10 @@ export async function verifySingleUseDelegation() {
 
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
-  const dispatchOnly = /^on:\\s*\\n\\s+workflow_dispatch:/m.test(text) &&
-    !/^\\s{2}(?:push|pull_request):/m.test(text);
-  const captureJobGate = text.match(/^\\s{4}if:\\s*.+$/m)?.[0] || '';
-  const authorizedMainGate = /if:\\s*github\\.event_name == 'workflow_dispatch' && github\\.ref == 'refs\\/heads\\/main' && \\(\\(github\\.actor == 'AEG-1' && github\\.triggering_actor == 'AEG-1'\\) \\|\\| \\(\\(github\\.actor == 'WerewuIf' \\|\\| github\\.actor == 'replithater' \\|\\| github\\.actor == 'dusk-wolf'\\) && github\\.triggering_actor == github\\.actor && github\\.run_attempt == 1\\)\\)/m.test(captureJobGate) && captureJobGate.includes('inputs.capture_battle_page != true');
+  const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
+    !/^\s{2}(?:push|pull_request):/m.test(text);
+  const captureJobGate = text.match(/^\s{4}if:\s*.+$/m)?.[0] || '';
+  const authorizedMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && \(\(github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1'\) \|\| \(\(github\.actor == 'WerewuIf' \|\| github\.actor == 'replithater' \|\| github\.actor == 'dusk-wolf'\) && github\.triggering_actor == github\.actor && github\.run_attempt == 1\)\)/m.test(captureJobGate) && captureJobGate.includes('inputs.capture_battle_page != true');
   const oneTimeDelegationCheck =
     text.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
     text.includes('VEYRA_GITHUB_TOKEN: ${{ github.token }}') &&
@@ -385,20 +385,20 @@ export function validateWorkflowGate(workflowText) {
     text.includes('inputs.capture_battle_page != true') &&
     text.includes('github.run_attempt == 1');
   const delegationHistoryPermission =
-    /readonly-capture:[\\s\\S]*?permissions:\\s*\\n\\s+contents:\\s*read\\s*\\n\\s+actions:\\s*read/m.test(text);
+    /readonly-capture:[\s\S]*?permissions:\s*\n\s+contents:\s*read\s*\n\s+actions:\s*read/m.test(text);
   const secretsBoundWithoutEscapes =
     text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
     text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
   const exactPlaywrightPin = text.includes('playwright@1.65.2');
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
-  const actionRefs = [...text.matchAll(/^\\s*uses:\\s*(\\S+)/gm)].map((match) => match[1]);
+  const actionRefs = [...text.matchAll(/^\s*uses:\s*(\S+)/gm)].map((match) => match[1]);
   const immutableActionPins = actionRefs.length === 5 &&
     actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
     actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
     actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
   const checkoutCredentialsNotPersisted =
-    (text.match(/^\\s+persist-credentials:\\s*false\\s*$/gm) || []).length === 2;
+    (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
   return {
     allow: dispatchOnly && authorizedMainGate && oneTimeDelegationCheck &&
       delegationHistoryPermission && secretsBoundWithoutEscapes &&
