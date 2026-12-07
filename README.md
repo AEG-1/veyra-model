@@ -1,6 +1,6 @@
 # VEYRA — decision engine and game-client tooling
 
-VEYRA is being rebaselined around the real controlled-player workflow, current game observability and verifiable decision outcomes.
+VEYRA is now rebaselined around the real controlled-player workflow, current game observability and verifiable decision outcomes.
 
 ## Current plan state
 
