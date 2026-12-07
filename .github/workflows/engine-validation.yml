@@ -87,8 +87,8 @@ jobs:
           const stat = fs.statSync(engine);
           if (stat.size !== manifest.engine.bytes) throw new Error('R508 byte count mismatch');
           if (hash(engine) !== manifest.engine.sha256) throw new Error('R508 SHA-256 mismatch');
-          if (hash('PLAN.md') !== manifest.plan.sha256) throw new Error('Plan 06 SHA-256 mismatch');
-          console.log('R508 and Plan 06 exact identities verified');
+          if (hash('PLAN.md') !== manifest.plan.sha256) throw new Error('active Plan 07 SHA-256 mismatch');
+          console.log('R508 baseline and active Plan 07 identity verified');
           NODE
       - name: Syntax check
         run: node --check Veyra_Headless_Automator_R508.cjs
