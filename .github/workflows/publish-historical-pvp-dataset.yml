@@ -44,6 +44,7 @@ jobs:
           esac
 
       - name: Verify source workflow run identity and conclusion
+        id: verify-source-run
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
@@ -54,6 +55,7 @@ jobs:
             .path == ".github/workflows/engine-validation.yml" and
             (.head_branch | startswith("work/plan07-historical-pvp-workpackage-a"))
           ' >/dev/null
+          echo "head_sha=$(echo "$run_json" | jq -r '.head_sha')" >> "$GITHUB_OUTPUT"
 
       - name: Download completed full-corpus artifact from source run
         uses: actions/download-artifact@v4
@@ -77,6 +79,7 @@ jobs:
             --output "${{ runner.temp }}/historical-pvp-release" \
             --release-tag "$RELEASE_TAG" \
             --source-run-id "$SOURCE_RUN_ID" \
+            --source-run-sha "${{ steps.verify-source-run.outputs.head_sha }}" \
             --max-asset-bytes $((400 * 1024 * 1024))
 
       - name: Refuse to overwrite an existing dataset release
@@ -93,9 +96,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_RUN_SHA: ${{ steps.verify-source-run.outputs.head_sha }}
         run: |
           gh release create "$RELEASE_TAG" \
-            --target "$GITHUB_SHA" \
+            --target "$SOURCE_RUN_SHA" \
             --title "VEYRA historical PvP dataset $RELEASE_TAG" \
             --notes-file "${{ runner.temp }}/historical-pvp-release/README.md"
 
