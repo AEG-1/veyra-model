@@ -230,21 +230,155 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
-export function isAuthorizedCaptureContext({ eventName, actor, triggeringActor, ref } = {}) {
-  return eventName === 'workflow_dispatch' &&
-    actor === 'AEG-1' &&
-    triggeringActor === 'AEG-1' &&
-    ref === 'refs/heads/main';
+const COLLABORATOR_CAPTURE_ACTORS = Object.freeze([
+  'WerewuIf',
+  'replithater',
+  'dusk-wolf'
+]);
+
+export function isAuthorizedCaptureContext({
+  eventName,
+  actor,
+  triggeringActor,
+  ref,
+  runAttempt = 1,
+  priorDelegatedCaptureRuns = 0
+} = {}) {
+  if (eventName !== 'workflow_dispatch' || ref !== 'refs/heads/main') return false;
+
+  // Preserve the existing owner dispatch/rerun path.
+  if (actor === 'AEG-1' && triggeringActor === 'AEG-1') return true;
+
+  // Collaborators may initiate exactly one fresh run. A collaborator cannot
+  // inherit an owner run by rerunning it, rerun their own run, or re-dispatch
+  // after the shared one-time delegation has been consumed.
+  return COLLABORATOR_CAPTURE_ACTORS.includes(actor) &&
+    triggeringActor === actor &&
+    runAttempt === 1 &&
+    priorDelegatedCaptureRuns === 0;
+}
+
+export function isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor } = {}) {
+  if (!COLLABORATOR_CAPTURE_ACTORS.includes(actor) || currentRunId == null || !runsByActor) {
+    return false;
+  }
+
+  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
+    const history = runsByActor[collaborator];
+    if (
+      !history ||
+      !Number.isInteger(history.total_count) ||
+      !Array.isArray(history.workflow_runs)
+    ) {
+      return false;
+    }
+
+    if (collaborator !== actor) {
+      if (history.total_count !== 0 || history.workflow_runs.length !== 0) return false;
+      continue;
+    }
+
+    if (history.total_count !== 1 || history.workflow_runs.length !== 1) return false;
+    const [run] = history.workflow_runs;
+    if (
+      String(run?.id) !== String(currentRunId) ||
+      run?.actor?.login !== actor ||
+      run?.event !== 'workflow_dispatch' ||
+      run?.head_branch !== 'main'
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export async function verifySingleUseDelegation() {
+  const token = process.env.VEYRA_GITHUB_TOKEN;
+  const repository = process.env.GITHUB_REPOSITORY;
+  const apiBase = process.env.GITHUB_API_URL;
+  const actor = process.env.GITHUB_ACTOR;
+  const triggeringActor = process.env.VEYRA_TRIGGERING_ACTOR;
+  const currentRunId = process.env.GITHUB_RUN_ID;
+  const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+  const eventName = process.env.GITHUB_EVENT_NAME;
+  const ref = process.env.GITHUB_REF;
+
+  if (
+    !token ||
+    repository !== 'AEG-1/veyra-model' ||
+    apiBase !== 'https://api.github.com' ||
+    !COLLABORATOR_CAPTURE_ACTORS.includes(actor) ||
+    !currentRunId ||
+    !Number.isInteger(runAttempt) ||
+    !isAuthorizedCaptureContext({
+      eventName,
+      actor,
+      triggeringActor,
+      ref,
+      runAttempt
+    })
+  ) {
+    throw safeFailure('capture_delegation_context_invalid');
+  }
+
+  const endpoint = new URL(
+    '/repos/' + repository + '/actions/workflows/phase1-readonly-client-capture.yml/runs',
+    apiBase
+  );
+  const runsByActor = {};
+
+  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
+    const url = new URL(endpoint);
+    url.searchParams.set('actor', collaborator);
+    url.searchParams.set('event', 'workflow_dispatch');
+    url.searchParams.set('branch', 'main');
+    url.searchParams.set('per_page', '1');
+
+    let response;
+    try {
+      response = await fetch(url, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: 'Bearer ' + token,
+          'X-GitHub-Api-Version': '2022-11-28'
+        }
+      });
+    } catch {
+      throw safeFailure('delegation_history_unavailable');
+    }
+
+    if (!response.ok) throw safeFailure('delegation_history_unavailable');
+
+    try {
+      runsByActor[collaborator] = await response.json();
+    } catch {
+      throw safeFailure('delegation_history_unavailable');
+    }
+  }
+
+  if (!isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor })) {
+    throw safeFailure('one_time_delegation_already_used_or_unverifiable');
+  }
+
+  process.stdout.write('One-time Phase 1 collaborator delegation verified as unused\n');
 }
 
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
     !/^\s{2}(?:push|pull_request):/m.test(text);
-  const ownerMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1' && github\.ref == 'refs\/heads\/main'/m.test(text);
+  const authorizedMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && \(\(github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1'\) \|\| \(\(github\.actor == 'WerewuIf' \|\| github\.actor == 'replithater' \|\| github\.actor == 'dusk-wolf'\) && github\.triggering_actor == github\.actor && github\.run_attempt == 1\)\)/m.test(text);
+  const oneTimeDelegationCheck =
+    text.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
+    text.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
+    text.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}') &&
+    text.includes('GITHUB_RUN_ATTEMPT');
+  const delegationHistoryPermission =
+    /readonly-capture:[\s\S]*?permissions:\s*\n\s+contents:\s*read\s*\n\s+actions:\s*read/m.test(text);
   const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
   const exactPlaywrightPin = text.includes('playwright@1.65.2');
   const oneDayRetention = text.includes('retention-days: 1');
   const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
@@ -256,11 +390,14 @@ export function validateWorkflowGate(workflowText) {
   const checkoutCredentialsNotPersisted =
     (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
   return {
-    allow: dispatchOnly && ownerMainGate && secretsBoundWithoutEscapes &&
+    allow: dispatchOnly && authorizedMainGate && oneTimeDelegationCheck &&
+      delegationHistoryPermission && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     dispatchOnly,
-    ownerMainGate,
+    authorizedMainGate,
+    oneTimeDelegationCheck,
+    delegationHistoryPermission,
     secretsBoundWithoutEscapes,
     exactPlaywrightPin,
     oneDayRetention,
@@ -648,9 +785,9 @@ async function runSelfTest() {
   const workflowGate = validateWorkflowGate(workflowText);
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.dispatchOnly, true);
-  assert.equal(workflowGate.ownerMainGate, true);
-  const rerunnableByCollaborator = workflowText.replace(" && github.triggering_actor == 'AEG-1'", '');
-  assert.equal(validateWorkflowGate(rerunnableByCollaborator).allow, false, 'credentialed workflow must reject reruns initiated by collaborators');
+  assert.equal(workflowGate.authorizedMainGate, true);
+  assert.equal(workflowGate.oneTimeDelegationCheck, true);
+  assert.equal(workflowGate.delegationHistoryPermission, true);
 
   const ownerMainDispatch = {
     eventName: 'workflow_dispatch',
@@ -661,17 +798,43 @@ async function runSelfTest() {
   assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    actor: 'collaborator',
-    triggeringActor: 'collaborator'
-  }), false, 'non-owner dispatch must be denied');
+    runAttempt: 3
+  }), true, 'owner rerun of owner-originated run must remain allowed');
+
+  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
+    assert.equal(isAuthorizedCaptureContext({
+      ...ownerMainDispatch,
+      actor: collaborator,
+      triggeringActor: collaborator
+    }), true, 'first collaborator dispatch must be allowed for ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...ownerMainDispatch,
+      actor: collaborator,
+      triggeringActor: collaborator,
+      runAttempt: 2
+    }), false, 'collaborator rerun must be denied for ' + collaborator);
+    assert.equal(isAuthorizedCaptureContext({
+      ...ownerMainDispatch,
+      actor: collaborator,
+      triggeringActor: collaborator,
+      priorDelegatedCaptureRuns: 1
+    }), false, 'a second delegated capture must be denied for ' + collaborator);
+  }
+
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'collaborator'
+    actor: 'unknown-collaborator',
+    triggeringActor: 'unknown-collaborator'
+  }), false, 'unlisted collaborators must be denied');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    triggeringActor: 'replithater'
   }), false, 'collaborator rerun of owner-originated run must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
+    actor: 'replithater',
     triggeringActor: 'AEG-1'
-  }), true, 'owner rerun of owner-originated run must be allowed');
+  }), false, 'owner rerun of collaborator-originated run must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
     ref: 'refs/heads/work/unreviewed'
@@ -680,6 +843,70 @@ async function runSelfTest() {
     ...ownerMainDispatch,
     eventName: 'push'
   }), false, 'non-dispatch events must be denied');
+
+  const freshDelegationHistory = {
+    WerewuIf: {
+      total_count: 1,
+      workflow_runs: [{ id: 9001, actor: { login: 'WerewuIf' }, event: 'workflow_dispatch', head_branch: 'main' }]
+    },
+    replithater: { total_count: 0, workflow_runs: [] },
+    'dusk-wolf': { total_count: 0, workflow_runs: [] }
+  };
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'WerewuIf',
+    currentRunId: 9001,
+    runsByActor: freshDelegationHistory
+  }), true, 'the only matching collaborator run must be the current run');
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'replithater',
+    currentRunId: 9002,
+    runsByActor: {
+      ...freshDelegationHistory,
+      replithater: {
+        total_count: 1,
+        workflow_runs: [{ id: 9002, actor: { login: 'replithater' }, event: 'workflow_dispatch', head_branch: 'main' }]
+      }
+    }
+  }), false, 'a prior collaborator dispatch must consume the shared delegation');
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'WerewuIf',
+    currentRunId: 9001,
+    runsByActor: {
+      ...freshDelegationHistory,
+      'dusk-wolf': {
+        total_count: 1,
+        workflow_runs: [{ id: 8999, actor: { login: 'dusk-wolf' }, event: 'workflow_dispatch', head_branch: 'main' }]
+      }
+    }
+  }), false, 'a different collaborator cannot reuse an already-consumed delegation');
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'WerewuIf',
+    currentRunId: 9001,
+    runsByActor: { ...freshDelegationHistory, replithater: undefined }
+  }), false, 'missing workflow history must fail closed');
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'WerewuIf',
+    currentRunId: 9001,
+    runsByActor: {
+      ...freshDelegationHistory,
+      WerewuIf: {
+        total_count: 1,
+        workflow_runs: [{ id: 9001, actor: { login: 'WerewuIf' }, event: 'workflow_dispatch', head_branch: 'work/unreviewed' }]
+      }
+    }
+  }), false, 'the current run must be a main-branch dispatch by the collaborator');
+
+  const bypassedTriggerGate = workflowText.replace(
+    'github.triggering_actor == github.actor && github.run_attempt == 1',
+    'github.run_attempt == 1'
+  );
+  assert.equal(validateWorkflowGate(bypassedTriggerGate).allow, false, 'collaborator runs must bind original and triggering actors');
+  const removedDelegationCheck = workflowText.replace(
+    'node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation',
+    'node scripts/phase1/readonly-game-client-capture.mjs'
+  );
+  assert.equal(validateWorkflowGate(removedDelegationCheck).allow, false, 'collaborator dispatch must enforce the shared one-time allowance');
+
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
   assert.equal(workflowGate.oneDayRetention, true);
@@ -1221,7 +1448,11 @@ async function runCapture() {
 const directExecution = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (directExecution) {
   const mode = process.argv[2];
-  const task = mode === '--self-test' ? runSelfTest() : runCapture();
+  const task = mode === '--self-test'
+    ? runSelfTest()
+    : mode === '--check-one-time-delegation'
+      ? verifySingleUseDelegation()
+      : runCapture();
   task.catch((error) => {
     const code = /^[a-z0-9_]+$/.test(error?.code || '') ? error.code : 'capture_failed';
     process.stderr.write('Phase 1 read-only capture failed: ' + code + '\n');
