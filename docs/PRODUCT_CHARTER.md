@@ -1,6 +1,6 @@
 # VEYRA product charter — Phase 0 decision record
 
-<badge>Draft — owner decisions pending</badge>
+**DRAFT — OWNER DECISIONS PENDING**
 
 **Status:** INCOMPLETE. This document is a working decision record for Plan 07 Phase 0. It is not an approved product charter, does not choose defaults, and does not authorize implementation outside the active phase.
 
