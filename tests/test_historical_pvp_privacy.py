@@ -215,6 +215,51 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
             )
 
+    def test_classifies_actor_target_turn_and_unit_identifiers_without_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "combat_log",
+                "d": {
+                    "details": {
+                        "actor": {"key": "actor-secret-key", "name": "PrivateActorName"},
+                        "target": {"key": "target-secret-key", "name": "PrivateTargetName"},
+                    },
+                    "turn": {"key": "turn-secret-key", "username": "PrivateTurnUser"},
+                    "units": [{"key": "unit-secret-key", "name": "PrivateUnitName"}],
+                    "teams": {
+                        "ally": {
+                            "players_by_num": {
+                                "PrivateRosterMapName": {
+                                    "key": "roster-secret-key",
+                                    "username": "PrivateRosterUser",
+                                }
+                            }
+                        }
+                    },
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertGreater(result["identifier_or_participant_occurrences"], 0)
+            for category in (
+                "participant_identifier", "participant_label_or_identifier",
+                "identifier_field",
+            ):
+                self.assertIn(category, receipt)
+            for forbidden in (
+                "actor-secret-key", "target-secret-key", "PrivateActorName",
+                "PrivateTargetName", "turn-secret-key", "PrivateTurnUser",
+                "unit-secret-key", "PrivateUnitName", "PrivateRosterMapName",
+                "roster-secret-key", "PrivateRosterUser",
+            ):
+                self.assertNotIn(forbidden, receipt)
+            self.assertIn("d.details.actor.key", receipt)
+            self.assertIn("d.details.target.name", receipt)
+            self.assertIn("d.turn.key", receipt)
+            self.assertIn("d.units[].key", receipt)
+
     def test_detects_standalone_text_secret_assignment(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = {
