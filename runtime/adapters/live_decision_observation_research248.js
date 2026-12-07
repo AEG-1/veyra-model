@@ -10,7 +10,8 @@
  * never promotes exchange-scoped formula values into current combat stats.
  */
 
-const { normalizeGameClientBattleState } = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const { normalizeGameClientBattleState, resolveGameClientMatchIdentityResearch244 } = GameClientStateR244;
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 
 function fail(code, message, details = {}) {
@@ -24,13 +25,19 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function requireMatchId(payload) {
-  const raw = payload?.season_match?.id ?? payload?.match_id ?? payload?.match?.match_id;
-  const matchId = Number(raw);
-  if (!Number.isSafeInteger(matchId) || matchId <= 0) {
-    fail('R248_MATCH_ID_REQUIRED', 'season_match.id or match_id must be a positive safe integer', { value: raw ?? null });
+function requireMatchIdentity(payload, expectedMatchId = null) {
+  try {
+    return resolveGameClientMatchIdentityResearch244(payload, { expectedMatchId });
+  } catch (error) {
+    const codes = {
+      GAME_CLIENT_MATCH_IDENTITY_INVALID: 'R248_MATCH_ID_INVALID',
+      GAME_CLIENT_MATCH_IDENTITY_REQUIRED: 'R248_MATCH_ID_REQUIRED',
+      GAME_CLIENT_MATCH_IDENTITY_CONFLICT: 'R248_MATCH_ID_CONFLICT',
+      GAME_CLIENT_MATCH_IDENTITY_MISMATCH: 'R248_MATCH_ID_MISMATCH'
+    };
+    if (codes[error && error.code]) error.code = codes[error.code];
+    throw error;
   }
-  return matchId;
 }
 
 function optionalNonNegative(value, path) {
@@ -73,12 +80,8 @@ function buildLiveDecisionObservationResearch248(payload, {
 } = {}) {
   if (!isRecord(payload)) fail('R248_STATE_PAYLOAD_REQUIRED', 'payload must be the current pvp_battle_state response');
   const requestCursor = requireSinceLogId(sinceLogId);
-  const matchId = requireMatchId(payload);
-  if (expectedMatchId != null && String(matchId) !== String(expectedMatchId)) {
-    fail('R248_MATCH_ID_MISMATCH', 'current state response does not belong to expected match', {
-      expectedMatchId: String(expectedMatchId), actualMatchId: String(matchId)
-    });
-  }
+  const matchIdentity = requireMatchIdentity(payload, expectedMatchId);
+  const matchId = matchIdentity.matchId;
 
   const state = normalizeGameClientBattleState(payload, {
     myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle
@@ -224,6 +227,7 @@ function buildLiveDecisionObservationResearch248(payload, {
     schemaVersion: '1.0.0',
     source: 'shared_live_decision_observation_research248',
     matchId,
+    matchIdentity,
     currentObservation: {
       turnNo: state.match.turnNo,
       lastLogId: eventEvidence.lastLogId,
