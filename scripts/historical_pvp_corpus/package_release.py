@@ -63,8 +63,8 @@ def verify_acceptance_receipt(issue: dict[str, Any], *, source_run_id: int,
     ):
         if not re.fullmatch(r"[0-9a-f]{64}", value or ""):
             raise ValueError(f"Acceptance receipt {name} SHA-256 is invalid")
-    if not isinstance(issue, dict) or issue.get("state") != "closed":
-        raise ValueError("Work Package A Issue #148 must be closed before publication")
+    if not isinstance(issue, dict) or issue.get("number") != 148 or issue.get("state") != "closed":
+        raise ValueError("Work Package A Issue #148 must be the closed acceptance issue before publication")
     body = issue.get("body")
     if not isinstance(body, str):
         raise ValueError("Work Package A acceptance issue body is missing")
