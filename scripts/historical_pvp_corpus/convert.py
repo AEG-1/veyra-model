@@ -80,14 +80,14 @@ SAFE_PERSPECTIVE_ROLE_VALUES = SAFE_PERSPECTIVE_SIDE_VALUES | frozenset({
     "attacking_player", "defending_player",
 })
 PERSPECTIVE_VALUE_PATHS = frozenset(PERSPECTIVE_PATHS)
-SAFE_VERSION_RE = re.compile(r"^v?\\d{1,4}(?:\\.\\d{1,4}){1,3}$", re.IGNORECASE)
+SAFE_VERSION_RE = re.compile(r"^v?\d{1,4}(?:\.\d{1,4}){1,3}$", re.IGNORECASE)
 SAFE_MATCH_MODE_VALUES = frozenset({
     "1v1", "2v2", "3v3", "4v4", "5v5",
     "solo", "duo", "team", "party", "ranked", "casual",
     "practice", "pvp", "pve", "tournament", "arena", "custom",
 })
 DYNAMIC_IDENTIFIER_RE = re.compile(
-    r"^(?:\d{6,}|[0-9a-fA-F-]{24,}|(?:user|account|player|enemy|ally|attacker|defender)[:_-].+)$",
+    r"^(?:\d{6,}|[0-9a-fA-F-]{24,}|(?:user|account|player|enemy|ally|attacker|defender)[:_-].+|(?:match|turn|team|room|session)[:_-](?:\d{3,}|[0-9a-fA-F-]{12,}))$",
     re.IGNORECASE,
 )
 
