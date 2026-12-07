@@ -37,6 +37,7 @@ function fixture() {
 
 function run() {
   const { root, plan, predecessor } = fixture();
+  let outsideRoot;
   try {
     const valid = verifySourceIntegrity(root);
     assert.deepEqual(valid.failures, []);
@@ -60,8 +61,22 @@ function run() {
     result = verifySourceIntegrity(root);
     assert.ok(result.failures.some(row => row.id === '../PLAN.md'
       && row.reason === 'invalid_repository_relative_path'));
+
+    // A lexically contained symlink must not permit reading an external file.
+    outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-plan-'));
+    const externalPlan = '# External plan fixture\\n';
+    const externalFile = path.join(outsideRoot, 'PLAN.md');
+    fs.writeFileSync(externalFile, externalPlan);
+    fs.symlinkSync(externalFile, path.join(root, 'external-plan.md'));
+    manifest.plan.path = 'external-plan.md';
+    manifest.plan.sha256 = digest(externalPlan);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    result = verifySourceIntegrity(root);
+    assert.ok(result.failures.some(row => row.id === 'external-plan.md'
+      && row.reason === 'invalid_repository_relative_path'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    if (outsideRoot) fs.rmSync(outsideRoot, { recursive: true, force: true });
   }
   process.stdout.write('Plan identity integrity contract tests passed\n');
 }
