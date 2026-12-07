@@ -55,11 +55,11 @@ def validate_corpus(root: Path) -> tuple[dict[str, Any], str]:
         raise ValueError("Full-corpus row/family inventory is missing")
     if sum(counts.values()) != rows:
         raise ValueError("Family counts do not sum to total valid rows")
+    if counts["misc"] == rows:
+        raise ValueError("Rejecting all-misc classification; schema acceptance has failed")
     for family in ("matches", "turns", "logs", "raw"):
         if counts.get(family, 0) <= 0:
             raise ValueError(f"Real-corpus {family} classification is zero")
-    if counts["misc"] == rows:
-        raise ValueError("Rejecting all-misc classification; schema acceptance has failed")
 
     stats = manifest.get("families", {})
     if any(stats.get(f, {}).get("rows") != counts[f] for f in FAMILIES):
@@ -201,11 +201,6 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
                            "family": family, "bytes": part["bytes"], "sha256": part["sha256"],
                            "rows": part["rows"]})
 
-    metadata = (
-        (manifest["parquet"]["matches"].get("unused", ""), None),
-        (manifest["coverage_report"]["path"], "coverage_report"),
-        (manifest["malformed_rows_file"]["path"], "malformed_rows"),
-    )
     # The original parser manifest is copied after the packaging manifest is constructed.
     metadata_files = [
         ("manifest.json", "parser_manifest"),
