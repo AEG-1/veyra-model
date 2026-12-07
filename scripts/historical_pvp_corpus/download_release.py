@@ -22,7 +22,7 @@ SHA1_PATTERN = re.compile(r"[0-9a-f]{40}")
 TAG_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,80}")
 PINNED_SOURCE_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 SOURCE_WORKFLOW_PATH = ".github/workflows/engine-validation.yml"
-ALLOWED_SOURCE_BRANCH_PREFIX = "work/plan07-historical-pvp-workpackage-a"
+ALLOWED_SOURCE_BRANCH = "work/plan07-historical-pvp-workpackage-a"
 ALLOWED_REDIRECT_HOSTS = {
     "api.github.com",
     "github.com",
@@ -205,13 +205,7 @@ def validate_source_run(run: Any, distribution: dict[str, Any]) -> dict[str, Any
         or run.get("head_sha") != head_sha
         or run.get("path") != SOURCE_WORKFLOW_PATH
         or run.get("event") not in {"push", "workflow_dispatch"}
-        or not (
-            run.get("head_branch") == "main"
-            or (
-                isinstance(run.get("head_branch"), str)
-                and run["head_branch"].startswith(ALLOWED_SOURCE_BRANCH_PREFIX)
-            )
-        )
+        or run.get("head_branch") not in {"main", ALLOWED_SOURCE_BRANCH}
     ):
         raise ValueError("source workflow run does not match the guarded publisher identity")
     return run
