@@ -553,11 +553,11 @@ async function runSelfTest() {
   assert.equal(validateWorkflowGate(userSecret).allow,false);
   const passwordSecret=workflowText.replace('          VEYRA_CAPTURE_DIR:','          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}\n          VEYRA_CAPTURE_DIR:');
   assert.equal(validateWorkflowGate(passwordSecret).allow,false);
-  const genericSecret=workflowText.replace('          VEYRA_CAPTURE_DIR:','          UNREVIEWED_CAPTURE_TOKEN: ${{ secrets.UNREVIEWED_CAPTURE_TOKEN }}\\n          VEYRA_CAPTURE_DIR:');
+  const genericSecret=workflowText.replace('          VEYRA_CAPTURE_DIR:','          UNREVIEWED_CAPTURE_TOKEN: ${{ secrets.UNREVIEWED_CAPTURE_TOKEN }}\n          VEYRA_CAPTURE_DIR:');
   assert.equal(validateWorkflowGate(genericSecret).allow,false);
   const blankSeparatedDispatchInput=workflowText.replace(
-    '  workflow_dispatch:\\n\\npermissions:',
-    '  workflow_dispatch:\\n\\n    inputs:\\n      diagnostic_label:\\n        required: false\\n\\npermissions:'
+    '  workflow_dispatch:\n\npermissions:',
+    '  workflow_dispatch:\n\n    inputs:\n      diagnostic_label:\n        required: false\n\npermissions:'
   );
   assert.equal(validateWorkflowGate(blankSeparatedDispatchInput).allow,false);
   assert.equal(validateWorkflowGate(workflowText.replace('  workflow_dispatch:','  workflow_dispatch:\n    inputs:\n      capture_mode: pre_auth_lobby_probe')).allow,false);
