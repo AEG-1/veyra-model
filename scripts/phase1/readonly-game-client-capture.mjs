@@ -46,6 +46,8 @@ const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|creat
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
+const MAX_ARRAY_ITEMS = 100;
+const MAX_SHAPE_NODES = 2000;
 
 const SAFE_SCHEMA_KEYS = new Set([
   'data', 'state', 'result', 'response', 'success', 'error', 'reason',
@@ -296,48 +298,66 @@ function costClass(value) {
 }
 
 export function summarizeJsonShape(value) {
-  const paths = [];
+  const paths = new Set();
+  let nodesVisited = 0;
+
+  function addPath(entry) {
+    if (!paths.has(entry) && paths.size < MAX_SHAPE_PATHS) paths.add(entry);
+  }
 
   function visit(current, currentPath, depth) {
-    if (paths.length >= MAX_SHAPE_PATHS) return;
+    if (paths.size >= MAX_SHAPE_PATHS || nodesVisited >= MAX_SHAPE_NODES) return;
+    nodesVisited += 1;
+
     if (depth < 0) {
-      paths.push(currentPath + ':depth_limited');
+      addPath(currentPath + ':depth_limited');
       return;
     }
 
     if (Array.isArray(current)) {
-      paths.push(currentPath + ':array');
-      if (current.length > 0) visit(current[0], currentPath + '[]', depth - 1);
-      else paths.push(currentPath + '[]:empty');
+      addPath(currentPath + ':array');
+      if (current.length === 0) {
+        addPath(currentPath + '[]:empty');
+      } else {
+        const sampledItems = Math.min(current.length, MAX_ARRAY_ITEMS);
+        for (let index = 0; index < sampledItems; index += 1) {
+          if (paths.size >= MAX_SHAPE_PATHS || nodesVisited >= MAX_SHAPE_NODES) break;
+          visit(current[index], currentPath + '[]', depth - 1);
+        }
+        if (current.length > sampledItems) {
+          addPath(currentPath + '[]:sample_truncated_after_' + MAX_ARRAY_ITEMS);
+        }
+        if (nodesVisited >= MAX_SHAPE_NODES) addPath('$:node_sample_truncated');
+      }
       return;
     }
 
     if (current !== null && typeof current === 'object') {
       const entries = Object.entries(current);
-      if (entries.length === 0) paths.push(currentPath + ':empty_object');
+      if (entries.length === 0) addPath(currentPath + ':empty_object');
       for (const [rawKey, child] of entries) {
+        if (paths.size >= MAX_SHAPE_PATHS || nodesVisited >= MAX_SHAPE_NODES) break;
         const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
         const childPath = currentPath ? currentPath + '.' + key : key;
-        paths.push(childPath + ':' + typeName(child));
+        addPath(childPath + ':' + typeName(child));
         if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) {
-          paths.push(childPath + ':class=' + costClass(child));
+          addPath(childPath + ':class=' + costClass(child));
         }
         if (child !== null && typeof child === 'object') visit(child, childPath, depth - 1);
-        if (paths.length >= MAX_SHAPE_PATHS) break;
       }
+      if (nodesVisited >= MAX_SHAPE_NODES) addPath('$:node_sample_truncated');
       return;
     }
 
-    paths.push(currentPath + ':' + typeName(current));
+    addPath(currentPath + ':' + typeName(current));
     if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(currentPath.split('.').at(-1) || '')) {
-      paths.push(currentPath + ':class=' + costClass(current));
+      addPath(currentPath + ':class=' + costClass(current));
     }
   }
 
   visit(value, '$', 6);
-  return [...new Set(paths)].slice(0, MAX_SHAPE_PATHS);
+  return [...paths];
 }
-
 export function detectScriptSignals(source) {
   const text = String(source);
   return {
@@ -873,6 +893,32 @@ async function runSelfTest() {
   assert.ok(shape.includes('$.me.skills[].cost:class=explicit_zero'));
   assert.ok(shape.includes('$.match.resource_cost:class=null'));
   assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this|players_by_num/.test(entry)));
+
+  const mixedArrayShape = summarizeJsonShape({
+    me: {
+      skills: [
+        { id: 1, name: 'first-skill' },
+        { id: 2, cost: 0, target: 'second-target' }
+      ]
+    },
+    players: [
+      { user_id: 111, name: 'first-player' },
+      { user_id: 222, side: 'second-side', is_party_leader: true }
+    ]
+  });
+  assert.ok(mixedArrayShape.includes('$.me.skills[].cost:number'), 'later skill entries must contribute schema paths');
+  assert.ok(mixedArrayShape.includes('$.me.skills[].cost:class=explicit_zero'), 'later entries must preserve cost classes');
+  assert.ok(mixedArrayShape.includes('$.players[].side:string'), 'later player entries must contribute schema paths');
+  assert.ok(mixedArrayShape.includes('$.players[].is_party_leader:boolean'), 'later player entries must contribute role flags');
+  assert.ok(!mixedArrayShape.some((entry) => /111|222|first-skill|second-target|first-player|second-side/.test(entry)), 'array schema union must not retain values');
+
+  const boundedArrayShape = summarizeJsonShape({
+    players: Array.from({ length: 101 }, (_, index) => index === 100
+      ? { id: index, side: 'outside-sample' }
+      : { id: index })
+  });
+  assert.ok(boundedArrayShape.includes('$.players[]:sample_truncated_after_100'), 'array sample truncation must be explicit');
+  assert.ok(!boundedArrayShape.includes('$.players[].side:string'), 'items beyond the bounded sample must not be traversed');
 
   const signals = detectScriptSignals(
     'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
