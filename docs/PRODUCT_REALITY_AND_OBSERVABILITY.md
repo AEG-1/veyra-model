@@ -46,10 +46,10 @@ Capture uses one same-origin sign-in POST. After login, all capture requests are
 
 A visible UI control, modeled adapter or source code does not prove server acceptance. Correlate exact requests with explicit server responses and subsequent state/log transitions. Ambiguous outcomes require a fresh-state reconciliation before any separate live runtime decision.
 
-## 5. Active organization
+## 5. Persistent team and active collaboration
 
-- WerewuIf: match/log analysis in PR #248.
-- replithater: turns/raw/misc analysis in Issue #252.
-- dusk-wolf: authenticated source capture in #152 and parallel Actions orchestration in #254.
-- Independent Parquet jobs run concurrently, with <=15-minute timeouts and selective retries. Source capture runs as a separate concurrent workflow.
-- The privacy scan receipt reports personal-data-like and participant/identifier field patterns and does not authorize publication of raw data. That publication warning does not block internal aggregate analysis.
+WerewuIf, replithater and dusk-wolf are persistent research/engineering agents with different areas of strongest context, not exclusive scopes. All can investigate, implement, test, review and help across match/logs, turns/state, current-client capture, automation and integration. Current threads are PR #248 and Issues #148/#152/#252/#254; these organize work but do not restrict who can contribute. Completing one deliverable does not end an agent's role: agents continue into the next valuable research or engineering gap and proactively help anyone who is blocked.
+
+The <=15-minute timeout applies only to individual automated Actions jobs, not workers or research. Independent machine jobs run concurrently with selective retries. Source capture remains a separate concurrent workflow.
+
+The privacy scan receipt reports personal-data-like and participant/identifier field patterns and does not authorize publication of raw data. That publication warning does not block internal aggregate analysis.
