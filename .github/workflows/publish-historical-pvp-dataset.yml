@@ -46,6 +46,7 @@ jobs:
           run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")"
           echo "$run_json" | jq -e '
             .conclusion == "success" and
+            (.event == "push" or .event == "workflow_dispatch") and
             .path == ".github/workflows/engine-validation.yml" and
             (.head_branch == "main" or (.head_branch | startswith("work/plan07-historical-pvp-workpackage-a")))
           ' >/dev/null
