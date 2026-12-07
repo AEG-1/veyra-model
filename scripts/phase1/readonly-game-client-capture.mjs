@@ -144,6 +144,66 @@ export function classifyRequestPolicy({
   return { allow: false, reason: 'non_read_method' };
 }
 
+async function isPerceptiblyVisible(locator) {
+  if (!(await locator.isVisible())) return false;
+  return locator.evaluate((element) => {
+    // Playwright's isVisible() intentionally ignores opacity. Walk the element
+    // and its ancestors (including open-shadow hosts) so opacity-zero wrappers
+    // cannot make inactive sign-in forms or controls look selectable.
+    let current = element;
+    while (current) {
+      if (current.nodeType === 1) {
+        const opacity = Number.parseFloat(window.getComputedStyle(current).opacity);
+        if (Number.isFinite(opacity) && opacity <= 0) return false;
+      }
+      const root = current.getRootNode?.();
+      current = current.parentElement || root?.host || null;
+    }
+    return element.getClientRects().length > 0;
+  });
+}
+
+async function visibleLocatorMatches(locator) {
+  const count = await locator.count();
+  const visible = [];
+  for (let index = 0; index < count; index += 1) {
+    const item = locator.nth(index);
+    if (await isPerceptiblyVisible(item)) visible.push(item);
+  }
+  return visible;
+}
+
+/**
+ * Enumerate only visible sign-in forms and controls. Hidden password forms
+ * (for example, recovery dialogs or inactive responsive templates) must not
+ * make the real sign-in form ambiguous. Multiple visible password forms still
+ * fail closed; the collector never guesses which one should receive credentials.
+ */
+export async function collectVisibleSignInFormCandidates(page) {
+  const forms = page.locator('form');
+  const formCount = await forms.count();
+  const candidates = [];
+
+  for (let formIndex = 0; formIndex < formCount; formIndex += 1) {
+    const form = forms.nth(formIndex);
+    if (!(await isPerceptiblyVisible(form))) continue;
+
+    const passwordCount = (await visibleLocatorMatches(form.locator(PASSWORD_INPUT_SELECTOR))).length;
+    if (passwordCount === 0) continue;
+    const identityCount = (await visibleLocatorMatches(form.locator(IDENTITY_INPUT_SELECTOR))).length;
+    const submitCount = (await visibleLocatorMatches(form.locator(SUBMIT_CONTROL_SELECTOR))).length;
+    candidates.push({
+      formIndex,
+      passwordCount,
+      identityCount,
+      submitCount,
+      method: ((await form.getAttribute('method')) || 'GET').toUpperCase()
+    });
+  }
+
+  return candidates;
+}
+
 export function validateSignInFormCandidates(candidates) {
   if (!Array.isArray(candidates) || candidates.length !== 1) {
     return { allow: false, reason: 'ambiguous_sign_in_form' };
@@ -582,8 +642,15 @@ export async function runLocalTransportIntegrationTest() {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       response.end(
         '<html><head><script>' + firstPageProbe + '</script></head><body>' +
+        '<form method="post" action="/signin.php" style="display:none">' +
+        '<input name="username"><input type="password" name="password"></form>' +
+        '<div style="opacity:0"><form method="post" action="/signin.php">' +
+        '<input name="username"><input type="password" name="password"></form></div>' +
         '<form method="post" action="/signin.php"><input name="scenario" value="normal">' +
-        '<input name="username"><input type="password" name="password">' +
+        '<div style="opacity:0"><input name="username"></div><input name="username">' +
+        '<div style="opacity:0"><input type="password" name="password"></div>' +
+        '<input type="password" name="password"><div style="opacity:0">' +
+        '<button type="submit">Transparent submit decoy</button></div>' +
         '<button type="submit">Sign in</button></form></body></html>'
       );
       return;
@@ -746,9 +813,24 @@ export async function runLocalTransportIntegrationTest() {
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
     assert.equal(externalObserved.requests, 0,
       'the first inline page script beacon probe must not reach the external fixture server');
-    await normal.page.locator('input[name="username"]').fill('fixture-user');
-    await normal.page.locator('input[name="password"]').fill('fixture-password');
-    await normal.page.locator('button[type="submit"]').click();
+    const visibleCandidates = await collectVisibleSignInFormCandidates(normal.page);
+    const visibleFormGate = validateSignInFormCandidates(visibleCandidates);
+    assert.equal(visibleFormGate.allow, true, 'a hidden password form must not make the visible sign-in form ambiguous');
+    assert.equal(visibleCandidates.length, 1);
+    assert.equal(visibleCandidates[0].formIndex, 2, 'the truly visible form index must be retained after hidden and transparent decoys');
+    assert.equal(visibleCandidates[0].identityCount, 1, 'opacity-zero identity controls must not be selectable');
+    assert.equal(visibleCandidates[0].passwordCount, 1, 'opacity-zero password controls must not be selectable');
+    assert.equal(visibleCandidates[0].submitCount, 1, 'opacity-zero submit controls must not be selectable');
+    const visibleLoginForm = normal.page.locator('form').nth(visibleCandidates[0].formIndex);
+    const visibleIdentity = await visibleLocatorMatches(visibleLoginForm.locator('input[name="username"]'));
+    const visiblePassword = await visibleLocatorMatches(visibleLoginForm.locator('input[name="password"]'));
+    const visibleSubmit = await visibleLocatorMatches(visibleLoginForm.locator('button[type="submit"]'));
+    assert.equal(visibleIdentity.length, 1);
+    assert.equal(visiblePassword.length, 1);
+    assert.equal(visibleSubmit.length, 1);
+    await visibleIdentity[0].fill('fixture-user');
+    await visiblePassword[0].fill('fixture-password');
+    await visibleSubmit[0].click();
     await normal.page.waitForLoadState('domcontentloaded').catch(() => {});
 
     assert.equal(observed.normalLoginPosts, 1, 'the local sign-in POST should be sent exactly once');
@@ -778,6 +860,19 @@ export async function runLocalTransportIntegrationTest() {
       await fixture.context.close();
     }
     assert.equal(observed.externalRedirectPosts, 3);
+
+    const ambiguousForms = await createFixtureContext();
+    await ambiguousForms.page.setContent(
+      '<html><body>' +
+      '<form method="post" action="/signin.php"><input name="username"><input type="password" name="password"></form>' +
+      '<form method="post" action="/signin.php"><input name="email"><input type="password" name="password"></form>' +
+      '</body></html>'
+    );
+    const ambiguousCandidates = await collectVisibleSignInFormCandidates(ambiguousForms.page);
+    assert.equal(ambiguousCandidates.length, 2, 'two visible password forms must both be considered');
+    assert.equal(validateSignInFormCandidates(ambiguousCandidates).reason, 'ambiguous_sign_in_form',
+      'the collector must keep failing closed when multiple visible sign-in forms exist');
+    await ambiguousForms.context.close();
 
     const alternateTransportFixture = await createFixtureContext();
     const externalRequestsBeforeTransportProbe = externalObserved.requests;
@@ -1516,20 +1611,12 @@ async function runCapture() {
       throw safeFailure('page_transport_guard_not_active');
     }
 
-    const formCandidates = await page.locator('form').evaluateAll((forms) =>
-      forms.map((form) => ({
-        passwordCount: form.querySelectorAll('input[type="password"]').length,
-        identityCount: form.querySelectorAll("input[type='email'], input[name='email'], input[name='username'], input[type='text']").length,
-        submitCount: form.querySelectorAll("button[type='submit'], input[type='submit']").length,
-        method: (form.getAttribute('method') || 'GET').toUpperCase(),
-        action: form.getAttribute('action')
-      })).filter((candidate) => candidate.passwordCount > 0)
-    );
+    const formCandidates = await collectVisibleSignInFormCandidates(page);
     const formGate = validateSignInFormCandidates(formCandidates);
     if (!formGate.allow) throw safeFailure(formGate.reason);
 
-    const loginForm = page.locator('form').filter({ has: page.locator(PASSWORD_INPUT_SELECTOR) });
-    if (await loginForm.count() !== 1) throw safeFailure('ambiguous_sign_in_form');
+    const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
+    if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
 
     const method = ((await loginForm.getAttribute('method')) || 'get').trim().toUpperCase();
     if (method !== 'POST') throw safeFailure('sign_in_form_not_post');
@@ -1545,22 +1632,21 @@ async function runCapture() {
     }
     authPostPath = actionUrl.pathname;
 
-    const identityInput = loginForm.locator(IDENTITY_INPUT_SELECTOR);
-    const passwordInput = loginForm.locator(PASSWORD_INPUT_SELECTOR);
-    const submit = loginForm.locator(SUBMIT_CONTROL_SELECTOR);
-    const identityCount = await identityInput.count();
-    const passwordCount = await passwordInput.count();
-    const submitCount = await submit.count();
-    if (identityCount !== 1 || passwordCount !== 1 || submitCount > 1) {
+    const identityInputs = await visibleLocatorMatches(loginForm.locator(IDENTITY_INPUT_SELECTOR));
+    const passwordInputs = await visibleLocatorMatches(loginForm.locator(PASSWORD_INPUT_SELECTOR));
+    const submitControls = await visibleLocatorMatches(loginForm.locator(SUBMIT_CONTROL_SELECTOR));
+    if (identityInputs.length !== 1 || passwordInputs.length !== 1 || submitControls.length > 1) {
       throw safeFailure('ambiguous_sign_in_controls');
     }
+    const identityInput = identityInputs[0];
+    const passwordInput = passwordInputs[0];
 
     report.authentication.attempted = true;
     await identityInput.fill(secrets[0]);
     await passwordInput.fill(secrets[1]);
 
-    if (submitCount === 1) {
-      await submit.click({ timeout: 12000 });
+    if (submitControls.length === 1) {
+      await submitControls[0].click({ timeout: 12000 });
     } else {
       await passwordInput.press('Enter');
     }
