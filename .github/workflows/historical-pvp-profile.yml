@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      # Fixed runner paths avoid using the runner context in job-level env.
       ARCHIVE: /tmp/ezyZip.zip
       OUTPUT: /tmp/veyra-historical-pvp-profile-output
       PROFILE_OUTPUT: profile-output
@@ -50,9 +49,7 @@ jobs:
       - name: Independently verify pinned archive identity
         run: |
           test "$(wc -c < "$ARCHIVE")" -eq 502170934
-          printf '%s  %s\n' \
-            '0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053' \
-            "$ARCHIVE" | sha256sum --check
+          printf '%s  %s\n' '0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053' "$ARCHIVE" | sha256sum --check
 
       - name: Profile full conversion without changing converter semantics
         run: |
