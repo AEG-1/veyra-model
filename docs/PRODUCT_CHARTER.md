@@ -3,7 +3,7 @@
 **Owner decisions approved:** 2026-12-07  
 **Execution authority:** [Operating Plan 07](../PLAN.md)
 
-This charter records the approved product direction. Execution organization is defined by the current Plan: parallel workstreams, worker-owned deliverables and bounded jobs. It does not impose sequential phase handoffs or routine owner-only task-start approvals.
+This charter records the approved product direction. Execution organization is defined by the locked Plan: persistent collaborative agents, parallel work and shared contributions across all areas. Role anchors are not exclusive ticket ownership. Bounded timeouts apply to automated jobs only, never to research or people. The charter imposes no sequential phase handoffs or routine owner-only task-start approvals.
 
 ## 1. Approved product decisions
 
