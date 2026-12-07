@@ -401,8 +401,10 @@ class DownloadReleaseTests(unittest.TestCase):
         for asset in release["assets"]:
             if asset["name"] == "distribution_manifest.json":
                 asset["size"] = len(distribution_bytes)
+                asset["digest"] = "sha256:" + sha256_bytes(distribution_bytes)
             elif asset["name"] == "SHA256SUMS":
                 asset["size"] = len(sums_bytes)
+                asset["digest"] = "sha256:" + sha256_bytes(sums_bytes)
         responses = dict(self.responses)
         responses[self.api_url] = json.dumps(release).encode("utf-8")
         responses[self.download_urls["distribution_manifest.json"]] = distribution_bytes
