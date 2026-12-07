@@ -74,7 +74,15 @@ class AuditRawPrivacyTests(unittest.TestCase):
         return root
 
     def audit_fixture(self, root: Path) -> dict:
-        return privacy.audit_raw_privacy(root, expected_manifest_sha256=None)
+        real_sha256_file = privacy.sha256_file
+
+        def pinned_manifest_hash(path: Path) -> str:
+            if Path(path).name == "manifest.json":
+                return privacy.PINNED_MANIFEST_SHA256
+            return real_sha256_file(path)
+
+        with patch.object(privacy, "sha256_file", side_effect=pinned_manifest_hash):
+            return privacy.audit_raw_privacy(root)
 
     def test_detects_identity_credential_and_personal_data_without_emitting_values(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -189,15 +197,21 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 Path(directory) / "artifact", logs_json=json.dumps(raw)
             )
             output = Path(directory) / "privacy-review.json"
-            expected_manifest = privacy.sha256_file(root / "manifest.json")
             stdout = StringIO()
             argv = [
                 "audit_raw_privacy.py",
                 "--artifact-dir", str(root),
                 "--output", str(output),
-                "--expected-manifest-sha256", expected_manifest,
             ]
-            with patch("sys.argv", argv), redirect_stdout(stdout):
+            real_sha256_file = privacy.sha256_file
+
+            def pinned_manifest_hash(path: Path) -> str:
+                if Path(path).name == "manifest.json":
+                    return privacy.PINNED_MANIFEST_SHA256
+                return real_sha256_file(path)
+
+            with patch.object(privacy, "sha256_file", side_effect=pinned_manifest_hash), \
+                 patch("sys.argv", argv), redirect_stdout(stdout):
                 self.assertEqual(privacy.main(), 0)
 
             emitted = stdout.getvalue() + output.read_text(encoding="utf-8")
@@ -213,6 +227,8 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 result["public_release_decision"],
                 "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
             )
+            self.assertEqual(result["source_run_id"], privacy.PINNED_SOURCE_RUN_ID)
+            self.assertEqual(result["source_head_sha"], privacy.PINNED_SOURCE_HEAD_SHA)
 
     def test_detects_camelcase_credentials_personal_fields_and_url_query_tokens(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -222,6 +238,9 @@ class AuditRawPrivacyTests(unittest.TestCase):
                     "authToken": "camelcase-secret-value",
                     "url": "https://example.invalid/item?token=url-secret-value",
                     "displayName": "private display label",
+                    "emailAddress": "",
+                    "userEmail": "",
+                    "contactEmail": "",
                     "phoneNumber": "555-0101",
                     "ipAddress": "192.0.2.55",
                 },
@@ -232,6 +251,7 @@ class AuditRawPrivacyTests(unittest.TestCase):
             self.assertGreater(result["credential_like_occurrences"], 0)
             self.assertGreater(result["personal_data_like_occurrences"], 0)
             self.assertIn("url_query_credential_pattern", receipt)
+            self.assertIn("personal_data_field", receipt)
             for forbidden in (
                 "camelcase-secret-value", "url-secret-value", "private display label",
                 "555-0101", "192.0.2.55",
@@ -261,6 +281,76 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 result["public_release_decision"],
                 "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
             )
+
+    def test_classifies_viewer_me_and_contextual_ids_without_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "me": {"name": "ViewerPrivateName", "key": "viewer-private-key", "id": 123456789},
+                    "actor": {"id": 234567891},
+                    "target": {"id": "target-private-id"},
+                    "team": {"id": 345678912},
+                    "players": [{"id": 456789123}],
+                    "unrelated": {"id": 567891234},
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertGreater(result["identifier_or_participant_occurrences"], 0)
+            for expected_path in ("d.me.name", "d.me.key", "d.me.id", "d.actor.id",
+                                  "d.target.id", "d.team.id", "d.players[].id"):
+                self.assertIn(expected_path, receipt)
+            self.assertNotIn("d.unrelated.id", receipt)
+            for forbidden in (
+                "ViewerPrivateName", "viewer-private-key", "123456789",
+                "234567891", "target-private-id", "345678912", "456789123", "567891234",
+            ):
+                self.assertNotIn(forbidden, receipt)
+
+    def test_reports_all_field_key_findings_without_silent_truncation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.build_artifact(Path(directory) / "artifact")
+
+            def add_many_sanitized_findings(value, *, family, path, key_counts, pattern_counts):
+                for index in range(101):
+                    key_counts[(family, f"d.field_{index}", "identifier_field")] += 1
+
+            with patch.object(privacy, "audit_value_tree", side_effect=add_many_sanitized_findings):
+                result = self.audit_fixture(root)
+
+            self.assertGreater(len(result["field_key_findings"]), 500)
+            self.assertEqual(result["field_key_finding_count"], len(result["field_key_findings"]))
+            self.assertFalse(result["field_key_findings_truncated"])
+            self.assertEqual(result["public_release_decision"], "NOT_AUTHORIZED_BY_AUTOMATED_SCAN")
+
+    def test_cli_rejects_non_pinned_manifest_without_writing_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.build_artifact(Path(directory) / "artifact")
+            output = Path(directory) / "privacy-review.json"
+            stderr = StringIO()
+            argv = ["audit_raw_privacy.py", "--artifact-dir", str(root), "--output", str(output)]
+            with patch("sys.argv", argv), redirect_stdout(StringIO()), redirect_stderr(stderr):
+                self.assertEqual(privacy.main(), 1)
+            self.assertIn("Manifest SHA-256 differs from the pinned report receipt", stderr.getvalue())
+            self.assertFalse(output.exists())
+
+    def test_cli_rejects_identity_override_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "privacy-review.json"
+            argv = [
+                "audit_raw_privacy.py", "--artifact-dir", str(directory),
+                "--output", str(output), "--source-run-id", "1",
+            ]
+            stderr = StringIO()
+            with patch("sys.argv", argv), redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    privacy.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("unrecognized arguments", stderr.getvalue())
+            self.assertFalse(output.exists())
 
     def test_classifies_actor_target_turn_and_unit_identifiers_without_values(self):
         with tempfile.TemporaryDirectory() as directory:
