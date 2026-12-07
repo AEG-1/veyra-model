@@ -11,7 +11,8 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "historical_pvp_corpus" / "review_pinned_source_content.py"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "historical_pvp_corpus" / "review_pinned_source_content.py"
 spec = importlib.util.spec_from_file_location("veyra_source_review", SCRIPT)
 source_review = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
