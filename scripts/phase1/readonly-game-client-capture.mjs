@@ -263,8 +263,24 @@ export function isAuthorizedCaptureContext({
     captureBattlePage === false;
 }
 
-export function isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor } = {}) {
-  if (!COLLABORATOR_CAPTURE_ACTORS.includes(actor) || currentRunId == null || !runsByActor) {
+export function isSingleUseDelegationAvailable({
+  actor,
+  currentRunId,
+  runsByActor,
+  allRunsHistory,
+  runNumber
+} = {}) {
+  if (
+    !COLLABORATOR_CAPTURE_ACTORS.includes(actor) ||
+    currentRunId == null ||
+    !runsByActor ||
+    !allRunsHistory ||
+    !Number.isInteger(runNumber) ||
+    runNumber < 1 ||
+    !Number.isInteger(allRunsHistory.total_count) ||
+    allRunsHistory.total_count !== runNumber ||
+    !Array.isArray(allRunsHistory.workflow_runs)
+  ) {
     return false;
   }
 
@@ -306,6 +322,7 @@ export async function verifySingleUseDelegation() {
   const triggeringActor = process.env.VEYRA_TRIGGERING_ACTOR;
   const captureBattlePage = process.env.VEYRA_CAPTURE_BATTLE_PAGE === 'false' ? false : true;
   const currentRunId = process.env.GITHUB_RUN_ID;
+  const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
   const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
   const eventName = process.env.GITHUB_EVENT_NAME;
   const ref = process.env.GITHUB_REF;
@@ -316,6 +333,8 @@ export async function verifySingleUseDelegation() {
     apiBase !== 'https://api.github.com' ||
     !COLLABORATOR_CAPTURE_ACTORS.includes(actor) ||
     !currentRunId ||
+    !Number.isInteger(runNumber) ||
+    runNumber < 1 ||
     !Number.isInteger(runAttempt) ||
     !isAuthorizedCaptureContext({
       eventName,
@@ -333,6 +352,30 @@ export async function verifySingleUseDelegation() {
     '/repos/' + repository + '/actions/workflows/phase1-readonly-client-capture.yml/runs',
     apiBase
   );
+  const allRunsUrl = new URL(endpoint);
+  allRunsUrl.searchParams.set('per_page', '1');
+
+  let allRunsResponse;
+  try {
+    allRunsResponse = await fetch(allRunsUrl, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + token,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+  } catch {
+    throw safeFailure('delegation_history_unavailable');
+  }
+  if (!allRunsResponse.ok) throw safeFailure('delegation_history_unavailable');
+
+  let allRunsHistory;
+  try {
+    allRunsHistory = await allRunsResponse.json();
+  } catch {
+    throw safeFailure('delegation_history_unavailable');
+  }
+
   const runsByActor = {};
 
   for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
@@ -364,7 +407,7 @@ export async function verifySingleUseDelegation() {
     }
   }
 
-  if (!isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor })) {
+  if (!isSingleUseDelegationAvailable({ actor, currentRunId, runsByActor, allRunsHistory, runNumber })) {
     throw safeFailure('one_time_delegation_already_used_or_unverifiable');
   }
 
