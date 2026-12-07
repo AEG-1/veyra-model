@@ -3659,14 +3659,12 @@
           "id": 16044545790,
           "name": "veyra-historical-pvp-v1",
           "bytes": 633830150,
-          "expiresAt": "2027-01-06T12:??:??Z",
           "durable": false
         },
         "compactReview": {
           "id": 16042429961,
           "name": "veyra-historical-pvp-coverage-review",
           "bytes": 84816,
-          "expiresAt": "2027-01-06T12:??:??Z",
           "durable": false
         }
       },
