@@ -20,9 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-      OUTPUT: ${{ runner.temp }}/veyra-historical-pvp-profile-output
-      PROFILE_OUTPUT: ${{ github.workspace }}/profile-output
+      # Fixed runner paths avoid using the runner context in job-level env.
+      ARCHIVE: /tmp/ezyZip.zip
+      OUTPUT: /tmp/veyra-historical-pvp-profile-output
+      PROFILE_OUTPUT: profile-output
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
