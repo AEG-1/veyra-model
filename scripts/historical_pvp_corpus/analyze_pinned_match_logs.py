@@ -42,12 +42,6 @@ EVENT_KIND_MAP = {
     "critical": "critical", "crit": "critical", "counter": "counter",
     "retaliation": "retaliation", "passive": "passive",
 }
-EVENT_CATEGORIES = tuple(sorted(set(EVENT_KIND_MAP.values()) | {"other_redacted"}))
-RESULT_MAP = {
-    "win": "win", "won": "win", "victory": "win", "victorious": "win",
-    "loss": "loss", "lose": "loss", "lost": "loss", "defeat": "loss",
-    "defeated": "loss", "draw": "draw", "tie": "draw",
-}
 DELTA_FIELDS = {
     "details_actor_hp": ("details.actor.hp_before", "details.actor.hp_after"),
     "details_target_hp": ("details.target.hp_before", "details.target.hp_after"),
@@ -107,15 +101,9 @@ def event_kind_category(value: Any) -> str:
     return EVENT_KIND_MAP.get(normalized, "other_redacted")
 
 
-def result_category(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, str):
-        normalized = value.strip().casefold()
-        if not normalized:
-            return "empty"
-        return RESULT_MAP.get(normalized, "other_redacted")
-    return "other_redacted"
+def field_state(mapping: Any, dotted_path: str) -> str:
+    present, value = path_value(mapping, dotted_path)
+    return value_state(value) if present else "missing"
 
 
 def value_state(value: Any) -> str:
@@ -170,13 +158,9 @@ def log_count_bucket(count: int) -> str:
 def new_match_log_stats() -> dict[str, Any]:
     return {
         "logs": 0,
-        "min_log_id": None,
-        "max_log_id": None,
         "last_log_id": None,
         "source_order_nonincreasing_steps": 0,
-        "min_turn": None,
         "max_turn": None,
-        "details_kind_categories": Counter(),
         "lifecycle_categories": set(),
     }
 
@@ -188,7 +172,6 @@ def aggregate_match_log_records(
     """Join by match ID internally and emit only safe aggregate metrics."""
     summaries: dict[str, dict[str, Any]] = {}
     summary_cohorts: dict[tuple[str, str], Counter] = defaultdict(Counter)
-    result_counts: Counter = Counter()
     duplicate_summary_ids = 0
     summaries_without_match_id = 0
 
@@ -203,9 +186,14 @@ def aggregate_match_log_records(
 
         ended = data.get("ended")
         cohort["ended_true" if ended is True else "ended_false" if ended is False else "ended_other"] += 1
-        result_class = result_category(data.get("result"))
-        cohort[f"result_{result_class}"] += 1
-        result_counts[result_class] += 1
+        for label, path in (
+            ("result", "result"),
+            ("winner", "winner"),
+            ("ended_at", "endedAt"),
+            ("attack_logs", "attackLogs"),
+            ("reward_array", "reward.rewards"),
+        ):
+            cohort[f"{label}_{field_state(data, path)}"] += 1
 
         logs_complete = data.get("logsComplete")
         cohort[
@@ -240,13 +228,13 @@ def aggregate_match_log_records(
     missing_top_level_kind = 0
     missing_detail_kind = 0
     logs_without_match_id = 0
-    logs_without_object_data = 0
+    total_log_records = 0
 
     for record in log_records:
+        total_log_records += 1
         data = record.get("d") if isinstance(record, dict) else None
         if not isinstance(data, dict):
-            logs_without_object_data += 1
-            continue
+            raise AnalysisError("Pinned log row has an invalid data object")
 
         match_id = data.get("matchId")
         if not isinstance(match_id, str) or not match_id:
@@ -264,14 +252,8 @@ def aggregate_match_log_records(
                 if match_stats["last_log_id"] is not None and log_id <= match_stats["last_log_id"]:
                     match_stats["source_order_nonincreasing_steps"] += 1
                 match_stats["last_log_id"] = log_id
-                if match_stats["min_log_id"] is None or log_id < match_stats["min_log_id"]:
-                    match_stats["min_log_id"] = log_id
-                if match_stats["max_log_id"] is None or log_id > match_stats["max_log_id"]:
-                    match_stats["max_log_id"] = log_id
             if is_number(turn_no):
                 turn_no = int(turn_no) if float(turn_no).is_integer() else float(turn_no)
-                if match_stats["min_turn"] is None or turn_no < match_stats["min_turn"]:
-                    match_stats["min_turn"] = turn_no
                 if match_stats["max_turn"] is None or turn_no > match_stats["max_turn"]:
                     match_stats["max_turn"] = turn_no
 
@@ -288,7 +270,6 @@ def aggregate_match_log_records(
                 detail_category = event_kind_category(raw_detail_kind)
                 detail_kind_counts[detail_category] += 1
                 if match_stats is not None:
-                    match_stats["details_kind_categories"][detail_category] += 1
                     if detail_category in LIFECYCLE_CATEGORIES:
                         match_stats["lifecycle_categories"].add(detail_category)
             else:
@@ -312,7 +293,6 @@ def aggregate_match_log_records(
             if present:
                 numeric_states[metric_name][value_state(value)] += 1
 
-    join_counts: Counter = Counter()
     logs_per_match: Counter = Counter()
     logs_seen_comparison: Counter = Counter()
     last_turn_comparison: Counter = Counter()
@@ -329,7 +309,6 @@ def aggregate_match_log_records(
         else:
             actual_logs = stats["logs"]
             actual_max_turn = stats["max_turn"]
-            join_counts["summary_has_logs"] += 1
             for category in LIFECYCLE_CATEGORIES:
                 if category in stats["lifecycle_categories"]:
                     matches_with_lifecycle[category] += 1
@@ -363,7 +342,6 @@ def aggregate_match_log_records(
     nonincreasing_matches = sum(
         1 for stats in per_match_logs.values() if stats["source_order_nonincreasing_steps"]
     )
-    log_row_count = sum(stats["logs"] for stats in per_match_logs.values())
 
     def serialize_counter(counter: Counter) -> dict[str, int]:
         return {key: int(counter[key]) for key in sorted(counter)}
@@ -397,16 +375,14 @@ def aggregate_match_log_records(
             "unique_match_ids_in_summaries": len(summaries),
             "duplicate_match_id_summaries": duplicate_summary_ids,
             "summaries_without_match_id": summaries_without_match_id,
-            "combat_log_rows": log_row_count + logs_without_match_id,
+            "combat_log_rows": total_log_records,
             "log_rows_without_match_id": logs_without_match_id,
-            "log_rows_without_object_data": logs_without_object_data,
             "unique_match_ids_in_logs": len(per_match_logs),
             "match_ids_present_in_both_families": len(log_ids & summary_ids),
             "log_match_ids_without_summary": len(log_ids - summary_ids),
             "summaries_without_logs": summaries_without_logs,
         },
         "match_cohorts": serialized_cohorts,
-        "match_result_categories": serialize_counter(result_counts),
         "per_match_reconciliation": {
             "logs_seen_vs_actual_log_rows": serialize_counter(logs_seen_comparison),
             "last_turn_no_vs_max_log_turn": serialize_counter(last_turn_comparison),
@@ -530,13 +506,16 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         "## Match cohorts",
         "",
-        "| Safe version/mode cohort | Rows | Ended true | Ended false | Logs-complete true | Logs-complete false |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Safe version/mode cohort | Rows | Ended true | Ended false | Result nonempty | Winner nonempty | Ended-at nonempty | Logs-complete true | Logs-complete false |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for cohort, values in sorted(result["match_cohorts"].items()):
         lines.append(
             f"| {cohort} | {values.get('rows', 0):,} | "
             f"{values.get('ended_true', 0):,} | {values.get('ended_false', 0):,} | "
+            f"{values.get('result_nonempty_string', 0):,} | "
+            f"{values.get('winner_nonempty_string', 0):,} | "
+            f"{values.get('ended_at_number_positive', 0):,} | "
             f"{values.get('logs_complete_true', 0):,} | "
             f"{values.get('logs_complete_false', 0):,} |"
         )
