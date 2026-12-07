@@ -273,7 +273,7 @@ class DownloadReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
             handler.redirect_request(
                 original,
-                FakeResponse(b""),
+                FakeResponse(b"", "https://api.github.com/start"),
                 302,
                 "Found",
                 {},
@@ -282,7 +282,7 @@ class DownloadReleaseTests(unittest.TestCase):
 
         allowed = handler.redirect_request(
             original,
-            FakeResponse(b""),
+            FakeResponse(b"", "https://api.github.com/start"),
             302,
             "Found",
             {},
@@ -304,7 +304,7 @@ class DownloadReleaseTests(unittest.TestCase):
             with self.subTest(target=target):
                 with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
                     handler.redirect_request(
-                        original, FakeResponse(b""), 302, "Found", {}, target
+                        original, FakeResponse(b"", "https://api.github.com/start"), 302, "Found", {}, target
                     )
 
     def test_rejects_missing_null_malformed_and_mismatched_server_digest_for_sha256sums(self):
