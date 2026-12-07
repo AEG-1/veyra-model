@@ -124,7 +124,7 @@ def validate_corpus(root: Path) -> tuple[dict[str, Any], str]:
         observations = stats.get(family, {}).get("timestamp_observations")
         if (
             not isinstance(observations, dict)
-            or any(not isinstance(value, int) or value < 0 for value in observations.values())
+            or any(type(value) is not int or value < 0 for value in observations.values())
             or sum(observations.values()) != counts[family]
         ):
             raise ValueError(
