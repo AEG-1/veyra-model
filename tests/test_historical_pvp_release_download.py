@@ -206,8 +206,14 @@ class DownloadReleaseTests(unittest.TestCase):
     def test_rejects_checksum_inventory_that_does_not_cover_every_asset(self):
         lines = self.sums_bytes.decode("utf-8").splitlines()
         lines = [line for line in lines if not line.endswith("  README.md")]
+        sums_bytes = ("\n".join(lines) + "\n").encode()
+        release = copy.deepcopy(self.release)
+        for asset in release["assets"]:
+            if asset["name"] == "SHA256SUMS":
+                asset["size"] = len(sums_bytes)
         responses = dict(self.responses)
-        responses[self.download_urls["SHA256SUMS"]] = ("\n".join(lines) + "\n").encode()
+        responses[self.api_url] = json.dumps(release).encode("utf-8")
+        responses[self.download_urls["SHA256SUMS"]] = sums_bytes
         with tempfile.TemporaryDirectory() as directory:
             with self.install_responses(responses):
                 with self.assertRaisesRegex(ValueError, "SHA256SUMS inventory mismatch"):
