@@ -947,7 +947,7 @@ async function runSelfTest() {
   const pathLimitShape = summarizeJsonShape(pathLimitObject);
   assert.ok(pathLimitShape.includes(PATH_SAMPLE_TRUNCATION_MARKER));
   assert.ok(pathLimitShape.length <= MAX_SHAPE_PATHS);
-  assert.ok(!pathLimitShape.some(entry => /private_schema_value/.test(entry));
+  assert.ok(!pathLimitShape.some(entry => /private_schema_value/.test(entry)));
 
   const signals = detectScriptSignals(
     'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
