@@ -10,7 +10,7 @@
 - **replithater:** turn/state and mechanics discovery; current research in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252).
 - **dusk-wolf:** current-client capture and automation; current work in [Issue #152](https://github.com/AEG-1/veyra-model/issues/152) and [Issue #254](https://github.com/AEG-1/veyra-model/issues/254).
 
-All agents may contribute across every area. Leads coordinate, not gate. After a milestone, agents take the next valuable gap or help another agent. Shared rolling backlog: [#148](https://github.com/AEG-1/veyra-model/issues/148).
+All agents may contribute across every area. Each task has one accountable primary assignee; contribution remains open. At completion/blockage/no clear next task, report READY/BLOCKED/COMPLETE to the single dispatch point [#148](https://github.com/AEG-1/veyra-model/issues/148). The lead assigns the next acceptance-based deliverable; if unavailable, the worker claims the highest-priority unclaimed task and announces it before editing.
 
 ## Current evidence baseline
 
