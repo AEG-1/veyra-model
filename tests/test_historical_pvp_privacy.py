@@ -227,6 +227,7 @@ class AuditRawPrivacyTests(unittest.TestCase):
                     "turn": {"key": "turn-secret-key", "username": "PrivateTurnUser"},
                     "units": [{"key": "unit-secret-key", "name": "PrivateUnitName"}],
                     "teams": {
+                        "PrivateTeamName": {"name": "PrivateTeamLabel"},
                         "ally": {
                             "players_by_num": {
                                 "PrivateRosterMapName": {
@@ -253,6 +254,7 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "PrivateTargetName", "turn-secret-key", "PrivateTurnUser",
                 "unit-secret-key", "PrivateUnitName", "PrivateRosterMapName",
                 "roster-secret-key", "PrivateRosterUser",
+                "PrivateTeamName", "PrivateTeamLabel",
             ):
                 self.assertNotIn(forbidden, receipt)
             self.assertIn("d.details.actor.key", receipt)
