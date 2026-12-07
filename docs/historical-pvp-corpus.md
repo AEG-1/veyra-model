@@ -34,6 +34,8 @@ The output directory must not already exist. The converter hashes the ZIP, reads
 
 Every valid Parquet row retains exact source JSON text plus archive SHA-256, shard, 1-based line number, byte offset, and row SHA-256. Nested field-path counts are recorded to depth eight; unknown fields remain in original_json.
 
+The timestamp and version projections also carry an explicit `*_present` flag, JSON type, and canonical JSON value. The first configured candidate path wins by **key presence**, not by whether its value is usable: an explicit null, empty string, false, zero, object, or array blocks fallback to a lower-priority field and remains visible in the row. Normalized timestamps are produced only from supported string values; null, empty, boolean, numeric, non-scalar and missing states retain distinct parse statuses. The manifest aggregates source path/type/state counts, and the perspective inventory includes explicit-null fields and scalar values such as empty string, false and zero.
+
 Explicitly offset ISO timestamps are normalized to UTC. Timezone-naive strings and numeric timestamps are retained as raw values with unverified status; no timezone or epoch unit is guessed. Version strings are counted independently by family, preserving header/match-summary discrepancies. The manifest also counts viewer/actor perspective flags (spectator, side, autoplay permission, party-leader and related fields) without retaining account identifiers or row samples.
 
 ## Family classification
