@@ -17,14 +17,17 @@ Never interpret an empty spectator `me.skills` as zero skills or a missing playe
 
 ## 2. Historical corpus observations
 
-Archive identity (public release asset; independent download/hash passed in workflow #47737119808; full CRC/parse in progress):
+Archive identity (public release asset; source identity, full ZIP CRC verification and every-line parse completed in workflow #47737119808; family/schema acceptance failed):
 - Filename: `ezyZip.zip`
 - SHA-256: `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`
 - Compressed: 502,170,934 bytes
 - Expanded: 9,995,754,059 bytes
 - 20 NDJSON shards
 - **Shared source:** unchanged `ezyZip.zip` is available from the public [dataset release asset](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip). The full-corpus CI independently downloaded 502,170,934 bytes and passed SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
-- **Full validation:** ZIP-member CRC verification, all 20 NDJSON shards and every-line parsing remain in progress in #47737119808. The 97,602-row initial sample is bounded evidence, not a full-corpus audit.
+- **Full integrity/parse:** completed in #47737119808: exact archive size/SHA-256 verified, 20/20 ZIP members CRC-checked, and 7,581,330 nonblank rows parsed with zero malformed/blank lines.
+- **Family/schema acceptance:** failed. The converter classified all 7,581,330 rows as `misc`, with zero matches/turns/logs/raw and no version/timestamp observations. Do not use that output as a corpus inventory.
+- **Independent schema diagnosis:** Issue #163 / PR #167 verified the source independently and sampled 64 rows from each shard (1,280 total). Every sampled root row has an outer `{d,s}` envelope; existing family shapes occur under `d` and `d.state`. This explains the root-classifier miss but is not a population-wide recount or Phase 2 acceptance.
+- The 97,602-row initial sample remains a separate bounded sample and is not a substitute for corrected full-corpus conversion.
 - **Derived-data storage:** no validated Parquet outputs or accepted full-corpus manifest are available yet. Any 30-day Actions artifact is temporary staging, not durable team storage. Transfer validated outputs to approved external storage and verify their hashes/access before closing Work Package A.
 
 Bounded sample:
@@ -100,8 +103,8 @@ This is a decision-quality and observability proof, not global Engine qualificat
 
 ## 7. Historical vs current evidence checklist
 
-- [ ] Full archive SHA and ZIP CRC verification
-- [ ] Full NDJSON line parse and per-shard counts
+- [x] Full archive SHA and ZIP CRC verification
+- [x] Full NDJSON line parse and per-shard counts
 - [ ] Version/build/time inventory with unresolved discrepancies explicit
 - [ ] Perspective-stratified field inventory
 - [ ] Family-separated Parquet with row-level lineage
