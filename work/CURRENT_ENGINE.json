@@ -139,7 +139,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152. PR #224/#226/#228 merged count-only diagnostics and the exact-path protected-main automatic lobby capture; the second automatic run #47860241812 returned a same-origin HTTPS sign-in document with HTTP 403, no forms, one meta-refresh and no authentication attempt. Do not bypass or guess routes. Phase 2 WP-A remains ACTIVE / ACCEPTANCE PENDING. Pinned full-corpus conversion #47816824681 and all-row source lineage #47826188036 are complete; the report/manifest hashes remain pinned. Stale raw-field privacy scan #47845109532 reports 3,764 personal-data-like patterns, zero credential-like patterns and NOT_AUTHORIZED_BY_AUTOMATED_SCAN; its exact artifact/receipt hashes and stale-head limitations are recorded in historicalCorpus.rawFieldPrivacyDiagnostic. WerewuIf approved the scanner implementation only at exact code head 266d22; corrected-head full privacy scan still requires one deliberate manual dispatch with verify_lineage=false, unavailable through the connected GitHub action surface. A separate one-off source ZIP content review is implemented on this same branch; synthetic helpers pass, and the job runs only on the exact commit message recorded in historicalCorpus.sourceContentReview. It will classify source rows with the exact pinned converter and skill-book reference, emit skill/match/log/context/time/cursor/source/privacy aggregates only, and does not rerun conversion. The 502,170,934-byte ZIP review remains pending. No raw values, public release or publisher dispatch is authorized. Keep PR #155 and Issue #148 open until the review/acceptance record is complete; durable distribution remains pending.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152 after sanitized lobby-only capture #47860241812 returned same-origin HTTPS HTTP 403 at the sign-in route with no form; no authentication was attempted and no retry/bypass is authorized absent a material access-side change. Phase 2 WP-A remains ACTIVE / ACCEPTANCE PENDING. Parser v1.0.3 run #47816824681 and all-row lineage #47826188036 are complete at pinned hashes; WerewuIf completed the requested second independent compact report/manifest review at PR #155 comment 7489604487, accepting the exact report/manifest identity, descriptive aggregates and lineage correspondence only. Raw Parquet/source ZIP privacy/content remain out of that review. One-off source ZIP aggregation #47865964021 remains in progress with no sanitized receipt. The corrected full-Parquet privacy-only workflow_dispatch still needs one authorized run from main with verify_lineage=false; the connected GitHub action surface cannot initiate workflow_dispatch. The current dataset release contains only the pinned source ezyZip.zip archive and no Parquet assets. Packager tests are complete; prepare distribution in parallel, but do not publish until the exact WP-A receipt is recorded and Issue #148 is closed under PR #209. Keep PR #155 Draft and frozen at b517c73391f62faa79464558abb8dbaeb3dc956a. No raw-data privacy clearance, WP-A receipt, public Parquet release or Phase 2 acceptance is claimed. Issue #164, Work Packages B–D and Phases 3–7 remain deferred.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1055,7 +1055,7 @@
     "phase": "plan07_phase1_and_phase2_work_package_a_active_in_parallel; phases3_to7_deferred",
     "activeDeliverables": [
       "Phase 1 / Issue #152 — owner-approved lobby-only current-client evidence audit; evidence remains blocked until attributable current game-side source/build or valid owner-supplied sanitized evidence is independently reviewed.",
-      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — complete raw-source privacy/content review and durable Parquet distribution review; keep the single parser branch frozen and Draft until the exact acceptance gates are met.",
+      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — second independent compact report/manifest review is complete; raw-source privacy/content disposition and durable Parquet distribution remain open. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met.",
       "One-off source-content review / run #47865964021 — pinned source ZIP aggregation on the exact reviewed code head c3438a1a2f60418c2740278394d73e906e9b1f76; aggregation is in progress and no receipt artifact is available."
     ],
     "paused": [
@@ -1144,7 +1144,7 @@
     },
     "blocked": [
       "Issue #152: current-client evidence is blocked after the sanitized lobby-only capture returned HTTP 403 at the same-origin sign-in route with no form; no authentication was attempted. Do not retry without a material access-side change or bypass the response.",
-      "Issue #148: raw-source privacy/content disposition and durable shared Parquet distribution remain pending. The corrected full-Parquet privacy-only workflow_dispatch must be launched exactly once from main with verify_lineage=false and independently reviewed; the separate source ZIP aggregation run #47865964021 has not yet produced its sanitized receipt."
+      "Issue #148: second independent compact report/manifest review is complete (WerewuIf, PR #155 comment 7489604487), but raw Parquet/source ZIP privacy/content review remains pending; source ZIP aggregation #47865964021 has no receipt artifact; corrected privacy-only workflow_dispatch is unrun; current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is recorded and Issue #148 is closed under PR #209."
     ],
     "completed": [
       "Phase 0 owner product charter accepted; Issue #169 closed.",
@@ -3919,13 +3919,29 @@
       "manifestSha256": "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72",
       "coverageReportSha256": "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1",
       "techLeadReportInspection": "completed_exact_run_compact_report_and_manifest_inspected",
-      "independentReportReview": "partial_compact_report_manifest_review_by_WerewuIf; not WP-A acceptance",
+      "independentReportReview": "completed_second_independent_compact_report_manifest_review_by_WerewuIf_at_exact_parser_head_b517c73391f62faa79464558abb8dbaeb3dc956a; accepts report_manifest_identity_aggregates_and_lineage_correspondence_only; raw_source_privacy_and_content_not_reviewed; not_WP_A_acceptance",
       "durableDistribution": "pending_actions_artifacts_are_temporary_not_shared_worker_distribution",
       "phase2Acceptance": false,
-      "note": "Pinned full-corpus conversion, compact report/manifest inspection, and all-row source-coordinate/hash lineage verification are complete. The read-only verifier checked all 7,581,330 rows against the pinned source archive and verified all five Parquet family hashes/sizes and ZSTD row groups. WerewuIf's compact report/manifest review remains partial. Raw-field privacy review and durable shared distribution remain pending; no WP-A receipt, publisher dispatch, or Phase 2 acceptance is authorized.",
+      "note": "Pinned full-corpus conversion and all-row lineage are complete. The requested second independent compact report/manifest review is now complete: WerewuIf accepted the exact report/manifest identity, descriptive aggregates and lineage correspondence for parser head b517c73391f62faa79464558abb8dbaeb3dc956a. This review explicitly excludes raw Parquet values and original source ZIP contents and is not privacy clearance or WP-A acceptance. Raw-field privacy, supplementary source-content review #47865964021 and durable Parquet distribution remain pending; no WP-A receipt, publisher dispatch or Phase 2 acceptance is authorized.",
       "secondIndependentReviewer": {
-        "requested": "replithater",
-        "status": "no_response_as_of_2026-12-07"
+        "requested": "WerewuIf",
+        "previouslyRequested": "replithater",
+        "previousStatus": "offline_no_response_as_of_2026-12-07",
+        "designationSource": "owner_directive_PR155_comment_7489463688",
+        "status": "completed_independent_compact_report_manifest_review",
+        "reviewPr": 155,
+        "reviewCommentId": 7489604487,
+        "reviewUrl": "https://github.com/AEG-1/veyra-model/pull/155#issuecomment-7489604487",
+        "acceptedScope": "exact pinned coverage_report.md / manifest.json identity, descriptive aggregates and reconciliation with all-row lineage receipt #47826188036",
+        "explicitExclusions": [
+          "raw Parquet values",
+          "all original source ZIP contents",
+          "raw-field privacy clearance",
+          "WP-A acceptance",
+          "durable distribution",
+          "Phase 2 acceptance",
+          "publication authorization"
+        ]
       },
       "fullParquetLineageReview": "verified_all_7581330_source_rows_exactly_once_against_pinned_zip_run_47826188036",
       "rawFieldPrivacyReview": "pending_separate_review_of_raw_source_fields_including_original_json_version_raw_version_value_json; lineage verifier intentionally emits no raw values",
@@ -3959,7 +3975,8 @@
         "compactReceiptBytes": 1142,
         "compactReceiptZipSha256": "29344ca0837e57d6da9031f56c793048a2764759fc7aefce5275717caeca5e33",
         "rawRowValuesEmitted": false
-      }
+      },
+      "secondIndependentReviewerCompletedAt": "2026-12-07T17:00:26Z"
     },
     "rawFieldPrivacyDiagnostic": {
       "workflowRunId": 47845109532,
@@ -4096,6 +4113,35 @@
       "canonicalManualPrivacyDispatchRef": "main",
       "manualPrivacyWorkflowDispatchAvailable": true,
       "manualPrivacyWorkflowDispatchDefaultVerifyLineage": false
+    },
+    "durableDistributionCurrentState": {
+      "checkedDate": "2026-12-07",
+      "datasetReleaseTag": "dataset",
+      "existingAssets": [
+        {
+          "name": "ezyZip.zip",
+          "role": "pinned_original_source_archive",
+          "bytes": 502170934,
+          "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
+        }
+      ],
+      "parquetAssetsPublished": false,
+      "temporaryParquetActionsArtifact": {
+        "id": 16062205690,
+        "name": "veyra-historical-pvp-v1",
+        "bytes": 633949429,
+        "sha256": "c55979f5599ae72f14ff0b3101798b0de907efd27bf995a6821a4d788fcad3d1",
+        "expiresAt": "2027-01-06T12:45:23Z",
+        "durable": false
+      },
+      "publisherGate": {
+        "pr": 209,
+        "status": "merged_dormant_until_wp_a_acceptance",
+        "issue": 148,
+        "requiresExactWpAReceipt": true,
+        "requiresIssueClosed": true
+      },
+      "disposition": "release preparation and review may proceed in parallel; do not publish Parquet or bypass PR 209 / Issue 148 receipt gate"
     }
   },
   "validation": {
