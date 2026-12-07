@@ -255,7 +255,7 @@ export function validateWorkflowGate(workflowText) {
     !/^\s{2}(?:push|pull_request):/m.test(text);
   const gateBlock = text.match(/^\s{4}if:\s*>-\s*\n((?:\s{6}.+\n)+)/m)?.[1] || '';
   const gateExpression = gateBlock.replace(/\s+/g, ' ').trim();
-  const expectedGateExpression = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || (github.actor != 'AEG-1' && github.actor == github.triggering_actor && github.run_number == '1' && github.run_attempt == '1' && inputs.capture_battle_page != true))";
+  const expectedGateExpression = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ( (github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || (github.actor != 'AEG-1' && github.actor == github.triggering_actor && github.run_number == '1' && github.run_attempt == '1' && inputs.capture_battle_page != true) )";
   const delegatedMainGate = gateExpression === expectedGateExpression;
   const secretsBoundWithoutEscapes =
     text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
@@ -271,7 +271,7 @@ export function validateWorkflowGate(workflowText) {
   const checkoutCredentialsNotPersisted =
     (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
   return {
-    allow: dispatchOnly && ownerMainGate && secretsBoundWithoutEscapes &&
+    allow: dispatchOnly && delegatedMainGate && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     dispatchOnly,
