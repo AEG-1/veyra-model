@@ -22,7 +22,7 @@ Automated Actions work uses separate jobs, parallelism and selective retries whe
 
 ## Product and runtime boundaries
 
-Character actions are limited to the authenticated account's own fresh turn. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal participant-private inventories or prove current rules. Source capture permits one same-origin sign-in POST, then same-origin GET/HEAD only; gameplay mutation endpoints remain blocked. Live action submission and production activation are separate runtime/release decisions, not prerequisites for internal research.
+Character actions are limited to the authenticated account's own fresh turn. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal participant-private inventories or prove current rules. Any repository contributor with write access can dispatch the standard authenticated lobby+battle read-only capture from reviewed `main`; the workflow retains Actions secrets, hashes bounded external JavaScript assets without retaining their bodies, and emits sanitized state/API shapes. It uses one same-origin sign-in POST followed by same-origin GET/HEAD only; gameplay mutation endpoints remain blocked. Live action submission and production activation are separate runtime/release decisions, not prerequisites for internal research.
 
 ## Start here
 

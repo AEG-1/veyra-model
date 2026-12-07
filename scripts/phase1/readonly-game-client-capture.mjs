@@ -518,42 +518,12 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
-const COLLABORATOR_CAPTURE_ACTORS = Object.freeze([
-  'WerewuIf',
-  'replithater',
-  'dusk-wolf'
-]);
-
-export function isAuthorizedCaptureContext({
-  eventName,
-  actor,
-  triggeringActor,
-  ref,
-  runAttempt = 1,
-  captureBattlePage
-} = {}) {
-  if (ref !== 'refs/heads/main') return false;
-
-  // Reviewed main pushes automatically run a lobby-only capture for an
-  // allowlisted actor. Pushes are always first-attempt and cannot opt into the
-  // separately gated battle page.
-  if (eventName === 'push') {
-    return (actor === 'AEG-1' || COLLABORATOR_CAPTURE_ACTORS.includes(actor)) &&
-      triggeringActor === actor &&
-      runAttempt === 1 &&
-      captureBattlePage === false;
-  }
-
-  if (eventName !== 'workflow_dispatch') return false;
-
-  // Preserve the owner's optional manual dispatch and battle-page opt-in.
-  if (actor === 'AEG-1' && triggeringActor === 'AEG-1') return true;
-
-  // Manual collaborator runs remain fresh, actor-bound and lobby-only.
-  return COLLABORATOR_CAPTURE_ACTORS.includes(actor) &&
-    triggeringActor === actor &&
-    runAttempt === 1 &&
-    captureBattlePage === false;
+export function isAuthorizedCaptureContext({ eventName, ref } = {}) {
+  // GitHub itself enforces write access for workflow_dispatch. Keep the
+  // capture source pinned to reviewed main without a second, stale user list,
+  // actor-equality test, or one-run handoff restriction.
+  return ref === 'refs/heads/main' &&
+    (eventName === 'push' || eventName === 'workflow_dispatch');
 }
 
 export function validateWorkflowGate(workflowText) {
@@ -584,12 +554,21 @@ export function validateWorkflowGate(workflowText) {
   const noOtherTriggers = eventDeclarations.length === 2 &&
     eventDeclarations[0] === '  push:' &&
     eventDeclarations[1] === '  workflow_dispatch:';
+  const dispatchBlock = dispatchIndex >= 0 && permissionsIndex > dispatchIndex
+    ? lines.slice(dispatchIndex, permissionsIndex).join('\n')
+    : '';
+  const dispatchHasNoInputs = dispatchIndex >= 0 && !dispatchBlock.includes('inputs:');
   const captureJobGate = lines.find((line) => line.startsWith('    if: '))
     ?.slice('    if: '.length)
     .trim() || '';
   const expectedAuthorizedMainGate =
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.run_attempt == 1) && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && (github.event_name == 'push' || inputs.capture_battle_page != true)))";
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
   const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
+  const noActorGate = !captureJobGate.includes('github.actor') &&
+    !captureJobGate.includes('github.triggering_actor');
+  const noRunAttemptGate = !captureJobGate.includes('run_attempt');
+  const noBattlePageOptIn = !text.includes('capture_battle_page');
+  const battlePageAlwaysEnabled = text.includes('VEYRA_CAPTURE_BATTLE_PAGE: "true"');
   const noActionsHistoryLedger = !text.includes('actions: read') &&
     !text.includes('VEYRA_GITHUB_TOKEN') &&
     !text.includes('--check-one-time-delegation');
@@ -610,13 +589,20 @@ export function validateWorkflowGate(workflowText) {
     lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
     allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      authorizedMainGate && noActionsHistoryLedger && secretsBoundWithoutEscapes &&
+      dispatchHasNoInputs && authorizedMainGate && noActorGate &&
+      noRunAttemptGate && noBattlePageOptIn && battlePageAlwaysEnabled &&
+      noActionsHistoryLedger && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     automaticPushRestricted,
     manualFallback,
     noOtherTriggers,
+    dispatchHasNoInputs,
     authorizedMainGate,
+    noActorGate,
+    noRunAttemptGate,
+    noBattlePageOptIn,
+    battlePageAlwaysEnabled,
     noActionsHistoryLedger,
     secretsBoundWithoutEscapes,
     exactPlaywrightPin,
@@ -1480,131 +1466,81 @@ async function runSelfTest() {
   assert.equal(workflowGate.authorizedMainGate, true);
   assert.equal(workflowGate.noActionsHistoryLedger, true);
 
-  const ownerMainDispatch = {
+  assert.equal(workflowGate.dispatchHasNoInputs, true);
+  assert.equal(workflowGate.noActorGate, true);
+  assert.equal(workflowGate.noRunAttemptGate, true);
+  assert.equal(workflowGate.noBattlePageOptIn, true);
+  assert.equal(workflowGate.battlePageAlwaysEnabled, true);
+
+  const mainDispatch = {
     eventName: 'workflow_dispatch',
-    actor: 'AEG-1',
-    triggeringActor: 'AEG-1',
     ref: 'refs/heads/main'
   };
-  assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
+  assert.equal(isAuthorizedCaptureContext(mainDispatch), true,
+    'any contributor permitted by GitHub repository write access may dispatch from reviewed main');
   assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    runAttempt: 3,
-    captureBattlePage: true
-  }), true, 'owner retains the separately authorized battle-page opt-in');
-  const ownerMainPush = {
-    ...ownerMainDispatch,
-    eventName: 'push',
-    captureBattlePage: false
-  };
-  assert.equal(isAuthorizedCaptureContext(ownerMainPush), true,
-    'allowlisted owner push to main must start automatic lobby-only capture');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainPush,
-    runAttempt: 2
-  }), false, 'automatic push capture must be first-attempt only');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainPush,
-    captureBattlePage: true
-  }), false, 'automatic pushes must never opt into battle-page capture');
+    ...mainDispatch,
+    actor: 'unlisted-contributor',
+    triggeringActor: 'different-authorized-contributor',
+    runAttempt: 3
+  }), true, 'capture authorization must not depend on actor lists, actor equality or run-attempt count');
 
-  for (const collaborator of COLLABORATOR_CAPTURE_ACTORS) {
-    const collaboratorDispatch = {
-      ...ownerMainDispatch,
-      actor: collaborator,
-      triggeringActor: collaborator,
-      captureBattlePage: false
-    };
-    assert.equal(isAuthorizedCaptureContext(collaboratorDispatch), true,
-      'allowlisted collaborator can capture while the owner is offline: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext(collaboratorDispatch), true,
-      'standing access permits repeated fresh captures: ' + collaborator);
-    const collaboratorPush = {
-      ...collaboratorDispatch,
-      eventName: 'push'
-    };
-    assert.equal(isAuthorizedCaptureContext(collaboratorPush), true,
-      'allowlisted collaborator main push must start automatic lobby-only capture: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorPush,
-      runAttempt: 2
-    }), false, 'automatic collaborator capture must be first-attempt only: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      runAttempt: 2
-    }), false, 'rerunning the same collaborator workflow run must be denied: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      captureBattlePage: true
-    }), false, 'collaborator battle-page opt-in must be denied: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      captureBattlePage: undefined
-    }), false, 'missing collaborator battle-page input must fail closed: ' + collaborator);
-    assert.equal(isAuthorizedCaptureContext({
-      ...collaboratorDispatch,
-      triggeringActor: 'AEG-1'
-    }), false, 'collaborator workflow reruns cannot be handed off to the owner: ' + collaborator);
-  }
-
+  const mainPush = { ...mainDispatch, eventName: 'push' };
+  assert.equal(isAuthorizedCaptureContext(mainPush), true,
+    'a reviewed capture-source change merged to main may run the standard capture');
   assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    actor: 'unknown-collaborator',
-    triggeringActor: 'unknown-collaborator',
-    captureBattlePage: false
-  }), false, 'unlisted collaborators must be denied');
+    ...mainDispatch,
+    ref: 'refs/heads/work/unreviewed'
+  }), false, 'credentialed capture must remain pinned to reviewed main');
   assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    actor: 'replithater',
-    triggeringActor: 'AEG-1',
-    captureBattlePage: false
-  }), false, 'collaborator-originated runs cannot be rerun by the owner');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    ref: 'refs/heads/work/unreviewed',
-    captureBattlePage: false
-  }), false, 'capture from an unreviewed ref must be denied');
-  assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainDispatch,
-    eventName: 'pull_request',
-    captureBattlePage: false
+    ...mainDispatch,
+    eventName: 'pull_request'
   }), false, 'pull-request events must never run credentialed capture');
   assert.equal(isAuthorizedCaptureContext({
-    ...ownerMainPush,
-    actor: 'unknown-collaborator',
-    triggeringActor: 'unknown-collaborator'
-  }), false, 'unlisted push actors must not run credentialed capture');
+    ...mainDispatch,
+    eventName: 'schedule'
+  }), false, 'scheduled credentialed capture must remain disabled');
 
   const scheduledCapture = workflowText.replace(
     '  workflow_dispatch:',
-    '  schedule:\n    - cron: "0 * * * *"\n  workflow_dispatch:'
+    '  schedule:\\n    - cron: "0 * * * *"\\n  workflow_dispatch:'
   );
   assert.equal(validateWorkflowGate(scheduledCapture).allow, false,
     'scheduled credentialed capture must remain disabled');
   const broadPushTrigger = workflowText.replace(
-    '      - .github/workflows/phase1-readonly-client-capture.yml\n      - scripts/phase1/readonly-game-client-capture.mjs\n',
-    '      - "**"\n'
+    '      - .github/workflows/phase1-readonly-client-capture.yml\\n      - scripts/phase1/readonly-game-client-capture.mjs\\n',
+    '      - "**"\\n'
   );
   assert.equal(validateWorkflowGate(broadPushTrigger).allow, false,
-    'automatic capture must be limited to the reviewed collector and workflow paths');
+    'automatic capture must be limited to reviewed collector and workflow paths');
   for (const extraEvent of ['repository_dispatch', 'workflow_call']) {
     const addedTrigger = workflowText.replace(
       '  workflow_dispatch:',
-      '  ' + extraEvent + ':\n  workflow_dispatch:'
+      '  ' + extraEvent + ':\\n  workflow_dispatch:'
     );
     assert.equal(validateWorkflowGate(addedTrigger).allow, false,
       'unapproved ' + extraEvent + ' triggers must remain disabled');
   }
 
-  const bypassedTriggerGate = workflowText.replace(
-    'github.triggering_actor == github.actor && github.run_attempt == 1',
-    'github.run_attempt == 1'
+  const actorRestrictedGate = workflowText.replace(
+    "github.ref == 'refs/heads/main'",
+    "github.ref == 'refs/heads/main' && github.actor == 'AEG-1'"
   );
-  assert.equal(validateWorkflowGate(bypassedTriggerGate).allow, false,
-    'collaborator dispatches must bind original actor and triggering actor');
-  const removedLobbyOnlyGate = workflowText.replace(' || inputs.capture_battle_page != true', '');
-  assert.equal(validateWorkflowGate(removedLobbyOnlyGate).allow, false,
-    'collaborator battle-page opt-in must remain blocked');
+  assert.equal(validateWorkflowGate(actorRestrictedGate).allow, false,
+    'workflow must not reintroduce an actor allowlist');
+  const attemptRestrictedGate = workflowText.replace(
+    "github.ref == 'refs/heads/main'",
+    "github.ref == 'refs/heads/main' && github.run_attempt == 1"
+  );
+  assert.equal(validateWorkflowGate(attemptRestrictedGate).allow, false,
+    'workflow must not add a first-attempt-only handoff restriction');
+  const optionalBattleInput = workflowText.replace(
+    '  workflow_dispatch:',
+    '  workflow_dispatch:\\n    inputs:\\n      capture_battle_page:\\n        type: boolean'
+  );
+  assert.equal(validateWorkflowGate(optionalBattleInput).allow, false,
+    'battle-page capture is standard scope, not a separate opt-in');
+
   const addedActionsReadPermission = workflowText.replace(
     'permissions:\n  contents: read',
     'permissions:\n  contents: read\n  actions: read'

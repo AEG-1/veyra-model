@@ -49,13 +49,14 @@ Structural comparison with `data/skill_book.json` found:
 
 The historical Parquet analysis, credentialed current-client source capture and workflow automation proceed concurrently under [Operating Plan 07](../PLAN.md). No one waits for another workstream to finish.
 
-- **Current client:** the repository capture workflow is the source-acquisition mechanism. No separate external game build is required. Use existing Actions credentials; capture actual external JavaScript and sanitized state/API shapes.
+- **Current client:** use the existing Actions capture source; no external game build is needed. Standard authenticated capture covers both lobby and battle page. Any team contributor with repository write access may dispatch it from reviewed `main`; no actor allowlist, actor-equality gate, first-attempt-only rule, separate battle opt-in or per-run owner approval is required.
+- **Capture evidence:** inspect a bounded set of external JavaScript assets in memory and retain SHA-256, size/type and safe static signals plus sanitized read-only state/API shape summaries. Do not retain raw JavaScript bodies, authenticated HTML, raw state values, credentials, cookies, headers, CSRF material, HAR or screenshots.
 - **Historical data:** the full Parquet conversion already exists. Analyze logs/matches and turns/raw/misc in parallel; do not reconvert. Aggregate-only internal analysis does not wait for publication review.
 - **Engine integration:** connect observed mechanics to the modular Engine as reports arrive; label uncertainty and do not turn historical frequency into current legality.
-- **Capture network:** one same-origin sign-in POST, then same-origin GET/HEAD only. Gameplay mutations are blocked; no action is submitted during capture.
+- **Capture network:** one same-origin sign-in POST, then same-origin GET/HEAD only. Gameplay mutations, unknown routes and cross-origin redirects remain blocked; no game action or account/team setting is changed during capture.
 - **Live runtime:** autonomous own-turn action selection/submission is the intended product behavior. Production activation remains a distinct release decision. It does not gate source capture, data dissection or internal aggregate analysis.
 
-Routine worker tasks do not need another owner opt-in, owner-only actor allowlist or a separate approval comment. Normal protected-main peer review and required CI remain repository integrity controls.
+Routine engineering, tests, internal research and the approved capture workflow do not need another per-task owner opt-in, actor allowlist or separate approval comment. GitHub's normal repository write access and protected-main checks remain in force. Live gameplay submission and production activation retain their separate authorization/release boundaries.
 
 ## 6. Acceptance record
 

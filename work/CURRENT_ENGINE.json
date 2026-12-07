@@ -101,23 +101,13 @@
   "team": {
     "type": "persistent_collaborative_research_and_engineering_agents",
     "sharedBacklogIssue": 148,
-    "roleAnchors": {
-      "WerewuIf": "historical evidence, match/log analysis, quantitative validation",
-      "replithater": "turn/state data, raw snapshots, mechanics discovery",
-      "dusk-wolf": "current-client capture, runtime observation, automation"
-    },
-    "collaboration": "all agents may work across all areas; leads coordinate, not gate or exclusively own",
-    "continuity": "after each milestone, take the next highest-value unblocked need or help another agent",
+    "collaboration": "all contributors may work across all areas; Tech Lead coordinates and integrates but is not a gate",
+    "continuity": "after each milestone or blocker, select the next highest-value unfulfilled, unowned, actionable need or help another contributor",
     "exclusiveAssignments": false
   },
   "activeWork": {
     "sharedBacklog": 148,
-    "threads": {
-      "matchLogPR": 248,
-      "currentClientCapture": 152,
-      "turnStateResearch": 252,
-      "automationReliability": 254
-    },
+    "sourceOfTruth": "live GitHub ownership and canonical issue/PR state",
     "allThreadsOpenToAllAgents": true
   },
   "automation": {
@@ -127,8 +117,11 @@
     "sourceHashes": "retain only for immutable source/data, registered module integrity and final release outputs",
     "rerunPolicy": "never rerun successful unchanged inputs; retry failed jobs/partitions only",
     "privacyScan": "run when privacy tooling or a new relevant data artifact changes, not on documentation-only PRs",
-    "machineJobTargetMinutes": 15,
-    "machineTimeoutAppliesToAgents": false
+    "machineTimeoutAppliesToAgents": false,
+    "preferredJobDurationMinutes": 15,
+    "jobDurationPolicy": "Prefer short jobs when naturally partitionable; longer runs are valid when splitting adds overhead or risks semantic correctness",
+    "runningJobsBlockIndependentWork": false,
+    "agentBehaviorWhileJobsRun": "continue independent implementation, research, tests, reviews and integration; reuse artifacts; retry only corrected failed work"
   },
   "release": {
     "productionSubmissionEnabled": false,
