@@ -152,7 +152,7 @@ export function validateSignInFormCandidates(candidates) {
   return { allow: true, reason: 'unique_sign_in_form' };
 }
 
-export function redirectTargetDecision(currentUrl, status, location, method, authPostPath) {
+export function redirectTargetDecision(currentUrl, status, location, method, authPostPath, allowBattlePage = false) {
   if (![301, 302, 303, 307, 308].includes(status) || typeof location !== 'string' || !location) {
     return { allow: false, reason: 'unsupported_redirect' };
   }
@@ -166,6 +166,9 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
 
   if (target.origin !== ORIGIN) {
     return { allow: false, reason: 'cross_origin_redirect' };
+  }
+  if (target.pathname === BATTLE_PATH && allowBattlePage !== true) {
+    return { allow: false, reason: 'battle_page_opt_in_required' };
   }
 
   let nextMethod = String(method || '').toUpperCase();
@@ -189,7 +192,7 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
   return { allow: true, url: target, method: nextMethod };
 }
 
-export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce) {
+export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce, { allowBattlePage = false } = {}) {
   let currentUrl = new URL(initialUrl);
   let currentMethod = String(initialMethod || '').toUpperCase();
   let redirectsInspected = 0;
@@ -200,11 +203,11 @@ export async function followRedirectsWithPolicy(initialUrl, initialMethod, authP
     const location = response.headers().location;
 
     if (status < 300 || status > 399 || !location) {
-      return { allow: true, response, redirectsInspected, reason: 'final_response' };
+      return { allow: true, response, redirectsInspected, finalUrl: currentUrl.href, finalMethod: currentMethod, reason: 'final_response' };
     }
 
     redirectsInspected += 1;
-    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath);
+    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath, allowBattlePage);
     if (!next.allow) {
       return { allow: false, response: null, redirectsInspected, reason: next.reason };
     }
@@ -498,7 +501,37 @@ async function runSelfTest() {
     }
   );
   assert.equal(safePostRedirect.allow, true);
+  assert.equal(safePostRedirect.finalUrl, ORIGIN + PVP_PATH);
   assert.deepEqual(redirectMethods, ['POST', 'GET']);
+
+  const unauthenticatedPvPRedirect = await followRedirectsWithPolicy(
+    ORIGIN + PVP_PATH, 'GET', SIGN_IN_PATH,
+    async () => ({ status: () => 302, headers: () => ({ location: SIGN_IN_PATH }) })
+  );
+  assert.equal(unauthenticatedPvPRedirect.allow, true);
+  assert.equal(unauthenticatedPvPRedirect.finalUrl, ORIGIN + SIGN_IN_PATH);
+
+  const deniedBattleRedirectCalls = [];
+  const deniedBattleRedirect = await followRedirectsWithPolicy(
+    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
+    async (url, method) => {
+      deniedBattleRedirectCalls.push({ url, method });
+      return { status: () => 302, headers: () => ({ location: BATTLE_PATH }) };
+    }
+  );
+  assert.equal(deniedBattleRedirect.allow, false);
+  assert.equal(deniedBattleRedirect.reason, 'battle_page_opt_in_required');
+  assert.equal(deniedBattleRedirectCalls.length, 1);
+
+  const allowedBattleRedirect = await followRedirectsWithPolicy(
+    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
+    async (url) => url.endsWith(SIGN_IN_PATH)
+      ? { status: () => 302, headers: () => ({ location: BATTLE_PATH }) }
+      : { status: () => 200, headers: () => ({}) },
+    { allowBattlePage: true }
+  );
+  assert.equal(allowedBattleRedirect.allow, true);
+  assert.equal(allowedBattleRedirect.finalUrl, ORIGIN + BATTLE_PATH);
 
   const unknownRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/private-user-profile.php', 'GET', SIGN_IN_PATH
@@ -598,6 +631,9 @@ async function runCapture() {
     redirectsDenied: 0
   };
   const responseTasks = [];
+  // route.fulfill() keeps the browser's intercepted URL; retain the validated
+  // redirect destination in memory so authentication status uses the true hop.
+  const navigationOutcomes = new Map();
   const scriptResponses = [];
   const stateResponses = [];
   const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
@@ -620,6 +656,7 @@ async function runCapture() {
     });
 
     if (!decision.allow) {
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
       requestTrace.policyDenied += 1;
       if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
       if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
@@ -661,9 +698,11 @@ async function runCapture() {
             }
           }
           return route.fetch(options);
-        }
+        },
+        { allowBattlePage: captureBattlePage }
       );
     } catch {
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
       blocked.push({ method, reason: 'upstream_request_failed' });
       await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
       return;
@@ -671,6 +710,7 @@ async function runCapture() {
 
     requestTrace.redirectsInspected += chain.redirectsInspected;
     if (!chain.allow) {
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
       requestTrace.redirectsDenied += 1;
       if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
       blocked.push({ method, reason: chain.reason });
@@ -678,6 +718,7 @@ async function runCapture() {
       return;
     }
 
+    if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), chain.finalUrl);
     await route.fulfill({ response: chain.response });
   });
 
@@ -801,7 +842,9 @@ async function runCapture() {
         // Keep a sanitized status only; never retain the original error or URL.
       }
 
-      const finalPath = canonicalPath(page.url());
+      const targetUrl = ORIGIN + target.path;
+      const finalUrl = navigationOutcomes.get(targetUrl) || null;
+      const finalPath = finalUrl ? canonicalPath(finalUrl) : null;
       const reached = navigationSucceeded && finalPath === target.path;
       const finalPageKind = finalPath === target.path
         ? target.kind
