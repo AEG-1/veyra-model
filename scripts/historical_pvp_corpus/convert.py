@@ -69,6 +69,16 @@ PERSPECTIVE_SIDE_PATHS = (
     "viewer.side", "d.viewer.side", "d.state.viewer.side",
     "me.side", "d.me.side", "d.state.me.side",
 )
+PERSPECTIVE_ROLE_PATHS = tuple(path for path in PERSPECTIVE_PATHS if path.endswith(".role"))
+SAFE_PERSPECTIVE_SIDE_VALUES = frozenset({
+    "spectator", "attacking", "attacker", "defending", "defender",
+    "enemy", "ally", "player", "self", "opponent", "party", "team",
+})
+SAFE_PERSPECTIVE_ROLE_VALUES = SAFE_PERSPECTIVE_SIDE_VALUES | frozenset({
+    "leader", "party_leader", "team_leader", "member", "ai",
+    "defense_ai", "defence_ai", "defense", "defence",
+    "attacking_player", "defending_player",
+})
 PERSPECTIVE_VALUE_PATHS = frozenset(PERSPECTIVE_PATHS)
 SAFE_CONTEXT_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$")
 DYNAMIC_IDENTIFIER_RE = re.compile(
@@ -198,6 +208,25 @@ def parse_json_strict(text: str) -> Any:
     return json.loads(text, object_pairs_hook=reject_duplicate_keys,
                       parse_constant=reject_nonstandard_constant)
 
+def safe_perspective_value_text(path: str, value: Any) -> str:
+    """Serialize only known role/side enums; never echo identifiers from scalar values."""
+    if isinstance(value, str):
+        candidate = value.strip().lower()
+        if not candidate:
+            return json_value_text("")
+        if path in PERSPECTIVE_SIDE_PATHS:
+            allowed = SAFE_PERSPECTIVE_SIDE_VALUES
+        elif path in PERSPECTIVE_ROLE_PATHS:
+            allowed = SAFE_PERSPECTIVE_ROLE_VALUES
+        else:
+            return json_value_text("redacted_or_unrecognized")
+        return json_value_text(candidate if candidate in allowed else "redacted_or_unrecognized")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0:
+        # Keep zero distinct, but do not publish an unexpected numeric identifier.
+        return json_value_text("number_nonzero")
+    return json_value_text(value)
+
+
 def perspective_inventory(record: Any) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
     presence, values, types = {}, {}, {}
     for path in PERSPECTIVE_PATHS:
@@ -207,7 +236,7 @@ def perspective_inventory(record: Any) -> tuple[dict[str, int], dict[str, int], 
         presence[path] = 1
         types[path + "=" + json_value_type(value)] = 1
         if value is None or isinstance(value, (str, int, float, bool)):
-            values[path + "=" + json_value_text(value)] = 1
+            values[path + "=" + safe_perspective_value_text(path, value)] = 1
     return presence, values, types
 
 
