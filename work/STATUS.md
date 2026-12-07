@@ -1,9 +1,8 @@
 # Current work status
 
 **Active authority:** [Operating Plan 07](../PLAN.md), merged to `main` in [#151](https://github.com/AEG-1/veyra-model/pull/151) as `15ff28775c6c812048d9088a1ab0ed712f3b301d`.  
-**Plan SHA-256:** `8f665bcb6e52316c210c3131b3d846fd4f89c9b0943af07c05d0e35bc39c308e`.  
 **Historical predecessor:** [Plan 06, preserved verbatim](../history/PLAN_06_LOCKED.md), prior SHA-256 `82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a`.  
-**Latest main commit at status update:** `757eadf01078f65cd62299d764ce20c0674190f1` (after PR #166)., after public Parquet distribution plumbing [#166](https://github.com/AEG-1/veyra-model/pull/166).  
+**Latest main commit at status update:** `757eadf01078f65cd62299d764ce20c0674190f1`, after PR #166 (public Parquet distribution plumbing).
 **Plan 07 baseline CI:** [run #47725765341](https://github.com/AEG-1/veyra-model/actions/runs/47725765341) passed on the rebaseline merge commit; [run #47725828736](https://github.com/AEG-1/veyra-model/actions/runs/47725828736) passed the manifest update.  
 **Phase 1 adapter CI:** exact PR-head [run #47729229454](https://github.com/AEG-1/veyra-model/actions/runs/47729229454) passed registered integrity, deterministic builds, output hash/syntax, modular smoke/equivalence including R250, and fail-closed release checks. The legacy R508 monolith suite was skipped because its standalone source is absent; skipped is not passed.
 
