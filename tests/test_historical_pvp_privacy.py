@@ -317,6 +317,7 @@ class AuditRawPrivacyTests(unittest.TestCase):
             raw = {
                 "type": "match_summary",
                 "d": {
+                    "viewer": {"name": "PrivateViewerObjectName", "id": "private-viewer-object-id"},
                     "me": {"name": "ViewerPrivateName", "key": "viewer-private-key", "id": 123456789},
                     "actor": {"id": 234567891},
                     "target": {"id": "target-private-id"},
@@ -330,11 +331,13 @@ class AuditRawPrivacyTests(unittest.TestCase):
             receipt = json.dumps(result, sort_keys=True)
 
             self.assertGreater(result["identifier_or_participant_occurrences"], 0)
-            for expected_path in ("d.me.name", "d.me.key", "d.me.id", "d.actor.id",
-                                  "d.target.id", "d.team.id", "d.players[].id"):
+            for expected_path in ("d.viewer.name", "d.viewer.id", "d.me.name", "d.me.key",
+                                  "d.me.id", "d.actor.id", "d.target.id", "d.team.id",
+                                  "d.players[].id"):
                 self.assertIn(expected_path, receipt)
             self.assertNotIn("d.unrelated.id", receipt)
             for forbidden in (
+                "PrivateViewerObjectName", "private-viewer-object-id",
                 "ViewerPrivateName", "viewer-private-key", "123456789",
                 "234567891", "target-private-id", "345678912", "456789123", "567891234",
             ):
