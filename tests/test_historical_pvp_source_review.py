@@ -320,7 +320,7 @@ class SourceReviewArchiveIntegrationTests(unittest.TestCase):
                 },
             },
         }
-        line = (json.dumps(record, separators=(",", ":")) + "\\n").encode("utf-8")
+        line = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
