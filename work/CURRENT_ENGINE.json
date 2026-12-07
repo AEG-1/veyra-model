@@ -3430,7 +3430,19 @@
       "aiDefenseTimeoutCycleDetection": "owner-confirmed-existing-client-capability_to_baseline_and_preserve",
       "autoplayIsCoreDependency": false
     },
-    "currentness": "old_build; developers subsequently changed mechanics; next-season refresh separate immutable corpus"
+    "currentness": "old_build; developers subsequently changed mechanics; next-season refresh separate immutable corpus",
+    "sharedStorage": {
+      "state": "locally_retained_not_yet_team_hosted",
+      "archiveFilename": "ezyZip.zip",
+      "localWorkingPath": "/mnt/data/ezyZip.zip",
+      "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053",
+      "bytes": 502170934,
+      "expandedBytes": 9995754059,
+      "requiredDestination": "durable_team-shared object storage or repository release asset with direct download access for project contributors",
+      "uploadBlocker": "No binary upload action is available through current GitHub connection; Dropbox integration must be connected before upload",
+      "accessRequirement": "all assigned Veyra collaborators must have direct retrieval access to the archive itself, not only its manifest or derived descriptions",
+      "deleteLocalCopyOnlyAfter": "remote object download is verified and remote SHA-256 matches this manifest"
+    }
   },
   "validation": {
     "plan07PullRequestRun": {
