@@ -144,12 +144,31 @@ export function classifyRequestPolicy({
   return { allow: false, reason: 'non_read_method' };
 }
 
+async function isPerceptiblyVisible(locator) {
+  if (!(await locator.isVisible())) return false;
+  return locator.evaluate((element) => {
+    // Playwright's isVisible() intentionally ignores opacity. Walk the element
+    // and its ancestors (including open-shadow hosts) so opacity-zero wrappers
+    // cannot make inactive sign-in forms or controls look selectable.
+    let current = element;
+    while (current) {
+      if (current.nodeType === 1) {
+        const opacity = Number.parseFloat(window.getComputedStyle(current).opacity);
+        if (Number.isFinite(opacity) && opacity <= 0) return false;
+      }
+      const root = current.getRootNode?.();
+      current = current.parentElement || root?.host || null;
+    }
+    return element.getClientRects().length > 0;
+  });
+}
+
 async function visibleLocatorMatches(locator) {
   const count = await locator.count();
   const visible = [];
   for (let index = 0; index < count; index += 1) {
     const item = locator.nth(index);
-    if (await item.isVisible()) visible.push(item);
+    if (await isPerceptiblyVisible(item)) visible.push(item);
   }
   return visible;
 }
@@ -167,7 +186,7 @@ export async function collectVisibleSignInFormCandidates(page) {
 
   for (let formIndex = 0; formIndex < formCount; formIndex += 1) {
     const form = forms.nth(formIndex);
-    if (!(await form.isVisible())) continue;
+    if (!(await isPerceptiblyVisible(form))) continue;
 
     const passwordCount = (await visibleLocatorMatches(form.locator(PASSWORD_INPUT_SELECTOR))).length;
     if (passwordCount === 0) continue;
@@ -625,8 +644,13 @@ export async function runLocalTransportIntegrationTest() {
         '<html><head><script>' + firstPageProbe + '</script></head><body>' +
         '<form method="post" action="/signin.php" style="display:none">' +
         '<input name="username"><input type="password" name="password"></form>' +
+        '<div style="opacity:0"><form method="post" action="/signin.php">' +
+        '<input name="username"><input type="password" name="password"></form></div>' +
         '<form method="post" action="/signin.php"><input name="scenario" value="normal">' +
-        '<input name="username"><input type="password" name="password">' +
+        '<div style="opacity:0"><input name="username"></div><input name="username">' +
+        '<div style="opacity:0"><input type="password" name="password"></div>' +
+        '<input type="password" name="password"><div style="opacity:0">' +
+        '<button type="submit">Transparent submit decoy</button></div>' +
         '<button type="submit">Sign in</button></form></body></html>'
       );
       return;
@@ -793,11 +817,20 @@ export async function runLocalTransportIntegrationTest() {
     const visibleFormGate = validateSignInFormCandidates(visibleCandidates);
     assert.equal(visibleFormGate.allow, true, 'a hidden password form must not make the visible sign-in form ambiguous');
     assert.equal(visibleCandidates.length, 1);
-    assert.equal(visibleCandidates[0].formIndex, 1, 'the visible form index must be retained for exact selection');
+    assert.equal(visibleCandidates[0].formIndex, 2, 'the truly visible form index must be retained after hidden and transparent decoys');
+    assert.equal(visibleCandidates[0].identityCount, 1, 'opacity-zero identity controls must not be selectable');
+    assert.equal(visibleCandidates[0].passwordCount, 1, 'opacity-zero password controls must not be selectable');
+    assert.equal(visibleCandidates[0].submitCount, 1, 'opacity-zero submit controls must not be selectable');
     const visibleLoginForm = normal.page.locator('form').nth(visibleCandidates[0].formIndex);
-    await visibleLoginForm.locator('input[name="username"]').fill('fixture-user');
-    await visibleLoginForm.locator('input[name="password"]').fill('fixture-password');
-    await visibleLoginForm.locator('button[type="submit"]').click();
+    const visibleIdentity = await visibleLocatorMatches(visibleLoginForm.locator('input[name="username"]'));
+    const visiblePassword = await visibleLocatorMatches(visibleLoginForm.locator('input[name="password"]'));
+    const visibleSubmit = await visibleLocatorMatches(visibleLoginForm.locator('button[type="submit"]'));
+    assert.equal(visibleIdentity.length, 1);
+    assert.equal(visiblePassword.length, 1);
+    assert.equal(visibleSubmit.length, 1);
+    await visibleIdentity[0].fill('fixture-user');
+    await visiblePassword[0].fill('fixture-password');
+    await visibleSubmit[0].click();
     await normal.page.waitForLoadState('domcontentloaded').catch(() => {});
 
     assert.equal(observed.normalLoginPosts, 1, 'the local sign-in POST should be sent exactly once');
@@ -1583,7 +1616,7 @@ async function runCapture() {
     if (!formGate.allow) throw safeFailure(formGate.reason);
 
     const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
-    if (!(await loginForm.isVisible())) throw safeFailure('sign_in_form_visibility_changed');
+    if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
 
     const method = ((await loginForm.getAttribute('method')) || 'get').trim().toUpperCase();
     if (method !== 'POST') throw safeFailure('sign_in_form_not_post');
