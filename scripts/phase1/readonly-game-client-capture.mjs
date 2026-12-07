@@ -25,6 +25,8 @@ const SIGN_IN_PATH = '/signin.php';
 const PVP_PATHS = ['/pvp.php', '/pvp_battle.php'];
 const ACTION_PATH = '/pvp_battle_action.php';
 const STATE_PATH = '/pvp_battle_state.php';
+const STATIC_ASSET_PATH = /\\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
+const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline)/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SOURCES = 40;
 const MAX_EXCERPTS_PER_SOURCE = 18;
@@ -42,6 +44,12 @@ export function canonicalPath(input) {
   } catch {
     return null;
   }
+}
+
+export function isBlockedMutationPath(pathname) {
+  if (pathname === ACTION_PATH) return true;
+  if (STATIC_ASSET_PATH.test(pathname)) return false;
+  return MUTATING_PATH.test(pathname);
 }
 
 function typeName(value) {
@@ -229,6 +237,10 @@ async function writeReport(report, outputDir) {
 async function runSelfTest() {
   assert.equal(canonicalPath('https://demonicscans.org/pvp.php?id=123&token=secret'), '/pvp.php');
   assert.equal(canonicalPath('https://attacker.example/pvp.php'), null);
+  assert.equal(isBlockedMutationPath('/pvp_battle_action.php'), true);
+  assert.equal(isBlockedMutationPath('/api/match/join'), true);
+  assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
+  assert.equal(isBlockedMutationPath('/pvp_battle_state.php'), false);
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'hidden-name', cost: 0 }] },
@@ -315,7 +327,7 @@ async function runCapture() {
       return;
     }
 
-    if (requestUrl.pathname === ACTION_PATH) {
+    if (isBlockedMutationPath(requestUrl.pathname)) {
       blocked.push({ method, path: ACTION_PATH });
       await route.abort();
       return;
