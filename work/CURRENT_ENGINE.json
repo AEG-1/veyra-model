@@ -4039,7 +4039,7 @@
       },
       "implementationCorrections": [
         {
-          "commit": "88a7a8befe74552904ac098ef4b3b1ab9679332",
+          "commit": "88a7a8befe74552904ac098357874bba3d5aeeb8",
           "change": "removed duplicate git_blob_sha1 definition that shadowed the NUL-byte Git object hash implementation"
         },
         {
