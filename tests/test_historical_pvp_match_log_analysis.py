@@ -8,6 +8,7 @@ from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
     delta_bucket,
     event_kind_category,
     exact_integer,
+    value_state,
     AnalysisError,
 )
 
@@ -96,6 +97,15 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertFalse(result["scope"]["raw_values_emitted"])
         self.assertFalse(result["scope"]["phase2_acceptance"])
         self.assertFalse(result["scope"]["public_release_authorization"])
+
+    def test_arbitrary_precision_integers_do_not_overflow_value_or_delta_buckets(self):
+        huge = 10 ** 400
+        self.assertEqual(value_state(huge), "number_positive")
+        self.assertEqual(value_state(-huge), "number_negative")
+        self.assertEqual(delta_bucket(0, huge), "increased_1000_plus")
+        self.assertEqual(delta_bucket(huge, 0), "decreased_1000_plus")
+        self.assertEqual(delta_bucket(huge, huge), "unchanged")
+        self.assertEqual(delta_bucket(-huge, huge), "increased_1000_plus")
 
     def test_invalid_match_family_rows_fail_closed_instead_of_being_skipped(self):
         with self.assertRaisesRegex(AnalysisError, "Pinned match row has an invalid data object"):
