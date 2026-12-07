@@ -304,7 +304,7 @@ export async function verifyCaptureAuthorization() {
 }
 
 function workflowDispatchOnly(text) {
-  const lines = String(text).split('\\n');
+  const lines = String(text).split('\n');
   return lines.includes('  workflow_dispatch:') &&
     !lines.some((line) => line === '  push:' || line === '  pull_request:');
 }
@@ -322,16 +322,18 @@ export function validateWorkflowGate(ownerWorkflowText, collaboratorWorkflowText
   const ownerText = String(ownerWorkflowText);
   const collaboratorText = String(collaboratorWorkflowText);
   const reusableText = String(reusableWorkflowText);
-  const ownerLines = ownerText.split('\\n');
-  const collaboratorLines = collaboratorText.split('\\n');
-  const reusableLines = reusableText.split('\\n');
+  const ownerLines = ownerText.split('\n');
+  const collaboratorLines = collaboratorText.split('\n');
+  const reusableLines = reusableText.split('\n');
 
   const ownerGate = ownerLines.find((line) => line.startsWith('    if: '))?.slice('    if: '.length).trim() || '';
   const expectedOwnerGate =
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1'";
   const ownerMainGate = ownerGate === expectedOwnerGate;
   const ownerDispatchOnly = workflowDispatchOnly(ownerText);
-  const ownerReusableCall = reusableCaptureCallIsPresent(ownerText, 'owner', '${{ inputs.capture_battle_page }}');
+  const ownerReusableCall = reusableCaptureCallIsPresent(
+    ownerText, 'owner', '$' + '{{ inputs.capture_battle_page }}'
+  );
 
   const collaboratorGate = collaboratorLines.find((line) => line.startsWith('    if: '))?.slice('    if: '.length).trim() || '';
   const expectedCollaboratorGate =
@@ -368,9 +370,9 @@ export function validateWorkflowGate(ownerWorkflowText, collaboratorWorkflowText
     reusableText.includes('      DEMONICSCANS_LOGIN_USER:') &&
     reusableText.includes('      DEMONICSCANS_LOGIN_PASSWORD:') &&
     reusableText.includes('        required: true');
-  const secretsBoundAtCaptureStep =
-    reusableLines.slice(captureStepStart).join('\\n').includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    reusableLines.slice(captureStepStart).join('\\n').includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
+  const secretsBoundAtCaptureStep = captureStepStart >= 0 &&
+    reusableLines.slice(captureStepStart).join('\n').includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
+    reusableLines.slice(captureStepStart).join('\n').includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
   const exactPlaywrightPin = reusableText.includes('playwright@1.65.2');
   const oneDayRetention = reusableText.includes('retention-days: 1');
   const noFeatureMarker = !reusableText.includes('.capture/phase1-readonly-authorized.txt');
