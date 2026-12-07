@@ -29,6 +29,57 @@ def safe_file(root: Path, relative: str) -> Path:
     return candidate
 
 
+def acceptance_receipt_line(source_run_id: int, source_run_sha: str,
+                           parser_manifest_sha256: str,
+                           coverage_report_sha256: str) -> str:
+    return (
+        f"WP-A-ACCEPTED source_run_id={source_run_id} "
+        f"source_head_sha={source_run_sha} "
+        f"parser_manifest_sha256={parser_manifest_sha256} "
+        f"coverage_report_sha256={coverage_report_sha256}"
+    )
+
+
+def acceptance_ack_token(source_run_id: int, source_run_sha: str,
+                         parser_manifest_sha256: str,
+                         coverage_report_sha256: str) -> str:
+    return (
+        f"WP-A-ACCEPTED:{source_run_id}:{source_run_sha}:"
+        f"{parser_manifest_sha256}:{coverage_report_sha256}"
+    )
+
+
+def verify_acceptance_receipt(issue: dict[str, Any], *, source_run_id: int,
+                              source_run_sha: str, parser_manifest_sha256: str,
+                              coverage_report_sha256: str,
+                              acceptance_ack: str) -> None:
+    if not isinstance(source_run_id, int) or source_run_id <= 0:
+        raise ValueError("Acceptance receipt source run ID must be a positive integer")
+    if not re.fullmatch(r"[0-9a-f]{40}", source_run_sha or ""):
+        raise ValueError("Acceptance receipt source head SHA is invalid")
+    for name, value in (
+        ("parser manifest", parser_manifest_sha256),
+        ("coverage report", coverage_report_sha256),
+    ):
+        if not re.fullmatch(r"[0-9a-f]{64}", value or ""):
+            raise ValueError(f"Acceptance receipt {name} SHA-256 is invalid")
+    if not isinstance(issue, dict) or issue.get("state") != "closed":
+        raise ValueError("Work Package A Issue #148 must be closed before publication")
+    body = issue.get("body")
+    if not isinstance(body, str):
+        raise ValueError("Work Package A acceptance issue body is missing")
+    expected_line = acceptance_receipt_line(
+        source_run_id, source_run_sha, parser_manifest_sha256, coverage_report_sha256
+    )
+    if expected_line not in body.splitlines():
+        raise ValueError("Issue #148 lacks the exact acceptance receipt for this source run and report")
+    expected_ack = acceptance_ack_token(
+        source_run_id, source_run_sha, parser_manifest_sha256, coverage_report_sha256
+    )
+    if acceptance_ack != expected_ack:
+        raise ValueError("Typed acceptance acknowledgement does not match the accepted run/report receipt")
+
+
 def validate_corpus(root: Path) -> tuple[dict[str, Any], str]:
     root = Path(root)
     manifest_path = safe_file(root, "manifest.json")
@@ -179,7 +230,8 @@ def partition_parquet(source: Path, output_dir: Path, family: str,
 
 
 def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
-                    source_run_id: int, source_run_sha: str | None = None,
+                    source_run_id: int, source_run_sha: str,
+                    acceptance_issue: dict[str, Any], acceptance_ack: str,
                     max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     import pyarrow.parquet  # noqa: F401
     source_dir, output_dir = Path(source_dir), Path(output_dir)
@@ -190,6 +242,14 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", release_tag):
         raise ValueError("release_tag contains unsupported characters")
     manifest, source_manifest_sha = validate_corpus(source_dir)
+    coverage_report = safe_file(source_dir, manifest["coverage_report"]["path"])
+    coverage_report_sha = sha256_file(coverage_report)
+    verify_acceptance_receipt(
+        acceptance_issue, source_run_id=source_run_id, source_run_sha=source_run_sha,
+        parser_manifest_sha256=source_manifest_sha,
+        coverage_report_sha256=coverage_report_sha,
+        acceptance_ack=acceptance_ack,
+    )
     output_dir.mkdir(parents=True)
     families, assets = {}, []
 
@@ -228,6 +288,7 @@ def package_release(source_dir: Path, output_dir: Path, *, release_tag: str,
         "source_archive_bytes": manifest["archive"]["compressed_bytes"],
         "source_archive_url": "https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip",
         "source_manifest_sha256": source_manifest_sha,
+        "source_coverage_report_sha256": coverage_report_sha,
         "parser": manifest["parser"], "totals": manifest["totals"],
         "families": families, "asset_max_bytes": max_bytes, "assets": assets,
         "access": "Public GitHub Release assets; no external account required.",
@@ -281,11 +342,17 @@ def main() -> int:
     parser.add_argument("--release-tag", required=True)
     parser.add_argument("--source-run-id", required=True, type=int)
     parser.add_argument("--source-run-sha", required=True)
+    parser.add_argument("--acceptance-issue-json", required=True, type=Path)
+    parser.add_argument("--acceptance-ack", required=True)
     parser.add_argument("--max-asset-bytes", type=int, default=DEFAULT_MAX_BYTES)
     args = parser.parse_args()
-    result = package_release(args.source, args.output, release_tag=args.release_tag,
-                             source_run_id=args.source_run_id, source_run_sha=args.source_run_sha,
-                             max_bytes=args.max_asset_bytes)
+    issue = json.loads(args.acceptance_issue_json.read_text(encoding="utf-8"))
+    result = package_release(
+        args.source, args.output, release_tag=args.release_tag,
+        source_run_id=args.source_run_id, source_run_sha=args.source_run_sha,
+        acceptance_issue=issue, acceptance_ack=args.acceptance_ack,
+        max_bytes=args.max_asset_bytes,
+    )
     print(json.dumps({
         "release_tag": result["release_tag"], "rows": result["totals"]["valid_rows"],
         "assets": len(result["assets"]),
