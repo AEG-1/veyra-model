@@ -34,14 +34,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: veyra-historical-pvp-v1
-          github-token: \${{ github.token }}
-          repository: \${{ github.repository }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
           run-id: 47816824681
-          path: \${{ runner.temp }}/veyra-historical-pvp-v1
+          path: ${{ runner.temp }}/veyra-historical-pvp-v1
 
       - name: Download and pin the immutable source archive
         env:
-          ARCHIVE: \${{ runner.temp }}/ezyZip.zip
+          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
         run: |
           curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
             'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
@@ -51,17 +51,17 @@ jobs:
       - name: Audit every row hash and byte offset against the original ZIP
         run: |
           python scripts/historical_pvp_corpus/verify_lineage.py \
-            --artifact-dir "\${{ runner.temp }}/veyra-historical-pvp-v1" \
-            --archive "\${{ runner.temp }}/ezyZip.zip" \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --archive "${{ runner.temp }}/ezyZip.zip" \
             --source-run-id 47816824681 \
             --source-head-sha b517c73391f62faa79464558abb8dbaeb3dc956a \
-            --output "\${{ runner.temp }}/lineage-review.json"
+            --output "${{ runner.temp }}/lineage-review.json"
 
       - name: Upload compact row-lineage receipt
         uses: actions/upload-artifact@v4
         with:
           name: veyra-historical-pvp-lineage-review
-          path: \${{ runner.temp }}/lineage-review.json
+          path: ${{ runner.temp }}/lineage-review.json
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
