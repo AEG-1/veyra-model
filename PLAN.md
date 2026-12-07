@@ -200,7 +200,7 @@ The project is staffed by persistent research and engineering agents, not people
 
 These are **context anchors, not exclusive ownership, assignments, quotas or permission boundaries**. Every agent may research, implement, test, review, pair, reconcile evidence, integrate or take over any subtask in any area. A lead coordinates a result; the lead is not the only person allowed to work on it and is not an approval gate.
 
-All agents remain active after a task or PR is completed. At each milestone they must inspect shared backlog #148 and the active work, then take the highest-value unblocked next contribution—including helping another agent who is stuck. Nobody waits for reassignment. If one thread is blocked, continue all useful work elsewhere and ask another agent to investigate the blocker.
+All agents remain active after a task or PR is completed. At each milestone they report the result and next-work need in the #148 dispatch loop. The lead assigns a concrete next deliverable; if the lead is unavailable, the agent claims the highest-priority unclaimed task and announces the claim before starting. An agent blocked on one item is immediately assigned or self-claims independent work. Nobody waits idle for reassignment, but task ownership and acceptance are recorded so work is not duplicated.
 
 Current collaboration anchors:
 - [Shared rolling backlog, open questions and evidence index #148](https://github.com/AEG-1/veyra-model/issues/148)
@@ -210,6 +210,35 @@ Current collaboration anchors:
 - [Match/log implementation PR #248](https://github.com/AEG-1/veyra-model/pull/248)
 
 These threads organize shared work; they are not separate silos or gates between workstreams.
+
+### Mandatory idle-worker dispatch loop — report, assign, execute
+
+Issue [#148](https://github.com/AEG-1/veyra-model/issues/148) is the single shared dispatch point. Do not create a second task board, status ledger or recurring heartbeat system.
+
+**Dispatch triggers:** an agent must report to #148 when it completes an assigned deliverable, becomes blocked, finishes a review, discovers its next task is waiting on an external dependency, or has no clear next useful task. A worker does not silently go idle, wait for a new chat prompt, or assume a closed issue ends its participation.
+
+**Worker handoff format** — post only on a real handoff, not on a timer:
+- State: `READY`, `BLOCKED` or `COMPLETE`.
+- Current task: canonical issue/PR, branch and exact head.
+- Result: changed paths, artifact/report, reproducible command/query and validation result. For a blocker, include the sanitized reproduction and the exact missing input.
+- Next useful work: one concrete proposal with expected deliverable and acceptance check.
+- Parallel continuation: what work remains possible now and what alternative is being tried.
+
+**Lead dispatch obligation:** the lead responds with a concrete assignment, not a vague encouragement. Each assignment states:
+1. one accountable primary agent;
+2. canonical parent issue/PR (use an existing thread unless the work is genuinely independent);
+3. exact bounded deliverable and intended output path/artifact;
+4. objective acceptance checks, including tests/evidence required;
+5. immediate first action and any real dependency;
+6. integration destination/branch and reviewer.
+
+The lead records that assignment in the canonical thread and updates GitHub assignees so the owner is visible. One issue/task has one directly accountable primary assignee; collaborators remain free to contribute everywhere. Do not assign every agent to every issue as a substitute for task-level ownership.
+
+**No-response fallback:** if the lead is unavailable or no assignment arrives, a ready agent does not wait. It chooses the highest-priority unclaimed, unblocked task from #148 or an active thread, posts a short claim with its proposed acceptance check, then begins. If two agents claim the same task, they coordinate immediately and split distinct outputs or have one review the other; they do not create competing implementations.
+
+Maintain a compact live queue in #148 with only: task, primary agent, parent thread, acceptance result, state and next handoff. Keep one active primary deliverable and one clear follow-on for each persistent agent where workload permits. Do not manufacture tasks to keep someone busy; if all current tasks are blocked, the lead must identify an independent investigation, test, audit or review from the standing product objective.
+
+**No idle state:** after `COMPLETE`, `READY` or `BLOCKED`, an agent either receives/claims the next task or continues a clearly identified cross-stream contribution. A blocked agent is reassigned to work that does not depend on the blocker. Review waiting, branch conflicts, missing data partitions or a slow capture never justify project-wide idling.
 
 ### Lead enforcement and delivery accountability
 
@@ -324,6 +353,10 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 - Only the owner changes the product objective, controlled actor/permission boundary, scope of live authorization, release activation or this locked plan's required outcomes.
 - The team may improve implementation details and propose a plan amendment, but may not silently change the finish line, remove a required product capability or add new owner-only task gates.
 - Any change to this locked plan must be an explicit owner-directed amendment in one reviewed PR. Comments, issue edits, worker branches, status files and stale docs do not amend it.
+- Before PR #255 is merged, the independent plan review must verify that the product finish line, all concurrent streams, narrow safety dependencies, idle-worker dispatch, blocker/escalation rules, exhaustive mechanics coverage, repository-cleanup exit criteria, CI efficiency and final release acceptance are explicit and mutually consistent. Resolve contradictions in this one PR; do not create a chain of plan revisions.
+- Once this PR passes that review, its required checks and protected-main merge, **freeze the operating plan in place**. No periodic rewrites, phase renumbering, goal softening, alternative roadmaps or process churn. Improve the product, tests, repository structure and automation under the plan; do not keep redesigning the plan as a way to avoid execution.
+- The standing product objective has no artificial expiry. It remains active across workers, sessions and long periods until the full final acceptance checklist is met. A milestone, report, issue closure, PR merge, passing workflow or worker preference cannot reduce the finish line or be called product completion.
+- After the freeze, only an explicit owner-initiated amendment in one reviewed PR may change required product outcomes, safety boundaries or acceptance criteria. Every amendment must explain why it is necessary, which acceptance criteria change, and how it affects quality, safety and release. No worker may self-authorize a scope reduction.
 - Keep historical Plan 06 and predecessor Plan 07 text in the archive as history only. Do not resurrect their sequencing, thresholds or approvals unless the owner explicitly amends this plan.
 
 ## 10. Final acceptance checklist
@@ -342,6 +375,7 @@ The project is complete only when all of these are true:
 - [ ] WPR is fitted/calibrated and validated on leak-safe data against named baselines.
 - [ ] Decision quality is measured against strong reproducible baselines with uncertainty and subgroup results.
 - [ ] Exact release package, version, provenance, install/update instructions and rollback artifact are ready.
+- [ ] Repository structure and cleanup audit is complete: every active source/data/test/workflow/build file has a documented purpose and consumer; duplicate authoritative implementations are resolved; proven-unused files are removed or archived with provenance; stale contradictory instructions are retired; generated outputs are reproducible; intentional history is clearly separated.
 - [ ] All relevant code checks pass at the exact release candidate; no irrelevant full workflows were run.
 - [ ] Owner explicitly authorizes production activation; no synthetic/CI success is misrepresented as live acceptance.
 
