@@ -98,7 +98,7 @@
     "activationAuthorized": false,
     "gateDAdmission": false
   },
-  "nextWorkItem": "Complete independent review and exact-head validation of the consolidated Plan 06 §§4–5 Product Architecture, API ownership/maturity, evidence-lineage and runtime-trust contracts in PR #141. Keep §7.1 INCOMPLETE because the class/roster producer, actual composition and source authentication are not independently reproduced; keep §7.2 INCOMPLETE until integrated exact-head checks and review pass. Tier 0/1/2 remain deferred. No pinned-data access, source capture, training/calibration, qualification, gate pass, submission or activation is authorized.",
+  "nextWorkItem": "Complete full exact-head CI and independent review on the ordered acceptance descendant work/plan06-acceptance-fixes-integrated before considering PR #141 for merge. PR #144 supplies the §7.2 root/cluster mapping correction; PR #145 supplies typed hash-bound status receipts for all ten §9 claims. Keep §7.1 incomplete, WPR qualification not run, all ten claims false, all gate/release flags false and production locked. Issue #148 Work Package A read-only corpus preparation is assigned to dusk-wolf; do not start roots/cohorts, catalogue changes, mechanics promotion, fitting, holdout access or other deferred work.",
   "repositoryImport": {
     "branch": "main",
     "state": "registered_modular_source_inventory_not_accepted_as_runnable_release",
@@ -200,5 +200,87 @@
       }
     ],
     "evidenceTierSkipScope": "Tier 0, Tier 1 and Tier 2 evidence work only. Gate B Stages 1 and 2 remain defined and are not independently skipped; evidence tier definitions and gate requirements are unchanged."
+  },
+  "historicalCorpusProvenance": {
+    "trackingIssue": 148,
+    "status": "OWNER_ATTESTED_HISTORICAL_PVP_LOG_CORPUS; NOT_SOURCE_VERIFIED",
+    "ownerAttestation": {
+      "originalUse": "Historical PvP recorded logs were used to reconstruct the owner-authored skill catalogue/rules model and tune R508.",
+      "publicGameObservations": true,
+      "clientSourceExtraction": false,
+      "limitation": "Owner attestation is not independent source authentication."
+    },
+    "archive": {
+      "filename": "ezyZip.zip",
+      "storage": "External immutable dataset; raw archive is not committed to Git.",
+      "ownerReportedSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053",
+      "ownerReportedSha256HexLength": 60,
+      "ownerReportedSha256WellFormed": false,
+      "sha256Disposition": "REQUIRES_ARCHIVE_REHASH_OR_OWNER_CORRECTED_VALUE",
+      "compressedBytes": 502170934,
+      "uncompressedBytes": 9995754059,
+      "ndjsonShardCount": 20,
+      "zipCrcValidated": false,
+      "fullCorpusParsed": false
+    },
+    "lineageReconciliation": {
+      "skillBookPath": "data/skill_book.json",
+      "committedAttribution": "eng_v3dev.js MODEL block for skill definitions",
+      "ownerAttestation": "Catalogue/model reconstructed from recorded PvP logs, not independently extracted from client source.",
+      "status": "UNRESOLVED; preserve both statements until provenance evidence reconciles them."
+    },
+    "boundedSample": {
+      "method": "First up to 5,000 rows per shard.",
+      "recordsParsed": 97602,
+      "parseFailures": 0,
+      "sampleTimestamp": "2026-11-02 UTC",
+      "archiveHeaderVersion": "0.5.3.0",
+      "matchSummaryVersion": "0.5.2.0",
+      "versionDiscrepancy": "UNRESOLVED; do not collapse the two identifiers.",
+      "skillNamesObserved": 43,
+      "coverageMeaning": "Observation only; does not prove catalogue completeness, class membership, or legal kits."
+    },
+    "authorization": {
+      "sourceVerified": false,
+      "gateDAdmission": false,
+      "tier0RootsAdmitted": 0,
+      "trainingAuthorized": false,
+      "calibrationAuthorized": false,
+      "qualificationAuthorized": false
+    },
+    "workPackageA": {
+      "issue": 148,
+      "assignee": "dusk-wolf",
+      "scope": "Read-only archive integrity/schema inventory and reproducible family-separated Parquet conversion.",
+      "status": "ASSIGNED; NOT YET VERIFIED COMPLETE"
+    }
+  },
+  "acceptanceIntegration": {
+    "parentPullRequest": 141,
+    "frozenParentHeadSha": "5b12d7702a1e4c9b8a5059cfaaa440ff14c6c145",
+    "orderedCorrections": [
+      {
+        "pullRequest": 144,
+        "scope": "Plan 06 §7.2 exact calibration root-hash to cluster mapping",
+        "headSha": "2c08322df27f174ccfd068e4adb6005c74591bc8",
+        "exactHeadWorkflowRun": 47721607854,
+        "exactHeadWorkflowStatus": "IN_PROGRESS_AT_HANDOFF_SNAPSHOT",
+        "currentHeadApproval": false
+      },
+      {
+        "pullRequest": 145,
+        "scope": "Plan 06 §9 typed, hash-bound receipts for all ten claims",
+        "headSha": "661ad549f9e8796bcb7a25185fefd04b8f0a6443",
+        "exactHeadWorkflowRun": 47720350834,
+        "exactHeadWorkflowAttempt": 2,
+        "exactHeadWorkflowStatus": "SUCCESS",
+        "ownerReview": "APPROVED_FOR_INTEGRATION"
+      }
+    ],
+    "integrationBranch": "work/plan06-acceptance-fixes-integrated",
+    "integrationOrder": "PR #144 first, then PR #145",
+    "combinedExactHeadValidation": "REQUIRED",
+    "parentMergeAuthorized": false,
+    "qualificationOrReleaseStateChanged": false
   }
 }

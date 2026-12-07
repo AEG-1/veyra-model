@@ -12,6 +12,14 @@ const {
 
 const root = path.resolve(__dirname, '..');
 const readJson = relative => JSON.parse(fs.readFileSync(path.join(root, relative), 'utf8'));
+function copyCompletionStatusReceipts(targetRoot) {
+  for (const name of CLAIM_NAMES) {
+    const sourcePath = release.completionClaims[name].receiptPath;
+    const destinationPath = path.join(targetRoot, sourcePath);
+    fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+    fs.copyFileSync(path.join(root, sourcePath), destinationPath);
+  }
+}
 const actualPlanSha256 = createHash('sha256')
   .update(fs.readFileSync(path.join(root, 'PLAN.md')))
   .digest('hex');
@@ -343,10 +351,14 @@ for (const name of completionClaims) {
     name + ' must bind the exact checked-in Plan 06 bytes');
   assert.equal(claim.artifactHashes.engine, engineManifest.engine.sha256,
     name + ' must bind the exact current Engine manifest identity');
-  assert.equal(claim.receiptSha256, null,
-    name + ' must not invent a completion receipt');
-  assert.equal(claim.receiptPath, null,
-    name + ' must not invent a receipt path');
+  assert.ok(typeof claim.receiptPath === 'string'
+      && claim.receiptPath.startsWith('qualification/receipts/completion-claims/'),
+    name + ' must bind its own claim-specific status receipt');
+  assert.match(claim.receiptSha256, /^[a-f0-9]{64}$/i,
+    name + ' must bind the exact status receipt bytes');
+  const receiptBytes = fs.readFileSync(path.join(root, claim.receiptPath));
+  assert.equal(createHash('sha256').update(receiptBytes).digest('hex'), claim.receiptSha256,
+    name + ' status receipt hash must match the checked-in receipt bytes');
 }
 assert.equal(release.completionClaims.training_complete.status, 'NOT_RUN');
 assert.equal(release.completionClaims.policy_qualified.status, 'BLOCKED');
@@ -396,10 +408,47 @@ assert.ok(validateCompletionClaims(falsePassClaim, {
 
 
 assert.deepEqual(verifyCompletionClaimReceipts(release.completionClaims, root), [],
-  'false completion claims must not require fabricated receipt files');
+  'all ten false completion claims must carry verified, claim-specific status receipts');
+
+const missingStatusPointer = structuredClone(release.completionClaims);
+missingStatusPointer.training_complete.receiptPath = null;
+missingStatusPointer.training_complete.receiptSha256 = null;
+assert.ok(validateCompletionClaims(missingStatusPointer, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}).includes('completionClaimInvalid:training_complete'),
+'false claims cannot omit their status receipt pointer or digest');
+assert.deepEqual(verifyCompletionClaimReceipts(missingStatusPointer, root),
+  ['completionClaimReceiptPointerMissing:training_complete'],
+'a missing status receipt pointer is a verification error');
+
+const missingStatusFile = structuredClone(release.completionClaims);
+missingStatusFile.training_complete.receiptPath =
+  'qualification/receipts/completion-claims/not-present.json';
+assert.deepEqual(validateCompletionClaims(missingStatusFile, {
+  planSha256: actualPlanSha256,
+  engineSha256: engineManifest.engine.sha256
+}), [], 'a safe status receipt path and digest have valid envelope shape');
+assert.deepEqual(verifyCompletionClaimReceipts(missingStatusFile, root),
+  ['completionClaimReceiptMissing:training_complete'],
+'a missing status receipt file must be rejected even for a false claim');
+
+const tamperedStatusRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-tampered-status-receipt-'));
+try {
+  copyCompletionStatusReceipts(tamperedStatusRoot);
+  const trainingReceiptPath = path.join(tamperedStatusRoot,
+    release.completionClaims.training_complete.receiptPath);
+  fs.appendFileSync(trainingReceiptPath, 'tampered');
+  assert.deepEqual(verifyCompletionClaimReceipts(release.completionClaims, tamperedStatusRoot),
+    ['completionClaimReceiptDigestMismatch:training_complete'],
+  'a status receipt with changed bytes must fail its bound SHA-256 check');
+} finally {
+  fs.rmSync(tamperedStatusRoot, { recursive: true, force: true });
+}
 
 const receiptRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-completion-receipt-'));
 try {
+  copyCompletionStatusReceipts(receiptRoot);
   const receiptPath = 'receipts/training-complete.json';
   const absoluteReceiptPath = path.join(receiptRoot, receiptPath);
   fs.mkdirSync(path.dirname(absoluteReceiptPath), { recursive: true });
@@ -948,7 +997,7 @@ try {
 
 
   const unpairedReceipt = structuredClone(release.completionClaims);
-  unpairedReceipt.training_complete.receiptPath = receiptPath;
+  unpairedReceipt.training_complete.receiptSha256 = null;
   assert.ok(validateCompletionClaims(unpairedReceipt, {
     planSha256: actualPlanSha256,
     engineSha256: engineManifest.engine.sha256
@@ -1011,6 +1060,17 @@ function createReleaseGuardFixture() {
     receiptPath: null,
     receiptSha256: null
   }]));
+  fs.mkdirSync(path.join(fixtureRoot, 'receipts/status'), { recursive: true });
+  for (const name of completionClaims) {
+    const claim = claims[name];
+    const receiptPath = `receipts/status/${name}.json`;
+    const bytes = createStatusCompletionReceiptBytes(name, claim, fixtureRoot);
+    fs.writeFileSync(path.join(fixtureRoot, receiptPath), bytes);
+    Object.assign(claim, {
+      receiptPath,
+      receiptSha256: createHash('sha256').update(bytes).digest('hex')
+    });
+  }
   const requiredPassingClaims = [
     'policy_qualified',
     'synthetic_strength_qualified',
@@ -1116,11 +1176,14 @@ runReleaseGuardFixture(null, 2, 'completionClaimGateVerifierUnavailable:policy_q
 
 // A downstream gate flag cannot bypass its upstream gate and independently receipted claim.
 function markClaimNotPassed(fixture, claimName) {
-  Object.assign(fixture.manifest.completionClaims[claimName], {
-    value: false,
-    status: 'NOT_RUN',
-    receiptPath: null,
-    receiptSha256: null
+  const claim = fixture.manifest.completionClaims[claimName];
+  Object.assign(claim, { value: false, status: 'NOT_RUN' });
+  const receiptPath = `receipts/status/${claimName}.json`;
+  const bytes = createStatusCompletionReceiptBytes(claimName, claim, fixture.rootDir);
+  fs.writeFileSync(path.join(fixture.rootDir, receiptPath), bytes);
+  Object.assign(claim, {
+    receiptPath,
+    receiptSha256: createHash('sha256').update(bytes).digest('hex')
   });
 }
 for (const prerequisite of [

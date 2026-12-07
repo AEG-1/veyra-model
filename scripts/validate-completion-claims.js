@@ -413,12 +413,10 @@ function validateCompletionClaims(claims, { planSha256, engineSha256 } = {}) {
         || !isSha256Map(claim.artifactHashes)
         || claim.artifactHashes.plan !== planSha256
         || claim.artifactHashes.engine !== engineSha256
-        || ((claim.receiptPath === null) !== (claim.receiptSha256 === null))
-        || (claim.receiptPath !== null && !isSafeReceiptPath(claim.receiptPath))
-        || (claim.receiptSha256 !== null
-          && (typeof claim.receiptSha256 !== 'string' || !SHA256.test(claim.receiptSha256)))
-        || (claim.value && (claim.status !== 'PASS' || claim.receiptPath === null
-          || !SHA256.test(claim.receiptSha256 || '')))
+        || !isSafeReceiptPath(claim.receiptPath)
+        || typeof claim.receiptSha256 !== 'string'
+        || !SHA256.test(claim.receiptSha256)
+        || (claim.value && claim.status !== 'PASS')
         || (claim.status === 'PASS' && claim.value !== true)) {
       errors.push('completionClaimInvalid:' + name);
     }
@@ -539,7 +537,14 @@ function verifyCompletionClaimReceipts(claims, rootDir) {
   const errors = [];
   for (const name of CLAIM_NAMES) {
     const claim = claims?.[name];
-    if (!claim || (claim.receiptPath === null && claim.receiptSha256 === null)) continue;
+    if (!isRecord(claim)) {
+      errors.push('completionClaimMissingOrInvalid:' + name);
+      continue;
+    }
+    if (claim.receiptPath === null || claim.receiptSha256 === null) {
+      errors.push('completionClaimReceiptPointerMissing:' + name);
+      continue;
+    }
     const receiptFile = resolveRepositoryFile(rootDir, claim.receiptPath);
     if (receiptFile.error === 'path') {
       errors.push('completionClaimReceiptPathInvalid:' + name);

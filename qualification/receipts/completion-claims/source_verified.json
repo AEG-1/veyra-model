@@ -1,0 +1,30 @@
+{
+  "schema": "veyra.plan06.completion_claim_receipt.v1",
+  "claimName": "source_verified",
+  "value": false,
+  "status": "DEFERRED",
+  "planSha256": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+  "engineSha256": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79",
+  "artifactHashes": {
+    "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+    "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+  },
+  "evidence": {
+    "schema": "veyra.plan06.completion_status_evidence.source_verified.deferred.v1",
+    "claimName": "source_verified",
+    "artifactHashes": {
+      "plan": "82b4c33264ecac373e300b597f4f5993b06df5fda02b84a9407ec5eb4874d08a",
+      "engine": "23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79"
+    },
+    "payload": {
+      "status": "DEFERRED",
+      "reasonCode": "GATE_D_SOURCE_VERIFICATION_DEFERRED",
+      "summary": "Gate D source capture, replay and reconciliation remain deferred; the pinned external dataset has not been opened.",
+      "evidenceArtifactHashes": {},
+      "deferReason": "Source-verification work remains deferred under the current Plan 06 sequence; no source data has been opened or admitted.",
+      "resumeCondition": "Resume only under the Plan 06 Gate D dependency order and explicit scheduling, with source processing remaining read-only."
+    },
+    "payloadSha256": "31cdd78de9ee3cf2c56f15c4355802cbc5ba014fc807adab27a96ee9c8007967",
+    "evidenceArtifacts": []
+  }
+}

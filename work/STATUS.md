@@ -46,7 +46,16 @@ The source WPR chain (#120 → #122 → #131 → #121 → #130) and the former c
 - **#138/#139/#132** — benchmark scope, runtime trust flow and API map source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 - **#120/#122/#131/#121/#130** — WPR identity, ancestry, gate-closure and receipt source changes are incorporated. Their source-head CI does not validate the consolidated tree.
 
-All PRs remain drafts until #141 passes preflight, registered source/data integrity, deterministic builds/output hashes and byte counts against `work/CURRENT_ENGINE.json`, full modular smoke/equivalence and fail-closed release check. Do not merge source PRs independently or reuse green ancestor runs.
+**Acceptance-fix integration snapshot — 2026-12-07**
+
+- **#141** remains the frozen, open, unmerged parent at `5b12d7702a1e4c9b8a5059cfaaa440ff14c6c145`. Do not merge it yet.
+- **#144** current head is `2c08322df27f174ccfd068e4adb6005c74591bc8`. Its exact-head run `#47721607854` had passed repository preflight, source/data integrity, deterministic builds and generated-output identity/syntax; modular smoke/equivalence was still running at this snapshot. The earlier approval is anchored to an older head and does not approve this current SHA.
+- **#145** current head is `661ad549f9e8796bcb7a25185fefd04b8f0a6443`. Exact-head workflow `#47720350834`, attempt 2, passed the enabled modular checks; the legacy monolith suite was skipped because the artifact is absent. The owner reviewed and approved this exact head for integration. Its ten claims remain false.
+- The acceptance fixes are composed on the single ordered descendant branch `work/plan06-acceptance-fixes-integrated`: #144 is the first-parent correction, followed by #145. This branch is the only integration candidate for these two blockers; neither child is a separate merge candidate.
+- Run full exact-head CI and independently review the combined diff on the descendant before considering #141 for merge. Live PR/Actions metadata is authoritative for subsequent workflow state; this handoff records the state at snapshot time.
+- **#146 Gate P rollback work remains paused/deferred and is excluded from this descendant.** No Gate P, rollback, deployment or release work is to be resumed.
+
+All ten §9 values remain false; `CLAIM_GATE_VERIFIERS` remains empty; no Plan gate has passed; production submission and activation remain disabled. The absent legacy monolith suite remains skipped, not passed. Do not merge #141 or reuse green ancestor runs.
 
 ## Qualification and governance blockers
 
@@ -55,6 +64,17 @@ All PRs remain drafts until #141 passes preflight, registered source/data integr
 - No confirmatory WPR model was fitted/calibrated, no final holdout was opened/scored and no Gate C/WPR qualification is claimed.
 - **#3 branch protection:** `main` remains `protected=false` with no rulesets. Apply PR-required review, no force-push/delete and stable checks `Repository preflight` plus `R508 modular integrity, builds and smoke tests` through repository Settings, then verify by API. The available integration has no protection/ruleset write action.
 - **#5 Strategic Move Phase 1:** do not start Tier 0/1 cohorts before #141 merges. After merge, start the authorized Phase 1–3 Tier 0/1 Strategic Move work. Current R509 baseline: 174 matrix rows, 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; 6 Heal rows and 72 resource-readiness rows remain unresolved. Existing R510–R514 roots are Tier 1-only and do not prove complete legal-sibling coverage. Tier 2 stays deferred.
+
+## Historical corpus provenance and intake boundary
+
+Issue #148 records an owner-attested historical PvP log corpus. The owner states that recorded game logs were used to reconstruct the owner-authored skill catalogue/rules model and tune R508, and that the game observations are publicly available in-game. This is an owner attestation, not independent source verification.
+
+- Archive filename: `ezyZip.zip`; 20 NDJSON shards; owner-reported size 502,170,934 compressed bytes and 9,995,754,059 uncompressed bytes. The archive is to remain in immutable external storage; no raw bulk corpus or identifiable rows belong in Git.
+- The owner-reported archive “SHA-256” value is `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053`. It is only 60 hexadecimal characters, not a well-formed SHA-256 digest. Treat it as an unverified reported value until the archive is re-hashed or the owner supplies a corrected digest. Full ZIP CRC validation and full-corpus parsing have not been completed.
+- The bounded sample described in #148 parsed 97,602 records from the first up to 5,000 rows per shard with no sample parse failures. Sample timestamps were 2026-11-02 UTC. The archive header reports version `0.5.3.0`, while sampled match summaries report `0.5.2.0`; this discrepancy remains unresolved. The 43 skill names observed in the sample are coverage observations only, not proof of catalogue completeness, class membership or legal kits.
+- Provenance conflict remains open: `data/skill_book.json` attributes skill definitions to the `eng_v3dev.js MODEL block`; the owner states the catalogue/model was reconstructed from recorded logs, not independently extracted from client source. Preserve both attributions and reconcile with evidence; do not silently overwrite either.
+- **Work Package A only** (read-only archive integrity/schema inventory and reproducible family-separated Parquet conversion) is assigned to `dusk-wolf` under #148. It is non-qualifying preparation outside the canonical Engine branch. Work Packages B–D remain unassigned/deferred until the Phase 1 schedule resumes after #141 acceptance.
+- No archive opening for Gate D, source verification, catalogue/rule edits, mechanic promotion, Tier 0 roots/cohorts, rollouts, fitting, calibration, holdout access, qualification or release is authorized by #148. Current source verification and Gate D admission remain false.
 
 ## Branch hygiene
 
