@@ -579,8 +579,30 @@ async function runSelfTest() {
   const signals=detectScriptSignals('fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost; new WebSocket("/x"); new WebTransport("/x"); new RTCPeerConnection(); new EventSource("/x"); navigator.sendBeacon("/x","p")');
   assert.equal(signals.stateEndpoint,true);assert.equal(signals.actionEndpoint,false);assert.equal(signals.logCursor,true);assert.equal(signals.partyLeaderFlag,true);assert.equal(signals.teamControlPermission,true);
   assert.equal(signals.currentActorSkills,true);assert.equal(signals.costDescriptor,true);assert.equal(signals.webSocketApi,true);assert.equal(signals.webTransportApi,true);assert.equal(signals.webRtcApi,true);assert.equal(signals.eventSourceApi,true);assert.equal(signals.sendBeaconApi,true);
-  let unavailable=false;await assert.rejects(createReadOnlyBrowserContext({newContext:async()=>({addInitScript:async()=>{},close:async()=>{unavailable=true;}}}),error=>error?.code==='websocket_interception_unavailable');assert.equal(unavailable,true);
-  let setupFailed=false;await assert.rejects(createReadOnlyBrowserContext({newContext:async()=>({addInitScript:async()=>{throw new Error('private detail');},routeWebSocket:async()=>{},close:async()=>{setupFailed=true;}}}),error=>error?.code==='page_transport_guard_setup_failed');assert.equal(setupFailed,true);
+  let unavailable = false;
+  await assert.rejects(
+    createReadOnlyBrowserContext({
+      newContext: async () => ({
+        addInitScript: async () => {},
+        close: async () => { unavailable = true; }
+      })
+    }),
+    error => error?.code === 'websocket_interception_unavailable'
+  );
+  assert.equal(unavailable, true);
+
+  let setupFailed = false;
+  await assert.rejects(
+    createReadOnlyBrowserContext({
+      newContext: async () => ({
+        addInitScript: async () => { throw new Error('private detail'); },
+        routeWebSocket: async () => {},
+        close: async () => { setupFailed = true; }
+      })
+    }),
+    error => error?.code === 'page_transport_guard_setup_failed'
+  );
+  assert.equal(setupFailed, true);
   process.stdout.write('Phase 1 lobby-only capture safety contract tests passed\n');
 }
 
