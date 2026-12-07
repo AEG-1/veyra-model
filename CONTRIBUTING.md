@@ -2,16 +2,18 @@
 
 ## Plan and authority
 
-The owner has adopted the controlled successor rebaseline. The root [PLAN.md](PLAN.md) is Operating Plan 07, the owner-directed active successor baseline. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim as historical context. Do not resume the old Plan 06 Tier 0/1 sequence merely because an old PR or CI job passes.
+The owner has adopted the controlled successor rebaseline. The root [PLAN.md](PLAN.md) is Operating Plan 07 and is the **sole authority for product priority, phase sequencing, scope and acceptance**. The previous [Operating Plan 06](history/PLAN_06_LOCKED.md) is archived verbatim as historical context. Do not resume old Plan 06 work merely because an old PR, issue, branch or CI job remains open or passes.
 
-[work/STATUS.md](work/STATUS.md) is the single shared queue. [docs/PRODUCT_REALITY_AND_OBSERVABILITY.md](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) is the common field/perspective/source map. Issues and PRs carry implementation ownership and review, not competing roadmaps.
+[work/STATUS.md](work/STATUS.md) is an operational status snapshot subordinate to `PLAN.md`; it is not an independent queue or roadmap. [docs/PRODUCT_REALITY_AND_OBSERVABILITY.md](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) is the common field/perspective/source map. Issues and PRs carry implementation ownership and review, not competing priorities or permission to bypass phase gates.
 
-## Current queue
+### Applying the phase gates
 
-1. Issue #152 — current-client role/observability audit (WerewuIf).
-2. Issue #153 — response-bound match identity, cost unknownness and behavioral no-network tests (replithater).
-3. Issue #148 Work Package A — read-only historical archive integrity/schema/Parquet preparation (dusk-wolf).
-4. Define the minimum controlled-actor vertical slice after the audits. Old Plan 06 PRs are closed without merge; branches/evidence remain preserved.
+- Read `PLAN.md` §0 for the current phase status and §6 for the governing sequence and acceptance criteria before starting or continuing work.
+- A later phase is not active until the preceding phase's acceptance is explicitly recorded in `PLAN.md`. An issue assignment, open PR, branch name, previous user instruction, status-file entry or passing CI run cannot independently activate a phase.
+- If an issue, PR, branch, status note or contributor instruction conflicts with `PLAN.md`, stop the conflicting work and follow `PLAN.md`. Do not reconcile the conflict by guessing; raise it with the owner when an owner decision is required.
+- Do not infer product-surface choices, controlled-actor authority, mode/class/action scope, autonomy level or WPR value from historical work. Those are owner decisions under Phase 0.
+- Phase-specific blockers remain blockers until the evidence named in `PLAN.md` is supplied. Modeled adapter behavior, historical observations and synthetic fixtures do not substitute for current-source evidence.
+- Preserve deferred work and its history. Do not continue parser/profile work, mechanics promotion, WPR, training/calibration, qualification, live submission or production activation unless `PLAN.md` explicitly reactivates and authorizes that scope.
 
 ## Evidence discipline
 
@@ -25,10 +27,10 @@ The owner has adopted the controlled successor rebaseline. The root [PLAN.md](PL
 
 ## Engineering practice
 
-1. Check the shared status and relevant issues/PRs before branching. One accountable worker and one branch per deliverable.
+1. Check `PLAN.md` §0, the subordinate status snapshot and relevant issues/PRs before branching. One accountable worker and one branch per deliverable.
 2. State the product outcome, exact supported scope, observable acceptance test and excluded work before changing behavior.
 3. Inspect the current implementation and actual source contract before changing a mechanic. Do not build a second copy of a provider or resolver without a demonstrated need.
-4. Quarantine only the unsupported field/action envelope where possible; continue independent supported work.
+4. Quarantine only the unsupported field/action envelope where possible; continue independent supported work only when the active plan phase permits it.
 5. Add positive, negative, boundary, adversarial and regression tests. Run exact-head CI; a previous green head does not validate a newer commit.
 6. Keep generated artifacts reproducible and manifests synchronized. Do not hand-edit generated `dist/` outputs.
 7. Preserve exact code, data, configuration, source and decision identities in evidence.
@@ -45,7 +47,7 @@ The owner has adopted the controlled successor rebaseline. The root [PLAN.md](PL
 
 ## PR checklist
 
-- [ ] Maps to the approved successor scope or an explicitly assigned issue.
+- [ ] Maps to the approved successor scope or an explicitly assigned issue **and** is permitted by the current `PLAN.md` phase.
 - [ ] Names supported mode, actor role and action/mechanic boundary.
 - [ ] Separates current source/runtime observations from historical or model-derived claims.
 - [ ] Preserves privacy boundaries and unknown/null/zero/false distinctions.
