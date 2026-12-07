@@ -80,7 +80,14 @@ jobs:
           if (actual !== plan.sha256) {
             throw new Error('active Plan 07 SHA-256 does not match CURRENT_ENGINE.json');
           }
-          console.log('Active Plan 07 identity and SHA-256 verified by always-on repository preflight');
+          const corpus = manifest.historicalCorpus;
+          const correctedCorpus = corpus?.correctedFullCorpusDiagnostic;
+          if (!/^[0-9a-f]{64}$/.test(corpus?.sha256 || '') ||
+              !/^[0-9a-f]{64}$/.test(correctedCorpus?.archiveSha256 || '') ||
+              correctedCorpus.archiveSha256 !== corpus.sha256) {
+            throw new Error('corrected historical corpus diagnostic SHA-256 does not match pinned archive identity');
+          }
+          console.log('Active Plan 07 identity, SHA-256, and corrected corpus receipt identity verified by always-on repository preflight');
           NODE
       - name: Explain source import gate
         run: |
