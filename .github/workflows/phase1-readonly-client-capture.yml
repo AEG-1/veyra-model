@@ -7,20 +7,6 @@ on:
       - .github/workflows/phase1-readonly-client-capture.yml
       - scripts/phase1/readonly-game-client-capture.mjs
   workflow_dispatch:
-    inputs:
-      capture_mode:
-        description: "Select the approved capture path. The pre-auth lobby probe never reads credentials or follows sign-in redirects."
-        required: false
-        type: choice
-        options:
-          - authenticated_capture
-          - pre_auth_lobby_probe
-        default: authenticated_capture
-      capture_battle_page:
-        description: "Also open the battle page for read-only state-response shape. Leave false unless separately confirmed safe for this account/session."
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -58,7 +44,7 @@ jobs:
 
   readonly-capture:
     needs: capture-safety
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.run_attempt == 1) && ((github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') || ((github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.triggering_actor == github.actor && github.run_attempt == 1 && (github.event_name == 'push' || inputs.capture_battle_page != true)))
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.actor == 'AEG-1' || github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.actor == github.triggering_actor
     name: Read-only lobby-first current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -81,11 +67,7 @@ jobs:
 
       - name: Capture minimized lobby-first current-client evidence
         env:
-          DEMONICSCANS_LOGIN_USER: ${{ inputs.capture_mode == 'pre_auth_lobby_probe' && '' || secrets.DEMONICSCANS_LOGIN_USER }}
-          DEMONICSCANS_LOGIN_PASSWORD: ${{ inputs.capture_mode == 'pre_auth_lobby_probe' && '' || secrets.DEMONICSCANS_LOGIN_PASSWORD }}
           VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
-          VEYRA_CAPTURE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_mode || 'authenticated_capture' }}
-          VEYRA_CAPTURE_BATTLE_PAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_battle_page == true }}
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
       - name: Upload sanitized evidence only
