@@ -330,6 +330,7 @@ class DownloadReleaseTests(unittest.TestCase):
         release["assets"].append({
             "name": "unexpected.txt",
             "size": 1,
+            "digest": "sha256:" + "e" * 64,
             "browser_download_url": download_release.expected_asset_url(self.tag, "unexpected.txt"),
         })
         responses = dict(self.responses)
@@ -347,6 +348,7 @@ class DownloadReleaseTests(unittest.TestCase):
         for asset in release["assets"]:
             if asset["name"] == "SHA256SUMS":
                 asset["size"] = len(sums_bytes)
+                asset["digest"] = "sha256:" + sha256_bytes(sums_bytes)
         responses = dict(self.responses)
         responses[self.api_url] = json.dumps(release).encode("utf-8")
         responses[self.download_urls["SHA256SUMS"]] = sums_bytes
@@ -448,7 +450,7 @@ class DownloadReleaseTests(unittest.TestCase):
             parent = Path(directory)
             output = parent / "dataset"
             with self.install_responses(responses):
-                with self.assertRaisesRegex(ValueError, "failed size/SHA-256 verification"):
+                with self.assertRaisesRegex(ValueError, "digest mismatch: matches-part-00000.parquet"):
                     download_release.fetch_release(self.tag, output)
             self.assertFalse(output.exists())
             self.assertEqual(list(parent.iterdir()), [])
