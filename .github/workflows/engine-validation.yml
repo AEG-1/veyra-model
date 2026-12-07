@@ -233,3 +233,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+      - name: Upload compact coverage report for independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-historical-pvp-coverage-review
+          path: |
+            ${{ runner.temp }}/veyra-historical-pvp-v1/coverage_report.md
+            ${{ runner.temp }}/veyra-historical-pvp-v1/manifest.json
+          if-no-files-found: error
+          compression-level: 9
+          retention-days: 30
