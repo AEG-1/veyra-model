@@ -13,7 +13,7 @@
 
 ## Historical corpus source and disposition
 
-Pinned archive: `ezyZip.zip`; SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053`; 502,170,934 compressed bytes; 9,995,754,059 expanded bytes; 20 NDJSON shards. The unchanged archive is available from the public [dataset release](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip).
+Pinned archive: `ezyZip.zip`; SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`; 502,170,934 compressed bytes; 9,995,754,059 expanded bytes; 20 NDJSON shards. The unchanged archive is available from the public [dataset release](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip).
 
 The first classifier output (#47737119808, all 7,581,330 rows routed to `misc`) was rejected as an invalid family inventory. Corrected parser v1.0.2 run #47743380686 established non-misc family counts but its report was not the final privacy-safe implementation. The final privacy-safe v1.0.3 conversion is #47772985274; its family counts and report limitations are recorded above. Pre-privacy run #47770321792 is explicitly quarantined even though its workflow concluded success. Never conflate workflow success with report acceptance.
 
