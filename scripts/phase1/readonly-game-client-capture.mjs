@@ -258,10 +258,10 @@ export async function inspectSignInFormStructure(page) {
   };
 }
 
-function signInLocationCategory(value) {
+function signInLocationCategory(value, expectedOrigin = ORIGIN) {
   try {
     const url = new URL(value);
-    if (url.origin !== ORIGIN || url.protocol !== 'https:') return 'other_origin';
+    if (url.origin !== expectedOrigin) return 'other_origin';
     if (url.pathname === SIGN_IN_PATH) return 'sign_in';
     if (url.pathname === '/login.php') return 'login';
     if (url.pathname === PVP_PATH) return 'lobby';
@@ -292,9 +292,18 @@ export async function inspectSignInDocumentDiagnostics(page, {
   responseStatus = null,
   contentType = null,
   finalUrl = null,
-  navigationOutcomeAvailable = false
+  navigationOutcomeAvailable = false,
+  expectedOrigin = ORIGIN
 } = {}) {
-  const location = signInLocationCategory(finalUrl || page.url());
+  const resolvedUrl = finalUrl || page.url();
+  const location = signInLocationCategory(resolvedUrl, expectedOrigin);
+  let finalLocationSameOrigin = false;
+  let finalLocationSecure = false;
+  try {
+    const parsedLocation = new URL(resolvedUrl);
+    finalLocationSameOrigin = parsedLocation.origin === expectedOrigin;
+    finalLocationSecure = parsedLocation.protocol === 'https:';
+  } catch {}
   const documentShape = await page.evaluate(() => {
     const body = document.body;
     const count = (selector) => document.querySelectorAll(selector).length;
@@ -352,8 +361,8 @@ export async function inspectSignInDocumentDiagnostics(page, {
       numericStatus >= 500 && numericStatus < 600 ? '5xx' : 'other',
     contentTypeCategory: signInContentTypeCategory(contentType),
     finalLocationCategory: location,
-    finalLocationSameOrigin: location !== 'other_origin' && location !== 'unknown',
-    finalLocationSecure: location !== 'other_origin',
+    finalLocationSameOrigin,
+    finalLocationSecure,
     document: documentShape
   };
 }
@@ -1042,14 +1051,16 @@ export async function runLocalTransportIntegrationTest() {
       responseStatus: normalNavigationResponse?.status() ?? null,
       contentType: normalNavigationResponse?.headers?.()['content-type'] || null,
       finalUrl: normalNavigationOutcome?.finalUrl || normal.page.url(),
-      navigationOutcomeAvailable: normalNavigationOutcome !== null
+      navigationOutcomeAvailable: normalNavigationOutcome !== null,
+      expectedOrigin: allowedOrigin
     });
     assert.equal(documentDiagnostics.httpStatus, 200);
     assert.equal(documentDiagnostics.httpStatusClass, '2xx');
     assert.equal(documentDiagnostics.contentTypeCategory, 'html');
     assert.equal(documentDiagnostics.finalLocationCategory, 'sign_in');
     assert.equal(documentDiagnostics.finalLocationSameOrigin, true);
-    assert.equal(documentDiagnostics.finalLocationSecure, true);
+    assert.equal(documentDiagnostics.finalLocationSecure, false,
+      'the local HTTP fixture must not be reported as HTTPS');
     assert.equal(documentDiagnostics.navigationOutcomeAvailable, true);
     assert.equal(documentDiagnostics.document.readyState, 'complete');
     assert.equal(documentDiagnostics.document.formCount, 3);
@@ -1167,11 +1178,14 @@ export async function runLocalTransportIntegrationTest() {
       responseStatus: 403,
       contentType: 'text/html; charset=utf-8',
       finalUrl: allowedOrigin + '/unknown-route',
-      navigationOutcomeAvailable: true
+      navigationOutcomeAvailable: true,
+      expectedOrigin: allowedOrigin
     });
     assert.equal(zeroDocumentDiagnostics.httpStatus, 403);
     assert.equal(zeroDocumentDiagnostics.httpStatusClass, '4xx');
     assert.equal(zeroDocumentDiagnostics.finalLocationCategory, 'other_same_origin');
+    assert.equal(zeroDocumentDiagnostics.finalLocationSameOrigin, true);
+    assert.equal(zeroDocumentDiagnostics.finalLocationSecure, false);
     assert.equal(zeroDocumentDiagnostics.document.readyState, 'complete');
     assert.equal(zeroDocumentDiagnostics.document.formCount, 3);
     assert.equal(zeroDocumentDiagnostics.document.iframeCount, 1);
