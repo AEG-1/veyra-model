@@ -1055,8 +1055,7 @@
     "phase": "plan07_phase1_and_phase2_work_package_a_active_in_parallel; phases3_to7_deferred",
     "activeDeliverables": [
       "Phase 1 / Issue #152 — owner-approved lobby-only current-client evidence audit; evidence remains blocked until attributable current game-side source/build or valid owner-supplied sanitized evidence is independently reviewed.",
-      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — second independent compact report/manifest review is complete; raw-source privacy/content disposition and durable Parquet distribution remain open. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met.",
-      "One-off source-content review / run #47865964021 — pinned source ZIP aggregation on the exact reviewed code head c3438a1a2f60418c2740278394d73e906e9b1f76; aggregation is in progress and no receipt artifact is available."
+      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — compact report/manifest review and all-row lineage are complete; source-ZIP aggregate #47865964021 completed with sanitized receipt artifact #16086910996. Independent human content review is pending; the receipt uses the pre-PR #239 auditor pin and may under-classify generic viewer id/name fields. Corrected full-Parquet privacy-only review and durable Parquet distribution remain open. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met."
     ],
     "paused": [
       "Issue #164 profiling/optimization until Work Package A acceptance and explicit Plan reactivation",
@@ -1144,7 +1143,7 @@
     },
     "blocked": [
       "Issue #152: current-client evidence is blocked after the sanitized lobby-only capture returned HTTP 403 at the same-origin sign-in route with no form; no authentication was attempted. Do not retry without a material access-side change or bypass the response.",
-      "Issue #148: second independent compact report/manifest review is complete (WerewuIf, PR #155 comment 7489604487), but raw Parquet/source ZIP privacy/content review remains pending; source ZIP aggregation #47865964021 has no receipt artifact; corrected privacy-only workflow_dispatch is unrun; current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is recorded and Issue #148 is closed under PR #209."
+      "Issue #148: compact report/manifest review and all-row lineage are complete. Source-ZIP aggregation #47865964021 uploaded sanitized artifact #16086910996, but independent human content disposition is pending and the receipt uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb; generic id/name findings under viewer paths may be under-classified. Corrected full-Parquet privacy-only workflow_dispatch is unrun. Current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is independently accepted, Issue #148 is closed and the publisher gate verifies the exact source/report identities."
     ],
     "completed": [
       "Phase 0 owner product charter accepted; Issue #169 closed.",
@@ -3922,7 +3921,7 @@
       "independentReportReview": "completed_second_independent_compact_report_manifest_review_by_WerewuIf_at_exact_parser_head_b517c73391f62faa79464558abb8dbaeb3dc956a; accepts report_manifest_identity_aggregates_and_lineage_correspondence_only; raw_source_privacy_and_content_not_reviewed; not_WP_A_acceptance",
       "durableDistribution": "pending_actions_artifacts_are_temporary_not_shared_worker_distribution",
       "phase2Acceptance": false,
-      "note": "Pinned full-corpus conversion and all-row lineage are complete. The requested second independent compact report/manifest review is now complete: WerewuIf accepted the exact report/manifest identity, descriptive aggregates and lineage correspondence for parser head b517c73391f62faa79464558abb8dbaeb3dc956a. This review explicitly excludes raw Parquet values and original source ZIP contents and is not privacy clearance or WP-A acceptance. Raw-field privacy, supplementary source-content review #47865964021 and durable Parquet distribution remain pending; no WP-A receipt, publisher dispatch or Phase 2 acceptance is authorized.",
+      "note": "Pinned full-corpus conversion and all-row lineage are complete. The requested second independent compact report/manifest review is complete: WerewuIf accepted the exact report/manifest identity, descriptive aggregates and lineage correspondence for parser head b517c73391f62faa79464558abb8dbaeb3dc956a. The source-ZIP content aggregation #47865964021 also completed and emitted sanitized artifact #16086910996 with exact archive/family/row/CRC reconciliation and no raw values. This receipt was generated with pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb; viewer id/name paths may be under-classified. Independent human content review remains pending. These evidence reviews do not establish raw Parquet privacy clearance, WP-A acceptance or publication authorization. Corrected full-Parquet privacy-only review and durable Parquet distribution remain outstanding.",
       "secondIndependentReviewer": {
         "requested": "WerewuIf",
         "previouslyRequested": "replithater",
