@@ -1,37 +1,45 @@
-# VEYRA — Headless Decision Engine
+# VEYRA — decision engine and game-client tooling
 
-VEYRA is one deterministic-first headless game decision Engine. **The locked [Operating Plan 06](PLAN.md) is the sole requirements and qualification authority.**
+VEYRA is being rebaselined around the real controlled-player workflow, current game observability and verifiable decision outcomes.
 
-## Execution priority
+## Current plan state
 
-**Current design focus: Plan 06 Sections 4–5 — Product Architecture and Gate Map.** Use [current work status](work/STATUS.md) for the active design deliverable. Tier 0 evidence generation/admission, Tier 1 synthetic-assumption sensitivity research and Tier 2 alternative-mechanics research are each marked **[SKIPPED — DEFERRED RESEARCH]** for this work cycle. The tier definitions and all qualification requirements remain unchanged; no Tier 0-dependent gate can qualify without the required evidence. Gate B Stage 1 and Stage 2 remain defined and are not independently marked skipped.
+- [PLAN.md](PLAN.md) on the successor branch is **Operating Plan 07 — DRAFT**. It is not an approved execution authority until the owner approves and merges the successor PR.
+- [Operating Plan 06](docs/archive/PLAN_06_LOCKED.md) is preserved verbatim as historical plan/receipt context. Its old gates, tiers and thresholds are not silently carried forward as the new roadmap.
+- [Current work status](work/STATUS.md) is the shared queue and contributor handoff.
+- [Product reality and observability map](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md) explains what each current data source can and cannot establish.
 
-Section 6 Phases 1 and 2 remain defined and unchanged. When execution resumes, Phase 1 remains offline and canonical/rule-derived: use fixed rules, complete known decision-time state, native reducers and schedulers. Do not wait for live captures or open the pinned dataset. The detailed live API/HAR source contract remains deferred to Gate D after Gate P.
+## Product goals
+
+Build exceptionally strong decisions for the actor Veyra is authorized to control; use only state and inventory legitimately available to that actor; verify action acceptance through the game's response and correlated state; model supported mechanics and edge cases honestly; and keep the system reproducible, maintainable and safe.
+
+The initial deployment surface, supported modes and degree of autonomy are being confirmed before the architecture is frozen. Do not assume every historical Plan 06 population or qualification requirement is still a product requirement.
+
+## Existing technical baseline
+
+R508 is the current historical cumulative Engine baseline: 12,785,202 bytes, SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`. Its original fast/slow suites were recorded locally as 107/107 and 76/76; those exact legacy suites have not been replayed from GitHub.
+
+The maintained modular tree has 74 registered modules across mechanics, actions, strategy, runtime adapters/safety, training, data and UI. The browser decision kernel is a decision library, not by itself a complete userscript or proof of a fully integrated live workflow. Keep the deployed client and the modular research/headless artifacts distinct until the product-surface audit settles the composition.
+
+Owner-confirmed client capabilities to preserve and baseline include role-authorized autoplay control (attacking-side team leader may set it; a spectator may not) and AI-defense/timeout-cycle detection/handling. Autoplay is an optional match/team setting, not a prerequisite for the core decision loop.
+
+## Current hard boundaries
+
+- Historical game logs are observational development evidence, not current canonical rules.
+- Spectator rows do not expose participant private skill inventories. A player-side `me.skills` field applies only to that authenticated current actor.
+- Never infer teammate/opponent private inventory or full legality from a spectator view, skill frequency, visible buttons or a reconstructed catalogue.
+- Keep absent, null, empty, zero, false, malformed, stale and not-emitted distinct.
+- Preserve source hashes, version, perspective and lineage for every dataset and evaluation.
+- Production action submission and activation remain disabled until separately authorized by the owner.
 
 ## Start here
 
-- [Operating Plan 06](PLAN.md)
-- [Engine architecture and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
-- [Modular build architecture](docs/MODULAR_BUILD_ARCHITECTURE.md)
-- [Evidence and qualification](docs/EVIDENCE_AND_QUALIFICATION.md)
+- [Successor Plan 07 draft](PLAN.md)
+- [Plan 06 historical archive](docs/archive/PLAN_06_LOCKED.md)
+- [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)
 - [Current work status](work/STATUS.md)
 - [Current Engine manifest](work/CURRENT_ENGINE.json)
-
-## Current candidate
-
-R508 is the latest locally verified cumulative Engine: 12,785,202 bytes, SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`. Its original fast and slow suites passed 107/107 and 76/76 locally.
-
-The maintained source is organized as 74 checksum-pinned modules across `src/`, `runtime/`, `training/`, `research/`, `data/` and `ui/`. The compact R455 model is separated from training code; full R455/R457 audit receipts and generated build outputs stay outside the source tree. The browser decision kernel is a 907,353-byte library, **not** a finished userscript.
-
-The modular source is merged into canonical repository paths. GitHub Actions independently passed all 74 source hashes, all three deterministic build targets, output hash checks and the modular smoke/equivalence suite on `main`. The original 12.8 MB monolith is not committed as a competing Engine snapshot; its original 107/107 fast and 76/76 slow suites remain locally recorded and were not replayed in GitHub Actions. This is a reproducible modular build, not a complete userscript or production release.
-
-## Permanent boundaries
-
-- One cumulative Engine; canonical rules/state/reducers/providers/schedulers determine mechanics.
-- Complete action domains derive from complete decision-time state. Unknown is never silently replaced by zero, false, null or empty.
-- Tier 0, Tier 1 and Tier 2 evidence remain separate.
-- Strategic Move selects actions; WPR predicts outcomes.
-- Research modules remain only while required by a registered dependency, test or active engineering issue; see [contribution and artifact-lifecycle rules](CONTRIBUTING.md).
-- Production submission and activation remain hard-locked until explicit Plan 06 authorization.
-
-The `work/` directory stays intentionally small: one status page and one machine-readable current Engine manifest.
+- [Contributor rules](CONTRIBUTING.md)
+- [Evidence interpretation](docs/EVIDENCE_AND_QUALIFICATION.md)
+- [Modeled client/API contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
+- [Modular build architecture](docs/MODULAR_BUILD_ARCHITECTURE.md)
