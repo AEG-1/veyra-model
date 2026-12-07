@@ -278,9 +278,9 @@ export function validateWorkflowGate(workflowText) {
   const expectedPushBlock=['  push:','    branches: [main]','    paths:','      - .github/workflows/phase1-readonly-client-capture.yml','      - scripts/phase1/readonly-game-client-capture.mjs'];
   const actualPushBlock=pushIndex>=0&&dispatchIndex>pushIndex?lines.slice(pushIndex,dispatchIndex):[];
   const automaticPushRestricted=actualPushBlock.length===expectedPushBlock.length&&actualPushBlock.every((line,index)=>line===expectedPushBlock[index]);
+  const onIndex=lines.indexOf('on:'),permissionsIndex=lines.indexOf('permissions:');
   const dispatchBlock=dispatchIndex>=0&&permissionsIndex>dispatchIndex?lines.slice(dispatchIndex+1,permissionsIndex):['invalid_dispatch_block'];
   const manualFallback=dispatchIndex>=0&&permissionsIndex>dispatchIndex&&dispatchBlock.every(line=>line.trim()==='');
-  const onIndex=lines.indexOf('on:'),permissionsIndex=lines.indexOf('permissions:');
   const eventDeclarations=onIndex>=0&&permissionsIndex>onIndex?lines.slice(onIndex+1,permissionsIndex).filter(line=>/^  [A-Za-z0-9_-]+:$/.test(line)):[];
   const noOtherTriggers=eventDeclarations.length===2&&eventDeclarations[0]==='  push:'&&eventDeclarations[1]==='  workflow_dispatch:';
   const captureJobGate=lines.find(line=>line.startsWith('    if: '))?.slice('    if: '.length).trim()||'';
