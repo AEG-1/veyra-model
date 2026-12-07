@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "d875beeb6ef4fd3c7e13b8c6ac06bda70a00def6431f4409d3fe771a8be3a340",
+    "sha256": "e5e55ff97eb06bb75541d0071e167dd6419bcd4171e0f18579292716399bda5b",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; exact-head source-verifier CI in PR #177",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Phase 1 remains BLOCKED. The owner-approved, independently reviewed read-only capture harness merged in PR #175 to main at 1c5bde93f2ca915202379d099882d2140d7ef66f; exact-head capture-safety and Engine checks passed on push and pull request. The workflow accepts only a manual workflow_dispatch by AEG-1 from main, with battle-page capture false by default and a one-day sanitized JSON artifact. The owner authorized this capture on 2026-12-07, but it has not been dispatched; no account credentials were accessed and no artifact exists. Next evidence step is the owner-triggered read-only capture, then a review of its minimized client/state shape against Issue #152. Do not submit gameplay actions or change account/team settings. Before autonomous use, separately fix and test pinned-account identity, leader-plus-permission checks for team-wide controls, and default-off party autoplay. Phase 2 corpus conversion, profiling, Phases 3–7, WPR evaluation/calibration and all production activation remain deferred behind the sequential Plan 07 gates. Main is protected by active ruleset 28909127, but the ruleset still lacks required PR review, stale-approval dismissal and required modular checks; Issue #3 remains open.",
+  "nextWorkItem": "Phase 1 remains BLOCKED until owner-authorized read-only current-client evidence is produced and reviewed. The capture harness merged in PR #175 to main at 1c5bde93f2ca915202379d099882d2140d7ef66f after exact-head approval and passing push/PR capture-safety and Engine checks. The workflow is manual workflow_dispatch only, restricted to AEG-1 on main; battle-page capture defaults false and the sanitized JSON artifact is retained one day. The owner explicitly authorized this narrow read-only capture on 2026-12-07, but no dispatch has occurred; no credentials were accessed and no evidence artifact exists. Next evidence step is an owner-triggered read-only capture and review of the minimized source/state shape for Issue #152. Do not submit gameplay actions or change account/team settings. Before autonomous use, separately pin the account identity, require leader identity plus permission for team-wide controls, and default party autoplay off. Phase 2 corpus conversion, profiling, Phases 3–7, WPR evaluation/calibration and production activation remain deferred behind sequential Plan 07 gates. Issue #3 is complete: active ruleset 28909127 requires PRs, one approval, stale-review dismissal and exactly the two stable modular checks, while blocking deletion and non-fast-forward.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
