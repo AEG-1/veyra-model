@@ -425,7 +425,7 @@ class ParquetIntegrationTests(unittest.TestCase):
             report = (output_dir / "coverage_report.md").read_text()
             self.assertIn("Perspective-stratified field coverage", report)
             self.assertIn("d.state.new_logs[].datetime", report)
-            self.assertIn("d.shape_probe.null_value: null:explicit_null=1", report)
+            self.assertIn("d.shape_probe.null_value:null:explicit_null=1", report)
             self.assertIn("d.shape_probe.null_value=1", report)
             self.assertNotIn("private-value-never-in-report", report)
             self.assertNotIn("m-1", report)
