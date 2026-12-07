@@ -104,10 +104,23 @@ function resolveGameClientMatchIdentityResearch244(payload, {
   context = 'battle-state response'
 } = {}) {
   objectAt(payload, context);
+  if (payload.season_match != null
+      && (typeof payload.season_match !== 'object' || Array.isArray(payload.season_match))) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' season_match must be an object when supplied', {
+      field: 'season_match', valueType: typeof payload.season_match
+    });
+  }
+  if (payload.match != null
+      && (typeof payload.match !== 'object' || Array.isArray(payload.match))) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' match must be an object when supplied', {
+      field: 'match', valueType: typeof payload.match
+    });
+  }
   const candidates = [];
   const addField = (record, key, field) => {
     if (record && typeof record === 'object' && !Array.isArray(record)
-        && Object.prototype.hasOwnProperty.call(record, key)) {
+        && Object.prototype.hasOwnProperty.call(record, key)
+        && record[key] !== null && record[key] !== undefined) {
       candidates.push({ field, rawValue: record[key] });
     }
   };
