@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
+    aggregate_match_log_records,
+    delta_bucket,
+    event_kind_category,
+)
+
+
+class MatchLogAnalysisTests(unittest.TestCase):
+    def test_match_log_reconciliation_and_sanitized_result(self):
+        match_records = [
+            {"type": "match_summary", "d": {
+                "matchId": "private-match-key-987", "ver": "0.5.3.0",
+                "mode": "solo", "ended": True, "logsSeen": 2,
+                "lastTurnNo": 4, "logsComplete": True,
+                "result": "victory", "winner": "Private Player Name",
+            }},
+            {"type": "match_summary", "d": {
+                "matchId": "another-private-match-key", "ver": "0.5.2.0",
+                "mode": "team", "ended": False, "logsSeen": 1,
+                "lastTurnNo": 1, "logsComplete": False,
+                "result": None, "winner": "Private Player Name",
+            }},
+        ]
+        log_records = [
+            {"type": "combat_log", "d": {
+                "matchId": "private-match-key-987", "logId": 10, "turnNo": 3,
+                "kind": "damage",
+                "details": {
+                    "kind": "effect_apply",
+                    "actor": {"name": "Private Player Name", "hp_before": 120, "hp_after": 100},
+                    "target": {"name": "Another Private Name", "hp_before": 90, "hp_after": 0},
+                    "formula": {"effect": {"privateEffectId": "secret-123"}, "raw_heal": 0},
+                },
+                "derived": {"aHpBefore": 120, "aHpAfter": 100, "tHpBefore": 90, "tHpAfter": 0, "dealt": 90, "blocked": 0},
+            }},
+            {"type": "combat_log", "d": {
+                "matchId": "private-match-key-987", "logId": 11, "turnNo": 4,
+                "kind": "effect_tick",
+                "details": {
+                    "kind": "effect_tick",
+                    "actor": {"name": "Private Player Name", "hp_before": 100, "hp_after": 100},
+                    "target": {"name": "Another Private Name", "hp_before": 100, "hp_after": 75},
+                    "formula": {"effect": {"privateEffectId": "secret-123"}, "actual_healed": 0},
+                },
+                "derived": {"aHpBefore": 100, "aHpAfter": 100, "tHpBefore": 100, "tHpAfter": 75, "dealt": 25, "blocked": 5},
+            }},
+            {"type": "combat_log", "d": {
+                "matchId": "orphan-private-match", "logId": 2, "turnNo": 1,
+                "kind": "player@example.invalid",
+                "details": {"kind": "player@example.invalid"},
+            }},
+        ]
+
+        result = aggregate_match_log_records(match_records, log_records)
+        encoded = json.dumps(result, sort_keys=True)
+
+        self.assertEqual(result["counts"]["match_summary_rows"], 2)
+        self.assertEqual(result["counts"]["combat_log_rows"], 3)
+        self.assertEqual(result["counts"]["match_ids_present_in_both_families"], 1)
+        self.assertEqual(result["counts"]["log_match_ids_without_summary"], 1)
+        self.assertEqual(result["counts"]["summaries_without_logs"], 1)
+        self.assertEqual(result["per_match_reconciliation"]["logs_seen_vs_actual_log_rows"]["equal"], 1)
+        self.assertEqual(result["per_match_reconciliation"]["logs_seen_vs_actual_log_rows"]["actual_fewer_than_logsSeen"], 1)
+        self.assertEqual(result["event_kind_categories"]["top_level_d_kind"]["damage"], 1)
+        self.assertEqual(result["event_kind_categories"]["top_level_d_kind"]["effect_tick"], 1)
+        self.assertEqual(result["event_kind_categories"]["top_level_d_kind"]["other_redacted"], 1)
+        self.assertEqual(result["effect_lifecycle_cooccurrence"]["matches_with_both_apply_and_tick"], 1)
+        self.assertEqual(result["numeric_state_transitions"]["details_target_hp"]["decreased_10_to_99"], 2)
+        self.assertNotIn("private-match-key-987", encoded)
+        self.assertNotIn("another-private-match-key", encoded)
+        self.assertNotIn("orphan-private-match", encoded)
+        self.assertNotIn("Private Player Name", encoded)
+        self.assertNotIn("Another Private Name", encoded)
+        self.assertNotIn("secret-123", encoded)
+        self.assertNotIn("player@example.invalid", encoded)
+        self.assertFalse(result["scope"]["raw_values_emitted"])
+        self.assertFalse(result["scope"]["phase2_acceptance"])
+        self.assertFalse(result["scope"]["public_release_authorization"])
+
+    def test_event_kinds_are_only_mapped_to_fixed_allowlist(self):
+        self.assertEqual(event_kind_category("Effect-Apply"), "effect_apply")
+        self.assertEqual(event_kind_category("effect tick"), "effect_tick")
+        self.assertEqual(event_kind_category("customer-name-123"), "other_redacted")
+        self.assertEqual(event_kind_category("email@example.invalid"), "other_redacted")
+        self.assertEqual(event_kind_category({"kind": "damage"}), "other_redacted")
+
+    def test_delta_buckets_never_expose_numeric_values(self):
+        self.assertEqual(delta_bucket(100, 90), "decreased_10_to_99")
+        self.assertEqual(delta_bucket(10, 10), "unchanged")
+        self.assertEqual(delta_bucket(0, 1005), "increased_1000_plus")
+        self.assertIsNone(delta_bucket("hidden", 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
