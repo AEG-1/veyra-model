@@ -144,6 +144,13 @@ export function classifyRequestPolicy({
   return { allow: false, reason: 'non_read_method' };
 }
 
+export function selectVisibleSignInFormCandidates(candidates) {
+  if (!Array.isArray(candidates)) return [];
+  return candidates.filter((candidate) =>
+    candidate?.visible === true && candidate.passwordCount > 0
+  );
+}
+
 export function validateSignInFormCandidates(candidates) {
   if (!Array.isArray(candidates) || candidates.length !== 1) {
     return { allow: false, reason: 'ambiguous_sign_in_form' };
@@ -879,6 +886,27 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
 
   assert.equal(validateSignInFormCandidates([]).allow, false);
+  const visibleLoginForm = { visible: true, passwordCount: 1, identityCount: 1, submitCount: 1, method: 'POST' };
+  const hiddenDuplicateLoginForm = { visible: false, passwordCount: 1, identityCount: 1, submitCount: 1, method: 'POST' };
+  assert.deepEqual(
+    selectVisibleSignInFormCandidates([hiddenDuplicateLoginForm, visibleLoginForm]),
+    [visibleLoginForm],
+    'hidden password forms must not compete with the unique visible login form'
+  );
+  assert.equal(
+    validateSignInFormCandidates(selectVisibleSignInFormCandidates([hiddenDuplicateLoginForm, visibleLoginForm])).allow,
+    true
+  );
+  assert.equal(
+    validateSignInFormCandidates(selectVisibleSignInFormCandidates([hiddenDuplicateLoginForm])).allow,
+    false,
+    'a page with no visible password form must fail closed'
+  );
+  assert.equal(
+    validateSignInFormCandidates(selectVisibleSignInFormCandidates([visibleLoginForm, { ...visibleLoginForm }])).allow,
+    false,
+    'multiple visible password forms must remain ambiguous'
+  );
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 0, method: 'POST' }]).allow, true);
   assert.equal(validateSignInFormCandidates([
     { passwordCount: 1, identityCount: 1, submitCount: 1, method: 'POST' },
@@ -1517,18 +1545,27 @@ async function runCapture() {
     }
 
     const formCandidates = await page.locator('form').evaluateAll((forms) =>
-      forms.map((form) => ({
-        passwordCount: form.querySelectorAll('input[type="password"]').length,
-        identityCount: form.querySelectorAll("input[type='email'], input[name='email'], input[name='username'], input[type='text']").length,
-        submitCount: form.querySelectorAll("button[type='submit'], input[type='submit']").length,
-        method: (form.getAttribute('method') || 'GET').toUpperCase(),
-        action: form.getAttribute('action')
-      })).filter((candidate) => candidate.passwordCount > 0)
+      forms.map((form) => {
+        const style = window.getComputedStyle(form);
+        const visible = form.getClientRects().length > 0 &&
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          style.visibility !== 'collapse';
+        return {
+          visible,
+          passwordCount: form.querySelectorAll('input[type="password"]').length,
+          identityCount: form.querySelectorAll("input[type='email'], input[name='email'], input[name='username'], input[type='text']").length,
+          submitCount: form.querySelectorAll("button[type='submit'], input[type='submit']").length,
+          method: (form.getAttribute('method') || 'GET').toUpperCase(),
+          action: form.getAttribute('action')
+        };
+      })
     );
-    const formGate = validateSignInFormCandidates(formCandidates);
+    const eligibleFormCandidates = selectVisibleSignInFormCandidates(formCandidates);
+    const formGate = validateSignInFormCandidates(eligibleFormCandidates);
     if (!formGate.allow) throw safeFailure(formGate.reason);
 
-    const loginForm = page.locator('form').filter({ has: page.locator(PASSWORD_INPUT_SELECTOR) });
+    const loginForm = page.locator('form:visible').filter({ has: page.locator(PASSWORD_INPUT_SELECTOR) });
     if (await loginForm.count() !== 1) throw safeFailure('ambiguous_sign_in_form');
 
     const method = ((await loginForm.getAttribute('method')) || 'get').trim().toUpperCase();
