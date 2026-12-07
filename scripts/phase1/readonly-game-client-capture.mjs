@@ -373,7 +373,7 @@ export function validateWorkflowGate(workflowText) {
     text.includes('node scripts/phase1/readonly-game-client-capture.mjs --check-one-time-delegation') &&
     text.includes('VEYRA_GITHUB_TOKEN: ' + '$' + '{{ github.token }}') &&
     text.includes('VEYRA_TRIGGERING_ACTOR: ' + '$' + '{{ github.triggering_actor }}') &&
-    text.includes('GITHUB_RUN_ATTEMPT');
+    text.includes('github.run_attempt == 1');
   const delegationHistoryPermission =
     /readonly-capture:[\s\S]*?permissions:\s*\n\s+contents:\s*read\s*\n\s+actions:\s*read/m.test(text);
   const secretsBoundWithoutEscapes =
