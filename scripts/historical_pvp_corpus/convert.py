@@ -372,8 +372,12 @@ def field_path_value_observations(value: Any, prefix: str = "", depth: int = 0):
 
 
 def update_field_coverage(stats: dict[str, Any], record: Any) -> None:
-    observations = list(field_path_value_observations(record))
-    paths = set(field_paths(record)) | {path for path, _ in observations}
+    observed_paths = set()
+    states_by_path = collections.defaultdict(set)
+    for path, value in field_path_value_observations(record):
+        observed_paths.add(path)
+        states_by_path[path].add(json_value_type(value) + ":" + field_value_state(value))
+    paths = set(field_paths(record)) | observed_paths
     perspective = perspective_bucket(record)
     version = context_value_label(record, VERSION_PATHS)
     mode = context_value_label(record, MATCH_MODE_PATHS)
@@ -392,9 +396,6 @@ def update_field_coverage(stats: dict[str, Any], record: Any) -> None:
     for path in paths:
         stats["field_path_rows"][path] += 1
         context["field_path_rows"][path] += 1
-    states_by_path = collections.defaultdict(set)
-    for path, value in observations:
-        states_by_path[path].add(json_value_type(value) + ":" + field_value_state(value))
     for path, states in states_by_path.items():
         for state in sorted(states):
             context["field_path_value_states"][path][state] += 1
