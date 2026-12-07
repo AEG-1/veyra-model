@@ -76,6 +76,17 @@ function finiteInteger(value, path, min = 0) {
   return number;
 }
 
+function strictObservedNonNegativeInteger(value, path) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < 0) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', path + ' is not an explicit nonnegative safe-integer cost', {
+      path, value, valueType: value === null ? 'null' : typeof value
+    });
+  }
+  return number;
+}
 function mapMatchIdentityErrorResearch245(error) {
   const codes = {
     GAME_CLIENT_MATCH_IDENTITY_INVALID: 'GAME_CLIENT_ACTION_MATCH_ID_INVALID',
