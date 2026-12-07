@@ -3491,6 +3491,28 @@
       },
       "classificationAccepted": false,
       "acceptanceNote": "CRC and strict all-line parsing completed, but every valid row was classified as misc. This conflicts with the bounded sample's match/turn/log/raw families and observed versions/timestamps. Treat run as diagnostic only pending independent schema audit and corrected parser report."
+    },
+    "parquetOutputStorage": {
+      "state": "public_github_release_distribution_publisher_merged_pending_wp_a_acceptance",
+      "publisherPullRequest": 166,
+      "publisherMergeCommit": "757eadf01078f65cd62299d764ce20c0674190f1",
+      "publisherWorkflow": ".github/workflows/publish-historical-pvp-dataset.yml",
+      "workerDownloader": "scripts/historical_pvp_corpus/download_release.py",
+      "partFormat": "independently readable Parquet files split only at row-group boundaries",
+      "maxAssetBytes": 419430400,
+      "assetCountLimit": 1000,
+      "immutableReleaseTagExample": "historical-pvp-v1",
+      "actualParquetReleasePublished": false,
+      "publishGate": "Only after Issue #148 WP A acceptance; diagnostic run #47737119808 is all-misc and fails closed",
+      "downloaderIntegrity": "Verify release asset byte sizes and SHA-256 before making local output directory available",
+      "currentDiagnosticArtifact": {
+        "runId": 47737119808,
+        "artifactId": 16024853627,
+        "bytes": 626894581,
+        "sha256": "146be36162ed805def12dbe8289687de3a59b1a453013af90836aadc4b42c826",
+        "expiresAt": "2027-01-06T02:53:21Z",
+        "role": "temporary diagnostic staging only; not accepted worker distribution"
+      }
     }
   },
   "validation": {
