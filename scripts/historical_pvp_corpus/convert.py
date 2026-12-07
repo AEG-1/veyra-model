@@ -59,20 +59,87 @@ def scalar(value: Any) -> str | None:
         return None
     return str(value)
 
-def first_path(record: Any, paths: tuple[str, ...]) -> tuple[str | None, str | None]:
-    for path in paths:
-        value = scalar(get_path(record, path))
-        if value is not None and value.strip():
-            return value, path
-    return None, None
 
-def timestamp(raw: str | None) -> tuple[str | None, str]:
-    if raw is None:
+def json_value_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    return "unknown"
+
+
+def json_value_text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def get_path_observation(value: Any, path: str) -> tuple[bool, Any]:
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return False, None
+        value = value[part]
+    return True, value
+
+
+def first_path_observation(record: Any, paths: tuple[str, ...]) -> tuple[str | None, bool, Any]:
+    # Precedence is based on key presence, not whether the value looks usable.
+    # An explicit null/empty/false preferred field must never fall through to a
+    # lower-priority field and silently change the source observation.
+    for path in paths:
+        present, value = get_path_observation(record, path)
+        if present:
+            return path, True, value
+    return None, False, None
+
+
+def evidence_value_state(value: Any, *, present: bool) -> str:
+    if not present:
+        return "absent"
+    if value is None:
+        return "explicit_null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, str):
+        return "empty_string" if not value.strip() else "nonempty_string"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    return "unknown"
+
+
+def timestamp(raw: Any, *, present: bool | None = None) -> tuple[str | None, str]:
+    if present is None:
+        present = raw is not None
+    if not present:
         return None, "absent"
+    if raw is None:
+        return None, "explicit_null"
+    if isinstance(raw, bool):
+        return None, "boolean_unusable"
+    if isinstance(raw, str):
+        if not raw.strip():
+            return None, "empty_string"
+        raw_text = raw
+    elif isinstance(raw, (int, float)):
+        raw_text = str(raw)
+        if raw_text.lstrip("-+").replace(".", "", 1).isdigit():
+            return None, "numeric_unit_unverified"
+    else:
+        return None, "non_scalar_unusable"
     try:
-        value = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        value = dt.datetime.fromisoformat(raw_text.replace("Z", "+00:00"))
     except ValueError:
-        if raw.lstrip("-+").replace(".", "", 1).isdigit():
+        if raw_text.lstrip("-+").replace(".", "", 1).isdigit():
             return None, "numeric_unit_unverified"
         return None, "unparsed"
     if value.tzinfo is None:
@@ -94,17 +161,17 @@ def parse_json_strict(text: str) -> Any:
     return json.loads(text, object_pairs_hook=reject_duplicate_keys,
                       parse_constant=reject_nonstandard_constant)
 
-def perspective_inventory(record: Any) -> tuple[dict[str, int], dict[str, int]]:
-    presence, values = {}, {}
+def perspective_inventory(record: Any) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    presence, values, types = {}, {}, {}
     for path in PERSPECTIVE_PATHS:
-        value = get_path(record, path)
-        if value is None:
+        present, value = get_path_observation(record, path)
+        if not present:
             continue
         presence[path] = 1
-        if path in PERSPECTIVE_VALUE_PATHS and isinstance(value, (str, int, float, bool)):
-            key = path + "=" + json.dumps(value, ensure_ascii=False, sort_keys=True)
-            values[key] = 1
-    return presence, values
+        types[path + "=" + json_value_type(value)] = 1
+        if value is None or isinstance(value, (str, int, float, bool)):
+            values[path + "=" + json_value_text(value)] = 1
+    return presence, values, types
 
 def classify(record: Any) -> tuple[str, str, str]:
     if not isinstance(record, dict):
@@ -160,10 +227,13 @@ def parquet_schema(pa):
         ("source_line_number", pa.int64()), ("source_byte_offset", pa.int64()),
         ("family", pa.string()), ("record_kind", pa.string()),
         ("classification_method", pa.string()), ("row_sha256", pa.string()),
-        ("event_timestamp_raw", pa.string()), ("event_timestamp_path", pa.string()),
-        ("event_timestamp_utc", pa.string()), ("timestamp_parse_status", pa.string()),
-        ("version_raw", pa.string()), ("version_path", pa.string()),
-        ("original_json", pa.string()),
+        ("event_timestamp_present", pa.bool()), ("event_timestamp_raw_type", pa.string()),
+        ("event_timestamp_raw_json", pa.string()), ("event_timestamp_raw", pa.string()),
+        ("event_timestamp_path", pa.string()), ("event_timestamp_utc", pa.string()),
+        ("timestamp_parse_status", pa.string()),
+        ("version_present", pa.bool()), ("version_raw_type", pa.string()),
+        ("version_value_json", pa.string()), ("version_raw", pa.string()),
+        ("version_path", pa.string()), ("original_json", pa.string()),
     ])
 
 def render_report(manifest: dict[str, Any]) -> str:
@@ -187,13 +257,27 @@ def render_report(manifest: dict[str, Any]) -> str:
             span = row["timestamp_utc_min"] + " — " + row["timestamp_utc_max"]
         versions = ", ".join(f"{v} ({n})" for v, n in row["versions"].items()) or "not emitted"
         lines.append(f"| {family} | {row['rows']} | {span} | {versions} |")
-    lines += ["", "## Perspective inventory", "",
-              "| Family | Observed role/side flags |",
-              "|---|---|"]
+    lines += ["", "## Field-presence observations", "",
+              "| Family | Timestamp source/type/status | Version source/type/state |",
+              "|---|---|---|"]
     for family in FAMILIES:
-        values = manifest["families"][family]["perspective_value_counts"]
-        summary = ", ".join(f"{key} ({count})" for key, count in values.items()) or "not emitted"
-        lines.append(f"| {family} | {summary} |")
+        row = manifest["families"][family]
+        timestamp_states = ", ".join(
+            f"{key} ({count})" for key, count in row["timestamp_observations"].items()
+        ) or "none"
+        version_states = ", ".join(
+            f"{key} ({count})" for key, count in row["version_observations"].items()
+        ) or "none"
+        lines.append(f"| {family} | {timestamp_states} | {version_states} |")
+    lines += ["", "## Perspective inventory", "",
+              "| Family | Present role/side fields | Observed value types | Observed scalar values |",
+              "|---|---|---|---|"]
+    for family in FAMILIES:
+        row = manifest["families"][family]
+        present = ", ".join(f"{key} ({count})" for key, count in row["perspective_field_presence"].items()) or "none"
+        types = ", ".join(f"{key} ({count})" for key, count in row["perspective_value_types"].items()) or "none"
+        values = ", ".join(f"{key} ({count})" for key, count in row["perspective_value_counts"].items()) or "none"
+        lines.append(f"| {family} | {present} | {types} | {values} |")
     lines += ["", "## Per-shard inventory", "",
               "| Shard | Lines | Valid | Malformed | Blank | Family counts |",
               "|---|---:|---:|---:|---:|---|"]
@@ -239,7 +323,9 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
     family_stats = {family: {"rows": 0, "kinds": collections.Counter(),
         "methods": collections.Counter(), "fields": collections.Counter(),
         "perspective_fields": collections.Counter(), "perspective_values": collections.Counter(),
-        "versions": collections.Counter(), "timestamp_status": collections.Counter(),
+        "perspective_types": collections.Counter(), "versions": collections.Counter(),
+        "timestamp_status": collections.Counter(), "timestamp_observations": collections.Counter(),
+        "version_observations": collections.Counter(),
         "timestamp_utc_min": None, "timestamp_utc_max": None} for family in FAMILIES}
     family_counts = collections.Counter()
     members, total_valid, total_blank, total_bad, total_read = [], 0, 0, 0, 0
@@ -329,18 +415,27 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                                 continue
 
                             family, kind, method = classify(record)
-                            ts_raw, ts_path = first_path(record, TIMESTAMP_PATHS)
-                            ts_utc, ts_status = timestamp(ts_raw)
-                            version, version_path = first_path(record, VERSION_PATHS)
+                            ts_path, ts_present, ts_value = first_path_observation(record, TIMESTAMP_PATHS)
+                            ts_raw = scalar(ts_value) if ts_present else None
+                            ts_raw_type = json_value_type(ts_value) if ts_present else "missing"
+                            ts_raw_json = json_value_text(ts_value) if ts_present else None
+                            ts_utc, ts_status = timestamp(ts_value, present=ts_present)
+                            version_path, version_present, version_value = first_path_observation(record, VERSION_PATHS)
+                            version = scalar(version_value) if version_present else None
+                            version_raw_type = json_value_type(version_value) if version_present else "missing"
+                            version_value_json = json_value_text(version_value) if version_present else None
                             row = {
                                 "source_archive_sha256": archive_hash, "source_shard": info.filename,
                                 "source_line_number": line_no, "source_byte_offset": line_offset,
                                 "family": family, "record_kind": kind, "classification_method": method,
                                 "row_sha256": hashlib.sha256(raw).hexdigest(),
-                                "event_timestamp_raw": ts_raw, "event_timestamp_path": ts_path,
-                                "event_timestamp_utc": ts_utc, "timestamp_parse_status": ts_status,
-                                "version_raw": version, "version_path": version_path,
-                                "original_json": text_value,
+                                "event_timestamp_present": ts_present, "event_timestamp_raw_type": ts_raw_type,
+                                "event_timestamp_raw_json": ts_raw_json, "event_timestamp_raw": ts_raw,
+                                "event_timestamp_path": ts_path, "event_timestamp_utc": ts_utc,
+                                "timestamp_parse_status": ts_status,
+                                "version_present": version_present, "version_raw_type": version_raw_type,
+                                "version_value_json": version_value_json, "version_raw": version,
+                                "version_path": version_path, "original_json": text_value,
                             }
                             buffers[family].append(row)
                             stats = family_stats[family]
@@ -349,14 +444,24 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                             stats["methods"][method] += 1
                             for path in field_paths(record):
                                 stats["fields"][path] += 1
-                            perspective_presence, perspective_values = perspective_inventory(record)
+                            perspective_presence, perspective_values, perspective_types = perspective_inventory(record)
                             for path in perspective_presence:
                                 stats["perspective_fields"][path] += 1
                             for value_key in perspective_values:
                                 stats["perspective_values"][value_key] += 1
-                            if version is not None:
+                            for type_key in perspective_types:
+                                stats["perspective_types"][type_key] += 1
+                            if version is not None and version.strip():
                                 stats["versions"][version] += 1
                             stats["timestamp_status"][ts_status] += 1
+                            ts_state = evidence_value_state(ts_value, present=ts_present)
+                            version_state = evidence_value_state(version_value, present=version_present)
+                            stats["timestamp_observations"][
+                                f"{ts_path or 'none'}:{ts_raw_type}:{ts_state}:{ts_status}"
+                            ] += 1
+                            stats["version_observations"][
+                                f"{version_path or 'none'}:{version_raw_type}:{version_state}"
+                            ] += 1
                             if ts_utc:
                                 if stats["timestamp_utc_min"] is None or ts_utc < stats["timestamp_utc_min"]:
                                     stats["timestamp_utc_min"] = ts_utc
@@ -407,8 +512,11 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                 "field_path_occurrences": dict(sorted(stats["fields"].items())),
                 "perspective_field_presence": dict(sorted(stats["perspective_fields"].items())),
                 "perspective_value_counts": dict(sorted(stats["perspective_values"].items())),
+                "perspective_value_types": dict(sorted(stats["perspective_types"].items())),
                 "versions": dict(sorted(stats["versions"].items())),
+                "version_observations": dict(sorted(stats["version_observations"].items())),
                 "timestamp_parse_status": dict(sorted(stats["timestamp_status"].items())),
+                "timestamp_observations": dict(sorted(stats["timestamp_observations"].items())),
                 "timestamp_utc_min": stats["timestamp_utc_min"],
                 "timestamp_utc_max": stats["timestamp_utc_max"],
             }
