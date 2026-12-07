@@ -1179,170 +1179,170 @@ async function runCapture() {
   const browser = await chromium.launch({ headless: true });
   let context = null;
   try {
-  let authPostPath = null;
-  let authPostConsumed = false;
-  const blocked = [];
-  const requestTrace = {
-    requestsObserved: 0,
-    signInPostsAllowed: 0,
-    otherWriteMethodsAllowed: 0,
-    policyDenied: 0,
-    crossOriginDenied: 0,
-    crossOriginRedirectsDenied: 0,
-    mutationOrUnknownDenied: 0,
-    redirectsInspected: 0,
-    redirectsDenied: 0
-  };
-  const responseTasks = [];
-  let webSocketConnectionsBlocked = 0;
-  // route.fulfill() keeps the browser's intercepted URL; retain the validated
-  // redirect destination in memory so authentication status uses the true hop.
-  const navigationOutcomes = new Map();
-  const scriptResponses = [];
-  const stateResponses = [];
-  context = await createReadOnlyBrowserContext(browser, () => {
-    webSocketConnectionsBlocked += 1;
-  });
-  const page = await context.newPage();
+    let authPostPath = null;
+    let authPostConsumed = false;
+    const blocked = [];
+    const requestTrace = {
+      requestsObserved: 0,
+      signInPostsAllowed: 0,
+      otherWriteMethodsAllowed: 0,
+      policyDenied: 0,
+      crossOriginDenied: 0,
+      crossOriginRedirectsDenied: 0,
+      mutationOrUnknownDenied: 0,
+      redirectsInspected: 0,
+      redirectsDenied: 0
+    };
+    const responseTasks = [];
+    let webSocketConnectionsBlocked = 0;
+    // route.fulfill() keeps the browser's intercepted URL; retain the validated
+    // redirect destination in memory so authentication status uses the true hop.
+    const navigationOutcomes = new Map();
+    const scriptResponses = [];
+    const stateResponses = [];
+    context = await createReadOnlyBrowserContext(browser, () => {
+      webSocketConnectionsBlocked += 1;
+    });
+    const page = await context.newPage();
 
-  await context.route('**/*', async (route) => {
-    const request = route.request();
-    const requestUrl = new URL(request.url());
-    const method = request.method().toUpperCase();
-    requestTrace.requestsObserved += 1;
+    await context.route('**/*', async (route) => {
+      const request = route.request();
+      const requestUrl = new URL(request.url());
+      const method = request.method().toUpperCase();
+      requestTrace.requestsObserved += 1;
 
-    const decision = classifyRequestPolicy({
-      origin: requestUrl.origin,
-      method,
-      pathname: requestUrl.pathname,
-      searchParams: requestUrl.searchParams,
-      authPostPath,
-      authPostConsumed,
-      isNavigationRequest: request.isNavigationRequest()
+      const decision = classifyRequestPolicy({
+        origin: requestUrl.origin,
+        method,
+        pathname: requestUrl.pathname,
+        searchParams: requestUrl.searchParams,
+        authPostPath,
+        authPostConsumed,
+        isNavigationRequest: request.isNavigationRequest()
+      });
+
+      if (!decision.allow) {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        requestTrace.policyDenied += 1;
+        if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
+        if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
+        if (method !== 'GET' && method !== 'HEAD') requestTrace.otherWriteMethodsAllowed += 0;
+        blocked.push({ method, reason: decision.reason });
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'blocked by read-only capture policy' }).catch(() => route.abort());
+        return;
+      }
+
+      if (decision.consumeAuthPost) {
+        authPostConsumed = true;
+        requestTrace.signInPostsAllowed += 1;
+      } else if (method !== 'GET' && method !== 'HEAD') {
+        requestTrace.otherWriteMethodsAllowed += 1;
+      }
+
+      let chain;
+      try {
+        chain = await followRedirectsWithPolicy(
+          request.url(),
+          method,
+          authPostPath,
+          async (targetUrl, targetMethod, firstHop) => {
+            const options = {
+              maxRedirects: 0,
+              timeout: 20000
+            };
+            if (!firstHop) {
+              options.url = targetUrl;
+              options.method = targetMethod;
+              if (targetMethod === 'GET' || targetMethod === 'HEAD') {
+                options.postData = Buffer.alloc(0);
+                const headers = { ...request.headers() };
+                delete headers['content-length'];
+                delete headers['content-type'];
+                delete headers['transfer-encoding'];
+                delete headers['cookie'];
+                options.headers = headers;
+              }
+            }
+            return route.fetch(options);
+          },
+          { allowBattlePage: captureBattlePage }
+        );
+      } catch {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        blocked.push({ method, reason: 'upstream_request_failed' });
+        await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
+        return;
+      }
+
+      requestTrace.redirectsInspected += chain.redirectsInspected;
+      if (!chain.allow) {
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        requestTrace.redirectsDenied += 1;
+        if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
+        blocked.push({ method, reason: chain.reason });
+        await route.fulfill({ status: 403, contentType: 'text/plain', body: 'redirect blocked by read-only capture policy' }).catch(() => route.abort());
+        return;
+      }
+
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
+      await route.fulfill({ response: chain.response });
     });
 
-    if (!decision.allow) {
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-      requestTrace.policyDenied += 1;
-      if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
-      if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
-      if (method !== 'GET' && method !== 'HEAD') requestTrace.otherWriteMethodsAllowed += 0;
-      blocked.push({ method, reason: decision.reason });
-      await route.fulfill({ status: 403, contentType: 'text/plain', body: 'blocked by read-only capture policy' }).catch(() => route.abort());
-      return;
-    }
+    page.on('response', (response) => {
+      const task = (async () => {
+        const url = new URL(response.url());
+        if (url.origin !== ORIGIN || response.request().method().toUpperCase() !== 'GET') return;
 
-    if (decision.consumeAuthPost) {
-      authPostConsumed = true;
-      requestTrace.signInPostsAllowed += 1;
-    } else if (method !== 'GET' && method !== 'HEAD') {
-      requestTrace.otherWriteMethodsAllowed += 1;
-    }
+        const pathname = canonicalPath(url.toString());
+        if (!pathname) return;
 
-    let chain;
-    try {
-      chain = await followRedirectsWithPolicy(
-        request.url(),
-        method,
-        authPostPath,
-        async (targetUrl, targetMethod, firstHop) => {
-          const options = {
-            maxRedirects: 0,
-            timeout: 20000
-          };
-          if (!firstHop) {
-            options.url = targetUrl;
-            options.method = targetMethod;
-            if (targetMethod === 'GET' || targetMethod === 'HEAD') {
-              options.postData = Buffer.alloc(0);
-              const headers = { ...request.headers() };
-              delete headers['content-length'];
-              delete headers['content-type'];
-              delete headers['transfer-encoding'];
-              delete headers['cookie'];
-              options.headers = headers;
-            }
+        if (pathname === STATE_PATH) {
+          let parsed;
+          try {
+            parsed = await response.json();
+          } catch {
+            stateResponses.push({
+              method: 'GET',
+              status: response.status(),
+              contentType: safeMediaType(response.headers()['content-type']),
+              parseableJson: false
+            });
+            return;
           }
-          return route.fetch(options);
-        },
-        { allowBattlePage: captureBattlePage }
-      );
-    } catch {
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-      blocked.push({ method, reason: 'upstream_request_failed' });
-      await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
-      return;
-    }
 
-    requestTrace.redirectsInspected += chain.redirectsInspected;
-    if (!chain.allow) {
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-      requestTrace.redirectsDenied += 1;
-      if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
-      blocked.push({ method, reason: chain.reason });
-      await route.fulfill({ status: 403, contentType: 'text/plain', body: 'redirect blocked by read-only capture policy' }).catch(() => route.abort());
-      return;
-    }
-
-    if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
-    await route.fulfill({ response: chain.response });
-  });
-
-  page.on('response', (response) => {
-    const task = (async () => {
-      const url = new URL(response.url());
-      if (url.origin !== ORIGIN || response.request().method().toUpperCase() !== 'GET') return;
-
-      const pathname = canonicalPath(url.toString());
-      if (!pathname) return;
-
-      if (pathname === STATE_PATH) {
-        let parsed;
-        try {
-          parsed = await response.json();
-        } catch {
           stateResponses.push({
             method: 'GET',
             status: response.status(),
             contentType: safeMediaType(response.headers()['content-type']),
-            parseableJson: false
+            parseableJson: true,
+            shape: summarizeJsonShape(parsed)
           });
           return;
         }
 
-        stateResponses.push({
-          method: 'GET',
-          status: response.status(),
-          contentType: safeMediaType(response.headers()['content-type']),
-          parseableJson: true,
-          shape: summarizeJsonShape(parsed)
+        if (!/\.m?js$/i.test(pathname)) return;
+        const contentType = safeMediaType(response.headers()['content-type']);
+        if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
+
+        const body = await response.body();
+        const index = scriptResponses.length + 1;
+        if (body.length > MAX_SCRIPT_BYTES || scriptResponses.length >= MAX_SCRIPT_ASSETS) {
+          scriptResponses.push({ index, omitted: 'size_or_count_limit' });
+          return;
+        }
+
+        scriptResponses.push({
+          index,
+          contentType,
+          bytes: body.length,
+          sha256: sha256(body),
+          signals: detectScriptSignals(body.toString('utf8'))
         });
-        return;
-      }
-
-      if (!/\.m?js$/i.test(pathname)) return;
-      const contentType = safeMediaType(response.headers()['content-type']);
-      if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
-
-      const body = await response.body();
-      const index = scriptResponses.length + 1;
-      if (body.length > MAX_SCRIPT_BYTES || scriptResponses.length >= MAX_SCRIPT_ASSETS) {
-        scriptResponses.push({ index, omitted: 'size_or_count_limit' });
-        return;
-      }
-
-      scriptResponses.push({
-        index,
-        contentType,
-        bytes: body.length,
-        sha256: sha256(body),
-        signals: detectScriptSignals(body.toString('utf8'))
+      })().catch(() => {
+        // Keep no URL, body, error text or response details from a failed inspection.
       });
-    })().catch(() => {
-      // Keep no URL, body, error text or response details from a failed inspection.
+      responseTasks.push(task);
     });
-    responseTasks.push(task);
-  });
 
     await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
 
