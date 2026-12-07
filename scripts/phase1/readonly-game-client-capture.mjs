@@ -278,7 +278,8 @@ export function validateWorkflowGate(workflowText) {
   const expectedPushBlock=['  push:','    branches: [main]','    paths:','      - .github/workflows/phase1-readonly-client-capture.yml','      - scripts/phase1/readonly-game-client-capture.mjs'];
   const actualPushBlock=pushIndex>=0&&dispatchIndex>pushIndex?lines.slice(pushIndex,dispatchIndex):[];
   const automaticPushRestricted=actualPushBlock.length===expectedPushBlock.length&&actualPushBlock.every((line,index)=>line===expectedPushBlock[index]);
-  const manualFallback=dispatchIndex>=0&&lines[dispatchIndex+1]==='';
+  const dispatchBlock=dispatchIndex>=0&&permissionsIndex>dispatchIndex?lines.slice(dispatchIndex+1,permissionsIndex):['invalid_dispatch_block'];
+  const manualFallback=dispatchIndex>=0&&permissionsIndex>dispatchIndex&&dispatchBlock.every(line=>line.trim()==='');
   const onIndex=lines.indexOf('on:'),permissionsIndex=lines.indexOf('permissions:');
   const eventDeclarations=onIndex>=0&&permissionsIndex>onIndex?lines.slice(onIndex+1,permissionsIndex).filter(line=>/^  [A-Za-z0-9_-]+:$/.test(line)):[];
   const noOtherTriggers=eventDeclarations.length===2&&eventDeclarations[0]==='  push:'&&eventDeclarations[1]==='  workflow_dispatch:';
@@ -286,7 +287,7 @@ export function validateWorkflowGate(workflowText) {
   const expectedAuthorizedMainGate="(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.actor == 'AEG-1' || github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.actor == github.triggering_actor";
   const authorizedMainGate=captureJobGate===expectedAuthorizedMainGate;
   const noActionsHistoryLedger=!text.includes('actions: read')&&!text.includes('VEYRA_GITHUB_TOKEN')&&!text.includes('--check-one-time-delegation');
-  const credentialsNotInjected=!/DEMONICSCANS_LOGIN_(?:USER|PASSWORD)/.test(text)&&!/secrets\.DEMONICSCANS_/.test(text);
+  const credentialsNotInjected=!/DEMONICSCANS_LOGIN_/i.test(text)&&!/secrets\./i.test(text);
   const singleLobbyOnlyPath=!text.includes('capture_mode')&&!text.includes('capture_battle_page')&&!text.includes('VEYRA_CAPTURE_MODE')&&!text.includes('VEYRA_CAPTURE_BATTLE_PAGE')&&!text.includes('BATTLE_PATH');
   const exactPlaywrightPin=text.includes('playwright@1.65.2'),oneDayRetention=text.includes('retention-days: 1');
   const noFeatureMarker=!text.includes('.capture/phase1-readonly-authorized.txt');
@@ -552,6 +553,13 @@ async function runSelfTest() {
   assert.equal(validateWorkflowGate(userSecret).allow,false);
   const passwordSecret=workflowText.replace('          VEYRA_CAPTURE_DIR:','          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}\n          VEYRA_CAPTURE_DIR:');
   assert.equal(validateWorkflowGate(passwordSecret).allow,false);
+  const genericSecret=workflowText.replace('          VEYRA_CAPTURE_DIR:','          UNREVIEWED_CAPTURE_TOKEN: ${{ secrets.UNREVIEWED_CAPTURE_TOKEN }}\\n          VEYRA_CAPTURE_DIR:');
+  assert.equal(validateWorkflowGate(genericSecret).allow,false);
+  const blankSeparatedDispatchInput=workflowText.replace(
+    '  workflow_dispatch:\\n\\npermissions:',
+    '  workflow_dispatch:\\n\\n    inputs:\\n      diagnostic_label:\\n        required: false\\n\\npermissions:'
+  );
+  assert.equal(validateWorkflowGate(blankSeparatedDispatchInput).allow,false);
   assert.equal(validateWorkflowGate(workflowText.replace('  workflow_dispatch:','  workflow_dispatch:\n    inputs:\n      capture_mode: pre_auth_lobby_probe')).allow,false);
   assert.equal(validateWorkflowGate(workflowText.replace('          VEYRA_CAPTURE_DIR:','          VEYRA_CAPTURE_BATTLE_PAGE: true\n          VEYRA_CAPTURE_DIR:')).allow,false);
   const owner={eventName:'workflow_dispatch',actor:'AEG-1',triggeringActor:'AEG-1',ref:'refs/heads/main',runAttempt:1};
