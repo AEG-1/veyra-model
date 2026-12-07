@@ -3999,14 +3999,16 @@
         "verifyLineageInputDefaultFalse": true
       },
       "latestImplementationReview": {
-        "status": "fresh_independent_review_pending",
-        "previouslyApprovedHead": "266d22ce292c00e0cf0a5609cda3fcb55d030046",
-        "previouslyApprovedScope": "scanner implementation only; not privacy clearance or publication authorization",
-        "currentHead": "1b1ab9679332b5a7f6f42e979e45765fbd315a81"
+        "status": "independently_approved_exact_head_implementation_only",
+        "approvedBy": "WerewuIf",
+        "approvedAt": "2026-12-07T16:27:01Z",
+        "approvedHead": "c3438a1a2f60418c2740278394d73e906e9b1f76",
+        "scope": "scanner and supplementary one-off source-review implementation only; not full-data privacy clearance, WP-A acceptance or publication authorization",
+        "formalPRReview": "APPROVED"
       }
     },
     "sourceContentReview": {
-      "status": "synthetic_checks_passed_exact_head_source_zip_review_not_yet_run",
+      "status": "archive_download_verified_source_zip_aggregation_in_progress",
       "branch": "work/wp-a-lineage-verification",
       "parserVersion": "1.0.3",
       "parserCommit": "b517c73391f62faa79464558abb8dbaeb3dc956a",
@@ -4027,26 +4029,44 @@
       "isPublicationAuthorization": false,
       "latestCodeHeadSha": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
       "latestSyntheticEvidence": {
-        "workflowRunId": 47865048469,
+        "workflowRunId": 47865981974,
         "workflowConclusion": "success",
-        "lineageSyntheticTests": 3,
-        "privacySyntheticTests": 16,
-        "sourceReviewSyntheticTests": 8,
-        "engineValidationRunId": 47865048208,
+        "syntheticVerifierTests": "passed",
+        "engineValidationRunId": 47865982418,
         "engineValidationConclusion": "success",
-        "fullDataPrivacyJob": "skipped_on_push_by_design",
-        "fullLineageJob": "skipped_on_push_by_design"
+        "fullDataPrivacyJob": "skipped_on_pull_request_by_design",
+        "fullLineageJob": "skipped_on_pull_request_by_design"
       },
       "implementationCorrections": [
         {
-          "commit": "88a7a8befe74552904ac098357874bba3d5aeeb8",
+          "commit": "88a7a8befe74552904ac098ef4b3b1ab9679332",
           "change": "removed duplicate git_blob_sha1 definition that shadowed the NUL-byte Git object hash implementation"
         },
         {
           "commit": "1b1ab9679332b5a7f6f42e979e45765fbd315a81",
           "change": "corrected synthetic NDJSON fixture to append a newline rather than literal backslash-n"
+        },
+        {
+          "commit": "73b92e61e629ef6a5ab6849fc3c519c5305748cf",
+          "change": "corrected source ZIP SHA-256 pin to the exact 64-character value verified by workflow download"
+        },
+        {
+          "commit": "b6547878aa80b3966ed0c22ae240cb3b0cbaf469",
+          "change": "added regression tying source ZIP pin to workflow digest and verifying full SHA-256 length"
         }
-      ]
+      ],
+      "triggerRunId": 47865964021,
+      "triggerRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47865964021",
+      "triggerHeadSha": "c3438a1a2f60418c2740278394d73e906e9b1f76",
+      "sourceJobStatus": "in_progress",
+      "sourceArchiveDownloadVerification": {
+        "compressedBytes": 502170934,
+        "compressedBytesMatchPin": true,
+        "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+        "sha256MatchesPin": true,
+        "memberCrcAndAggregation": "in_progress",
+        "receiptAvailable": false
+      }
     }
   },
   "validation": {
