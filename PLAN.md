@@ -256,7 +256,7 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 - Maintain a clear dependency direction: adapters normalize inputs; the canonical contract defines semantics; rules/mechanics implement those semantics; candidate generation and forecasting consume them; strategy scores; transport/safety alone submits. Avoid circular dependencies and duplicate rule resolvers.
 - Keep machine-readable registries for modules, data sources, mechanics coverage and built artifacts where each registry has a distinct purpose. Registries must describe real content; do not add a registry solely to hash a plan, a status note or comments.
 - Make data transforms loss-detecting: record input identity, source schema/version, input/output row and partition counts, rejected/malformed counts and deterministic aggregate identity. Unknown fields and new enum/signature values must be surfaced, not silently dropped or coerced.
-- Make every large analysis restartable by deterministic partition. Write immutable per-partition outputs, validate each before combine, preserve successful siblings when one fails, and combine only matching source/schema identities. A rerun must not duplicate counts or mutate an already-published artifact.
+- Choose the simplest reliable run shape from measured runtime, memory and recovery needs. Partition only when a clean boundary preserves joins and denominators and materially improves throughput or restartability; do not shard merely to meet an arbitrary timeout target or create more orchestration than the split saves. A single long-running job is acceptable when it is the most efficient correct path. Persist outputs so completed work is reused and only failed work is retried.
 - Keep network and action paths bounded and idempotent. Distinguish timeout-before-send, timeout-after-send and confirmed rejection; reconcile fresh state before any retry. Test stale state, duplicate requests, disconnect/reconnect, partial response, malformed payload and unavailable dependencies.
 - Make builds reproducible from pinned dependencies/lockfiles and source inputs. Generated outputs must be rebuildable and checked against their manifest; do not hand-edit generated bundles.
 - Require module contract tests and end-to-end regression tests across relevant boundaries. Tests must prove unknown/malformed inputs fail closed and that one broken module/partition cannot corrupt unrelated results.
@@ -300,11 +300,10 @@ Hashes are required only where they establish meaningful identity: imported sour
 
 GitHub Actions timeouts, matrix partitions, concurrency settings and retry policies govern machine jobs only. They do **not** limit an agent's time, research duration, scope, autonomy, collaboration or continuous participation.
 
-- Use independent, resumable jobs for batch analysis. Target `max-parallel: 5`, `fail-fast: false`, distinct deterministic artifacts and selective retry.
-- Where practical, keep an individual automated job at 15 minutes or less. Split only the machine process; do not split research ownership or make people wait on artificial partitions.
-- Credentialed source capture remains a separate workflow and can run concurrently with Parquet analysis.
-- Do not combine conversion, privacy scans, capture, lineage, analysis and publication into a single monolithic workflow.
-- A completed job is an input for the team's next work, not the end of the workstream.
+- Use independent jobs and `max-parallel: 5`, `fail-fast: false`, deterministic artifacts and selective retry where the work naturally benefits from parallel execution; do not build a matrix or framework when one job is simpler.
+- Prefer jobs of 15 minutes or less when a correct, natural partition makes that efficient. This is a tuning target, not a hard limit: keep a longer job—including a multi-hour job—when splitting adds overhead, duplicates scans or risks breaking semantic joins. Agent work continues while it runs.
+- Treat a running job as pending evidence, never as a team-wide hold. Start it once for a real code/input change, continue independent work, and inspect its result at completion or a concrete failure; reuse successful artifacts and retry only affected work.
+- Credentialed source capture remains a separate workflow and can run concurrently with Parquet analysis. Do not combine conversion, privacy scans, capture, lineage, analysis and publication into one monolithic workflow.
 
 ## 8. Blocker and escalation policy
 

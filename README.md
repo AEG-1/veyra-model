@@ -18,7 +18,7 @@ The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evide
 
 ## Machine automation
 
-Automated Actions work uses independent jobs with max-parallel 5, fail-fast false, practical <=15-minute job timeouts, separate artifacts and selective retries. These limits govern machine jobs only—not agent availability, research time, role scope or collaboration. Capture is a separate concurrent workflow.
+Automated Actions work uses separate jobs, parallelism and selective retries where useful. Prefer short jobs when a correct natural split is efficient; a longer run is fine when partitioning adds overhead or risks breaking joins. A running job never pauses independent agent work. Reuse successful artifacts and rerun only work affected by changed code or data. Capture is a separate concurrent workflow.
 
 ## Product and runtime boundaries
 
