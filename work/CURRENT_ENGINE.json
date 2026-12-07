@@ -3432,18 +3432,27 @@
     },
     "currentness": "old_build; developers subsequently changed mechanics; next-season refresh separate immutable corpus",
     "sharedStorage": {
-      "state": "locally_retained_not_yet_team_hosted",
+      "state": "public_repository_release_asset_published_and_independently_verified",
       "archiveFilename": "ezyZip.zip",
       "sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
       "bytes": 502170934,
       "expandedBytes": 9995754059,
-      "requiredDestination": "durable_team-shared object storage or repository release asset with direct download access for project contributors",
-      "uploadBlocker": "No binary upload action is available through current GitHub connection; Dropbox integration must be connected before upload",
+      "requiredDestination": "durable team-shared object storage or public repository release asset with direct download access for project contributors",
       "accessRequirement": "all assigned Veyra collaborators must have direct retrieval access to the archive itself, not only its manifest or derived descriptions",
       "deleteLocalCopyOnlyAfter": "remote object download is verified and remote SHA-256 matches this manifest",
       "retainedInCurrentConversationWorkspace": true,
-      "durableSharedUrl": null,
-      "remoteVerified": false
+      "durableSharedUrl": "https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip",
+      "remoteVerified": true,
+      "remoteVerification": {
+        "method": "GitHub Actions full-corpus runner independently downloaded the release asset before conversion",
+        "workflowRunId": 47737119808,
+        "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47737119808",
+        "compressedBytes": 502170934,
+        "expectedSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
+        "byteCountCheck": "passed",
+        "sha256Check": "passed",
+        "crcAndParse": "in_progress_at_time_of_manifest_update"
+      }
     }
   },
   "validation": {
