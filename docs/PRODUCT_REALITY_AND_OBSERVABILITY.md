@@ -1,6 +1,6 @@
 # Product reality and observability map
 
-**Scope:** shared facts and open questions for the Plan 07 successor review.  
+**Scope:** shared facts and open questions for implementation under active Plan 07.  
 **Authority boundary:** this is an implementation-facing handoff, not a complete current-game rules specification. Owner-attested behavior is identified separately from repository code behavior and historical sample observations.
 
 ## 1. Perspective model
