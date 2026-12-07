@@ -80,7 +80,12 @@ SAFE_PERSPECTIVE_ROLE_VALUES = SAFE_PERSPECTIVE_SIDE_VALUES | frozenset({
     "attacking_player", "defending_player",
 })
 PERSPECTIVE_VALUE_PATHS = frozenset(PERSPECTIVE_PATHS)
-SAFE_CONTEXT_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$")
+SAFE_VERSION_RE = re.compile(r"^v?\\d{1,4}(?:\\.\\d{1,4}){1,3}$", re.IGNORECASE)
+SAFE_MATCH_MODE_VALUES = frozenset({
+    "1v1", "2v2", "3v3", "4v4", "5v5",
+    "solo", "duo", "team", "party", "ranked", "casual",
+    "practice", "pvp", "pve", "tournament", "arena", "custom",
+})
 DYNAMIC_IDENTIFIER_RE = re.compile(
     r"^(?:\d{6,}|[0-9a-fA-F-]{24,}|(?:user|account|player|enemy|ally|attacker|defender)[:_-].+)$",
     re.IGNORECASE,
@@ -267,6 +272,7 @@ def perspective_bucket(record: Any) -> str:
 
 
 def context_value_label(record: Any, paths: tuple[str, ...]) -> str:
+    """Return only semantic version/mode labels; arbitrary tokens never escape."""
     _, present, value = first_path_observation(record, paths)
     if not present:
         return "absent"
@@ -275,13 +281,15 @@ def context_value_label(record: Any, paths: tuple[str, ...]) -> str:
     if isinstance(value, bool):
         return "boolean_true" if value else "boolean_false"
     if isinstance(value, (int, float)):
-        return "number"
+        return "number_zero" if value == 0 else "number_nonzero"
     if isinstance(value, str):
-        candidate = value.strip()
+        candidate = value.strip().lower()
         if not candidate:
             return "empty_string"
-        if SAFE_CONTEXT_VALUE_RE.fullmatch(candidate) and not DYNAMIC_IDENTIFIER_RE.fullmatch(candidate):
-            return candidate
+        if paths == VERSION_PATHS:
+            return candidate if SAFE_VERSION_RE.fullmatch(candidate) else "redacted_or_unrecognized"
+        if paths == MATCH_MODE_PATHS:
+            return candidate if candidate in SAFE_MATCH_MODE_VALUES else "redacted_or_unrecognized"
         return "redacted_or_unrecognized"
     return json_value_type(value) + "_unusable"
 
@@ -478,7 +486,7 @@ def render_report(manifest: dict[str, Any]) -> str:
         f"- Blank lines: {manifest['totals']['blank_lines']}",
         f"- Malformed rows: {manifest['totals']['malformed_rows']}", "",
         "## Family coverage", "",
-        "| Family | Rows | UTC timestamp range | Versions |",
+        "| Family | Rows | UTC timestamp range | Safe version labels / states |",
         "|---|---:|---|---|",
     ]
     for family in FAMILIES:
@@ -707,8 +715,10 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                                 stats["perspective_values"][value_key] += 1
                             for type_key in perspective_types:
                                 stats["perspective_types"][type_key] += 1
-                            if version is not None and version.strip():
-                                stats["versions"][version] += 1
+                            if version_present:
+                                # Aggregates expose only a strict semantic version label
+                                # or a safe state bucket, never the raw source token.
+                                stats["versions"][context_value_label(record, VERSION_PATHS)] += 1
                             stats["timestamp_status"][ts_status] += 1
                             ts_state = evidence_value_state(ts_value, present=ts_present)
                             version_state = evidence_value_state(version_value, present=version_present)
