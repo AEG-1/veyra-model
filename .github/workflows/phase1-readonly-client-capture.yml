@@ -2,8 +2,10 @@ name: Phase 1 read-only authenticated client capture
 
 on:
   push:
-    branches: [work/phase1-readonly-client-capture]
-  workflow_dispatch:
+    branches:
+      - work/phase1-readonly-client-capture
+    paths:
+      - .capture/phase1-readonly-authorized.txt
 
 permissions:
   contents: read
@@ -14,12 +16,12 @@ concurrency:
 
 jobs:
   readonly-capture:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/work/phase1-readonly-client-capture') || (github.event_name == 'workflow_dispatch' && github.actor == 'AEG-1' && github.ref == 'refs/heads/main')
+    if: github.actor == 'AEG-1' && github.ref == 'refs/heads/work/phase1-readonly-client-capture'
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out the reviewed source
+      - name: Check out the owner-authorized capture source
         uses: actions/checkout@v4
 
       - name: Set up Node.js
@@ -30,30 +32,27 @@ jobs:
       - name: Check script syntax
         run: node --check scripts/phase1/readonly-game-client-capture.mjs
 
-      - name: Verify capture safety contract (no credentials or network)
+      - name: Verify capture safety contract without network access
         run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
 
-      - name: Install isolated browser dependency
-        if: github.event_name == 'workflow_dispatch'
-        run: npm install --no-save --no-package-lock playwright
+      - name: Install pinned Playwright dependency
+        run: npm install --no-save --no-package-lock playwright@1.56.1
 
       - name: Install Chromium
-        if: github.event_name == 'workflow_dispatch'
         run: npx playwright install --with-deps chromium
 
       - name: Capture minimized current-client evidence
-        if: github.event_name == 'workflow_dispatch'
         env:
-          DEMONICSCANS_LOGIN_USER: \${{ secrets.DEMONICSCANS_LOGIN_USER }}
-          DEMONICSCANS_LOGIN_PASSWORD: \${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
-          VEYRA_CAPTURE_DIR: \${{ runner.temp }}/veyra-phase1-capture
+          DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
+          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
+          VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
         run: node scripts/phase1/readonly-game-client-capture.mjs
 
       - name: Upload sanitized evidence only
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: veyra-phase1-readonly-capture
-          path: \${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
+          path: ${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 1
