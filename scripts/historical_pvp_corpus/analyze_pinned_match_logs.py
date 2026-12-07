@@ -189,7 +189,7 @@ def aggregate_match_log_records(
     for record in match_records:
         data = record.get("d") if isinstance(record, dict) else None
         if not isinstance(data, dict):
-            continue
+            raise AnalysisError("Pinned match row has an invalid data object")
         version = safe_version(data.get("ver"))
         mode = safe_mode(data.get("mode"))
         cohort = summary_cohorts[(version, mode)]
