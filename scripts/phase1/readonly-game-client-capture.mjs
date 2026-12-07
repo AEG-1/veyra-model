@@ -419,7 +419,12 @@ export function detectScriptSignals(source) {
     partyLeaderFlag: /\bis_party_leader\b/i.test(text),
     teamControlPermission: /\bcan_toggle_auto\b/i.test(text),
     currentActorSkills: /\bme\.skills\b/i.test(text),
-    costDescriptor: /\bcost\b/i.test(text)
+    costDescriptor: /\bcost\b/i.test(text),
+    webSocketApi: /\bWebSocket\b/i.test(text),
+    webTransportApi: /\bWebTransport\b/i.test(text),
+    webRtcApi: /\bRTCPeerConnection\b|\bwebkitRTCPeerConnection\b/i.test(text),
+    eventSourceApi: /\bEventSource\b/i.test(text),
+    sendBeaconApi: /\bsendBeacon\b/i.test(text)
   };
 }
 
@@ -1111,7 +1116,9 @@ async function runSelfTest() {
   assert.ok(!pathLimitShape.some(entry => /private_schema_value/.test(entry)));
 
   const signals = detectScriptSignals(
-    'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost'
+    'fetch("pvp_battle_state.php"); since_log_id; is_party_leader; can_toggle_auto; me.skills; cost; ' +
+    'new WebSocket("/socket"); new WebTransport("/transport"); new RTCPeerConnection(); ' +
+    'new EventSource("/events"); navigator.sendBeacon("/beacon", "payload")'
   );
   assert.equal(signals.stateEndpoint, true);
   assert.equal(signals.actionEndpoint, false);
@@ -1120,6 +1127,14 @@ async function runSelfTest() {
   assert.equal(signals.teamControlPermission, true);
   assert.equal(signals.currentActorSkills, true);
   assert.equal(signals.costDescriptor, true);
+  assert.equal(signals.webSocketApi, true);
+  assert.equal(signals.webTransportApi, true);
+  assert.equal(signals.webRtcApi, true);
+  assert.equal(signals.eventSourceApi, true);
+  assert.equal(signals.sendBeaconApi, true);
+  const noAlternateTransportSignals = detectScriptSignals('ordinary game display code only');
+  assert.equal(noAlternateTransportSignals.webTransportApi, false);
+  assert.equal(noAlternateTransportSignals.webRtcApi, false);
 
   await runLocalTransportIntegrationTest();
   process.stdout.write('Phase 1 capture safety contract tests passed\n');
