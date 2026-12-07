@@ -996,7 +996,7 @@ async function runSelfTest() {
     replithater: { total_count: 0, workflow_runs: [] },
     'dusk-wolf': { total_count: 0, workflow_runs: [] }
   };
-  const intactRunHistory = [{ id: 9001, run_number: 1 }];
+  const intactRunHistory = { total_count: 1, workflow_runs: [{ id: 9001, run_number: 1 }] };
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
@@ -1016,7 +1016,7 @@ async function runSelfTest() {
     actor: 'replithater',
     currentRunId: 9002,
     runsByActor: secondActorRunHistory,
-    allRunsHistory: [{ id: 9002, run_number: 2 }, { id: 9001, run_number: 1 }],
+    allRunsHistory: { total_count: 2, workflow_runs: [{ id: 9002, run_number: 2 }, { id: 9001, run_number: 1 }] },
     runNumber: 2
   }), false, 'a prior collaborator dispatch must consume the shared delegation');
   assert.equal(isSingleUseDelegationAvailable({
@@ -1027,7 +1027,7 @@ async function runSelfTest() {
       replithater: secondActorRunHistory.replithater,
       'dusk-wolf': { total_count: 0, workflow_runs: [] }
     },
-    allRunsHistory: [{ id: 9002, run_number: 2 }],
+    allRunsHistory: { total_count: 1, workflow_runs: [{ id: 9002, run_number: 2 }] },
     runNumber: 2
   }), false, 'deleting a prior run must not reset the one-time grant: total_count must match run_number');
   assert.equal(isSingleUseDelegationAvailable({
@@ -1044,7 +1044,7 @@ async function runSelfTest() {
         workflow_runs: [{ id: 8999, actor: { login: 'dusk-wolf' }, event: 'workflow_dispatch', head_branch: 'main' }]
       }
     },
-    allRunsHistory: [{ id: 9001, run_number: 2 }, { id: 8999, run_number: 1 }],
+    allRunsHistory: { total_count: 2, workflow_runs: [{ id: 9001, run_number: 2 }, { id: 8999, run_number: 1 }] },
     runNumber: 2
   }), false, 'a different collaborator cannot reuse an already-consumed delegation');
   assert.equal(isSingleUseDelegationAvailable({
@@ -1072,22 +1072,36 @@ async function runSelfTest() {
       },
       'dusk-wolf': { total_count: 0, workflow_runs: [] }
     },
-    allRunsHistory: [
+    allRunsHistory: { total_count: 2, workflow_runs: [
       { id: 9002, run_number: 2 },
       { id: 9001, run_number: 1, actor: { login: 'AEG-1' } }
-    ],
+    ] },
     runNumber: 2
   }), true, 'a prior owner run does not consume the collaborator grant when the sequence is intact');
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
     runsByActor: freshDelegationHistory,
-    allRunsHistory: [
+    allRunsHistory: { total_count: 2, workflow_runs: [
       { id: 9002, run_number: 2 },
       { id: 9001, run_number: 1 }
-    ],
+    ] },
     runNumber: 1
   }), true, 'a later pending run does not invalidate an earlier run-number authorization');
+  assert.equal(isSingleUseDelegationAvailable({
+    actor: 'WerewuIf',
+    currentRunId: 9001,
+    runsByActor: freshDelegationHistory,
+    allRunsHistory: {
+      total_count: 3,
+      workflow_runs: [
+        { id: 9003, run_number: 3 },
+        { id: 9002, run_number: 2 },
+        { id: 9001, run_number: 1 }
+      ]
+    },
+    runNumber: 1
+  }), false, 'more than one later pending run fails closed outside the concurrency contract');
   assert.equal(isSingleUseDelegationAvailable({
     actor: 'WerewuIf',
     currentRunId: 9001,
