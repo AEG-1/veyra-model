@@ -27,13 +27,18 @@ const BATTLE_PATH = '/pvp_battle.php';
 const ACTION_PATH = '/pvp_battle_action.php';
 const STATE_PATH = '/pvp_battle_state.php';
 const READ_ENDPOINT_QUERY_KEYS = new Map([
-  [SIGN_IN_PATH, new Set(['next', 'return', 'redirect', 'redirect_to'])],
-  ['/login.php', new Set(['next', 'return', 'redirect', 'redirect_to'])],
+  [SIGN_IN_PATH, new Set()],
+  ['/login.php', new Set()],
   ['/game_dash.php', new Set()],
   [PVP_PATH, new Set(['id', 'match_id', 'ladder', 'mode', 'tab'])],
   [BATTLE_PATH, new Set(['id', 'match_id', 'mode'])],
   [STATE_PATH, new Set(['match_id', 'since_log_id', 'fresh'])]
 ]);
+const STATIC_ASSET_QUERY_KEYS = new Set(['v', 'ver', 'version', 'hash']);
+const IDENTITY_INPUT_SELECTOR = 'input[type="email"], input[name="email"], input[name="username"], input[type="text"]';
+const PASSWORD_INPUT_SELECTOR = 'input[type="password"]';
+const SUBMIT_CONTROL_SELECTOR = 'button[type="submit"], input[type="submit"]';
+const MAX_REDIRECT_HOPS = 5;
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
 const MUTATION_TERM = /(?:^|[^a-z0-9])(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:$|[^a-z0-9])/i;
@@ -85,11 +90,15 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
 
   if (pathname === ACTION_PATH) return true;
 
-  // Static same-origin assets are read-only resources. Query mutation markers
-  // above remain blocked, even when the path has a static extension.
-  if (STATIC_ASSET_PATH.test(pathname)) return false;
+  if (pathname === ACTION_PATH || MUTATING_PATH.test(pathname)) return true;
 
-  if (MUTATING_PATH.test(pathname)) return true;
+  // Static assets are read-only, but their query strings are allowlisted too.
+  if (STATIC_ASSET_PATH.test(pathname)) {
+    for (const key of params.keys()) {
+      if (!STATIC_ASSET_QUERY_KEYS.has(key.toLowerCase())) return true;
+    }
+    return false;
+  }
 
   const allowedQueryKeys = READ_ENDPOINT_QUERY_KEYS.get(pathname);
   if (!allowedQueryKeys) return true;
@@ -127,6 +136,80 @@ export function classifyRequestPolicy({
     return { allow: true, consumeAuthPost: true, reason: 'single_sign_in_post' };
   }
   return { allow: false, reason: 'non_read_method' };
+}
+
+export function validateSignInFormCandidates(candidates) {
+  if (!Array.isArray(candidates) || candidates.length !== 1) {
+    return { allow: false, reason: 'ambiguous_sign_in_form' };
+  }
+  const candidate = candidates[0];
+  if (candidate.passwordCount !== 1) return { allow: false, reason: 'ambiguous_password_field' };
+  if (candidate.identityCount !== 1) return { allow: false, reason: 'ambiguous_identity_field' };
+  if (candidate.submitCount > 1) return { allow: false, reason: 'ambiguous_submit_control' };
+  if (String(candidate.method || '').toUpperCase() !== 'POST') {
+    return { allow: false, reason: 'sign_in_form_not_post' };
+  }
+  return { allow: true, reason: 'unique_sign_in_form' };
+}
+
+export function redirectTargetDecision(currentUrl, status, location, method, authPostPath) {
+  if (![301, 302, 303, 307, 308].includes(status) || typeof location !== 'string' || !location) {
+    return { allow: false, reason: 'unsupported_redirect' };
+  }
+
+  let target;
+  try {
+    target = new URL(location, currentUrl);
+  } catch {
+    return { allow: false, reason: 'invalid_redirect_target' };
+  }
+
+  let nextMethod = String(method || '').toUpperCase();
+  if (status === 303 && nextMethod !== 'HEAD') nextMethod = 'GET';
+  if ((status === 301 || status === 302) && nextMethod === 'POST') nextMethod = 'GET';
+
+  const decision = classifyRequestPolicy({
+    origin: target.origin,
+    method: nextMethod,
+    pathname: target.pathname,
+    searchParams: target.searchParams,
+    authPostPath,
+    authPostConsumed: true,
+    isNavigationRequest: false
+  });
+  if (!decision.allow) return { allow: false, reason: 'redirect_target_denied' };
+  if (nextMethod !== 'GET' && nextMethod !== 'HEAD') {
+    return { allow: false, reason: 'redirect_write_denied' };
+  }
+
+  return { allow: true, url: target, method: nextMethod };
+}
+
+export async function followRedirectsWithPolicy(initialUrl, initialMethod, authPostPath, fetchOnce) {
+  let currentUrl = new URL(initialUrl);
+  let currentMethod = String(initialMethod || '').toUpperCase();
+  let redirectsInspected = 0;
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const response = await fetchOnce(currentUrl.href, currentMethod, hop === 0);
+    const status = response.status();
+    const location = response.headers().location;
+
+    if (status < 300 || status > 399 || !location) {
+      return { allow: true, response, redirectsInspected, reason: 'final_response' };
+    }
+
+    redirectsInspected += 1;
+    const next = redirectTargetDecision(currentUrl.href, status, location, currentMethod, authPostPath);
+    if (!next.allow) {
+      return { allow: false, response: null, redirectsInspected, reason: next.reason };
+    }
+
+    currentUrl = next.url;
+    currentMethod = next.method;
+  }
+
+  return { allow: false, response: null, redirectsInspected, reason: 'redirect_limit_exceeded' };
 }
 
 function typeName(value) {
@@ -244,8 +327,22 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
   assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=20261207')), false);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), true);
+  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), true);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('match_id=1&since_log_id=0&fresh=1')), false);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('operation=attack')), true);
+  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
+
+  assert.equal(validateSignInFormCandidates([]).allow, false);
+  assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 0, method: 'POST' }]).allow, true);
+  assert.equal(validateSignInFormCandidates([
+    { passwordCount: 1, identityCount: 1, submitCount: 1, method: 'POST' },
+    { passwordCount: 1, identityCount: 1, submitCount: 1, method: 'POST' }
+  ]).allow, false);
+  assert.equal(validateSignInFormCandidates([{ passwordCount: 2, identityCount: 1, submitCount: 1, method: 'POST' }]).allow, false);
+  assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 2, submitCount: 1, method: 'POST' }]).allow, false);
+  assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 2, method: 'POST' }]).allow, false);
+  assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 1, method: 'GET' }]).allow, false);
 
   const readGet = classifyRequestPolicy({
     origin: ORIGIN, method: 'GET', pathname: PVP_PATH,
@@ -303,6 +400,39 @@ async function runSelfTest() {
     authPostConsumed: false, isNavigationRequest: true
   });
   assert.equal(crossOrigin.allow, false);
+
+  const externalRedirect = await followRedirectsWithPolicy(
+    ORIGIN + PVP_PATH, 'GET', SIGN_IN_PATH,
+    async () => ({ status: () => 302, headers: () => ({ location: 'https://attacker.example/collect' }) })
+  );
+  assert.equal(externalRedirect.allow, false);
+  assert.equal(externalRedirect.redirectsInspected, 1);
+
+  const actionRedirectAfterLogin = await followRedirectsWithPolicy(
+    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
+    async () => ({ status: () => 307, headers: () => ({ location: ACTION_PATH }) })
+  );
+  assert.equal(actionRedirectAfterLogin.allow, false);
+  assert.equal(actionRedirectAfterLogin.redirectsInspected, 1);
+
+  const redirectMethods = [];
+  const safePostRedirect = await followRedirectsWithPolicy(
+    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
+    async (url, method) => {
+      redirectMethods.push(method);
+      if (redirectMethods.length === 1) {
+        return { status: () => 302, headers: () => ({ location: PVP_PATH }) };
+      }
+      return { status: () => 200, headers: () => ({}) };
+    }
+  );
+  assert.equal(safePostRedirect.allow, true);
+  assert.deepEqual(redirectMethods, ['POST', 'GET']);
+
+  const unknownRedirect = redirectTargetDecision(
+    ORIGIN + PVP_PATH, 302, '/private-user-profile.php', 'GET', SIGN_IN_PATH
+  );
+  assert.equal(unknownRedirect.allow, false);
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
@@ -385,6 +515,16 @@ async function runCapture() {
   let authPostPath = null;
   let authPostConsumed = false;
   const blocked = [];
+  const requestTrace = {
+    requestsObserved: 0,
+    signInPostsAllowed: 0,
+    otherWriteMethodsAllowed: 0,
+    policyDenied: 0,
+    crossOriginDenied: 0,
+    mutationOrUnknownDenied: 0,
+    redirectsInspected: 0,
+    redirectsDenied: 0
+  };
   const responseTasks = [];
   const scriptResponses = [];
   const stateResponses = [];
@@ -394,9 +534,12 @@ async function runCapture() {
   await context.route('**/*', async (route) => {
     const request = route.request();
     const requestUrl = new URL(request.url());
+    const method = request.method().toUpperCase();
+    requestTrace.requestsObserved += 1;
+
     const decision = classifyRequestPolicy({
       origin: requestUrl.origin,
-      method: request.method(),
+      method,
       pathname: requestUrl.pathname,
       searchParams: requestUrl.searchParams,
       authPostPath,
@@ -405,13 +548,63 @@ async function runCapture() {
     });
 
     if (!decision.allow) {
-      blocked.push({ method: request.method().toUpperCase(), reason: decision.reason });
-      await route.abort();
+      requestTrace.policyDenied += 1;
+      if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
+      if (decision.reason === 'mutation_route_or_query') requestTrace.mutationOrUnknownDenied += 1;
+      if (method !== 'GET' && method !== 'HEAD') requestTrace.otherWriteMethodsAllowed += 0;
+      blocked.push({ method, reason: decision.reason });
+      await route.fulfill({ status: 403, contentType: 'text/plain', body: 'blocked by read-only capture policy' }).catch(() => route.abort());
       return;
     }
 
-    if (decision.consumeAuthPost) authPostConsumed = true;
-    await route.continue();
+    if (decision.consumeAuthPost) {
+      authPostConsumed = true;
+      requestTrace.signInPostsAllowed += 1;
+    } else if (method !== 'GET' && method !== 'HEAD') {
+      requestTrace.otherWriteMethodsAllowed += 1;
+    }
+
+    let chain;
+    try {
+      chain = await followRedirectsWithPolicy(
+        request.url(),
+        method,
+        authPostPath,
+        async (targetUrl, targetMethod, firstHop) => {
+          const options = {
+            maxRedirects: 0,
+            timeout: 20000
+          };
+          if (!firstHop) {
+            options.url = targetUrl;
+            options.method = targetMethod;
+            if (targetMethod === 'GET' || targetMethod === 'HEAD') {
+              options.postData = Buffer.alloc(0);
+              const headers = { ...request.headers() };
+              delete headers['content-length'];
+              delete headers['content-type'];
+              delete headers['transfer-encoding'];
+              options.headers = headers;
+            }
+          }
+          return route.fetch(options);
+        }
+      );
+    } catch {
+      blocked.push({ method, reason: 'upstream_request_failed' });
+      await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
+      return;
+    }
+
+    requestTrace.redirectsInspected += chain.redirectsInspected;
+    if (!chain.allow) {
+      requestTrace.redirectsDenied += 1;
+      blocked.push({ method, reason: chain.reason });
+      await route.fulfill({ status: 403, contentType: 'text/plain', body: 'redirect blocked by read-only capture policy' }).catch(() => route.abort());
+      return;
+    }
+
+    await route.fulfill({ response: chain.response });
   });
 
   page.on('response', (response) => {
@@ -472,33 +665,51 @@ async function runCapture() {
 
   try {
     await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
-    const loginForm = page.locator('form').filter({ has: page.locator('input[type="password"]') }).first();
-    if (await loginForm.count() === 0) throw safeFailure('sign_in_form_not_found');
 
-    const method = ((await loginForm.getAttribute('method')) || 'get').trim().toLowerCase();
-    if (method !== 'post') throw safeFailure('sign_in_form_not_post');
+    const formCandidates = await page.locator('form').evaluateAll((forms) =>
+      forms.map((form) => ({
+        passwordCount: form.querySelectorAll('input[type="password"]').length,
+        identityCount: form.querySelectorAll("input[type='email'], input[name='email'], input[name='username'], input[type='text']").length,
+        submitCount: form.querySelectorAll("button[type='submit'], input[type='submit']").length,
+        method: (form.getAttribute('method') || 'GET').toUpperCase(),
+        action: form.getAttribute('action')
+      })).filter((candidate) => candidate.passwordCount > 0)
+    );
+    const formGate = validateSignInFormCandidates(formCandidates);
+    if (!formGate.allow) throw safeFailure(formGate.reason);
+
+    const loginForm = page.locator('form').filter({ has: page.locator(PASSWORD_INPUT_SELECTOR) });
+    if (await loginForm.count() !== 1) throw safeFailure('ambiguous_sign_in_form');
+
+    const method = ((await loginForm.getAttribute('method')) || 'get').trim().toUpperCase();
+    if (method !== 'POST') throw safeFailure('sign_in_form_not_post');
 
     const actionAttribute = await loginForm.getAttribute('action');
     const actionUrl = new URL(actionAttribute || page.url(), page.url());
-    if (actionUrl.origin !== ORIGIN || !/^\/(?:signin|login)\.php$/i.test(actionUrl.pathname)) {
+    if (
+      actionUrl.origin !== ORIGIN ||
+      !/^\/(?:signin|login)\.php$/i.test(actionUrl.pathname) ||
+      isBlockedMutationPath(actionUrl.pathname, actionUrl.searchParams)
+    ) {
       throw safeFailure('sign_in_action_outside_allowlist');
     }
     authPostPath = actionUrl.pathname;
 
-    const identityInput = loginForm.locator(
-      'input[type="email"], input[name="email"], input[name="username"], input[type="text"]'
-    ).first();
-    const passwordInput = loginForm.locator('input[type="password"]').first();
-    if (await identityInput.count() === 0 || await passwordInput.count() === 0) {
-      throw safeFailure('sign_in_fields_not_found');
+    const identityInput = loginForm.locator(IDENTITY_INPUT_SELECTOR);
+    const passwordInput = loginForm.locator(PASSWORD_INPUT_SELECTOR);
+    const submit = loginForm.locator(SUBMIT_CONTROL_SELECTOR);
+    const identityCount = await identityInput.count();
+    const passwordCount = await passwordInput.count();
+    const submitCount = await submit.count();
+    if (identityCount !== 1 || passwordCount !== 1 || submitCount > 1) {
+      throw safeFailure('ambiguous_sign_in_controls');
     }
 
     report.authentication.attempted = true;
     await identityInput.fill(secrets[0]);
     await passwordInput.fill(secrets[1]);
 
-    const submit = loginForm.locator('button[type="submit"], input[type="submit"]').first();
-    if (await submit.count() > 0) {
+    if (submitCount === 1) {
       await submit.click({ timeout: 12000 });
     } else {
       await passwordInput.press('Enter');
@@ -538,13 +749,19 @@ async function runCapture() {
     report.stateResponses = stateResponses.slice(0, 20);
     report.blockedNonReadRequests = summarizeBlocked(blocked);
     report.securitySummary = {
-      signInPostAllowedAtMostOnce: true,
+      requestsObserved: requestTrace.requestsObserved,
+      signInPostsAllowed: requestTrace.signInPostsAllowed,
+      signInPostAllowedAtMostOnce: requestTrace.signInPostsAllowed <= 1,
       signInPostConsumed: authPostConsumed,
-      allOtherWritesBlocked: true,
-      mutationPathsAndQueryMarkersBlocked: true,
-      crossOriginRequestsBlocked: true,
+      otherWriteMethodsAllowed: requestTrace.otherWriteMethodsAllowed,
+      allOtherWritesBlocked: requestTrace.otherWriteMethodsAllowed === 0,
+      policyDeniedRequests: requestTrace.policyDenied,
+      crossOriginRequestsDenied: requestTrace.crossOriginDenied,
+      mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
+      redirectsInspected: requestTrace.redirectsInspected,
+      redirectsDenied: requestTrace.redirectsDenied,
       blockedRequestCount: blocked.length,
-      battlePageVisitedOnlyByExplicitDispatchInput: true
+      battlePageRequested: captureBattlePage
     };
 
     await writeReport(report, outputDir);
