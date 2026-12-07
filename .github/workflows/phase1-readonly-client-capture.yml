@@ -4,8 +4,7 @@ on:
   push:
     branches:
       - work/phase1-readonly-client-capture
-    paths:
-      - .capture/phase1-readonly-authorized.txt
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,8 +14,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  capture-safety:
+    if: github.ref == 'refs/heads/work/phase1-readonly-client-capture' || (github.event_name == 'workflow_dispatch' && github.actor == 'AEG-1' && github.ref == 'refs/heads/main')
+    name: Read-only capture safety checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out reviewed capture source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check script syntax
+        run: node --check scripts/phase1/readonly-game-client-capture.mjs
+
+      - name: Verify capture safety contract without credentials or network
+        run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
+
   readonly-capture:
-    if: github.actor == 'AEG-1' && github.ref == 'refs/heads/work/phase1-readonly-client-capture'
+    needs: capture-safety
+    if: >
+      github.actor == 'AEG-1' &&
+      (
+        (github.event_name == 'push' &&
+          github.ref == 'refs/heads/work/phase1-readonly-client-capture' &&
+          (
+            contains(github.event.head_commit.added, '.capture/phase1-readonly-authorized.txt') ||
+            contains(github.event.head_commit.modified, '.capture/phase1-readonly-authorized.txt')
+          )
+        ) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      )
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -29,17 +59,15 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check script syntax
-        run: node --check scripts/phase1/readonly-game-client-capture.mjs
-
-      - name: Verify capture safety contract without network access
-        run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
-
       - name: Install pinned Playwright dependency
         run: npm install --no-save --no-package-lock playwright@1.56.1
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Verify owner authorization marker
+        if: github.event_name == 'push'
+        run: test -s .capture/phase1-readonly-authorized.txt
 
       - name: Capture minimized current-client evidence
         env:
