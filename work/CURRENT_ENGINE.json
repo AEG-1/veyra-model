@@ -1051,7 +1051,7 @@
   },
   "executionPriority": {
     "authority": "PLAN.md — VEYRA Operating Plan 07, active successor merged to main",
-    "coordinationIssue": 150,
+    "coordinationIssue": null,
     "phase": "plan07_phase0_1_discovery",
     "activeDeliverables": [
       "Issue #152 current-client role and observability audit (WerewuIf)",
@@ -1115,6 +1115,13 @@
       "historicalCorpusIssue": 148,
       "clientObservabilityIssue": 152,
       "adapterHardeningIssue": 153
+    },
+    "completedRebaselineIssue": 150,
+    "repositoryGovernance": {
+      "issue": 3,
+      "mainProtected": false,
+      "requiredStatusChecksEnforcement": "off",
+      "next": "repository owner/admin must enable PR review and stable checks; re-verify by GitHub API"
     }
   },
   "phase1Progress": {
