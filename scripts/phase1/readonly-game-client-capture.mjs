@@ -48,6 +48,7 @@ const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
 const MAX_ARRAY_ITEMS = 100;
 const MAX_SHAPE_NODES = 2000;
+const AUTHORIZED_CAPTURE_ACTORS = new Set(['AEG-1', 'dusk-wolf', 'replithater', 'WerewuIf']);
 
 const SAFE_SCHEMA_KEYS = new Set([
   'data', 'state', 'result', 'response', 'success', 'error', 'reason',
@@ -232,10 +233,11 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
-export function isAuthorizedCaptureContext({ eventName, actor, triggeringActor, ref } = {}) {
+export function isAuthorizedCaptureContext({ eventName, actor, triggeringActor, ref, runAttempt } = {}) {
   return eventName === 'workflow_dispatch' &&
-    actor === 'AEG-1' &&
-    triggeringActor === 'AEG-1' &&
+    AUTHORIZED_CAPTURE_ACTORS.has(actor) &&
+    actor === triggeringActor &&
+    runAttempt === 1 &&
     ref === 'refs/heads/main';
 }
 
@@ -243,7 +245,7 @@ export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const dispatchOnly = /^on:\s*\n\s+workflow_dispatch:/m.test(text) &&
     !/^\s{2}(?:push|pull_request):/m.test(text);
-  const ownerMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && github\.actor == 'AEG-1' && github\.triggering_actor == 'AEG-1' && github\.ref == 'refs\/heads\/main'/m.test(text);
+  const authorizedActorMainGate = /if:\s*github\.event_name == 'workflow_dispatch' && contains\(fromJSON\('\["AEG-1","dusk-wolf","replithater","WerewuIf"\]'\), github\.actor\) && github\.actor == github\.triggering_actor && github\.run_attempt == 1 && github\.ref == 'refs\/heads\/main'/m.test(text);
   const secretsBoundWithoutEscapes =
     text.includes('DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
     text.includes('DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
@@ -258,11 +260,11 @@ export function validateWorkflowGate(workflowText) {
   const checkoutCredentialsNotPersisted =
     (text.match(/^\s+persist-credentials:\s*false\s*$/gm) || []).length === 2;
   return {
-    allow: dispatchOnly && ownerMainGate && secretsBoundWithoutEscapes &&
+    allow: dispatchOnly && authorizedActorMainGate && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
       immutableActionPins && checkoutCredentialsNotPersisted,
     dispatchOnly,
-    ownerMainGate,
+    authorizedActorMainGate,
     secretsBoundWithoutEscapes,
     exactPlaywrightPin,
     oneDayRetention,
@@ -680,30 +682,61 @@ async function runSelfTest() {
   const workflowGate = validateWorkflowGate(workflowText);
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.dispatchOnly, true);
-  assert.equal(workflowGate.ownerMainGate, true);
-  const rerunnableByCollaborator = workflowText.replace(" && github.triggering_actor == 'AEG-1'", '');
-  assert.equal(validateWorkflowGate(rerunnableByCollaborator).allow, false, 'credentialed workflow must reject reruns initiated by collaborators');
+  assert.equal(workflowGate.authorizedActorMainGate, true);
+  const noRunAttemptGate = workflowText.replace(' && github.run_attempt == 1', '');
+  assert.equal(validateWorkflowGate(noRunAttemptGate).allow, false, 'one-time delegation must reject workflow reruns');
+  const ownerOnlyGate = workflowText.replace(
+    `contains(fromJSON('[\"AEG-1\",\"dusk-wolf\",\"replithater\",\"WerewuIf\"]'), github.actor)`,
+    "github.actor == 'AEG-1'"
+  );
+  assert.equal(validateWorkflowGate(ownerOnlyGate).allow, false, 'workflow gate must retain the explicit collaborator delegation');
 
   const ownerMainDispatch = {
     eventName: 'workflow_dispatch',
     actor: 'AEG-1',
     triggeringActor: 'AEG-1',
-    ref: 'refs/heads/main'
+    ref: 'refs/heads/main',
+    runAttempt: 1
   };
   assert.equal(isAuthorizedCaptureContext(ownerMainDispatch), true, 'owner dispatch from main must be allowed');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    actor: 'collaborator',
-    triggeringActor: 'collaborator'
-  }), false, 'non-owner dispatch must be denied');
+    actor: 'dusk-wolf',
+    triggeringActor: 'dusk-wolf'
+  }), true, 'delegated dusk-wolf dispatch from main must be allowed');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'collaborator'
-  }), false, 'collaborator rerun of owner-originated run must be denied');
+    actor: 'replithater',
+    triggeringActor: 'replithater'
+  }), true, 'delegated replithater dispatch from main must be allowed');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
-    triggeringActor: 'AEG-1'
-  }), true, 'owner rerun of owner-originated run must be allowed');
+    actor: 'WerewuIf',
+    triggeringActor: 'WerewuIf'
+  }), true, 'delegated WerewuIf dispatch from main must be allowed');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    actor: 'unlisted-user',
+    triggeringActor: 'unlisted-user'
+  }), false, 'unlisted actors must be denied');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    actor: 'dusk-wolf',
+    triggeringActor: 'AEG-1',
+    runAttempt: 2
+  }), false, 'owner must not rerun a collaborator-originated capture');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    actor: 'AEG-1',
+    triggeringActor: 'dusk-wolf',
+    runAttempt: 2
+  }), false, 'collaborator must not rerun an owner-originated capture');
+  assert.equal(isAuthorizedCaptureContext({
+    ...ownerMainDispatch,
+    actor: 'dusk-wolf',
+    triggeringActor: 'dusk-wolf',
+    runAttempt: 2
+  }), false, 'delegated collaborator reruns must be denied');
   assert.equal(isAuthorizedCaptureContext({
     ...ownerMainDispatch,
     ref: 'refs/heads/work/unreviewed'
