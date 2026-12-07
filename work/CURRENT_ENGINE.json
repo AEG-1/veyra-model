@@ -3564,13 +3564,13 @@
       "artifactProduced": false,
       "interpretation": "deferred task stopped before profiling completion; no performance result accepted"
     },
-    "previousFullCorpusDiagnosticDisposition": "The prior fullCorpusDiagnostic below is preserved unchanged as the superseded all-misc diagnostic; it is not the latest conversion result.",
+    "previousFullCorpusDiagnosticDisposition": "The prior fullCorpusDiagnostic below is preserved unchanged above as the superseded all-misc diagnostic; it is not the latest conversion result.",
     "correctedFullCorpusDiagnostic": {
       "workflowRunId": 47743380686,
       "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47743380686",
       "workflowHeadSha": "c9e147b35c05c01f37fd481a3f6d60f2b2d1653a",
       "parserVersion": "1.0.2",
-      "archiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053",
+      "archiveSha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
       "compressedBytes": 502170934,
       "expandedBytesRead": 9995754059,
       "crcVerifiedMembers": 20,
