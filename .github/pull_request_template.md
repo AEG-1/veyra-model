@@ -1,14 +1,27 @@
 ## Product outcome
 - User-visible behavior or research outcome:
-- Canonical backlog / working thread:
-- Lead coordinator (not exclusive owner):
-- Cross-team contributors:
+- Plan section / acceptance result advanced:
 
-## Scope and implementation
+## Ownership and coordination
+- Canonical issue / work thread:
+- Primary accountable owner (one):
+- Lead coordinator / integration owner:
+- Bounded contributions from other agents:
+- Independent reviewer:
+- Shared paths or contracts touched; overlap resolved with:
+
+## Deliverable
 - Changed code/interfaces/workflow:
+- Exact output paths or artifact:
 - Existing sources/artifacts reused:
+- Intended consumer / integration destination:
 - Important assumptions and evidence class:
 - Known unknowns and follow-on work:
+
+## Handoff
+- State: READY for independent review (COMPLETE only after acceptance/integration)
+- Next action / owner after review:
+- Exact branch and head:
 
 ## Validation — only relevant checks
 - Exact commit:
