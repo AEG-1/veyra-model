@@ -69,9 +69,17 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def safe_component(key: Any) -> str:
+DYNAMIC_MAP_PARENTS = frozenset({"roster", "cls", "comps", "matchup", "skill", "live"})
+
+
+def dynamic_map_key(parent_path: str) -> bool:
+    parent = parent_path.rsplit(".", 1)[-1].casefold() if parent_path else ""
+    return parent in DYNAMIC_MAP_PARENTS
+
+
+def safe_component(key: Any, parent_path: str = "") -> str:
     text = str(key)
-    if DYNAMIC_KEY_RE.fullmatch(text):
+    if dynamic_map_key(parent_path) or DYNAMIC_KEY_RE.fullmatch(text):
         return "{redacted_key}"
     if len(text) >= 48 and re.fullmatch(r"[A-Za-z0-9_-]+", text):
         return "{redacted_key}"
@@ -128,12 +136,13 @@ def audit_value_tree(
 ) -> None:
     if isinstance(value, dict):
         for raw_key, child in value.items():
-            component = safe_component(raw_key)
+            is_dynamic_key = dynamic_map_key(path) or bool(DYNAMIC_KEY_RE.fullmatch(str(raw_key)))
+            component = safe_component(raw_key, path)
             child_path = f"{path}.{component}" if path else component
             category = key_category(str(raw_key), child_path)
             if category:
                 key_counts[(family, child_path, category)] += 1
-            if DYNAMIC_KEY_RE.fullmatch(str(raw_key)):
+            if is_dynamic_key:
                 key_counts[(
                     family,
                     f"{path}.{{redacted_key}}" if path else "{redacted_key}",
