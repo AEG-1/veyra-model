@@ -38,6 +38,7 @@ class PackageReleaseTests(unittest.TestCase):
         manifest_sha = digest(manifest_path)
         report_sha = digest(report_path)
         issue = {
+            "number": 148,
             "state": "closed",
             "body": (
                 "## WP-A acceptance\n"
@@ -156,11 +157,38 @@ class PackageReleaseTests(unittest.TestCase):
             issue, ack = self.make_acceptance(source)
 
             open_issue = dict(issue, state="open")
-            with self.assertRaisesRegex(ValueError, "must be closed"):
+            with self.assertRaisesRegex(ValueError, "must be the closed acceptance issue"):
                 package.package_release(
                     source, root / "open-issue-output", release_tag="historical-pvp-test",
                     source_run_id=123456, source_run_sha="c" * 40,
                     acceptance_issue=open_issue, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_issue_number = dict(issue, number=163)
+            with self.assertRaisesRegex(ValueError, "must be the closed acceptance issue"):
+                package.package_release(
+                    source, root / "wrong-issue-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=wrong_issue_number, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_run_id = dict(issue, body=issue["body"].replace("source_run_id=123456", "source_run_id=123457"))
+            with self.assertRaisesRegex(ValueError, "exact acceptance receipt"):
+                package.package_release(
+                    source, root / "wrong-run-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=wrong_run_id, acceptance_ack=ack,
+                    max_bytes=1024 * 1024,
+                )
+
+            wrong_head_sha = dict(issue, body=issue["body"].replace("source_head_sha=" + "c" * 40, "source_head_sha=" + "d" * 40))
+            with self.assertRaisesRegex(ValueError, "exact acceptance receipt"):
+                package.package_release(
+                    source, root / "wrong-head-output", release_tag="historical-pvp-test",
+                    source_run_id=123456, source_run_sha="c" * 40,
+                    acceptance_issue=wrong_head_sha, acceptance_ack=ack,
                     max_bytes=1024 * 1024,
                 )
 
