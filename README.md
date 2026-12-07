@@ -32,7 +32,7 @@ Workflow [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/477371
 - Preserve absent, null, empty, zero, false, malformed, stale and not-emitted as distinct.
 - Preserve source hashes, build/version, perspective and row/response lineage.
 - Programmatic live action submission and production activation remain disabled pending separate explicit owner authorization.
-- `main` is protected by an active ruleset, but it currently enforces only deletion and non-fast-forward restrictions. Required PR review and modular CI checks remain an administrative gap; see [Issue #3](https://github.com/AEG-1/veyra-model/issues/3).
+- `main` is protected by active ruleset 28909127. It requires PRs, one approving review, dismissal of stale approvals, and the exact modular checks `Repository preflight` and `R508 modular integrity, builds and smoke tests`; deletion and force-pushes are blocked. [Issue #3](https://github.com/AEG-1/veyra-model/issues/3) is complete.
 
 ## Current work
 
