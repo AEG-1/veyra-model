@@ -178,10 +178,8 @@ export async function collectVisibleSignInFormCandidates(page) {
       passwordCount,
       identityCount,
       submitCount,
-      method: (form.getAttribute ? (await form.getAttribute('method')) : null) || 'GET',
-      action: form.getAttribute ? await form.getAttribute('action') : null
+      method: ((await form.getAttribute('method')) || 'GET').toUpperCase()
     });
-    candidates[candidates.length - 1].method = String(candidates[candidates.length - 1].method).toUpperCase();
   }
 
   return candidates;
