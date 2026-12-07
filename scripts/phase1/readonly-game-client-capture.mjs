@@ -1603,8 +1603,8 @@ if (directExecution) {
   const mode = process.argv[2];
   const task = mode === '--self-test'
     ? runSelfTest()
-    : mode === '--check-one-time-delegation'
-      ? verifySingleUseDelegation()
+    : mode === '--check-capture-authorization'
+      ? verifyCaptureAuthorization()
       : runCapture();
   task.catch((error) => {
     const code = /^[a-z0-9_]+$/.test(error?.code || '') ? error.code : 'capture_failed';
