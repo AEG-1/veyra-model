@@ -1128,11 +1128,12 @@
     ],
     "completed": [
       "Issue #153 / PR #154 modeled R245 identity/cost/cursor adapter contract; no live-client verification",
-      "Issue #163 bounded 1,280-row independent envelope/schema sample; diagnostic only; PR #167 closed unmerged"
+      "Issue #163 bounded 1,280-row independent envelope/schema sample; diagnostic only; PR #167 closed unmerged",
+      "Issue #164's in-flight run #47740767341 cancelled; profile artifact upload skipped; no report produced"
     ],
     "deferred": [
       "Phase 2 historical corpus Work Package A (Issue #148 / PR #155) until Phases 0 and 1 are accepted",
-      "Issue #164 profiling/optimization; one already-dispatched run #47740767341 may only be cancelled or retained as a one-off sanitized diagnostic",
+      "Issue #164 profiling/optimization; run #47740767341 was cancelled before profile completion and produced no artifact; no rerun or optimization PR until Phase 2 is active",
       "Phases 3–7 until each predecessor is accepted",
       "Plan 06/WPR identity, Tier 0/1, roots/cohorts, training/calibration, holdout, qualification and production activation",
       "Public Parquet publishing until Work Package A output and manifest are accepted"
@@ -3540,6 +3541,15 @@
         "s"
       ],
       "recommendation": "preserve envelope; classify nested d; inspect d.state for raw-state shapes; keep nested new_logs linked to parent source row"
+    },
+    "profileRun164": {
+      "workflowRunId": 47740767341,
+      "status": "cancelled",
+      "profileStepConclusion": "cancelled",
+      "cleanupStepConclusion": "success",
+      "profileUploadConclusion": "skipped",
+      "artifactProduced": false,
+      "interpretation": "deferred task stopped before profiling completion; no performance result accepted"
     }
   },
   "validation": {
