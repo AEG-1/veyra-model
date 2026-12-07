@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "plan07_successor_draft_in_review_r508_baseline_preserved",
+  "status": "plan07_owner_approved_successor_baseline",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -14,9 +14,9 @@
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
-    "state": "draft_owner_contributor_review_required",
+    "state": "owner_approved_active_successor_on_merge",
     "sha256": null,
-    "sha256Status": "compute_after_successor_approval_and_merge",
+    "sha256Status": "pending_final_main_commit_identity",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -136,7 +136,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Complete Issue #150 owner/contributor review of the Plan 07 observability-first successor; continue only Issue #148 Work Package A read-only archive integrity/schema/Parquet preparation; baseline the actual client/runtime roles, actor visibility and action outcome contract before selecting a minimum vertical slice. No Plan 06 integration merges, mechanics promotion, roots/cohorts, training/calibration, qualification or production submission.",
+  "nextWorkItem": "Complete Plan 07 Phase 0/1 product-charter and current-runtime observability discovery, and continue Issue #148 Work Package A read-only archive integrity/schema/Parquet work. Define and accept one minimum controlled-actor vertical slice. No source mechanics changes, training/calibration, qualification or production submission before their explicit acceptance and authorization.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1048,13 +1048,14 @@
     "note": "Do not interpret sampled spectator me.skills emptiness as missing player inventory. Existing membership capture-audit labels need re-evaluation under the corpus perspective/provenance model."
   },
   "executionPriority": {
-    "authority": "PLAN.md successor draft; not active until owner approval and merge",
+    "authority": "PLAN.md — VEYRA Operating Plan 07, owner-directed active successor baseline",
     "coordinationIssue": 150,
-    "phase": "product_reality_and_observability_rebaseline",
+    "phase": "phase0_product_charter_and_phase1_runtime_observability",
     "activeDeliverables": [
-      "owner and contributor alignment on product surface and outcome goals",
-      "current client/runtime role, field, permission, request/response and state-transition audit",
-      "Issue #148 Work Package A read-only archive integrity/schema/Parquet pipeline"
+      "owner/product surface charter and contributor alignment",
+      "current client/runtime role, field, permission, match identity, cost and request/response audit",
+      "Issue #148 Work Package A read-only archive integrity/schema/Parquet pipeline",
+      "minimum controlled-actor vertical slice definition and no-network behavioral acceptance"
     ],
     "paused": [
       "Plan 06 integration PR merges to main",
