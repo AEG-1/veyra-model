@@ -184,10 +184,54 @@ function signInMethodCategory(method) {
  * Never retain indices, field names, arbitrary attributes, action paths,
  * HTML, text, values, or URLs.
  */
-export async function inspectSignInFormStructure(page) {
+function httpStatusCategory(status) {
+  if (!Number.isInteger(status)) return 'MISSING';
+  if (status >= 200 && status <= 299) return '2XX';
+  if (status >= 300 && status <= 399) return '3XX';
+  if (status >= 400 && status <= 499) return '4XX';
+  if (status >= 500 && status <= 599) return '5XX';
+  return 'OTHER';
+}
+
+export async function inspectSignInFormStructure(page, {
+  documentResponseStatusCategory = 'MISSING'
+} = {}) {
   const forms = page.locator('form');
   const totalForms = await forms.count();
   const methodCategories = { POST: 0, GET: 0, OTHER: 0, MISSING: 0 };
+  const inputTypeCategories = {
+    PASSWORD: 0, EMAIL: 0, TEXT: 0, SEARCH: 0, NUMBER: 0, HIDDEN: 0, OTHER: 0, MISSING: 0
+  };
+  const inputs = page.locator('input');
+  const inputCount = await inputs.count();
+  for (let index = 0; index < inputCount; index += 1) {
+    const type = await inputs.nth(index).getAttribute('type');
+    const normalized = typeof type === 'string' ? type.trim().toLowerCase() : '';
+    const category = {
+      password: 'PASSWORD', email: 'EMAIL', text: 'TEXT',
+      search: 'SEARCH', number: 'NUMBER', hidden: 'HIDDEN'
+    }[normalized] || (normalized === '' ? 'MISSING' : 'OTHER');
+    inputTypeCategories[category] += 1;
+  }
+  const documentShape = await page.evaluate((expectedOrigin) => {
+    const state = document?.readyState;
+    const readyStateCategory = ['loading', 'interactive', 'complete'].includes(state)
+      ? state.toUpperCase()
+      : 'OTHER';
+    return {
+      documentElementPresent: Boolean(document?.documentElement),
+      bodyPresent: Boolean(document?.body),
+      readyStateCategory,
+      sameExpectedOrigin: window.location.origin === expectedOrigin
+    };
+  }, ORIGIN);
+  const genericElementCounts = {
+    buttons: await page.locator('button').count(),
+    links: await page.locator('a').count(),
+    iframes: await page.locator('iframe').count(),
+    selects: await page.locator('select').count(),
+    textareas: await page.locator('textarea').count()
+  };
   const globalControls = {
     passwordPresent: await page.locator(PASSWORD_INPUT_SELECTOR).count(),
     passwordPerceptiblyVisible: (await visibleLocatorMatches(page.locator(PASSWORD_INPUT_SELECTOR))).length,
@@ -246,6 +290,11 @@ export async function inspectSignInFormStructure(page) {
   return {
     totalForms,
     perceptiblyVisibleForms,
+    inputCount,
+    inputTypeCategories,
+    genericElementCounts,
+    documentShape,
+    documentResponseStatusCategory,
     formsWithPasswordInputs,
     perceptiblyVisiblePasswordForms,
     perceptiblyVisibleFormsWithPasswordInputs,
@@ -290,7 +339,13 @@ export async function collectVisibleSignInFormCandidates(page) {
 }
 
 export function validateSignInFormCandidates(candidates) {
-  if (!Array.isArray(candidates) || candidates.length !== 1) {
+  if (!Array.isArray(candidates)) {
+    return { allow: false, reason: 'invalid_sign_in_form_candidates' };
+  }
+  if (candidates.length === 0) {
+    return { allow: false, reason: 'no_sign_in_form_detected' };
+  }
+  if (candidates.length > 1) {
     return { allow: false, reason: 'ambiguous_sign_in_form' };
   }
   const candidate = candidates[0];
@@ -1020,6 +1075,11 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(ambiguousCandidates.length, 2, 'two visible password forms must both be considered');
     assert.equal(validateSignInFormCandidates(ambiguousCandidates).reason, 'ambiguous_sign_in_form',
       'the collector must keep failing closed when multiple visible sign-in forms exist');
+    assert.equal(
+      validateSignInFormCandidates([]).reason,
+      'no_sign_in_form_detected',
+      'zero candidates must be distinguished from multiple visible forms'
+    );
     await ambiguousForms.context.close();
 
     const zeroVisibleForms = await createFixtureContext();
@@ -1030,7 +1090,9 @@ export async function runLocalTransportIntegrationTest() {
       '<form><input name="blank-method"></form>' +
       '</body></html>'
     );
-    const zeroVisibleDiagnostics = await inspectSignInFormStructure(zeroVisibleForms.page);
+    const zeroVisibleDiagnostics = await inspectSignInFormStructure(zeroVisibleForms.page, {
+      documentResponseStatusCategory: '2XX'
+    });
     assert.equal(zeroVisibleDiagnostics.totalForms, 3);
     assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleForms, 2);
     assert.equal(zeroVisibleDiagnostics.formsWithPasswordInputs, 1);
@@ -1038,13 +1100,53 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(zeroVisibleDiagnostics.perceptiblyVisibleFormsWithPasswordInputs, 0);
     assert.equal(zeroVisibleDiagnostics.nonPerceptiblePasswordForms, 1);
     assert.deepEqual(zeroVisibleDiagnostics.methodCategories, { POST: 0, GET: 1, OTHER: 1, MISSING: 1 });
+    assert.equal(zeroVisibleDiagnostics.documentResponseStatusCategory, '2XX');
+    assert.equal(zeroVisibleDiagnostics.documentShape.readyStateCategory, 'COMPLETE');
+    assert.equal(zeroVisibleDiagnostics.documentShape.sameExpectedOrigin, true);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-field'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('private-value'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('blank-method'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('PATCH'), false);
     const zeroCandidates = await collectVisibleSignInFormCandidates(zeroVisibleForms.page);
-    assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'ambiguous_sign_in_form');
+    assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'no_sign_in_form_detected');
     await zeroVisibleForms.context.close();
+
+    const noFormsPage = await createFixtureContext();
+    await noFormsPage.page.setContent(
+      '<html><body>' +
+      '<input type="email" name="private-email" value="do-not-retain">' +
+      '<input type="search" name="private-search">' +
+      '<input type="number" name="private-number">' +
+      '<input type="hidden" name="private-hidden" value="opaque">' +
+      '<input type="password" value="private-password">' +
+      '<input type="mystery-control">' +
+      '<button>Continue</button><a href="/private-link">Private link</a>' +
+      '<iframe title="private-frame"></iframe><select><option>private-option</option></select>' +
+      '<textarea>private-text</textarea>' +
+      '</body></html>'
+    );
+    const noFormsDiagnostics = await inspectSignInFormStructure(noFormsPage.page);
+    assert.equal(noFormsDiagnostics.totalForms, 0);
+    assert.equal(noFormsDiagnostics.inputCount, 6);
+    assert.deepEqual(noFormsDiagnostics.inputTypeCategories, {
+      PASSWORD: 1, EMAIL: 1, TEXT: 0, SEARCH: 1, NUMBER: 1, HIDDEN: 1, OTHER: 1, MISSING: 0
+    });
+    assert.deepEqual(noFormsDiagnostics.genericElementCounts, {
+      buttons: 1, links: 1, iframes: 1, selects: 1, textareas: 1
+    });
+    assert.equal(noFormsDiagnostics.documentShape.bodyPresent, true);
+    assert.equal(noFormsDiagnostics.documentShape.documentElementPresent, true);
+    assert.equal(noFormsDiagnostics.documentResponseStatusCategory, 'MISSING');
+    const noFormsReceipt = JSON.stringify(noFormsDiagnostics);
+    for (const forbidden of [
+      'private-email', 'do-not-retain', 'private-search', 'private-number',
+      'private-hidden', 'opaque', 'private-password', 'mystery-control',
+      'Continue', '/private-link', 'Private link', 'private-frame',
+      'private-option', 'private-text'
+    ]) assert.equal(noFormsReceipt.includes(forbidden), false);
+    const noFormCandidates = await collectVisibleSignInFormCandidates(noFormsPage.page);
+    assert.equal(validateSignInFormCandidates(noFormCandidates).reason, 'no_sign_in_form_detected');
+    await noFormsPage.context.close();
 
     const manyForms = await createFixtureContext();
     await manyForms.page.setContent(
@@ -1846,7 +1948,10 @@ async function runCapture() {
       responseTasks.push(task);
     });
 
-    await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    const signInDocumentResponse = await page.goto(
+      ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 }
+    );
+    const signInDocumentStatusCategory = httpStatusCategory(signInDocumentResponse?.status());
     if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
       throw safeFailure('page_transport_guard_not_active');
     }
@@ -1856,7 +1961,9 @@ async function runCapture() {
     if (!formGate.allow) {
       report.authentication.formSelectionResult = formGate.reason;
       try {
-        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
+        report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page, {
+          documentResponseStatusCategory: signInDocumentStatusCategory
+        });
       } catch {
         report.authentication.formSelectionDiagnostics = { available: false };
       }
