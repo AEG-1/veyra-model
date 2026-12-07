@@ -215,6 +215,26 @@ class AuditRawPrivacyTests(unittest.TestCase):
                 "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
             )
 
+    def test_detects_standalone_text_secret_assignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "note": "ordinary diagnostic text token=secret-value",
+                },
+            }
+            root = self.build_artifact(Path(directory) / "artifact", logs_json=json.dumps(raw))
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertGreater(result["credential_like_occurrences"], 0)
+            self.assertIn("secret_assignment_pattern", receipt)
+            self.assertNotIn("secret-value", receipt)
+            self.assertEqual(
+                result["public_release_decision"],
+                "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+            )
+
     def test_rejects_missing_expected_raw_timestamp_or_version_column(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self.build_artifact(
