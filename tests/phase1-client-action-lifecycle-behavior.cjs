@@ -211,7 +211,9 @@ async function main() {
   );
   const blockedReconciliation = ambiguousLedger.reconcileFreshState(MATCH_ID, 5);
   assert.equal(blockedReconciliation.reconciliationBlocked, true);
-  assert.equal(ambiguousLedger.blockStatus(MATCH_ID, 5), 'outcome_unknown_requires_fresh_state');
+  assert.equal(blockedReconciliation.unknownOutcomeTurnNo, 4,
+    'an advanced turn without same-match contiguous cursor evidence must retain the original ambiguous outcome');
+  assert.equal(ambiguousLedger.blockStatus(MATCH_ID, 4), 'outcome_unknown_requires_fresh_state');
 
   // Conflicting response identities and mismatched viewer turns fail before a
   // selected action can be represented as a request.
