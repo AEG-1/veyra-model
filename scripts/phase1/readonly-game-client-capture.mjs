@@ -434,9 +434,71 @@ function safeFailure(code) {
   return error;
 }
 
+export function installReadOnlyPageTransportGuards() {
+  if (globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true) return;
+
+  // These browser APIs can create network paths that Playwright's HTTP request
+  // routing cannot reliably mediate (notably WebTransport and WebRTC/ICE).
+  // Workers are disabled too, so page code cannot move those APIs off-thread.
+  for (const apiName of [
+    'WebTransport',
+    'RTCPeerConnection',
+    'webkitRTCPeerConnection',
+    'mozRTCPeerConnection',
+    'EventSource',
+    'Worker',
+    'SharedWorker'
+  ]) {
+    Object.defineProperty(globalThis, apiName, {
+      configurable: false,
+      enumerable: false,
+      writable: false,
+      value: undefined
+    });
+  }
+
+  if (!globalThis.navigator) throw new Error('read_only_navigator_unavailable');
+  const blockedSendBeacon = function veyraReadOnlySendBeaconBlocked() { return false; };
+  Object.defineProperty(blockedSendBeacon, '__VEYRA_READ_ONLY_BLOCKED__', { value: true });
+  Object.defineProperty(globalThis.navigator, 'sendBeacon', {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: blockedSendBeacon
+  });
+
+  Object.defineProperty(globalThis, '__VEYRA_READ_ONLY_TRANSPORT_GUARD__', {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: true
+  });
+}
+
+export function isReadOnlyPageTransportGuardActive() {
+  return globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true &&
+    typeof globalThis.WebTransport === 'undefined' &&
+    typeof globalThis.RTCPeerConnection === 'undefined' &&
+    typeof globalThis.webkitRTCPeerConnection === 'undefined' &&
+    typeof globalThis.mozRTCPeerConnection === 'undefined' &&
+    typeof globalThis.EventSource === 'undefined' &&
+    typeof globalThis.Worker === 'undefined' &&
+    typeof globalThis.SharedWorker === 'undefined' &&
+    globalThis.navigator?.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true;
+}
+
 async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => {}) {
   const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
   try {
+    if (typeof context.addInitScript !== 'function') {
+      throw safeFailure('page_transport_guard_unavailable');
+    }
+    try {
+      await context.addInitScript(installReadOnlyPageTransportGuards);
+    } catch {
+      throw safeFailure('page_transport_guard_setup_failed');
+    }
+
     if (typeof context.routeWebSocket !== 'function') {
       throw safeFailure('websocket_interception_unavailable');
     }
@@ -505,8 +567,25 @@ export async function runLocalTransportIntegrationTest() {
     const body = Buffer.concat(chunks).toString('utf8');
 
     if (request.method === 'GET' && request.url === SIGN_IN_PATH) {
+      const beaconTarget = JSON.stringify(externalOrigin + '/phase1-init-script-beacon');
+      const firstPageProbe =
+        'const beaconResult = navigator.sendBeacon(' + beaconTarget + ', "phase1-init-script-probe");' +
+        'window.__VEYRA_CONTEXT_INIT_PROBE__ = {' +
+          'guardInstalled: globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true,' +
+          'webTransportBlocked: typeof WebTransport === "undefined",' +
+          'peerConnectionBlocked: typeof RTCPeerConnection === "undefined",' +
+          'eventSourceBlocked: typeof EventSource === "undefined",' +
+          'workerBlocked: typeof Worker === "undefined",' +
+          'sendBeaconMarked: navigator.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true,' +
+          'sendBeaconReturnedFalse: beaconResult === false' +
+        '};';
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      response.end('<html><body><form method="post" action="/signin.php"><input name="scenario" value="normal"><input name="username"><input type="password" name="password"><button type="submit">Sign in</button></form></body></html>');
+      response.end(
+        '<html><head><script>' + firstPageProbe + '</script></head><body>' +
+        '<form method="post" action="/signin.php"><input name="scenario" value="normal">' +
+        '<input name="username"><input type="password" name="password">' +
+        '<button type="submit">Sign in</button></form></body></html>'
+      );
       return;
     }
 
@@ -655,6 +734,18 @@ export async function runLocalTransportIntegrationTest() {
   try {
     const normal = await createFixtureContext();
     await normal.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    const firstPageTransportProbe = await normal.page.evaluate(() => window.__VEYRA_CONTEXT_INIT_PROBE__);
+    assert.deepEqual(firstPageTransportProbe, {
+      guardInstalled: true,
+      webTransportBlocked: true,
+      peerConnectionBlocked: true,
+      eventSourceBlocked: true,
+      workerBlocked: true,
+      sendBeaconMarked: true,
+      sendBeaconReturnedFalse: true
+    }, 'context addInitScript must disable alternate transports before the first inline page script executes');
+    assert.equal(externalObserved.requests, 0,
+      'the first inline page script beacon probe must not reach the external fixture server');
     await normal.page.locator('input[name="username"]').fill('fixture-user');
     await normal.page.locator('input[name="password"]').fill('fixture-password');
     await normal.page.locator('button[type="submit"]').click();
@@ -687,6 +778,34 @@ export async function runLocalTransportIntegrationTest() {
       await fixture.context.close();
     }
     assert.equal(observed.externalRedirectPosts, 3);
+
+    const alternateTransportFixture = await createFixtureContext();
+    const externalRequestsBeforeTransportProbe = externalObserved.requests;
+    const alternateTransportStatus = await alternateTransportFixture.page.evaluate((url) => ({
+      guardInstalled: globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true,
+      webTransportBlocked: typeof globalThis.WebTransport === 'undefined',
+      peerConnectionBlocked: typeof globalThis.RTCPeerConnection === 'undefined',
+      webkitPeerConnectionBlocked: typeof globalThis.webkitRTCPeerConnection === 'undefined',
+      mozPeerConnectionBlocked: typeof globalThis.mozRTCPeerConnection === 'undefined',
+      eventSourceBlocked: typeof globalThis.EventSource === 'undefined',
+      workerBlocked: typeof globalThis.Worker === 'undefined',
+      sharedWorkerBlocked: typeof globalThis.SharedWorker === 'undefined',
+      sendBeaconBlocked: navigator.sendBeacon(url, 'phase1-read-only-probe') === false
+    }), externalOrigin + '/phase1-transport-probe');
+    assert.deepEqual(alternateTransportStatus, {
+      guardInstalled: true,
+      webTransportBlocked: true,
+      peerConnectionBlocked: true,
+      webkitPeerConnectionBlocked: true,
+      mozPeerConnectionBlocked: true,
+      eventSourceBlocked: true,
+      workerBlocked: true,
+      sharedWorkerBlocked: true,
+      sendBeaconBlocked: true
+    }, 'alternate non-HTTP transports must be unavailable in the capture page');
+    assert.equal(externalObserved.requests, externalRequestsBeforeTransportProbe,
+      'blocked transport APIs must not reach the external fixture server');
+    await alternateTransportFixture.context.close();
 
     const websocketFixture = await createFixtureContext();
     const websocketOutcome = await websocketFixture.page.evaluate((url) => new Promise((resolve) => {
@@ -774,6 +893,7 @@ async function runSelfTest() {
   await assert.rejects(
     createReadOnlyBrowserContext({
       newContext: async () => ({
+        addInitScript: async () => {},
         close: async () => { unsupportedContextClosed = true; }
       })
     }),
@@ -785,6 +905,7 @@ async function runSelfTest() {
   await assert.rejects(
     createReadOnlyBrowserContext({
       newContext: async () => ({
+        addInitScript: async () => {},
         routeWebSocket: async () => { throw new Error('sensitive setup detail'); },
         close: async () => { failedInstallContextClosed = true; }
       })
@@ -792,6 +913,33 @@ async function runSelfTest() {
     (error) => error?.code === 'websocket_interception_setup_failed'
   );
   assert.equal(failedInstallContextClosed, true, 'context must close when WebSocket interception setup fails');
+
+  let unavailablePageGuardContextClosed = false;
+  await assert.rejects(
+    createReadOnlyBrowserContext({
+      newContext: async () => ({
+        routeWebSocket: async () => {},
+        close: async () => { unavailablePageGuardContextClosed = true; }
+      })
+    }),
+    (error) => error?.code === 'page_transport_guard_unavailable'
+  );
+  assert.equal(unavailablePageGuardContextClosed, true,
+    'context must close when page transport guards cannot be installed');
+
+  let failedPageGuardContextClosed = false;
+  await assert.rejects(
+    createReadOnlyBrowserContext({
+      newContext: async () => ({
+        addInitScript: async () => { throw new Error('sensitive setup detail'); },
+        routeWebSocket: async () => {},
+        close: async () => { failedPageGuardContextClosed = true; }
+      })
+    }),
+    (error) => error?.code === 'page_transport_guard_setup_failed'
+  );
+  assert.equal(failedPageGuardContextClosed, true,
+    'context must close when page transport guard setup fails');
 
   const workflowText = await fs.readFile(new URL('../../.github/workflows/phase1-readonly-client-capture.yml', import.meta.url), 'utf8');
   const workflowGate = validateWorkflowGate(workflowText);
@@ -1219,6 +1367,10 @@ async function runCapture() {
       webSocketConnectionsBlocked += 1;
     });
     const page = await context.newPage();
+    await page.evaluate(installReadOnlyPageTransportGuards);
+    if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+      throw safeFailure('page_transport_guard_not_active');
+    }
 
     await context.route('**/*', async (route) => {
       const request = route.request();
@@ -1360,6 +1512,9 @@ async function runCapture() {
     });
 
     await page.goto(ORIGIN + SIGN_IN_PATH, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+      throw safeFailure('page_transport_guard_not_active');
+    }
 
     const formCandidates = await page.locator('form').evaluateAll((forms) =>
       forms.map((form) => ({
@@ -1421,6 +1576,9 @@ async function runCapture() {
       } catch {
         // Keep a sanitized status only; never retain the original error or URL.
       }
+      if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
+        throw safeFailure('page_transport_guard_not_active');
+      }
 
       const targetUrl = ORIGIN + target.path;
       const outcome = navigationOutcomes.get(targetUrl) || null;
@@ -1459,6 +1617,7 @@ async function runCapture() {
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
       crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
       webSocketConnectionsBlocked,
+      pageNonHttpTransportApisDisabled: true,
       mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
       redirectsInspected: requestTrace.redirectsInspected,
       redirectsDenied: requestTrace.redirectsDenied,
