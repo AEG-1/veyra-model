@@ -75,6 +75,106 @@ function finiteInteger(value, path, min = 0) {
   return number;
 }
 
+function strictPositiveSafeInteger(value, path, code = 'GAME_CLIENT_ACTION_MATCH_ID_INVALID') {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    fail(code, `${path} must be a positive safe integer`, { path, value, valueType: typeof value });
+  }
+  return number;
+}
+
+/**
+ * Resolve all populated match identity fields in one response. A response
+ * cannot choose a preferred field when another populated field contradicts it.
+ */
+function resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatchId, context = 'battle-state response') {
+  objectAt(payload, context);
+  const fields = [
+    ['season_match.id', payload.season_match && typeof payload.season_match === 'object'
+      && !Array.isArray(payload.season_match) ? payload.season_match.id : undefined],
+    ['match_id', payload.match_id],
+    ['match.match_id', payload.match && typeof payload.match === 'object'
+      && !Array.isArray(payload.match) ? payload.match.match_id : undefined]
+  ];
+  if (payload.season_match != null
+      && (typeof payload.season_match !== 'object' || Array.isArray(payload.season_match))) {
+    fail('GAME_CLIENT_ACTION_MATCH_ID_INVALID', `${context} season_match must be an object when supplied`, {
+      path: 'season_match', valueType: typeof payload.season_match
+    });
+  }
+  if (payload.match != null
+      && (typeof payload.match !== 'object' || Array.isArray(payload.match))) {
+    fail('GAME_CLIENT_ACTION_MATCH_ID_INVALID', `${context} match must be an object when supplied`, {
+      path: 'match', valueType: typeof payload.match
+    });
+  }
+  const populated = fields.filter(([, value]) => value !== undefined && value !== null)
+    .map(([field, value]) => ({
+      field,
+      value: strictPositiveSafeInteger(value, `${context} ${field}`)
+    }));
+  if (populated.length === 0) {
+    fail('GAME_CLIENT_ACTION_MATCH_ID_MISSING', `${context} did not contain a populated supported match identity field`, {
+      supportedFields: fields.map(([field]) => field)
+    });
+  }
+  const uniqueIds = [...new Set(populated.map(row => row.value))];
+  if (uniqueIds.length !== 1) {
+    fail('GAME_CLIENT_ACTION_MATCH_ID_CONFLICT', `${context} contains conflicting populated match identity fields`, {
+      identities: populated
+    });
+  }
+  const expected = strictPositiveSafeInteger(expectedMatchId, 'requested matchId',
+    'GAME_CLIENT_ACTION_MATCH_ID_EXPECTED_INVALID');
+  const actual = uniqueIds[0];
+  if (actual !== expected) {
+    fail('GAME_CLIENT_ACTION_MATCH_ID_MISMATCH', `${context} identity does not match the requested match`, {
+      expectedMatchId: expected,
+      actualMatchId: actual,
+      identities: populated
+    });
+  }
+  return Object.freeze({
+    matchId: actual,
+    matchIdString: String(actual),
+    sources: Object.freeze(populated.map(row => Object.freeze({ ...row })))
+  });
+}
+
+function strictObservedNonNegativeInteger(value, path) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < 0) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', `${path} is not an explicit nonnegative safe-integer cost`, {
+      path, value, valueType: typeof value
+    });
+  }
+  return number;
+}
+
+function observedSkillTokenCost(skill, path) {
+  if (!Object.prototype.hasOwnProperty.call(skill, 'cost')) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', `${path}.cost is absent; a UI fallback is not an observed cost`, {
+      path: `${path}.cost`, disposition: 'absent'
+    });
+  }
+  const value = skill.cost;
+  const disposition = value === null ? 'null'
+    : value === '' ? 'empty_string'
+      : value === false ? 'false'
+        : value === undefined ? 'undefined'
+          : 'present';
+  if (value === null || value === '' || value === false || value === undefined) {
+    fail('GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED', `${path}.cost is not an explicit numeric value`, {
+      path: `${path}.cost`, disposition, value, valueType: typeof value
+    });
+  }
+  return strictObservedNonNegativeInteger(value, `${path}.cost`);
+}
+
 function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo = null } = {}) {
   objectAt(payload, 'battleState');
   const match = objectAt(payload.match, 'match');
@@ -173,6 +273,7 @@ function buildGameClientUseSkillRequestResearch245({
   matchId,
   lastLogId
 } = {}) {
+  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
   const turn = currentManualTurn(payload, { pageUserId, myBattleSide });
   if (!turn.eligible) {
     fail('GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN', 'the live state does not identify this account as the living current actor', {
@@ -219,9 +320,9 @@ function buildGameClientUseSkillRequestResearch245({
   // The page's disabled-state logic and the native action catalog must agree
   // on the token cost displayed for this exact live skill ID. A name-only match
   // is not enough if the server's current skill row has a changed cost.
-  const liveTokenCost = Number.parseInt(String(liveSkill.cost || 0), 10);
-  const nativeTokenCost = Number(action.skill.cost);
-  if (!Number.isFinite(liveTokenCost) || !Number.isFinite(nativeTokenCost) || liveTokenCost !== nativeTokenCost) {
+  const liveTokenCost = observedSkillTokenCost(liveSkill, `me.skills[${skillName}]`);
+  const nativeTokenCost = strictObservedNonNegativeInteger(action.skill.cost, 'chosenAction.skill.cost');
+  if (liveTokenCost !== nativeTokenCost) {
     fail('GAME_CLIENT_ACTION_SKILL_COST_MISMATCH', `live ${skillName} token cost does not match the native legal action`, {
       skillName, liveSkillId: skillId, liveTokenCost: Number.isFinite(liveTokenCost) ? liveTokenCost : null,
       nativeTokenCost: Number.isFinite(nativeTokenCost) ? nativeTokenCost : null
@@ -273,10 +374,9 @@ function buildGameClientUseSkillRequestResearch245({
       });
     }
   }
-  const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
   const sinceLogId = finiteInteger(lastLogId ?? payload.last_log_id ?? 0, 'lastLogId', 0);
   return {
-    matchId: String(resolvedMatchId),
+    matchId: matchIdentity.matchIdString,
     sinceLogId: String(sinceLogId),
     action: 'use_skill',
     skillId,
@@ -341,6 +441,7 @@ function createGameClientActionTransportResearch245({
         matchId: String(matchId), sinceLogId, error: data?.error ?? null
       });
     }
+    resolveGameClientResponseMatchIdentityResearch250(data, matchId);
     return data;
   }
 
@@ -458,8 +559,10 @@ function createGameClientActionTransportResearch245({
           response: data ?? null, requestId, request
         };
       }
+      const responseMatchIdentity = resolveGameClientResponseMatchIdentityResearch250(data, matchKey, 'accepted action response');
       submissionLedger.markAccepted(matchKey, turn.turnNo);
-      return { status: 'accepted', matchId: matchKey, turnNo: turn.turnNo, requestId, request, state: data };
+      return { status: 'accepted', matchId: matchKey, turnNo: turn.turnNo, requestId, request, state: data,
+        responseMatchIdentity };
     } catch (error) {
       // Once a POST was sent, a transport failure can mean the server acted but
       // the response was lost. Do not blindly replay the same turn.
@@ -473,6 +576,7 @@ function createGameClientActionTransportResearch245({
   }
 
   function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId } = {}) {
+    resolveGameClientResponseMatchIdentityResearch250(payload, matchId, 'reconciliation state');
     const turn = currentManualTurn(payload, { pageUserId, myBattleSide });
     const matchKey = String(finiteInteger(matchId, 'MATCH_ID', 1));
     return {
@@ -605,6 +709,7 @@ async function runGameClientEngineTurnResearch245({
   transport,
   requireDecisionBindingEcho = true
 } = {}) {
+  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
   const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo });
   if (!turn.eligible) return { status: 'not_ready', reasons: turn.reasons, message: turn.message, turnNo: turn.turnNo,
     partyLeadershipStatus: turn.partyLeadershipStatus };
@@ -615,7 +720,7 @@ async function runGameClientEngineTurnResearch245({
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
-  const engineInput = objectAt(await engineInputProvider({ payload, turn, pageUserId, myBattleSide }), 'engineInput');
+  const engineInput = objectAt(await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity }), 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
   const actorId = nonEmptyString(engineInput.actorId, 'engineInput.actorId');
   const actorBattleKey = nonEmptyString(engineInput.actorBattleKey, 'engineInput.actorBattleKey');
@@ -738,6 +843,8 @@ async function runGameClientEngineTurnResearch245({
   const context = {
     ...(engineInput.context && typeof engineInput.context === 'object' ? engineInput.context : {}),
     gameClientState: payload,
+    gameClientMatchId: matchIdentity.matchId,
+    gameClientMatchIdentity: matchIdentity,
     gameClientActorId: actorId,
     gameClientActorUserId: String(payload.me.user_id),
     gameClientActorBattleKey: actorBattleKey,
@@ -772,6 +879,8 @@ async function runGameClientEngineTurnResearch245({
   if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled) {
     return {
       status: 'shadow_only',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
       turnNo: turn.turnNo,
       actorId,
       actorBattleKey,
@@ -795,12 +904,14 @@ async function runGameClientEngineTurnResearch245({
     nativeActorId: actorId,
     actorBattleKey,
     nativeIdToBattleKey,
-    matchId,
+    matchId: matchIdentity.matchId,
     lastLogId: lastLogId ?? payload.last_log_id ?? 0,
     expectedTurnNo: turn.turnNo
   });
   return {
     status: submission.status,
+    matchId: matchIdentity.matchIdString,
+    matchIdentity,
     turnNo: turn.turnNo,
     actorId,
     actorBattleKey,
@@ -952,6 +1063,9 @@ module.exports = {
   DEFAULT_ENDPOINTS,
   PRODUCTION_SUBMISSION_RELEASE_LOCK,
   currentManualTurn,
+  resolveGameClientResponseMatchIdentityResearch250,
+  strictObservedNonNegativeInteger,
+  observedSkillTokenCost,
   buildGameClientUseSkillRequestResearch245,
   parseCsrfToken,
   createGameClientActionTransportResearch245,
