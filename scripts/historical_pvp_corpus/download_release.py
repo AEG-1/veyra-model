@@ -17,6 +17,7 @@ REPOSITORY = "AEG-1/veyra-model"
 USER_AGENT = "veyra-historical-pvp-dataset-fetcher/1.2"
 REQUIRED_METADATA = {"distribution_manifest.json", "SHA256SUMS", "README.md"}
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+SERVER_SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 SHA1_PATTERN = re.compile(r"[0-9a-f]{40}")
 TAG_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,80}")
 PINNED_SOURCE_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
@@ -122,9 +123,23 @@ def index_release_assets(raw_assets: Any, tag: str) -> dict[str, dict[str, Any]]
             raise ValueError(f"GitHub release asset size is invalid: {name}")
         if not isinstance(url, str) or url != expected_asset_url(tag, name):
             raise ValueError(f"GitHub release asset URL is not bound to the exact release tag: {name}")
+        server_digest = item.get("digest")
+        if not isinstance(server_digest, str) or not SERVER_SHA256_PATTERN.fullmatch(server_digest):
+            raise ValueError(f"GitHub release asset SHA-256 digest is missing or malformed: {name}")
         indexed[name] = item
     return indexed
 
+
+
+def verify_downloaded_asset_digest(
+    name: str, downloaded_sha256: str, server_asset: dict[str, Any]
+) -> None:
+    """Bind downloaded bytes to GitHub's independent server-side asset digest."""
+    server_digest = server_asset.get("digest")
+    if not isinstance(server_digest, str) or not SERVER_SHA256_PATTERN.fullmatch(server_digest):
+        raise ValueError(f"GitHub release asset SHA-256 digest is missing or malformed: {name}")
+    if downloaded_sha256 != server_digest.removeprefix("sha256:"):
+        raise ValueError(f"GitHub release asset SHA-256 digest mismatch: {name}")
 
 def validate_distribution_assets(raw_assets: Any) -> list[dict[str, Any]]:
     if not isinstance(raw_assets, list):
@@ -305,6 +320,8 @@ def fetch_release(tag: str, output: Path) -> dict[str, Any]:
         sums_size, _ = download(assets["SHA256SUMS"]["browser_download_url"], sums_path)
         if sums_size != assets["SHA256SUMS"]["size"]:
             raise ValueError("Downloaded SHA256SUMS size does not match GitHub release metadata")
+        sums_digest = sha256_file(sums_path)
+        verify_downloaded_asset_digest("SHA256SUMS", sums_digest, assets["SHA256SUMS"])
         sums = parse_sha256sums(sums_path.read_text(encoding="utf-8"))
 
         dist_path = staging / "distribution_manifest.json"
@@ -313,6 +330,9 @@ def fetch_release(tag: str, output: Path) -> dict[str, Any]:
         )
         if dist_size != assets["distribution_manifest.json"]["size"]:
             raise ValueError("Distribution manifest size does not match GitHub release metadata")
+        verify_downloaded_asset_digest(
+            "distribution_manifest.json", dist_digest, assets["distribution_manifest.json"]
+        )
         if dist_digest != sums.get("distribution_manifest.json"):
             raise ValueError("Distribution manifest SHA-256 mismatch")
         distribution = json.loads(dist_path.read_text(encoding="utf-8"))
@@ -360,6 +380,7 @@ def fetch_release(tag: str, output: Path) -> dict[str, Any]:
         )
         if readme_size != assets["README.md"]["size"]:
             raise ValueError("README size does not match GitHub release metadata")
+        verify_downloaded_asset_digest("README.md", readme_digest, assets["README.md"])
         if readme_digest != sums["README.md"]:
             raise ValueError("README SHA-256 mismatch")
 
@@ -392,6 +413,7 @@ def fetch_release(tag: str, output: Path) -> dict[str, Any]:
                 raise ValueError(f"GitHub asset size disagrees with manifest: {name}")
             target = safe_destination(staging, relative)
             size, digest = download(github_asset["browser_download_url"], target)
+            verify_downloaded_asset_digest(name, digest, github_asset)
             if size != item["bytes"] or digest != item["sha256"]:
                 raise ValueError(f"Downloaded asset failed size/SHA-256 verification: {name}")
             if digest != sums[relative]:
