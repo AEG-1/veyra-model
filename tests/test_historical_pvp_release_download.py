@@ -162,6 +162,7 @@ class DownloadReleaseTests(unittest.TestCase):
                 {
                     "name": name,
                     "size": len(payload),
+                    "digest": "sha256:" + sha256_bytes(payload),
                     "browser_download_url": self.download_urls[name],
                 }
                 for name, payload in self.asset_bytes.items()
@@ -256,6 +257,46 @@ class DownloadReleaseTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "redirected to an unexpected host"):
                 download_release.request("https://api.github.com/repos/example/repository")
+
+    def test_rejects_missing_null_malformed_and_mismatched_server_digest_for_sha256sums(self):
+        cases = [
+            ("missing", "__missing__", "missing or malformed"),
+            ("null", None, "missing or malformed"),
+            ("malformed", "sha256:not-a-digest", "missing or malformed"),
+            ("mismatched", "sha256:" + "0" * 64, "digest mismatch: SHA256SUMS"),
+        ]
+        for label, server_digest, expected_error in cases:
+            with self.subTest(case=label):
+                release = copy.deepcopy(self.release)
+                sums_asset = next(
+                    asset for asset in release["assets"] if asset["name"] == "SHA256SUMS"
+                )
+                if server_digest == "__missing__":
+                    sums_asset.pop("digest")
+                else:
+                    sums_asset["digest"] = server_digest
+                responses = dict(self.responses)
+                responses[self.api_url] = json.dumps(release).encode("utf-8")
+
+                with tempfile.TemporaryDirectory() as directory:
+                    with self.install_responses(responses):
+                        with self.assertRaisesRegex(ValueError, expected_error):
+                            download_release.fetch_release(self.tag, Path(directory) / "dataset")
+
+    def test_rejects_mismatched_server_digest_for_parquet_asset(self):
+        release = copy.deepcopy(self.release)
+        parquet_asset = next(
+            asset for asset in release["assets"]
+            if asset["name"] == "matches-part-00000.parquet"
+        )
+        parquet_asset["digest"] = "sha256:" + "0" * 64
+        responses = dict(self.responses)
+        responses[self.api_url] = json.dumps(release).encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.install_responses(responses):
+                with self.assertRaisesRegex(ValueError, "digest mismatch: matches-part-00000.parquet"):
+                    download_release.fetch_release(self.tag, Path(directory) / "dataset")
 
     def test_rejects_draft_or_unpublished_release(self):
         for field, value in (("draft", True), ("published_at", None)):
