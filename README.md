@@ -6,7 +6,7 @@ VEYRA is being rebaselined around decisions for the actor it is explicitly autho
 
 - [Operating Plan 07](PLAN.md) is the sole active priority authority. [Plan 06](history/PLAN_06_LOCKED.md) is preserved verbatim as history; its old gates and work queue are not active.
 - [Current work status](work/STATUS.md) is an operational snapshot subordinate to `PLAN.md`, not an independent queue.
-- [Phase 0 product charter](docs/PRODUCT_CHARTER.md) is a draft decision record. It is **not owner-approved**; the five product-surface decisions, success outcomes and R508/modular disposition remain open in [Issue #169](https://github.com/AEG-1/veyra-model/issues/169).
+- [Phase 0 product charter](docs/PRODUCT_CHARTER.md) records the owner's approved 2026-12-07 product decisions: browser userscript, one pinned account on its own turn, autonomous action submission as the target, both solo/team modes and all supported classes, essential WPR, measured best-achievable performance, and modular browser Engine as the forward path. Phase 0 is completed by the owner-decision record PR once exact-head CI passes.
 - Phase 1 is blocked on the attributable current PvP client artifact/build ([Issue #152](https://github.com/AEG-1/veyra-model/issues/152)).
 - Phase 2 historical-corpus conversion is deferred. The archive is available, but the first full-corpus conversion failed family/schema acceptance.
 
@@ -14,7 +14,7 @@ VEYRA is being rebaselined around decisions for the actor it is explicitly autho
 
 Build decisions for the exact controlled actor using only its same-response private inventory and verified public state. Preserve unknowns and provenance; distinguish recommendations, user-executed actions, server acceptance and resulting state transitions.
 
-R508 is the historical cumulative Engine baseline: 12,785,202 bytes, SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`. The maintained modular tree has 74 registered modules. The browser decision kernel is a library, not a complete userscript or proof of an integrated live workflow. Deployment composition remains an owner decision.
+R508 is the historical cumulative Engine/reference baseline: 12,785,202 bytes, SHA-256 `23560fa07ae659bebecc97913ea730bdb33fae6ba6456aa7d46dad7969d1ec79`. The modular Engine is the forward implementation architecture for the browser userscript. Headless/offline components are development and evaluation tools, not the primary deployed product. The owner-supplied Veyra userscript v2.9.28-dev.8 is useful integration evidence, but not the game's own client source or proof of the current server contract.
 
 Owner-confirmed behaviors to preserve include role-authorized autoplay control (an attacking-side team leader may set it; a spectator may not) and existing AI-defense/timeout-cycle handling. Autoplay is not a prerequisite for core decision-making.
 
@@ -36,8 +36,8 @@ Workflow [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/477371
 
 ## Current work
 
-- **Active:** [Issue #169 — Phase 0 owner charter and evidence-authority decisions](https://github.com/AEG-1/veyra-model/issues/169).
-- **Blocked:** [Issue #152 — current client roles, state visibility and action outcomes](https://github.com/AEG-1/veyra-model/issues/152), pending the exact current client/build or an owner-supplied sanitized source/network capture.
+- **Phase 0:** owner decisions and the approved charter are recorded in [docs/PRODUCT_CHARTER.md](docs/PRODUCT_CHARTER.md); acceptance is tied to the exact-head PR/CI.
+- **Blocked:** [Issue #152 — current client roles, state visibility and action outcomes](https://github.com/AEG-1/veyra-model/issues/152), pending attributable game-side client source or a sanitized current live state/action capture. The uploaded Veyra userscript alone does not provide those.
 - **Deferred:** [Issue #148 / draft PR #155 — historical corpus Work Package A](https://github.com/AEG-1/veyra-model/pull/155), until Phases 0 and 1 are accepted.
 - **Completed, modeled-only:** [PR #154](https://github.com/AEG-1/veyra-model/pull/154), the R245 adapter contract. It is not live-client verification.
 

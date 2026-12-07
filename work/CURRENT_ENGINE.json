@@ -15,8 +15,8 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "e28ba87568275489abc33f3283bfdc07a0478a8ce1f70989d06de43d84a2ba77",
-    "sha256Status": "verified_by_exact-head_CI_run_logs_for_PR_172",
+    "sha256": "fb63ee53102765fa04b7e478137208a56a77f0922f4825ceecea43aca650196f",
+    "sha256Status": "exact_SHA256_recomputed_from_branch_PLAN_bytes_and_cross_checked_against_prior_exact-head_CI",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Resolve the owner-approved Plan 07 Phase 0 product charter and evidence-authority terminology in Issue #169. Then unblock Phase 1 with the attributable current PvP client artifact/build or owner-supplied sanitized source/network capture for Issue #152. Keep Phase 2 corpus conversion, profiling and public output publication deferred until Phases 0 and 1 are accepted. No vertical-slice implementation, mechanics promotion, training/calibration, qualification or production submission before the plan's explicit gates and authorization.",
+  "nextWorkItem": "Phase 0 owner decisions are recorded in the approved charter; merge with exact-head CI. Phase 1 remains blocked pending attributable current game-side client source or a sanitized live state/action capture for Issue #152. The owner-supplied Veyra userscript 2.9.28-dev.8 is integration evidence only; it has an unpinned-account and incomplete party-leader guard. Phase 2 corpus conversion, profiling and publication remain deferred. WPR is an approved core capability, with evaluation/calibration gated to Plan 07 Phase 6 after Phases 1-5.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
