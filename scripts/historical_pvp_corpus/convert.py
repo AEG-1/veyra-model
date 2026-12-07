@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Verify and convert the pinned historical PvP NDJSON archive to Parquet."""
 from __future__ import annotations
-import argparse, collections, datetime as dt, hashlib, json, os, shutil, sys, tempfile, zipfile
+import argparse, collections, datetime as dt, hashlib, json, os, re, shutil, sys, tempfile, zipfile
 from pathlib import Path
 from typing import Any
 
-PARSER_VERSION = "1.0.1"
+PARSER_VERSION = "1.0.2"
 EXPECTED_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 EXPECTED_COMPRESSED_BYTES = 502_170_934
 EXPECTED_UNCOMPRESSED_BYTES = 9_995_754_059
@@ -28,16 +28,53 @@ TIMESTAMP_PATHS = (
     "event_timestamp", "timestamp", "created_at", "captured_at", "datetime",
     "started_at", "ended_at", "date", "meta.timestamp", "header.timestamp", "match.timestamp",
     "match.created_at", "event.timestamp", "details.timestamp",
+    "d.dt", "d.t", "d.datetime", "d.timestamp", "d.state.datetime",
 )
+TIMESTAMP_COVERAGE_PATHS = TIMESTAMP_PATHS + ("d.state.new_logs[].datetime",)
 VERSION_PATHS = (
     "game_version", "version", "build_version", "client_version", "build",
     "schema_version", "meta.version", "header.version", "match.version",
+    "d.game_version", "d.version", "d.build_version", "d.client_version", "d.state.version",
+)
+MATCH_MODE_PATHS = (
+    "match_mode", "matchMode", "game_mode", "gameMode", "mode",
+    "match.mode", "match.match_mode", "d.match.mode", "d.matchMode", "d.mode",
+    "d.state.mode", "d.state.match.mode",
+)
+CURSOR_PATHS = (
+    "since_log_id", "sinceLogId", "last_log_id", "lastLogId", "log_id", "logId",
+    "cursor", "log_cursor", "logCursor", "sequence", "seq",
+    "d.logId", "d.log_id", "d.sinceLogId", "d.lastLogId", "d.cursor",
+    "d.state.logId", "d.state.last_log_id",
+)
+SOURCE_PATHS = (
+    "source_path", "sourcePath", "source", "src", "path",
+    "d.src", "d.source", "d.sourcePath", "d.source_path", "d.state.src",
+    "d.state.source_path",
 )
 PERSPECTIVE_PATHS = (
     "viewer.is_spectator", "viewer.side", "viewer.can_toggle_auto",
     "viewer.is_party_leader", "viewer.role", "me.is_spectator", "me.side",
+    "d.viewer.is_spectator", "d.viewer.side", "d.viewer.can_toggle_auto",
+    "d.viewer.is_party_leader", "d.viewer.role", "d.me.is_spectator", "d.me.side",
+    "d.state.viewer.is_spectator", "d.state.viewer.side",
+    "d.state.viewer.can_toggle_auto", "d.state.viewer.is_party_leader",
+    "d.state.viewer.role", "d.state.me.is_spectator", "d.state.me.side",
+)
+PERSPECTIVE_BOOLEAN_PATHS = (
+    "viewer.is_spectator", "d.viewer.is_spectator", "d.state.viewer.is_spectator",
+    "me.is_spectator", "d.me.is_spectator", "d.state.me.is_spectator",
+)
+PERSPECTIVE_SIDE_PATHS = (
+    "viewer.side", "d.viewer.side", "d.state.viewer.side",
+    "me.side", "d.me.side", "d.state.me.side",
 )
 PERSPECTIVE_VALUE_PATHS = frozenset(PERSPECTIVE_PATHS)
+SAFE_CONTEXT_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$")
+DYNAMIC_IDENTIFIER_RE = re.compile(
+    r"^(?:\d{6,}|[0-9a-fA-F-]{24,}|(?:user|account|player|enemy|ally|attacker|defender)[:_-].+)$",
+    re.IGNORECASE,
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -173,7 +210,54 @@ def perspective_inventory(record: Any) -> tuple[dict[str, int], dict[str, int], 
             values[path + "=" + json_value_text(value)] = 1
     return presence, values, types
 
-def classify(record: Any) -> tuple[str, str, str]:
+
+def perspective_bucket(record: Any) -> str:
+    flags = set()
+    for path in PERSPECTIVE_BOOLEAN_PATHS:
+        present, value = get_path_observation(record, path)
+        if present and isinstance(value, bool):
+            flags.add(value)
+    if len(flags) == 1:
+        return "spectator" if True in flags else "player"
+    if len(flags) > 1:
+        return "unknown"
+    sides = set()
+    for path in PERSPECTIVE_SIDE_PATHS:
+        present, value = get_path_observation(record, path)
+        if present and isinstance(value, str) and value.strip():
+            sides.add(value.strip().lower())
+    if len(sides) != 1:
+        return "unknown"
+    side = next(iter(sides))
+    if side == "spectator":
+        return "spectator"
+    if side in {"attacking", "attacker", "defending", "defender", "enemy", "ally",
+                "player", "self", "opponent", "party", "team"}:
+        return "player"
+    return "unknown"
+
+
+def context_value_label(record: Any, paths: tuple[str, ...]) -> str:
+    _, present, value = first_path_observation(record, paths)
+    if not present:
+        return "absent"
+    if value is None:
+        return "explicit_null"
+    if isinstance(value, bool):
+        return "boolean_true" if value else "boolean_false"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        candidate = value.strip()
+        if not candidate:
+            return "empty_string"
+        if SAFE_CONTEXT_VALUE_RE.fullmatch(candidate) and not DYNAMIC_IDENTIFIER_RE.fullmatch(candidate):
+            return candidate
+        return "redacted_or_unrecognized"
+    return json_value_type(value) + "_unusable"
+
+
+def _classify_object(record: Any) -> tuple[str, str, str]:
     if not isinstance(record, dict):
         return "misc", "non_object_json", "shape:non_object"
     for field in TYPE_FIELDS:
@@ -186,32 +270,97 @@ def classify(record: Any) -> tuple[str, str, str]:
     keys = set(record)
     if {"viewer", "match", "teams", "me"}.issubset(keys):
         return "raw", "raw_state", "shape:viewer_match_teams_me"
-    if "details" in keys and keys.intersection({"id", "log_id", "timestamp", "datetime", "created_at"}):
+    if "details" in keys and keys.intersection(
+        {"id", "log_id", "logId", "timestamp", "datetime", "created_at", "dt"}
+    ):
         return "logs", "combat_log", "shape:details_with_log_identity"
     nested_turn = record.get("turn") if isinstance(record.get("turn"), dict) else {}
-    if ("turn_no" in keys and keys.intersection({"actor", "turn", "state", "user_id", "side"})) or (
-        "turn" in keys and any(k in nested_turn for k in ("turn_no", "user_id", "side", "actor"))
+    if (keys.intersection({"turn_no", "turnNo"}) and keys.intersection(
+        {"actor", "turn", "state", "user_id", "userId", "side", "match_id", "matchId", "id"}
+    )) or (
+        "turn" in keys and any(k in nested_turn for k in ("turn_no", "turnNo", "user_id", "userId", "side", "actor"))
     ):
         return "turns", "turn_snapshot", "shape:turn_snapshot"
-    if ({"match_id", "season_match", "match"} & keys) and keys.intersection(
-        {"players", "result", "winner", "started_at", "ended_at"}
+    if ({"match_id", "matchId", "season_match", "match"} & keys) and keys.intersection(
+        {"players", "result", "winner", "started_at", "ended_at", "startedAt", "endedAt"}
     ):
         return "matches", "match_summary", "shape:match_summary"
     if isinstance(record.get("header"), dict):
         return "misc", "header", "shape:header_object"
     return "misc", "unclassified", "shape:unclassified"
 
+
+def classify(record: Any) -> tuple[str, str, str]:
+    if not isinstance(record, dict):
+        return "misc", "non_object_json", "shape:non_object"
+    family, kind, method = _classify_object(record)
+    if kind != "unclassified":
+        return family, kind, method
+    payload = record.get("d")
+    if not isinstance(payload, dict):
+        return family, kind, method
+    state = payload.get("state")
+    if isinstance(state, dict):
+        state_family, _, state_method = _classify_object(state)
+        if state_family == "raw":
+            return "raw", "raw_state", "envelope:d.state/" + state_method
+    family, kind, method = _classify_object(payload)
+    if kind != "unclassified":
+        return family, kind, "envelope:d/" + method
+    return "misc", "unclassified_envelope", "shape:envelope_d_unclassified"
+
+
+def safe_field_segment(key: Any) -> str:
+    name = str(key)
+    if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", name)
+            or DYNAMIC_IDENTIFIER_RE.fullmatch(name) or "@" in name):
+        return "{redacted_key}"
+    return name
+
+
 def field_paths(value: Any, prefix: str = "", depth: int = 0):
     if depth >= 8:
         return
     if isinstance(value, dict):
         for key in sorted(value, key=str):
-            path = f"{prefix}.{key}" if prefix else str(key)
+            path = f"{prefix}.{safe_field_segment(key)}" if prefix else safe_field_segment(key)
             yield path
             yield from field_paths(value[key], path, depth + 1)
     elif isinstance(value, list):
         for item in value:
             yield from field_paths(item, prefix + "[]", depth + 1)
+
+
+def update_field_coverage(stats: dict[str, Any], record: Any) -> None:
+    paths = set(field_paths(record))
+    perspective = perspective_bucket(record)
+    version = context_value_label(record, VERSION_PATHS)
+    mode = context_value_label(record, MATCH_MODE_PATHS)
+    key = json.dumps([perspective, version, mode], separators=(",", ":"))
+    context = stats["field_coverage_contexts"].get(key)
+    if context is None:
+        context = {
+            "perspective": perspective, "version": version, "match_mode": mode,
+            "rows": 0, "field_path_rows": collections.Counter(),
+            "timestamp_path_rows": collections.Counter(),
+            "cursor_path_rows": collections.Counter(), "source_path_rows": collections.Counter(),
+        }
+        stats["field_coverage_contexts"][key] = context
+    context["rows"] += 1
+    for path in paths:
+        stats["field_path_rows"][path] += 1
+        context["field_path_rows"][path] += 1
+    for counter_key, candidates in (
+        ("timestamp_path_rows", TIMESTAMP_COVERAGE_PATHS),
+        ("cursor_path_rows", CURSOR_PATHS),
+        ("source_path_rows", SOURCE_PATHS),
+    ):
+        observed = sorted(paths.intersection(candidates))
+        if observed:
+            for path in observed:
+                context[counter_key][path] += 1
+        else:
+            context[counter_key]["no_candidate_path"] += 1
 
 def arrow():
     try:
@@ -235,6 +384,10 @@ def parquet_schema(pa):
         ("version_value_json", pa.string()), ("version_raw", pa.string()),
         ("version_path", pa.string()), ("original_json", pa.string()),
     ])
+
+def _counter_cell(values: dict[str, int]) -> str:
+    return "; ".join(f"{key}={count}" for key, count in sorted(values.items())) or "none"
+
 
 def render_report(manifest: dict[str, Any]) -> str:
     lines = [
@@ -269,6 +422,21 @@ def render_report(manifest: dict[str, Any]) -> str:
             f"{key} ({count})" for key, count in row["version_observations"].items()
         ) or "none"
         lines.append(f"| {family} | {timestamp_states} | {version_states} |")
+    lines += ["", "## Perspective-stratified field coverage", "",
+              "Every discovered field path is counted once per source row. Context labels use safe perspective, version, and match-mode values; raw row values and identifiers are not emitted.",
+              "",
+              "| Family | Perspective | Version | Match mode | Rows | Field paths (rows) | Timestamp paths (rows) | Cursor paths (rows) | Source paths (rows) |",
+              "|---|---|---|---|---:|---|---|---|---|"]
+    for family in FAMILIES:
+        for context in manifest["families"][family]["field_path_coverage_by_context"]:
+            lines.append(
+                f"| {family} | {context['perspective']} | {context['version']} | {context['match_mode']} | "
+                f"{context['rows']} | {_counter_cell(context['field_path_row_presence'])} | "
+                f"{_counter_cell(context['timestamp_path_presence'])} | "
+                f"{_counter_cell(context['cursor_path_presence'])} | "
+                f"{_counter_cell(context['source_path_presence'])} |"
+            )
+
     lines += ["", "## Perspective inventory", "",
               "| Family | Present role/side fields | Observed value types | Observed scalar values |",
               "|---|---|---|---|"]
@@ -289,7 +457,11 @@ def render_report(manifest: dict[str, Any]) -> str:
                          f"{member['malformed_rows']} | {member['blank_lines']} | {counts} |")
     lines += ["", "## Interpretation", "",
               "- Explicit record tags take precedence; high-specificity shapes are fallback only.",
-              "- Unclassified rows remain in misc; no record is silently dropped.",
+              "- Historical {d,s} envelopes are classified from d; raw state is inspected at d.state.",
+              "- Nested d.state.new_logs[] entries stay linked to the parent row and are not emitted as independent source records.",
+              "- Timestamp/cursor/source path presence is descriptive and does not prove protocol semantics.",
+              "- Dynamic identifier-like object keys are redacted from field-path reporting.",
+              "- Unclassified rows remain in misc; no source row is silently dropped.",
               "- Timezone-naive and numeric timestamps are not normalized without verified semantics.",
               "- Version strings are reported as observed and are not reconciled across record families.",
               "- Malformed-line metadata omits raw line contents.", ""]
@@ -322,6 +494,7 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
     writers, buffers = {}, {family: [] for family in FAMILIES}
     family_stats = {family: {"rows": 0, "kinds": collections.Counter(),
         "methods": collections.Counter(), "fields": collections.Counter(),
+        "field_path_rows": collections.Counter(), "field_coverage_contexts": {},
         "perspective_fields": collections.Counter(), "perspective_values": collections.Counter(),
         "perspective_types": collections.Counter(), "versions": collections.Counter(),
         "timestamp_status": collections.Counter(), "timestamp_observations": collections.Counter(),
@@ -444,6 +617,7 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                             stats["methods"][method] += 1
                             for path in field_paths(record):
                                 stats["fields"][path] += 1
+                            update_field_coverage(stats, record)
                             perspective_presence, perspective_values, perspective_types = perspective_inventory(record)
                             for path in perspective_presence:
                                 stats["perspective_fields"][path] += 1
@@ -510,6 +684,23 @@ def convert_archive(archive_path: Path, output_dir: Path, *,
                 "rows": stats["rows"], "record_kinds": dict(sorted(stats["kinds"].items())),
                 "classification_methods": dict(sorted(stats["methods"].items())),
                 "field_path_occurrences": dict(sorted(stats["fields"].items())),
+                "field_path_row_presence": dict(sorted(stats["field_path_rows"].items())),
+                "field_path_coverage_by_context": [
+                    {
+                        "perspective": context["perspective"],
+                        "version": context["version"],
+                        "match_mode": context["match_mode"],
+                        "rows": context["rows"],
+                        "field_path_row_presence": dict(sorted(context["field_path_rows"].items())),
+                        "timestamp_path_presence": dict(sorted(context["timestamp_path_rows"].items())),
+                        "cursor_path_presence": dict(sorted(context["cursor_path_rows"].items())),
+                        "source_path_presence": dict(sorted(context["source_path_rows"].items())),
+                    }
+                    for context in sorted(
+                        stats["field_coverage_contexts"].values(),
+                        key=lambda item: (item["perspective"], item["version"], item["match_mode"]),
+                    )
+                ],
                 "perspective_field_presence": dict(sorted(stats["perspective_fields"].items())),
                 "perspective_value_counts": dict(sorted(stats["perspective_values"].items())),
                 "perspective_value_types": dict(sorted(stats["perspective_types"].items())),

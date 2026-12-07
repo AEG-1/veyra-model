@@ -34,6 +34,34 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(convert.classify({"unknown": True})[0], "misc")
         self.assertEqual(convert.classify([])[1], "non_object_json")
 
+    def test_d_envelope_classifies_nested_payload_and_keeps_new_logs_nested(self):
+        turn = {"d": {"matchId": "m-1", "t": 1, "kind": "turn", "src": "turn", "id": "opaque", "turnNo": 3}, "s": {}}
+        log = {"d": {"matchId": "m-1", "t": 2, "kind": "log", "src": "log", "id": "opaque",
+                     "turnNo": 3, "logId": "opaque", "dt": "2026-11-02T00:02:00Z", "details": {"kind": "attack"}}, "s": {}}
+        state = {"d": {"state": {"viewer": {"is_spectator": True, "side": "spectator"},
+                                 "match": {}, "teams": {}, "me": {},
+                                 "new_logs": [{"datetime": "2026-11-02T00:03:00Z"}]}}, "s": {}}
+        self.assertEqual(convert.classify(turn), ("turns", "turn_snapshot", "envelope:d/shape:turn_snapshot"))
+        self.assertEqual(convert.classify(log), ("logs", "combat_log", "envelope:d/shape:details_with_log_identity"))
+        self.assertEqual(convert.classify(state), ("raw", "raw_state", "envelope:d.state/shape:viewer_match_teams_me"))
+        self.assertIn("d.state.new_logs[].datetime", set(convert.field_paths(state)))
+
+    def test_perspective_bucket_requires_unambiguous_explicit_viewer_evidence(self):
+        self.assertEqual(convert.perspective_bucket({"d": {"state": {"viewer": {"is_spectator": True}}}}), "spectator")
+        self.assertEqual(convert.perspective_bucket({"viewer": {"is_spectator": False, "side": "enemy"}}), "player")
+        self.assertEqual(convert.perspective_bucket({"viewer": {"is_spectator": None, "side": "spectator"}}), "spectator")
+        self.assertEqual(convert.perspective_bucket({"viewer": {"is_spectator": True},
+                                                     "d": {"state": {"viewer": {"is_spectator": False}}}}), "unknown")
+        self.assertEqual(convert.perspective_bucket({"viewer": {"side": "undocumented"}}), "unknown")
+
+    def test_field_paths_redact_dynamic_identifier_keys(self):
+        paths = set(convert.field_paths({"players": {"enemy:144576": {"hp": 10},
+                                                     "0123456789abcdef0123456789abcdef": {"skills": []}}}))
+        self.assertIn("players.{redacted_key}.hp", paths)
+        self.assertIn("players.{redacted_key}.skills", paths)
+        self.assertNotIn("144576", " ".join(paths))
+        self.assertNotIn("0123456789abcdef0123456789abcdef", " ".join(paths))
+
     def test_timestamp_never_guesses_timezone_or_epoch_unit(self):
         self.assertEqual(convert.timestamp("2026-11-02T00:00:00Z"),
                          ("2026-11-02T00:00:00Z", "parsed_utc"))
@@ -308,6 +336,59 @@ class ParquetIntegrationTests(unittest.TestCase):
             for family in convert.FAMILIES:
                 self.assertEqual(convert.sha256_file(first / f"{family}.parquet"),
                                  convert.sha256_file(second / f"{family}.parquet"))
+
+
+    def test_envelope_conversion_emits_perspective_stratified_all_field_coverage(self):
+        records = [
+            {"d": {"matchId": "m-1", "t": 1, "kind": "turn", "src": "turn",
+                   "id": "opaque", "turnNo": 3, "version": "0.5.2.0",
+                   "mode": "1v1", "dt": "2026-11-02T00:01:00Z", "logId": "opaque"}, "s": {}},
+            {"d": {"matchId": "m-1", "t": 2, "kind": "log", "src": "log",
+                   "id": "opaque", "turnNo": 3, "logId": "opaque",
+                   "dt": "2026-11-02T00:02:00Z", "version": "0.5.2.0",
+                   "mode": "1v1", "details": {"kind": "attack"},
+                   "viewer": {"is_spectator": False, "side": "enemy"}}, "s": {}},
+            {"d": {"state": {"viewer": {"is_spectator": True, "side": "spectator"},
+                             "match": {}, "teams": {}, "me": {},
+                             "new_logs": [{"datetime": "2026-11-02T00:03:00Z"}],
+                             "version": "0.5.3.0", "mode": "2v2"}}, "s": {}},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "envelopes.zip"
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
+                output.writestr("part0001.ndjson",
+                    "\\n".join(json.dumps(row, separators=(",", ":")) for row in records) + "\\n")
+            with zipfile.ZipFile(archive_path) as archive:
+                expanded = sum(item.file_size for item in archive.infolist())
+            digest = convert.sha256_file(archive_path)
+            output_dir = root / "out"
+            manifest = convert.convert_archive(
+                archive_path, output_dir, expected_sha256=digest,
+                expected_compressed_bytes=archive_path.stat().st_size,
+                expected_uncompressed_bytes=expanded, expected_shards=1,
+            )
+            self.assertEqual(manifest["totals"]["family_counts"],
+                {"matches": 0, "turns": 1, "logs": 1, "raw": 1, "misc": 0})
+            turn_context = manifest["families"]["turns"]["field_path_coverage_by_context"][0]
+            self.assertEqual((turn_context["perspective"], turn_context["version"], turn_context["match_mode"]),
+                             ("unknown", "0.5.2.0", "1v1"))
+            self.assertIn("d.matchId", turn_context["field_path_row_presence"])
+            self.assertEqual(turn_context["timestamp_path_presence"]["d.dt"], 1)
+            self.assertEqual(turn_context["cursor_path_presence"]["d.logId"], 1)
+            self.assertEqual(turn_context["source_path_presence"]["d.src"], 1)
+            log_context = manifest["families"]["logs"]["field_path_coverage_by_context"][0]
+            self.assertEqual(log_context["perspective"], "player")
+            self.assertIn("d.details.kind", log_context["field_path_row_presence"])
+            raw_context = manifest["families"]["raw"]["field_path_coverage_by_context"][0]
+            self.assertEqual(raw_context["perspective"], "spectator")
+            self.assertIn("d.state.new_logs[].datetime", raw_context["field_path_row_presence"])
+            self.assertEqual(raw_context["timestamp_path_presence"]["d.state.new_logs[].datetime"], 1)
+            report = (output_dir / "coverage_report.md").read_text()
+            self.assertIn("Perspective-stratified field coverage", report)
+            self.assertIn("d.state.new_logs[].datetime", report)
+            self.assertNotIn("m-1", report)
+            self.assertNotIn("opaque", report)
 
 if __name__ == "__main__":
     unittest.main()

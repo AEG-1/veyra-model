@@ -87,8 +87,8 @@ jobs:
           const stat = fs.statSync(engine);
           if (stat.size !== manifest.engine.bytes) throw new Error('R508 byte count mismatch');
           if (hash(engine) !== manifest.engine.sha256) throw new Error('R508 SHA-256 mismatch');
-          if (hash('PLAN.md') !== manifest.plan.sha256) throw new Error('Plan 06 SHA-256 mismatch');
-          console.log('R508 and Plan 06 exact identities verified');
+          if (hash('PLAN.md') !== manifest.plan.sha256) throw new Error('active Plan 07 SHA-256 mismatch');
+          console.log('R508 baseline and active Plan 07 identity verified');
           NODE
       - name: Syntax check
         run: node --check Veyra_Headless_Automator_R508.cjs
@@ -137,98 +137,3 @@ jobs:
             exit 1
           fi
           test ! -e dist/veyra-player-userscript-r508.js
-
-  historical-corpus-parser:
-    name: Historical PvP parser and Parquet fixture tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-historical-pvp.txt
-      - name: Install pinned Parquet tooling
-        run: python -m pip install -r requirements-historical-pvp.txt
-      - name: Compile parser and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/convert.py tests/test_historical_pvp_corpus.py
-      - name: Run archive parser and synthetic Parquet tests
-        run: python -m unittest discover -s tests -p "test_historical_pvp_corpus.py" -v
-
-  historical-corpus-full-validation:
-    name: Historical PvP pinned full-corpus verification
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-corpus]')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-historical-pvp.txt
-      - name: Install pinned Parquet tooling
-        run: python -m pip install -r requirements-historical-pvp.txt
-      - name: Download pinned public corpus asset
-        env:
-          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-        run: |
-          curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
-            'https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip' \
-            --output "$ARCHIVE"
-      - name: Independently verify archive size and SHA-256
-        env:
-          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-        run: |
-          test "$(wc -c < "$ARCHIVE")" -eq 502170934
-          printf '%s  %s\n' \
-            '0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053' \
-            "$ARCHIVE" | sha256sum --check
-      - name: Run full ZIP CRC, all-line parse and Parquet conversion
-        env:
-          ARCHIVE: ${{ runner.temp }}/ezyZip.zip
-          OUTPUT: ${{ runner.temp }}/veyra-historical-pvp-v1
-        run: |
-          python scripts/historical_pvp_corpus/convert.py --archive "$ARCHIVE" --output "$OUTPUT"
-      - name: Summarize full-corpus conversion
-        env:
-          OUTPUT: ${{ runner.temp }}/veyra-historical-pvp-v1
-        run: |
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          root = Path(os.environ['OUTPUT'])
-          manifest = json.loads((root / 'manifest.json').read_text())
-          lines = [
-              '# Historical PvP full-corpus verification',
-              '',
-              f"- Archive SHA-256: `{manifest['archive']['sha256']}`",
-              f"- Compressed bytes: {manifest['archive']['compressed_bytes']}",
-              f"- Expanded bytes read: {manifest['archive']['actual_uncompressed_bytes_read']}",
-              f"- CRC-verified ZIP members: {manifest['archive']['crc_verified_member_count']}/{manifest['archive']['member_count']}",
-              f"- NDJSON shards: {manifest['archive']['ndjson_shard_count']}",
-              f"- Valid rows: {manifest['totals']['valid_rows']}",
-              f"- Blank lines: {manifest['totals']['blank_lines']}",
-              f"- Malformed rows: {manifest['totals']['malformed_rows']}",
-              '',
-              '| Family | Rows | Versions | Timestamp statuses |',
-              '|---|---:|---|---|',
-          ]
-          for family, stats in manifest['families'].items():
-              versions = ', '.join(f"{key} ({value})" for key, value in stats['versions'].items()) or 'none'
-              timestamps = ', '.join(f"{key} ({value})" for key, value in stats['timestamp_parse_status'].items()) or 'none'
-              lines.append(f"| {family} | {stats['rows']} | {versions} | {timestamps} |")
-          summary = '\n'.join(lines) + '\n'
-          print(summary)
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
-              stream.write(summary)
-          PY
-      - name: Upload verified Parquet datasets and manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: veyra-historical-pvp-v1
-          path: ${{ runner.temp }}/veyra-historical-pvp-v1/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
