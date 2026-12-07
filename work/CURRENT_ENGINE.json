@@ -16,7 +16,7 @@
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
     "sha256": "e5e55ff97eb06bb75541d0071e167dd6419bcd4171e0f18579292716399bda5b",
-    "sha256Status": "computed_locally_from_exact_PLAN.md_UTF8_bytes; CI_verification_NOT_RUN because the Plan-hash comparison is inside the skipped legacy R508 job",
+    "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
