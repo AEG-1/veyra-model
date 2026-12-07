@@ -10,7 +10,7 @@
 1. Implement the approved Phase 0/1 discovery: finalize the product surface/charter and current runtime/observability map from the existing client, contributors and read-only evidence.
 2. Continue Issue #148 Work Package A only: read-only full historical archive integrity/schema/Parquet preparation. Keep it outside the canonical Engine branch.
 3. Reconcile the repository's modeled client adapters with the supplied client and role/perspective reality. Do not describe modeled endpoint code as live-verified.
-4. After the owner approves the successor, turn the agreed vertical slice into one focused implementation work item and one branch.
+4. Define one owner-approved vertical slice and one focused implementation work item/branch after the observability inputs are settled.
 5. Resolve the adapter review findings in the approved slice: match identity must be response-bound before engine-input/policy; raw cost unknownness must survive UI fallbacks; and a dedicated injected/no-network behavioral suite must cover the actual state → request → outcome/reconciliation path.
 
 ## Owner corrections — binding context
@@ -45,7 +45,7 @@ The old corpus was used to reconstruct the owner-authored catalogue/rules model 
 
 ## Successor approval and validation
 
-The owner explicitly directed the Plan 07 rebaseline on 2026-12-07. PR #151 implements the successor and exact-head workflow #47725374029 passed repository preflight, registered source/data integrity, deterministic builds, output identity/syntax, modular smoke/equivalence and fail-closed release validation. The original monolith suite was skipped because its source is absent from the repository.
+The owner explicitly directed the Plan 07 rebaseline on 2026-12-07. PR #151 carries the active successor and exact-head validation is required after the final status/documentation commit. Previous exact-head workflow #47725374029 passed repository preflight, registered source/data integrity, deterministic builds, output identity/syntax, modular smoke/equivalence and fail-closed release validation. The original monolith suite was skipped because its source is absent from the repository.
 
 ## Preserved engineering baseline
 
