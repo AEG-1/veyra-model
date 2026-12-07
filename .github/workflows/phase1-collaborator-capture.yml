@@ -1,0 +1,22 @@
+name: Phase 1 collaborator single-use capture
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase1-readonly-client-capture
+  cancel-in-progress: false
+
+jobs:
+  readonly-capture:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (github.actor == 'WerewuIf' || github.actor == 'replithater' || github.actor == 'dusk-wolf') && github.actor == github.triggering_actor && github.run_number == '1' && github.run_attempt == '1'
+    uses: ./.github/workflows/phase1-readonly-capture-reusable.yml
+    with:
+      authorization_mode: collaborator
+      capture_battle_page: false
+    secrets:
+      DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
+      DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
