@@ -59,6 +59,21 @@ export function isBlockedMutationPath(pathname) {
   return MUTATING_PATH.test(pathname);
 }
 
+export function isBlockedMutationRequest(input) {
+  let url;
+  try {
+    url = new URL(input, ORIGIN);
+  } catch {
+    return true;
+  }
+  if (url.origin !== ORIGIN || isBlockedMutationPath(url.pathname)) return true;
+  const mutationQueryKey = /(?:^|_)(?:action|submit|attack|skill|target|command|move|queue|join|toggle|auto_play|use_skill|cast|execute)(?:$|_)/i;
+  for (const key of url.searchParams.keys()) {
+    if (mutationQueryKey.test(key)) return true;
+  }
+  return false;
+}
+
 function typeName(value) {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
@@ -228,7 +243,7 @@ async function collectScripts(page, secrets) {
 
     const contentType = (response.headers()['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (!response.ok() || !/(?:javascript|ecmascript|text\/plain)/i.test(contentType)) {
-      result.push({ path: safePath, status: response.status(), contentType });
+      result.push({ path: safePathLabel(safePath), status: response.status(), contentType });
       continue;
     }
 
@@ -273,17 +288,29 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/api/match/join'), true);
   assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
   assert.equal(isBlockedMutationPath('/pvp_battle_state.php'), false);
+  assert.equal(isBlockedMutationRequest('https://demonicscans.org/pvp_battle.php?match_id=123&since_log_id=0'), false);
+  assert.equal(isBlockedMutationRequest('https://demonicscans.org/pvp_battle.php?action=use_skill&skill_id=1'), true);
+  assert.equal(isBlockedMutationRequest('https://attacker.example/pvp.php'), true);
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'hidden-name', cost: 0 }] },
     match: { match_id: 456, resource_cost: null },
+    teams: {
+      ally: {
+        players_by_num: {
+          '987654321': { user_id: 987654321, display_name: 'private-player-name' }
+        }
+      }
+    },
     csrf_token: 'never-retain-this'
   });
   assert.ok(shape.includes('$.me.user_id:number'));
   assert.ok(shape.includes('$.me.skills[].cost:number'));
   assert.ok(shape.includes('$.me.skills[].cost:class=explicit_zero'));
   assert.ok(shape.includes('$.match.resource_cost:class=null'));
-  assert.ok(!shape.some((entry) => /12345|456|99|hidden-name|never-retain-this/.test(entry)));
+  assert.ok(shape.includes('$.teams.ally.players_by_num.[dynamic-key]:object'));
+  assert.ok(!JSON.stringify(shape).includes('private-player-name'));
+  assert.ok(!shape.some((entry) => /12345|987654321|456|99|hidden-name|never-retain-this/.test(entry)));
 
   const excerpts = extractSourceExcerpts(
     'const csrfToken = "private-token-value"; const user_id = 987654321; const email = "player@example.com"; fetch("/pvp_battle_state.php?csrf=private-token-value");'
@@ -361,8 +388,8 @@ async function runCapture() {
       return;
     }
 
-    if (isBlockedMutationPath(requestUrl.pathname)) {
-      blocked.push({ method, path: ACTION_PATH });
+    if (isBlockedMutationRequest(request.url())) {
+      blocked.push({ method, path: safePathLabel(requestUrl.pathname) });
       await route.abort();
       return;
     }
@@ -474,13 +501,13 @@ async function runCapture() {
       const currentPath = canonicalPath(page.url());
       const reachedRequestedPage = navigationSucceeded && currentPath === pagePath;
       if (pagePath === PVP_PATHS[0]) {
-        report.authentication.succeeded = reachedRequestedPage;
+        report.authentication.succeeded = reachedRequestedPage || currentPath === PVP_PATHS[1];
       }
 
       const pageRecord = {
         requestedPath: pagePath,
         reached: reachedRequestedPage,
-        finalPath: currentPath,
+        finalPath: currentPath ? safePathLabel(currentPath) : null,
         redirectedToSignIn: currentPath === SIGN_IN_PATH
       };
       report.pages.push(pageRecord);
