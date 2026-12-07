@@ -102,8 +102,8 @@ async function main() {
   assert.equal(request.targetKey, 'enemy:1');
   identityError(() => buildRequest(battlePayload({ match_id: 7002 })),
     'GAME_CLIENT_ACTION_MATCH_ID_CONFLICT');
-  identityError(() => buildRequest(battlePayload({ season_match: { id: 7002 }, match_id: null }),
-    7001), 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
+  identityError(() => buildRequest(battlePayload({ season_match: { id: 7002 }, match_id: 7002,
+    match: { match_id: 7002, turn_no: 4, ended: false } }), 7001), 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
 
   // A fallback-derived zero is not evidence of an explicit zero token cost.
   for (const disposition of ['absent', 'null', 'empty', 'false']) {
