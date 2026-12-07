@@ -32,9 +32,9 @@ TIMESTAMP_PATHS = (
 )
 TIMESTAMP_COVERAGE_PATHS = TIMESTAMP_PATHS + ("d.state.new_logs[].datetime",)
 VERSION_PATHS = (
-    "game_version", "version", "build_version", "client_version", "build",
+    "game_version", "version", "ver", "build_version", "client_version", "build",
     "schema_version", "meta.version", "header.version", "match.version",
-    "d.game_version", "d.version", "d.build_version", "d.client_version", "d.state.version",
+    "d.game_version", "d.version", "d.ver", "d.build_version", "d.client_version", "d.state.version",
 )
 MATCH_MODE_PATHS = (
     "match_mode", "matchMode", "game_mode", "gameMode", "mode",

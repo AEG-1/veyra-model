@@ -305,8 +305,8 @@ class ParquetIntegrationTests(unittest.TestCase):
     def test_conversion_lineage_crc_families_zstd_and_determinism(self):
         import pyarrow.parquet as pq
         records_a = [
-            {"type": "header", "version": "0.5.3.0", "timestamp": "2026-11-02T00:00:00Z"},
-            {"type": "match_summary", "match_id": 7, "version": "0.5.2.0",
+            {"type": "header", "ver": "0.5.3.0", "timestamp": "2026-11-02T00:00:00Z"},
+            {"type": "match_summary", "match_id": 7, "d": {"ver": "0.5.2.0"},
              "started_at": "2026-11-02T00:01:00Z", "players": []},
         ]
         records_b = [
@@ -353,6 +353,9 @@ class ParquetIntegrationTests(unittest.TestCase):
             self.assertEqual(match["source_shard"], "shard-01.ndjson")
             self.assertEqual(match["source_line_number"], 2)
             self.assertEqual(match["event_timestamp_utc"], "2026-11-02T00:01:00Z")
+            self.assertEqual(match["version_path"], "d.ver")
+            header = pq.read_table(first / "misc.parquet").to_pylist()[0]
+            self.assertEqual(header["version_path"], "ver")
             self.assertEqual(match["original_json"], json.dumps(records_a[1], separators=(",", ":")))
             malformed = (first / "malformed_rows.jsonl").read_text()
             self.assertIn('"error_code":"invalid_json"', malformed)
