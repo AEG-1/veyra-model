@@ -1,6 +1,6 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
-  "status": "plan07_owner_approved_successor_baseline",
+  "status": "plan07_active_successor_baseline",
   "engine": {
     "version": "R508",
     "repositoryPathWhenImported": "Veyra_Headless_Automator_R508.cjs",
@@ -14,9 +14,9 @@
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
-    "state": "owner_approved_active_successor_on_merge",
+    "state": "owner_approved_active_successor",
     "sha256": null,
-    "sha256Status": "pending_final_main_commit_identity",
+    "sha256Status": "compute_after_final_main_commit",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
