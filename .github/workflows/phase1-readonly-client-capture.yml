@@ -45,7 +45,17 @@ jobs:
 
   readonly-capture:
     needs: capture-safety
-    if: github.event_name == 'workflow_dispatch' && github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (github.actor == 'AEG-1' && github.triggering_actor == 'AEG-1') ||
+        (github.actor != 'AEG-1' &&
+         github.actor == github.triggering_actor &&
+         github.run_number == '1' &&
+         github.run_attempt == '1' &&
+         inputs.capture_battle_page != true)
+      )
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
