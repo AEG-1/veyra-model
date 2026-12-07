@@ -5,8 +5,8 @@ VEYRA is being rebaselined around decisions for the actor it is explicitly autho
 ## Governing plan and current phase
 
 - [Operating Plan 07](PLAN.md) is the sole active priority authority. [Plan 06](history/PLAN_06_LOCKED.md) is preserved verbatim as history; its old gates and work queue are not active.
-- [Current work status](work/STATUS.md) is the shared execution queue.
-- [Phase 0 product charter](docs/PRODUCT_CHARTER.md) is a draft decision record. It is **not owner-approved**; the five product-surface decisions remain open in [Issue #169](https://github.com/AEG-1/veyra-model/issues/169).
+- [Current work status](work/STATUS.md) is an operational snapshot subordinate to `PLAN.md`, not an independent queue.
+- [Phase 0 product charter](docs/PRODUCT_CHARTER.md) is a draft decision record. It is **not owner-approved**; the five product-surface decisions, success outcomes and R508/modular disposition remain open in [Issue #169](https://github.com/AEG-1/veyra-model/issues/169).
 - Phase 1 is blocked on the attributable current PvP client artifact/build ([Issue #152](https://github.com/AEG-1/veyra-model/issues/152)).
 - Phase 2 historical-corpus conversion is deferred. The archive is available, but the first full-corpus conversion failed family/schema acceptance.
 
