@@ -87,6 +87,14 @@ class SourceReviewHelperTests(unittest.TestCase):
         ):
             self.assertRegex(digest, r"^[0-9a-f]{40}$")
 
+        current_privacy_auditor = (
+            ROOT / "scripts" / "historical_pvp_corpus" / "audit_raw_privacy.py"
+        )
+        self.assertEqual(
+            source_review.git_blob_sha1(current_privacy_auditor),
+            source_review.EXPECTED_PRIVACY_AUDITOR_GIT_BLOB_SHA1,
+        )
+
     def test_git_blob_sha1_matches_git_object_identity(self):
         payload = b"pinned converter fixture"
         with tempfile.NamedTemporaryFile() as stream:

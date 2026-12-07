@@ -121,11 +121,11 @@ def key_category(key: str, path: str) -> str | None:
     # Context is structural: match whole sanitized path segments, never
     # substrings such as "me" inside "metadata" or "some_metadata".
     participant_segments = frozenset({
-        "roster", "player", "players", "players_by_num", "actor", "target",
+        "roster", "player", "players", "players_by_num", "viewer", "actor", "target",
         "me", "turn", "units", "team", "teams", "opponent", "ally", "enemy",
     })
     path_segments = {
-        segment[:-2] if segment.endswith("[]") else segment
+        segment[:-2] if segment.endswith(("[]", "{}")) else segment
         for segment in path.casefold().split(".")
     }
     participant_context = not path_segments.isdisjoint(participant_segments)
