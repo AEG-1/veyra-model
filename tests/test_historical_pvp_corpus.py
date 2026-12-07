@@ -357,8 +357,10 @@ class ParquetIntegrationTests(unittest.TestCase):
             root = Path(directory)
             archive_path = root / "envelopes.zip"
             with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
-                output.writestr("part0001.ndjson",
-                    "\\n".join(json.dumps(row, separators=(",", ":")) for row in records) + "\\n")
+                record_separator = chr(10)
+                output.writestr("part0001.ndjson", record_separator.join(
+                    json.dumps(row, separators=(",", ":")) for row in records
+                ) + record_separator)
             with zipfile.ZipFile(archive_path) as archive:
                 expanded = sum(item.file_size for item in archive.infolist())
             digest = convert.sha256_file(archive_path)
