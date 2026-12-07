@@ -15,8 +15,8 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "62a4873f6afb21b76bcc7d4f6c8eec7707032a367097d9a9629eede5192534ea",
-    "sha256Status": "computed from exact PLAN.md UTF-8 bytes; SHA-256 helper passed standard abc test vector",
+    "sha256": "cb5c6bb08e362774fc10f826fec98da3d4ae51f96f25869a3c1ba3f1f666dcf5",
+    "sha256Status": "computed from exact PLAN.md UTF-8 bytes; verified with the standard SHA-256 abc test vector",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
       "state": "preserved_verbatim_historical_baseline",
@@ -1208,12 +1208,12 @@
       }
     ],
     "parallelExecutionRule": "all listed workstreams start and proceed concurrently; the list is not an execution order or dependency chain",
-    "parentTracker": {
-      "issue": 148,
-      "purpose": "Shared rolling research backlog, cross-workstream coordination, open questions, evidence index and privacy/distribution record; open to all agents."
-    },
     "teamModel": "persistent_collaborative_agents_not_exclusive_ticket_silos",
-    "nextWorkPolicy": "Persistent agents remain active after milestones. Select the highest-value unblocked need from shared backlog issue 148 and all current work; contribute across areas, pair and help unblock others without reassignment."
+    "nextWorkPolicy": "Persistent agents remain active after milestones. Select the highest-value unblocked need from shared backlog issue 148 and all current work; contribute across areas, pair and help unblock others without reassignment.",
+    "sharedBacklog": {
+      "issue": 148,
+      "purpose": "Rolling research backlog, cross-workstream collaboration, open questions, evidence index and privacy/distribution record; all agents contribute."
+    }
   },
   "phase1Progress": {
     "actionDomainMatrix": {
