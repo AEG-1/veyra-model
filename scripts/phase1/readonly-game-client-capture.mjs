@@ -188,6 +188,27 @@ export async function inspectSignInFormStructure(page) {
   const forms = page.locator('form');
   const totalForms = await forms.count();
   const methodCategories = { POST: 0, GET: 0, OTHER: 0, MISSING: 0 };
+  const inputTypeCategories = {
+    PASSWORD: 0, EMAIL: 0, TEXT: 0, SEARCH: 0, NUMBER: 0, HIDDEN: 0, OTHER: 0, MISSING: 0
+  };
+  const inputs = page.locator('input');
+  const inputCount = await inputs.count();
+  for (let index = 0; index < inputCount; index += 1) {
+    const type = await inputs.nth(index).getAttribute('type');
+    const normalized = typeof type === 'string' ? type.trim().toLowerCase() : '';
+    const category = {
+      password: 'PASSWORD', email: 'EMAIL', text: 'TEXT',
+      search: 'SEARCH', number: 'NUMBER', hidden: 'HIDDEN'
+    }[normalized] || (normalized === '' ? 'MISSING' : 'OTHER');
+    inputTypeCategories[category] += 1;
+  }
+  const genericElementCounts = {
+    buttons: await page.locator('button').count(),
+    links: await page.locator('a').count(),
+    iframes: await page.locator('iframe').count(),
+    selects: await page.locator('select').count(),
+    textareas: await page.locator('textarea').count()
+  };
   const globalControls = {
     passwordPresent: await page.locator(PASSWORD_INPUT_SELECTOR).count(),
     passwordPerceptiblyVisible: (await visibleLocatorMatches(page.locator(PASSWORD_INPUT_SELECTOR))).length,
@@ -246,6 +267,9 @@ export async function inspectSignInFormStructure(page) {
   return {
     totalForms,
     perceptiblyVisibleForms,
+    inputCount,
+    inputTypeCategories,
+    genericElementCounts,
     formsWithPasswordInputs,
     perceptiblyVisiblePasswordForms,
     perceptiblyVisibleFormsWithPasswordInputs,
@@ -399,7 +423,13 @@ export async function collectVisibleSignInFormCandidates(page) {
 }
 
 export function validateSignInFormCandidates(candidates) {
-  if (!Array.isArray(candidates) || candidates.length !== 1) {
+  if (!Array.isArray(candidates)) {
+    return { allow: false, reason: 'invalid_sign_in_form_candidates' };
+  }
+  if (candidates.length === 0) {
+    return { allow: false, reason: 'no_sign_in_form_detected' };
+  }
+  if (candidates.length > 1) {
     return { allow: false, reason: 'ambiguous_sign_in_form' };
   }
   const candidate = candidates[0];
@@ -1161,6 +1191,8 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(ambiguousCandidates.length, 2, 'two visible password forms must both be considered');
     assert.equal(validateSignInFormCandidates(ambiguousCandidates).reason, 'ambiguous_sign_in_form',
       'the collector must keep failing closed when multiple visible sign-in forms exist');
+    assert.equal(validateSignInFormCandidates([]).reason, 'no_sign_in_form_detected',
+      'zero candidates must not be conflated with multiple visible candidates');
     await ambiguousForms.context.close();
 
     const zeroVisibleForms = await createFixtureContext();
@@ -1214,8 +1246,53 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('blank-method'), false);
     assert.equal(JSON.stringify(zeroVisibleDiagnostics).includes('PATCH'), false);
     const zeroCandidates = await collectVisibleSignInFormCandidates(zeroVisibleForms.page);
-    assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'ambiguous_sign_in_form');
+    assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'no_sign_in_form_detected');
     await zeroVisibleForms.context.close();
+
+    const noFormsPage = await createFixtureContext();
+    await noFormsPage.page.setContent(
+      '<html><body>' +
+      '<input type="email" name="private-email" value="do-not-retain">' +
+      '<input type="search" name="private-search">' +
+      '<input type="number" name="private-number">' +
+      '<input type="hidden" name="private-hidden" value="opaque">' +
+      '<input type="password" value="private-password">' +
+      '<input type="mystery-control">' +
+      '<button>Continue</button><a href="/private-link">Private link</a>' +
+      '<iframe title="private-frame"></iframe><select><option>private-option</option></select>' +
+      '<textarea>private-text</textarea>' +
+      '</body></html>'
+    );
+    const noFormStructure = await inspectSignInFormStructure(noFormsPage.page);
+    assert.equal(noFormStructure.totalForms, 0);
+    assert.equal(noFormStructure.inputCount, 6);
+    assert.deepEqual(noFormStructure.inputTypeCategories, {
+      PASSWORD: 1, EMAIL: 1, TEXT: 0, SEARCH: 1, NUMBER: 1, HIDDEN: 1, OTHER: 1, MISSING: 0
+    });
+    assert.deepEqual(noFormStructure.genericElementCounts, {
+      buttons: 1, links: 1, iframes: 1, selects: 1, textareas: 1
+    });
+    const noFormDocument = await inspectSignInDocumentDiagnostics(noFormsPage.page, {
+      responseStatus: 200,
+      contentType: 'text/html; charset=utf-8',
+      finalUrl: allowedOrigin + '/unknown-route',
+      navigationOutcomeAvailable: true,
+      expectedOrigin: allowedOrigin
+    });
+    assert.equal(noFormDocument.httpStatusClass, '2xx');
+    assert.equal(noFormDocument.finalLocationCategory, 'other_same_origin');
+    assert.equal(noFormDocument.document.formCount, 0);
+    assert.equal(noFormDocument.document.inputCount, 6);
+    const noFormReceipt = JSON.stringify({ structure: noFormStructure, document: noFormDocument });
+    for (const forbidden of [
+      'private-email', 'do-not-retain', 'private-search', 'private-number',
+      'private-hidden', 'opaque', 'private-password', 'mystery-control',
+      'Continue', '/private-link', 'Private link', 'private-frame',
+      'private-option', 'private-text', '/unknown-route'
+    ]) assert.equal(noFormReceipt.includes(forbidden), false);
+    const noFormCandidates = await collectVisibleSignInFormCandidates(noFormsPage.page);
+    assert.equal(validateSignInFormCandidates(noFormCandidates).reason, 'no_sign_in_form_detected');
+    await noFormsPage.context.close();
 
     const manyForms = await createFixtureContext();
     await manyForms.page.setContent(
