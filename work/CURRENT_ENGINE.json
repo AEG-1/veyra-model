@@ -15,7 +15,7 @@
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
     "state": "active_successor_merged_to_main",
-    "sha256": "9f1715cbe38e8a110aacec9893b2d3cbdf6e7434154548c45e20243b020b9c0a",
+    "sha256": "d493e3ba568e8fc3cfbdc3c012bb183f6ab1c71d83b62fbcf97e6adda64896a5",
     "sha256Status": "computed_from_exact_PLAN.md_UTF8_bytes; enforced_by_always_on_Repository_preflight_Plan_07_identity_check",
     "predecessor": {
       "id": "VEYRA-OPERATING-PLAN-06",
@@ -139,7 +139,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152 after sanitized lobby-only capture #47860241812 returned same-origin HTTPS HTTP 403 at the sign-in route with no form; no authentication was attempted and no retry/bypass is authorized absent a material access-side change. The owner-side Actions-runner access-policy review is requested; otherwise obtain attributable current-client source/build or owner-supplied sanitized evidence. Phase 2 WP-A remains ACTIVE / ACCEPTANCE PENDING. Parser v1.0.3 run #47816824681, all-row lineage #47826188036, compact report/manifest review #7489604487, and limited source-ZIP content review #7490518130 are complete. Source artifact #16086910996 has verified archive/family/context/path aggregates and no raw values, but uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify generic id/name findings under both viewer context and canonical map-value ({}) template paths such as d.roster{} / d.players_by_num{}; heuristic pattern indicators still need human privacy disposition. PR #241 changes the corrected full-Parquet privacy-only scan to an automatic protected-main push trigger scoped to workflow/auditor path changes; it will scan the pinned Parquet artifact with verify_lineage=false, verify the corrected auditor blob, and preserve the existing all-row lineage receipt without rerunning lineage. First sanitized privacy receipt and human disposition remain pending. The current dataset release contains only the pinned source ezyZip.zip archive and no Parquet assets. Keep PR #155 Draft and frozen at b517c73391f62faa79464558abb8dbaeb3dc956a. No raw-data privacy clearance, WP-A receipt, public Parquet release or Phase 2 acceptance is claimed. Issue #164, Work Packages B–D and Phases 3–7 remain deferred.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152 after sanitized lobby-only capture #47860241812 returned same-origin HTTPS HTTP 403 at the sign-in route with no form; no authentication was attempted and no retry/bypass is authorized absent a material access-side change. The owner-side Actions-runner access-policy review is requested; otherwise obtain attributable current-client source/build or owner-supplied sanitized evidence. Phase 2 WP-A remains ACTIVE / ACCEPTANCE PENDING. Parser v1.0.3 run #47816824681, all-row lineage #47826188036, compact report/manifest review #7489604487, and limited source-ZIP content review #7490518130 are complete. Source artifact #16086910996 has verified archive/family/context/path aggregates and no raw values, but uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify generic id/name findings under both viewer context and canonical map-value ({}) template paths such as d.roster{} / d.players_by_num{}; heuristic pattern indicators still need human privacy disposition. PR #241 merged to protected main at 1e317acc2faefcf5ffe5e3664d1f0a9572e2f507 with an automatic protected-main path-scoped push trigger and no manual workflow dispatch. First privacy-only scan #47885025626 started on the merge push after Engine validation #47885025646 succeeded; corrected auditor blob cd6feb7d7a879d2eb16d96089e1ea5e66277b35c was verified and the pinned Parquet artifact from #47816824681 downloaded. The canonical scan is in progress, does not rerun conversion or lineage, and has no receipt yet. Duplicate owner-dispatched run #47882923908 is also scanning the same pinned artifact; cancellation is requested in Issue #148 comment 7491430291, but no cancel-run operation is exposed here. No third scan is authorized. Human privacy disposition and durable Parquet distribution remain outstanding. The current dataset release contains only the pinned source ezyZip.zip archive and no Parquet assets. Keep PR #155 Draft and frozen at b517c73391f62faa79464558abb8dbaeb3dc956a. No raw-data privacy clearance, WP-A receipt, public Parquet release or Phase 2 acceptance is claimed. Issue #164, Work Packages B–D and Phases 3–7 remain deferred.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -1055,7 +1055,7 @@
     "phase": "plan07_phase1_and_phase2_work_package_a_active_in_parallel; phases3_to7_deferred",
     "activeDeliverables": [
       "Phase 1 / Issue #152 — owner-approved lobby-only current-client evidence audit; evidence remains blocked until attributable current game-side source/build or valid owner-supplied sanitized evidence is independently reviewed.",
-      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — compact report/manifest + all-row lineage review complete; source-ZIP archive structure/counts and descriptive aggregates independently inspected (WerewuIf, Issue #148 comment 7490518130). Raw-source privacy disposition remains open because the receipt used the pre-PR #239 auditor pin and may under-classify viewer and canonical map-value ({}) id/name paths; PR #241 wires the corrected full-Parquet privacy-only scan to run automatically on a protected-main workflow/auditor path push, with the first sanitized receipt and durable Parquet distribution still outstanding. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met."
+      "Phase 2 Work Package A / Issue #148 and Draft PR #155 — compact report/manifest + all-row lineage review complete; source-ZIP archive structure/counts and descriptive aggregates independently inspected (WerewuIf, Issue #148 comment 7490518130). Raw-source privacy disposition remains open because the receipt used the pre-PR #239 auditor pin and may under-classify viewer and canonical map-value ({}) id/name paths; PR #241 wires the corrected full-Parquet privacy-only scan to run automatically on a protected-main workflow/auditor path push, with automatic privacy-only run #47885025626 in progress after successful main Engine validation #47885025646; its sanitized receipt/human disposition and durable Parquet distribution remain outstanding. Keep the single parser branch frozen and Draft until exact WP-A acceptance gates are met."
     ],
     "paused": [
       "Issue #164 profiling/optimization until Work Package A acceptance and explicit Plan reactivation",
@@ -1143,7 +1143,7 @@
     },
     "blocked": [
       "Issue #152: current-client evidence is blocked after the sanitized lobby-only capture returned HTTP 403 at the same-origin sign-in route with no form; no authentication was attempted. Do not retry without a material access-side change or bypass the response.",
-      "Issue #148: compact report/manifest and all-row lineage reviews are complete. Source-ZIP structure/count and descriptive aggregate review is complete in limited scope (artifact #16086910996; WerewuIf comment 7490518130). Raw-source privacy remains open: the artifact uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify generic id/name findings under both viewer context and canonical map-value ({}) template paths such as d.roster{} / d.players_by_num{}; 3,764 email-shaped, 5,485 IPv6-shaped and 3 URL-shaped occurrences require human privacy disposition. Corrected full-Parquet privacy-only scan is awaiting its automatic protected-main path-triggered run after PR #241 merges. Current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is independently accepted, Issue #148 is closed and the publisher gate verifies exact source/report identities."
+      "Issue #148: compact report/manifest and all-row lineage reviews are complete. Source-ZIP structure/count and descriptive aggregate review is complete in limited scope (artifact #16086910996; WerewuIf comment 7490518130). Raw-source privacy remains open: the artifact uses pre-PR #239 auditor blob 0d9e08990f245beed4ab6bfc4985823e13fdcccb and may under-classify generic id/name findings under both viewer context and canonical map-value ({}) template paths such as d.roster{} / d.players_by_num{}; 3,764 email-shaped, 5,485 IPv6-shaped and 3 URL-shaped occurrences require human privacy disposition. Corrected full-Parquet privacy-only scan #47885025626 is running automatically on protected main; auditor identity is verified and the pinned Parquet artifact is downloaded, but no receipt/human disposition exists yet; duplicate manual run #47882923908 is also scanning the same artifact and owner cancellation is requested. Current dataset release has no Parquet assets. Do not publish until the exact WP-A receipt is independently accepted, Issue #148 is closed and the publisher gate verifies exact source/report identities."
     ],
     "completed": [
       "Phase 0 owner product charter accepted; Issue #169 closed.",
@@ -3445,7 +3445,7 @@
     "compressedBytes": 502170934,
     "uncompressedBytes": 9995754059,
     "shards": 20,
-    "state": "v1_0_3_full_corpus_all_row_lineage_and_compact_report_manifest_independently_reviewed_source_zip_structure_and_descriptive_aggregate_review_complete_pre_pr239_auditor_pin_raw_source_privacy_pending_automatic_full_parquet_privacy_scan_and_durable_parquet_distribution_pending_wp_a_acceptance_pending",
+    "state": "v1_0_3_full_corpus_all_row_lineage_and_compact_report_manifest_independently_reviewed_source_zip_structure_and_descriptive_aggregate_review_complete_pre_pr239_auditor_pin_raw_source_privacy_pending_canonical_automatic_parquet_privacy_scan_in_progress_duplicate_manual_scan_pending_owner_cancellation_durable_parquet_distribution_pending_wp_a_acceptance_pending",
     "use": "historical observed-skill/event/edge-case/schema/version discovery only",
     "spectatorSample": {
       "sampledRawRows": 7596,
@@ -4128,7 +4128,52 @@
         "expectedAuditorBlobSha1": "cd6feb7d7a879d2eb16d96089e1ea5e66277b35c",
         "cancelInProgress": false,
         "manualWorkflowDispatchEnabled": false,
-        "status": "pending_automatic_run_after_pr241_merge"
+        "status": "canonical_automatic_scan_in_progress_duplicate_manual_run_pending_owner_cancellation",
+        "automaticRunId": 47885025626,
+        "automaticRunEvent": "push",
+        "automaticRunBranch": "main",
+        "automaticRunHeadSha": "1e317acc2faefcf5ffe5e3664d1f0a9572e2f507",
+        "mainEngineValidationRunId": 47885025646,
+        "mainEngineValidationConclusion": "success",
+        "correctedAuditorBlobVerified": true,
+        "pinnedParquetArtifactDownloaded": true,
+        "privacyScanJobId": 146859680046,
+        "privacyScanJobStatus": "in_progress",
+        "sanitizedReceiptArtifactId": null,
+        "sanitizedReceiptSha256": null,
+        "humanPrivacyDisposition": "pending",
+        "canonicalRun": {
+          "id": 47885025626,
+          "event": "push",
+          "branch": "main",
+          "headSha": "1e317acc2faefcf5ffe5e3664d1f0a9572e2f507",
+          "startedAt": "2026-12-07T17:58:00Z",
+          "engineValidationRunId": 47885025646,
+          "engineValidationConclusion": "success",
+          "auditorBlobVerified": "cd6feb7d7a879d2eb16d96089e1ea5e66277b35c",
+          "sourceParquetRunId": 47816824681,
+          "privacyJobId": 146859680046,
+          "status": "in_progress",
+          "artifactUploaded": false,
+          "humanDisposition": "pending"
+        },
+        "duplicateRun": {
+          "id": 47882923908,
+          "event": "workflow_dispatch",
+          "actor": "AEG-1",
+          "branch": "main",
+          "headSha": "751feff3325e13d43232038fa274f0205ffdf9a9",
+          "startedAt": "2026-12-07T17:47:11Z",
+          "runAttempt": 1,
+          "privacyJobId": 146852206091,
+          "sourceParquetRunId": 47816824681,
+          "status": "in_progress_same_raw_column_scan",
+          "disposition": "duplicate_of_canonical_automatic_run_47885025626",
+          "cancellationRequestedAt": "2026-12-07T18:04:00Z",
+          "cancellationRequestIssueCommentId": 7491430291,
+          "cancelOperationAvailableInConnectedSession": false,
+          "artifactUploaded": false
+        }
       },
       "correctedPrivacyAuditorBlobSha1": "cd6feb7d7a879d2eb16d96089e1ea5e66277b35c",
       "correctedPrivacyAuditorPR": 239,
