@@ -796,11 +796,13 @@ async function runSelfTest() {
   assert.equal(validateWorkflowGate(removedLobbyOnlyGate).allow, false,
     'collaborator battle-page opt-in must remain blocked');
   const addedActionsReadPermission = workflowText.replace(
-    'permissions:\n      contents: read',
-    'permissions:\n      contents: read\n      actions: read'
+    'permissions:\n  contents: read',
+    'permissions:\n  contents: read\n  actions: read'
   );
   assert.equal(validateWorkflowGate(addedActionsReadPermission).allow, false,
     'capture workflow must not regain Actions-history permissions');
+  assert.equal(validateWorkflowGate(workflowText + '\n# VEYRA_GITHUB_TOKEN\n').allow, false,
+    'capture workflow must not regain an Actions API token for mutable history checks');
 
   assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
   assert.equal(workflowGate.exactPlaywrightPin, true);
