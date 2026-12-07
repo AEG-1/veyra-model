@@ -138,7 +138,7 @@
     "activationAuthorized": false,
     "status": "historical_plan06_diagnostics_not_plan07_qualification"
   },
-  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no current-client source artifact or sanitized capture exists. PR #203 transport guard is merged and post-merge checks passed. Six owner/allowlisted first-attempt lobby-only captures (#47842377447, #47846988160, #47847745893, #47849084274, #47849795904, #47851699644) passed offline safety checks but stopped at the fail-closed `ambiguous_sign_in_form` gate; upload found no sanitized artifact. PR #224 merged as f165882ead161d2fc35d80823f73a8586e6accf0, adding aggregate-only sign-in structure diagnostics on failure. Owner direction in Issue #152 comment 7486209034 authorizes removing manual dispatch as a prerequisite; PR #226 integrates those diagnostics with the exact-path protected-main push trigger; exact-head capture-safety, Engine and lineage checks passed, and the PR remains Draft pending independent review. Until PR #226 merges, main still uses manual workflow_dispatch. Once merged, automatic captures remain limited to reviewed workflow/collector path pushes, the existing owner/allowlist actor-trigger equality and first-attempt gates, and lobby-only behavior. No gameplay POST, collaborator battle-page capture, account/team-setting change or production activation is authorized. Phase 2 remains ACTIVE only for read-only WP-A on the single parser branch/PR #155. Pinned full-corpus run #47816824681 completed successfully at b517c733; 20/20 CRC, 7,581,330 valid rows, zero blank/malformed, and the actual compact report/manifest were inspected. Report/manifest SHA-256 values are recorded in historicalCorpus.versionPathCorrectionFullCorpusRun. WerewuIf has completed a partial independent compact-report/manifest review; the requested second full-data review by replithater has not yet responded. Full-Parquet all-row lineage/raw-field privacy and durable distribution remain pending; keep #155 Draft. WP-A content acceptance must be recorded with the exact closed Issue #148 receipt before the publisher can run. PR #209 enforces exact run/head/manifest/report hashes and rechecks before publication; PR #211 validates full timestamp observation coverage without UTC inference. Final Phase 2 acceptance requires verifying public release asset names, sizes, hashes and contributor access. No second full-corpus run is needed absent a material parser/report change. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification and production deferred. Phases 3–7 and historical Plan 06/WPR remain deferred.",
+  "nextWorkItem": "Plan 07 §0 authorizes only two concurrent evidence lanes. Phase 1 remains ACTIVE / EVIDENCE BLOCKED in Issue #152: no successful current-client authentication or state capture exists. PR #203 transport guard is merged. PR #226's automatic main-push lobby capture is active; first automatic run #47855364452 uploaded a sanitized zero-form diagnostic (artifact 16074218851) and failed before credential fill/sign-in POST. Details and counts are in phase1AutomaticCaptureDiagnostic; no page content or credentials were retained. PR #227 adds fixed-category navigation/DOM readiness diagnostics before another automatic attempt. Six owner/allowlisted first-attempt lobby-only captures (#47842377447, #47846988160, #47847745893, #47849084274, #47849795904, #47851699644) passed offline safety checks but stopped at the fail-closed `ambiguous_sign_in_form` gate; upload found no sanitized artifact. PR #224 merged as f165882ead161d2fc35d80823f73a8586e6accf0, adding aggregate-only sign-in structure diagnostics on failure. Owner direction in Issue #152 comment 7486209034 authorizes removing manual dispatch as a prerequisite; PR #226 integrates those diagnostics with the exact-path protected-main push trigger; exact-head capture-safety, Engine and lineage checks passed, and the PR remains Draft pending independent review. Until PR #226 merges, main still uses manual workflow_dispatch. Once merged, automatic captures remain limited to reviewed workflow/collector path pushes, the existing owner/allowlist actor-trigger equality and first-attempt gates, and lobby-only behavior. No gameplay POST, collaborator battle-page capture, account/team-setting change or production activation is authorized. Phase 2 remains ACTIVE only for read-only WP-A on the single parser branch/PR #155. Pinned full-corpus run #47816824681 completed successfully at b517c733; 20/20 CRC, 7,581,330 valid rows, zero blank/malformed, and the actual compact report/manifest were inspected. Report/manifest SHA-256 values are recorded in historicalCorpus.versionPathCorrectionFullCorpusRun. WerewuIf has completed a partial independent compact-report/manifest review; the requested second full-data review by replithater has not yet responded. Full-Parquet all-row lineage/raw-field privacy and durable distribution remain pending; keep #155 Draft. WP-A content acceptance must be recorded with the exact closed Issue #148 receipt before the publisher can run. PR #209 enforces exact run/head/manifest/report hashes and rechecks before publication; PR #211 validates full timestamp observation coverage without UTC inference. Final Phase 2 acceptance requires verifying public release asset names, sizes, hashes and contributor access. No second full-corpus run is needed absent a material parser/report change. Keep Issue #164 profiling, Work Packages B–D, mechanics/catalogue promotion, training, calibration, holdouts, qualification and production deferred. Phases 3–7 and historical Plan 06/WPR remain deferred.",
   "repositoryImport": {
     "branch": "main",
     "state": "phase1_r543_r544_r545_skill_audits_and_r512_integrity_validated_merged_main_r546_strict_hp_active",
@@ -4002,5 +4002,54 @@
     "timestampObservationRequirement": "Per-family timestamp_observations must be nonnegative exact-integer counts summing to the family row count; parsed_utc is not required and timezone/epoch are never inferred.",
     "timestampValidationPullRequest": 211,
     "timestampValidationMergeCommit": "0c09bdd9b2282d9ba20c5fcad92dfc1a9aa96d30"
+  },
+  "phase1AutomaticCaptureDiagnostic": {
+    "workflowRunId": 47855364452,
+    "workflowRunUrl": "https://github.com/AEG-1/veyra-model/actions/runs/47855364452",
+    "mainMergeHeadSha": "5abfb329ad83f08e7e9c99f3a82aec776ac4042e",
+    "event": "push",
+    "actor": "WerewuIf",
+    "triggeringActor": "WerewuIf",
+    "runAttempt": 1,
+    "captureBattlePage": false,
+    "safetyJob": "success",
+    "captureJob": "failure",
+    "failureCode": "ambiguous_sign_in_form",
+    "artifact": {
+      "id": 16074218851,
+      "name": "veyra-phase1-readonly-capture",
+      "bytes": 845,
+      "sha256": "303781496b6601f190da9688b3cb27bbfdc68ab4a6fa70dd68f83be1a2eeea58",
+      "reportBytes": 1769
+    },
+    "sanitizedFindings": {
+      "totalForms": 0,
+      "perceptiblyVisibleForms": 0,
+      "formsWithPasswordInputs": 0,
+      "perceptiblyVisiblePasswordForms": 0,
+      "globalPasswordPresent": 0,
+      "globalIdentityPresent": 0,
+      "globalSubmitPresent": 0,
+      "methodCategories": {
+        "POST": 0,
+        "GET": 0,
+        "OTHER": 0,
+        "MISSING": 0
+      },
+      "authenticationAttempted": false,
+      "authenticationSucceeded": false,
+      "pageObservations": 0,
+      "scriptObservations": 0,
+      "stateResponses": 0,
+      "battlePageRequested": false,
+      "retainedRawPageOrCredentialData": false
+    },
+    "status": "diagnostic_capture_uploaded_authentication_not_attempted",
+    "phase1Acceptance": false,
+    "interpretation": "The selector found no forms or controls at the inspected point. The result does not establish whether the allowed sign-in route returned an interstitial/redirect, a not-yet-ready document, or another form-free page; no page URL/content/title was retained.",
+    "followUp": "PR #227 adds fixed-category final-page, HTTP-status, readyState, HTML/body and frame-count diagnostics while retaining the fail-closed form gate.",
+    "noCredentialsFilled": true,
+    "noSignInPostSubmitted": true,
+    "noGameplayActionOrSettingChange": true
   }
 }
