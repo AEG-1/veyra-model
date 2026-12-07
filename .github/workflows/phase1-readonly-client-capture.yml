@@ -1,0 +1,50 @@
+name: Phase 1 read-only authenticated client capture
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase1-readonly-client-capture
+  cancel-in-progress: false
+
+jobs:
+  readonly-capture:
+    name: Read-only current-client evidence capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the reviewed default branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install isolated browser dependency
+        run: npm install --no-save --no-package-lock playwright
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify capture safety contract
+        run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
+
+      - name: Capture minimized current-client evidence
+        env:
+          DEMONICSCANS_LOGIN_USER: \${{ secrets.DEMONICSCANS_LOGIN_USER }}
+          DEMONICSCANS_LOGIN_PASSWORD: \${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
+          VEYRA_CAPTURE_DIR: \${{ runner.temp }}/veyra-phase1-capture
+        run: node scripts/phase1/readonly-game-client-capture.mjs
+
+      - name: Upload sanitized evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-phase1-readonly-capture
+          path: \${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
+          if-no-files-found: ignore
+          retention-days: 14
