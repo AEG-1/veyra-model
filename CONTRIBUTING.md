@@ -8,10 +8,10 @@ The owner has initiated a controlled successor rebaseline. The root [PLAN.md](PL
 
 ## Current queue
 
-1. Successor-plan review: Issue #150 and its single draft PR. No competing plan or integration branch.
+1. Phase 0/1 discovery under Plan 07: finalize the target product surface, role/actor contract and current client observability map.
 2. Historical archive preparation: Issue #148 Work Package A only — immutable archive integrity, full schema inventory and reproducible family-separated Parquet. The assigned worker must keep this read-only and outside the Engine branch.
-3. Current client/runtime observability and product-surface audit: review the exact supplied client contract and existing adapters; distinguish modeled behavior from current live verification.
-4. Other Plan 06 PRs and Phase 1 provider/mechanics work are paused until the successor is approved and the new scope is assigned.
+3. Define and test the minimum controlled-actor vertical slice, including response-bound match identity, raw cost unknownness and injected/no-network state-to-result coverage.
+4. Old Plan 06 PRs are closed as superseded/deferred; their branches and evidence remain preserved. Reuse only after checking each delta against Plan 07.
 
 ## Evidence discipline
 
