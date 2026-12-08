@@ -30,7 +30,7 @@ SOURCE_RUN_ID = 47816824681
 SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
 SOURCE_REPORT_SHA256 = "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1"
 EXPECTED_ROWS = {"logs": 7_016_751, "matches": 29_756, "raw": 42_296}
-ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v2"
+ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v3"
 SAFE_VERSIONS = {"0.5.2.0", "0.5.3.0"}
 SAFE_MODES = {"solo", "team"}
 
@@ -487,7 +487,7 @@ def aggregate_match_log_records(
             "coverage_report_sha256": SOURCE_REPORT_SHA256,
         },
         "scope": {
-            "families": ["matches", "logs"],
+            "families": ["matches", "logs", "raw"],
             "rows_are_aggregated_only": True,
             "raw_values_emitted": False,
             "match_ids_emitted": False,
@@ -775,7 +775,8 @@ def main() -> int:
     print(
         "Analyzed pinned match/log families: "
         f"{result['counts']['match_summary_rows']} match summaries; "
-        f"{result['counts']['combat_log_rows']} logs; aggregate-only output."
+        f"{result['counts']['combat_log_rows']} logs; "
+        f"{result['viewer_permission_cross_tab']['snapshotCount']} raw viewer snapshots; aggregate-only output."
     )
     return 0
 
