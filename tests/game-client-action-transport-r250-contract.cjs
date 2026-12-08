@@ -1360,6 +1360,8 @@ async function main() {
       stunTurns: 0,
       ...actorFields
     };
+    if (actorFields.omitResourceMaximum === true) delete actor.resourceMax;
+    delete actor.omitResourceMaximum;
     const enemy = {
       id: 'enemy-1',
       side: 'enemy',
@@ -1431,7 +1433,7 @@ async function main() {
   const missingResourceMaximum = assessR385Resource({
     resource_cost: 0,
     requires_full_resource: 1
-  }, { resource: 100, resourceMax: undefined });
+  }, { resource: 100, omitResourceMaximum: true });
   assert.equal(missingResourceMaximum.gates.resourceReadiness.status, 'unknown',
     'full-resource readiness requires an explicit same-decision resource maximum');
   const partialFullResource = assessR385Resource({
@@ -1444,6 +1446,12 @@ async function main() {
     requires_full_resource: 1
   }, { resource: 100, resourceMax: 100 });
   assert.equal(completeFullResource.gates.resourceReadiness.status, 'satisfied');
+  assert.throws(() => assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 100, resourceMax: undefined }), error =>
+    error?.code === 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID',
+  'an own undefined actor maximum is malformed, not an absent maximum');
 
   for (const [label, fields, expectedCode] of [
     ['null cost', { resource_cost: null, requires_full_resource: 0 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
@@ -1452,6 +1460,7 @@ async function main() {
     ['null full flag', { resource_cost: 0, requires_full_resource: null }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
     ['undefined full flag', { resource_cost: 0, requires_full_resource: undefined }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
     ['malformed full flag', { resource_cost: 0, requires_full_resource: 'false' }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
+    ['explicit undefined resource maximum', { resource_cost: 0, requires_full_resource: 1 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
     ['conflicting cost aliases', { resource_cost: 0, resCost: 5, requires_full_resource: 0 }, 'R385_AVAILABILITY_ALIAS_CONFLICT'],
     ['conflicting full aliases', { resource_cost: 0, requires_full_resource: 0, full: 1 }, 'R385_AVAILABILITY_ALIAS_CONFLICT']
   ]) {
