@@ -37,29 +37,29 @@ Exact-head run [#48073420652](https://github.com/AEG-1/veyra-model/actions/runs/
 
 The generated cross-tab has **19 cells** and conserves all 42,296 rows. Its dimensions are perspective, allow-listed viewer side, is_party_leader, can_act, can_toggle_auto, auto_play, party_auto_play, fast_enemy_turns, solo_control_mode shape, caravan_auto_play state and fully_player_controlled.
 
-| Perspective | Side | Leader | Auto play | Party auto | Fast enemy | Caravan auto state | Rows |
+| Perspective | Side | Leader | Can act | Can toggle auto | Auto play | Party auto | Fast enemy | Caravan auto state | Rows |
 |---|---|---:|---:|---:|---:|---|---:|
-| Player | Ally | false | true | false | false | missing | 1 |
-| Player | Enemy | false | false | false | false | false | 5 |
-| Player | Enemy | false | false | false | false | missing | 1 |
-| Player | Enemy | false | false | false | true | false | 9 |
-| Player | Enemy | false | false | false | true | missing | 12 |
-| Player | Enemy | false | true | false | false | false | 4 |
-| Player | Enemy | false | true | false | false | missing | 5 |
-| Player | Enemy | true | true | true | false | false | 6 |
-| Player | Enemy | true | true | true | false | missing | 13 |
-| Spectator | Spectator | false | false | false | false | false | 3,638 |
-| Spectator | Spectator | false | false | false | false | missing | 3,815 |
-| Spectator | Spectator | false | false | false | true | false | 8,847 |
-| Spectator | Spectator | false | false | false | true | missing | 12,111 |
-| Spectator | Spectator | false | true | false | false | false | 4,003 |
-| Spectator | Spectator | false | true | false | false | missing | 7,088 |
-| Spectator | Spectator | true | false | false | false | false | 247 |
-| Spectator | Spectator | true | false | false | false | missing | 228 |
-| Spectator | Spectator | true | true | true | false | false | 804 |
-| Spectator | Spectator | true | true | true | false | missing | 1,459 |
+| Player | Ally | false | true | true | true | false | false | missing | 1 |
+| Player | Enemy | false | false | false | false | false | false | false | 5 |
+| Player | Enemy | false | false | false | false | false | false | missing | 1 |
+| Player | Enemy | false | false | false | false | false | true | false | 9 |
+| Player | Enemy | false | false | false | false | false | true | missing | 12 |
+| Player | Enemy | false | false | false | true | false | false | false | 4 |
+| Player | Enemy | false | false | false | true | false | false | missing | 5 |
+| Player | Enemy | true | false | false | true | true | false | false | 6 |
+| Player | Enemy | true | false | false | true | true | false | missing | 13 |
+| Spectator | Spectator | false | false | false | false | false | false | false | 3,638 |
+| Spectator | Spectator | false | false | false | false | false | false | missing | 3,815 |
+| Spectator | Spectator | false | false | false | false | false | true | false | 8,847 |
+| Spectator | Spectator | false | false | false | false | false | true | missing | 12,111 |
+| Spectator | Spectator | false | false | false | true | false | false | false | 4,003 |
+| Spectator | Spectator | false | false | false | true | false | false | missing | 7,088 |
+| Spectator | Spectator | true | false | false | false | false | false | false | 247 |
+| Spectator | Spectator | true | false | false | false | false | false | missing | 228 |
+| Spectator | Spectator | true | false | false | true | true | false | false | 804 |
+| Spectator | Spectator | true | false | false | true | true | false | missing | 1,459 |
 
-Every row has solo_control_mode as a nonempty string (the content is withheld) and fully_player_controlled=false. Only one raw row (player/ally) has can_act=true and can_toggle_auto=true; those two flags are false in the other 42,295 rows. The 2,282 rows with party_auto_play=true (19 player-perspective, 2,263 spectator-perspective) all have is_party_leader=true in that snapshot, but also have can_toggle_auto=false. Thus a true party-autoplay setting is not evidence that the current viewer can toggle it. Match auto_play is true in 29 player-perspective and 13,354 spectator-perspective snapshots; it is a match-state observation, not evidence of who set it. Fast-enemy-turns is true in 21 player and 20,958 spectator snapshots.
+Every row has solo_control_mode as a nonempty string (the content is withheld) and fully_player_controlled=false. Only one raw row (player/ally) has can_act=true and can_toggle_auto=true; those two flags are false in the other 42,295 rows. The 2,282 rows with party_auto_play=true (19 player-perspective, 2,263 spectator-perspective) all have is_party_leader=true in that snapshot, but also have can_act=false and can_toggle_auto=false. The table reports both viewer fields in each joint cell; in particular, the one player/ally row has can_act=true and can_toggle_auto=true while the match auto_play setting is true. Thus a true party-autoplay setting is not evidence that the current viewer can toggle it. Match auto_play is true in 29 player-perspective and 13,354 spectator-perspective snapshots; it is a match-state observation, not evidence of who set it. Fast-enemy-turns is true in 21 player and 20,958 spectator snapshots.
 
 caravan_auto_play is present only on 17,563 rows and is false on every present row. It is missing on 24,733 rows (32 player and 24,701 spectator); absence is not false. The solo_control_mode string values are never emitted or classified beyond their nonempty-string shape.
 
