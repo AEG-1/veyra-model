@@ -93,9 +93,21 @@ function createCurrentViewerR244TargetProviderR423({
       const mappedKey = id && Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, id)
         ? String(nativeIdToBattleKey[id] ?? '') : '';
       const live = mappedKey ? liveByKey.get(mappedKey) : null;
+      const hpSourceState = unit?.sourceFieldStates?.hp;
+      const nativeHasHp = Object.prototype.hasOwnProperty.call(unit || {}, 'hp');
+      const hpMatchesSource = hpSourceState === 'absent'
+        ? !nativeHasHp && live?.hp === null
+        : hpSourceState === 'undefined'
+          ? nativeHasHp && unit.hp === undefined && live?.hp === null
+          : hpSourceState === 'null'
+            ? nativeHasHp && unit.hp === null && live?.hp === null
+            : hpSourceState === 'present'
+              ? nativeHasHp && typeof unit.hp === 'number' && Number.isFinite(unit.hp)
+                && unit.hp === live?.hp
+              : Number(unit?.hp) === Number(live?.hp);
       if (!id || !mappedKey || rosterById.has(id) || mappedBattleKeys.has(mappedKey)
           || !live || String(unit.side) !== String(live.side)
-          || unit.alive !== live.alive || Number(unit.hp) !== Number(live.hp)) {
+          || unit.alive !== live.alive || !hpMatchesSource) {
         throw Object.assign(new Error(`R423 native roster mapping is not the same-response R244 roster at ${id || '(blank)'}`), {
           code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH', unitId: id
         });
@@ -138,6 +150,19 @@ function createCurrentViewerR244TargetProviderR423({
 
     const targetSide = skill.kind === 'atk'
       ? (String(side) === 'ally' ? 'enemy' : 'ally') : String(side);
+    // Candidate completeness requires known life state for every combatant in
+    // the actual target partition. Null/absent HP is not zero and cannot be
+    // used to silently exclude a target from an otherwise complete set.
+    // A self-heal only depends on the acting unit, not unrelated allies.
+    const targetDomain = selfHeal
+      ? roster.filter(unit => String(unit.id) === actorId)
+      : roster.filter(unit => String(unit.side) === targetSide && unit.slotVacant !== true);
+    const incompleteTargetDomain = targetDomain.some(unit =>
+      typeof unit.alive !== 'boolean'
+      || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
+      || unit.alive !== (unit.hp > 0));
+    if (incompleteTargetDomain) return unresolved('targetSideLifeState');
+
     const targetIds = selfHeal ? [actorId] : roster
       .filter(target => String(target.side) === targetSide
         && target.slotVacant !== true
