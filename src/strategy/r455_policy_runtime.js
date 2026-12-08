@@ -63,7 +63,10 @@ function throwR455FeatureKnownnessError(unknownInputs) {
 function r455RuntimeActionFeatures(observation, candidate) {
   const units = Array.isArray(observation?.units) ? observation.units : [];
   const actorRef = observation?.perspective?.actorRef;
-  const actorMatches = units.filter(unit => unit && unit.ref === actorRef);
+  const hasActorRef = typeof actorRef === 'string' && actorRef.trim().length > 0;
+  const actorMatches = hasActorRef
+    ? units.filter(unit => unit && typeof unit.ref === 'string' && unit.ref === actorRef)
+    : [];
   const actor = actorMatches.length === 1 ? actorMatches[0] : null;
   const actorPublic = actor?.public;
   const unknownInputs = actorFeatureProfileUnknownInputs(actorPublic);
@@ -82,12 +85,17 @@ function r455RuntimeActionFeatures(observation, candidate) {
   throwR455FeatureKnownnessError(unknownInputs);
 
   const target = String(candidate?.target || '');
-  const targetCount = Array.isArray(candidate?.targets) ? candidate.targets.length
-    : candidate?.target != null ? 1
-      : Number.isSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0 ? candidate.targetCount : 0;
+  const targetCount = Array.isArray(candidate?.targets) && candidate.targets.length > 0
+    ? candidate.targets.length
+    : Number.isSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
+      ? candidate.targetCount
+      : typeof candidate?.target === 'string' && candidate.target.length > 0 ? 1 : 0;
   const features = {
-    isAttack: candidate?.kind === 'attack' ? 1 : 0,
-    isNative: candidate?.kind === 'attack' ? 0 : 1,
+    // The canonical native action catalog encodes attack skills as "atk".
+    // Keep the R455 feature vocabulary's attack/native distinction aligned
+    // with both the strategic observation projection and public catalog.
+    isAttack: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 1 : 0,
+    isNative: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 0 : 1,
     actorHpFraction: actorPublic.hp / actorPublic.maxHP,
     actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,
@@ -118,7 +126,8 @@ function chooseStrategicMoveR455Runtime(input = {}) {
   return strategicPolicy.chooseStrategicMove({
     ...input,
     actionValueModel: model,
-    actionFeatureProvider: (observation, candidate) => r455RuntimeActionFeatures(observation, candidate)
+    actionFeatureProvider: ({ observation, candidate } = {}) =>
+      r455RuntimeActionFeatures(observation, candidate)
   });
 }
 function withR455Selector(options = {}) {
