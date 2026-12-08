@@ -1071,6 +1071,10 @@
       for (let index = 0; index < rows.length; index++) {
         const row = rows[index];
         if (!isRecord(row)) fail('V2 WPR row must be an object', 'WPR_V2_ROOT_ROW_INVALID');
+        if (typeof row.simulatorVersion !== 'string' || !row.simulatorVersion.trim()
+            || row.simulatorVersion !== rootManifest.source.simulatorVersion) {
+          fail('V2 WPR row simulator version is missing, malformed, or differs from the root manifest', 'WPR_V2_ROOT_SIMULATOR_MISMATCH');
+        }
         const rootIdentity = sha(row.sourceRootIdentitySha256, 'WPR row sourceRootIdentitySha256');
         const initialStateSha256 = sha(row.initialStateSha256, 'WPR row initialStateSha256');
         const expectedRoot = expectedRoots.get(rootIdentity);
