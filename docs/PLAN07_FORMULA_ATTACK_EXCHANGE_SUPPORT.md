@@ -98,3 +98,8 @@ Six additional names in the R246 source maps — `attacker_defense_core_effectiv
 | Other event kinds | **Not attack-projected:** passives/status/support events remain in type-specific generic observations; do not reinterpret their formula leaves as attack scores |
 
 The separate 31-field resolution-stage support crosswalk is documented in [PLAN07_FORMULA_RESOLUTION_SUPPORT.md](PLAN07_FORMULA_RESOLUTION_SUPPORT.md). The next bounded stage-output slice is [PLAN07_FORMULA_DAMAGE_STAGE_OUTPUT_SUPPORT.md](PLAN07_FORMULA_DAMAGE_STAGE_OUTPUT_SUPPORT.md), which distinguishes seven named target/retaliation stage analogues from three unsupported/ambiguous self-side snapshots. Remaining work includes healing, resource, shield, effect/lifecycle and timing fields. Dusk's already-owned effect/proc subset and WerewuIf's current R244 actor-identity fix are intentionally outside this slice. Production submission remains locked.
+
+
+## Armor-penetration follow-on
+
+The six historical armor-penetration leaves are separately classified in [PLAN07_ARMOR_PENETRATION_SUPPORT.md](PLAN07_ARMOR_PENETRATION_SUPPORT.md). Three fields correspond to the current `armorChannels().ignored` diagnostics, one to a candidate scalar `effectivePenetration()` output, one to a candidate Back Stab base input, and one has no current true-critical consumer. The current diagnostic channels are not fed into target-side `exchangeBase()` damage; no formula was changed absent source-linked evidence.
