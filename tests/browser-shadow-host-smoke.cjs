@@ -62,7 +62,7 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
-  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams});
+  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams,structuredClone});
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
