@@ -58,8 +58,21 @@ assert.throws(() => api.effects.manaShieldAmount(120, 0.25, -1), /Invalid Mana S
 // Each amount parameter is strictly numeric and finite. Relational coercion
 // must not turn booleans or numeric strings into shield amounts.
 const invalidManaShieldValues = [
-  true, false, '0', '0.25', -1, NaN, Infinity, -Infinity
+  true, false, '0', '0.25', null, -1, NaN, Infinity, -Infinity
 ];
+// Required operands cannot be omitted. The optional flatBonus's
+// documented undefined/default behavior is intentionally different.
+for (const field of ['coreAttackUsed', 'rate']) {
+  const args = { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 };
+  args[field] = undefined;
+  assert.throws(
+    () => api.effects.manaShieldAmount(args.coreAttackUsed, args.rate, args.flatBonus),
+    error => error.code === 'STRATEGY_MANA_SHIELD_INPUT_INVALID'
+  );
+}
+assert.equal(api.effects.manaShieldAmount(120, 0.25, undefined), 31,
+  'an undefined optional flatBonus retains the default value of 1');
+
 for (const field of ['coreAttackUsed', 'rate', 'flatBonus']) {
   for (const value of invalidManaShieldValues) {
     const args = { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 };
@@ -83,6 +96,26 @@ assert.throws(
 
 // The activation path calls the same validator before touching aggregate
 // shield, Mana Shield layer state, or duration counters.
+for (const field of ['coreAttackUsed', 'rate']) {
+  const owner = api.effects.makeCombatant({
+    id: 'mana-shield-missing-' + field,
+    side: 'ally',
+    maxHP: 100,
+    hp: 100,
+    shield: 0,
+    class: 'Warrior'
+  });
+  const before = structuredClone(owner);
+  const args = { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 };
+  args[field] = undefined;
+  assert.throws(
+    () => api.effects.activateManaShield(owner, args.coreAttackUsed, args.rate, args.flatBonus),
+    error => error.code === 'STRATEGY_MANA_SHIELD_INPUT_INVALID'
+  );
+  assert.deepEqual(owner, before,
+    'missing required Mana Shield operands must fail before owner mutation');
+}
+
 for (const field of ['coreAttackUsed', 'rate', 'flatBonus']) {
   for (const value of invalidManaShieldValues) {
     const owner = api.effects.makeCombatant({
