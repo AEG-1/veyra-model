@@ -311,6 +311,13 @@ def audit_records(match_records: Iterable[dict[str, Any]],
         feature_rows_by_match[mid] += 1
         feature_matches.add(mid)
     c["distinct_matches_with_preterminal_feature_and_label"] = len(feature_matches)
+    feature_label_matches: Counter[str] = Counter(valid_labels[mid] for mid in feature_matches)
+    feature_label_total = sum(feature_label_matches.values())
+    feature_label_prevalence = {
+        "ally": feature_label_matches["ally"] / feature_label_total if feature_label_total else None,
+        "enemy": feature_label_matches["enemy"] / feature_label_total if feature_label_total else None,
+        "labelled_feature_match_denominator": feature_label_total,
+    }
     c["distinct_matches_with_any_match_summary"] = len(summary_ids & raw_ids)
     c["distinct_labelled_matches_with_match_summary"] = len(set(valid_labels) & summary_ids)
     c["distinct_labelled_matches_without_match_summary"] = len(set(valid_labels) - summary_ids)
@@ -450,6 +457,10 @@ def audit_records(match_records: Iterable[dict[str, Any]],
         },
         "labelled_match_side_counts": {"ally": label_matches["ally"], "enemy": label_matches["enemy"]},
         "labelled_match_natural_prevalence": label_prevalence,
+        "preterminal_feature_labelled_match_side_counts": {
+            "ally": feature_label_matches["ally"], "enemy": feature_label_matches["enemy"]
+        },
+        "preterminal_feature_labelled_match_natural_prevalence": feature_label_prevalence,
         "label_side_candidate_rows": {"ally": row_labels["ally"], "enemy": row_labels["enemy"]},
         "feature_complete_match_mode_counts": dict(sorted(mode_counts.items())),
         "match_summary_outcome_field_states": dict(sorted(summary_states.items())),
@@ -552,7 +563,8 @@ def render_markdown(result: dict[str, Any]) -> str:
             lines.append(f"- {key}: {c[key]:,}")
     lines += ["", "## Outcome and snapshot checks", "",
               f"- Labelled matches by terminal side: ally {result['labelled_match_side_counts']['ally']:,}, enemy {result['labelled_match_side_counts']['enemy']:,}.",
-              f"- Natural prevalence: ally {result['labelled_match_natural_prevalence']['ally']}, enemy {result['labelled_match_natural_prevalence']['enemy']} (denominator {result['labelled_match_natural_prevalence']['labelled_match_denominator']:,})."]
+              f"- All terminal-label prevalence: ally {result['labelled_match_natural_prevalence']['ally']}, enemy {result['labelled_match_natural_prevalence']['enemy']} (denominator {result['labelled_match_natural_prevalence']['labelled_match_denominator']:,}).",
+              f"- Preterminal feature-cohort prevalence: ally {result['preterminal_feature_labelled_match_natural_prevalence']['ally']}, enemy {result['preterminal_feature_labelled_match_natural_prevalence']['enemy']} (denominator {result['preterminal_feature_labelled_match_natural_prevalence']['labelled_feature_match_denominator']:,})."]
     for key in (
         "terminal_missing_or_unknown_winner_side_rows", "terminal_missing_or_unknown_season_winner_side_rows",
         "terminal_winner_field_conflict_rows", "matches_with_conflicting_terminal_winner_sides",
