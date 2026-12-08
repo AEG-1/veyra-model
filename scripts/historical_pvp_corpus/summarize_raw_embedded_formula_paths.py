@@ -59,9 +59,12 @@ def _safe_path(path: Any) -> str:
         raise FormulaPathCensusError("formula member path is outside the allowlisted subtree")
     if path != FORMULA_PREFIX and not path.startswith(FORMULA_PREFIX + "."):
         raise FormulaPathCensusError("formula member path has an invalid boundary")
-    suffix = path[len(FORMULA_PREFIX):].lstrip(".")
-    if suffix and not re.fullmatch(r"[A-Za-z0-9_.{}\[\]]+", suffix):
-        raise FormulaPathCensusError("formula member path contains a non-schema character")
+    if path == FORMULA_PREFIX:
+        suffix = ""
+    else:
+        suffix = path[len(FORMULA_PREFIX) + 1:]
+        if not suffix or not re.fullmatch(r"[A-Za-z0-9_{}]+(?:\[\])?(?:\.[A-Za-z0-9_{}]+(?:\[\])?)*", suffix):
+            raise FormulaPathCensusError("formula member path contains an invalid separator or non-schema character")
     if ("{" in suffix and suffix.count("{redacted_key}") != suffix.count("{")) or (
         "}" in suffix and suffix.count("{redacted_key}") != suffix.count("}")
     ):

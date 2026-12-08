@@ -118,6 +118,20 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         result = build_report(receipt(fields, rows=1), verify_pinned=False)
         self.assertEqual([item["path"] for item in result["field_paths"]], [FORMULA_PREFIX])
 
+    def test_malformed_path_separators_are_rejected_not_normalized(self):
+        for malformed in (
+            FORMULA_PREFIX + "..amount",
+            FORMULA_PREFIX + ".amount.",
+            FORMULA_PREFIX + ".amount..nested",
+        ):
+            fields = [
+                field(FORMULA_PREFIX, {"object": 1}, {"nonempty_object": 1}, rows=1, present=1),
+                field(malformed, {"number": 1}, {"number_zero": 1}, rows=1, present=1),
+            ]
+            with self.subTest(path=malformed):
+                with self.assertRaisesRegex(FormulaPathCensusError, "invalid separator"):
+                    build_report(receipt(fields, rows=1), verify_pinned=False)
+
     def test_source_scope_must_be_aggregate_only(self):
         payload = receipt([field(FORMULA_PREFIX, {"object": 1}, {"nonempty_object": 1}, rows=1, present=1)], rows=1)
         payload["scope"]["raw_values_emitted"] = True
