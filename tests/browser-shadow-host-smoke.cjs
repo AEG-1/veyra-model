@@ -1,0 +1,138 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { TextEncoder } = require('node:util');
+const { URL, URLSearchParams } = require('node:url');
+const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
+  require('../ui/src/browser-shadow-host.mjs');
+
+function battlePayload(overrides = {}) {
+  const payload = {
+    ok: true,
+    season_match: { id: 7001 },
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: 'u-1', in_match: true, alive: true, tokens: 10,
+      advanced_resource: 0, advanced_resource_max: 100,
+      skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
+      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
+    },
+    last_log_id: 12,
+    new_logs: []
+  };
+  return { ...payload, ...overrides };
+}
+
+async function main() {
+  const fetchRequests = [];
+  const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
+  const pageUrl = new URL(pageHref);
+  const stateUrl = new URL('pvp_battle_state.php', pageHref);
+  stateUrl.searchParams.set('match_id', '7001');
+  stateUrl.searchParams.set('since_log_id', '12');
+  stateUrl.searchParams.set('fresh', '1');
+
+  const guardedFetch = createSameOriginStateFetch({
+    pageHref, matchId:7001, URLCtor:URL,
+    fetchImpl:async (url, options) => {
+      fetchRequests.push({url,options});
+      return {ok:true,status:200,redirected:false,type:'basic',url,
+        json:async()=>battlePayload()};
+    }
+  });
+  await assert.rejects(() => guardedFetch('https://outside.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1',{method:'GET'}),
+    error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
+  await assert.rejects(() => guardedFetch(stateUrl.href,{method:'POST'}),
+    error=>error.code==='VEYRA_BROWSER_READ_ONLY_METHOD_BLOCKED');
+  await assert.rejects(() => guardedFetch('pvp_battle.php?match_id=7001',{method:'GET'}),
+    error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
+  assert.equal(fetchRequests.length,0,'blocked requests never reach the underlying fetch');
+
+  const redirectFetch = createSameOriginStateFetch({
+    pageHref,matchId:7001,URLCtor:URL,
+    fetchImpl:async url=>({ok:false,status:0,redirected:true,type:'opaqueredirect',url})
+  });
+  await assert.rejects(()=>redirectFetch(stateUrl.href,{method:'GET'}),
+    error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
+
+  const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
+  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams});
+  vm.runInContext(bundle,browserContext,{timeout:15000});
+  const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(engineApi);
+  assert.equal(typeof engineApi.createGameClientActionTransport,'function',
+    'browser decision bundle exposes the maintained R245 transport factory');
+  assert.equal(typeof engineApi.createGameClientAutoPlayer,'function',
+    'browser decision bundle exposes the maintained R245 own-turn poller');
+  assert.equal(engineApi.productionSubmissionStatus.enabled,false);
+  assert.equal(engineApi.production.submissionEnabled,false);
+  assert.equal(engineApi.production.activationAuthorized,false);
+
+  let contextCalls=0;
+  const runtimeRequests=[];
+  const errors=[];
+  let timers=0;
+  const timerFn=()=>++timers;
+  const clearTimer=()=>{};
+  const host = createVeyraBrowserShadowHost({
+    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url,options)=>{
+      runtimeRequests.push({url,options});
+      return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
+    },
+    getStartContext:()=>{
+      contextCalls+=1;
+      return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'FIXTURE_PROVIDER_UNAVAILABLE'});},
+        legalActionsProvider:()=>[]};
+    },
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,
+    onError:error=>errors.push(error)
+  });
+  assert.equal(contextCalls,0,'host construction never reads account or match context');
+  assert.equal(runtimeRequests.length,0,'host construction never makes a network request');
+  assert.equal(host.getStatus().shadowAvailable,true);
+  assert.equal(host.getStatus().productionSubmissionEnabled,false);
+  assert.equal(host.startShadow(),true,'explicit Start shadow starts the observation loop');
+  assert.equal(contextCalls,1,'start context is read exactly at explicit user start');
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(runtimeRequests.length,1,'one poll produces one state GET');
+  assert.equal(runtimeRequests[0].options.method,'GET');
+  assert.equal(runtimeRequests[0].options.credentials,'same-origin');
+  assert.equal(runtimeRequests[0].options.redirect,'manual');
+  assert.equal(runtimeRequests[0].options.cache,'no-store');
+  assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
+  assert.equal(errors[0]?.code,'FIXTURE_PROVIDER_UNAVAILABLE',
+    'fresh current-turn state reaches the injected maintained Engine provider');
+  assert.equal(host.getStatus().requestSent,false);
+  assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedMatchId'),false);
+  assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedSide'),false);
+  assert.equal(Object.prototype.hasOwnProperty.call(errors[0] || {},'message'),false);
+  assert.equal(host.getStatus().productionSubmissionEnabled,false);
+  assert.equal(host.getStatus().activationAuthorized,false);
+  assert.equal(host.stop(),true);
+  assert.equal(host.getStatus().shadowRunning,false);
+  assert.equal(runtimeRequests.length,1,'stop prevents further polling');
+
+  const badHost = createVeyraBrowserShadowHost({
+    engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async()=>{throw new Error('must not run');},
+    getStartContext:()=>({matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
+      transport:{submit:async()=>{throw new Error('caller transport must never be accepted');}},
+      engineInputProvider:()=>({}),legalActionsProvider:()=>[]}),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer
+  });
+  assert.equal(badHost.startShadow(),false);
+  assert.equal(badHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED');
+
+  assert.equal(pageUrl.origin,'https://game.example');
+  console.log('browser shadow host smoke passed; explicit start, same-origin GET-only and submission lock verified');
+}
+
+main().catch(error=>{console.error(error);process.exitCode=1;});
