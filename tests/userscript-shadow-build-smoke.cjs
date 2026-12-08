@@ -163,17 +163,43 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     };
   `, context);
 
-  // Test-only diagnostic observer: capture the synthetic runtime's fixed
-  // symbolic error code before the browser host sanitizes it. No message,
-  // provider details, response data or identifiers are recorded.
+  // The R244 bridge must not invent Engine-only model state from the page.
+  // For this synthetic match-start decision fixture only, supply the explicit
+  // model counter seed (zero) at the test Engine API boundary. Real current
+  // client runs remain blocked until that state can be source-backed/rebuilt.
+  const hostApiStart = bundle.indexOf('var hostApi = ');
+  const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
+  assert.ok(hostApiStart > 0 && wrappersStart > 0,
+    'the generated userscript keeps the decision kernel separate from its host wrapper');
+  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+  const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
+  const syntheticEngineApi = Object.create(canonicalEngineApi);
+  Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
+    value: options => {
+      const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
+      return {
+        ...input,
+        roster: input.roster.map(unit => ({ ...unit, chaosMarks: 0 }))
+      };
+    }
+  });
+  Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
+    value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
+  });
+
+  // Test-only observer captures only the fixed symbolic code before the host
+  // allowlist sanitizes it; messages/details and response data stay suppressed.
   context.__veyraDiagnosticErrorCodes = diagnosticErrorCodes;
   const errorCodeHook = 'const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });';
-  const diagnosticBundle = bundle.replace(
+  const diagnosticBundle = bundle.slice(wrappersStart).replace(
     errorCodeHook,
     "globalThis.__veyraDiagnosticErrorCodes?.push(typeof error?.code === 'string' ? error.code : 'UNCODED_RUNTIME_ERROR');\n    " + errorCodeHook
   );
-  assert.notEqual(diagnosticBundle, bundle, 'test-only error-code observer is attached at the host boundary');
-  // Exercise the generated userscript without changing its production source.
+  assert.notEqual(diagnosticBundle, bundle.slice(wrappersStart),
+    'test-only error-code observer is attached at the host boundary');
+  // Execute only the generated host wrapper and userscript entry after seeding
+  // the synthetic Engine-only state. No production source or built file changes.
   vm.runInContext(diagnosticBundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
@@ -185,7 +211,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
 
   // A second execution must not mount a duplicate panel or start another host.
-  vm.runInContext(diagnosticBundle, context, { timeout: 20000 });
+  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'duplicate injection cannot mount a second panel');
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
@@ -280,6 +306,8 @@ async function main() {
   const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
   assert.equal(bridgedActor.tokensMax, 20,
     'explicit synthetic tokens_max is carried into R455 feature-known actor state');
+  assert.equal(Object.hasOwn(bridgedActor, 'chaosMarks'), false,
+    'R244 does not invent the Engine-only Chaos Eruption counter from a current page snapshot');
   assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'present');
 
   const absentMaximumPayload = structuredClone(matchedPayload);
