@@ -19,13 +19,18 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Iterable
 
+try:
+    from .summarize_viewer_permission_crosswalk import build_report as build_viewer_permission_report
+except ImportError:  # direct script execution from the workflow CLI
+    from summarize_viewer_permission_crosswalk import build_report as build_viewer_permission_report
+
 EXPECTED_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
 EXPECTED_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 SOURCE_RUN_ID = 47816824681
 SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
 SOURCE_REPORT_SHA256 = "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1"
-EXPECTED_ROWS = {"logs": 7_016_751, "matches": 29_756}
-ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v2"
+EXPECTED_ROWS = {"logs": 7_016_751, "matches": 29_756, "raw": 42_296}
+ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v3"
 SAFE_VERSIONS = {"0.5.2.0", "0.5.3.0"}
 SAFE_MODES = {"solo", "team"}
 
@@ -482,7 +487,7 @@ def aggregate_match_log_records(
             "coverage_report_sha256": SOURCE_REPORT_SHA256,
         },
         "scope": {
-            "families": ["matches", "logs"],
+            "families": ["matches", "logs", "raw"],
             "rows_are_aggregated_only": True,
             "raw_values_emitted": False,
             "match_ids_emitted": False,
@@ -701,6 +706,32 @@ def render_markdown(result: dict[str, Any]) -> str:
         lines.append(f"- {state}: {count:,}")
     lines.append(f"- Shape denominator reconciled: {shape.get('shape_counts_reconcile_to_denominator', False)}")
     lines.append("")
+    viewer = result.get("viewer_permission_cross_tab")
+    if isinstance(viewer, dict):
+        denominators = viewer.get("denominators", {})
+        lines.extend(["", "## Raw viewer permission co-occurrence", ""])
+        lines.extend([
+            f"- Raw snapshot rows: {denominators.get('allRawSnapshots', 0):,}",
+            f"- Player-perspective rows: {denominators.get('playerPerspectiveSnapshots', 0):,}",
+            f"- Spectator-perspective rows: {denominators.get('spectatorPerspectiveSnapshots', 0):,}",
+            "",
+            "| Perspective | Viewer side | Snapshots |",
+            "|---|---|---:|",
+        ])
+        for row in viewer.get("byPerspectiveAndSide", []):
+            lines.append(f"| {row['perspective']} | {row['viewerSide']} | {row['snapshots']:,} |")
+        lines.extend([
+            "",
+            "| Perspective | Viewer side | Party leader | Can act | Can toggle auto | Snapshots |",
+            "|---|---|---:|---:|---:|---:|",
+        ])
+        for row in viewer.get("permissionTuples", []):
+            lines.append(
+                f"| {row['perspective']} | {row['viewerSide']} | "
+                f"{str(row['isPartyLeader']).lower()} | {str(row['canAct']).lower()} | "
+                f"{str(row['canToggleAuto']).lower()} | {row['snapshots']:,} |"
+            )
+        lines.extend(["", "Raw viewer flags are observational counts, not authenticated identity or server permission.", ""])
     lines.extend(["## Numeric transition buckets", ""])
     for metric, values in result["numeric_state_transitions"].items():
         lines.append(f"### {metric}")
@@ -726,6 +757,7 @@ def analyze_artifact(artifact_dir: Path) -> dict[str, Any]:
         iter_parquet_records(paths["logs"]),
     )
     result["source"]["artifact_manifest_sha256"] = EXPECTED_MANIFEST_SHA256
+    result["viewer_permission_cross_tab"] = build_viewer_permission_report(artifact_dir, artifact_dir)
     return result
 
 
@@ -743,7 +775,8 @@ def main() -> int:
     print(
         "Analyzed pinned match/log families: "
         f"{result['counts']['match_summary_rows']} match summaries; "
-        f"{result['counts']['combat_log_rows']} logs; aggregate-only output."
+        f"{result['counts']['combat_log_rows']} logs; "
+        f"{result['viewer_permission_cross_tab']['snapshotCount']} raw viewer snapshots; aggregate-only output."
     )
     return 0
 
