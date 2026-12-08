@@ -1,7 +1,7 @@
 
 'use strict';
 
-const WPR_OUTCOME_TARGET = 'ally_win_conditional_on_non_draw';
+const WPR_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
 
 // Engine-native learning only. Historical player actions/results are rejected.
@@ -232,19 +232,23 @@ function validateWprModel(model) {
     fail('WPR model outcome target or draw treatment is invalid', 'SELFPLAY_WPR_OUTCOME_CONTRACT_INVALID');
   }
   const counts = model.trainingOutcomeCounts;
-  const countKeys = ['totalRollouts','decisiveRollouts','drawRollouts','allyWins','enemyWins'];
+  const countKeys = ['totalRollouts','decisiveRollouts','drawRollouts','policySideWins','opponentSideWins'];
   if (!counts || typeof counts !== 'object' || Array.isArray(counts)
       || Object.keys(counts).sort().join('|') !== countKeys.slice().sort().join('|')
       || countKeys.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0)
       || counts.totalRollouts !== model.trainingRolloutCount
       || counts.totalRollouts !== counts.decisiveRollouts + counts.drawRollouts
-      || counts.decisiveRollouts !== counts.allyWins + counts.enemyWins
-      || counts.decisiveRollouts < 20 || counts.allyWins < 1 || counts.enemyWins < 1) {
+      || counts.decisiveRollouts !== counts.policySideWins + counts.opponentSideWins
+      || counts.decisiveRollouts < 20 || counts.policySideWins < 1 || counts.opponentSideWins < 1) {
     fail('WPR training outcome counts are invalid or inconsistent', 'SELFPLAY_WPR_OUTCOME_COUNTS_INVALID');
   }
   if(typeof model.policyId!=='string'||!model.policyId.trim()||typeof model.policyVersion!=='string'||!model.policyVersion
       ||!/^[a-f0-9]{64}$/i.test(model.policyConfigSha256||'')||typeof model.simulatorVersion!=='string'||!model.simulatorVersion)fail('WPR model policy/simulator identity is invalid');
   if(!Array.isArray(model.trainingInitialStateClusters)||model.trainingInitialStateClusters.length<5
+      ||!Number.isSafeInteger(model.trainingDecisiveInitialStateClusterCount)
+      ||model.trainingDecisiveInitialStateClusterCount<5
+      ||model.trainingDecisiveInitialStateClusterCount>model.trainingInitialStateClusters.length
+      ||!/^([a-f0-9]{64})$/i.test(model.trainingDecisiveInitialStateClustersSha256||'')
       ||model.trainingInitialStateClusters.some(value=>typeof value!=='string'||!value)
       ||new Set(model.trainingInitialStateClusters).size!==model.trainingInitialStateClusters.length
       ||!Array.isArray(model.trainingInitialStateHashes)||!model.trainingInitialStateHashes.length
@@ -257,6 +261,8 @@ function validateWprModel(model) {
   const core={policyId:model.policyId,policyVersion:model.policyVersion,policyConfigSha256:model.policyConfigSha256,
     simulatorVersion:model.simulatorVersion,featureNames:model.featureNames,coefficients:model.coefficients,
     outcomeTarget:model.outcomeTarget,drawTreatment:model.drawTreatment,trainingOutcomeCounts:model.trainingOutcomeCounts,
+    trainingDecisiveInitialStateClusterCount:model.trainingDecisiveInitialStateClusterCount,
+    trainingDecisiveInitialStateClustersSha256:model.trainingDecisiveInitialStateClustersSha256,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('WPR model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
@@ -471,13 +477,13 @@ function validateRollout(r) {
   if(!r.features || digest(r.features)!==r.stateFeaturesSha256) fail('WPR feature digest does not match the supplied features','SELFPLAY_FEATURE_DIGEST_MISMATCH');
 }
 function countWprOutcomes(rollouts) {
-  const counts = { totalRollouts: rollouts.length, decisiveRollouts: 0, drawRollouts: 0, allyWins: 0, enemyWins: 0 };
+  const counts = { totalRollouts: rollouts.length, decisiveRollouts: 0, drawRollouts: 0, policySideWins: 0, opponentSideWins: 0 };
   for (const row of rollouts) {
     if (row.outcome === 'draw') counts.drawRollouts++;
-    else if (row.outcome === 'ally') counts.allyWins++;
-    else if (row.outcome === 'enemy') counts.enemyWins++;
+    else if (row.outcome === 'ally') counts.policySideWins++;
+    else if (row.outcome === 'enemy') counts.opponentSideWins++;
   }
-  counts.decisiveRollouts = counts.allyWins + counts.enemyWins;
+  counts.decisiveRollouts = counts.policySideWins + counts.opponentSideWins;
   return counts;
 }
 function sigmoid(z){if(z>=0){const e=Math.exp(-z);return 1/(1+e);}const e=Math.exp(z);return e/(1+e);}
@@ -497,9 +503,15 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   if(!Array.isArray(featureNames)||!featureNames.length)fail('featureNames required');
   const trainingOutcomeCounts = countWprOutcomes(rollouts);
   const rows=rollouts.filter(r=>r.outcome!=='draw');
-  if(trainingOutcomeCounts.decisiveRollouts<20 || trainingOutcomeCounts.allyWins<1 || trainingOutcomeCounts.enemyWins<1) {
-    fail('WPR needs at least 20 decisive non-draw rollouts and both ally-win and enemy-win outcomes');
+  if(trainingOutcomeCounts.decisiveRollouts<20 || trainingOutcomeCounts.policySideWins<1 || trainingOutcomeCounts.opponentSideWins<1) {
+    fail('WPR needs at least 20 decisive non-draw rollouts and both policy-side-win and opponent-side-win outcomes');
   }
+  const trainingDecisiveInitialStateClusters = [...new Set(rows.map(row => row.initialStateCluster))].sort();
+  if (trainingDecisiveInitialStateClusters.length < 5) {
+    fail('WPR training requires at least five independent initial-state clusters with decisive non-draw outcomes');
+  }
+  const trainingDecisiveInitialStateClusterCount = trainingDecisiveInitialStateClusters.length;
+  const trainingDecisiveInitialStateClustersSha256 = digest(trainingDecisiveInitialStateClusters);
   const X=rows.map(r=>[1,...finiteVector(r.features,featureNames,'rollout.features')]);
   const y=rows.map(r=>r.outcome==='ally'?1:0), w=Array(X[0].length).fill(0);
   for(let epoch=0;epoch<epochs;epoch++){
@@ -510,9 +522,11 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const trainingRowsSha256=digest(rollouts);
   const modelCore={policyId,policyVersion,policyConfigSha256,simulatorVersion,featureNames,coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts,
+    trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,
     trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes};
   return {kind:'engine_self_play_wpr',version:5,policyId,policyVersion,policyConfigSha256,simulatorVersion,featureNames:[...featureNames],coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts:Object.freeze({...trainingOutcomeCounts}),
+    trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,
     trainingRolloutCount:rollouts.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,modelSha256:digest(modelCore)};
 }
 function predictWpr(model,features){validateWprModel(model);return sigmoid([1,...finiteVector(features,model.featureNames,'features')].reduce((s,v,i)=>s+v*model.coefficients[i],0));}
@@ -535,6 +549,10 @@ function evaluateWpr({model,rollouts}) {
   const evaluationOutcomeCounts = countWprOutcomes(rollouts);
   const rows=rollouts.filter(r=>r.outcome!=='draw').map(r=>({y:r.outcome==='ally'?1:0,p:predictWpr(model,r.features)}));
   if(!rows.length)fail('no decisive non-draw outcomes are available for binary WPR evaluation');
+  const decisiveEvaluationClusters = [...new Set(rollouts.filter(row=>row.outcome!=='draw').map(row=>row.initialStateCluster))].sort();
+  if (decisiveEvaluationClusters.length < 2) {
+    fail('WPR evaluation requires at least two independent initial-state clusters with decisive non-draw outcomes');
+  }
   const logLoss=rows.reduce((s,r)=>s-(r.y*Math.log(Math.max(1e-15,r.p))+(1-r.y)*Math.log(Math.max(1e-15,1-r.p))),0)/rows.length;
   const brier=rows.reduce((s,r)=>s+(r.y-r.p)**2,0)/rows.length;
   const accuracy=rows.filter(r=>(r.p>=.5?1:0)===r.y).length/rows.length;
@@ -546,11 +564,12 @@ function evaluateWpr({model,rollouts}) {
     metricBasis:'engine_self_play_terminal_outcomes', outcomeTarget:model.outcomeTarget, drawTreatment:model.drawTreatment,
     count:rows.length, rolloutStateCount:rollouts.length,
     decisiveOutcomeCount:evaluationOutcomeCounts.decisiveRollouts, drawCount:evaluationOutcomeCounts.drawRollouts,
-    allyWinCount:evaluationOutcomeCounts.allyWins, enemyWinCount:evaluationOutcomeCounts.enemyWins,
-    decisiveOutcomePrevalence:evaluationOutcomeCounts.allyWins/evaluationOutcomeCounts.decisiveRollouts,
+    policySideWinCount:evaluationOutcomeCounts.policySideWins, opponentSideWinCount:evaluationOutcomeCounts.opponentSideWins,
+    policySideWinPrevalence:evaluationOutcomeCounts.policySideWins/evaluationOutcomeCounts.decisiveRollouts,
     drawRate:evaluationOutcomeCounts.drawRollouts/evaluationOutcomeCounts.totalRollouts,
     evaluationOutcomeCounts:Object.freeze({...evaluationOutcomeCounts}), initialStateClusterCount:evaluationClusters.size,
-    decisiveInitialStateClusterCount:new Set(rollouts.filter(row=>row.outcome!=='draw').map(row=>row.initialStateCluster)).size,
+    decisiveInitialStateClusterCount:decisiveEvaluationClusters.length,
+    decisiveInitialStateClustersSha256:digest(decisiveEvaluationClusters),
     trainingInitialStateClusterCount:trainingClusters.size, simulatorVersion:model.simulatorVersion,
     selfPlayPairCount:new Set(rollouts.map(r=>r.pairId).filter(Boolean)).size,logLoss,brier,accuracy,auc,expectedCalibrationError:ece
   };

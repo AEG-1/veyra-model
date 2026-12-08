@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 
 const CONTINUATION = {
@@ -198,6 +199,78 @@ assert.throws(
   /ndcgK must be a positive integer/
 );
 
+function assertR273PolicyPerspectiveLabels() {
+  const savedNativeRequire = global.__nativeRequire;
+  const savedRequire = global.__require;
+  const fakeCounterfactual = {
+    SIMULATION_VERSION: 'synthetic-r273-seat-swap-test-v1',
+    hashJson: value => Learning.digest(value),
+    runEngineSelfPlayMatch({ scenario }) {
+      return {
+        row: {
+          initialStateHash: Learning.digest(scenario.initialState),
+          winnerSide: 'enemy',
+          complete: true,
+          terminal: true,
+          finalStateHash: 'f'.repeat(64),
+          simulatorVersion: 'synthetic-r273-seat-swap-test-v1'
+        },
+        trace: { decisionObservations: [], selectorAudit: {} }
+      };
+    }
+  };
+  global.__nativeRequire = require;
+  global.__require = moduleId => {
+    if (moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js') return fakeCounterfactual;
+    if (moduleId === 'training/evaluation/engine_selfplay_elo.js') return { EngineSelfPlayElo: class EngineSelfPlayElo {} };
+    if (moduleId === 'training/pipeline/engine_selfplay_learning.js') return Learning;
+    if (moduleId === 'src/strategy/strategic_value_observation.js') {
+      return { buildPublicStateValueObservation: (roster, side) => ({ perspectiveSide: side, rosterSize: roster.length }) };
+    }
+    return require(path.resolve(__dirname, '..', moduleId));
+  };
+  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+  const previousRunner = require.cache[runnerPath];
+  delete require.cache[runnerPath];
+  try {
+    const SelfPlay = require(runnerPath);
+    const policyA = { id: 'seat-swap-policy-A', version: 'v1', configSha256: '1'.repeat(64), selectAction: () => 'unused' };
+    const policyB = { id: 'seat-swap-policy-B', version: 'v1', configSha256: '2'.repeat(64), selectAction: () => 'unused' };
+    const result = SelfPlay.runSeatSwappedSelfPlayPair({
+      scenario: {
+        scenarioId: 'policy-perspective-seat-swap',
+        initialStateCluster: 'policy-perspective-root',
+        initialState: [{ id: 'ally-1', side: 'ally' }, { id: 'enemy-1', side: 'enemy' }],
+        initialActorId: 'ally-1',
+        initiativeOrder: ['ally-1', 'enemy-1'],
+        randomSeed: 17,
+        syntheticOnly: true
+      },
+      policyA,
+      policyB,
+      legalActionsProvider: () => [],
+      legalActionProviderId: 'synthetic-r273-no-action-provider',
+      legalActionProviderConfigHash: '3'.repeat(64),
+      maxPlies: 1,
+      rolloutFeatureProvider: (_observation, context) => ({ policySeatPerspective: context.policy.id === policyB.id ? 2 : 1 })
+    });
+    assert.deepEqual(result.rollouts.map(row => [row.policyId, row.outcome]), [
+      [policyA.id, 'enemy'],
+      [policyB.id, 'ally'],
+      [policyB.id, 'enemy'],
+      [policyA.id, 'ally']
+    ], 'R273 labels outcomes relative to each policy side across both seat assignments');
+  } finally {
+    delete require.cache[runnerPath];
+    if (previousRunner) require.cache[runnerPath] = previousRunner;
+    if (savedNativeRequire === undefined) delete global.__nativeRequire;
+    else global.__nativeRequire = savedNativeRequire;
+    if (savedRequire === undefined) delete global.__require;
+    else global.__require = savedRequire;
+  }
+}
+assertR273PolicyPerspectiveLabels();
+
 function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4) {
   return outcomes.map((outcome, index) => {
     const cluster = prefix + '-root-' + Math.floor(index / rowsPerRoot);
@@ -224,11 +297,13 @@ const syntheticWprModel = Learning.trainWpr({
   policyConfigSha256: 'a'.repeat(64), epochs: 50
 });
 assert.equal(syntheticWprModel.version, 5);
-assert.equal(syntheticWprModel.outcomeTarget, 'ally_win_conditional_on_non_draw');
+assert.equal(syntheticWprModel.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
 assert.equal(syntheticWprModel.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
 assert.deepEqual(syntheticWprModel.trainingOutcomeCounts, {
-  totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, allyWins: 12, enemyWins: 12
+  totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, policySideWins: 12, opponentSideWins: 12
 });
+assert.equal(syntheticWprModel.trainingDecisiveInitialStateClusterCount, 6);
+assert.match(syntheticWprModel.trainingDecisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
 assert.equal(syntheticWprModel.trainingRolloutCount, 32);
 assert.equal(Learning.validateWprModel(syntheticWprModel), true);
 
@@ -246,24 +321,52 @@ const syntheticWprEvaluation = Learning.evaluateWpr({
     'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
   ], 5)
 });
-assert.equal(syntheticWprEvaluation.outcomeTarget, 'ally_win_conditional_on_non_draw');
+assert.equal(syntheticWprEvaluation.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
 assert.equal(syntheticWprEvaluation.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
 assert.equal(syntheticWprEvaluation.rolloutStateCount, 10);
 assert.equal(syntheticWprEvaluation.count, 6);
 assert.equal(syntheticWprEvaluation.decisiveOutcomeCount, 6);
 assert.equal(syntheticWprEvaluation.drawCount, 4);
-assert.equal(syntheticWprEvaluation.allyWinCount, 3);
-assert.equal(syntheticWprEvaluation.enemyWinCount, 3);
-assert.equal(syntheticWprEvaluation.decisiveOutcomePrevalence, 0.5);
+assert.equal(syntheticWprEvaluation.policySideWinCount, 3);
+assert.equal(syntheticWprEvaluation.opponentSideWinCount, 3);
+assert.equal(syntheticWprEvaluation.policySideWinPrevalence, 0.5);
+assert.equal(syntheticWprEvaluation.decisiveInitialStateClusterCount, 2);
+assert.match(syntheticWprEvaluation.decisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
 assert.equal(syntheticWprEvaluation.drawRate, 0.4);
 assert.deepEqual(syntheticWprEvaluation.evaluationOutcomeCounts, {
-  totalRollouts: 10, decisiveRollouts: 6, drawRollouts: 4, allyWins: 3, enemyWins: 3
+  totalRollouts: 10, decisiveRollouts: 6, drawRollouts: 4, policySideWins: 3, opponentSideWins: 3
 });
 const wprEvaluator = Learning.createWprOutcomeEvaluator({
   model: syntheticWprModel, featureProvider: observation => observation
 });
-assert.equal(wprEvaluator.outcomeTarget, 'ally_win_conditional_on_non_draw');
-assert.equal(wprEvaluator.evaluate({ score: 1 }).outcomeTarget, 'ally_win_conditional_on_non_draw');
+assert.equal(wprEvaluator.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+assert.equal(wprEvaluator.evaluate({ score: 1 }).outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+
+
+const oneDecisiveTrainingRoot = makeWprRollouts('wpr-one-decisive-training-root', [
+  ...Array(10).fill('ally'), ...Array(10).fill('enemy')
+], 20);
+const drawOnlyTrainingRoots = makeWprRollouts('wpr-draw-only-training-roots', Array(4).fill('draw'), 1);
+assert.equal(new Set([...oneDecisiveTrainingRoot, ...drawOnlyTrainingRoots].map(row => row.initialStateCluster)).size, 5);
+assert.equal(new Set(oneDecisiveTrainingRoot.filter(row => row.outcome !== 'draw').map(row => row.initialStateCluster)).size, 1);
+assert.throws(() => Learning.trainWpr({
+  rollouts: [...oneDecisiveTrainingRoot, ...drawOnlyTrainingRoots],
+  featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy',
+  policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64),
+  epochs: 10
+}), /at least five independent initial-state clusters with decisive non-draw outcomes/);
+
+const oneDecisiveEvaluationRoot = makeWprRollouts('wpr-one-decisive-evaluation-root', ['ally', 'enemy'], 2);
+const drawOnlyEvaluationRoot = makeWprRollouts('wpr-draw-only-evaluation-root', ['draw'], 1);
+assert.equal(new Set([...oneDecisiveEvaluationRoot, ...drawOnlyEvaluationRoot].map(row => row.initialStateCluster)).size, 2);
+assert.equal(new Set([...oneDecisiveEvaluationRoot, ...drawOnlyEvaluationRoot]
+  .filter(row => row.outcome !== 'draw').map(row => row.initialStateCluster)).size, 1);
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: [...oneDecisiveEvaluationRoot, ...drawOnlyEvaluationRoot]
+}), /at least two independent initial-state clusters with decisive non-draw outcomes/);
 
 const tamperedWprModel = {
   ...syntheticWprModel,
