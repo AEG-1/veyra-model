@@ -30,7 +30,7 @@ function battlePayload(overrides = {}) {
     },
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
-      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100 } } },
+      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
       enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100 } } }
     },
     last_log_id: 12,
@@ -83,6 +83,18 @@ async function main() {
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.maxHP, 100);
   assert.equal(bridgedActor.class, 'Warrior');
+  const absentProfilePayload = battlePayload();
+  delete absentProfilePayload.teams.ally.players_by_num['1'].hp_max;
+  delete absentProfilePayload.teams.ally.players_by_num['1'].role;
+  const absentProfile = R244.buildGameClientNativeEngineInputResearch244({
+    payload: absentProfilePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const absentProfileActor = absentProfile.roster.find(unit => unit.id === absentProfile.actorId);
+  assert.equal(absentProfileActor.sourceFieldStates.hp_max, 'absent');
+  assert.equal(Object.hasOwn(absentProfileActor, 'maxHP'), false,
+    'an absent HP maximum must remain unknown rather than being fabricated');
+  assert.equal(Object.hasOwn(absentProfileActor, 'class'), false,
+    'an absent advanced class and role must not produce a class label');
   assert.equal(bridged.nativeIdToBattleKey[bridged.actorId], 'ally:1');
   assert.equal(Object.getPrototypeOf(bridged.nativeIdToBattleKey), null);
   assert.equal(Object.hasOwn(bridgedActor, 'tokensMax'), false,
