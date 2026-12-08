@@ -73,4 +73,41 @@ def root_entries(d: dict) -> list[tuple[str, Any]]:
 
 def root_token(v: Any) -> str | int | None:
     if isinstance(v, str) and v.strip(): return v
-    if isinstance(v, int)
+    if isinstance(v, int) and not isinstance(v, bool) and v > 0: return v
+    return None
+
+class UF:
+    def __init__(self): self.p = {}; self.rank = {}
+    def add(self, x):
+        if x not in self.p: self.p[x] = x; self.rank[x] = 0
+    def find(self, x):
+        self.add(x)
+        if self.p[x] != x: self.p[x] = self.find(self.p[x])
+        return self.p[x]
+    def union(self, a, b):
+        a, b = self.find(a), self.find(b)
+        if a == b: return
+        if self.rank[a] < self.rank[b]: a, b = b, a
+        self.p[b] = a
+        if self.rank[a] == self.rank[b]: self.rank[a] += 1
+
+def four_way(sizes: list[int]) -> dict:
+    bins = [0, 0, 0, 0]
+    for n in sorted(sizes, reverse=True):
+        i = min(range(4), key=lambda j: (bins[j], j)); bins[i] += n
+    return {"four_nonempty_groups_possible": len(sizes) >= 4,
+            "candidate_group_match_counts": bins if len(sizes) >= 4 else None,
+            "balance_is_not_qualification_evidence": True}
+
+def aggregate_wpr_readiness(matches: Iterable[dict], turns: Iterable[dict], raw: Iterable[dict]) -> dict:
+    # Summary rows and duplicate/contradictory labels.
+    n_match = missing_match = dup_match = root_rows = root_conflicts = 0
+    mids, summaries, labels = set(), {}, defaultdict(lambda: defaultdict(set))
+    result_states, winner_states, myside_states, ended_states = Counter(), Counter(), Counter(), Counter()
+    first_seen_states, ended_at_states, mykeys = Counter(), Counter(), set()
+    root_by_match, root_paths, root_states = defaultdict(set), Counter(), Counter()
+    for record in matches:
+        n_match += 1; d = data(record, "match"); m = mid(d)
+        r = result_label(d.get("result"), "result" in d); w = state(d, "winner")
+        ms = side(d.get("mySide"), "mySide" in d, draws=False); e = state(d, "ended")
+        result_states[r] += 1; winner_states[w] += 1; myside_states[ms] += 1; ended_states[e] += 1
