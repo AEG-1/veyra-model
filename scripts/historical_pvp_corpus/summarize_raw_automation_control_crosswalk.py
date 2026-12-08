@@ -17,7 +17,6 @@ SOURCE_RUN_ID = 47816824681
 COVERAGE_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
 SOURCE_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 RAW_ROWS = 42_296
-EXPECTED_CONTEXT_ROWS = {"player": 56, "spectator": 42_240}
 SIDE_LABELS = {"ally", "enemy", "spectator"}
 CONTROL_PATHS = {
     "autoPlay": "d.state.match.auto_play",
@@ -26,13 +25,6 @@ CONTROL_PATHS = {
     "soloControlMode": "d.state.match.solo_control_mode",
     "caravanAutoPlay": "d.state.me.caravan_auto_play",
     "fullyPlayerControlled": "d.state.match.fully_player_controlled",
-}
-VIEWER_PATHS = {
-    "isSpectator": "d.state.viewer.is_spectator",
-    "isPartyLeader": "d.state.viewer.is_party_leader",
-    "canAct": "d.state.viewer.can_act",
-    "canToggleAuto": "d.state.viewer.can_toggle_auto",
-    "side": "d.state.viewer.side",
 }
 
 
