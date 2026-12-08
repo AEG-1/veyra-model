@@ -295,6 +295,96 @@ async function main() {
   assert.equal(explicitInputResult.dealt, 20);
   assert.equal(explicitInput.hp, 80);
 
+  // Shield bypass is a privileged boolean option, not a truthy/falsy
+  // value. Invalid own values and inherited flags must fail before any HP,
+  // aggregate shield or source-owned layer mutation.
+  const invalidShieldBypassValues = [
+    null, undefined, 'false', 'true', '', 0, 1, {}, [], NaN, Infinity, -Infinity
+  ];
+  for (const [index, value] of invalidShieldBypassValues.entries()) {
+    const target = makeCombatant('invalid-shield-bypass-' + index, {
+      hp: 100,
+      maxHP: 100,
+      shield: 10,
+      oathShieldLayer: { remaining: 10, capacity: 20, turnsRemaining: 1 }
+    });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyDamage(target, 10, { ignoreShield: value }),
+      error => error.code === 'STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID'
+    );
+    assert.deepEqual(target, before,
+      'invalid shield-bypass options must fail before HP or shield mutation');
+  }
+
+  const inheritedBypassTarget = makeCombatant('inherited-shield-bypass', {
+    hp: 100,
+    maxHP: 100,
+    shield: 10
+  });
+  const inheritedBypassBefore = structuredClone(inheritedBypassTarget);
+  const inheritedBypassOptions = Object.create({ ignoreShield: true });
+  assert.throws(
+    () => api.effects.applyDamage(inheritedBypassTarget, 10, inheritedBypassOptions),
+    error => error.code === 'STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID'
+  );
+  assert.deepEqual(inheritedBypassTarget, inheritedBypassBefore,
+    'inherited shield-bypass flags cannot bypass shield or mutate the target');
+
+  const accessorBypassTarget = makeCombatant('accessor-shield-bypass', {
+    hp: 100,
+    maxHP: 100,
+    shield: 10
+  });
+  const accessorBypassBefore = structuredClone(accessorBypassTarget);
+  const accessorBypassOptions = {};
+  Object.defineProperty(accessorBypassOptions, 'ignoreShield', { get: () => true });
+  assert.throws(
+    () => api.effects.applyDamage(accessorBypassTarget, 10, accessorBypassOptions),
+    error => error.code === 'STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID'
+  );
+  assert.deepEqual(accessorBypassTarget, accessorBypassBefore,
+    'accessor shield-bypass flags cannot bypass shield or mutate the target');
+
+  const explicitFalseBypass = makeCombatant('explicit-false-shield-bypass', {
+    hp: 100,
+    maxHP: 100,
+    shield: 10,
+    oathShieldLayer: { remaining: 10, capacity: 20, turnsRemaining: 1 }
+  });
+  const explicitFalseResult = api.effects.applyDamage(explicitFalseBypass, 10, { ignoreShield: false });
+  assert.equal(explicitFalseResult.blocked, 10);
+  assert.equal(explicitFalseResult.dealt, 0);
+  assert.equal(explicitFalseBypass.hp, 100);
+  assert.equal(explicitFalseBypass.shield, 0);
+
+  // The logged raw-input wrapper must not turn a malformed or inherited flag
+  // into an own truthy value before reaching applyDamage().
+  for (const options of [
+    { damageInput: 10, ignoreShield: 'false' },
+    Object.assign(Object.create({ ignoreShield: true }), { damageInput: 10 })
+  ]) {
+    const target = makeCombatant('invalid-logged-shield-bypass-' + (options.ignoreShield || 'inherited'), {
+      hp: 100,
+      maxHP: 100,
+      shield: 10
+    });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedDamage(target, options),
+      error => error.code === 'STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID'
+    );
+    assert.deepEqual(target, before,
+      'logged damage cannot coerce or inherit shield-bypass options');
+  }
+
+  assert.throws(
+    () => api.effects.applyLoggedDamage(makeCombatant('pair-shield-bypass'), {
+      blocked: 0, dealt: 10, ignoreShield: true
+    }),
+    error => error.code === 'STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS'
+  );
+
   assert.throws(
     () => api.effects.applyDamage(makeCombatant('bad-damage'), -1),
     /finite and non-negative/
