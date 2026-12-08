@@ -84,3 +84,8 @@ The historical 192-leaf formula inventory has been refined for a bounded 43-fiel
 ## Per-path damage-resolution formula support
 
 A second bounded support classification now covers the 31 historical formula leaves mapped by R246 `RESOLUTION_FIELDS`. All 31 are directly projected as current attack-response observations; the Engine provides direct calculator inputs for 12, stage-output analogues for two, critical trigger/resolver and damage-transaction paths for 12, and five fields remain ambiguous or without a direct calculator mapping. This does not establish historical arithmetic or event parity. See [the 31-field resolution-stage support crosswalk](PLAN07_FORMULA_RESOLUTION_SUPPORT.md).
+
+
+## Historical armor-penetration support boundary
+
+The six armor-penetration formula leaves have partial current-code analogues: three per-channel ignored diagnostics from `armorChannels()`, a scalar `effectivePenetration()` result candidate, a candidate Back Stab base input, and one true-critical penetration field with no current consumer. The Engine returns the computed defender channel decomposition as diagnostics but passes the unmodified defender profile into `exchangeBase()`; the scalar penetration parameter currently affects the retaliation branch of `deterministicDamage()`, not target-side damage. This may be a model boundary or a missing target-side rule; no source-linked evidence currently supports changing it. See [the six-field armor-penetration crosswalk](PLAN07_ARMOR_PENETRATION_SUPPORT.md).
