@@ -28,7 +28,7 @@ The three equal marginal counts do **not** prove that these leaves co-occur on t
 
 `manaShieldAmount(coreAttackUsed, rate, flatBonus = 1)`
 
-It requires actual finite nonnegative numeric values for `coreAttackUsed`, `rate`, and the optional `flatBonus` (default remains `1`). Booleans, numeric strings, null/undefined supplied as arguments, negatives, NaN, infinities, and non-finite computed results are rejected with `STRATEGY_MANA_SHIELD_INPUT_INVALID` before `activateManaShield()` can mutate the aggregate shield or owned layer. Valid zero inputs remain supported. It returns:
+It requires actual finite nonnegative numeric values for `coreAttackUsed`, `rate`, and the optional `flatBonus` (default remains `1`). Booleans, numeric strings, `null`, omitted/undefined required operands, negatives, NaN, infinities, and non-finite computed results are rejected with `STRATEGY_MANA_SHIELD_INPUT_INVALID` before `activateManaShield()` can mutate the aggregate shield or owned layer. Omitting `flatBonus` or passing `undefined` retains its explicit default of `1`. Valid zero inputs remain supported. It returns:
 
 `coreAttackUsed × rate + flatBonus`
 
