@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -301,6 +300,7 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
             "source_head_sha": PINNED_SOURCE_HEAD_SHA,
             "source_archive_sha256": PINNED_ARCHIVE_SHA256,
             "parser_manifest_sha256": manifest_sha256,
+            "analysis_code_sha256": sha256_file(Path(__file__)),
             "family_files": source_files,
         },
         "families": families,
