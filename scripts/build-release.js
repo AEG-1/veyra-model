@@ -119,6 +119,28 @@ function hasSanitizedBlockedRequestSummary(evidence, summary) {
   return summarizedCount === summary?.blockedRequestCount;
 }
 
+function hasApprovedPreAuthLobbyProbe(probe) {
+  if (!isRecord(probe)) return false;
+  const status = probe.httpStatus;
+  const httpSuccess = Number.isInteger(status) && status >= 200 && status < 300;
+  const anonymousDenied = status === 401 || status === 403;
+  if (!httpSuccess && !anonymousDenied) return false;
+  return probe.attempted === true
+    && probe.inspectionCompleted === true
+    && probe.navigationCompleted === true
+    && probe.requestedPageKind === 'pvp_lobby'
+    && probe.httpStatusClass === (httpSuccess ? '2xx' : '4xx')
+    && probe.httpSuccess === httpSuccess
+    && probe.finalPageKind === (httpSuccess ? 'pvp_lobby' : 'other')
+    && probe.contentTypeCategory === 'html'
+    && probe.redirectPresent === false
+    && probe.redirectTargetCategory === null
+    && probe.redirectTargetSameOrigin === null
+    && probe.redirectTargetSecure === null
+    && probe.redirectedToSignIn === false
+    && probe.continueToAuthentication === true;
+}
+
 function hasApprovedReadOnlySecuritySummary(summary, evidence) {
   return isRecord(summary)
     && READ_ONLY_SECURITY_COUNTERS.every(field =>
@@ -146,6 +168,7 @@ function hasEquivalentReadOnlyCaptureEvidence(evidence) {
     && hasSuccessfulCapturePages(evidence)
     && hasExternalScriptFingerprints(evidence)
     && hasSanitizedStateShapes(evidence)
+    && hasApprovedPreAuthLobbyProbe(evidence.preAuthLobbyProbe)
     && hasApprovedReadOnlySecuritySummary(evidence.securitySummary, evidence)
     && hasSafeRetainedDataFlags(evidence.retainedData);
 }
