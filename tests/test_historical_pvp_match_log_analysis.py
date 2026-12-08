@@ -213,7 +213,7 @@ class MatchLogAnalysisTests(unittest.TestCase):
         detail = coverage["details_kind"]
         shape = coverage["details_field_shape"]
 
-        self.assertEqual(result["schema"], "veyra.historical_pvp_match_log_analysis.v2")
+        self.assertEqual(result["schema"], "veyra.historical_pvp_match_log_analysis.v3")
         self.assertEqual(top["denominator"], 11)
         self.assertEqual(top["state_counts"], {
             "empty_string": 1,
