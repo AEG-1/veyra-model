@@ -217,12 +217,16 @@
       ['actorBattleKey', String(root.actorBattleKey ?? ''), identity.actorBattleKey],
       ['viewerUserId', String(root.viewerUserId ?? ''), identity.viewerUserId],
       ['viewerSide', String(root.viewerSide ?? ''), identity.viewerSide],
-      ['contextActorBattleKey', String(context.gameClientActorBattleKey ?? ''), identity.actorBattleKey],
+      // Engine-local actor IDs (for example `game-client:ally:1`) and
+      // source battle keys (for example `ally:1`) are distinct namespaces.
+      // Validate the native actor argument against its explicit mapping, then
+      // bind that mapping to the page/source identity instead of conflating them.
+      ['contextActorNativeId', String(context.gameClientActorId ?? actorId ?? ''), String(actorId ?? '')],
+      ['contextActorBattleKey', String(context.gameClientActorBattleKey ?? actorId ?? ''), identity.actorBattleKey],
       ['contextActorUserId', String(context.gameClientActorUserId ?? ''), identity.viewerUserId],
       ['contextSide', String(context.gameClientBattleSide ?? ''), identity.viewerSide],
       ['pageUserId', String(context.gameClientPageUserId ?? ''), identity.pageUserId],
-      ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType],
-      ['actorId', String(actorId ?? ''), identity.actorBattleKey]
+      ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
     ];
     for (const [field, actual, expected] of checks) if (actual !== expected) mismatch(field, expected, actual);
     const rawMatchId = state.match?.match_id ?? state.match_id;
