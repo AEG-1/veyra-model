@@ -153,14 +153,15 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context }) {
   if (!['ally', 'enemy'].includes(side) || !isRecord(payload)) {
     fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING', 'current-viewer state payload and explicit ally/enemy side are required');
   }
+  const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
   if (String(context.gameClientActorId ?? '') !== actorId
-      || String(context.gameClientActorBattleKey ?? '') !== actorId
+      || !mappedActorBattleKey.trim()
       || context.gameClientPageUserId == null
       || String(context.gameClientActorUserId ?? '') === '') {
-    fail('R385_AVAILABILITY_ACTOR_MAPPING_MISMATCH', 'actor ID, account ID, and page battle-key mappings must be explicit and actor-bound', {
+    fail('R385_AVAILABILITY_ACTOR_MAPPING_MISMATCH', 'native actor ID, source battle key, account ID and page user ID must be explicit', {
       actorId,
       mappedActorId: context.gameClientActorId ?? null,
-      mappedBattleKey: context.gameClientActorBattleKey ?? null
+      mappedBattleKey: mappedActorBattleKey || null
     });
   }
   const normalized = stateAdapter244.normalizeGameClientBattleState(payload, {
@@ -171,7 +172,7 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context }) {
     isSoloBattle: context.gameClientIsSoloBattle
   });
   if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true
-      || normalized.turn.key !== actorId || normalized.turn.side !== side
+      || normalized.turn.key !== mappedActorBattleKey || normalized.turn.side !== side
       || String(normalized.me.userId) !== String(context.gameClientActorUserId)
       || String(normalized.me.userId) !== String(context.gameClientPageUserId)
       || String(actor.side) !== side || actor.alive !== true) {
@@ -181,7 +182,7 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context }) {
         currentViewer: normalized.decision.isViewerTurn, viewerAlive: normalized.me.alive
       });
   }
-  const viewerUnit = normalized.teams[side].find(unit => unit.key === actorId);
+  const viewerUnit = normalized.teams[side].find(unit => unit.key === mappedActorBattleKey);
   if (!viewerUnit) {
     fail('R385_AVAILABILITY_VIEWER_UNIT_MISSING', 'current turn unit must exist in the same-response side roster');
   }
