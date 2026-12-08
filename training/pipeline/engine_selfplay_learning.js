@@ -297,7 +297,7 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
   const candidateSetScopeCounts = {};
   const candidateCounts = [];
   let incompleteCandidateSetStateCount=0;
-  let globalOptimalEvaluationClusterCount=0;
+  const globalOptimalEvaluationClusters=new Set();
   for(const row of rows){
     validateActionState(row,featureNames,model.candidateSetMode);
     if(trainingClusters.has(row.initialStateCluster)) fail(`evaluation cluster overlaps action-value training data: ${row.initialStateCluster}`,'SELFPLAY_EVALUATION_LEAKAGE');
@@ -316,7 +316,7 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
       incompleteCandidateSetStateCount++;
       continue;
     }
-    globalOptimalEvaluationClusterCount++;
+    globalOptimalEvaluationClusters.add(row.initialStateCluster);
     candidateCounts.push(row.actions.length);
     const legalActionIds = new Set(row.actions.map(action => action.actionId));
     const ranked=row.actions.map(a=>({id:a.actionId,predicted:predictActionValue(model,a.features),truth:a.meanUtility,scenarioUtilities:a.scenarioUtilities}));
@@ -381,7 +381,7 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
     stateCount:comparisons,
     rowsEvaluated,
     evaluationInitialStateClusterCount:evaluationClusters.size,
-    globalOptimalEvaluationInitialStateClusterCount:new Set(stateResults.map(row=>rows.find(candidate=>candidate.stateHash===row.stateHash)?.initialStateCluster).filter(Boolean)).size,
+    globalOptimalEvaluationInitialStateClusterCount:globalOptimalEvaluationClusters.size,
     trainingInitialStateClusterCount:trainingClusters.size,
     simulatorVersion:model.simulatorVersion,
     top1OptimalActionRate:p,
@@ -410,7 +410,7 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
       completeRows:rowsEvaluated-incompleteCandidateSetStateCount,
       incompleteRows:incompleteCandidateSetStateCount,
       rate:legalCandidateSetCoverageRate,
-      scopeCounts:candidateSetScopeCounts,
+      scopeCounts:Object.fromEntries(Object.entries(candidateSetScopeCounts).sort((left,right)=>left[0].localeCompare(right[0]))),
       legalCandidateCount:{minimum:candidateCounts.length?Math.min(...candidateCounts):null,
         maximum:candidateCounts.length?Math.max(...candidateCounts):null,
         mean:candidateCounts.length?candidateCounts.reduce((sum,value)=>sum+value,0)/candidateCounts.length:null}
