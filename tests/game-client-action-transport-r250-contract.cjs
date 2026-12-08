@@ -159,6 +159,24 @@ async function main() {
       < runnerSource.indexOf('transport.submit({'),
     'the hard release lock must remain ahead of any transport submission');
 
+  // Inspect the public direct-submit closure without opening the production
+  // release lock or executing an action request. The request cursor must be
+  // passed explicitly into the shared validator before the first POST.
+  const directTransport = R245.createGameClientActionTransportResearch245({
+    fetchImpl: async () => { throw new Error('unexpected network request in contract test'); }
+  });
+  const directSubmitSource = directTransport.submit.toString();
+  assert.ok(directSubmitSource.includes('sinceLogId = null'),
+    'direct submit must expose the original GET cursor as an explicit argument');
+  const directCursorResolverOffset = directSubmitSource.indexOf(
+    'resolveSubmissionCursorPairResearch245({ payload, sinceLogId, lastLogId })'
+  );
+  const directActionRequestOffset = directSubmitSource.indexOf('fetchImpl(api.action,');
+  assert.ok(directCursorResolverOffset >= 0,
+    'direct submit must pass its sinceLogId argument to the shared cursor-pair validator');
+  assert.ok(directActionRequestOffset > directCursorResolverOffset,
+    'direct submit must validate request-cursor provenance before any action POST');
+
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
   assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
