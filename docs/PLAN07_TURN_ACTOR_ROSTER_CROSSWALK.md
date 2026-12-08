@@ -82,7 +82,6 @@ Although `d.matchId` is present across logs, turns, raw and match summaries, the
 - `tests/game-client-action-transport-r250-contract.cjs` uses synthetic battle payloads to test strict actor-state booleans, exact turn-user identity, side and match identity, team-leader handling, malformed optional viewer flags, target side/life checks, cursor-gap blocking, and the production POST lock. It does not replay historical turns or prove server-side acceptance.
 - `tests/offline-scheduler-bound-root-r511.cjs` checks explicit actor/root/phase/cycle binding and the full-roster digest on a Tier 1 synthetic fixture. The receipt explicitly keeps root admission, Tier 0 and qualification disabled.
 - `tests/offline-actor-loadout-manifest-r510.cjs` validates actor-bound synthetic loadout assumptions; it does not authenticate a real player inventory.
-- `tests/offline-scheduler-bound-root-r511.cjs` and the R250 transport contract are regression evidence for their declared assumptions, not historical parity tests.
 
 ## Disposition and next evidence
 
