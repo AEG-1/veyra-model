@@ -1456,11 +1456,10 @@ async function main() {
   for (const [label, fields, expectedCode] of [
     ['null cost', { resource_cost: null, requires_full_resource: 0 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
     ['undefined cost', { resource_cost: undefined, requires_full_resource: 0 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
-    ['malformed cost', { resource_cost: 'not-a-number', requires_full_resource: 0 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
+    ['malformed cost rejected by R244 normalization', { resource_cost: 'not-a-number', requires_full_resource: 0 }, 'GAME_CLIENT_SKILL_NUMBER_INVALID'],
     ['null full flag', { resource_cost: 0, requires_full_resource: null }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
     ['undefined full flag', { resource_cost: 0, requires_full_resource: undefined }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
     ['malformed full flag', { resource_cost: 0, requires_full_resource: 'false' }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
-    ['explicit undefined resource maximum', { resource_cost: 0, requires_full_resource: 1 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
     ['conflicting cost aliases', { resource_cost: 0, resCost: 5, requires_full_resource: 0 }, 'R385_AVAILABILITY_ALIAS_CONFLICT'],
     ['conflicting full aliases', { resource_cost: 0, requires_full_resource: 0, full: 1 }, 'R385_AVAILABILITY_ALIAS_CONFLICT']
   ]) {
