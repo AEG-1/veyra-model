@@ -1059,8 +1059,10 @@ function createGameClientAutoPlayerResearch245({
 } = {}) {
   const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
-  if (!transport || typeof transport.submit !== 'function' || typeof transport.readBattleState !== 'function') {
-    throw new TypeError('transport must expose submit() and readBattleState()');
+  if (!transport || typeof transport.submit !== 'function'
+      || typeof transport.readBattleState !== 'function'
+      || typeof transport.reconcileFreshState !== 'function') {
+    throw new TypeError('transport must expose submit(), readBattleState() and reconcileFreshState()');
   }
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
     throw new RangeError('pollIntervalMs must be an integer between 250 and 10000');
@@ -1092,9 +1094,36 @@ function createGameClientAutoPlayerResearch245({
       lastLogId = Math.max(requestedSinceLogId, responseLastLogId);
       observedTurnNo = turnNo;
       if (blockedTurnNo != null && blockedTurnNo !== turnNo) blockedTurnNo = null;
-      transport.reconcileFreshState?.(payload, {
+      const reconciliation = transport.reconcileFreshState(payload, {
         pageUserId, myBattleSide, matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
       });
+      // The R459 ledger is authoritative for whether a previous accepted,
+      // rejected or ambiguous POST has been reconciled. Do not evaluate another
+      // action while that same-turn outcome is unresolved or fresh evidence is
+      // insufficient to clear it.
+      const reconciliationStatus = !reconciliation || typeof reconciliation !== 'object'
+        || typeof reconciliation.reconciliationBlocked !== 'boolean'
+        ? 'reconciliation_blocked'
+        : reconciliation.unknownOutcomeTurnNo === turnNo
+          ? 'outcome_unknown_requires_fresh_state'
+          : reconciliation.acceptedTurnNo === turnNo
+            ? 'already_accepted_this_turn'
+            : reconciliation.rejectedTurnNo === turnNo
+              ? 'server_rejected_this_turn'
+              : reconciliation.reconciliationBlocked === true ? 'reconciliation_blocked' : null;
+      if (reconciliationStatus) {
+        const result = {
+          status: reconciliationStatus,
+          matchId: String(resolvedMatchId),
+          turnNo,
+          reconciliation
+        };
+        lastResult = result;
+        lastError = null;
+        blockedTurnNo = turnNo;
+        try { onResult(result); } catch (_) { /* observer errors must not break the loop */ }
+        return;
+      }
       if (blockedTurnNo === turnNo) {
         return;
       }
@@ -1105,7 +1134,8 @@ function createGameClientAutoPlayerResearch245({
       });
       lastResult = result;
       lastError = null;
-      if (result.status === 'rejected' || result.status === 'server_rejected_this_turn'
+      if (result.status === 'accepted' || result.status === 'ambiguous' || result.status === 'rejected'
+          || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
           || result.status === 'reconciliation_blocked' || result.status === 'already_pending'
           || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only') {
