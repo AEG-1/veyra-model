@@ -91,6 +91,23 @@ async function main() {
   assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent');
   assert.equal(Object.hasOwn(bridgedActor, 'username'), false,
     'account display names never enter the Engine roster');
+  const provenancePayload = battlePayload();
+  provenancePayload.me.tokens = 0;
+  provenancePayload.teams.ally.players_by_num['1'].tokens = 0;
+  provenancePayload.teams.ally.players_by_num['1'].shield = null;
+  delete provenancePayload.teams.ally.players_by_num['1'].advanced_resource;
+  const provenanceBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: provenancePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const provenanceActor = provenanceBridge.roster.find(unit => unit.id === provenanceBridge.actorId);
+  assert.equal(provenanceActor.tokens, 0,
+    'explicit numeric zero remains a known source value');
+  assert.equal(provenanceActor.sourceFieldStates.shield, 'null');
+  assert.equal(provenanceActor.shield, null,
+    'explicit null remains distinct from absent shield');
+  assert.equal(provenanceActor.sourceFieldStates.advanced_resource, 'absent');
+  assert.equal(Object.hasOwn(provenanceActor, 'resource'), false,
+    'absent resource remains absent instead of becoming zero');
   identityError(() => R244.buildGameClientNativeEngineInputResearch244({
     payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');
