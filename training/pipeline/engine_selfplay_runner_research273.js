@@ -57,6 +57,124 @@ function restorePolicyRuntimeStates(snapshots) {
 function policyKey(policy) {
   return `${policy.id}@${policy.version}:${policy.configSha256}`;
 }
+
+function validateDecisionBaselinePolicies(policies = []) {
+  if (!Array.isArray(policies)) throw new TypeError('decisionBaselinePolicies must be an array');
+  const identities = new Set();
+  return policies.map((baseline, index) => {
+    if (!baseline || typeof baseline !== 'object' || Array.isArray(baseline)) {
+      throw new TypeError(`decisionBaselinePolicies[${index}] must be a descriptor`);
+    }
+    const descriptor = {
+      id: requireText(baseline.id, `decisionBaselinePolicies[${index}].id`),
+      version: requireText(baseline.version, `decisionBaselinePolicies[${index}].version`),
+      configSha256: requireDigest(baseline.configSha256, `decisionBaselinePolicies[${index}].configSha256`),
+      createPolicy: baseline.createPolicy
+    };
+    if (typeof descriptor.createPolicy !== 'function') {
+      throw new TypeError(`decisionBaselinePolicies[${index}].createPolicy must be a factory`);
+    }
+    const key = policyKey(descriptor);
+    if (identities.has(key)) throw new Error(`duplicate decision baseline identity: ${descriptor.id}`);
+    identities.add(key);
+    return Object.freeze(descriptor);
+  });
+}
+
+function selectDecisionBaselineActions({ policies = [], selectorInput, actionIdByHandle } = {}) {
+  const baselines = validateDecisionBaselinePolicies(policies);
+  if (!selectorInput || typeof selectorInput !== 'object' || !selectorInput.observation
+      || !Array.isArray(selectorInput.candidates) || !selectorInput.candidates.length) {
+    throw new TypeError('decision baseline selection requires the exact actor-observable root candidates');
+  }
+  if (!(actionIdByHandle instanceof Map) || actionIdByHandle.size !== selectorInput.candidates.length) {
+    throw new TypeError('decision baseline handle mapping must cover the exact root candidate list');
+  }
+  const seenHandles = new Set();
+  for (const candidate of selectorInput.candidates) {
+    if (typeof candidate?.handle !== 'string' || !actionIdByHandle.has(candidate.handle)
+        || seenHandles.has(candidate.handle)) {
+      throw new Error('decision baseline candidate handles must be unique and mapped to oracle action identities');
+    }
+    seenHandles.add(candidate.handle);
+  }
+  return baselines.map(expected => {
+    // A new policy instance is created for each decision root so stateful R376
+    // rotation and R377 hybrid components cannot leak between evaluation roots.
+    const policy = expected.createPolicy();
+    const actual = policyDescriptor(policy, `decision baseline ${expected.id}`);
+    if (actual.id !== expected.id || actual.version !== expected.version
+        || actual.configSha256 !== expected.configSha256) {
+      const error = new Error(`decision baseline factory identity mismatch for ${expected.id}`);
+      error.code = 'SELFPLAY_BASELINE_POLICY_IDENTITY_MISMATCH';
+      throw error;
+    }
+    let status = 'selection_failed';
+    let selectedActionId = null;
+    let failureCode = null;
+    try {
+      const selectedHandle = actual.selectAction(clone(selectorInput));
+      if (selectedHandle && typeof selectedHandle.then === 'function') {
+        status = 'async_not_supported';
+        failureCode = 'BASELINE_ASYNC_SELECTOR_NOT_SUPPORTED';
+      } else if (typeof selectedHandle !== 'string') {
+        status = 'invalid_selection';
+        failureCode = 'BASELINE_SELECTOR_HANDLE_INVALID';
+      } else if (!actionIdByHandle.has(selectedHandle)) {
+        status = 'out_of_set';
+        failureCode = 'BASELINE_SELECTOR_OUTSIDE_CURRENT_CANDIDATES';
+      } else {
+        status = 'selected';
+        selectedActionId = actionIdByHandle.get(selectedHandle);
+      }
+    } catch (error) {
+      // R377 exposes the rejected structural handle on its explicit out-of-set
+      // error; count it without serializing the handle or error text.
+      if (error?.code === 'R377_HYBRID_SELECTION_OUTSIDE_CANDIDATES'
+          && typeof error.selectedHandle === 'string'
+          && !actionIdByHandle.has(error.selectedHandle)) {
+        status = 'out_of_set';
+        failureCode = 'BASELINE_SELECTOR_OUTSIDE_CURRENT_CANDIDATES';
+      } else {
+        status = 'selection_failed';
+        failureCode = typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code)
+          ? error.code : 'BASELINE_SELECTION_FAILED';
+      }
+    }
+    return {
+      policyId: expected.id,
+      policyVersion: expected.version,
+      policyConfigSha256: expected.configSha256,
+      status,
+      selectedActionId,
+      failureCode
+    };
+  });
+}
+
+function actionSetDisposition(rootActionSet) {
+  const coverage = rootActionSet?.coverage || {};
+  const unresolvedSkills = Array.isArray(coverage.unresolvedSkills) ? coverage.unresolvedSkills : [];
+  const unresolvedNativeActions = Array.isArray(coverage.unresolvedNativeActions) ? coverage.unresolvedNativeActions : [];
+  const partiallyRestrictedSkills = Array.isArray(coverage.partiallyRestrictedSkills) ? coverage.partiallyRestrictedSkills : [];
+  const unresolvedGateCount = Number(coverage.unresolvedAvailabilityGateCount ?? 0);
+  const complete = rootActionSet?.completeUnderProviderContract === true
+    && coverage.actionSetCompleteness === 'complete'
+    && unresolvedGateCount === 0
+    && unresolvedSkills.length === 0
+    && unresolvedNativeActions.length === 0
+    && partiallyRestrictedSkills.length === 0;
+  const scope = complete ? 'complete_catalog_action_set'
+    : (unresolvedSkills.length && unresolvedNativeActions.length
+      ? 'known_candidates_with_unresolved_attack_and_native_action_exclusions'
+      : unresolvedNativeActions.length ? 'known_candidates_with_unresolved_native_action_exclusions'
+        : unresolvedSkills.length && partiallyRestrictedSkills.length
+          ? 'known_candidates_with_unresolved_and_client_restricted_skill_exclusions'
+          : unresolvedSkills.length ? 'known_candidates_with_unresolved_skill_exclusions'
+            : partiallyRestrictedSkills.length ? 'known_candidates_with_client_restricted_skill_exclusions'
+              : 'provider_complete_but_global_catalog_completeness_unproven');
+  return { candidateSetComplete: complete, candidateSetScope: scope };
+}
 function scenarioIdentitySha256(scenario) {
   if (!scenario || typeof scenario !== 'object' || Array.isArray(scenario)) throw new TypeError('scenario is required for scenario identity');
   if (!Array.isArray(scenario.initialState) || !Array.isArray(scenario.initiativeOrder)) throw new TypeError('scenario identity requires initialState and initiativeOrder');
@@ -502,7 +620,8 @@ function generateActionValueRows({
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderId = null,
-  chaosOwnerStartProviderConfigHash = null
+  chaosOwnerStartProviderConfigHash = null,
+  decisionBaselinePolicies = []
 } = {}) {
   if (!Array.isArray(scenarios) || scenarios.length < 2) throw new TypeError('at least two paired decision scenarios are required');
   if (typeof actionFeatureProvider !== 'function') throw new TypeError('actor-observable actionFeatureProvider is required');
@@ -512,6 +631,7 @@ function generateActionValueRows({
   requireText(actorObservablePolicyId, 'actorObservablePolicyId');
   requireText(actorObservablePolicyVersion, 'actorObservablePolicyVersion');
   requireDigest(actorObservablePolicyConfigHash, 'actorObservablePolicyConfigHash');
+  const baselineDescriptors = validateDecisionBaselinePolicies(decisionBaselinePolicies);
   const stateGroups = new Map();
   for (const scenario of scenarios) {
     const stateHash = Counterfactual.hashJson(scenario.initialState);
@@ -561,6 +681,13 @@ function generateActionValueRows({
         ply: 0
       });
       const candidateKeys = new Set(firstDecision.rankedActions.map(row => row.actionKey));
+      const actionIdByHandle = new Map(firstDecision.rankedActions.map(row => [
+        selectorInput.candidates[row.candidateIndex]?.handle, row.actionKey
+      ]));
+      const decisionBaselineSelections = selectDecisionBaselineActions({
+        policies: baselineDescriptors, selectorInput, actionIdByHandle
+      });
+      const candidateSet = actionSetDisposition(firstDecision.rootActionSet);
       const actions = [];
       for (const ranked of firstDecision.rankedActions) {
         const index = ranked.candidateIndex;
@@ -597,6 +724,10 @@ function generateActionValueRows({
         provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
         complete: true,
         terminal: true,
+        candidateSetComplete: candidateSet.candidateSetComplete,
+        candidateSetScope: candidateSet.candidateSetScope,
+        globalOptimalActionLabelEligible: candidateSet.candidateSetComplete,
+        decisionBaselineSelections,
         stateHash: preparedDecisionStateHash,
         sourceInitialStateSha256: Counterfactual.hashJson(group.scenarios[0].initialState),
         sourceInitialStateSnapshot: structuredClone(group.scenarios[0].initialState),
@@ -733,6 +864,9 @@ module.exports = {
   sha256,
   policyKey,
   createActionValueSelector,
+  validateDecisionBaselinePolicies,
+  selectDecisionBaselineActions,
+  actionSetDisposition,
   swapScenarioSides,
   runSeatSwappedSelfPlayPair,
   runSelfPlayTournament,

@@ -48,6 +48,22 @@ function stubDescriptor(id, selectAction) {
   return { id, version, configSha256, createPolicy: () => ({ id, version, configSha256, selectAction }) };
 }
 
+// Validate the R273 baseline argument before any simulator execution. This
+// regression also protects the generator's public parameter binding.
+assert.throws(() => SelfPlay.generateActionValueRows({
+  scenarios: [
+    { scenarioId: 'parameter-binding-a', initialState: [], initialStateCluster: 'parameter-binding-root' },
+    { scenarioId: 'parameter-binding-b', initialState: [], initialStateCluster: 'parameter-binding-root' }
+  ],
+  actionFeatureProvider: () => ({ feature: 1 }),
+  continuationPolicy: 'actor_observable_policy',
+  actorObservablePolicy: () => 'candidate:0',
+  actorObservablePolicyId: 'parameter-binding-policy',
+  actorObservablePolicyVersion: 'v1',
+  actorObservablePolicyConfigHash: digest('parameter-binding-policy-config'),
+  decisionBaselinePolicies: 'not-an-array'
+}), /decisionBaselinePolicies must be an array/);
+
 const gameAiCreate = gameAiFactory({ id: 'r376-baseline-test', skill: 'Judgment Bash' });
 const gameAiDescriptor = descriptorFor(gameAiCreate);
 let gameAiFactoryCalls = 0;

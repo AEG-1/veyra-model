@@ -503,8 +503,8 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 36755,
-      "sha256": "d1d5f004569693f7c4d38964862b4e9313d87365ec6a9418837725f25a81e971"
+      "bytes": 43716,
+      "sha256": "c2a257510bd5897de15bc37b3e75f365446d2d0d5a10ca384c88c8f3970eb49c"
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
