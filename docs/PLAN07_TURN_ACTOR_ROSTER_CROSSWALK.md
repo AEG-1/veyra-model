@@ -58,10 +58,10 @@ Raw-log presence is also context-skewed: `d.state.new_logs` is present on 14 pla
 | Logs | `d.logId` numeric | 7,016,751 / 7,016,751 | Equality to the live response's `new_logs[].id`, per-match ordering, density, monotonicity or inclusivity. |
 | Raw | `d.state.last_log_id` numeric | 42,296 / 42,296 | Equality to a log ID, high-water-mark semantics, reset/wrap behavior or snapshot boundary. |
 | Turns / matches / misc | Enumerated cursor candidates | No candidate path | No historical cursor join is available from these families. |
-
-The modeled R245 submission contract requires the exact original GET `since_log_id` to be passed explicitly through the direct transport boundary. The response's `last_log_id` remains a separate end/POST cursor and is never substituted when the request cursor is absent; explicit zero is valid, while missing, blank, malformed, negative or fractional cursors fail closed. This hardens repository-side request provenance only. It does not establish that historical `d.logId` or `d.state.last_log_id` matches the current endpoint protocol.
 | Logs and matches | `d.src` nonempty string | 7,016,751 / 7,016,751 logs; 29,756 / 29,756 matches | Raw values are not published; no source-value join is proved. |
 | Raw | `d.src` present | 30,161 / 42,296 | No source label or match linkage is emitted; 12,135 rows lack the path. |
+
+The modeled R245 submission contract requires the exact original GET `since_log_id` to be passed explicitly through the direct transport boundary. The response's `last_log_id` remains a separate end/POST cursor and is never substituted when the request cursor is absent; explicit zero is valid, while missing, blank, malformed, negative or fractional cursors fail closed. This hardens repository-side request provenance only. It does not establish that historical `d.logId` or `d.state.last_log_id` matches the current endpoint protocol.
 
 Numeric `d.t` occurs on every turn, raw and log row and on five of seven misc rows; units/epoch/timezone are unverified. String `d.dt` occurs on every log row and is timezone-naive/unverified. Nested `d.state.new_logs[].datetime` occurs in 12,135 raw parent rows (455,233 nested observations); the parent-row and nested-occurrence denominators must not be merged. No UTC conversion, timestamp sort, elapsed-time calculation or shared clock is justified.
 
