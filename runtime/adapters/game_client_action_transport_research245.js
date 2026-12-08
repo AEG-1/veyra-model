@@ -315,6 +315,11 @@ function buildGameClientUseSkillRequestResearch245({
       turnKey: turn.turnKey
     });
   }
+  const liveActorRow = targetLookupFromState(payload).get(resolvedActorBattleKey);
+  if (!liveActorRow || liveActorRow.side !== turn.myBattleSide) {
+    fail('GAME_CLIENT_ACTION_ACTOR_SIDE_MISMATCH',
+      'mapped current actor must belong to the authenticated viewer turn side');
+  }
 
   const skill = objectAt(action.skill, 'chosenAction.skill');
   const skillName = nonEmptyString(skill.name, 'chosenAction.skill.name');
