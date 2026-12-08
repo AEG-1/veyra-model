@@ -177,7 +177,7 @@ assert.deepEqual(partialObservation.actorCombatStats.attack.core, {
   base: 0,
   effective: null
 }, 'explicit zero/null must survive and absent fields must remain absent');
-assert.deepEqual(partialObservation.targetCombatStats, {});
+assert.deepEqual(partialObservation.targetCombatStats, { attack: {}, defense: {} });
 assert.deepEqual(partialObservation.exchange, { winner: 'opaque-but-present' });
 assert.deepEqual(partialObservation.formulaFieldsPresent, Object.keys(partialFormula));
 
