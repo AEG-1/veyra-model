@@ -255,6 +255,7 @@ export function createVeyraBrowserShadowHost({
     'VEYRA_BROWSER_URL_REQUIRED',
     'VEYRA_BROWSER_PAGE_URL_INVALID',
     'VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED',
+    'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
     'VEYRA_BROWSER_PAGE_MATCH_MISMATCH',
     'VEYRA_BROWSER_PAGE_USER_REQUIRED',
     'VEYRA_BROWSER_SIDE_INVALID',
@@ -407,6 +408,43 @@ export function createVeyraBrowserShadowHost({
     let context;
     try {
       context = normalizeStartContext(getStartContext());
+      let startPageUrl;
+      try {
+        startPageUrl = new URLCtor(locationRef.href);
+      } catch {
+        fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page is no longer the pinned battle page');
+      }
+      const startPageMatchIds = startPageUrl.searchParams.getAll('match_id');
+      const assertCurrentPageContext = () => {
+        let currentPageUrl;
+        try {
+          currentPageUrl = new URLCtor(locationRef.href);
+        } catch {
+          fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page is no longer the pinned battle page');
+        }
+        const currentMatchIds = currentPageUrl.searchParams.getAll('match_id');
+        if (currentPageUrl.origin !== startPageUrl.origin
+            || currentPageUrl.pathname !== startPageUrl.pathname
+            || currentPageUrl.username || currentPageUrl.password || currentPageUrl.hash
+            || currentMatchIds.length !== startPageMatchIds.length
+            || currentMatchIds.some((value, index) => value !== startPageMatchIds[index])
+            || (currentMatchIds.length === 1 && currentMatchIds[0] !== String(context.matchId))) {
+          fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page no longer matches the explicitly started battle context');
+        }
+      };
+      const enforceCurrentPageContext = () => {
+        if (!isCurrentSession()) throw browserRunStoppedError();
+        try {
+          assertCurrentPageContext();
+        } catch (error) {
+          if (error?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED' && isCurrentSession()) {
+            reportError(error);
+            stop();
+            throw browserRunStoppedError();
+          }
+          throw error;
+        }
+      };
       const safeFetch = createSameOriginStateFetch({
         pageHref: locationRef.href, matchId: context.matchId, fetchImpl, URLCtor
       });
@@ -429,11 +467,13 @@ export function createVeyraBrowserShadowHost({
       // ledger. The wrapper never changes payloads, requests or submission behavior.
       const transport = {
         readBattleState: async (...args) => {
+          enforceCurrentPageContext();
           const payload = await baseTransport.readBattleState(...args);
-          // A stopped/superseded poller may finish an already-issued GET after a
-          // later session has started. Discard it before reconciliation or shared
-          // host diagnostics can be touched by the old session.
-          if (!isCurrentSession()) throw browserRunStoppedError();
+          // Discard responses fetched during SPA navigation before they can be
+          // reconciled or reach the Engine. Page identity is independent of the
+          // response's own match identifier and must still match the explicit
+          // Start context after the asynchronous read completes.
+          enforceCurrentPageContext();
           lastStateReadAtMs = localNow();
           lastStateReadTurnNo = Number.isSafeInteger(payload?.match?.turn_no)
             ? payload.match.turn_no : null;
@@ -469,24 +509,24 @@ export function createVeyraBrowserShadowHost({
       // awaiting page adapter. Bind the provider to this exact host session and
       // reject its result if Stop/restart happened while it was pending.
       const engineInputProvider = providerContext => {
-        if (!isCurrentSession()) throw browserRunStoppedError();
+        enforceCurrentPageContext();
         let provided;
         try {
           provided = pageEngineInputProvider(providerContext);
         } catch (error) {
-          if (!isCurrentSession()) throw browserRunStoppedError();
+          enforceCurrentPageContext();
           throw error;
         }
         if (provided && typeof provided.then === 'function') {
           return Promise.resolve(provided).then(value => {
-            if (!isCurrentSession()) throw browserRunStoppedError();
+            enforceCurrentPageContext();
             return value;
           }, error => {
-            if (!isCurrentSession()) throw browserRunStoppedError();
+            enforceCurrentPageContext();
             throw error;
           });
         }
-        if (!isCurrentSession()) throw browserRunStoppedError();
+        enforceCurrentPageContext();
         return provided;
       };
       agent = engineApi.createGameClientAutoPlayer({
