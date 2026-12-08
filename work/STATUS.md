@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `ccd01ba2283734b633bcebbe353355b9511f9693`  
+**Snapshot base:** `main` at `8c977d08fbecf5ece0566df5fbbf06ca1c84babe`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -47,9 +47,7 @@
 - [PR #314](https://github.com/AEG-1/veyra-model/pull/314) integrated the shared current-viewer R553 seven-gate legality provider as `ce1ffee6a3fb4cbfd2c08ec909931723efeca960`. Headless and browser entrypoints share the provider; the browser host constructs it on explicit Start and rejects caller replacement. The complete page-specific native roster/ID mapping remains outstanding; `completeUserscript=false` and production submission stay locked. Exact Engine run [#48006016356](https://github.com/AEG-1/veyra-model/actions/runs/48006016356) passed 75-module integrity, deterministic builds, checksum/syntax, smoke/equivalence and fail-closed release validation.
 - [PR #312](https://github.com/AEG-1/veyra-model/pull/312) integrated the read-only pinned-asset HTML structural scanner and redaction tests as `8c977d08fbecf5ece0566df5fbbf06ca1c84babe`. The retained real-source report is predecessor-head artifact `16142366463` (one 6,486-byte JSON file only); the hardened scanner's manual run [#48004283331](https://github.com/AEG-1/veyra-model/actions/runs/48004283331) returned `release not found`, downloaded no source and produced no report. Treat this as reusable static-review tooling, not current authenticated page-state evidence.
 
-- [PR #316](https://github.com/AEG-1/veyra-model/pull/316) integrated the two-path Last Dawn retaliation input crosswalk as `ccd01ba2283734b633bcebbe353355b9511f9693`. Both paths remain raw-only in R246; their candidate binding to the standalone `kaelanHealRetaliation()` helper is unverified, and the helper is not called by the current Engine. Exact Engine run [#48008523357](https://github.com/AEG-1/veyra-model/actions/runs/48008523357) passed full smoke/equivalence and fail-closed release validation.
-
-### Current-client capture boundary### Current-client capture boundary
+### Current-client capture boundary
 
 - [PR #282](https://github.com/AEG-1/veyra-model/pull/282) corrected the collector's unnecessary anonymous lobby-2xx prerequisite and merged as `ca29accc3d86e2bf12759c2aaeb88eb779208597`. The route, origin and write allowlists were not expanded.
 - The reviewed-main capture [run #47995253329](https://github.com/AEG-1/veyra-model/actions/runs/47995253329) then reached the same-origin `/signin.php` GET, which returned HTTP 403. Sanitized receipt `16139241414` records `authentication.attempted=false`, `signInPostsAllowed=0`, no form/controls, no page scripts or state responses, and no credentials read.
