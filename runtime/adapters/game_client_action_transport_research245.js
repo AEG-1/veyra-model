@@ -499,7 +499,7 @@ function createGameClientActionTransportResearch245({
   }
 
   async function submit({ payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
-    nativeIdToBattleKey, matchId, lastLogId = null, expectedTurnNo = null } = {}) {
+    nativeIdToBattleKey, matchId, lastLogId = null, sinceLogId = null, expectedTurnNo = null } = {}) {
     if (!killSwitch || killSwitch.allowsSubmission() !== true) {
       const error = productionSubmissionDisabledError();
       error.interlockCode = 'R459_KILL_SWITCH_ENGAGED';
@@ -511,9 +511,14 @@ function createGameClientActionTransportResearch245({
     if (!turn.eligible) {
       return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
     }
+    // Keep the exact GET cursor separate from `lastLogId`, which is the
+    // newest returned log and remains the POST body's `since_log_id`. Reusing
+    // the response-end ID here would assess this same batch as a zero-length
+    // range and would not match the prior outcome's reconciliation cursor.
+    const reconciliationSinceLogId = sinceLogId ?? lastLogId;
     const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
       matchId: turn.matchIdentity.matchId,
-      sinceLogId: lastLogId
+      sinceLogId: reconciliationSinceLogId
     });
     const request = buildGameClientUseSkillRequestResearch245({
       payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
@@ -958,6 +963,7 @@ async function runGameClientEngineTurnResearch245({
     nativeIdToBattleKey,
     matchId: matchIdentity.matchId,
     lastLogId: lastLogId ?? payload.last_log_id ?? 0,
+    sinceLogId,
     expectedTurnNo: turn.turnNo
   });
   return {
