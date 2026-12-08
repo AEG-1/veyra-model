@@ -150,38 +150,15 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     clearInterval: id => intervals.delete(id)
   });
 
-  // Install a test-only observer around the canonical kernel before the
-  // userscript captures it. The production host still sanitizes errors; this
-  // observer records only synthetic fixture error name/code at the test edge.
-  const hostApiStart = bundle.indexOf('var hostApi = ');
-  const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
-  assert.ok(hostApiStart > 0 && wrappersStart > 0,
-    'the generated userscript keeps the kernel segment separate from browser wrappers');
-  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
-  const canonicalKernel = context.VEYRA_DECISION_KERNEL_R508;
-  assert.ok(canonicalKernel, 'the canonical R508 decision kernel is loaded before browser integration');
-  const observedKernel = new Proxy(canonicalKernel, {
-    get(target, property) {
-      const member = Reflect.get(target, property, target);
-      if (property !== 'createGameClientAutoPlayer' || typeof member !== 'function') return member;
-      return options => member({
-        ...options,
-        onError: error => {
-          capturedErrors.push({
-            name: typeof error?.name === 'string' ? error.name : 'Error',
-            code: typeof error?.code === 'string' ? error.code : null
-          });
-          return options.onError?.(error);
-        }
-      });
-    }
-  });
-  context.__veyraObservedKernel = observedKernel;
-  vm.runInContext(
-    "Object.defineProperty(globalThis, 'VEYRA_DECISION_KERNEL_R508', { value: __veyraObservedKernel, configurable: true, enumerable: true, writable: false }); delete globalThis.__veyraObservedKernel;",
-    context
-  );
-  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
+  // Observe raw error metadata only at this deterministic synthetic-test
+  // boundary. Production userscript output and browser diagnostics stay
+  // unchanged and continue to expose only the fixed safe code allowlist.
+  context.__veyraSyntheticErrors = capturedErrors;
+  const errorHook = 'const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });';
+  const observedBundle = bundle.replace(errorHook,
+    "globalThis.__veyraSyntheticErrors?.push({ name: typeof error?.name === 'string' ? error.name : 'Error', code: typeof error?.code === 'string' ? error.code : null, message: String(error?.message || '').slice(0, 180) });\n    " + errorHook);
+  assert.notEqual(observedBundle, bundle, 'test-only synthetic error observer found the host diagnostic boundary');
+  vm.runInContext(observedBundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
@@ -192,7 +169,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
 
   // A second execution must not mount a duplicate panel or start another host.
-  vm.runInContext(bundle, context, { timeout: 20000 });
+  vm.runInContext(observedBundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'duplicate injection cannot mount a second panel');
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
