@@ -741,9 +741,21 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
  * cursor) must not replace the original cursor used to assess this response.
  */
 function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, lastLogId = null } = {}) {
-  const requestLastLogId = lastLogId ?? payload?.last_log_id ?? 0;
+  // The response's last_log_id is an end/POST cursor, not evidence of the
+  // since_log_id used to fetch this response. Require the original GET cursor
+  // explicitly; never synthesize request provenance from the response body.
+  const validSinceLogId = typeof sinceLogId === 'number'
+    ? Number.isSafeInteger(sinceLogId) && sinceLogId >= 0
+    : typeof sinceLogId === 'string' && /^\\d+$/.test(sinceLogId)
+      && Number.isSafeInteger(Number(sinceLogId));
+  if (!validSinceLogId) {
+    fail('GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED',
+      'direct action submission requires the exact nonnegative safe-integer since_log_id used for this state response');
+  }
+  const requestSinceLogId = Number(sinceLogId);
+  const requestLastLogId = finiteInteger(lastLogId ?? payload?.last_log_id ?? 0, 'lastLogId', 0);
   return Object.freeze({
-    sinceLogId: sinceLogId ?? requestLastLogId,
+    sinceLogId: requestSinceLogId,
     lastLogId: requestLastLogId
   });
 }
