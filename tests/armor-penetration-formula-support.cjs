@@ -1,0 +1,149 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { extractLiveCombatStatObservationsResearch246 } =
+  require('../runtime/adapters/live_combat_stat_observation_research246.js');
+const {
+  effectivePenetration,
+  armorChannels,
+  deterministicDamage
+} = require('../src/core/combat_math.js');
+
+const HISTORICAL_ARMOR_FIELDS = [
+  'armor_penetration_core_ignored',
+  'armor_penetration_eq_ignored',
+  'armor_penetration_pet_ignored',
+  'armor_penetration_pct',
+  'back_stab_armor_penetration_pct',
+  'true_critical_penetration_pct'
+];
+
+const formula = {
+  armor_penetration_core_ignored: 25,
+  armor_penetration_eq_ignored: 15,
+  armor_penetration_pet_ignored: 10,
+  armor_penetration_pct: 0.25,
+  back_stab_armor_penetration_pct: 0.2,
+  true_critical_penetration_pct: 0
+};
+const payload = {
+  ok: true,
+  season_match: { id: 90210 },
+  match: { turn_no: 17, ended: false },
+  last_log_id: 1,
+  new_logs: [{
+    id: 1,
+    datetime: 'synthetic-clock-unverified',
+    details: {
+      kind: 'attack',
+      formula,
+      actor: { key: 'synthetic-actor', side: 'ally', name: 'actor' },
+      target: { key: 'synthetic-target', side: 'enemy', name: 'target' },
+      skill: { name: 'Back Stab' }
+    }
+  }],
+  teams: {
+    ally: { players_by_num: { '1': { key: 'synthetic-actor' } } },
+    enemy: { players_by_num: { '1': { key: 'synthetic-target' } } }
+  }
+};
+const before = structuredClone(payload);
+const observation = extractLiveCombatStatObservationsResearch246(payload).attackObservations[0];
+
+assert.deepEqual(observation.formulaFieldsPresent, HISTORICAL_ARMOR_FIELDS);
+assert.deepEqual(observation.rawFormula, formula,
+  'new armor fields remain preserved in the raw current-response formula');
+assert.deepEqual(observation.actorCombatStats, { attack: {}, defense: {} });
+assert.deepEqual(observation.targetCombatStats, { attack: {}, defense: {} });
+assert.deepEqual(observation.exchange, {});
+assert.deepEqual(observation.resolution, {},
+  'these six paths are not assigned an invented typed R246 projection');
+assert.deepEqual(payload, before, 'R246 observation must not mutate source formula data');
+
+// The current helper gates Back Stab's base penetration by skill identity,
+// doubles that base against a poisoned target, adds explicit armor penetration
+// buffs, and caps the final scalar at 95%.
+assert.equal(effectivePenetration({
+  skillName: 'Ordinary Strike',
+  backStabBase: 0.2,
+  poisoned: true,
+  armorPenBuff: 0.1
+}), 0.1);
+assert.equal(effectivePenetration({
+  skillName: 'Back Stab',
+  backStabBase: 0.2,
+  poisoned: false,
+  armorPenBuff: 0.1
+}), 0.3);
+assert.equal(effectivePenetration({
+  skillName: 'Back Stab',
+  backStabBase: 0.2,
+  poisoned: true,
+  armorPenBuff: 0.1
+}), 0.5);
+assert.equal(effectivePenetration({
+  skillName: 'Back Stab',
+  backStabBase: 0.8,
+  poisoned: true,
+  armorPenBuff: 0.2
+}), 0.95);
+assert.equal(effectivePenetration({
+  skillName: 'Ordinary Strike',
+  backStabBase: 0,
+  poisoned: false,
+  armorPenBuff: -0.2
+}), 0);
+
+// The three ignored-channel candidates correspond structurally to the
+// helper's core/equipment/pet diagnostics. These are a diagnostic calculation;
+// the helper does not itself apply the channel reductions to a damage result.
+const quarterPenetration = armorChannels({
+  core: 100,
+  equipment: 60,
+  pet: 40
+}, 0.25);
+assert.deepEqual(quarterPenetration, {
+  raw: { core: 100, equipment: 60, pet: 40 },
+  used: { core: 75, equipment: 45, pet: 30 },
+  ignored: { core: 25, equipment: 15, pet: 10 }
+});
+const cappedChannels = armorChannels({ core: 100, equipment: 60, pet: 40 }, 1.2);
+assert.deepEqual(cappedChannels.ignored, { core: 95, equipment: 57, pet: 38 });
+assert.deepEqual(cappedChannels.used, { core: 5, equipment: 3, pet: 2 });
+const zeroPenetration = armorChannels({ core: 100, equipment: 60, pet: 40 }, -0.1);
+assert.deepEqual(zeroPenetration.ignored, { core: 0, equipment: 0, pet: 0 });
+assert.deepEqual(zeroPenetration.used, { core: 100, equipment: 60, pet: 40 });
+
+// Pin a meaningful current-model asymmetry: deterministicDamage currently
+// uses armorPenetration on the retaliation stage only; target stages are
+// unchanged. This is not asserted to be the historical server rule.
+const withoutPenetration = deterministicDamage({
+  targetBase: 100,
+  retalBase: 40,
+  turnBonusMultiplier: 1,
+  globalDamageMultiplier: 1,
+  armorPenetration: 0
+});
+const withPenetration = deterministicDamage({
+  targetBase: 100,
+  retalBase: 40,
+  turnBonusMultiplier: 1,
+  globalDamageMultiplier: 1,
+  armorPenetration: 0.5
+});
+assert.deepEqual(withPenetration.target, withoutPenetration.target,
+  'armorPenetration does not alter target-side deterministicDamage stages');
+assert.equal(withoutPenetration.retaliation.damageBeforeShield, 40);
+assert.equal(withPenetration.retaliation.damageBeforeShield, 20);
+assert.equal(withPenetration.stages.retaliationAfterTurnBonus, 20);
+const cappedPenetration = deterministicDamage({
+  targetBase: 100,
+  retalBase: 40,
+  turnBonusMultiplier: 1,
+  globalDamageMultiplier: 1,
+  armorPenetration: 1.2
+});
+assert.equal(cappedPenetration.retaliation.damageBeforeShield, 2,
+  'retaliation penetration is capped at 95%');
+
+console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
