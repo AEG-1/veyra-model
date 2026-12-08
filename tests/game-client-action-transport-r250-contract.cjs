@@ -9,6 +9,7 @@ global.__require = id => require(path.join(repositoryRoot, id));
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
+const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -975,7 +976,8 @@ async function main() {
       ...R244.buildGameClientNativeEngineInputResearch244({ payload, pageUserId, myBattleSide }),
       context: {
         rootConstruction: { matchId: 'stale-page-value' },
-        currentViewerSkillDescriptorBinding: { schema: 'stale-page-value' }
+        currentViewerSkillDescriptorBinding: { schema: 'stale-page-value' },
+        gameClientNativeIdToBattleKey: { 'page-supplied-id': 'ally:1' }
       }
     }),
     legalActionsProvider(_roster, _actorId, context) {
@@ -1008,8 +1010,57 @@ async function main() {
   assert.equal(observedProviderContext.currentViewerSkillDescriptorBinding.identity.lastLogId, 12);
   assert.notEqual(observedProviderContext.currentViewerSkillDescriptorBinding.schema, 'stale-page-value',
     'page-supplied descriptor bindings are replaced by the exact current-response binding');
+  assert.deepEqual(
+    { ...observedProviderContext.gameClientNativeIdToBattleKey },
+    Object.fromEntries(Object.entries(bridged.nativeIdToBattleKey)),
+    'R245 supplies the complete validated native-ID to source-key map to providers'
+  );
+  assert.equal(Object.isFrozen(observedProviderContext.gameClientNativeIdToBattleKey), true);
+  assert.equal(Object.hasOwn(observedProviderContext.gameClientNativeIdToBattleKey, 'page-supplied-id'), false,
+    'page adapter context cannot replace the Engine-owned roster bridge');
 
-  console.log('Plan 07 R245 identity/cost/R420 current-viewer descriptor contract tests passed; production remains locked');
+  // R423 must validate and enumerate by source battle keys while retaining
+  // Engine-local IDs for native candidates. A valid complete bridge is accepted;
+  // a missing/incorrect mapping fails closed before returning any target set.
+  const targetProvider = R423.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: R244.normalizeGameClientBattleState,
+    resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
+      assert.equal(actorId, observedProviderContext.gameClientActorId);
+      assert.equal(skillName, 'Slash');
+      return {
+        descriptor: R420.resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName).descriptor
+      };
+    }
+  });
+  const targetContext = {
+    ...observedProviderContext,
+    runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+  };
+  const mappedTargetResult = targetProvider({
+    roster: bridged.roster,
+    actor: bridgedActor,
+    skill: { name: 'Slash', kind: 'atk' },
+    context: targetContext
+  });
+  assert.equal(mappedTargetResult.complete, true);
+  assert.deepEqual(mappedTargetResult.targets, [{ targetId: 'game-client:enemy:1' }],
+    'target candidates retain native IDs after validation through source battle keys');
+
+  assert.throws(() => targetProvider({
+    roster: bridged.roster,
+    actor: bridgedActor,
+    skill: { name: 'Slash', kind: 'atk' },
+    context: {
+      ...targetContext,
+      gameClientNativeIdToBattleKey: {
+        ...targetContext.gameClientNativeIdToBattleKey,
+        'game-client:enemy:1': 'ally:1'
+      }
+    }
+  }), error => error && error.code === 'R423_TARGET_NATIVE_ROSTER_MISMATCH',
+  'a wrong native-to-source mapping cannot be used to enumerate targets');
+
+  console.log('Plan 07 R245/R423 mapped-identity and R420 current-viewer descriptor contract tests passed; production remains locked');
 }
 
 main().catch(error => {
