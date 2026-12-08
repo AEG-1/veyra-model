@@ -205,10 +205,22 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
     return Object.keys(players).length;
   });
+  // The turn key is part of the same actor identity as turn.user_id and
+  // turn.side. Validate it against the complete same-response roster here,
+  // before eligibility can become true for a custom Engine input provider.
+  const turnKeySides = [];
+  for (const side of ['ally', 'enemy']) {
+    const sideState = objectAt(teams[side], `teams.${side}`);
+    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
+    for (const [slot, unit] of Object.entries(players)) {
+      objectAt(unit, `teams.${side}.players_by_num.${slot}`);
+      if (unit.key === turnKey) turnKeySides.push(side);
+    }
+  }
   const isPartyMatch = teamCounts.some(count => count > 1);
   const partyLeaderValue = viewer.is_party_leader;
-  // A team actor requires the exact server boolean; numeric/string truthy
-  // encodings are ambiguous and cannot authorize a shared actor action.
+  // Retain exact party-leadership evidence for team-wide controls and
+  // diagnostics. It does not gate this account's own fresh character turn.
   const isPartyLeader = typeof partyLeaderValue === 'boolean' ? partyLeaderValue : null;
   const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
     : isPartyLeader === true ? 'verified_match_leader'
@@ -221,23 +233,22 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   if (me.user_id == null || String(me.user_id) !== String(pageUserId)) reasons.push('account_identity_mismatch');
   if (turn.user_id !== pageUserId) reasons.push('not_viewer_user_turn_strict_identity');
   if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
+  if (turnKeySides.length !== 1) reasons.push('turn_key_roster_membership_missing_or_ambiguous');
+  else if (turnKeySides[0] !== turn.side || turn.side !== myBattleSide) {
+    reasons.push('turn_key_side_mismatch');
+  }
   if (me.alive === false) reasons.push('viewer_not_alive');
   else if (me.alive !== true) reasons.push('viewer_alive_state_unavailable');
-  // In team matches the account must be the match/party leader to control the
-  // shared team actor. This is separate from page-control and autoplay UI flags.
-  if (isPartyMatch && isPartyLeader === false) reasons.push('not_match_leader');
-  else if (isPartyMatch && isPartyLeader !== true) reasons.push('match_leader_status_unavailable');
+  // Party leadership and the specific server permission are required by
+  // team-wide controls only; they do not restrict a personal own-turn action.
   // viewer.can_act and match.auto_play remain diagnostics, not authority gates:
   // the spectator/client view can omit or misreport client-side autoplay state.
   // The action endpoint decides whether the constructed action is accepted.
   if (expectedTurnNo != null && turnNo !== finiteInteger(expectedTurnNo, 'expectedTurnNo', 0)) {
     reasons.push('turn_number_changed');
   }
-  const message = reasons.includes('not_match_leader')
-    ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
-    : reasons.includes('match_leader_status_unavailable')
-      ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
-      : reasons.length > 0 ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null;
+  const message = reasons.length > 0
+    ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null;
   return {
     eligible: reasons.length === 0,
     reasons,
@@ -245,7 +256,7 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     isPartyMatch,
     isPartyLeader,
     partyLeadershipStatus,
-    actionAuthority: 'live_account_turn_identity_plus_party_leader_for_team_matches_plus_action_endpoint_response',
+    actionAuthority: 'live_account_turn_identity_plus_action_endpoint_response',
     turnNo,
     turnKey,
     myBattleSide,
@@ -319,6 +330,11 @@ function buildGameClientUseSkillRequestResearch245({
       mappedBattleKey: actorMappedKey == null ? null : String(actorMappedKey),
       turnKey: turn.turnKey
     });
+  }
+  const liveActorRow = targetLookupFromState(payload).get(resolvedActorBattleKey);
+  if (!liveActorRow || liveActorRow.side !== turn.myBattleSide) {
+    fail('GAME_CLIENT_ACTION_ACTOR_SIDE_MISMATCH',
+      'mapped current actor must belong to the authenticated viewer turn side');
   }
 
   const skill = objectAt(action.skill, 'chosenAction.skill');
@@ -836,6 +852,11 @@ async function runGameClientEngineTurnResearch245({
           ? String(row.advanced_class_name) : (row.role == null ? null : String(row.role))
       });
     }
+  }
+  const liveActorSnapshot = liveUnitsByKey.get(actorBattleKey);
+  if (!liveActorSnapshot || liveActorSnapshot.side !== turn.myBattleSide) {
+    fail('GAME_CLIENT_ENGINE_ACTOR_SIDE_MISMATCH',
+      'selected native actor battle key must resolve to the authenticated viewer turn side');
   }
   const nativeIds = new Set();
   const mappedKeys = new Set();

@@ -30,7 +30,7 @@ function battlePayload(overrides = {}) {
     },
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
-      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100 } } },
+      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
       enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100 } } }
     },
     last_log_id: 12,
@@ -68,6 +68,101 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0)
 async function main() {
   const resolve = R245.resolveGameClientResponseMatchIdentityResearch250;
 
+  // R244 builds a stable Engine-local ID bridge from the complete same-response
+  // roster. Unknown class/max-token/profile fields remain unknown; role follows
+  // the exact class fallback already enforced by R245.
+  const bridged = R244.buildGameClientNativeEngineInputResearch244({
+    payload: battlePayload(), pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  assert.equal(bridged.roster.length, 2);
+  assert.equal(bridged.actorBattleKey, 'ally:1');
+  const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
+  assert.ok(bridgedActor);
+  assert.equal(bridgedActor.side, 'ally');
+  assert.equal(bridgedActor.position, 1,
+    'numeric roster slots become explicit native side-local positions');
+  assert.equal(bridgedActor.alive, true);
+  assert.equal(bridgedActor.hp, 100);
+  assert.equal(bridgedActor.maxHP, 100);
+  assert.equal(bridgedActor.class, 'Warrior');
+  const absentProfilePayload = battlePayload();
+  delete absentProfilePayload.teams.ally.players_by_num['1'].hp_max;
+  delete absentProfilePayload.teams.ally.players_by_num['1'].role;
+  const absentProfile = R244.buildGameClientNativeEngineInputResearch244({
+    payload: absentProfilePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const absentProfileActor = absentProfile.roster.find(unit => unit.id === absentProfile.actorId);
+  assert.equal(absentProfileActor.sourceFieldStates.hp_max, 'absent');
+  assert.equal(Object.hasOwn(absentProfileActor, 'maxHP'), false,
+    'an absent HP maximum must remain unknown rather than being fabricated');
+  assert.equal(Object.hasOwn(absentProfileActor, 'class'), false,
+    'an absent advanced class and role must not produce a class label');
+  assert.equal(bridged.nativeIdToBattleKey[bridged.actorId], 'ally:1');
+  assert.equal(Object.getPrototypeOf(bridged.nativeIdToBattleKey), null);
+  assert.equal(Object.hasOwn(bridgedActor, 'tokensMax'), false,
+    'the bridge does not infer an unsupported token maximum');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_class_name, 'absent');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(Object.hasOwn(bridgedActor, 'username'), false,
+    'account display names never enter the Engine roster');
+  const provenancePayload = battlePayload();
+  provenancePayload.me.tokens = 0;
+  provenancePayload.teams.ally.players_by_num['1'].tokens = 0;
+  provenancePayload.teams.ally.players_by_num['1'].shield = null;
+  delete provenancePayload.teams.ally.players_by_num['1'].advanced_resource;
+  const provenanceBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: provenancePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const provenanceActor = provenanceBridge.roster.find(unit => unit.id === provenanceBridge.actorId);
+  assert.equal(provenanceActor.tokens, 0,
+    'explicit numeric zero remains a known source value');
+  assert.equal(provenanceActor.sourceFieldStates.shield, 'null');
+  assert.equal(provenanceActor.shield, null,
+    'explicit null remains distinct from absent shield');
+  assert.equal(provenanceActor.sourceFieldStates.advanced_resource, 'absent');
+  assert.equal(Object.hasOwn(provenanceActor, 'resource'), false,
+    'absent resource remains absent instead of becoming zero');
+  const nonNumericSlotPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:main' },
+    teams: {
+      ally: { players_by_num: { main: { key: 'ally:main', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
+      enemy: battlePayload().teams.enemy
+    }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: nonNumericSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID');
+  const outOfRangeSlotPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:6' },
+    teams: {
+      ally: { players_by_num: { '6': { key: 'ally:6', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
+      enemy: battlePayload().teams.enemy
+    }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: outOfRangeSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID');
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');
+  const opposingTurnKeyPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: opposingTurnKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER',
+  'R244 rejects an opposing-side key before constructing a native actor');
+  const duplicatedBattleKeyPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'shared:key' },
+    teams: {
+      ally: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } },
+      enemy: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } }
+    }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: duplicatedBattleKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE');
+
   // Any one supported identity field is sufficient, but every populated field
   // must be valid and all populated identities must agree.
   for (const payload of [
@@ -101,6 +196,35 @@ async function main() {
   // The actual request builder uses the validated response identity, not an
   // unrelated caller-provided value.
   const request = buildRequest();
+  const opposingSideActorPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
+  });
+  const opposingSideTurnAssessment = R245.currentManualTurn(opposingSideActorPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(opposingSideTurnAssessment.eligible, false);
+  assert.ok(opposingSideTurnAssessment.reasons.includes('turn_key_side_mismatch'),
+    'shared R245 eligibility must reject a turn key mapped to the opposing side');
+  identityError(() => R245.buildGameClientUseSkillRequestResearch245({
+    payload: opposingSideActorPayload,
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-enemy' },
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    nativeActorId: 'native-ally',
+    actorBattleKey: 'enemy:1',
+    nativeIdToBattleKey: { 'native-ally': 'enemy:1', 'native-enemy': 'ally:1' },
+    matchId: 7001,
+    lastLogId: 12
+  }), 'GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN');
+  const missingTurnKeyPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
+  });
+  const missingTurnKeyAssessment = R245.currentManualTurn(missingTurnKeyPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(missingTurnKeyAssessment.eligible, false);
+  assert.ok(missingTurnKeyAssessment.reasons.includes('turn_key_roster_membership_missing_or_ambiguous'),
+    'a turn key absent from the full response roster is not an eligible actor');
 
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
@@ -257,17 +381,37 @@ async function main() {
     teams: teamRoster,
     viewer: leader === 'absent' ? {} : { is_party_leader: leader }
   });
-  assert.equal(assessActor(teamPayload(true)).eligible, true);
-  assert.equal(assessActor(teamPayload(false)).reasons.includes('not_match_leader'), true);
+  const leaderAssessment = assessActor(teamPayload(true));
+  assert.equal(leaderAssessment.eligible, true);
+  assert.equal(leaderAssessment.isPartyLeader, true);
+  const nonLeaderAssessment = assessActor(teamPayload(false));
+  assert.equal(nonLeaderAssessment.eligible, true,
+    'an owner on their own fresh turn can act in a team match without being party leader');
+  assert.equal(nonLeaderAssessment.isPartyLeader, false,
+    'party-leader state remains available as a distinct diagnostic');
+  assert.equal(nonLeaderAssessment.reasons.includes('not_match_leader'), false);
   for (const ambiguousLeader of [null, 0, 1, '0', '1', 'false', 'true']) {
     const assessment = assessActor(teamPayload(ambiguousLeader));
-    assert.equal(assessment.eligible, false);
+    assert.equal(assessment.eligible, true,
+      'unknown party leadership does not block a personal own-turn action');
     assert.equal(assessment.isPartyLeader, null);
-    assert.ok(assessment.reasons.includes('match_leader_status_unavailable'));
+    assert.equal(assessment.reasons.includes('match_leader_status_unavailable'), false);
   }
   const absentLeaderAssessment = assessActor(teamPayload('absent'));
-  assert.equal(absentLeaderAssessment.eligible, false);
-  assert.ok(absentLeaderAssessment.reasons.includes('match_leader_status_unavailable'));
+  assert.equal(absentLeaderAssessment.eligible, true,
+    'a missing party-leader diagnostic does not block the verified personal turn');
+  assert.equal(absentLeaderAssessment.isPartyLeader, null);
+
+  const wrongTeamTurn = teamPayload(false);
+  wrongTeamTurn.turn.user_id = 'another-account';
+  const wrongTeamTurnAssessment = assessActor(wrongTeamTurn);
+  assert.equal(wrongTeamTurnAssessment.eligible, false);
+  assert.ok(wrongTeamTurnAssessment.reasons.includes('not_viewer_user_turn_strict_identity'));
+  const deadTeamActor = teamPayload(false);
+  deadTeamActor.me.alive = false;
+  const deadTeamActorAssessment = assessActor(deadTeamActor);
+  assert.equal(deadTeamActorAssessment.eligible, false);
+  assert.ok(deadTeamActorAssessment.reasons.includes('viewer_not_alive'));
 
   const normalizeState = payload => R244.normalizeGameClientBattleState(payload, actorOptions);
   const normalizedActor = normalizeState(battlePayload());
@@ -310,10 +454,23 @@ async function main() {
     delete missing[parent][field];
     assert.throws(() => normalizeState(missing));
   }
+  const normalizedNonLeader = normalizeState(teamPayload(false));
+  assert.equal(normalizedNonLeader.viewer.isPartyLeader, false);
+  assert.equal(normalizedNonLeader.decision.partyLeaderEligible, false);
+  assert.equal(normalizedNonLeader.decision.canSubmitServerRequest, true,
+    'R244 must keep personal own-turn eligibility separate from party-leader diagnostics');
   const ambiguousNormalizedLeader = normalizeState(teamPayload('true'));
   assert.equal(ambiguousNormalizedLeader.viewer.isPartyLeader, null);
-  assert.equal(ambiguousNormalizedLeader.decision.canSubmitServerRequest, false);
+  assert.equal(ambiguousNormalizedLeader.decision.partyLeaderEligible, false);
+  assert.equal(ambiguousNormalizedLeader.decision.canSubmitServerRequest, true);
+  assert.equal(normalizeState(teamPayload('absent')).decision.canSubmitServerRequest, true);
   assert.equal(normalizeState(teamPayload(true)).decision.canSubmitServerRequest, true);
+
+  const nonLeaderBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: teamPayload(false), pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  assert.equal(nonLeaderBridge.actorBattleKey, 'ally:1',
+    'the native bridge must bind a verified own-turn actor without requiring party leadership');
 
   // Optional viewer permission indicators preserve malformed values as unknown
   // instead of promoting truthy strings into positive diagnostics.
@@ -438,6 +595,26 @@ async function main() {
   });
   assert.equal(changedTurnResult.status, 'not_ready');
   assert.equal(changedTurnProviderCalls, 0);
+
+  let wrongSideEngineProviderCalls = 0;
+  const wrongSideTurnResult = await R245.runGameClientEngineTurnResearch245({
+    payload: battlePayload({
+      last_log_id: 12,
+      new_logs: [],
+      turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
+    }),
+    matchId: 7001,
+    sinceLogId: 12,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    engineInputProvider() { wrongSideEngineProviderCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: { submit() { throw new Error('must not be reached for a contradictory turn key'); } }
+  });
+  assert.equal(wrongSideTurnResult.status, 'not_ready');
+  assert.ok(wrongSideTurnResult.reasons.includes('turn_key_side_mismatch'));
+  assert.equal(wrongSideEngineProviderCalls, 0,
+    'the shared turn gate rejects an opposing-side turn key before custom Engine providers run');
 
   let gapEngineProviderCalls = 0;
   await assert.rejects(() => R245.runGameClientEngineTurnResearch245({

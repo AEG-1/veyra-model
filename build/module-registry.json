@@ -102,8 +102,8 @@
       "id": "runtime/adapters/game_client_action_transport_research245.js",
       "oldId": "src/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 59618,
-      "sha256": "c5552dd202396577a90e291587c7f1372637586e7cdf18a405b582f771ef8667"
+      "bytes": 60488,
+      "sha256": "42714f6058f133b977a19a6fb273d93fd2974e3cbdabccf213b0764af42a9e94"
     },
     {
       "id": "runtime/adapters/game_client_log_observation_research246.js",
@@ -123,8 +123,8 @@
       "id": "runtime/adapters/game_client_state_adapter_research244.js",
       "oldId": "src/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 34068,
-      "sha256": "274acccd5f652569fe2dd4320d8c4e161c05ae5da0895e690f78cacb0250790a"
+      "bytes": 39421,
+      "sha256": "118f688551d5328db0314260e7a99eb1a81c112417b326dc635bc33e6beaa51e"
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation_research246.js",
@@ -361,8 +361,8 @@
       "id": "src/entry/player_decision_kernel_r508.js",
       "oldId": null,
       "type": "js",
-      "bytes": 2304,
-      "sha256": "527792812d8c0249df3829d46fffb60164b49e10cb2c9240815cac4617596c57"
+      "bytes": 2530,
+      "sha256": "3abffea7ae95a35fcf424d45d8e6526337500f3ec47c301bab2c293ca98e6e7f"
     },
     {
       "id": "src/runtime/r455_policy_binding_r508.js",

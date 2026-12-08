@@ -385,9 +385,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     && turnSide === myBattleSide
     && matchEnded === false;
   const autoPlayEnabled = booleanOrNull(match.auto_play);
-  // Request eligibility is current account/turn/life plus exact leadership in
-  // team modes. Malformed state is never promoted by JavaScript truthiness.
-  const canSubmitServerRequest = isViewerTurn && me.alive === true && partyLeaderEligible;
+  // Personal character actions are limited to this account's fresh living turn.
+  // Party leadership and can_toggle_auto belong to separate team-wide controls;
+  // neither authorizes acting for another player nor gates the owner's own turn.
+  const canSubmitServerRequest = isViewerTurn && me.alive === true;
   // Kept only as a diagnostic of the page's visible-control flag.
   const canUseTurn = viewer.can_act === true && isViewerTurn && me.alive === true;
   const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
@@ -560,20 +561,15 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
         : me.in_match === false ? 'viewer_not_in_match'
           : !meUserIdMatchesPageUserId ? 'account_identity_mismatch'
             : me.alive === false ? 'viewer_not_alive'
-              : isPartyMatch && isPartyLeader === false ? 'not_match_leader'
-                : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable'
-                  : turn.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
-                    : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
+              : turn.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
+                : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
       requestBlockMessage: !meUserIdMatchesPageUserId
         ? 'The account identity in this state response does not match the page account. No action will be submitted.'
-        : isPartyMatch && isPartyLeader === false
-        ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
-        : isPartyMatch && isPartyLeader !== true
-          ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
-          : !canSubmitServerRequest
-            ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null,
-      // Diagnostic only; page-control and autoplay flags never gate requests.
-      canSubmitManualAction: canUseTurn && autoPlayEnabled === false && partyLeaderEligible,
+        : !canSubmitServerRequest
+          ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null,
+      // Page-control and autoplay flags are diagnostics; leadership is not
+      // required to act on the owner's own fresh turn.
+      canSubmitManualAction: canUseTurn && autoPlayEnabled === false,
       // Match the page's own optimistic checks; these do not replace server validation.
       clientActionChecks: {
         turnPermission: canUseTurn,
@@ -661,10 +657,132 @@ function createGameClientRuntimeSkillInventoryProvider({
   };
 }
 
+
+/**
+ * Build an R245 Engine input from one normalized R244 state response.
+ *
+ * Native IDs are Engine-local structural IDs derived from the source roster's
+ * side and slot, not page account IDs. Their page battle-key mapping is exact,
+ * one-to-one, and the actor is selected only by the same-response turn.key
+ * after R244's current-account/side/life guards pass. Party leadership remains
+ * a separate team-control diagnostic, not an own-turn action prerequisite.
+ *
+ * Only R244-normalized observations are copied. Missing values stay absent
+ * (or null when the raw source explicitly supplied null); the class field uses
+ * the same existing R245 precedence (advanced_class_name, otherwise role).
+ * No token maximum or combat profile is invented.
+ */
+function buildGameClientNativeEngineInputResearch244({
+  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+} = {}) {
+  const normalized = normalizeGameClientBattleState(payload, {
+    pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+  });
+  if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
+      'native Engine roster bridge requires the same-response living current viewer actor');
+  }
+
+  const rawTeams = objectAt(payload.teams, 'teams');
+  const roster = [];
+  const nativeIdToBattleKey = Object.create(null);
+  const nativeIdByBattleKey = new Map();
+  const observedFields = [
+    ['hp', 'hp', 'hp'],
+    ['hp_max', 'hpMax', 'maxHP'],
+    ['shield', 'shield', 'shield'],
+    ['tokens', 'tokens', 'tokens'],
+    ['advanced_resource', 'advancedResource', 'resource'],
+    ['advanced_resource_max', 'advancedResourceMax', 'resourceMax'],
+    ['advanced_resource_name', 'advancedResourceName', 'advancedResourceName'],
+    ['advanced_class_name', 'advancedClassName', 'advancedClassName'],
+    ['role', 'role', 'role']
+  ];
+
+  for (const side of ['ally', 'enemy']) {
+    const normalizedRows = normalized.teams[side];
+    const rawSide = objectAt(rawTeams[side], 'teams.' + side);
+    const rawPlayers = objectAt(rawSide.players_by_num, 'teams.' + side + '.players_by_num');
+    if (!Array.isArray(normalizedRows)) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
+    }
+    for (const unit of normalizedRows) {
+      const battleKey = nonEmpty(unit.key, side + ' battle key');
+      if (nativeIdByBattleKey.has(battleKey)) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE',
+          'same-response battle keys must be unique across both teams');
+      }
+      const slot = nonEmpty(unit.slot, side + ' roster slot');
+      const rawRow = objectAt(rawPlayers[slot], 'teams.' + side + '.players_by_num.' + slot);
+      const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
+      if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
+          'generated Engine-local IDs must be unique across the complete roster');
+      }
+
+      const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
+        rawField,
+        !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
+          : rawRow[rawField] === undefined ? 'undefined'
+            : rawRow[rawField] === null ? 'null' : 'present'
+      ]));
+      const nativeUnit = {
+        id: nativeId,
+        side,
+        alive: unit.alive,
+        sourceFieldStates,
+        effectsFieldPresent: unit.effectsFieldPresent === true,
+        effectsFieldState: unit.effectsFieldState || 'unknown'
+      };
+      const numericSlot = /^[1-9]\d*$/.test(slot) ? Number(slot) : NaN;
+      if (!Number.isSafeInteger(numericSlot) || numericSlot < 1 || numericSlot > 5) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID',
+          'native Engine roster slots must be canonical decimal positions from 1 through 5');
+      }
+      nativeUnit.position = numericSlot;
+
+      for (const [rawField, normalizedField, nativeField] of observedFields) {
+        const state = sourceFieldStates[rawField];
+        if (state === 'absent') continue;
+        if (state === 'null') nativeUnit[nativeField] = null;
+        else if (state === 'undefined') nativeUnit[nativeField] = undefined;
+        else nativeUnit[nativeField] = unit[normalizedField];
+      }
+      if (unit.effectsFieldPresent === true) nativeUnit.effects = unit.effects;
+
+      // Match R245's established page-class comparison exactly. Do not use
+      // any other page label or an inferred profile as class evidence.
+      const className = unit.advancedClassName != null && String(unit.advancedClassName).trim() !== ''
+        ? String(unit.advancedClassName)
+        : (unit.role == null ? null : String(unit.role));
+      if (className != null) nativeUnit.class = className;
+
+      roster.push(nativeUnit);
+      nativeIdToBattleKey[nativeId] = battleKey;
+      nativeIdByBattleKey.set(battleKey, nativeId);
+    }
+  }
+
+  const actorBattleKey = normalized.turn.key;
+  const actorId = nativeIdByBattleKey.get(actorBattleKey);
+  if (!actorId) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
+      'normalized turn.key must map to exactly one Engine-local roster ID');
+  }
+  const actorUnit = roster.find(unit => unit.id === actorId);
+  if (!actorUnit || actorUnit.side !== normalized.turn.side
+      || normalized.turn.side !== myBattleSide) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH',
+      'normalized turn.key must resolve to a roster row on the authenticated viewer turn side');
+  }
+  return { roster, actorId, actorBattleKey, nativeIdToBattleKey };
+}
+
 module.exports = {
   captureGameClientCostFieldEvidenceResearch244,
   resolveGameClientMatchIdentityResearch244,
   normalizeGameClientBattleState,
+  buildGameClientNativeEngineInputResearch244,
   createGameClientRuntimeSkillInventoryProvider
 };
 

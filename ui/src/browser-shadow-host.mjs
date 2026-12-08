@@ -142,8 +142,8 @@ function normalizeStartContext(value) {
   if (!['ally', 'enemy'].includes(context.myBattleSide)) {
     fail('VEYRA_BROWSER_SIDE_INVALID', 'startContext.myBattleSide must be ally or enemy');
   }
-  if (typeof context.engineInputProvider !== 'function') {
-    fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_REQUIRED', 'the page adapter must provide a complete native roster and explicit native-ID mappings');
+  if (context.engineInputProvider != null && typeof context.engineInputProvider !== 'function') {
+    fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID', 'engineInputProvider must be a function when a custom page adapter is supplied');
   }
   const sinceLogId = safeCursor(context.initialSinceLogId ?? 0);
   if (sinceLogId == null) fail('VEYRA_BROWSER_CURSOR_INVALID', 'initialSinceLogId must be a nonnegative safe integer');
@@ -250,6 +250,13 @@ export function createVeyraBrowserShadowHost({
     'VEYRA_BROWSER_PAGE_USER_REQUIRED',
     'VEYRA_BROWSER_SIDE_INVALID',
     'VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_REQUIRED',
+    'VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID',
+    'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
+    'GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE',
+    'GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
+    'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
+    'GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID',
+    'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID',
     'VEYRA_BROWSER_CURSOR_INVALID',
     'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
     'VEYRA_BROWSER_ENGINE_API_REQUIRED',
@@ -414,13 +421,27 @@ export function createVeyraBrowserShadowHost({
         },
         submit: (...args) => baseTransport.submit(...args)
       };
+      const engineInputProvider = context.engineInputProvider || (
+        typeof engineApi.buildGameClientNativeEngineInputResearch244 === 'function'
+          ? ({ payload, pageUserId, myBattleSide }) => engineApi.buildGameClientNativeEngineInputResearch244({
+            payload, pageUserId, myBattleSide,
+            allyLayout: context.pageLayout?.ally,
+            enemyLayout: context.pageLayout?.enemy,
+            isSoloBattle: context.isSoloBattle
+          })
+          : null
+      );
+      if (typeof engineInputProvider !== 'function') {
+        fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_REQUIRED',
+          'supply a supported page engineInputProvider or use a browser kernel with the canonical R244 roster bridge');
+      }
       agent = engineApi.createGameClientAutoPlayer({
         matchId: context.matchId,
         pageUserId: context.pageUserId,
         myBattleSide: context.myBattleSide,
         pageLayout: context.pageLayout,
         isSoloBattle: context.isSoloBattle,
-        engineInputProvider: context.engineInputProvider,
+        engineInputProvider,
         legalActionsProvider,
         actionResolvers: context.actionResolvers,
         strategyOptions: context.strategyOptions,
