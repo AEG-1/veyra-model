@@ -89,3 +89,8 @@ A second bounded support classification now covers the 31 historical formula lea
 ## Per-path armor-penetration formula support
 
 Six historical leaves now have an explicit support classification. Three ignored core/equipment/pet channel values have diagnostic analogues in `armorChannels()`, the total percentage and Back Stab base remain candidate scalar/input correspondences, and the sparse true-critical penetration field has no current Engine consumer. The current model's penetration scalar affects the retaliation stage, while the ignored-channel breakdown is returned diagnostically and does not feed target-side damage. This asymmetry is regression-tested and is not asserted to match the historical server rule. See [the six-field armor-penetration crosswalk](PLAN07_FORMULA_ARMOR_PENETRATION_SUPPORT.md).
+
+
+## Historical shield and damage-application support boundary
+
+Eleven historical formula paths related by name to shield rates/layers and generic damage application are now accounted for with per-path standalone-log, raw player/spectator parent and nested-occurrence denominators. Current helpers distinguish aggregate shield from source-owned layers, block damage when multiple positive sources have no established absorption priority, and expose separate input/blocked/post-shield/HP-dealt/net-HP-delta fields. The historical names do not prove layer identity, rate basis, ignore-shield boolean semantics or a same-event transaction mapping. See [the 11-field shield/damage support crosswalk](PLAN07_FORMULA_SHIELD_DAMAGE_SUPPORT.md); synthetic tests pin current helper boundaries only, not historical parity.
