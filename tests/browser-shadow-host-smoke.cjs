@@ -139,10 +139,10 @@ async function main() {
   assert.equal(host.getStatus().shadowRunning,false);
   assert.equal(runtimeRequests.length,1,'stop prevents further polling');
 
-  // R423 uses a fixed symbolic error vocabulary to distinguish mapped-actor,
-  // descriptor and whole-roster failures. Preserve these codes for diagnostics
-  // without ever forwarding the provider's message or arbitrary error fields.
-  const r423SafeErrorCodes = [
+  // R423 providers and deterministic forecasting use fixed symbolic error
+  // vocabularies. Preserve these codes without forwarding provider messages,
+  // missing-field details or arbitrary error fields.
+  const safeRuntimeErrorCodes = [
     'R423_TARGET_CALLBACK_BINDING_MISSING',
     'R423_NATIVE_ID_BRIDGE_MISSING',
     'R423_TARGET_DECISION_BINDING_MISMATCH',
@@ -150,9 +150,11 @@ async function main() {
     'R423_TARGET_DESCRIPTOR_IDENTITY_MISMATCH',
     'R423_TARGET_CLIENT_ROSTER_DUPLICATE',
     'R423_TARGET_NATIVE_ROSTER_INCOMPLETE',
-    'R423_TARGET_NATIVE_ROSTER_MISMATCH'
+    'R423_TARGET_NATIVE_ROSTER_MISMATCH',
+    'DETERMINISTIC_INPUT_INCOMPLETE',
+    'STRATEGY_CHAOS_MARK_STATE_INVALID'
   ];
-  for (const code of r423SafeErrorCodes) {
+  for (const code of safeRuntimeErrorCodes) {
     const r423Errors = [];
     const r423Host = createVeyraBrowserShadowHost({
       engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
@@ -163,7 +165,7 @@ async function main() {
         matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
         engineInputProvider:async()=>{throw Object.assign(
           new Error('synthetic provider detail must not be forwarded: fixture-private-value'),
-          {code, privateField:'fixture-private-value'}
+          {code, missingFields:['attackCore','private-field-fixture'], unitId:'private-unit-fixture', privateField:'fixture-private-value'}
         );}
       }),
       setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
@@ -172,15 +174,21 @@ async function main() {
     assert.equal(r423Host.startShadow(),true);
     await new Promise(resolve=>setTimeout(resolve,0));
     assert.equal(r423Host.getStatus().lastError?.code,code,
-      'the host preserves the fixed R423 diagnostic code '+code);
+      'the host preserves the fixed allowlisted diagnostic code '+code);
     assert.equal(r423Errors[0]?.code,code,
-      'the observer receives the same fixed R423 code '+code);
+      'the observer receives the same fixed allowlisted diagnostic code '+code);
     assert.equal(Object.prototype.hasOwnProperty.call(r423Errors[0] || {},'message'),false,
-      'R423 error messages remain suppressed');
+      'allowlisted diagnostic error messages remain suppressed');
     assert.equal(JSON.stringify(r423Host.getStatus()).includes('fixture-private-value'),false,
       'R423 details remain suppressed from status');
     assert.equal(JSON.stringify(r423Errors).includes('fixture-private-value'),false,
       'R423 details remain suppressed from observers');
+    assert.equal(JSON.stringify(r423Host.getStatus()).includes('private-field-fixture'),false,
+      'deterministic missing-field details remain suppressed from status');
+    assert.equal(JSON.stringify(r423Host.getStatus()).includes('attackCore'),false,
+      'even the names of missing model fields remain suppressed from status');
+    assert.equal(JSON.stringify(r423Errors).includes('private-unit-fixture'),false,
+      'deterministic actor identifiers remain suppressed from observers');
     r423Host.stop();
   }
 
