@@ -95,6 +95,12 @@ A second bounded support classification now covers the 31 historical formula lea
 Six historical leaves now have an explicit support classification. Three ignored core/equipment/pet channel values have diagnostic analogues in `armorChannels()`, the total percentage and Back Stab base remain candidate scalar/input correspondences, and the sparse true-critical penetration field has no current Engine consumer. The current model's penetration scalar affects the retaliation stage, while the ignored-channel breakdown is returned diagnostically and does not feed target-side damage. This asymmetry is regression-tested and is not asserted to match the historical server rule. See [the six-field armor-penetration crosswalk](PLAN07_FORMULA_ARMOR_PENETRATION_SUPPORT.md).
 
 
+
+## Per-path cost, advanced-resource and cooldown evidence
+
+Twelve historical scalar leaves now have a separate path-level accounting: four skill-cost candidates, five resource transition candidates, and the free-token, cooldown and solo-rate paths. The crosswalk keeps the current skill book, the separate 2026-11-06 cost-reference cohort, same-response R245 `me.skills` descriptor evidence, explicit native token ledgers and advanced-resource replay separate. It does not infer a per-event skill-cost equation, same-row advanced-resource tuple, numeric `free_token_chance` probability, general owner-turn cooldown or solo multiplier. See [the 12-path cost/resource/cooldown support crosswalk](PLAN07_FORMULA_COST_RESOURCE_COOLDOWN_SUPPORT.md). The dedicated regression exercises current helper/transition contracts and raw-only R246 preservation; historical value parity remains unverified.
+
+## Historical healing and Revive support boundary
 ## Historical healing and Revive support boundary
 
 Thirteen historical formula leaves related by name to healing/Revive are now accounted for with separate standalone-log, raw snapshot parent, viewer-context and nested-occurrence denominators. They remain raw R246 observations rather than typed mechanics: current Heal, passive-heal and Revive helpers have explicit state/rate/amount contracts, but no historical row/event join establishes a field-to-argument or field-to-output mapping. This subset excludes the separately owned Poison healing-reduction/effect paths. See [the 13-field healing/Revive support crosswalk](PLAN07_FORMULA_HEALING_REVIVE_SUPPORT.md). Synthetic tests cover current helper/transition boundaries only; historical value parity remains unverified.
