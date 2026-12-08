@@ -180,7 +180,19 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
       const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
       return {
         ...input,
-        roster: input.roster.map(unit => ({ ...unit, chaosMarks: 0 }))
+        roster: input.roster.map(unit => ({
+          ...unit,
+          // These are explicit synthetic combat-profile inputs for the
+          // controlled positive fixture, not source claims from R244.
+          chaosMarks: 0,
+          attackCore: 50,
+          attackEquipment: 0,
+          petAttackContribution: 0,
+          defenseCore: 10,
+          defenseEquipment: 0,
+          petDefenseContribution: 0,
+          petDefenseRaw: 0
+        }))
       };
     }
   });
@@ -308,6 +320,8 @@ async function main() {
     'explicit synthetic tokens_max is carried into R455 feature-known actor state');
   assert.equal(Object.hasOwn(bridgedActor, 'chaosMarks'), false,
     'R244 does not invent the Engine-only Chaos Eruption counter from a current page snapshot');
+  assert.equal(Object.hasOwn(bridgedActor, 'attackCore'), false,
+    'R244 does not invent the synthetic combat-profile values required by deterministic forecasting');
   assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'present');
 
   const absentMaximumPayload = structuredClone(matchedPayload);
