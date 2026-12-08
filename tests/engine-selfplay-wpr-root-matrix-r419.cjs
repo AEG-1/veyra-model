@@ -261,7 +261,7 @@ test('final-holdout rows bind to the exact source-root digest and shared split',
   assert.equal(binding.rootClusterManifestSha256, manifest.sha256);
 });
 
-test('unknown, wrong-cluster, wrong-state and unknown source roots fail closed', () => {
+test('root, snapshot, cluster and simulator-version row bindings fail closed', () => {
   const { manifest } = makeManifest();
   const populationId = POPULATIONS[0];
   const matchMode = '1v1';
@@ -283,8 +283,15 @@ test('unknown, wrong-cluster, wrong-state and unknown source roots fail closed',
     error => error.code === 'WPR_V2_ROOT_SNAPSHOT_DIGEST_MISMATCH');
   assert.throws(() => call({ ...baseRow, cluster: Learning.digest('wrong-cluster') }),
     error => error.code === 'WPR_V2_ROOT_CLUSTER_MAPPING_MISMATCH');
-  assert.throws(() => call({ ...baseRow, simulatorVersion: 'other-simulator' }),
+  const assertSimulatorMismatch = row => assert.throws(() => call(row),
     error => error.code === 'WPR_V2_ROOT_SIMULATOR_MISMATCH');
+  assertSimulatorMismatch({ ...baseRow, simulatorVersion: 'other-simulator' });
+  const missingSimulatorVersion = { ...baseRow };
+  delete missingSimulatorVersion.simulatorVersion;
+  assertSimulatorMismatch(missingSimulatorVersion);
+  for (const malformedSimulatorVersion of [null, '', '   ', 42, {}]) {
+    assertSimulatorMismatch({ ...baseRow, simulatorVersion: malformedSimulatorVersion });
+  }
 });
 
 test('missing final-test root descendants and cell split divergence fail closed', () => {
