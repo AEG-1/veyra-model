@@ -56,6 +56,7 @@ const currentViewerTargetProviderR423 = __require("src/actions/current_viewer_ta
 const currentViewerActionEnvelopeProviderR442 = __require("src/actions/current_viewer_action_envelope_provider_r442.js");
 const currentViewerActionEnvelopeProviderR443 = __require("src/actions/current_viewer_action_envelope_provider_r443.js");
 const currentViewerActionEnvelopeProviderR445 = __require("src/actions/current_viewer_action_envelope_provider_r445.js");
+const currentViewerNativeLegalActionProviderR553 = __require("src/actions/current_viewer_native_legal_action_provider_r553.js");
 
 // R501 offline self-play candidate provider. This remains an action-domain
 // provider only: it deliberately does not manufacture root clusters, native
@@ -1982,51 +1983,17 @@ function createVeyraNativeLegalActionProvider(options = {}) {
   });
 }
 
-const VEYRA_CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
-// Stable identity for the fixed R244 state/account/turn/page-layout context mapping below.
-const VEYRA_CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256 = 'cabb181d70c98c2e27b86e413993cfa324b2aaa2edf5beb53bbfbd34ded9c961';
-
 /**
- * Compose the existing R244 current-viewer `me.skills` reader with the strict
- * native catalog provider. This binds only the current viewer's own inventory;
- * it does not invent opponent skill inventories or waive any of the seven
- * action-availability gates or exhaustive target coverage. R442 supplies only
- * the fixed native Revive envelope; other skill families remain unresolved
- * until their rule-specific transitions and state-dependent inputs are wired.
+ * Preserve the headless entry API while delegating provider composition to
+ * the shared browser/headless factory. No duplicate seven-gate provider is
+ * maintained in this entry point.
  */
 function createVeyraCurrentViewerNativeLegalActionProvider(options = {}) {
-  const owned = [
-    'runtimeSkillInventoryProvider', 'runtimeSkillInventoryProviderId',
-    'runtimeSkillInventoryProviderConfigHash', 'requireRuntimeSkillInventory',
-    'requireDecisionBindingEcho'
-  ];
-  const supplied = owned.filter(key => Object.prototype.hasOwnProperty.call(options, key));
-  if (supplied.length) {
-    fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED',
-      'the current-viewer factory owns its R244 inventory reader and strict decision-binding settings',
-      { suppliedFields: supplied });
+  if (options.requireRuntimeSkillInventory === false || options.requireDecisionBindingEcho === false) {
+    fail('VEYRA_AUTOMATOR_LEGALITY_GATE_WEAKENED',
+      'the headless live automator does not permit disabling decision-bound inventory or strict provider callback echoes');
   }
-  const configured = { ...options };
-  if (!Object.prototype.hasOwnProperty.call(configured, 'availabilityProvider')) {
-    configured.availabilityProvider = core.nativeAvailabilityAdapterR385.createCurrentViewerAvailabilityEvidenceProviderR385();
-  }
-  if (!Object.prototype.hasOwnProperty.call(configured, 'targetProvider')) {
-    configured.targetProvider = currentViewerTargetProviderR423.createCurrentViewerR244TargetProviderR423({
-      normalizeGameClientBattleState: stateAdapter244.normalizeGameClientBattleState,
-      resolveCurrentViewerSkillDescriptorBinding: currentViewerDescriptorMetadataR422.resolveCurrentViewerSkillDescriptorBinding
-    });
-  }
-  if (!Object.prototype.hasOwnProperty.call(configured, 'actionEnvelopeProvider')) {
-    configured.actionEnvelopeProvider = currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447();
-  }
-  return createVeyraNativeLegalActionProvider({
-    ...configured,
-    runtimeSkillInventoryProvider: createVeyraRuntimeSkillInventoryProvider(),
-    runtimeSkillInventoryProviderId: VEYRA_CURRENT_VIEWER_SKILL_PROVIDER_ID,
-    runtimeSkillInventoryProviderConfigHash: VEYRA_CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256,
-    requireRuntimeSkillInventory: true,
-    requireDecisionBindingEcho: true
-  });
+  return currentViewerNativeLegalActionProviderR553.createCurrentViewerNativeLegalActionProviderR553(options);
 }
 
 function createVeyraRuntimeSkillInventoryProvider(options = {}) {
