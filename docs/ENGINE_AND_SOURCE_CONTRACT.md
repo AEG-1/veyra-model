@@ -45,6 +45,8 @@ Keep `match.auto_play`, any team autoplay setting, `viewer.can_toggle_auto`, `vi
 
 The current R244 adapter treats `viewer.can_act` and `match.auto_play` as diagnostics, while team action request eligibility includes the party-leader check. Re-verify that behavior against the supplied current client and keep UI affordance separate from server acceptance.
 
+For actor eligibility, `match.ended`, `me.in_match` and `me.alive` must be present JSON booleans; missing, null, string and numeric lookalikes are not coerced into authorization state. In team matches, `viewer.is_party_leader` authorizes shared-team control only when it is exactly `true`. Numeric or string encodings remain unknown and fail closed. Optional `viewer.can_act`, `viewer.is_spectator` and `viewer.can_toggle_auto` indicators preserve malformed/missing values as unknown rather than truthy diagnostics.
+
 ## Request outcome and reconciliation
 
 The current R245 transport model distinguishes:

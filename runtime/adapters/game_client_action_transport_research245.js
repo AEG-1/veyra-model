@@ -187,26 +187,30 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
   const turnNo = finiteInteger(match.turn_no, 'match.turn_no', 0);
   const turnKey = nonEmptyString(turn.key, 'turn.key');
+  const teams = objectAt(payload.teams, 'teams');
   const teamCounts = ['ally', 'enemy'].map(side => {
-    const players = payload.teams?.[side]?.players_by_num;
-    return players && typeof players === 'object' && !Array.isArray(players) ? Object.keys(players).length : 0;
+    const sideState = objectAt(teams[side], `teams.${side}`);
+    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
+    return Object.keys(players).length;
   });
   const isPartyMatch = teamCounts.some(count => count > 1);
   const partyLeaderValue = viewer.is_party_leader;
-  const isPartyLeader = partyLeaderValue === true || partyLeaderValue === 1
-    || partyLeaderValue === '1' || partyLeaderValue === 'true' ? true
-    : partyLeaderValue === false || partyLeaderValue === 0
-      || partyLeaderValue === '0' || partyLeaderValue === 'false' ? false : null;
+  // A team actor requires the exact server boolean; numeric/string truthy
+  // encodings are ambiguous and cannot authorize a shared actor action.
+  const isPartyLeader = typeof partyLeaderValue === 'boolean' ? partyLeaderValue : null;
   const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
     : isPartyLeader === true ? 'verified_match_leader'
       : isPartyLeader === false ? 'not_match_leader' : 'match_leader_status_unavailable';
   const reasons = [];
-  if (Boolean(match.ended)) reasons.push('match_ended');
-  if (!Boolean(me.in_match)) reasons.push('viewer_not_in_match');
+  if (match.ended === true) reasons.push('match_ended');
+  else if (match.ended !== false) reasons.push('match_end_state_unavailable');
+  if (me.in_match === false) reasons.push('viewer_not_in_match');
+  else if (me.in_match !== true) reasons.push('viewer_match_membership_state_unavailable');
   if (me.user_id == null || String(me.user_id) !== String(pageUserId)) reasons.push('account_identity_mismatch');
   if (turn.user_id !== pageUserId) reasons.push('not_viewer_user_turn_strict_identity');
   if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
-  if (!Boolean(me.alive)) reasons.push('viewer_not_alive');
+  if (me.alive === false) reasons.push('viewer_not_alive');
+  else if (me.alive !== true) reasons.push('viewer_alive_state_unavailable');
   // In team matches the account must be the match/party leader to control the
   // shared team actor. This is separate from page-control and autoplay UI flags.
   if (isPartyMatch && isPartyLeader === false) reasons.push('not_match_leader');
@@ -221,7 +225,7 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
     : reasons.includes('match_leader_status_unavailable')
       ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
-      : null;
+      : reasons.length > 0 ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null;
   return {
     eligible: reasons.length === 0,
     reasons,

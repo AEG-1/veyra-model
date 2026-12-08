@@ -109,6 +109,104 @@ async function main() {
   identityError(() => buildRequest(battlePayload({ season_match: { id: 7002 }, match_id: 7002,
     match: { match_id: 7002, turn_no: 4, ended: false } }), 7001), 'GAME_CLIENT_ACTION_MATCH_ID_MISMATCH');
 
+  // Every actor-eligibility boolean is an exact state fact. String/numeric
+  // lookalikes and missing values cannot pass R244 normalization or R245 gating.
+  const actorOptions = { pageUserId: 'u-1', myBattleSide: 'ally' };
+  const assessActor = payload => R245.currentManualTurn(payload, actorOptions);
+  assert.equal(assessActor(battlePayload()).eligible, true);
+
+  for (const invalid of [null, '', 0, 1, 'false', 'true']) {
+    const endedState = battlePayload();
+    endedState.match.ended = invalid;
+    const endedAssessment = assessActor(endedState);
+    assert.equal(endedAssessment.eligible, false);
+    assert.ok(endedAssessment.reasons.includes('match_end_state_unavailable'));
+
+    const membershipState = battlePayload();
+    membershipState.me.in_match = invalid;
+    const membershipAssessment = assessActor(membershipState);
+    assert.equal(membershipAssessment.eligible, false);
+    assert.ok(membershipAssessment.reasons.includes('viewer_match_membership_state_unavailable'));
+
+    const aliveState = battlePayload();
+    aliveState.me.alive = invalid;
+    const aliveAssessment = assessActor(aliveState);
+    assert.equal(aliveAssessment.eligible, false);
+    assert.ok(aliveAssessment.reasons.includes('viewer_alive_state_unavailable'));
+  }
+
+  for (const [parent, field, expectedReason] of [
+    ['match', 'ended', 'match_end_state_unavailable'],
+    ['me', 'in_match', 'viewer_match_membership_state_unavailable'],
+    ['me', 'alive', 'viewer_alive_state_unavailable']
+  ]) {
+    const missingState = battlePayload();
+    delete missingState[parent][field];
+    const assessment = assessActor(missingState);
+    assert.equal(assessment.eligible, false);
+    assert.ok(assessment.reasons.includes(expectedReason));
+  }
+
+  const teamRoster = {
+    ally: { players_by_num: {
+      '1': { key: 'ally:1', alive: true, hp: 100 },
+      '2': { key: 'ally:2', alive: true, hp: 100 }
+    } },
+    enemy: { players_by_num: {
+      '1': { key: 'enemy:1', alive: true, hp: 100 }
+    } }
+  };
+  const teamPayload = leader => battlePayload({
+    teams: teamRoster,
+    viewer: leader === 'absent' ? {} : { is_party_leader: leader }
+  });
+  assert.equal(assessActor(teamPayload(true)).eligible, true);
+  assert.equal(assessActor(teamPayload(false)).reasons.includes('not_match_leader'), true);
+  for (const ambiguousLeader of [null, 0, 1, '0', '1', 'false', 'true']) {
+    const assessment = assessActor(teamPayload(ambiguousLeader));
+    assert.equal(assessment.eligible, false);
+    assert.equal(assessment.isPartyLeader, null);
+    assert.ok(assessment.reasons.includes('match_leader_status_unavailable'));
+  }
+  const absentLeaderAssessment = assessActor(teamPayload('absent'));
+  assert.equal(absentLeaderAssessment.eligible, false);
+  assert.ok(absentLeaderAssessment.reasons.includes('match_leader_status_unavailable'));
+
+  const normalizeState = payload => R244.normalizeGameClientBattleState(payload, actorOptions);
+  const normalizedActor = normalizeState(battlePayload());
+  assert.equal(normalizedActor.decision.canSubmitServerRequest, true);
+  assert.equal(normalizedActor.me.inMatch, true);
+  assert.equal(normalizedActor.me.alive, true);
+  assert.equal(normalizedActor.match.ended, false);
+  assert.equal(normalizedActor.viewer.isPartyLeader, null);
+  for (const [parent, field] of [
+    ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
+  ]) {
+    for (const invalid of [null, '', 0, 1, 'false', 'true']) {
+      const malformed = battlePayload();
+      malformed[parent][field] = invalid;
+      assert.throws(() => normalizeState(malformed), error =>
+        error && error.code === 'GAME_CLIENT_STATE_BOOLEAN_INVALID'
+          && error.path === `${parent}.${field}`);
+    }
+    const missing = battlePayload();
+    delete missing[parent][field];
+    assert.throws(() => normalizeState(missing));
+  }
+  const ambiguousNormalizedLeader = normalizeState(teamPayload('true'));
+  assert.equal(ambiguousNormalizedLeader.viewer.isPartyLeader, null);
+  assert.equal(ambiguousNormalizedLeader.decision.canSubmitServerRequest, false);
+  assert.equal(normalizeState(teamPayload(true)).decision.canSubmitServerRequest, true);
+
+  // Optional viewer permission indicators preserve malformed values as unknown
+  // instead of promoting truthy strings into positive diagnostics.
+  const malformedViewer = normalizeState(battlePayload({
+    viewer: { can_act: 'false', is_spectator: 'false', can_toggle_auto: 'true' }
+  }));
+  assert.equal(malformedViewer.viewer.canAct, null);
+  assert.equal(malformedViewer.viewer.isSpectator, null);
+  assert.equal(malformedViewer.viewer.canToggleAuto, null);
+
   // A fallback-derived zero is never allowed to authorize a selected skill request.
   for (const field of ['cost', 'resource_cost']) {
     for (const disposition of ['absent', 'null', 'empty', 'false']) {

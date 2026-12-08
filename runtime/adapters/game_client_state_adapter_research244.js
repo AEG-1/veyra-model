@@ -32,6 +32,20 @@ function nonEmpty(value, path) {
   return String(value);
 }
 
+function requireBoolean(value, path) {
+  if (typeof value !== 'boolean') {
+    fail('GAME_CLIENT_STATE_BOOLEAN_INVALID', `${path} must be a boolean`, {
+      path,
+      valueType: value === null ? 'null' : typeof value
+    });
+  }
+  return value;
+}
+
+function booleanOrNull(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+
 function finiteNumber(value, path, { integer = false, min = -Infinity } = {}) {
   const n = Number(value);
   if (!Number.isFinite(n) || (integer && !Number.isInteger(n)) || n < min) {
@@ -315,6 +329,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     if (!Object.prototype.hasOwnProperty.call(parent, field)) {
       fail(code, `${path} must be present because the frontend consumes it`);
     }
+    requireBoolean(parent[field], path);
   }
   if (!Array.isArray(me.skills)) fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
   const meUserId = nonEmpty(me.user_id, 'me.user_id');
@@ -333,29 +348,28 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
   }
 
-  const matchEnded = Boolean(match.ended);
+  const matchEnded = requireBoolean(match.ended, 'match.ended');
   const isPartyMatch = ally.length > 1 || enemy.length > 1;
   const partyLeaderValue = viewer.is_party_leader;
-  const isPartyLeader = partyLeaderValue === true || partyLeaderValue === 1
-    || partyLeaderValue === '1' || partyLeaderValue === 'true' ? true
-    : partyLeaderValue === false || partyLeaderValue === 0
-      || partyLeaderValue === '0' || partyLeaderValue === 'false' ? false : null;
+  // Team leadership is an authorization fact, not a truthy UI hint. Only the
+  // server's exact boolean true is positive evidence; all other encodings stay unknown.
+  const isPartyLeader = booleanOrNull(partyLeaderValue);
   const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
     : isPartyLeader === true ? 'verified_match_leader'
       : isPartyLeader === false ? 'not_match_leader' : 'match_leader_status_unavailable';
   const partyLeaderEligible = !isPartyMatch || isPartyLeader === true;
   // The source page uses `turn.user_id === USER_ID`, not a string-normalized
   // comparison. Preserve the page-injected USER_ID type exactly.
-  const isViewerTurn = Boolean(me.in_match)
+  const isViewerTurn = me.in_match === true
     && turn.user_id === pageUserId
     && turnSide === myBattleSide
-    && !matchEnded;
-  const autoPlayEnabled = Boolean(match.auto_play);
-  // Request eligibility is current account/turn/life plus match leadership in
-  // team modes. viewer.can_act and match.auto_play remain diagnostics only.
-  const canSubmitServerRequest = isViewerTurn && Boolean(me.alive) && partyLeaderEligible;
+    && matchEnded === false;
+  const autoPlayEnabled = booleanOrNull(match.auto_play);
+  // Request eligibility is current account/turn/life plus exact leadership in
+  // team modes. Malformed state is never promoted by JavaScript truthiness.
+  const canSubmitServerRequest = isViewerTurn && me.alive === true && partyLeaderEligible;
   // Kept only as a diagnostic of the page's visible-control flag.
-  const canUseTurn = Boolean(viewer.can_act) && isViewerTurn && Boolean(me.alive);
+  const canUseTurn = viewer.can_act === true && isViewerTurn && me.alive === true;
   const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
   const unitsBySide = { ally, enemy };
   const visibleSlotSets = {
@@ -483,15 +497,15 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       autoPlayEnabled
     },
     viewer: {
-      canAct: Boolean(viewer.can_act),
-      isSpectator: viewer.is_spectator == null ? null : Boolean(viewer.is_spectator),
-      canToggleAuto: viewer.can_toggle_auto == null ? null : Boolean(viewer.can_toggle_auto),
+      canAct: booleanOrNull(viewer.can_act),
+      isSpectator: booleanOrNull(viewer.is_spectator),
+      canToggleAuto: booleanOrNull(viewer.can_toggle_auto),
       isPartyLeader
     },
     me: {
       userId: meUserId,
-      inMatch: Boolean(me.in_match),
-      alive: Boolean(me.alive),
+      inMatch: me.in_match,
+      alive: me.alive,
       tokens: me.tokens == null ? null : finiteNumber(me.tokens, 'me.tokens', { min: 0 }),
       advancedResource: me.advanced_resource == null ? null : finiteNumber(me.advanced_resource, 'me.advanced_resource', { min: 0 }),
       advancedResourceMax: me.advanced_resource_max == null ? null : finiteNumber(me.advanced_resource_max, 'me.advanced_resource_max', { min: 0 }),
@@ -521,18 +535,23 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       partyLeadershipStatus,
       partyLeaderEligible,
       canSubmitServerRequest,
-      requestBlockReason: isPartyMatch && isPartyLeader === false ? 'not_match_leader'
-        : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable' : null,
+      requestBlockReason: matchEnded === true ? 'match_ended'
+        : me.in_match === false ? 'viewer_not_in_match'
+          : me.alive === false ? 'viewer_not_alive'
+            : isPartyMatch && isPartyLeader === false ? 'not_match_leader'
+              : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable' : null,
       requestBlockMessage: isPartyMatch && isPartyLeader === false
         ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
         : isPartyMatch && isPartyLeader !== true
-          ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.' : null,
+          ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
+          : !canSubmitServerRequest
+            ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null,
       // Diagnostic only; page-control and autoplay flags never gate requests.
-      canSubmitManualAction: canUseTurn && !autoPlayEnabled && partyLeaderEligible,
+      canSubmitManualAction: canUseTurn && autoPlayEnabled === false && partyLeaderEligible,
       // Match the page's own optimistic checks; these do not replace server validation.
       clientActionChecks: {
         turnPermission: canUseTurn,
-        autoPlayDisabled: !autoPlayEnabled,
+        autoPlayDisabled: autoPlayEnabled === false,
         tokenBalance: me.tokens == null ? null : finiteNumber(me.tokens, 'me.tokens', { min: 0 })
       }
     },
