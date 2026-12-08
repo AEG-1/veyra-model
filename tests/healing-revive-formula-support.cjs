@@ -227,6 +227,63 @@ async function main() {
   assert.equal(loggedHeal.healed, 40);
   assert.equal(loggedHeal.observedAppliedAmount, true);
 
+  // The logged adapter has exactly one of two distinct representations:
+  // raw input re-applies current status reductions, while healed is already
+  // applied and must not be reduced a second time.
+  const loggedRawInputTarget = makeCombatant('logged-heal-raw-input', 'ally', { hp: 200 });
+  loggedRawInputTarget.poisonTurns = 1;
+  loggedRawInputTarget.miracleThreadHealCut = 1;
+  const loggedRawInput = api.effects.applyLoggedHeal(loggedRawInputTarget, {
+    input: 40,
+    source: 'synthetic-raw-logged-input'
+  });
+  assert.equal(loggedRawInput.input, 40);
+  assert.equal(loggedRawInput.healed, 10,
+    'raw input applies both current Poison and Miracle Thread reductions');
+  assert.equal(loggedRawInputTarget.hp, 210);
+
+  const explicitZeroInputTarget = makeCombatant('logged-heal-zero-input', 'ally', { hp: 200 });
+  const explicitZeroInput = api.effects.applyLoggedHeal(explicitZeroInputTarget, { input: 0 });
+  assert.equal(explicitZeroInput.input, 0);
+  assert.equal(explicitZeroInput.healed, 0);
+  assert.equal(explicitZeroInputTarget.hp, 200);
+
+  const explicitZeroAppliedTarget = makeCombatant('logged-heal-zero-applied', 'ally', { hp: 200 });
+  const explicitZeroApplied = api.effects.applyLoggedHeal(explicitZeroAppliedTarget, { healed: 0 });
+  assert.equal(explicitZeroApplied.input, 0);
+  assert.equal(explicitZeroApplied.healed, 0);
+  assert.equal(explicitZeroApplied.observedAppliedAmount, true);
+  assert.equal(explicitZeroAppliedTarget.hp, 200);
+
+  const invalidLoggedHealInputs = [
+    [{}, 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'],
+    [{ source: 'no-representation' }, 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'],
+    [{ input: null }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ input: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ input: 20, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS']
+  ];
+  for (const field of ['input', 'healed']) {
+    for (const value of [true, false, '20', -1, NaN, Infinity, -Infinity]) {
+      invalidLoggedHealInputs.push([{ [field]: value }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID']);
+    }
+  }
+  for (const [input, code] of invalidLoggedHealInputs) {
+    const target = makeCombatant('invalid-logged-heal-' + code + '-' + Object.keys(input).join('-'), 'ally', {
+      hp: 200
+    });
+    target.poisonTurns = 1;
+    target.miracleThreadHealCut = 1;
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedHeal(target, input),
+      error => error.code === code
+    );
+    assert.deepEqual(target, before,
+      'incomplete/ambiguous/invalid logged heal representations must fail before target mutation');
+  }
+
   // The native Revive resolver uses a fixed 10% max-HP restoration and 10%
   // shield, with one recipient-owner-turn shield clock. Historical field names
   // remain candidates, not proven aliases to these outputs.
