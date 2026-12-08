@@ -249,8 +249,8 @@
       "id": "src/core/advanced_resource.js",
       "oldId": "src/advanced_resource.js",
       "type": "js",
-      "bytes": 11329,
-      "sha256": "0604d94271167d6d5afc63eaebbf7642afed77842d912c0784f6a13c1ea16629"
+      "bytes": 12318,
+      "sha256": "81f719c98a2e9f8a83f0d59c6162632d5fc492e8524d1796216cc67b73613123"
     },
     {
       "id": "src/core/combat_math.js",
