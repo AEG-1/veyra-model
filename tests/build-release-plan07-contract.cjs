@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   collectPlan07ReleaseBlockers,
+  isVerifiedCurrentClientCapture,
+  isApprovedAlternativeCaptureSource,
   readCurrentEngineManifest,
   main
 } = require('../scripts/build-release.js');
@@ -90,7 +92,15 @@ try {
     plan: { id: 'VEYRA-OPERATING-PLAN-07', state: 'locked_execution_baseline' },
     product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: true },
     completion: { state: 'complete' },
-    currentClientCapture: { status: 'approved current client capture completed' },
+    currentClientCapture: {
+      status: 'capture completed',
+      verification: {
+        status: 'verified',
+        receiptSchema: 'veyra.phase1.readonly_capture.v3',
+        workflowRunId: 47995253329,
+        receiptArtifactId: 16139241414
+      }
+    },
     release: {
       productionSubmissionEnabled: true,
       productionActivationEnabled: true,
@@ -99,6 +109,66 @@ try {
     }
   };
   assert.deepEqual(collectPlan07ReleaseBlockers(readyShape, { root: tempRoot }), []);
+  assert.equal(isVerifiedCurrentClientCapture(readyShape.currentClientCapture), true,
+    'a verified capture requires a recognized receipt schema, successful workflow run and receipt artifact');
+
+  // Free-text status is never evidence of a completed capture, even when it
+  // sounds positive. Blocked and partial statuses must remain release blockers.
+  const unverifiedStatuses = [
+    { status: 'CAPTCHA challenge required', expected: 'currentClientSourceBlocked' },
+    { status: 'redirected to sign-in', expected: 'currentClientSourceBlocked' },
+    { status: 'capture incomplete', expected: 'currentClientSourceBlocked' },
+    { status: 'approved current client capture completed', expected: 'currentClientSourceUnverified' },
+    { status: 'verified', expected: 'currentClientSourceUnverified' },
+    { status: 'some upstream response observed', expected: 'currentClientSourceUnverified' },
+    { status: '', expected: 'currentClientSourceUnverified' }
+  ];
+  for (const entry of unverifiedStatuses) {
+    const statusOnlyManifest = { ...readyShape, currentClientCapture: { status: entry.status } };
+    const codes = collectPlan07ReleaseBlockers(statusOnlyManifest, { root: tempRoot }).map(row => row.code);
+    assert.ok(codes.includes(entry.expected),
+      `free-text capture status ${JSON.stringify(entry.status)} must not authorize a release`);
+  }
+
+  // Malformed/partial provenance is not a successful capture receipt.
+  for (const verification of [
+    { status: 'verified', receiptSchema: 'veyra.phase1.readonly_capture.v3', workflowRunId: 0, receiptArtifactId: 5 },
+    { status: 'verified', receiptSchema: 'unknown-schema', workflowRunId: 10, receiptArtifactId: 5 },
+    { status: 'verified', receiptSchema: 'veyra.phase1.readonly_capture.v3', workflowRunId: '10', receiptArtifactId: 5 },
+    { status: 'verified', receiptSchema: 'veyra.phase1.readonly_capture.v3', workflowRunId: 10, receiptArtifactId: null }
+  ]) {
+    const capture = { status: 'capture completed', verification };
+    assert.equal(isVerifiedCurrentClientCapture(capture), false);
+    const codes = collectPlan07ReleaseBlockers({
+      ...readyShape, currentClientCapture: capture
+    }, { root: tempRoot }).map(row => row.code);
+    assert.ok(codes.includes('currentClientSourceUnverified'));
+  }
+
+  const approvedAlternative = {
+    status: 'same-origin source remains inaccessible',
+    alternativeSource: {
+      approved: true,
+      source: 'owner-provided current-client source snapshot',
+      provenance: 'owner approval record and source receipt'
+    }
+  };
+  assert.equal(isApprovedAlternativeCaptureSource(approvedAlternative), true);
+  assert.deepEqual(collectPlan07ReleaseBlockers({
+    ...readyShape, currentClientCapture: approvedAlternative
+  }, { root: tempRoot }), [],
+  'a provenance-backed, explicitly approved alternative source may satisfy the source-evidence gate');
+
+  const unprovenAlternative = {
+    status: 'sign-in blocked',
+    alternativeSource: { approved: true, source: 'alternative source' }
+  };
+  assert.equal(isApprovedAlternativeCaptureSource(unprovenAlternative), false);
+  const alternativeCodes = collectPlan07ReleaseBlockers({
+    ...readyShape, currentClientCapture: unprovenAlternative
+  }, { root: tempRoot }).map(row => row.code);
+  assert.ok(alternativeCodes.includes('currentClientSourceBlocked'),
+    'an approval flag without source provenance must not clear the capture blocker');
 } finally {
   fs.rmSync(tempRoot, { recursive: true, force: true });
 }
