@@ -77,4 +77,61 @@ assert.deepEqual(readAdvancedResource({ resource: 25 }), {
   sourceKey: 'resource'
 });
 
+// Explicit null/undefined aliases represent unknown state, not zero or the
+// default capacity. A valid sibling alias must not hide an explicitly unknown
+// source field.
+const RESOURCE_KEYS = ['resource', 'advancedResource', 'advanced_resource'];
+const resourceBaseline = key => key === 'resource'
+  ? { advancedResource: 25, resourceMax: 100 }
+  : { resource: 25, resourceMax: 100 };
+for (const key of RESOURCE_KEYS) {
+  for (const unknown of [null, undefined]) {
+    const unit = { ...resourceBaseline(key), [key]: unknown };
+    const before = structuredClone(unit);
+    assert.throws(
+      () => readAdvancedResource(unit),
+      error => error.code === 'RESOURCE_STATE_UNKNOWN'
+        && error.unknownFields.includes(key)
+        && error.unknownResourceFields.includes(key)
+    );
+    assert.deepEqual(unit, before, 'reading unknown resource state must not mutate it');
+    assert.throws(
+      () => applyAdvancedResourceAction(unit),
+      error => error.code === 'RESOURCE_STATE_UNKNOWN'
+        && error.unknownFields.includes(key)
+    );
+    assert.deepEqual(unit, before, 'unknown resource transitions must fail before mutation');
+  }
+}
+
+for (const key of MAX_KEYS) {
+  for (const unknown of [null, undefined]) {
+    const siblingMax = MAX_KEYS.find(candidate => candidate !== key);
+    const unit = { resource: 25, [siblingMax]: 100, [key]: unknown };
+    const before = structuredClone(unit);
+    assert.throws(
+      () => readAdvancedResource(unit),
+      error => error.code === 'RESOURCE_STATE_UNKNOWN'
+        && error.unknownFields.includes(key)
+        && error.unknownResourceMaxFields.includes(key)
+    );
+    assert.deepEqual(unit, before, 'reading unknown maximum state must not mutate it');
+    assert.throws(
+      () => applyAdvancedResourceAction(unit),
+      error => error.code === 'RESOURCE_STATE_UNKNOWN'
+        && error.unknownFields.includes(key)
+    );
+    assert.deepEqual(unit, before, 'unknown maximum transitions must fail before mutation');
+  }
+}
+
+// Only genuinely absent fields retain the legacy synthetic-caller defaults.
+assert.deepEqual(readAdvancedResource({}), {
+  value: 0, max: 100, sourceKey: 'resource'
+});
+assert.deepEqual(readAdvancedResource({ resource: 25 }), {
+  value: 25, max: 100, sourceKey: 'resource'
+});
+
+
 console.log('advanced-resource maximum alias consistency guard passed');
