@@ -91,8 +91,11 @@ function r455RuntimeActionFeatures(observation, candidate) {
       ? candidate.targetCount
       : typeof candidate?.target === 'string' && candidate.target.length > 0 ? 1 : 0;
   const features = {
-    isAttack: candidate?.kind === 'attack' ? 1 : 0,
-    isNative: candidate?.kind === 'attack' ? 0 : 1,
+    // The canonical native action catalog encodes attack skills as "atk".
+    // Keep the R455 feature vocabulary's attack/native distinction aligned
+    // with both the strategic observation projection and public catalog.
+    isAttack: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 1 : 0,
+    isNative: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 0 : 1,
     actorHpFraction: actorPublic.hp / actorPublic.maxHP,
     actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,

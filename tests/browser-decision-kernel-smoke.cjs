@@ -83,6 +83,13 @@ assert.equal(oneTargetFeatures.actorHpFraction, 0.8);
 assert.equal(oneTargetFeatures.actorShieldFraction, 0);
 assert.equal(oneTargetFeatures.actorResourceFraction, 0);
 assert.equal(oneTargetFeatures.actorTokenFraction, 0);
+const nativeCatalogAttackFeatures = api.policy.buildFeatures(featureObservation, {
+  kind: 'atk', skill: 'Slash', target: 'opponent:1'
+});
+assert.equal(nativeCatalogAttackFeatures.isAttack, 1,
+  'native legal-action kind "atk" is encoded as a learned attack');
+assert.equal(nativeCatalogAttackFeatures.isNative, 0,
+  'native legal-action attacks are not misclassified as non-attack actions');
 assert.equal(oneTargetFeatures.targetCount, 1,
   'a singular candidate target contributes one target to the learned feature vector');
 assert.equal(oneTargetFeatures.targetIndex, 1,
