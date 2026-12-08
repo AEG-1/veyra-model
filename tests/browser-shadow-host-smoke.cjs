@@ -131,7 +131,7 @@ async function main() {
   assert.equal(host.getStatus().shadowRunning,false);
   assert.equal(runtimeRequests.length,1,'stop prevents further polling');
 
-  const unsafeErrorCode = 'account-u-1@example.invalid https://game.example/private/u-1?token=secret';
+  const unsafeErrorCode = 'GAME_CLIENT_PRIVATE_ACCOUNT_U_1_URL_HTTPS_GAME_EXAMPLE_PRIVATE_TOKEN_SECRET';
   const unsafeErrors = [];
   const unsafeHost = createVeyraBrowserShadowHost({
     engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
@@ -153,6 +153,10 @@ async function main() {
     'the callback receives the same sanitized error code as host status');
   assert.equal(JSON.stringify(unsafeHost.getStatus()).includes(unsafeErrorCode),false);
   assert.equal(JSON.stringify(unsafeErrors).includes(unsafeErrorCode),false);
+  assert.equal(JSON.stringify(unsafeHost.getStatus()).includes('PRIVATE_ACCOUNT'),false,
+    'a caller-controlled code with a valid GAME_CLIENT_ prefix is still rejected');
+  assert.equal(JSON.stringify(unsafeErrors).includes('PRIVATE_TOKEN'),false,
+    'a syntactically symbolic token-like code is not forwarded');
   assert.equal(Object.prototype.hasOwnProperty.call(unsafeErrors[0] || {},'message'),false);
   unsafeHost.stop();
 
