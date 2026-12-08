@@ -76,11 +76,6 @@ function finiteNonnegative(value, label) {
   return value;
 }
 
-function firstDefined(object, keys) {
-  for (const key of keys) if (object[key] != null) return { key, value: object[key] };
-  return null;
-}
-
 /** Read one canonical resource value without guessing when aliases conflict. */
 function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('unit must be a combatant object');
@@ -93,8 +88,19 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     throw error;
   }
   const value = values.length ? values[0] : 0;
-  const maxField = firstDefined(unit, RESOURCE_MAX_KEYS);
-  const storedMax = maxField ? finiteNonnegative(maxField.value, `unit.${maxField.key}`) : 100;
+  // Validate every populated maximum alias just as we validate the current
+  // resource aliases. Choosing the first value silently hides conflicting
+  // maxima and can misclassify a full resource meter.
+  const maxPresent = RESOURCE_MAX_KEYS.filter(key => unit[key] != null);
+  const maxValues = maxPresent.map(key => finiteNonnegative(unit[key], `unit.${key}`));
+  if (maxValues.some(value => value !== maxValues[0])) {
+    const error = new RangeError('Combatant resource maximum aliases disagree');
+    error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
+    error.resourceMaxFields = Object.fromEntries(maxPresent.map((key, i) => [key, maxValues[i]]));
+    throw error;
+  }
+  const maxField = maxPresent.length ? { key: maxPresent[0], value: maxValues[0] } : null;
+  const storedMax = maxField ? maxField.value : 100;
   const max = maxOverride == null ? storedMax : finiteNonnegative(maxOverride, 'max');
   if (max <= 0) throw new RangeError('resource maximum must be greater than zero');
   if (maxField && maxOverride != null && storedMax !== max) {
