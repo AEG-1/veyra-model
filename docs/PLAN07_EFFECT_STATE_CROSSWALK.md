@@ -65,6 +65,19 @@ Match-summary badge presence is a separate family/context. The sanitized aggrega
 
 These are independent field-path marginals within the log family. They do not prove that actor/target side, HP/shield observations, d.units[].fx, raw roster effects, or match badge fields co-occur in the same match/turn/actor/effect. No source-version or event-time join is inferred.
 
+### Nested event context inside raw snapshots
+
+The same source archive contains embedded new_logs arrays inside raw battle-state snapshots. Their parent-snapshot counts must remain separate from the 7,016,751 standalone combat-log rows:
+
+| Raw viewer context | Snapshot rows | new_logs present | details.kind present | actor present | target present |
+|---|---:|---:|---:|---:|---:|
+| Player | 56 | 14 | 11 | 11 | 11 |
+| Spectator | 42,240 | 12,121 | 9,382 | 9,382 | 9,374 |
+
+Nested actor key/name paths are present on all 11 player and 9,382 spectator parent rows with actor details. Actor side, HP-before/after and shield-before/after paths are present on 11 player and 9,371 spectator parents. Nested target key/name paths are present on all 11 player and 9,374 spectator parents with target details; target side and shield-before/after are present on 11 player and 9,371 spectator parents, while target HP-before/after are present on 11 player and 9,374 spectator parents.
+
+This is stronger than an unstratified raw-family marginal because the parent snapshot context is explicit, but it still does not link any embedded log to the unknown-perspective turns family, a controlled account, a standalone combat-log row, or a particular roster FX/badge item. The row counts above are parent snapshots containing the nested path, not counts of individual events or unique participants.
+
 ## Maintained code and test crosswalk
 
 | Surface | Current behavior | Boundary |
