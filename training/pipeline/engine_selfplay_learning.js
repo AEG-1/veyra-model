@@ -372,7 +372,7 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
   const pairedMean=pairedRootCount?pairedRootSamples.reduce((sum,row)=>sum+row.meanRegret,0)/pairedRootCount:null;
   const pairedVariance=pairedRootCount>1?pairedRootSamples.reduce((sum,row)=>sum+(row.meanRegret-pairedMean)**2,0)/(pairedRootCount-1):null;
   const pairedSe=pairedVariance==null?null:Math.sqrt(pairedVariance/pairedRootCount);
-  if(evaluationClusters.size<2) fail('action evaluation requires at least two independent initial-state clusters');
+  if(globalOptimalEvaluationClusters.size<2) fail('action evaluation requires at least two independent initial-state clusters with complete legal candidate sets');
   const p=comparisons?top1/comparisons:null,z=1.96,den=p==null?null:1+z*z/comparisons;
   const wilson=p==null?null:{lower:(p+z*z/(2*comparisons)-z*Math.sqrt((p*(1-p)+z*z/(4*comparisons))/comparisons))/den,upper:(p+z*z/(2*comparisons)+z*Math.sqrt((p*(1-p)+z*z/(4*comparisons))/comparisons))/den};
   const rowsEvaluated=rows.length;
