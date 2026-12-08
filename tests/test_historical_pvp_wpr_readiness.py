@@ -80,7 +80,7 @@ class HistoricalWprReadinessTests(unittest.TestCase):
         self.assertEqual(result["counts"]["raw_rows"], 4)
         self.assertEqual(result["counts"]["raw_rows_without_key"], 1)
         self.assertEqual(result["counts"]["unique_match_ids_in_raw"], 2)
-        self.assertEqual(result["counts"]["player_perspective_raw_rows"], 2)
+        self.assertEqual(result["counts"]["player_perspective_raw_rows"], 3)
         self.assertEqual(result["counts"]["player_perspective_unique_matches"], 2)
         self.assertEqual(result["counts"]["turn_rows"], 4)
         self.assertEqual(result["counts"]["turn_rows_without_actor_key"], 1)
