@@ -33,8 +33,8 @@ const panel = context.mountVeyraStatusPanel({root,client,documentRef:doc});
 const host=root.children[0];
 const injectedStyle=host.children[0];
 assert.equal(injectedStyle.tag,'style','panel styles remain inside the Shadow DOM');
-assert.match(injectedStyle.textContent, /:host\\{font:13px system-ui,sans-serif;color:#111\\}/);
-assert.match(injectedStyle.textContent, /button\\{margin:4px;padding:6px 10px\\}/);
+assert.match(injectedStyle.textContent, /:host\{font:13px system-ui,sans-serif;color:#111\}/);
+assert.match(injectedStyle.textContent, /button\{margin:4px;padding:6px 10px\}/);
 assert.equal(fs.existsSync(path.join(__dirname,'../ui/src/panel.css')),false,
   'the unused panel stylesheet sidecar remains removed');
 const controls=host.children[3].children;
