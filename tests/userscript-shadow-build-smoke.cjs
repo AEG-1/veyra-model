@@ -204,8 +204,9 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
     });
   }
 
-  // Execute only the generated host wrapper and userscript entry after seeding
-  // the synthetic Engine-only state. No production source or built file changes.
+  // Execute only the generated host wrapper and userscript entry. Only the
+  // positive fixture receives a test-only profile override; profileless runs
+  // exercise the canonical R244 output unchanged. No production source/build changes.
   vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
@@ -270,6 +271,10 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
       'missing source-backed profile inputs never produce a selected or candidate result');
     assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
       .includes(installed.getStatus().lastError?.code));
+    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+      'the surfaced profileless failure contains only its fixed symbolic code');
+    assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
+      'missing model field names are not surfaced in the installed status');
     assert.equal(installed.getStatus().requestSent, false);
   } else if (expectedStatus === 'shadow_only') {
     const result = installed.getStatus().lastResult;
