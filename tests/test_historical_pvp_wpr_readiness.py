@@ -40,6 +40,21 @@ class WprSnapshotReadinessTests(unittest.TestCase):
         self.assertEqual(result["counts"]["raw_player_perspective_rows"], 1)
         self.assertEqual(result["counts"].get("preterminal_feature_rows_with_same_match_terminal_label", 0), 0)
 
+    def test_prediction_time_contract_remains_explicitly_unestablished(self):
+        result = audit_records([summary("private-prediction")], [turn("private-prediction", 301)],
+                               [raw("private-prediction", ended=False),
+                                raw("private-prediction", ended=True, winner="ally", season_winner="ally")])
+        contract = result["prediction_contract"]
+        self.assertEqual(contract["status"], "not_established")
+        self.assertEqual(contract["prediction_time"], "not_established")
+        self.assertEqual(contract["target"], "same_match_terminal_side")
+        self.assertEqual(contract["reason"], "no_source_supported_prediction_time_or_snapshot_ordering")
+        self.assertFalse(contract["turn_no_used_as_prediction_time"])
+        self.assertFalse(contract["timestamp_used"])
+        markdown = render_markdown(result)
+        self.assertIn("Prediction time: not_established", markdown)
+        self.assertIn("Target: same_match_terminal_side", markdown)
+
     def test_terminal_and_preterminal_feature_prevalence_use_separate_denominators(self):
         matches = ["private-feature-a", "private-feature-b", "private-terminal-only"]
         raws = [
