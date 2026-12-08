@@ -38,3 +38,11 @@ Sizes are tied to the recorded build manifest and can change when the source cha
 A passing source-integrity/build/smoke workflow proves the registered modules and tested contracts on that exact commit. It does not prove current server behavior, complete legal-action coverage, model quality, production readiness or authorization to submit live actions.
 
 No Plan 07 evaluation thresholds or model qualification claims have been approved. Production submission remains hard-locked.
+
+## Reproducible repository consumer audit
+
+Run npm run audit:structure to print a complete tracked-file inventory and consumer graph. Every tracked path is listed and classified, including workflow definitions, build manifests/configuration, documentation and operational snapshots. The report derives the three bundle roots from scripts/build-headless-runtime.js, follows only static __require dependencies (the builder's actual bundling rule), and separately records imports, package-script/workflow references and path mentions. It also verifies every registered module's tracked presence (including a separate untracked-path count) and exact byte/hash identity. JSON output uses a repository-relative root so the report does not expose or vary with the runner's absolute workspace path.
+
+The report distinguishes included modules, registered-but-not-in-current-build modules, operational scripts, tests, explicit archive/receipt paths, and conservative candidate-review paths. Candidate status is not a deletion recommendation: dynamic imports, reflection, external invocations and undocumented operational use may not be visible to static scanning. Version suffixes and low inbound counts are not archival proof. No repository file is removed or modified by the audit.
+
+The same audit runs at the end of npm run test:smoke through tests/repository-structure-audit.cjs. Candidate-orphan labels remain limited to selected source/test/script paths with no detected static consumer; all other tracked files receive explicit entrypoint, configuration, documentation, archive or support classifications.
