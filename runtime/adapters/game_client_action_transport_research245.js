@@ -1024,9 +1024,6 @@ async function runGameClientEngineTurnResearch245({
     gameClientActorId: actorId,
     gameClientActorUserId: String(payload.me.user_id),
     gameClientActorBattleKey: actorBattleKey,
-    // Preserve the R244-native ID to exact page-key bridge as engine-owned
-    // decision context for R423's whole-roster target integrity check.
-    gameClientNativeIdToBattleKey: nativeIdToBattleKey,
     gameClientBattleSide: myBattleSide,
     gameClientPageUserId: pageUserId,
     ...(Array.isArray(pageLayout?.ally) ? { gameClientAllyLayout: pageLayout.ally.slice() } : {}),
