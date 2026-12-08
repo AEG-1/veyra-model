@@ -46,7 +46,7 @@ This gives `armor_penetration_pct` a **candidate aggregate scalar analogue**. It
 
 `deterministicDamage()` accepts an `armorPenetration` parameter but uses it in `retaliationAfterTurnBonus` to scale `retalBase`. The target-side stages (`afterSkill`, `afterOutgoing`, `afterPowerSlash`, `afterTurnBonus`, `afterGlobal`, `afterExchangeBuff` and `preCritTarget`) do not use that parameter. As currently implemented, increasing `armorPenetration` leaves target-side deterministic damage unchanged while reducing retaliation damage.
 
-This is now explicitly tested. The test does not declare this asymmetry to be the historical server rule or a bug; it records the current model contract so it cannot be mistaken for target-side armor application. Any correction requires an owner-approved source-linked equation, not inference from the field names alone.
+This is now explicitly tested. The test does not declare this asymmetry to be the historical server rule or a bug; it records the current model contract so it cannot be mistaken for target-side armor application. Any correction requires a corroborated source-linked equation and regression evidence; field-name similarity alone is insufficient.
 
 ### True-critical penetration
 
