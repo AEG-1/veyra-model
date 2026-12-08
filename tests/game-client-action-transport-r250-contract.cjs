@@ -553,6 +553,11 @@ async function main() {
   assert.equal(gappedEvidence.allowed, false);
   assert.equal(gappedEvidence.status, 'fresh_contiguous_match_bound_cursor_evidence_required');
 
+  const staleTurnEligibility = guardedLedger.submissionEligibility('7001', 3, completeReconciliationEvidence);
+  assert.equal(staleTurnEligibility.allowed, false);
+  assert.equal(staleTurnEligibility.status, 'outcome_turn_not_advanced',
+    'an older turn number is not proof of outcome advancement');
+
   const matchingEvidence = guardedLedger.submissionEligibility('7001', 5, completeReconciliationEvidence);
   assert.equal(matchingEvidence.allowed, true);
   assert.equal(matchingEvidence.status, null);
