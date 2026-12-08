@@ -4,7 +4,7 @@
    * This module deliberately sits beside the R408 WPR learner rather than
    * changing its model math or weakening its source/root validation.
    */
-  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline) {
+  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline, RootSource) {
     if (!Learning || typeof Learning.validateWprModel !== 'function'
         || typeof Learning.validateRollout !== 'function'
         || typeof Learning.evaluateWpr !== 'function'
@@ -1151,6 +1151,22 @@
         populationRootReceiptRegistry,populationRootReceiptRegistrySha256,cells,rootsByCell});
     }
 
+    function generateSourceBackedRootMatrixR557({ populationContracts } = {}) {
+      if (!RootSource || typeof RootSource.buildRootClusterManifest !== 'function') {
+        fail('R419 requires the maintained R557 simulator-root source generator', 'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
+      }
+      const bundle = RootSource.buildRootClusterManifest({ populationContracts });
+      const validatedRootClusterManifest = validateCrossPopulationRootClusterManifestV2(bundle.rootClusterManifest);
+      if (validatedRootClusterManifest.sourceRootReceiptMode !== true
+          || validatedRootClusterManifest.manifestSha256 !== bundle.rootClusterManifest.sha256
+          || validatedRootClusterManifest.sourceRootReceiptRegistrySha256 !== bundle.sourceRootReceiptRegistrySha256
+          || validatedRootClusterManifest.populationRootReceiptRegistrySha256 !== bundle.populationRootReceiptRegistrySha256) {
+        fail('R557 generated matrix does not match its validated six-cell receipt registries',
+          'WPR_V2_R557_GENERATED_MATRIX_VALIDATION_MISMATCH');
+      }
+      return deepFreezeRootManifest({ ...bundle, validatedRootClusterManifest });
+    }
+
     function validateWprCellRootBindingsV2({
       rootClusterManifest, populationId, matchMode, rows, splitManifest, populationContractSha256,
       requireSourceRootReceipts = false
@@ -1619,6 +1635,7 @@
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       validateCrossPopulationRootClusterManifestV2,
+      generateSourceBackedRootMatrixR557,
       validateWprCellRootBindingsV2,
       validateWprCellEvidenceV2,
       subgroupManifestSha256V2,
@@ -1628,5 +1645,9 @@
       qualifyWprMatrixV2
     });
   };
-    module.exports = createWprPopulationGate(__require("training/pipeline/engine_selfplay_learning.js"), __require("training/pipeline/engine_learning_pipeline.js"));
+    module.exports = createWprPopulationGate(
+      __require("training/pipeline/engine_selfplay_learning.js"),
+      __require("training/pipeline/engine_learning_pipeline.js"),
+      __require("training/pipeline/engine_simulator_root_source_r557.js")
+    );
   

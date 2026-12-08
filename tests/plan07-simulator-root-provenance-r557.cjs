@@ -150,7 +150,7 @@ function main() {
     contractFor(populationId, matchMode)));
   assert.equal(contracts.length, 6);
 
-  const bundle = RootSource.buildRootClusterManifest({ populationContracts: contracts });
+  const bundle = R419.generateSourceBackedRootMatrixR557({ populationContracts: contracts });
   assert.equal(bundle.summary.sourceRootCount, 32);
   assert.equal(bundle.summary.populationCellCount, 6);
   assert.equal(bundle.summary.populationScenarioCount, 192);
@@ -218,7 +218,7 @@ function main() {
   assert.equal(sharedByRoot.size, 32);
   assert.equal(populationStateHashes.size, 192);
 
-  const validatedManifest = R419.validateCrossPopulationRootClusterManifestV2(bundle.rootClusterManifest);
+  const validatedManifest = bundle.validatedRootClusterManifest;
   assert.equal(validatedManifest.sourceRootReceiptMode, true);
   assert.equal(validatedManifest.sourceRootCount, 32);
   assert.equal(validatedManifest.cells.length, 6);
