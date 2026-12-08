@@ -160,8 +160,17 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
 
   startShadow.click();
   assert.equal(prompts.length, 2, 'both account and side are explicitly pinned at Start');
-  await new Promise(resolve => setImmediate(resolve));
+  let observedStatus = installed.getStatus();
+  for (let attempt = 0; attempt < 20
+      && !observedStatus.lastResult && !observedStatus.lastError; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+    observedStatus = installed.getStatus();
+  }
   assert.equal(fetchCalls.length, 1, 'one initial state read follows explicit start');
+  assert.ok(observedStatus.lastResult,
+    'the poller completes its fresh-state eligibility assessment before the smoke assertion');
+  assert.equal(observedStatus.lastError, null,
+    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error');
   assert.equal(fetchCalls[0].options.method, 'GET');
   assert.equal(fetchCalls[0].options.credentials, 'same-origin');
   assert.equal(fetchCalls[0].options.cache, 'no-store');
@@ -177,6 +186,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
   assert.equal(installed.getStatus().activationAuthorized, false);
   assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
     'an account or side mismatch is reported as not ready before Engine evaluation');
+  assert.equal(installed.getStatus().lastResult?.actorTurnStatus, 'not_eligible',
+    'the host exposes the sanitized actor eligibility diagnostic');
   assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
     'mismatched account/side never reaches candidate generation');
 
