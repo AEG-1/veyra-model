@@ -122,6 +122,26 @@ async function main() {
   assert.equal(provenanceActor.sourceFieldStates.advanced_resource, 'absent');
   assert.equal(Object.hasOwn(provenanceActor, 'resource'), false,
     'absent resource remains absent instead of becoming zero');
+  const nonNumericSlotPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:main' },
+    teams: {
+      ally: { players_by_num: { main: { key: 'ally:main', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
+      enemy: battlePayload().teams.enemy
+    }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: nonNumericSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID');
+  const outOfRangeSlotPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:6' },
+    teams: {
+      ally: { players_by_num: { '6': { key: 'ally:6', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
+      enemy: battlePayload().teams.enemy
+    }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: outOfRangeSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID');
   identityError(() => R244.buildGameClientNativeEngineInputResearch244({
     payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');

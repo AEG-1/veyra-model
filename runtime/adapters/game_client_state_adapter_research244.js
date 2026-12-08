@@ -734,8 +734,12 @@ function buildGameClientNativeEngineInputResearch244({
         effectsFieldPresent: unit.effectsFieldPresent === true,
         effectsFieldState: unit.effectsFieldState || 'unknown'
       };
-      const numericSlot = /^\d+$/.test(slot) ? Number(slot) : NaN;
-      if (Number.isSafeInteger(numericSlot) && numericSlot > 0) nativeUnit.position = numericSlot;
+      const numericSlot = /^[1-9]\d*$/.test(slot) ? Number(slot) : NaN;
+      if (!Number.isSafeInteger(numericSlot) || numericSlot < 1 || numericSlot > 5) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID',
+          'native Engine roster slots must be canonical decimal positions from 1 through 5');
+      }
+      nativeUnit.position = numericSlot;
 
       for (const [rawField, normalizedField, nativeField] of observedFields) {
         const state = sourceFieldStates[rawField];
