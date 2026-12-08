@@ -10,7 +10,7 @@
 - **Transport/safety layer:** maps one selected action to the client request contract, checks actor/turn/leader conditions, correlates request IDs and fails closed on ambiguous responses. The production submission lock remains disabled.
 - **Observation/evidence layer:** records raw response, event cursor, perspective, version, timestamps and resulting state separately from reconstructed/derived values.
 
-These are logical responsibilities; the final deployed artifact composition is a product-charter decision.
+These are logical responsibilities within the approved installable browser userscript, backed by the maintained modular Engine. Headless components remain development and evaluation tools.
 
 ## Modeled endpoints and current-client claims
 
