@@ -23,12 +23,14 @@ def turn(mid, actor, turn_no=1, side="ally"):
 _MISSING = object()
 
 
-def summary(mid, mode="solo", result=_MISSING, winner=_MISSING):
+def summary(mid, mode="solo", result=_MISSING, winner=_MISSING, session_id=_MISSING):
     data = {"matchId": mid, "mode": mode}
     if result is not _MISSING:
         data["result"] = result
     if winner is not _MISSING:
         data["winner"] = winner
+    if session_id is not _MISSING:
+        data["sessionId"] = session_id
     return {"d": data}
 
 
@@ -206,6 +208,68 @@ class WprSnapshotReadinessTests(unittest.TestCase):
             "one_or_more_partitions_missing_an_outcome_class",
             "actor_disjoint_partitions_present_with_both_classes_and_two_components_each"
         })
+
+    def test_session_id_candidate_links_actor_components_without_establishing_roots(self):
+        mids = ["private-session-match-a", "private-session-match-b", "private-session-match-c"]
+        records = [
+            summary(mids[0], session_id="private-session-shared"),
+            summary(mids[1], session_id="private-session-shared"),
+            summary(mids[2], session_id="private-session-other"),
+        ]
+        raws = []
+        for mid in mids:
+            raws.extend([
+                raw(mid, ended=False),
+                raw(mid, ended=True, winner="ally", season_winner="ally"),
+            ])
+        turns = [turn(mid, actor) for mid, actor in zip(mids, (11, 22, 33))]
+        result = audit_records(records, turns, raws)
+        candidate = result["session_grouping_candidate"]
+        self.assertEqual(candidate["status"], "candidate_grouping_not_validated_as_root")
+        self.assertEqual(candidate["field"], "matches.d.sessionId")
+        self.assertEqual(candidate["distinct_session_keys"], 2)
+        self.assertEqual(candidate["distinct_matches_with_session_key"], 3)
+        self.assertEqual(candidate["sessions_linking_multiple_matches"], 1)
+        self.assertEqual(candidate["session_match_count_buckets"], {"1": 1, "2_to_5": 1})
+        self.assertEqual(candidate["eligible_matches_with_session_key"], 3)
+        self.assertEqual(candidate["eligible_matches_without_session_key"], 0)
+        self.assertEqual(candidate["eligible_sessions_spanning_multiple_actor_components"], 1)
+        self.assertEqual(candidate["actor_component_count_before_session_links"], 3)
+        self.assertEqual(candidate["actor_component_count_after_candidate_session_links"], 2)
+        self.assertEqual(candidate["largest_candidate_session_linked_component_match_share"], 2 / 3)
+        self.assertFalse(candidate["used_for_partition_assignment"])
+        self.assertFalse(candidate["root_identity_established"])
+        self.assertEqual(result["shared_root_disjointness"]["status"], "not_established")
+        encoded, markdown = json.dumps(result, sort_keys=True), render_markdown(result)
+        for secret in (*mids, "private-session-shared", "private-session-other"):
+            self.assertNotIn(secret, encoded)
+            self.assertNotIn(secret, markdown)
+
+    def test_session_id_candidate_reports_ambiguous_match_mappings_and_missing_states(self):
+        rows = [
+            summary("private-session-ambiguous", session_id="private-session-one"),
+            summary("private-session-ambiguous", session_id="private-session-two"),
+            summary("private-session-neighbor", session_id="private-session-one"),
+            summary("private-session-missing"),
+            summary("private-session-null", session_id=None),
+            summary("private-session-empty", session_id="  "),
+        ]
+        result = audit_records(rows, [], [])
+        candidate = result["session_grouping_candidate"]
+        self.assertEqual(candidate["distinct_session_keys"], 2)
+        self.assertEqual(candidate["distinct_matches_with_session_key"], 2)
+        self.assertEqual(candidate["matches_with_multiple_session_keys"], 1)
+        self.assertEqual(candidate["sessions_linking_multiple_matches"], 1)
+        self.assertEqual(candidate["session_id_field_states"]["missing"], 1)
+        self.assertEqual(candidate["session_id_field_states"]["null"], 1)
+        self.assertEqual(candidate["session_id_field_states"]["empty_string"], 1)
+        self.assertEqual(candidate["root_identity_established"], False)
+        self.assertIn("Session ID field states:", render_markdown(result))
+        self.assertIn("Matches with multiple session keys: 1", render_markdown(result))
+        encoded = json.dumps(result, sort_keys=True)
+        for secret in ("private-session-ambiguous", "private-session-neighbor",
+                       "private-session-one", "private-session-two"):
+            self.assertNotIn(secret, encoded)
 
     def test_actorless_match_is_not_in_actor_disjoint_partition(self):
         result = audit_records([], [turn("private-actorless", 0)],

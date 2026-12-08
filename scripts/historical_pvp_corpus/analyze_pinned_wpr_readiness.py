@@ -212,6 +212,10 @@ def audit_records(match_records: Iterable[dict[str, Any]],
     summary_rows: Counter[str] = Counter()
     summary_states: Counter[str] = Counter()
     summary_modes: dict[str, set[str]] = defaultdict(set)
+    session_id_field_states: Counter[str] = Counter()
+    session_matches: dict[str, set[str]] = defaultdict(set)
+    match_sessions: dict[str, set[str]] = defaultdict(set)
+    session_rows_with_valid_match_key: int = 0
     summary_result_categories: Counter[str] = Counter()
     summary_winner_categories: Counter[str] = Counter()
     summary_outcome_categories_by_match: dict[str, dict[str, set[str]]] = defaultdict(
@@ -224,6 +228,7 @@ def audit_records(match_records: Iterable[dict[str, Any]],
         if d is None:
             c["match_summary_invalid_data_rows"] += 1
             continue
+        session_id_field_states[field_state(d, "sessionId")] += 1
         result_category = summary_outcome_category(d, "result")
         winner_category = summary_outcome_category(d, "winner")
         summary_result_categories[result_category] += 1
@@ -235,6 +240,11 @@ def audit_records(match_records: Iterable[dict[str, Any]],
             c["match_summary_missing_match_key_rows"] += 1
             continue
         summary_ids.add(mid); summary_rows[mid] += 1
+        session_key = key_of(d.get("sessionId"))
+        if session_key is not None:
+            session_rows_with_valid_match_key += 1
+            session_matches[session_key].add(mid)
+            match_sessions[mid].add(session_key)
         mode = d.get("mode")
         modes[mid].add(mode if isinstance(mode, str) and mode in MODES else "other_or_missing")
         summary_modes[mid].add(mode if isinstance(mode, str) and mode in MODES else "other_or_missing")
@@ -427,6 +437,49 @@ def audit_records(match_records: Iterable[dict[str, Any]],
     components: dict[str, list[str]] = defaultdict(list)
     for mid in eligible:
         components[uf.find(mid)].append(mid)
+    actor_component_by_match = {
+        mid: component_id for component_id, members in components.items() for mid in members
+    }
+    session_eligible_matches: dict[str, set[str]] = {
+        session_key: matches_for_session & eligible
+        for session_key, matches_for_session in session_matches.items()
+        if matches_for_session & eligible
+    }
+    eligible_matches_with_session_key = set().union(
+        *session_eligible_matches.values()
+    ) if session_eligible_matches else set()
+    eligible_session_component_sets = {
+        session_key: {actor_component_by_match[mid] for mid in matches_for_session}
+        for session_key, matches_for_session in session_eligible_matches.items()
+    }
+    session_union = UnionFind()
+    for component_id in components:
+        session_union.add(component_id)
+    for component_ids in eligible_session_component_sets.values():
+        ordered_component_ids = sorted(component_ids)
+        for other in ordered_component_ids[1:]:
+            session_union.union(ordered_component_ids[0], other)
+    session_linked_match_sizes: Counter[str] = Counter()
+    for component_id, members in components.items():
+        session_linked_match_sizes[session_union.find(component_id)] += len(members)
+    session_match_buckets = Counter(
+        "1" if len(matches_for_session) == 1 else
+        "2_to_5" if len(matches_for_session) <= 5 else
+        "6_to_20" if len(matches_for_session) <= 20 else
+        "21_to_100" if len(matches_for_session) <= 100 else "101_plus"
+        for matches_for_session in session_matches.values()
+    )
+    eligible_session_match_buckets = Counter(
+        "1" if len(matches_for_session) == 1 else
+        "2_to_5" if len(matches_for_session) <= 5 else
+        "6_to_20" if len(matches_for_session) <= 20 else
+        "21_to_100" if len(matches_for_session) <= 100 else "101_plus"
+        for matches_for_session in session_eligible_matches.values()
+    )
+    session_linked_component_count = len(session_linked_match_sizes)
+    largest_session_linked_share = (
+        max(session_linked_match_sizes.values(), default=0) / len(eligible) if eligible else None
+    )
     sizes = [len(v) for v in components.values()]
     buckets = Counter("1" if n == 1 else "2_to_5" if n <= 5 else "6_to_20" if n <= 20
                       else "21_to_100" if n <= 100 else "101_plus" for n in sizes)
@@ -564,9 +617,43 @@ def audit_records(match_records: Iterable[dict[str, Any]],
             "parts": parts,
             "split_feasibility": split_feasibility,
         },
+        "session_grouping_candidate": {
+            "status": "candidate_grouping_not_validated_as_root" if session_matches else "no_valid_session_keys_observed",
+            "field": "matches.d.sessionId",
+            "session_id_field_states": dict(sorted(session_id_field_states.items())),
+            "match_summary_rows_with_valid_match_key_and_session_key": session_rows_with_valid_match_key,
+            "distinct_session_keys": len(session_matches),
+            "distinct_matches_with_session_key": len(match_sessions),
+            "sessions_linking_multiple_matches": sum(
+                len(matches_for_session) > 1 for matches_for_session in session_matches.values()
+            ),
+            "session_match_count_buckets": dict(sorted(session_match_buckets.items())),
+            "matches_with_multiple_session_keys": sum(
+                len(session_keys) > 1 for session_keys in match_sessions.values()
+            ),
+            "eligible_matches_with_session_key": len(eligible_matches_with_session_key),
+            "eligible_matches_without_session_key": len(eligible - eligible_matches_with_session_key),
+            "eligible_matches_with_multiple_session_keys": sum(
+                len(match_sessions.get(mid, set())) > 1 for mid in eligible
+            ),
+            "eligible_session_count": len(session_eligible_matches),
+            "eligible_session_match_count_buckets": dict(sorted(eligible_session_match_buckets.items())),
+            "eligible_sessions_linking_multiple_matches": sum(
+                len(matches_for_session) > 1 for matches_for_session in session_eligible_matches.values()
+            ),
+            "eligible_sessions_spanning_multiple_actor_components": sum(
+                len(component_ids) > 1 for component_ids in eligible_session_component_sets.values()
+            ),
+            "actor_component_count_before_session_links": len(components),
+            "actor_component_count_after_candidate_session_links": session_linked_component_count,
+            "largest_candidate_session_linked_component_match_share": largest_session_linked_share,
+            "used_for_partition_assignment": False,
+            "root_identity_established": False,
+            "reason": "Session co-occurrence is only a candidate grouping relationship. The source contract does not establish that matches sharing sessionId share an initial state or leakage root; ambiguous match-to-session mappings remain visible as counts only.",
+        },
         "shared_root_disjointness": {
             "status": "not_established",
-            "reason": "No source-supported shared-root/ancestry key was validated; actor/match grouping alone does not prove root independence.",
+            "reason": "No source-supported shared-root/ancestry key was validated. matches.d.sessionId is measured only as an unvalidated candidate grouping field; session co-occurrence and actor/match grouping alone do not prove root independence.",
         },
         "baseline_decision": "not_fit_shared_root_ancestry_unverified",
         "limitations": [
@@ -575,6 +662,7 @@ def audit_records(match_records: Iterable[dict[str, Any]],
             "Numeric source timestamps are not used because their units and clock semantics are unverified.",
             "Actor grouping uses turns.d.turn.userId and may over-join reused service actors or miss identities absent from turn snapshots.",
             "Shared-root ancestry is not established; actor-disjoint components alone are insufficient for confirmatory WPR evaluation.",
+            "matches.d.sessionId is only a candidate grouping field; co-occurrence, duplicate or ambiguous mappings do not establish shared initial-state ancestry.",
         ],
     }
 
@@ -668,7 +756,28 @@ def render_markdown(result: dict[str, Any]) -> str:
     ):
         if key in c:
             lines.append(f"- {key}: {c[key]:,}")
-    lines += ["", "## Actor-disjoint partition feasibility", "",
+    session = result["session_grouping_candidate"]
+    lines += ["", "## Candidate session grouping (not verified shared-root ancestry)", "",
+              f"- Candidate field: {session['field']}",
+              f"- Status: {session['status']}",
+              f"- Match-summary rows with a valid match/session key: {session['match_summary_rows_with_valid_match_key_and_session_key']:,}",
+              f"- Distinct session keys: {session['distinct_session_keys']:,}",
+              f"- Distinct matches with a session key: {session['distinct_matches_with_session_key']:,}",
+              f"- Session ID field states: {json.dumps(session['session_id_field_states'], sort_keys=True)}",
+              f"- Sessions linking multiple matches: {session['sessions_linking_multiple_matches']:,}",
+              f"- Session match-count buckets: {json.dumps(session['session_match_count_buckets'], sort_keys=True)}",
+              f"- Matches with multiple session keys: {session['matches_with_multiple_session_keys']:,}",
+              f"- Eligible matches with/without a session key: {session['eligible_matches_with_session_key']:,}/{session['eligible_matches_without_session_key']:,}",
+              f"- Eligible matches with multiple session keys: {session['eligible_matches_with_multiple_session_keys']:,}",
+              f"- Eligible sessions linking multiple matches: {session['eligible_sessions_linking_multiple_matches']:,}",
+              f"- Eligible session match-count buckets: {json.dumps(session['eligible_session_match_count_buckets'], sort_keys=True)}",
+              f"- Eligible sessions spanning multiple actor components: {session['eligible_sessions_spanning_multiple_actor_components']:,}",
+              f"- Actor components before/after candidate session links: {session['actor_component_count_before_session_links']:,}/{session['actor_component_count_after_candidate_session_links']:,}",
+              f"- Largest session-linked actor component share (diagnostic only): {session['largest_candidate_session_linked_component_match_share']}",
+              f"- Used for partition assignment: {session['used_for_partition_assignment']}",
+              f"- Root identity established: {session['root_identity_established']}",
+              f"- Interpretation: {session['reason']}",
+              "", "## Actor-disjoint partition feasibility", "",
               f"- Eligible labelled matches with actor identity: {split['eligible_matches']:,}",
               f"- Actor-connected components: {split['component_count']:,}",
               f"- Largest component share: {split['largest_component_match_share']}",
