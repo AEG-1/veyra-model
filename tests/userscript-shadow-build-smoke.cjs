@@ -135,6 +135,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
   const fetchCalls = [];
   const prompts = [];
   const engineModes = [];
+  const enginePageUserIdTypes = [];
   const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide, teamMode });
   let timerSequence = 0;
   const timers = new Map();
@@ -208,6 +209,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
       value: options => {
         const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
         engineModes.push(input.context?.mode ?? null);
+        enginePageUserIdTypes.push(typeof options.pageUserId);
         return {
           ...input,
           roster: input.roster.map(unit => ({
@@ -343,7 +345,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts, engineModes };
+  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes };
 }
 
 async function main() {
@@ -413,6 +415,33 @@ async function main() {
   });
   assert.equal(sideMismatch.prompts.length, 2);
 
+  const numericAccountMatch = await runScenario({
+    meUserId: 42,
+    turnUserId: 42,
+    turnSide: 'ally',
+    promptValues: ['42', 'ally'],
+    expectedStatus: 'shadow_only'
+  });
+  assert.equal(numericAccountMatch.prompts.length, 2);
+  assert.ok(numericAccountMatch.enginePageUserIdTypes.includes('number'),
+    'a canonical numeric account pin reaches the maintained R244/R245 path as a number');
+
+  const wrongNumericAccount = await runScenario({
+    meUserId: 42,
+    turnUserId: 42,
+    turnSide: 'ally',
+    promptValues: ['43', 'ally']
+  });
+  assert.equal(wrongNumericAccount.prompts.length, 2);
+
+  const nonCanonicalNumericAccount = await runScenario({
+    meUserId: 42,
+    turnUserId: 42,
+    turnSide: 'ally',
+    promptValues: ['042', 'ally']
+  });
+  assert.equal(nonCanonicalNumericAccount.prompts.length, 2);
+
   const profilelessMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
@@ -444,7 +473,7 @@ async function main() {
   });
   assert.equal(positiveMatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: positive synthetic solo and 5v5 team R455 decisions, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: positive synthetic solo, 5v5 team and numeric-account R455 decisions, wrong/noncanonical numeric identity gates, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
