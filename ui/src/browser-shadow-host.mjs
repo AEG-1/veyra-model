@@ -1,6 +1,7 @@
 'use strict';
 
 const STATE_ENDPOINT = 'pvp_battle_state.php';
+const BROWSER_RUN_STOPPED = Symbol('veyra.browser.runStopped');
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -41,6 +42,7 @@ function browserRunStoppedError() {
   const error = new Error('browser shadow session stopped before Engine input was ready');
   error.code = 'VEYRA_BROWSER_RUN_STOPPED';
   error.requestSent = false;
+  error[BROWSER_RUN_STOPPED] = true;
   return error;
 }
 
@@ -383,7 +385,7 @@ export function createVeyraBrowserShadowHost({
   function reportError(error) {
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
-    if (error?.code === 'VEYRA_BROWSER_RUN_STOPPED') return;
+    if (error?.[BROWSER_RUN_STOPPED] === true) return;
     const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
