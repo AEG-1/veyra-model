@@ -4,7 +4,6 @@ const Random = __require("src/core/random_triggers.js");
 const SkillRules = __require("src/core/skill_rules.js");
 const Counterfactual = __require("src/strategy/strategic_counterfactual_runner_research173.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
-const R419 = __require("training/wpr/engine_selfplay_wpr_population_r419.js");
 const SeedManifest = __require("data/plan07_simulator_root_seed_manifest_r557.json");
 
 const SOURCE_ROOT_RECEIPT_SCHEMA = 'veyra.plan07.simulator_source_root_receipt.r557.v1';
@@ -145,6 +144,8 @@ function generateSourceRoot(seedId) {
   return freeze({seedEntry,initialState,initialActorId,initiativeOrder,initialStateSha256,sourceRootIdentitySha256,clusterId,sourceRootReceipt});
 }
 function validatePopulationContract(descriptor) {
+  // Resolve lazily: R419 loads the learning pipeline, which in turn loads R273 and this generator.
+  const R419 = __require('training/wpr/engine_selfplay_wpr_population_r419.js');
   if (!descriptor || typeof descriptor!=='object' || !descriptor.contract) fail('R557 requires a validated R419 population contract');
   const contractSha256=sha(descriptor.sha256,'population contract digest');
   const verifiedContract=R419.validatePopulationDomain(descriptor.contract);
