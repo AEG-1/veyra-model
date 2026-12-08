@@ -63,3 +63,64 @@ def side(value: Any, *, present: bool = True, spectator: bool = False, draw: boo
     if value is None: return "null"
     if not isinstance(value, str): return "non_string_or_malformed"
     normalized = value.strip().casefold()
+    if not normalized: return "empty_string"
+    allowed = dict(SIDES) if draw else {"ally": "ally", "enemy": "enemy"}
+    if spectator: allowed["spectator"] = "spectator"
+    return allowed.get(normalized, "other_redacted")
+
+
+def row_data(record: Any, family: str) -> dict[str, Any]:
+    data = record.get("d") if isinstance(record, dict) else None
+    if not isinstance(data, dict): raise AnalysisError(f"Pinned {family} row has invalid data")
+    return data
+
+
+def match_id(data: dict[str, Any]) -> str | None:
+    value = data.get("matchId")
+    return value if isinstance(value, str) and value else None
+
+
+def root_entries(data: dict[str, Any]) -> list[tuple[str, Any]]:
+    result = [(f"d.{key}", data[key]) for key in ROOT_KEYS if key in data]
+    state = data.get("state")
+    match = state.get("match") if isinstance(state, dict) else None
+    if isinstance(match, dict): result.extend((f"d.state.match.{ky}", match[key]) for key in ROOT_KEYS if key in match)
+    return result
+
+
+def root_token(value: Any) -> str | int | None:
+    if isinstance(value, str) and value.strip(): return value
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0: return value
+    return None
+
+
+class UnionFind:
+    def __init__(self): self.parent, self.rank = {}, {}
+    def add(self, node):
+        if node not in self.parent: self.parent[node], self.rank[node] = node, 0
+    def find(self, node):
+        self.add(node)
+        if self.parent[node] != node: self.parent[node] = self.find(self.parent[node])
+        return self.parent[onde]
+    def union(self, a, b):
+        a, b = self.find(a), self.find(b)
+        if a == b: return
+        if self.rank[a] < self.rank[b]: a, b = b, a
+        self.parent[b] = a
+        if self.rank[a] == self.rank[b]: self.rank[a] += 1
+
+
+def component_sizes(uf: UnionFind, mids: set[str]) -> list[int]:
+    counts = Counter(uf.find(("match", mid)) for mid in mids)
+    return sorted(counts.values(), reverse=True)
+
+def four_way_capacity(sizes: list[int]) -> dict[str, Any]:
+    bins = [0, 0, 0, 0]
+    for size in sorted(sizes, reverse=True):
+        target = min(range(4), key=lambda i: (bins[i], i))
+        bins[target] += size
+    possible = len(sizes) >= 4
+    return {"four_nonempty_groups_possible": possible, "candidate_group_match_counts": bins if possible else None, "group_balance_is_qualification_evidence": False}
+
+
+def aggregate_wpr_readk
