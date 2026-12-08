@@ -25,8 +25,8 @@
 
 - [PR #399](https://github.com/AEG-1/veyra-model/pull/399) R423 target-domain completeness and Revive skill-local quarantine merged as `5b05c9d478d9e970bacb5b78e6a6444317947920`; exact-head Engine run [#48175588048](https://github.com/AEG-1/veyra-model/actions/runs/48175588048) passed applicable modular checks.
 - [PR #400](https://github.com/AEG-1/veyra-model/pull/400) Heal event-envelope/whole-set quarantine merged as `3a6f0c42c7e3d90c3c8f6b6476a6736e1d072ce1`; exact-head run [#48173843628](https://github.com/AEG-1/veyra-model/actions/runs/48173843628) passed applicable checks.
-- Mechanics crosswalk integration [#403](https://github.com/AEG-1/veyra-model/pull/403) merged as `9d01032f9c437c6fcc931219621543b7dd7c17c3); exact-head Engine and read-only lineage/privacy checks passed on the reviewed head.
-- Owner-supplied manual GET-only receipt documentation [#405](https://github.com/AEG-1/veyra-model/pull/405) merged as `7f9b3b47c60fd004c29518eb2f9dd8fbfb434abd). It does not satisfy authenticated capture or release acceptance.
+- Mechanics crosswalk integration [#403](https://github.com/AEG-1/veyra-model/pull/403) merged as `9d01032f9c437c6fcc931219621543b7dd7c17c3`; exact-head Engine and read-only lineage/privacy checks passed on the reviewed head.
+- Owner-supplied manual GET-only receipt documentation [#405](https://github.com/AEG-1/veyra-model/pull/405) merged as `7f9b3b47c60fd004c29518eb2f9dd8fbfb434abd`. It does not satisfy authenticated capture or release acceptance.
 - The historical WPR cohort remains unfit where shared-root ancestry is unverified. No #272 fit/qualification, live-server legality, production submission or activation is inferred from CI or synthetic tests.
 
 ## Workflow and integration notes
