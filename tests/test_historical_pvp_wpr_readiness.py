@@ -265,7 +265,7 @@ class WprSnapshotReadinessTests(unittest.TestCase):
         self.assertEqual(candidate["session_id_field_states"]["empty_string"], 1)
         self.assertEqual(candidate["root_identity_established"], False)
         self.assertIn("Session ID field states:", render_markdown(result))
-        self.assertIn("Eligible matches with multiple session keys: 1", render_markdown(result))
+        self.assertIn("Matches with multiple session keys: 1", render_markdown(result))
         encoded = json.dumps(result, sort_keys=True)
         for secret in ("private-session-ambiguous", "private-session-neighbor",
                        "private-session-one", "private-session-two"):
