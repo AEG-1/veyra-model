@@ -296,6 +296,20 @@ function probabilityLogit(value) {
 function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, trainingOptions = {}, method = 'platt' }) {
   if (!['platt', 'isotonic'].includes(method)) fail('WPR calibration method must be platt or isotonic');
   const clusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
+  const rootClusterByHash = new Map();
+  for (const row of rollouts) {
+    const hash = row.initialStateSha256.toLowerCase();
+    const priorCluster = rootClusterByHash.get(hash);
+    if (priorCluster && priorCluster !== row.initialStateCluster) {
+      fail('the same initial state cannot be split across WPR calibration clusters',
+        'SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
+    }
+    rootClusterByHash.set(hash, row.initialStateCluster);
+  }
+  const trainingRootIdentities = [...rootClusterByHash.entries()]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([initialStateSha256, cluster]) => ({ initialStateSha256, cluster }));
+  const trainingInitialStateHashes = trainingRootIdentities.map(row => row.initialStateSha256);
   const foldCount = Math.min(5, Math.floor(clusters.length / 5));
   if (foldCount < 2) fail('cross-fitted WPR calibration requires at least ten independent training clusters', 'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
   const ordered = clusters.map(cluster => ({ cluster, key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster }) }))
@@ -367,7 +381,7 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
     }));
     const body = {
       kind: 'cluster_cross_fitted_isotonic', version: 1, foldCount,
-      trainingClusters: clusters, outOfFoldCount: outOfFold.length,
+      trainingClusters: clusters, trainingInitialStateHashes, trainingRootIdentities, outOfFoldCount: outOfFold.length,
       outOfFoldSha256: Learning.digest(outOfFold), knots
     };
     return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
@@ -399,7 +413,7 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
     // into an apparently well-calibrated but rank-inverted constant-like model.
     const body = {
       kind: 'cluster_cross_fitted_identity_fallback', version: 1, foldCount,
-      trainingClusters: clusters, outOfFoldCount: outOfFold.length,
+      trainingClusters: clusters, trainingInitialStateHashes, trainingRootIdentities, outOfFoldCount: outOfFold.length,
       outOfFoldSha256: Learning.digest(outOfFold),
       fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
     };
@@ -407,7 +421,7 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
   }
   const body = {
     kind: 'cluster_cross_fitted_platt', version: 1, foldCount,
-    trainingClusters: clusters, outOfFoldCount: outOfFold.length,
+    trainingClusters: clusters, trainingInitialStateHashes, trainingRootIdentities, outOfFoldCount: outOfFold.length,
     outOfFoldSha256: Learning.digest(outOfFold), coefficients: { intercept, slope },
     regularization
   };
@@ -433,40 +447,449 @@ function applyWprCalibration(rawProbability, calibration) {
   return logisticSigmoid(calibration.coefficients.intercept + calibration.coefficients.slope * x);
 }
 
-function evaluateCalibratedWpr({ model, calibration, rollouts }) {
-  // The existing evaluator remains the authority for policy identity, terminal
-  // provenance, and train/evaluation root disjointness.
-  const raw = Learning.evaluateWpr({ model, rollouts });
-  const rows = rollouts.filter(row => row.outcome !== 'draw').map(row => ({
-    y: row.outcome === 'ally' ? 1 : 0,
-    raw: Learning.predictWpr(model, row.features),
-    p: applyWprCalibration(Learning.predictWpr(model, row.features), calibration),
-    cluster: row.initialStateCluster
+
+function meanWpr(values) {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
+function reliabilityBinsFixedWpr(rows, requestedBins) {
+  const bins = Array.from({ length: requestedBins }, (_, index) => ({
+    bin: index, lower: index / requestedBins, upper: (index + 1) / requestedBins,
+    count: 0, probabilitySum: 0, positiveCount: 0
   }));
-  const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-  const logLoss = mean(rows.map(row => -(row.y * Math.log(Math.max(1e-15, row.p)) + (1 - row.y) * Math.log(Math.max(1e-15, 1 - row.p)))));
-  const brier = mean(rows.map(row => (row.y - row.p) ** 2));
-  const accuracy = mean(rows.map(row => (row.p >= 0.5 ? 1 : 0) === row.y ? 1 : 0));
-  const positives = rows.filter(row => row.y === 1), negatives = rows.filter(row => row.y === 0);
-  let wins = 0, ties = 0;
-  for (const a of positives) for (const b of negatives) { if (a.p > b.p) wins++; else if (a.p === b.p) ties++; }
-  const auc = positives.length && negatives.length ? (wins + 0.5 * ties) / (positives.length * negatives.length) : null;
-  const bins = Array.from({ length: 10 }, (_, index) => {
-    const lo = index / 10, hi = (index + 1) / 10;
-    const part = rows.filter(row => row.p >= lo && (index === 9 ? row.p <= hi : row.p < hi));
-    return { lower: lo, upper: hi, count: part.length, meanProbability: mean(part.map(row => row.p)), observedRate: mean(part.map(row => row.y)) };
+  for (const row of rows) {
+    const index = Math.min(requestedBins - 1, Math.floor(row.p * requestedBins));
+    bins[index].count++;
+    bins[index].probabilitySum += row.p;
+    bins[index].positiveCount += row.y;
+  }
+  let ece = 0;
+  const reliability = bins.map(bin => {
+    if (!bin.count) return Object.freeze({
+      bin: bin.bin, lower: bin.lower, upper: bin.upper, count: 0,
+      meanProbability: null, observedRate: null
+    });
+    const meanProbability = bin.probabilitySum / bin.count;
+    const observedRate = bin.positiveCount / bin.count;
+    ece += bin.count / rows.length * Math.abs(meanProbability - observedRate);
+    return Object.freeze({
+      bin: bin.bin, lower: bin.lower, upper: bin.upper, count: bin.count,
+      meanProbability, observedRate
+    });
   });
-  const ece = bins.reduce((sum, bin) => sum + (bin.count ? bin.count / rows.length * Math.abs(bin.meanProbability - bin.observedRate) : 0), 0);
+  return Object.freeze({ ece, reliabilityBins: Object.freeze(reliability) });
+}
+
+function reliabilityBinsAdaptiveWpr(rows, requestedBins) {
+  const sorted = rows.slice().sort((left, right) => left.p - right.p);
+  const groups = [];
+  for (const row of sorted) {
+    const prior = groups[groups.length - 1];
+    if (prior && prior.p === row.p) {
+      prior.count++;
+      prior.positiveCount += row.y;
+    } else {
+      groups.push({ p: row.p, count: 1, positiveCount: row.y });
+    }
+  }
+  const effectiveBins = Math.min(requestedBins, groups.length);
+  const prefixCounts = new Array(groups.length + 1).fill(0);
+  for (let index = 0; index < groups.length; index++) {
+    prefixCounts[index + 1] = prefixCounts[index] + groups[index].count;
+  }
+  const reliability = [];
+  let firstGroup = 0, ece = 0;
+  for (let binIndex = 0; binIndex < effectiveBins; binIndex++) {
+    const remainingBins = effectiveBins - binIndex - 1;
+    let endGroup;
+    if (remainingBins === 0) {
+      endGroup = groups.length;
+    } else {
+      const minimumEnd = firstGroup + 1;
+      const maximumEnd = groups.length - remainingBins;
+      const target = rows.length * (binIndex + 1) / effectiveBins;
+      let low = minimumEnd, high = maximumEnd;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (prefixCounts[middle] < target) low = middle + 1;
+        else high = middle;
+      }
+      const candidates = [...new Set([
+        Math.max(minimumEnd, Math.min(maximumEnd, low - 1)),
+        Math.max(minimumEnd, Math.min(maximumEnd, low))
+      ])];
+      endGroup = candidates.reduce((best, candidate) => {
+        const candidateGap = Math.abs(prefixCounts[candidate] - target);
+        const bestGap = Math.abs(prefixCounts[best] - target);
+        return candidateGap < bestGap || (candidateGap === bestGap && candidate < best)
+          ? candidate : best;
+      }, candidates[0]);
+    }
+    let count = 0, positiveCount = 0, probabilitySum = 0;
+    for (let groupIndex = firstGroup; groupIndex < endGroup; groupIndex++) {
+      const group = groups[groupIndex];
+      count += group.count;
+      positiveCount += group.positiveCount;
+      probabilitySum += group.p * group.count;
+    }
+    const meanProbability = probabilitySum / count;
+    const observedRate = positiveCount / count;
+    ece += count / rows.length * Math.abs(meanProbability - observedRate);
+    reliability.push(Object.freeze({
+      bin: binIndex, count, meanProbability, observedRate,
+      firstPrediction: groups[firstGroup].p,
+      lastPrediction: groups[endGroup - 1].p,
+      tiesPreserved: true
+    }));
+    firstGroup = endGroup;
+  }
   return Object.freeze({
-    ...raw, metricBasis: `engine_self_play_terminal_outcomes_with_${calibration.kind}_calibration`,
-    calibration: Object.freeze({ kind: calibration.kind, version: calibration.version, foldCount: calibration.foldCount,
-      outOfFoldCount: calibration.outOfFoldCount, outOfFoldSha256: calibration.outOfFoldSha256,
-      calibrationSha256: calibration.calibrationSha256, coefficients: calibration.coefficients || null, knots: calibration.knots || null }),
-    raw: Object.freeze({ logLoss: raw.logLoss, brier: raw.brier, accuracy: raw.accuracy, auc: raw.auc, expectedCalibrationError: raw.expectedCalibrationError }),
-    logLoss, brier, accuracy, auc, expectedCalibrationError: ece, calibrationBins: Object.freeze(bins)
+    ece,
+    reliabilityBins: Object.freeze(reliability),
+    binning: Object.freeze({
+      algorithm: 'equal_frequency_indivisible_probability_ties_v1',
+      requestedBins, effectiveBinCount: effectiveBins,
+      uniqueProbabilityCount: groups.length, tiesPreserved: true
+    })
   });
 }
 
+function summarizeLogitCalibrationWpr(rows) {
+  const positives = rows.reduce((sum, row) => sum + row.y, 0);
+  const negatives = rows.length - positives;
+  if (!positives || !negatives) {
+    return Object.freeze({ intercept: null, slope: null, converged: false });
+  }
+  const inputs = rows.map(row => ({ x: probabilityLogit(row.p), y: row.y }));
+  let intercept = 0, slope = 1;
+  const lossAt = (a, b) => inputs.reduce((sum, row) => {
+    const probability = logisticSigmoid(a + b * row.x);
+    return sum - row.y * Math.log(Math.max(1e-15, probability))
+      - (1 - row.y) * Math.log(Math.max(1e-15, 1 - probability));
+  }, 0);
+  let converged = false;
+  for (let iteration = 0; iteration < 100; iteration++) {
+    let g0 = 0, g1 = 0, h00 = 0, h01 = 0, h11 = 0;
+    for (const row of inputs) {
+      const probability = logisticSigmoid(intercept + slope * row.x);
+      const error = probability - row.y;
+      const weight = probability * (1 - probability);
+      g0 += error;
+      g1 += error * row.x;
+      h00 += weight;
+      h01 += weight * row.x;
+      h11 += weight * row.x * row.x;
+    }
+    if (Math.max(Math.abs(g0), Math.abs(g1)) < 1e-8) {
+      converged = true;
+      break;
+    }
+    const determinant = h00 * h11 - h01 * h01;
+    if (!(Number.isFinite(determinant) && determinant > 1e-14)) break;
+    const step0 = (g0 * h11 - g1 * h01) / determinant;
+    const step1 = (g1 * h00 - g0 * h01) / determinant;
+    if (!Number.isFinite(step0) || !Number.isFinite(step1)) break;
+    const priorLoss = lossAt(intercept, slope);
+    let scale = 1;
+    let nextIntercept = intercept - step0;
+    let nextSlope = slope - step1;
+    while (scale > 1 / 1024 && lossAt(nextIntercept, nextSlope) > priorLoss + 1e-10) {
+      scale /= 2;
+      nextIntercept = intercept - scale * step0;
+      nextSlope = slope - scale * step1;
+    }
+    if (scale <= 1 / 1024) break;
+    intercept = nextIntercept;
+    slope = nextSlope;
+    if (Math.max(Math.abs(scale * step0), Math.abs(scale * step1)) < 1e-8) {
+      converged = true;
+      break;
+    }
+  }
+  if (!converged || !Number.isFinite(intercept) || !Number.isFinite(slope)) {
+    return Object.freeze({ intercept: null, slope: null, converged: false });
+  }
+  return Object.freeze({ intercept, slope, converged: true });
+}
+
+function summarizeWprPredictionRows(rows) {
+  if (!Array.isArray(rows) || !rows.length
+      || rows.some(row => ![0, 1].includes(row.y)
+        || !Number.isFinite(row.p) || row.p < 0 || row.p > 1
+        || typeof row.cluster !== 'string' || !row.cluster.trim())) {
+    fail('WPR metric rows must contain binary outcomes, probabilities in [0,1], and root clusters',
+      'SELFPLAY_WPR_METRIC_ROWS_INVALID');
+  }
+  const count = rows.length;
+  const positives = rows.reduce((sum, row) => sum + row.y, 0);
+  const negatives = count - positives;
+  const prevalence = positives / count;
+  const clipped = rows.map(row => ({ ...row, p: Math.min(1 - 1e-15, Math.max(1e-15, row.p)) }));
+  const logLoss = meanWpr(clipped.map(row =>
+    -(row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p))));
+  const brier = meanWpr(clipped.map(row => (row.y - row.p) ** 2));
+  const accuracy = meanWpr(clipped.map(row => (row.p >= 0.5 ? 1 : 0) === row.y ? 1 : 0));
+  const brierBaseline = prevalence * (1 - prevalence);
+  const logLossBaseline = prevalence > 0 && prevalence < 1
+    ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence))
+    : null;
+
+  const ascending = clipped.slice().sort((left, right) => left.p - right.p);
+  const ascendingGroups = [];
+  for (const row of ascending) {
+    const prior = ascendingGroups[ascendingGroups.length - 1];
+    if (prior && prior.p === row.p) {
+      prior.positives += row.y;
+      prior.negatives += 1 - row.y;
+    } else {
+      ascendingGroups.push({ p: row.p, positives: row.y, negatives: 1 - row.y });
+    }
+  }
+  let aucWins = 0, negativesBelow = 0;
+  for (const group of ascendingGroups) {
+    aucWins += group.positives * (negativesBelow + group.negatives / 2);
+    negativesBelow += group.negatives;
+  }
+  const rocAuc = positives && negatives ? aucWins / (positives * negatives) : null;
+
+  let truePositives = 0, falsePositives = 0, averagePrecision = 0;
+  if (positives) {
+    for (const group of ascendingGroups.slice().reverse()) {
+      truePositives += group.positives;
+      falsePositives += group.negatives;
+      if (group.positives) {
+        averagePrecision += group.positives / positives
+          * truePositives / (truePositives + falsePositives);
+      }
+    }
+  } else {
+    averagePrecision = null;
+  }
+  const averagePrecisionSkill = averagePrecision !== null && prevalence < 1
+    ? (averagePrecision - prevalence) / (1 - prevalence) : null;
+  const fixed20 = reliabilityBinsFixedWpr(clipped, 20);
+  const fixed50 = reliabilityBinsFixedWpr(clipped, 50);
+  const adaptive20 = reliabilityBinsAdaptiveWpr(clipped, 20);
+  const adaptive50 = reliabilityBinsAdaptiveWpr(clipped, 50);
+  const calibration = summarizeLogitCalibrationWpr(clipped);
+  const reportableGaps = fixed50.reliabilityBins.filter(bin => bin.count > 0);
+  const maxAbsoluteCalibrationGap50 = reportableGaps.length
+    ? reportableGaps.reduce((maximum, bin) => Math.max(maximum,
+      Math.abs(bin.meanProbability - bin.observedRate)), 0)
+    : null;
+  return Object.freeze({
+    count, positives, negatives, prevalence,
+    logLoss, logLossBaseline,
+    logLossSkillScore: logLossBaseline > 0 ? 1 - logLoss / logLossBaseline : null,
+    brier, brierBaseline,
+    brierSkillScore: brierBaseline > 0 ? 1 - brier / brierBaseline : null,
+    accuracy, rocAuc, averagePrecision, averagePrecisionSkill,
+    eceFixed20: fixed20.ece, eceFixed50: fixed50.ece,
+    eceAdaptive20: adaptive20.ece, eceAdaptive50: adaptive50.ece,
+    maxAbsoluteCalibrationGap50,
+    calibrationIntercept: calibration.intercept,
+    calibrationSlope: calibration.slope,
+    calibrationFitConverged: calibration.converged,
+    reliabilityFixed20: fixed20.reliabilityBins,
+    reliabilityFixed50: fixed50.reliabilityBins,
+    reliabilityAdaptive20: adaptive20.reliabilityBins,
+    reliabilityAdaptive50: adaptive50.reliabilityBins,
+    adaptive20Binning: adaptive20.binning,
+    adaptive50Binning: adaptive50.binning
+  });
+}
+
+
+function clusterBootstrapIntervalsWpr(rows, requestedReplicates = 200) {
+  const byCluster = new Map();
+  for (const row of rows) {
+    if (!byCluster.has(row.cluster)) byCluster.set(row.cluster, []);
+    byCluster.get(row.cluster).push(row);
+  }
+  const clusters = [...byCluster.keys()].sort();
+  for (const clusterRows of byCluster.values()) {
+    clusterRows.sort((left, right) => left.p - right.p || left.y - right.y);
+  }
+  const metricKeys = [
+    'brier', 'brierSkillScore', 'logLoss', 'logLossSkillScore', 'accuracy',
+    'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
+    'eceFixed20', 'eceFixed50', 'eceAdaptive20', 'eceAdaptive50',
+    'calibrationIntercept', 'calibrationSlope'
+  ];
+  const emptyIntervals = Object.freeze(Object.fromEntries(metricKeys.map(key => [key, null])));
+  if (clusters.length < 2) {
+    return Object.freeze({
+      method: 'deterministic_initial_state_cluster_bootstrap_percentile_v1',
+      status: 'insufficient_independent_clusters',
+      confidenceLevel: 0.95,
+      requestedReplicates,
+      validReplicates: 0,
+      independentRootClusterCount: clusters.length,
+      samplingUnit: 'initialStateCluster',
+      intervals: emptyIntervals
+    });
+  }
+  const seedRows = rows.slice()
+    .sort((left, right) => left.cluster.localeCompare(right.cluster)
+      || left.p - right.p || left.y - right.y)
+    .map(row => [row.cluster, row.y, row.p]);
+  let randomState = Number.parseInt(Learning.digest(seedRows).slice(0, 8), 16) >>> 0;
+  if (randomState === 0) randomState = 0x9e3779b9;
+  const random = () => {
+    randomState ^= randomState << 13;
+    randomState ^= randomState >>> 17;
+    randomState ^= randomState << 5;
+    return (randomState >>> 0) / 0x100000000;
+  };
+  const values = Object.fromEntries(metricKeys.map(key => [key, []]));
+  let validReplicates = 0;
+  for (let replicate = 0; replicate < requestedReplicates; replicate++) {
+    const sampleRows = [];
+    for (let draw = 0; draw < clusters.length; draw++) {
+      const selected = clusters[Math.floor(random() * clusters.length)];
+      sampleRows.push(...byCluster.get(selected));
+    }
+    let summary;
+    try {
+      summary = summarizeWprPredictionRows(sampleRows);
+    } catch {
+      continue;
+    }
+    validReplicates++;
+    for (const key of metricKeys) {
+      if (Number.isFinite(summary[key])) values[key].push(summary[key]);
+    }
+  }
+  const minimumValidReplicates = Math.ceil(requestedReplicates * 0.8);
+  const percentile = (sorted, probability) => {
+    const position = (sorted.length - 1) * probability;
+    const lowerIndex = Math.floor(position);
+    const upperIndex = Math.ceil(position);
+    const fraction = position - lowerIndex;
+    return sorted[lowerIndex] * (1 - fraction) + sorted[upperIndex] * fraction;
+  };
+  const intervals = {};
+  for (const key of metricKeys) {
+    const sorted = values[key].slice().sort((left, right) => left - right);
+    intervals[key] = sorted.length >= minimumValidReplicates
+      ? Object.freeze({
+        lower: percentile(sorted, 0.025),
+        upper: percentile(sorted, 0.975),
+        validReplicates: sorted.length
+      })
+      : null;
+  }
+  const status = validReplicates < minimumValidReplicates
+    ? 'insufficient_valid_replicates'
+    : clusters.length < 10 ? 'low_cluster_count' : 'available';
+  return Object.freeze({
+    method: 'deterministic_initial_state_cluster_bootstrap_percentile_v1',
+    status,
+    confidenceLevel: 0.95,
+    requestedReplicates,
+    validReplicates,
+    independentRootClusterCount: clusters.length,
+    samplingUnit: 'initialStateCluster',
+    intervals: Object.freeze(intervals)
+  });
+}
+
+function buildPlan07WprCalibrationAssessment(metrics) {
+  if (!metrics || !Number.isInteger(metrics.count) || metrics.count < 0
+      || !Number.isInteger(metrics.initialStateClusterCount) || metrics.initialStateClusterCount < 0
+      || !Number.isInteger(metrics.outcomeEligibleInitialStateClusterCount)
+      || metrics.outcomeEligibleInitialStateClusterCount < 0
+      || metrics.outcomeEligibleInitialStateClusterCount > metrics.initialStateClusterCount) {
+    fail('Plan 07 WPR assessment requires consistent descriptive outcome and cluster metrics',
+      'PLAN07_WPR_ASSESSMENT_INPUT_INVALID');
+  }
+  return Object.freeze({
+    schema: 'veyra.plan07_wpr_calibration_assessment.v1',
+    status: 'descriptive_only',
+    qualificationDecision: 'not_assessed',
+    thresholdsFrozen: false,
+    thresholdSource: 'pilot_evidence_required',
+    metricBasis: 'engine_self_play_terminal_outcomes',
+    outcomeCount: metrics.count,
+    independentRootClusterCount: metrics.outcomeEligibleInitialStateClusterCount,
+    outcomeEligibleInitialStateClusterCount: metrics.outcomeEligibleInitialStateClusterCount,
+    allRolloutInitialStateClusterCount: metrics.initialStateClusterCount,
+    reason: 'plan07_pilot_thresholds_not_frozen'
+  });
+}
+
+function evaluateCalibratedWpr({ model, calibration, rollouts }) {
+  validateWprCalibrationArtifact(calibration);
+  // The base evaluator checks model-training roots. Calibration-training roots
+  // are a separate provenance boundary and must also be disjoint from holdout.
+  const raw = Learning.evaluateWpr({ model, rollouts });
+  const calibrationClusters = new Set(calibration.trainingClusters);
+  const evaluationClusters = new Set(rollouts.map(row => row.initialStateCluster));
+  const overlap = [...calibrationClusters].filter(cluster => evaluationClusters.has(cluster));
+  const calibrationRootHashes = new Set(calibration.trainingInitialStateHashes.map(value => value.toLowerCase()));
+  const evaluationRootHashes = new Set(rollouts.map(row => row.initialStateSha256.toLowerCase()));
+  const rootHashOverlapCount = [...calibrationRootHashes].filter(hash => evaluationRootHashes.has(hash)).length;
+  if (overlap.length || rootHashOverlapCount) {
+    fail('WPR calibration training roots overlap evaluation roots',
+      'SELFPLAY_EVALUATION_LEAKAGE', {
+        overlapClusterCount: overlap.length,
+        overlapRootHashCount: rootHashOverlapCount
+      });
+  }
+  const rows = rollouts.filter(row => row.outcome !== 'draw').map(row => {
+    const rawProbability = Learning.predictWpr(model, row.features);
+    return {
+      y: row.outcome === 'ally' ? 1 : 0,
+      raw: rawProbability,
+      p: applyWprCalibration(rawProbability, calibration),
+      cluster: row.initialStateCluster
+    };
+  });
+  const rawMetricRows = rows.map(row => ({ y: row.y, p: row.raw, cluster: row.cluster }));
+  const calibratedMetricRows = rows.map(row => ({ y: row.y, p: row.p, cluster: row.cluster }));
+  const rawMetrics = Object.freeze({
+    ...summarizeWprPredictionRows(rawMetricRows),
+    uncertainty: clusterBootstrapIntervalsWpr(rawMetricRows)
+  });
+  const calibratedMetrics = Object.freeze({
+    ...summarizeWprPredictionRows(calibratedMetricRows),
+    uncertainty: clusterBootstrapIntervalsWpr(calibratedMetricRows)
+  });
+  const outcomeEligibleInitialStateClusterCount = new Set(rows.map(row => row.cluster)).size;
+  const bins = Array.from({ length: 10 }, (_, index) => {
+    const lo = index / 10, hi = (index + 1) / 10;
+    const part = rows.filter(row => row.p >= lo && (index === 9 ? row.p <= hi : row.p < hi));
+    return { lower: lo, upper: hi, count: part.length, meanProbability: meanWpr(part.map(row => row.p)), observedRate: meanWpr(part.map(row => row.y)) };
+  });
+  const ece = bins.reduce((sum, bin) => sum + (bin.count ? bin.count / rows.length * Math.abs(bin.meanProbability - bin.observedRate) : 0), 0);
+  return Object.freeze({
+    ...raw,
+    metricBasis: `engine_self_play_terminal_outcomes_with_${calibration.kind}_calibration`,
+    // Compatibility: this remains the all-rollout cluster count, including draws.
+    initialStateClusterCount: evaluationClusters.size,
+    // Binary-outcome metrics and their cluster bootstrap exclude draw-only clusters.
+    outcomeEligibleInitialStateClusterCount,
+    calibration: Object.freeze({
+      kind: calibration.kind, version: calibration.version, foldCount: calibration.foldCount,
+      trainingClusterCount: calibration.trainingClusters.length,
+      trainingRootHashCount: calibration.trainingInitialStateHashes.length,
+      outOfFoldCount: calibration.outOfFoldCount, outOfFoldSha256: calibration.outOfFoldSha256,
+      calibrationSha256: calibration.calibrationSha256,
+      coefficients: calibration.coefficients || null, knots: calibration.knots || null
+    }),
+    raw: Object.freeze({
+      logLoss: rawMetrics.logLoss, brier: rawMetrics.brier, accuracy: rawMetrics.accuracy,
+      auc: rawMetrics.rocAuc, expectedCalibrationError: raw.expectedCalibrationError
+    }),
+    rawMetrics, calibratedMetrics,
+    logLoss: calibratedMetrics.logLoss,
+    brier: calibratedMetrics.brier,
+    accuracy: calibratedMetrics.accuracy,
+    auc: calibratedMetrics.rocAuc,
+    expectedCalibrationError: ece,
+    calibrationBins: Object.freeze(bins)
+  });
+}
 function runScheduledActionOracleR390({ scenarios, legalActionsProvider, legalActionProviderId,
   legalActionProviderConfigHash, continuation, gameManaged, actionFeatureProvider, options = {}, scheduledCounterfactualRunner,
   perspectiveSide = 'ally' } = {}) {
@@ -1178,7 +1601,27 @@ function resolveWprCalibrationMethod(mode, requested = null) {
 
 function validateWprCalibrationArtifact(calibration) {
   const { calibrationSha256, ...calibrationBody } = calibration || {};
-  const calibrationKindValid = calibration?.version === 1 && (
+  const trainingClustersValid = Array.isArray(calibration?.trainingClusters)
+    && calibration.trainingClusters.length >= 2
+    && calibration.trainingClusters.every(value => typeof value === 'string' && value.trim())
+    && new Set(calibration.trainingClusters).size === calibration.trainingClusters.length;
+  const trainingHashesValid = Array.isArray(calibration?.trainingInitialStateHashes)
+    && calibration.trainingInitialStateHashes.length > 0
+    && calibration.trainingInitialStateHashes.every(value => /^[a-f0-9]{64}$/i.test(value))
+    && new Set(calibration.trainingInitialStateHashes.map(value => value.toLowerCase())).size
+      === calibration.trainingInitialStateHashes.length;
+  const trainingRootIdentities = calibration?.trainingRootIdentities;
+  const rootIdentitiesValid = Array.isArray(trainingRootIdentities)
+    && trainingRootIdentities.length === calibration?.trainingInitialStateHashes?.length
+    && trainingRootIdentities.every(row => typeof row?.cluster === 'string' && row.cluster.trim()
+      && /^[a-f0-9]{64}$/i.test(row.initialStateSha256 || ''))
+    && new Set(trainingRootIdentities.map(row => row.initialStateSha256.toLowerCase())).size
+      === trainingRootIdentities.length
+    && JSON.stringify([...new Set(trainingRootIdentities.map(row => row.cluster))].sort())
+      === JSON.stringify(calibration?.trainingClusters?.slice().sort())
+    && JSON.stringify(trainingRootIdentities.map(row => row.initialStateSha256.toLowerCase()).sort())
+      === JSON.stringify(calibration?.trainingInitialStateHashes?.map(value => value.toLowerCase()).sort());
+  const calibrationKindValid = calibration?.version === 1 && trainingClustersValid && (
     (calibration.kind === 'cluster_cross_fitted_platt'
       && Number.isFinite(calibration.coefficients?.intercept)
       && Number.isFinite(calibration.coefficients?.slope)
@@ -1192,7 +1635,8 @@ function validateWprCalibrationArtifact(calibration) {
         && (index === 0 || (calibration.knots[index - 1].x < row.x
           && calibration.knots[index - 1].p <= row.p))))
   );
-  if (!calibrationKindValid || Learning.digest(calibrationBody) !== calibrationSha256) {
+  if (!trainingHashesValid || !rootIdentitiesValid || !calibrationKindValid
+      || Learning.digest(calibrationBody) !== calibrationSha256) {
     fail('WPR calibration artifact digest or schema is invalid', 'SELFPLAY_WPR_CALIBRATION_INVALID');
   }
   return true;
@@ -1421,13 +1865,14 @@ function runEngineLearningPipeline({
         status: 'heldout_evaluated', trainingRolloutCount: trainingRollouts.length,
         trainingOutcomeCounts: outcomes, evaluationRolloutCount: evaluationRollouts.length,
         evaluationClusterCount: wprEvaluation.initialStateClusterCount,
+        evaluationOutcomeEligibleClusterCount: wprEvaluation.outcomeEligibleInitialStateClusterCount,
         opponentPolicy: { id: gameManaged.id, version: gameManaged.version, configSha256: gameManaged.configSha256 },
         matchupMode: trainMeta.modes[0] === '5v5' ? '5v5_hybrid_vs_game_managed' : '1v1_engine_vs_configured_policy',
         calibrationMethod: wprCalibration.kind === 'cluster_cross_fitted_identity_fallback'
           ? 'raw_identity_fallback_from_platt' : resolvedWprCalibrationMethod,
         calibration: wprEvaluation,
-        calibrationQualityPassed: wprEvaluation.count >= 100 && wprEvaluation.initialStateClusterCount >= 10
-          && wprEvaluation.expectedCalibrationError <= 0.10
+        calibrationQualityPassed: null,
+        calibrationAssessment: buildPlan07WprCalibrationAssessment(wprEvaluation)
       };
     } catch (error) {
       wprStatus = { status: 'blocked', code: error.code || 'SELFPLAY_WPR_BLOCKED', message: String(error.message || error),
@@ -1485,8 +1930,9 @@ function runEngineLearningPipeline({
       fullRulesetCoverageAuthenticated: false,
       simulatorWprTraining: Boolean(wprModel),
       simulatorWprHeldoutCalibration: Boolean(wprEvaluation),
-      simulatorWprCalibrationQualified: Boolean(wprEvaluation && wprEvaluation.count >= 100
-        && wprEvaluation.initialStateClusterCount >= 10 && wprEvaluation.expectedCalibrationError <= 0.10),
+      simulatorWprCalibrationQualified: false,
+      simulatorWprCalibrationAssessment: wprEvaluation
+        ? 'descriptive_only_pilot_thresholds_not_frozen' : 'not_evaluated',
       realMatchCalibration: false,
       strategicMoveEloQualified: false,
       productionSubmissionQualified: false
@@ -1495,9 +1941,8 @@ function runEngineLearningPipeline({
       'synthetic_only_training_roots',
       'server_legal_action_parity_not_authenticated',
       'full_ruleset_coverage_not_authenticated',
-      ...(wprEvaluation ? [] : ['simulator_wpr_heldout_evaluation_not_completed']),
-      ...(wprEvaluation && !(wprEvaluation.count >= 100 && wprEvaluation.initialStateClusterCount >= 10
-        && wprEvaluation.expectedCalibrationError <= 0.10) ? ['simulator_wpr_calibration_quality_threshold_not_met'] : []),
+      ...(wprEvaluation ? ['simulator_wpr_pilot_thresholds_not_frozen']
+        : ['simulator_wpr_heldout_evaluation_not_completed']),
       'real_match_wpr_calibration_not_completed',
       'source_backed_strategic_move_elo_not_completed',
       'production_submission_gates_not_completed'
@@ -1554,8 +1999,9 @@ function runEngineLearningPipeline({
       engineGeneratedSyntheticActionValueTraining: true,
       engineGeneratedSyntheticWprTraining: Boolean(wprModel),
       simulatorWprCalibrationMetrics: Boolean(wprEvaluation),
-      simulatorWprCalibrationQualified: Boolean(wprEvaluation && wprEvaluation.count >= 100
-        && wprEvaluation.initialStateClusterCount >= 10 && wprEvaluation.expectedCalibrationError <= 0.10),
+      simulatorWprCalibrationQualified: false,
+      simulatorWprCalibrationAssessment: wprEvaluation
+        ? 'descriptive_only_pilot_thresholds_not_frozen' : 'not_evaluated',
       sourceBackedTraining: false,
       sourceBackedStrategicMoveElo: false,
       realMatchWprCalibration: false,
@@ -1620,7 +2066,8 @@ function getReleaseGateStatus() {
   return Object.freeze({
     engineGeneratedTraining: Object.freeze({ enabled: true, sourceMode: 'synthetic_research_only' }),
     simulatorRelativeWpr: Object.freeze({ enabled: true, crossFittedCalibration: true, heldoutMetrics: true,
-      calibrationQualityThreshold: 'ECE <= 0.10 with >=100 held-out outcomes across >=10 independent clusters',
+      calibrationAssessment: 'descriptive_only_until_plan07_pilot_thresholds_are_frozen',
+      thresholdSource: 'pilot_evidence_required',
       realMatchCalibration: false }),
     strategicMoveElo: Object.freeze({ apiAvailable: typeof MoveElo.StrategicMoveEloBoard === 'function',
       sourceAdmissionRequired: true, admissionRegistryEntries: 0, callerSelfAttestedSourceRejected: true, currentlySourceQualified: false }),
@@ -2014,6 +2461,7 @@ module.exports = Object.freeze({
   defaultPublicWprFeatures,
   fitCrossFittedWprCalibration,
   evaluateCalibratedWpr,
+  buildPlan07WprCalibrationAssessment,
   resolveWprCalibrationMethod,
   validateWprCalibrationArtifact,
   runActionOracle,
@@ -2069,11 +2517,14 @@ function modeSummary(mode, result) {
       wpr: wpr ? Object.freeze({
         count: wpr.count,
         clusters: wpr.initialStateClusterCount,
+        outcomeEligibleClusters: wpr.outcomeEligibleInitialStateClusterCount,
         raw: wpr.raw,
+        rawMetrics: wpr.rawMetrics,
         calibrated: Object.freeze({
           logLoss: wpr.logLoss, brier: wpr.brier, accuracy: wpr.accuracy,
           auc: wpr.auc, ece: wpr.expectedCalibrationError
         }),
+        calibratedMetrics: wpr.calibratedMetrics,
         calibration: wpr.calibration
       }) : null,
       simulatorPolicyElo: Object.freeze(elo.map(row => Object.freeze({
@@ -2180,7 +2631,7 @@ function assembleEngineLearningPortfolio({ modeResults } = {}) {
         'real_match_decision_benchmark_not_completed',
         'production_submission_gates_not_completed',
         ...SUPPORTED_PORTFOLIO_MODES.filter(mode => !summaries[mode].simulatorWprCalibrationQualified)
-          .map(mode => `${mode}_simulator_wpr_calibration_quality_gate_not_met`)
+          .map(mode => `${mode}_simulator_wpr_pilot_thresholds_not_frozen`)
       ]
     }
   };
