@@ -4,7 +4,7 @@ VEYRA is a browser userscript for autonomous, evidence-based decisions by the au
 
 ## Team and execution
 
-The operating model uses a Tech Lead and up to three worker contributors, but identities, availability, current ownership and task focus are determined from live GitHub state—not hardcoded into this README or a reusable prompt. [AGENTS.md](AGENTS.md) explains how to start, resume, claim and hand off work.
+The operating model has a coordinating Tech Lead and a variable number of cross-functional contributors. The lead is not a required project dependency; any available contributor can coordinate temporarily when the lead is absent. Identities, availability, current ownership and task focus come from live GitHub state—not a fixed team size, permanent roles or reusable prompts. [AGENTS.md](AGENTS.md) explains how to start, resume, claim and hand off work.
 
 [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. Current assignments and next work are maintained there and in their canonical issues/PRs. The Tech Lead coordinates and integrates but is not a task-start or approval gate. Contributors may work across areas, and any available contributor may take over a needed deliverable from its last published state when someone is unavailable. No workstream depends on one person.
 
