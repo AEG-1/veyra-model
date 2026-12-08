@@ -380,21 +380,21 @@ function advanceAegisProtectionAction(units, protectorId) {
 }
 
 function applyLoggedDamage(target, options = {}) {
-  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
-  const hasDamageInput = owns('damageInput');
-  const hasBlocked = owns('blocked');
-  const hasDealt = owns('dealt');
-  const hasPairInput = hasBlocked || hasDealt;
   const failLoggedDamageInput = (code, message) => {
     const error = new TypeError(message);
     error.code = code;
     throw error;
   };
-
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
       'Logged damage requires an explicit damageInput or complete blocked/dealt pair');
   }
+
+  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
+  const hasDamageInput = owns('damageInput');
+  const hasBlocked = owns('blocked');
+  const hasDealt = owns('dealt');
+  const hasPairInput = hasBlocked || hasDealt;
   if (hasDamageInput && hasPairInput) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS',
       'Logged damage must use exactly one input representation: damageInput or blocked/dealt');
