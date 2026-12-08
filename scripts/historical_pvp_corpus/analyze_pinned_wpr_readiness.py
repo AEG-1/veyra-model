@@ -13,13 +13,22 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
-from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
-    AnalysisError,
-    EXPECTED_MANIFEST_SHA256,
-    iter_parquet_records,
-    sha256_file,
-    validate_artifact as validate_existing_families,
-)
+try:
+    from .analyze_pinned_match_logs import (
+        AnalysisError,
+        EXPECTED_MANIFEST_SHA256,
+        iter_parquet_records,
+        sha256_file,
+        validate_artifact as validate_existing_families,
+    )
+except ImportError:  # direct script execution places this directory on sys.path
+    from analyze_pinned_match_logs import (
+        AnalysisError,
+        EXPECTED_MANIFEST_SHA256,
+        iter_parquet_records,
+        sha256_file,
+        validate_artifact as validate_existing_families,
+    )
 
 EXPECTED_ADDITIONAL_ROWS = {"raw": 42_296, "turns": 492_520}
 SCHEMA = "veyra.historical_pvp_wpr_readiness.v1"
