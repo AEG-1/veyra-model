@@ -242,6 +242,25 @@ async function main() {
     'raw input applies both current Poison and Miracle Thread reductions');
   assert.equal(loggedRawInputTarget.hp, 210);
 
+  // With little remaining HP, the same raw-input reductions occur once before
+  // the HP cap; the result reports only the amount actually applied.
+  const cappedLoggedRawInputTarget = makeCombatant('logged-heal-raw-input-capped', 'ally', {
+    hp: 995,
+    maxHP: 1000
+  });
+  cappedLoggedRawInputTarget.poisonTurns = 1;
+  cappedLoggedRawInputTarget.miracleThreadHealCut = 1;
+  const cappedLoggedRawInput = api.effects.applyLoggedHeal(cappedLoggedRawInputTarget, {
+    input: 40,
+    source: 'synthetic-raw-logged-input-capped'
+  });
+  assert.equal(cappedLoggedRawInput.input, 40);
+  assert.equal(cappedLoggedRawInput.healed, 5,
+    'Poison and Miracle Thread reductions run once before the remaining HP cap');
+  assert.equal(cappedLoggedRawInput.hpBefore, 995);
+  assert.equal(cappedLoggedRawInput.hpAfter, 1000);
+  assert.equal(cappedLoggedRawInputTarget.hp, 1000);
+
   const explicitZeroInputTarget = makeCombatant('logged-heal-zero-input', 'ally', { hp: 200 });
   const explicitZeroInput = api.effects.applyLoggedHeal(explicitZeroInputTarget, { input: 0 });
   assert.equal(explicitZeroInput.input, 0);
@@ -262,7 +281,12 @@ async function main() {
     [{ input: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
     [{ healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
     [{ healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
-    [{ input: 20, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS']
+    [{ input: 20, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 0, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: null, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: undefined, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 20, healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 20, healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS']
   ];
   for (const field of ['input', 'healed']) {
     for (const value of [true, false, '20', -1, NaN, Infinity, -Infinity]) {
