@@ -1244,6 +1244,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(zeroDocumentDiagnostics.document.formCount, 3);
     assert.equal(zeroDocumentDiagnostics.document.iframeCount, 1);
     assert.equal(zeroDocumentDiagnostics.document.challengeFramePresent, true);
+    assert.equal(zeroDocumentDiagnostics.document.challengeElementPresent, true);
     assert.equal(zeroDocumentDiagnostics.document.recaptchaPresent, true);
     assert.equal(zeroDocumentDiagnostics.document.turnstilePresent, true);
     assert.equal(zeroDocumentDiagnostics.document.hcaptchaPresent, true);
@@ -1440,6 +1441,16 @@ async function runSelfTest() {
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 2, submitCount: 1, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 2, method: 'POST' }]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 1, method: 'GET' }]).allow, false);
+
+  assert.equal(signInCaptureStopReason({ status: 403 }), 'sign_in_http_403');
+  assert.equal(signInCaptureStopReason({ status: 200, challengeDetected: true }), 'captcha_challenge_detected');
+  assert.equal(signInCaptureStopReason({ status: 403, externalRedirectDenied: true }), 'external_redirect_denied');
+  assert.equal(signInCaptureStopReason({ status: 200, outcomeAvailable: false }), 'sign_in_outcome_unavailable');
+  assert.equal(signInCaptureStopReason({ status: 200, diagnosticsAvailable: false }), 'sign_in_diagnostics_unavailable');
+  assert.equal(signInCaptureStopReason({ status: 200 }), null, 'ordinary successful sign-in page remains eligible for form inspection');
+  assert.equal(hasSignInChallenge({ document: { challengeElementPresent: true } }), true);
+  assert.equal(hasSignInChallenge({ document: { recaptchaPresent: true } }), true);
+  assert.equal(hasSignInChallenge({ document: {} }), false);
 
   let unsupportedContextClosed = false;
   await assert.rejects(
