@@ -65,10 +65,18 @@
     if (typeof rawUserId !== 'string') {
       throw contextError('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'Account pinning was cancelled');
     }
-    const pageUserId = rawUserId.trim();
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(pageUserId)) {
+    const enteredUserId = rawUserId.trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(enteredUserId)) {
       throw contextError('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'Enter a valid account ID to pin this session');
     }
+    // prompt() always returns a string, but the current game state exposes
+    // user IDs as numbers in some versions. Preserve the page's strict
+    // turn.user_id identity contract by restoring only canonical decimal
+    // safe-integer IDs to numbers. Nonnumeric, noncanonical or unsafe IDs
+    // remain strings and therefore fail closed on a mismatched live type.
+    const numericUserId = /^(?:0|[1-9][0-9]*)$/.test(enteredUserId)
+      ? Number(enteredUserId) : NaN;
+    const pageUserId = Number.isSafeInteger(numericUserId) ? numericUserId : enteredUserId;
 
     const rawSide = root.prompt(
       'Enter your own battle side: ally or enemy. The fresh server turn and roster must agree.'
