@@ -105,6 +105,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
   const fetchCalls = [];
   const prompts = [];
+  const promptAnswers = [];
+  const capturedErrors = [];
   const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide });
   let timerSequence = 0;
   const timers = new Map();
@@ -130,7 +132,9 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     },
     prompt: message => {
       prompts.push(String(message));
-      return promptValues.shift() ?? null;
+      const answer = promptValues.shift() ?? null;
+      promptAnswers.push(answer);
+      return answer;
     },
     setTimeout: callback => {
       const id = ++timerSequence;
@@ -146,7 +150,38 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     clearInterval: id => intervals.delete(id)
   });
 
-  vm.runInContext(bundle, context, { timeout: 20000 });
+  // Install a test-only observer around the canonical kernel before the
+  // userscript captures it. The production host still sanitizes errors; this
+  // observer records only synthetic fixture error name/code at the test edge.
+  const hostApiStart = bundle.indexOf('var hostApi = ');
+  const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
+  assert.ok(hostApiStart > 0 && wrappersStart > 0,
+    'the generated userscript keeps the kernel segment separate from browser wrappers');
+  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+  const canonicalKernel = context.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(canonicalKernel, 'the canonical R508 decision kernel is loaded before browser integration');
+  const observedKernel = new Proxy(canonicalKernel, {
+    get(target, property) {
+      const member = Reflect.get(target, property, target);
+      if (property !== 'createGameClientAutoPlayer' || typeof member !== 'function') return member;
+      return options => member({
+        ...options,
+        onError: error => {
+          capturedErrors.push({
+            name: typeof error?.name === 'string' ? error.name : 'Error',
+            code: typeof error?.code === 'string' ? error.code : null
+          });
+          return options.onError?.(error);
+        }
+      });
+    }
+  });
+  context.__veyraObservedKernel = observedKernel;
+  vm.runInContext(
+    "Object.defineProperty(globalThis, 'VEYRA_DECISION_KERNEL_R508', { value: __veyraObservedKernel, configurable: true, enumerable: true, writable: false }); delete globalThis.__veyraObservedKernel;",
+    context
+  );
+  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
@@ -181,7 +216,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   assert.equal(observedStatus.lastError, null,
-    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify(observedStatus));
+    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify({ observedStatus, capturedErrors }));
   assert.ok(observedStatus.lastResult,
     'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   assert.equal(fetchCalls[0].options.method, 'GET');
@@ -234,7 +269,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts };
+  return { fetchCalls, prompts, promptAnswers, capturedErrors };
 }
 
 async function main() {
