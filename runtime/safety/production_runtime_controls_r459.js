@@ -277,10 +277,17 @@
         && expectedCursor != null
         && Number.isSafeInteger(evidenceCursor)
         && evidenceCursor === expectedCursor;
-      const turnAdvanced = (unknownTurn != null && turn !== unknownTurn)
-        || (acceptedTurn != null && turn !== acceptedTurn)
-        || (rejectedTurn != null && turn !== rejectedTurn);
+      const pendingTurns = [unknownTurn, acceptedTurn, rejectedTurn]
+        .filter(value => value != null)
+        .map(Number);
+      // Turn numbers are monotonic. A stale/lower turn is not evidence that the
+      // server advanced past the unresolved outcome, even if it differs.
+      const turnAdvanced = hasPendingOutcome
+        && Number.isSafeInteger(turn)
+        && pendingTurns.length > 0
+        && pendingTurns.every(pendingTurn => Number.isSafeInteger(pendingTurn) && turn > pendingTurn);
       const cleared = hasPendingOutcome && turnAdvanced && evidenceValid;
+      const reconciliationBlocked = hasPendingOutcome && (!turnAdvanced || !evidenceValid);
       if (cleared) {
         unknownOutcomeByMatch.delete(key);
         rejectedTurnByMatch.delete(key);
@@ -288,10 +295,10 @@
         outcomeCursorByMatch.delete(key);
       }
       return {
-        clearedUnknownOutcome: cleared && unknownTurn != null && turn !== unknownTurn,
-        reconciliationBlocked: hasPendingOutcome && turnAdvanced && !evidenceValid,
-        reconciliationBlockReason: hasPendingOutcome && turnAdvanced && !evidenceValid
-          ? 'fresh_contiguous_match_bound_cursor_evidence_required' : null,
+        clearedUnknownOutcome: cleared && unknownTurn != null && turn > Number(unknownTurn),
+        reconciliationBlocked,
+        reconciliationBlockReason: reconciliationBlocked
+          ? (turnAdvanced ? 'fresh_contiguous_match_bound_cursor_evidence_required' : 'outcome_turn_not_advanced') : null,
         expectedSinceLogId: expectedCursor ?? null,
         unknownOutcomeTurnNo: unknownOutcomeByMatch.get(key) ?? null,
         acceptedTurnNo: acceptedTurnByMatch.get(key) ?? null,
@@ -303,9 +310,12 @@
       // Require the exact match-bound, contiguous response from the cursor saved
       // with that outcome before clearing accepted/rejected/ambiguous state.
       const reconciliation = reconcileFreshState(matchId, currentTurnNo, evidence);
-      const status = reconciliation.reconciliationBlocked
-        ? reconciliation.reconciliationBlockReason
-        : blockStatus(matchId, currentTurnNo);
+      // Preserve the established same-turn and in-flight statuses. The
+      // reconciliation-only block handles stale turns and later turns whose
+      // exact prior-outcome cursor evidence is missing or mismatched.
+      const existingBlock = blockStatus(matchId, currentTurnNo);
+      const status = existingBlock ?? (reconciliation.reconciliationBlocked
+        ? reconciliation.reconciliationBlockReason : null);
       return Object.freeze({
         allowed: status === null,
         status,
@@ -479,23 +489,52 @@
       assert(classifyActionResponseR459({ httpOk: true, data: { ok: true } }) === 'ambiguous', 'incomplete success response is ambiguous');
       assert(classifyActionResponseR459({ httpOk: false, data: null }) === 'ambiguous', 'missing response is ambiguous');
     });
-    run('submission ledger blocks duplicates until a fresh turn is observed', () => {
+    run('submission ledger requires monotonic turn advancement and exact cursor evidence', () => {
       const ledger = createSubmissionLedgerR459();
       ledger.begin('123');
       assert(ledger.blockStatus('123', 9) === 'already_pending', 'pending request must block same match');
       ledger.finish('123');
-      ledger.markUnknown('123', 9);
+      ledger.markUnknown('123', 9, 14);
       assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state', 'ambiguous outcome must block same-turn retry');
-      assert(ledger.reconcileFreshState('123', 9).clearedUnknownOutcome === false, 'same turn does not clear ambiguity');
-      assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state', 'same-turn reconciliation cannot unlock retry');
-      assert(ledger.reconcileFreshState('123', 10).clearedUnknownOutcome === true, 'new turn clears ambiguous outcome');
+      const exactEvidence = {
+        matchId: '123',
+        cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 14 }
+      };
+      assert(ledger.reconcileFreshState('123', 9, exactEvidence).clearedUnknownOutcome === false,
+        'same turn does not clear ambiguity');
+      assert(ledger.reconcileFreshState('123', 8, exactEvidence).reconciliationBlockReason === 'outcome_turn_not_advanced',
+        'a stale lower turn cannot clear ambiguity');
+      assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state',
+        'same-turn reconciliation cannot unlock retry');
+      assert(ledger.reconcileFreshState('123', 10).clearedUnknownOutcome === false,
+        'turn advancement without cursor evidence cannot clear ambiguity');
+      assert(ledger.reconcileFreshState('123', 10, {
+        ...exactEvidence, cursor: { ...exactEvidence.cursor, sinceLogId: 13 }
+      }).clearedUnknownOutcome === false, 'different cursor cannot clear ambiguity');
+      assert(ledger.reconcileFreshState('123', 10, {
+        ...exactEvidence, matchId: '124'
+      }).clearedUnknownOutcome === false, 'different match cannot clear ambiguity');
+      assert(ledger.reconcileFreshState('123', 10, exactEvidence).clearedUnknownOutcome === true,
+        'strictly later turn plus exact cursor evidence clears ambiguity');
       assert(ledger.blockStatus('123', 10) === null, 'new turn becomes eligible after reconciliation');
-      ledger.markRejected('123', 10);
+      ledger.markRejected('123', 10, 15);
       assert(ledger.blockStatus('123', 10) === 'server_rejected_this_turn', 'explicit rejection blocks same-turn retry');
-      ledger.reconcileFreshState('123', 11);
-      assert(ledger.blockStatus('123', 11) === null, 'new turn clears explicit rejection guard');
-      ledger.markAccepted('123', 11);
+      const rejectedEvidence = {
+        matchId: '123',
+        cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 15 }
+      };
+      assert(ledger.reconcileFreshState('123', 11).reconciliationBlocked,
+        'a later turn without evidence remains blocked for a rejected request');
+      assert(ledger.reconcileFreshState('123', 11, rejectedEvidence).rejectedTurnNo === null,
+        'later turn plus matching cursor clears explicit rejection guard');
+      ledger.markAccepted('123', 11, 16);
       assert(ledger.blockStatus('123', 11) === 'already_accepted_this_turn', 'accepted action cannot be duplicated in the same turn');
+      const acceptedEvidence = {
+        matchId: '123',
+        cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 16 }
+      };
+      assert(ledger.submissionEligibility('123', 10, acceptedEvidence).status === 'outcome_turn_not_advanced',
+        'older turn cannot clear an accepted outcome');
     });
     run('rollback manifest pins previous engine, policy, WPR and config hashes', () => {
       const hash = char => char.repeat(64);
