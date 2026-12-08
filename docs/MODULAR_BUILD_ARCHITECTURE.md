@@ -11,7 +11,7 @@ This document inventories the existing repository build outputs. The approved pr
 - `training/`: training, evaluation, WPR and opponent research
 - `qualification/receipts/`: historical/diagnostic qualification artifacts
 - `research/`, `data/`: capture/counterfactual diagnostics and rule data
-- `ui/`: status panel and CSS
+- `ui/`: isolated status panel with styles injected into its Shadow DOM
 - `scripts/`, `tests/`, `build/`: build, regression and integrity tools
 
 ## Current outputs (last recorded local manifest)

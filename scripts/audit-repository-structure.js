@@ -282,8 +282,10 @@ function auditRepository(root = ROOT) {
       classification = 'repository_automation_configuration';
     } else if (file.startsWith('build/')) {
       classification = 'build_manifest_or_configuration';
-    } else if (file.startsWith('docs/')) {
+    } else if (file.startsWith('docs/') || /\\/README\\.md$/i.test(file)) {
       classification = 'documentation';
+    } else if (file.endsWith('/package.json')) {
+      classification = 'package_configuration';
     } else if (file.startsWith('work/')) {
       classification = 'operational_status_snapshot';
     } else if (isReachable) {
