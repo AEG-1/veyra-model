@@ -210,10 +210,9 @@ async function main() {
   // Current roster effects are display observations, not Engine status clocks.
   // Preserve source presence/type so missing, null, malformed and [] are distinct.
   const effectPayload = battlePayload();
-  const rawEffectUnit = effectPayload.teams.ally.players_by_num['1'];
   const effectPayloadBefore = structuredClone(effectPayload);
   const normalizedEffects = normalizeState(effectPayload).teams.ally[0];
-  assert.deepEqual(normalizedEffects.effects, []);
+  assert.equal(normalizedEffects.effects, null);
   assert.equal(normalizedEffects.effectsFieldPresent, false);
   assert.equal(normalizedEffects.effectsSourceType, 'absent');
   assert.equal(normalizedEffects.effectsShapeValid, true);
