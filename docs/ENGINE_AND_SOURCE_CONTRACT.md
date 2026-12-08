@@ -79,3 +79,8 @@ The sanitized corpus exposes candidate target fields in match/turn/raw skill des
 ## Per-path attack and exchange formula support
 
 The historical 192-leaf formula inventory has been refined for a bounded 43-field attack/defense/exchange subset. These 43 paths have exact current-response projections in R246 and a new synthetic contract, while the Engine has broader deterministic attack/defense calculations but no demonstrated one-to-one historical field/equation binding. The new crosswalk distinguishes observation support from arithmetic support and keeps historical formula equivalence unverified. See [the 43-path attack/exchange support classification](PLAN07_FORMULA_ATTACK_EXCHANGE_SUPPORT.md). This work does not infer any value-level historical parity or relax current action/cursor gates.
+
+
+## Ten post-multiplier damage-stage snapshots
+
+The historical 192-leaf inventory also contains ten target/self snapshots after outgoing, Power Slash, turn bonus, global and exchange-buff multipliers. R246 retains these paths in rawFormula but does not give them dedicated resolution-map properties. The current deterministicDamage calculator has five named target-side stage outputs and two retaliation stage outputs; three self-side outgoing/Power Slash/exchange-buff snapshots have no direct named calculator stage and remain unsupported. The matching path/state counts and synthetic stage regression are recorded in the [attack/exchange support crosswalk](PLAN07_FORMULA_ATTACK_EXCHANGE_SUPPORT.md). These correspondences do not prove historical numeric equality, field co-occurrence or identical event boundaries.
