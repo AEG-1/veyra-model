@@ -79,6 +79,8 @@ async function main() {
   const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
   assert.ok(bridgedActor);
   assert.equal(bridgedActor.side, 'ally');
+  assert.equal(bridgedActor.position, 1,
+    'numeric roster slots become explicit native side-local positions');
   assert.equal(bridgedActor.alive, true);
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.maxHP, 100);

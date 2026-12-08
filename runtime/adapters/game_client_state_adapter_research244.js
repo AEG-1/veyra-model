@@ -734,7 +734,7 @@ function buildGameClientNativeEngineInputResearch244({
         effectsFieldPresent: unit.effectsFieldPresent === true,
         effectsFieldState: unit.effectsFieldState || 'unknown'
       };
-      const numericSlot = /^\\d+$/.test(slot) ? Number(slot) : NaN;
+      const numericSlot = /^\d+$/.test(slot) ? Number(slot) : NaN;
       if (Number.isSafeInteger(numericSlot) && numericSlot > 0) nativeUnit.position = numericSlot;
 
       for (const [rawField, normalizedField, nativeField] of observedFields) {
