@@ -130,6 +130,21 @@ assert.equal(flatState.ndcgAtK, null);
 assert.equal(flatState.normalizedRegret, null);
 assert.equal(report.absoluteRegretSampleCount, 3);
 
+// Incomplete-only clusters do not satisfy the sample floor for complete-set
+// ranking metrics, even though they remain visible in the overall coverage.
+assert.throws(
+  () => Learning.evaluateActionPolicy({
+    model,
+    featureNames: ['score'],
+    rows: [
+      makeRow('evaluation-only-complete-cluster'),
+      makeRow('evaluation-incomplete-only-cluster', { complete: false })
+    ]
+  }),
+  error => error && /at least two independent initial-state clusters with complete legal candidate sets/.test(error.message),
+  'the independent-cluster floor is applied to the actual complete-set metric population'
+);
+
 // Flat-utility roots contain no ranking information. They remain in the
 // top-1/absolute-regret denominator but are excluded from NDCG/normalized regret.
 const flatReport = Learning.evaluateActionPolicy({
