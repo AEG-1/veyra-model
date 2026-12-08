@@ -159,6 +159,8 @@ jobs:
           npm run build:headless
       - name: Verify generated output integrity and syntax
         run: |
+          # Expose exact build digests in the run log before checking the pinned manifest.
+          sha256sum dist/veyra-engine-kernel-r508.cjs dist/veyra-headless-runtime-r508.cjs dist/veyra-player-decision-kernel-r508.js
           sha256sum -c build/SHA256SUMS_DIST.txt
           node --check dist/veyra-engine-kernel-r508.cjs
           node --check dist/veyra-player-decision-kernel-r508.js
