@@ -17,7 +17,7 @@
   - Dusk-wolf has separately claimed the named R376/R377 baseline-selection slice on the existing R273/R390 action-oracle/pipeline. Keep its declared paths disjoint; coordinate any shared package, smoke registration or source-registry edits first.
   - Reuse R419 WPR calibration/population machinery. Decision-policy, WPR and integrated-outcome axes remain separate. Historical #272 data remains excluded.
 
-- **Cross-context operating protocol — [#395](https://github.com/AEG-1/veyra-model/pull/395), Tech Lead.** The branch version of AGENTS.md removes the contradictory queue-replacement sentence and adds bounded recovery, tool capability verification and path ownership rules. Exact docs-only validation [#48147639861](https://github.com/AEG-1/veyra-model/actions/runs/48147639861) passed, with independent approvals from WerewuIf and dusk-wolf on head 6e17022dd2db11f6cf8c62251a53c3d31302af4c. This PR remains open; its status snapshot must be refreshed after #394 and revalidated before integration.
+- **Cross-context operating protocol — [#395](https://github.com/AEG-1/veyra-model/pull/395), Tech Lead.** The branch version of AGENTS.md removes the contradictory queue-replacement sentence and adds bounded recovery, tool capability verification and path ownership rules. Exact docs-only validation [#48147639861](https://github.com/AEG-1/veyra-model/actions/runs/48147639861) passed, with independent approvals from WerewuIf and dusk-wolf on head 6e17022dd2db11f6cf8c62251a53c3d31302af4c. This PR remains open after synchronization with current main; this status snapshot now reflects the #394 merge, and exact-head Engine validation #48158558691 passed. Fresh independent review is requested.
 
 ## Completed evidence and invariants
 
