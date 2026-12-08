@@ -11,11 +11,13 @@ const USER_SCRIPT_BOOTSTRAP = 'src/userscript/entry.js';
 const USER_SCRIPT_ASSEMBLER = 'scripts/build-userscript.js';
 const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
 const VERIFIED_CAPTURE_RECEIPT_SCHEMA = 'veyra.phase1.readonly_capture.v3';
+const APPROVED_CAPTURE_WORKFLOW = '.github/workflows/phase1-readonly-client-capture.yml';
 
 function isVerifiedCurrentClientCapture(capture) {
   if (!capture || typeof capture !== 'object' || Array.isArray(capture)) return false;
   const verification = capture.verification;
-  return Boolean(verification && typeof verification === 'object' && !Array.isArray(verification)
+  return Boolean(capture.workflow === APPROVED_CAPTURE_WORKFLOW
+    && verification && typeof verification === 'object' && !Array.isArray(verification)
     && verification.status === 'verified'
     && verification.receiptSchema === VERIFIED_CAPTURE_RECEIPT_SCHEMA
     && Number.isSafeInteger(verification.workflowRunId) && verification.workflowRunId > 0
@@ -138,6 +140,7 @@ module.exports = Object.freeze({
   CURRENT_ENGINE_MANIFEST,
   USER_SCRIPT_BOOTSTRAP,
   USER_SCRIPT_ASSEMBLER,
+  APPROVED_CAPTURE_WORKFLOW,
   isVerifiedCurrentClientCapture,
   isApprovedAlternativeCaptureSource,
   readCurrentEngineManifest,
