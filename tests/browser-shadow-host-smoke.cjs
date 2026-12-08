@@ -1,0 +1,609 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { TextEncoder } = require('node:util');
+const { URL, URLSearchParams } = require('node:url');
+const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
+  require('../ui/src/browser-shadow-host.mjs');
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function battlePayload(overrides = {}) {
+  const payload = {
+    ok: true,
+    season_match: { id: 7001 },
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: 'u-1', in_match: true, alive: true, tokens: 10,
+      advanced_resource: 0, advanced_resource_max: 100,
+      skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
+      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
+    },
+    last_log_id: 12,
+    new_logs: []
+  };
+  return { ...payload, ...overrides };
+}
+
+async function main() {
+  const fetchRequests = [];
+  const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
+  const pageUrl = new URL(pageHref);
+  const stateUrl = new URL('pvp_battle_state.php', pageHref);
+  stateUrl.searchParams.set('match_id', '7001');
+  stateUrl.searchParams.set('since_log_id', '12');
+  stateUrl.searchParams.set('fresh', '1');
+
+  const guardedFetch = createSameOriginStateFetch({
+    pageHref, matchId:7001, URLCtor:URL,
+    fetchImpl:async (url, options) => {
+      fetchRequests.push({url,options});
+      return {ok:true,status:200,redirected:false,type:'basic',url,
+        json:async()=>battlePayload()};
+    }
+  });
+  await assert.rejects(() => guardedFetch('https://outside.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1',{method:'GET'}),
+    error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
+  await assert.rejects(() => guardedFetch(stateUrl.href,{method:'POST'}),
+    error=>error.code==='VEYRA_BROWSER_READ_ONLY_METHOD_BLOCKED');
+  await assert.rejects(() => guardedFetch('pvp_battle.php?match_id=7001',{method:'GET'}),
+    error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
+  assert.equal(fetchRequests.length,0,'blocked requests never reach the underlying fetch');
+
+  const redirectFetch = createSameOriginStateFetch({
+    pageHref,matchId:7001,URLCtor:URL,
+    fetchImpl:async url=>({ok:false,status:0,redirected:true,type:'opaqueredirect',url})
+  });
+  await assert.rejects(()=>redirectFetch(stateUrl.href,{method:'GET'}),
+    error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
+
+  const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
+  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams,structuredClone});
+  vm.runInContext(bundle,browserContext,{timeout:15000});
+  const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(engineApi);
+  assert.equal(typeof engineApi.createGameClientActionTransport,'function',
+    'browser decision bundle exposes the maintained R245 transport factory');
+  assert.equal(typeof engineApi.createGameClientAutoPlayer,'function',
+    'browser decision bundle exposes the maintained R245 own-turn poller');
+  assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider,'function',
+    'browser decision bundle owns the canonical current-viewer seven-gate provider');
+  assert.equal(typeof engineApi.buildGameClientNativeEngineInputResearch244,'function',
+    'browser decision bundle exposes the canonical R244 roster bridge');
+  assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider(),'function',
+    'the browser kernel constructs the shared R244/R385/R423/R447 provider');
+  assert.equal(engineApi.productionSubmissionStatus.enabled,false);
+  assert.equal(engineApi.production.submissionEnabled,false);
+  assert.equal(engineApi.production.activationAuthorized,false);
+
+  let contextCalls=0;
+  const runtimeRequests=[];
+  const errors=[];
+  let clock=1000;
+  let timers=0;
+  const timerFn=()=>++timers;
+  const clearTimer=()=>{};
+  const host = createVeyraBrowserShadowHost({
+    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url,options)=>{
+      runtimeRequests.push({url,options});
+      return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
+    },
+    getStartContext:()=>{
+      contextCalls+=1;
+      return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
+    },
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onError:error=>errors.push(error)
+  });
+  assert.equal(contextCalls,0,'host construction never reads account or match context');
+  assert.equal(runtimeRequests.length,0,'host construction never makes a network request');
+  assert.equal(host.getStatus().shadowAvailable,true);
+  assert.equal(host.getStatus().productionSubmissionEnabled,false);
+  assert.equal(host.startShadow(),true,'explicit Start shadow starts the observation loop');
+  assert.equal(contextCalls,1,'start context is read exactly at explicit user start');
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(runtimeRequests.length,1,'one poll produces one state GET');
+  assert.equal(runtimeRequests[0].options.method,'GET');
+  assert.equal(runtimeRequests[0].options.credentials,'same-origin');
+  assert.equal(runtimeRequests[0].options.redirect,'manual');
+  assert.equal(runtimeRequests[0].options.cache,'no-store');
+  assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
+  assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
+    'known maintained Engine error codes remain useful after diagnostic sanitization');
+  clock=1350;
+  assert.equal(host.getStatus().localStateReadAgeMs,350,
+    'state-read age is measured locally from the successfully decoded response');
+  assert.equal(host.getStatus().stateReadAgeBasis,'local_elapsed_since_successfully_decoded_state_response');
+  assert.equal(host.getStatus().serverTimestampUsed,false);
+  assert.equal(host.getStatus().lastStateReadTurnNo,4,
+    'the diagnostic reports a turn number without exposing actor identifiers');
+  assert.equal(host.getStatus().requestSent,false);
+  assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedMatchId'),false);
+  assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedSide'),false);
+  assert.equal(Object.prototype.hasOwnProperty.call(errors[0] || {},'message'),false);
+  assert.equal(host.getStatus().productionSubmissionEnabled,false);
+  assert.equal(host.getStatus().activationAuthorized,false);
+  assert.equal(host.stop(),true);
+  assert.equal(host.getStatus().shadowRunning,false);
+  assert.equal(runtimeRequests.length,1,'stop prevents further polling');
+
+  // R423 providers and deterministic forecasting use fixed symbolic error
+  // vocabularies. Preserve these codes without forwarding provider messages,
+  // missing-field details or arbitrary error fields.
+  const safeRuntimeErrorCodes = [
+    'R423_TARGET_CALLBACK_BINDING_MISSING',
+    'R423_NATIVE_ID_BRIDGE_MISSING',
+    'R423_TARGET_DECISION_BINDING_MISMATCH',
+    'R423_TARGET_DESCRIPTOR_MISSING',
+    'R423_TARGET_DESCRIPTOR_IDENTITY_MISMATCH',
+    'R423_TARGET_CLIENT_ROSTER_DUPLICATE',
+    'R423_TARGET_NATIVE_ROSTER_INCOMPLETE',
+    'R423_TARGET_NATIVE_ROSTER_MISMATCH',
+    'DETERMINISTIC_INPUT_INCOMPLETE',
+    'STRATEGY_CHAOS_MARK_STATE_INVALID'
+  ];
+  for (const code of safeRuntimeErrorCodes) {
+    const r423Errors = [];
+    const r423Host = createVeyraBrowserShadowHost({
+      engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+      fetchImpl:async(url)=>({
+        ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()
+      }),
+      getStartContext:()=>({
+        matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+        engineInputProvider:async()=>{throw Object.assign(
+          new Error('synthetic provider detail must not be forwarded: fixture-private-value'),
+          {code, missingFields:['attackCore','private-field-fixture'], unitId:'private-unit-fixture', privateField:'fixture-private-value'}
+        );}
+      }),
+      setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+      onError:error=>r423Errors.push(error)
+    });
+    assert.equal(r423Host.startShadow(),true);
+    await new Promise(resolve=>setTimeout(resolve,0));
+    assert.equal(r423Host.getStatus().lastError?.code,code,
+      'the host preserves the fixed allowlisted diagnostic code '+code);
+    assert.equal(r423Errors[0]?.code,code,
+      'the observer receives the same fixed allowlisted diagnostic code '+code);
+    assert.equal(Object.prototype.hasOwnProperty.call(r423Errors[0] || {},'message'),false,
+      'allowlisted diagnostic error messages remain suppressed');
+    assert.equal(JSON.stringify(r423Host.getStatus()).includes('fixture-private-value'),false,
+      'R423 details remain suppressed from status');
+    assert.equal(JSON.stringify(r423Errors).includes('fixture-private-value'),false,
+      'R423 details remain suppressed from observers');
+    assert.equal(JSON.stringify(r423Host.getStatus()).includes('private-field-fixture'),false,
+      'deterministic missing-field details remain suppressed from status');
+    assert.equal(JSON.stringify(r423Host.getStatus()).includes('attackCore'),false,
+      'even the names of missing model fields remain suppressed from status');
+    assert.equal(JSON.stringify(r423Errors).includes('private-unit-fixture'),false,
+      'deterministic actor identifiers remain suppressed from observers');
+    r423Host.stop();
+  }
+
+  const unsafeErrorCode = 'GAME_CLIENT_PRIVATE_ACCOUNT_U_1_URL_HTTPS_GAME_EXAMPLE_PRIVATE_TOKEN_SECRET';
+  const unsafeErrors = [];
+  const unsafeHost = createVeyraBrowserShadowHost({
+    engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url,options)=>({
+      ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()
+    }),
+    getStartContext:()=>({
+      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+      engineInputProvider:async()=>{throw Object.assign(new Error('private diagnostic details'),{code:unsafeErrorCode});}
+    }),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onError:error=>unsafeErrors.push(error)
+  });
+  assert.equal(unsafeHost.startShadow(),true);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(unsafeHost.getStatus().lastError.code,'VEYRA_BROWSER_RUNTIME_ERROR',
+    'untrusted provider error codes collapse to a fixed symbolic diagnostic');
+  assert.equal(unsafeErrors[0]?.code,'VEYRA_BROWSER_RUNTIME_ERROR',
+    'the callback receives the same sanitized error code as host status');
+  assert.equal(JSON.stringify(unsafeHost.getStatus()).includes(unsafeErrorCode),false);
+  assert.equal(JSON.stringify(unsafeErrors).includes(unsafeErrorCode),false);
+  assert.equal(JSON.stringify(unsafeHost.getStatus()).includes('PRIVATE_ACCOUNT'),false,
+    'a caller-controlled code with a valid GAME_CLIENT_ prefix is still rejected');
+  assert.equal(JSON.stringify(unsafeErrors).includes('PRIVATE_TOKEN'),false,
+    'a syntactically symbolic token-like code is not forwarded');
+  assert.equal(Object.prototype.hasOwnProperty.call(unsafeErrors[0] || {},'message'),false);
+  unsafeHost.stop();
+
+  // With no custom page engineInputProvider, the shadow host uses the
+  // canonical R244 bridge. The fixture omits token maximum/profile data; the
+  // bridge preserves those unknowns. No real network or submission occurs.
+  let defaultBridgeResult = null;
+  const defaultBridgeEngineApi = Object.assign({}, engineApi, {
+    createGameClientAutoPlayer(options) {
+      return {
+        start() {
+          defaultBridgeResult = options.engineInputProvider({
+            payload: battlePayload(), pageUserId: options.pageUserId,
+            myBattleSide: options.myBattleSide
+          });
+          options.onResult({
+            status: 'shadow_only', legalActionCount: 0,
+            submission: { status: 'disabled', requestSent: false }
+          });
+          return true;
+        },
+        stop() { return true; },
+        tickNow() { return false; }
+      };
+    }
+  });
+  const defaultBridgeHost = createVeyraBrowserShadowHost({
+    engineApi: defaultBridgeEngineApi, locationRef: { href: pageHref },
+    URLCtor: URL, URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async () => { throw new Error('fake poller must not fetch'); },
+    getStartContext: () => ({ matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally' }),
+    setTimeoutImpl: timerFn, clearTimeoutImpl: clearTimer
+  });
+  assert.equal(defaultBridgeHost.startShadow(), true);
+  assert.equal(defaultBridgeResult.roster.length, 2);
+  assert.equal(defaultBridgeResult.actorBattleKey, 'ally:1');
+  assert.equal(defaultBridgeResult.nativeIdToBattleKey[defaultBridgeResult.actorId], 'ally:1');
+  const defaultBridgeActor = defaultBridgeResult.roster.find(unit => unit.id === defaultBridgeResult.actorId);
+  assert.equal(defaultBridgeActor.class, 'Warrior');
+  assert.equal(Object.hasOwn(defaultBridgeActor, 'tokensMax'), false);
+  const defaultBridgeStatus = defaultBridgeHost.getStatus();
+  assert.equal(defaultBridgeStatus.productionSubmissionEnabled, false);
+  assert.equal(defaultBridgeStatus.activationAuthorized, false);
+  assert.equal(defaultBridgeStatus.requestSent, false);
+  defaultBridgeHost.stop();
+
+  let diagnosticClock=2000;
+  let submitCalls=0;
+  let ownedLegalProviderCalls=0;
+  const diagnosticEngineApi = {
+    productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
+    production:{submissionEnabled:false,activationAuthorized:false},
+    createCurrentViewerNativeLegalActionProvider() {
+      ownedLegalProviderCalls+=1;
+      return () => [];
+    },
+    createGameClientActionTransport({fetchImpl}) {
+      return {
+        async readBattleState(matchId,sinceLogId) {
+          const url=new URL('pvp_battle_state.php',pageHref);
+          url.searchParams.set('match_id',String(matchId));
+          url.searchParams.set('since_log_id',String(sinceLogId));
+          url.searchParams.set('fresh','1');
+          const response=await fetchImpl(url.href,{method:'GET'});
+          return response.json();
+        },
+        reconcileFreshState(payload) {
+          return {
+            status:'no_pending_submission',
+            currentTurnNo:payload.match.turn_no,
+            matchId:'private-match-id',
+            requestId:'private-request-id'
+          };
+        },
+        async submit() { submitCalls+=1; throw new Error('shadow diagnostics must never submit'); }
+      };
+    },
+    createGameClientAutoPlayer(options) {
+      return {
+        start() {
+          void (async()=>{
+            const payload=await options.transport.readBattleState(7001,12);
+            options.transport.reconcileFreshState(payload,{});
+            diagnosticClock=2175;
+            options.onResult({
+              status:'shadow_only',
+              turnNo:payload.match.turn_no,
+              actorId:'private-actor-id',
+              actorBattleKey:'private-battle-key',
+              legalActionCount:2,
+              chosenAction:{
+                actorId:'private-actor-id',
+                skill:{name:'Taunt'},
+                targetId:'private-target-id',
+                targetIds:['private-target-a','private-target-b']
+              },
+              submission:{status:'disabled',requestSent:false,requestId:'private-request-id'}
+            });
+          })().catch(options.onError);
+          return true;
+        },
+        stop(){return true;},
+        tickNow(){return true;}
+      };
+    }
+  };
+  let reportedDiagnostics=null;
+  const diagnosticHost=createVeyraBrowserShadowHost({
+    engineApi:diagnosticEngineApi,
+    locationRef:{href:pageHref},
+    URLCtor:URL,
+    URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url,options)=>{
+      runtimeRequests.push({url,options});
+      return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
+    },
+    getStartContext:()=>({
+      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+      engineInputProvider:()=>({})
+    }),
+    nowImpl:()=>diagnosticClock,
+    setTimeoutImpl:timerFn,
+    clearTimeoutImpl:clearTimer,
+    onResult:result=>{reportedDiagnostics=result;}
+  });
+  assert.equal(diagnosticHost.startShadow(),true);
+  assert.equal(ownedLegalProviderCalls,1,
+    'the shadow host constructs the canonical legal-action provider at explicit Start');
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const diagnosticStatus=diagnosticHost.getStatus();
+  assert.equal(diagnosticStatus.localStateReadAgeMs,175);
+  assert.equal(diagnosticStatus.stateReadAgeBasis,'local_elapsed_since_successfully_decoded_state_response');
+  assert.equal(diagnosticStatus.serverTimestampUsed,false);
+  assert.equal(diagnosticStatus.lastStateReadTurnNo,4);
+  assert.equal(diagnosticStatus.lastReconciliation.status,'no_pending_submission');
+  assert.equal(diagnosticStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
+  assert.equal(diagnosticStatus.lastResult.turnNo,4);
+  assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
+  assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'verified_complete');
+  assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
+  assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
+    {status:'selected',actionType:'skill',targetCount:2});
+  assert.deepEqual({...diagnosticStatus.lastResult.requestOutcome},
+    {status:'disabled',requestSent:false});
+  assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
+  assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
+  assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
+  const serializedDiagnostics=JSON.stringify(diagnosticStatus);
+  const serializedCallback=JSON.stringify(reportedDiagnostics);
+  assert.equal(serializedDiagnostics.includes('Taunt'),false,
+    'selected skill names from private me.skills must not appear in host status');
+  assert.equal(serializedCallback.includes('Taunt'),false,
+    'caller-supplied observers receive the same inventory-safe summary');
+  assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
+    {status:'selected',actionType:'skill',targetCount:2});
+  for (const secret of ['private-match-id','private-request-id','private-actor-id',
+    'private-battle-key','private-target-id','private-target-a','private-target-b']) {
+    assert.equal(serializedDiagnostics.includes(secret),false,'diagnostics must omit private IDs');
+    assert.equal(serializedCallback.includes(secret),false,'callbacks must omit private IDs');
+  }
+  diagnosticHost.stop();
+
+  // Stop must invalidate an async provider result from its exact start
+  // generation. A quick restart must not make the old result current again.
+  let stopContextCalls = 0;
+  let stopStateReads = 0;
+  let stopTimerSchedules = 0;
+  let stopLegalActionEvaluations = 0;
+  const stopProviderRuns = [];
+  const stoppedProviderErrors = [];
+  const stopLifecycleEngineApi = Object.assign({}, engineApi, {
+    createCurrentViewerNativeLegalActionProvider() {
+      const provider = engineApi.createCurrentViewerNativeLegalActionProvider();
+      return (...args) => {
+        stopLegalActionEvaluations += 1;
+        return provider(...args);
+      };
+    }
+  });
+  const stopLifecycleHost = createVeyraBrowserShadowHost({
+    engineApi: stopLifecycleEngineApi,
+    locationRef: { href: pageHref },
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async (url, options) => {
+      stopStateReads += 1;
+      return { ok: true, status: 200, redirected: false, type: 'basic', url,
+        json: async () => battlePayload() };
+    },
+    getStartContext: () => {
+      stopContextCalls += 1;
+      const started = deferred();
+      const result = deferred();
+      stopProviderRuns.push({ started, result });
+      return {
+        matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally',
+        isSoloBattle: true, initialSinceLogId: 12,
+        engineInputProvider: () => {
+          started.resolve();
+          return result.promise;
+        }
+      };
+    },
+    setTimeoutImpl: () => ++stopTimerSchedules,
+    clearTimeoutImpl: () => {},
+    onError: error => stoppedProviderErrors.push(error)
+  });
+
+  assert.equal(stopLifecycleHost.startShadow(), true);
+  await stopProviderRuns[0].started.promise;
+  assert.equal(stopLifecycleHost.stop(), true,
+    'Stop invalidates a provider that is currently awaiting page data');
+  assert.equal(stopLifecycleHost.startShadow(), true,
+    'a new explicit session can start while the previous provider is still pending');
+  await stopProviderRuns[1].started.promise;
+
+  stopProviderRuns[0].result.resolve({ roster: [] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(stopLegalActionEvaluations, 0,
+    'a stale provider result cannot advance into native legal-action evaluation after restart');
+  assert.equal(stopLifecycleHost.getStatus().shadowRunning, true,
+    'the old provider completion does not stop or overwrite the newer session');
+  assert.equal(stoppedProviderErrors.length, 0,
+    'a stale completion from a user-stopped session is not reported as a runtime fault');
+  assert.equal(stopTimerSchedules, 0,
+    'a stopped session does not schedule another poll');
+
+  assert.equal(stopLifecycleHost.stop(), true);
+  stopProviderRuns[1].result.resolve({ roster: [] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(stopLegalActionEvaluations, 0,
+    'the latest provider result is also discarded when its own session is stopped');
+  assert.equal(stopContextCalls, 2);
+  assert.equal(stopStateReads, 2);
+  assert.equal(stopTimerSchedules, 0);
+  assert.equal(stoppedProviderErrors.length, 0);
+  assert.equal(stopLifecycleHost.getStatus().status, 'shadow_stopped');
+  assert.equal(stopLifecycleHost.getStatus().lastError, null);
+
+  // A GET can be in flight before Stop, just like the async Engine input
+  // provider tested above. Its completion must be discarded before the old
+  // poller reconciles state or updates diagnostics shared with a later session.
+  function createDeferredReadHarness() {
+    const pendingReads = [];
+    const counts = { reconciliationCalls: 0, providerCalls: 0, timerSchedules: 0, timerClears: 0 };
+    const errors = [];
+    const instrumentedEngineApi = Object.assign({}, engineApi, {
+      createGameClientActionTransport(options) {
+        const baseTransport = engineApi.createGameClientActionTransport(options);
+        return Object.assign({}, baseTransport, {
+          reconcileFreshState(...args) {
+            counts.reconciliationCalls += 1;
+            const result = baseTransport.reconcileFreshState(...args);
+            return {
+              ...(result && typeof result === 'object' ? result : {}),
+              status: 'fixture_reconciled',
+              currentTurnNo: args[0]?.match?.turn_no ?? null
+            };
+          }
+        });
+      }
+    });
+    const host = createVeyraBrowserShadowHost({
+      engineApi: instrumentedEngineApi,
+      locationRef: { href: pageHref },
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async url => {
+        const read = deferred();
+        pendingReads.push({ ...read, url });
+        return read.promise;
+      },
+      getStartContext: () => ({
+        matchId: 7001,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        initialSinceLogId: 12,
+        engineInputProvider: () => {
+          counts.providerCalls += 1;
+          throw Object.assign(new Error('synthetic provider stop'), {
+            code: 'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'
+          });
+        }
+      }),
+      setTimeoutImpl: () => ++counts.timerSchedules,
+      clearTimeoutImpl: () => { counts.timerClears += 1; },
+      nowImpl: () => 2000,
+      onError: error => errors.push(error)
+    });
+    return { host, pendingReads, counts, errors };
+  }
+
+  function resolveDeferredRead(read, turnNo) {
+    read.resolve({
+      ok: true,
+      status: 200,
+      redirected: false,
+      type: 'basic',
+      url: read.url,
+      json: async () => battlePayload({
+        match: { match_id: 7001, turn_no: turnNo, ended: false }
+      })
+    });
+  }
+
+  const stopDuringRead = createDeferredReadHarness();
+  assert.equal(stopDuringRead.host.startShadow(), true);
+  assert.equal(stopDuringRead.pendingReads.length, 1,
+    'the explicit start issues one state GET before Stop');
+  assert.equal(stopDuringRead.host.stop(), true,
+    'Stop invalidates a session while its state GET is still pending');
+  resolveDeferredRead(stopDuringRead.pendingReads[0], 6);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopDuringRead.counts.reconciliationCalls, 0,
+    'a state GET completed after Stop cannot enter reconciliation');
+  assert.equal(stopDuringRead.counts.providerCalls, 0,
+    'a state GET completed after Stop cannot enter the Engine input provider');
+  assert.equal(stopDuringRead.counts.timerSchedules, 0,
+    'a stopped poller does not schedule another timer after its GET settles');
+  assert.equal(stopDuringRead.host.getStatus().lastStateReadTurnNo, null,
+    'a stopped session cannot publish diagnostics from its late state response');
+  assert.equal(stopDuringRead.host.getStatus().lastReconciliation, null);
+  assert.equal(stopDuringRead.errors.length, 0,
+    'the internal stopped-session sentinel is not reported as a runtime failure');
+
+  const readAcrossRestart = createDeferredReadHarness();
+  assert.equal(readAcrossRestart.host.startShadow(), true);
+  const oldRead = readAcrossRestart.pendingReads[0];
+  assert.ok(oldRead);
+  assert.equal(readAcrossRestart.host.stop(), true);
+  assert.equal(readAcrossRestart.host.startShadow(), true,
+    'a new explicit session can start while the old state GET is still pending');
+  const newRead = readAcrossRestart.pendingReads[1];
+  assert.ok(newRead);
+  resolveDeferredRead(newRead, 8);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readAcrossRestart.counts.reconciliationCalls, 1,
+    'the current session reconciles its own fresh state');
+  assert.equal(readAcrossRestart.counts.providerCalls, 1,
+    'the current session proceeds to its own Engine input provider');
+  assert.equal(readAcrossRestart.host.getStatus().lastStateReadTurnNo, 8);
+  const currentReconciliation = readAcrossRestart.host.getStatus().lastReconciliation;
+  assert.equal(currentReconciliation.currentTurnNo, 8);
+  assert.equal(readAcrossRestart.counts.timerSchedules, 1,
+    'only the current poller schedules its next timer');
+
+  resolveDeferredRead(oldRead, 4);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readAcrossRestart.counts.reconciliationCalls, 1,
+    'the superseded GET cannot reconcile after the replacement session starts');
+  assert.equal(readAcrossRestart.counts.providerCalls, 1,
+    'the superseded GET cannot enter the Engine input provider');
+  assert.equal(readAcrossRestart.host.getStatus().lastStateReadTurnNo, 8,
+    'the old response cannot overwrite the replacement session state-read diagnostics');
+  assert.deepEqual(readAcrossRestart.host.getStatus().lastReconciliation, currentReconciliation,
+    'the old response cannot overwrite replacement-session reconciliation diagnostics');
+  assert.equal(readAcrossRestart.counts.timerSchedules, 1,
+    'the superseded poller cannot schedule a timer after its GET settles');
+  assert.equal(readAcrossRestart.host.stop(), true);
+  assert.equal(readAcrossRestart.counts.timerClears, 1,
+    'Stop still clears the replacement poller timer exactly once');
+
+  const badHost = createVeyraBrowserShadowHost({
+    engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async()=>{throw new Error('must not run');},
+    getStartContext:()=>({matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
+      transport:{submit:async()=>{throw new Error('caller transport must never be accepted');}},
+      engineInputProvider:()=>({})}),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer
+  });
+  assert.equal(badHost.startShadow(),false);
+  assert.equal(badHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED');
+
+  const providerOverrideHost = createVeyraBrowserShadowHost({
+    engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async()=>{throw new Error('must not run');},
+    getStartContext:()=>({matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
+      engineInputProvider:()=>({}),legalActionsProvider:()=>[]}),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer
+  });
+  assert.equal(providerOverrideHost.startShadow(),false);
+  assert.equal(providerOverrideHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
+    'page adapters cannot replace the canonical seven-gate legal-action provider');
+
+  assert.equal(pageUrl.origin,'https://game.example');
+  console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation and submission lock verified');
+}
+
+main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,0 +1,40 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dependencies and local tooling
+node_modules/
+.npm/
+.cache/
+.DS_Store
+Thumbs.db
+
+# Logs and temporary output
+*.log
+*.tmp
+*.swp
+*.bak
+
+# Private browser/source captures
+*.har
+*.HAR
+**/raw-captures/
+**/private-captures/
+**/browser-profiles/
+**/session-data/
+
+# Generated training and model artifacts (retain approved manifests/receipts separately)
+**/generated-training-data/
+**/private-datasets/
+**/checkpoints/
+**/model-artifacts/
+**/local-batch-output/
+
+# Generated modular builds and accidental upload wrapper
+/dist/
+/newfolder/

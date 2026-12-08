@@ -1,0 +1,751 @@
+
+'use strict';
+
+/**
+ * Recovered user-configured game-AI behavior model (R2.9.5/R2.9.8), integrated
+ * with the native R375 actor-observable legal-action boundary.
+ *
+ * Important contract:
+ * - Rotation controls preference/order, never legality. Only current native
+ *   candidate handles can be returned.
+ * - Explicit saved six-slot patterns (including blanks) are supported.
+ * - Historical action sequences can be used to infer consistent patterns.
+ * - The old per-unit skip-if-active semantics are retained only for the five
+ *   evidence-backed skill durations below.
+ * - Target types are observational priors, not an authenticated server rule.
+ * - This is a configurable game-managed/timeout opponent proxy. It is not
+ *   claimed to reproduce manually controlled humans or every server policy.
+ */
+
+const { getSkill, skillBook } = __require('src/core/skill_rules.js');
+const crypto = nativeRequire('crypto');
+
+const SKIP_DURATION_OWN_ACTIONS = Object.freeze({
+  'Warrior Aura': 2,
+  'Ironclad Strike': 2,
+  'Blood Pact': 2,
+  'Taunt': 1,
+  'Sanctified Breach': 1
+});
+const SKIP_FLAG_PRIOR = 0.25;
+const MAX_ROTATION_SLOTS = 6;
+const TARGET_TYPES = Object.freeze([
+  'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
+]);
+const TARGET_PRIOR = Object.freeze({
+  dyn_low: 0.212,
+  st_low: 0.485,
+  st_rand: 0.285,
+  st_front: 0.01,
+  st_mage: 0.01,
+  st_cleric: 0.01,
+  st_high: 0.01
+});
+const TARGET_NOISE = Object.freeze({
+  dyn_low: 0.075,
+  st_low: 0.046,
+  st_rand: 0.01,
+  st_front: 0.01,
+  st_mage: 0.10,
+  st_cleric: 0.01,
+  st_high: 0.01
+});
+const TARGET_NOISE_UNKNOWN_PREVIOUS = Object.freeze({
+  dyn_low: 0.075,
+  st_low: 0.05,
+  st_rand: 0.01,
+  st_front: 0.01,
+  st_mage: 0.05,
+  st_cleric: 0.01,
+  st_high: 0.01
+});
+const TARGET_LEAVE_RATE = 0.068;
+const LEGACY_UNSEEN_ULTIMATE_PRIORS = Object.freeze({
+  solo: Object.freeze({
+    foe: Object.freeze({ Archer: 0.630, Assassin: 0.297, Berserker: 0.189, 'Grand Mage': 0.026,
+      Inquisitor: 0.168, 'Magic Knight': 0.360, Paladin: 0.012, Saint: 0.058 }),
+    mine: Object.freeze({ Archer: 0.633, Assassin: 0.400, Berserker: 0.336, 'Grand Mage': 0.089,
+      Inquisitor: 0.225, 'Magic Knight': 0.471, Paladin: 0.033, Saint: 0.092 })
+  }),
+  team: Object.freeze({
+    foe: Object.freeze({ Archer: 0.580, Assassin: 0.252, Berserker: 0.039, 'Grand Mage': 0.117,
+      Inquisitor: 0.134, 'Magic Knight': 0.253, Paladin: 0.032, Saint: 0.030 }),
+    mine: Object.freeze({ Archer: 0.525, Assassin: 0.247, Berserker: 0.080, 'Grand Mage': 0.207,
+      Inquisitor: 0.043, 'Magic Knight': 0.207, Paladin: 0.095, Saint: 0.008 })
+  })
+});
+const ROLE_BY_CLASS = Object.freeze({
+  'Grand Mage': 'Mage', 'Magic Knight': 'Mage', Paladin: 'Warrior',
+  Berserker: 'Warrior', Saint: 'Cleric', Inquisitor: 'Cleric',
+  Assassin: 'Hunter', Archer: 'Hunter'
+});
+
+function isRecord(value) { return value != null && typeof value === 'object' && !Array.isArray(value); }
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (!isRecord(value)) return value;
+  const out = {};
+  for (const key of Object.keys(value).sort()) out[key] = stableValue(value[key]);
+  return out;
+}
+function stableJson(value) { return JSON.stringify(stableValue(value)); }
+function sha256(value) { return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex'); }
+function hashConfig(value) { return sha256(stableJson(value)); }
+function makeRng(seed) {
+  let state = (Number(seed) >>> 0) || 0x9e3779b9;
+  return function rng() {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function chooseWeighted(rows, rng) {
+  const valid = rows.filter(row => Number.isFinite(row.weight) && row.weight > 0);
+  const total = valid.reduce((sum, row) => sum + row.weight, 0);
+  if (!(total > 0)) return null;
+  let draw = rng() * total;
+  for (const row of valid) {
+    draw -= row.weight;
+    if (draw <= 0) return row.value;
+  }
+  return valid[valid.length - 1].value;
+}
+function skillInfo(name) {
+  const skill = getSkill(name);
+  if (!skill || typeof skill.name !== 'string' || !Number.isFinite(Number(skill.cost))) {
+    throw new TypeError(`unknown or invalid catalog skill: ${name}`);
+  }
+  return { name: skill.name, cost: Number(skill.cost), ultimate: skill.ultimate === true, kind: skill.kind || 'atk' };
+}
+function normalizeObservation(row, index) {
+  if (!isRecord(row)) throw new TypeError(`observations[${index}] must be an object`);
+  const skillName = String(row.skillName ?? row.skill ?? '').trim();
+  if (!skillName) throw new TypeError(`observations[${index}] requires skillName`);
+  const info = skillInfo(skillName);
+  const tokensBefore = Number(row.tokensBefore ?? row.tokens);
+  const resourceBefore = Number(row.resourceBefore ?? row.resource ?? 0);
+  const resourceMax = Number(row.resourceMax ?? 100);
+  if (!Number.isFinite(tokensBefore) || tokensBefore < 0
+      || !Number.isFinite(resourceBefore) || resourceBefore < 0
+      || !Number.isFinite(resourceMax) || resourceMax <= 0) {
+    throw new TypeError(`observations[${index}] has invalid token/resource values`);
+  }
+  return { skillName, tokensBefore: Math.floor(tokensBefore), resourceBefore, resourceMax,
+    kind: String(row.kind ?? info.kind), info };
+}
+function normalizeRotationSlots(slots) {
+  if (!Array.isArray(slots) || slots.length > MAX_ROTATION_SLOTS) {
+    throw new TypeError(`rotationSlots must be an array of at most ${MAX_ROTATION_SLOTS} entries`);
+  }
+  return slots.map((name, index) => {
+    if (name == null || String(name).trim() === '') return null;
+    const normalized = String(name).trim();
+    skillInfo(normalized);
+    return normalized;
+  });
+}
+function normalizeSkipFlags(skipIfEffectActive, slots) {
+  const input = skipIfEffectActive == null ? {} : skipIfEffectActive;
+  if (!isRecord(input)) throw new TypeError('skipIfEffectActive must be an object keyed by skill name');
+  const allowed = new Set(slots.filter(Boolean).filter(name => Object.hasOwn(SKIP_DURATION_OWN_ACTIONS, name)));
+  const out = {};
+  for (const [name, enabled] of Object.entries(input)) {
+    if (!allowed.has(name)) throw new TypeError(`skip-if-active is not supported for ${name}`);
+    if (typeof enabled !== 'boolean') throw new TypeError(`skipIfEffectActive.${name} must be boolean`);
+    out[name] = enabled;
+  }
+  return out;
+}
+function isRotationSkillUsable(name, tokens, resource, resourceMax) {
+  const skill = skillInfo(name);
+  return tokens >= skill.cost && (!skill.ultimate || resource >= resourceMax);
+}
+function replayRotation(observations, rotationSlots, skipIfEffectActive = {}) {
+  const obs = observations.map(normalizeObservation);
+  const slots = normalizeRotationSlots(rotationSlots);
+  const nonempty = slots.filter(Boolean);
+  if (!nonempty.length) throw new TypeError('rotationSlots must contain at least one nonempty skill');
+  const skip = normalizeSkipFlags(skipIfEffectActive, slots);
+  let pointer = 0;
+  const lastUsed = {};
+  const predictions = [];
+  for (let ownActionIndex = 0; ownActionIndex < obs.length; ownActionIndex++) {
+    const row = obs[ownActionIndex];
+    let selectedSkill = null;
+    let selectedSlot = -1;
+    for (let offset = 0; offset < slots.length; offset++) {
+      const slotIndex = (pointer + offset) % slots.length;
+      const name = slots[slotIndex];
+      if (!name || !isRotationSkillUsable(name, row.tokensBefore, row.resourceBefore, row.resourceMax)) continue;
+      const duration = SKIP_DURATION_OWN_ACTIONS[name];
+      if (skip[name] === true && duration != null && lastUsed[name] != null
+          && ownActionIndex - lastUsed[name] <= duration) continue;
+      selectedSkill = name;
+      selectedSlot = slotIndex;
+      break;
+    }
+    if (selectedSkill == null) selectedSkill = 'Slash';
+    if (selectedSkill !== row.skillName) return null;
+    if (selectedSlot >= 0) pointer = (selectedSlot + 1) % slots.length;
+    if (Object.hasOwn(SKIP_DURATION_OWN_ACTIONS, row.skillName)) lastUsed[row.skillName] = ownActionIndex;
+    predictions.push({ ownActionIndex, skillName: selectedSkill, selectedSlot, pointerAfter: pointer });
+  }
+  return { rotationSlots: slots, skipIfEffectActive: skip, pointer, lastUsed, ownActionIndex: obs.length, predictions };
+}
+function enumerateSkipVariants(slots) {
+  const eligible = [...new Set(slots.filter(name => name && Object.hasOwn(SKIP_DURATION_OWN_ACTIONS, name)))];
+  const count = 1 << eligible.length;
+  const out = [];
+  for (let mask = 0; mask < count; mask++) {
+    const flags = {};
+    let weight = 1;
+    for (let index = 0; index < eligible.length; index++) {
+      const enabled = (mask & (1 << index)) !== 0;
+      if (enabled) flags[eligible[index]] = true;
+      weight *= enabled ? SKIP_FLAG_PRIOR : (1 - SKIP_FLAG_PRIOR);
+    }
+    out.push({ flags, weight });
+  }
+  return out;
+}
+function enumerateOrderedRotationSubsets(items, visit, maxLength = MAX_ROTATION_SLOTS) {
+  function walk(prefix, remaining) {
+    if (prefix.length) visit(prefix);
+    if (prefix.length >= maxLength) return;
+    for (let index = 0; index < remaining.length; index++) {
+      walk([...prefix, remaining[index]], remaining.filter((_, i) => i !== index));
+    }
+  }
+  walk([], items.slice());
+}
+function inferRotationHypotheses(observations, {
+  className = null,
+  mode = 'solo',
+  side = 'foe',
+  includeUnseenUltimate = false,
+  unseenUltimatePrior = null,
+  maxHypotheses = 600
+} = {}) {
+  if (!Array.isArray(observations) || observations.length === 0) {
+    return { status: 'insufficient_observations', hypotheses: [], observationCount: 0 };
+  }
+  if (!['solo', 'team'].includes(mode)) throw new TypeError("mode must be 'solo' or 'team'");
+  if (!['foe', 'mine'].includes(side)) throw new TypeError("side must be 'foe' or 'mine'");
+  const obs = observations.map(normalizeObservation);
+  const seen = [...new Set(obs.map(row => row.skillName))];
+  if (seen.length > MAX_ROTATION_SLOTS) {
+    return { status: 'too_many_distinct_skills', hypotheses: [], observationCount: obs.length, distinctSkillCount: seen.length };
+  }
+  const ultimate = className ? (skillBook().kits?.[className] || []).map(skillInfo).find(skill => skill.ultimate)?.name || null : null;
+  const q = unseenUltimatePrior == null
+    ? (includeUnseenUltimate && ultimate ? (LEGACY_UNSEEN_ULTIMATE_PRIORS[mode][side][className] ?? 0) : 0)
+    : Number(unseenUltimatePrior);
+  if (!Number.isFinite(q) || q < 0 || q > 1) throw new TypeError('unseenUltimatePrior must be in [0,1]');
+  const addUltimate = includeUnseenUltimate && ultimate && !seen.includes(ultimate) && q > 0;
+  const factorial = number => { let result = 1; for (let value = 2; value <= number; value++) result *= value; return result; };
+  function collect(names, requireUltimate = false) {
+    const all = [];
+    enumerateOrderedRotationSubsets(names, slots => {
+      if (all.length >= maxHypotheses || (requireUltimate && !slots.includes(ultimate))) return;
+      for (const variant of enumerateSkipVariants(slots)) {
+        const replay = replayRotation(obs, slots, variant.flags);
+        if (replay && (!requireUltimate || slots.includes(ultimate))) {
+          all.push({ ...replay, weight: variant.weight, includesUnseenUltimate: requireUltimate });
+          if (all.length >= maxHypotheses) break;
+        }
+      }
+    });
+    return all;
+  }
+  const base = collect(seen, false);
+  const minimumBaseLength = base.length ? Math.min(...base.map(row => row.rotationSlots.length)) : Infinity;
+  const shortBase = base.filter(row => row.rotationSlots.length === minimumBaseLength);
+  const baseGroupWeight = addUltimate ? (1 - q) / factorial(seen.length) : 1;
+  let combined = shortBase.map(row => ({ ...row, weight: row.weight * baseGroupWeight }));
+  if (addUltimate) {
+    const withUltimate = collect([...seen, ultimate], true);
+    const minLength = withUltimate.length ? Math.min(...withUltimate.map(row => row.rotationSlots.length)) : Infinity;
+    const shortUltimate = withUltimate.filter(row => row.rotationSlots.length === minLength);
+    const ultimateGroupWeight = q / factorial(seen.length + 1);
+    combined.push(...shortUltimate.map(row => ({ ...row, weight: row.weight * ultimateGroupWeight })));
+  }
+  return {
+    status: combined.length ? 'inferred_consistent_hypotheses' : 'no_consistent_rotation',
+    observationCount: obs.length,
+    distinctSkillCount: seen.length,
+    unseenUltimate: addUltimate ? { skillName: ultimate, prior: q, mode, side, source: 'legacy_v2_9_15_observational_prior' } : null,
+    slashFallbackCanBeOutsideRotation: combined.some(row => !row.rotationSlots.includes('Slash')),
+    hypotheses: combined
+  };
+}
+
+function sampleRotationHypothesis(inference, rng = Math.random) {
+  if (!isRecord(inference) || !Array.isArray(inference.hypotheses)) throw new TypeError('inference with hypotheses is required');
+  const chosen = chooseWeighted(inference.hypotheses.map(row => ({ value: row, weight: row.weight })), rng);
+  return chosen ? structuredClone(chosen) : null;
+}
+function targetPriorLogWeights(prior = TARGET_PRIOR) {
+  const out = {};
+  for (const type of TARGET_TYPES) {
+    const value = Number(prior[type] ?? 0);
+    if (!(value > 0) || !Number.isFinite(value)) throw new TypeError(`target prior for ${type} must be positive`);
+    out[type] = Math.log(value);
+  }
+  const max = Math.max(...Object.values(out));
+  const total = Object.values(out).reduce((sum, value) => sum + Math.exp(value - max), 0);
+  for (const type of TARGET_TYPES) out[type] = out[type] - max - Math.log(total);
+  return out;
+}
+function targetRuleChoices(type, candidates) {
+  if (!candidates.length) return [];
+  const hp = row => Number(row.hp);
+  const slot = row => Number(row.slot);
+  let pool = candidates;
+  if (type === 'dyn_low' || type === 'st_low') {
+    const best = Math.min(...pool.map(hp));
+    return pool.filter(row => hp(row) <= best * 1.0000001);
+  }
+  if (type === 'st_high') {
+    const best = Math.max(...pool.map(hp));
+    return pool.filter(row => hp(row) >= best * 0.9999999);
+  }
+  if (type === 'st_rand') return pool.slice();
+  if (type === 'st_mage' || type === 'st_cleric') {
+    const wantedRole = type === 'st_mage' ? 'Mage' : 'Cleric';
+    const specialists = pool.filter(row => row.role === wantedRole);
+    if (specialists.length) pool = specialists;
+  }
+  const bestSlot = Math.min(...pool.map(slot));
+  return pool.filter(row => slot(row) === bestSlot);
+}
+function chooseTargetFromCandidates(candidates, {
+  type = 'st_low',
+  previousTarget = null,
+  rng = Math.random,
+  leaveRate = TARGET_LEAVE_RATE
+} = {}) {
+  if (!Array.isArray(candidates) || candidates.length === 0) throw new TypeError('target candidates are required');
+  if (!TARGET_TYPES.includes(type)) throw new TypeError(`unsupported target type: ${type}`);
+  const prevIndex = previousTarget == null ? -1 : candidates.findIndex(row => row.key === previousTarget);
+  if (type !== 'dyn_low' && prevIndex >= 0) {
+    if (rng() >= leaveRate) return candidates[prevIndex];
+    // Legacy TG model: when it leaves a still-legal target, the departure is
+    // uniform over the currently reachable candidates (not a fresh rule pick).
+    return candidates[Math.floor(rng() * candidates.length)];
+  }
+  const choices = targetRuleChoices(type, candidates);
+  const noise = previousTarget == null ? TARGET_NOISE_UNKNOWN_PREVIOUS[type] : TARGET_NOISE[type];
+  const selectedPool = rng() < noise ? candidates : choices;
+  return selectedPool[Math.floor(rng() * selectedPool.length)];
+}
+function inferTargetBehavior(observations, { prior = TARGET_PRIOR } = {}) {
+  if (!Array.isArray(observations)) throw new TypeError('target observations must be an array');
+  const logWeights = targetPriorLogWeights(prior);
+  let previousTarget = null;
+  let used = 0;
+  for (const [index, observation] of observations.entries()) {
+    if (!isRecord(observation) || !Array.isArray(observation.candidates) || typeof observation.targetKey !== 'string') {
+      throw new TypeError(`target observations[${index}] requires candidates and targetKey`);
+    }
+    const candidates = observation.candidates.map(row => {
+      if (!isRecord(row) || typeof row.key !== 'string' || !Number.isFinite(Number(row.hp))
+          || !Number.isInteger(Number(row.slot))) throw new TypeError('target candidate requires key, numeric hp and integer slot');
+      return { key: row.key, hp: Number(row.hp), slot: Number(row.slot), role: String(row.role || '') };
+    });
+    const chosen = candidates.findIndex(row => row.key === observation.targetKey);
+    // Legacy tgObserve only updates `last` once the per-unit target model exists.
+    // A singleton/missing-target row before the first informative decision must
+    // not invent prior sticky state.
+    if (chosen < 0 || candidates.length < 2) { if (used > 0) previousTarget = observation.targetKey; continue; }
+    const previous = previousTarget == null ? -1 : candidates.findIndex(row => row.key === previousTarget);
+    for (const type of TARGET_TYPES) {
+      const n = candidates.length;
+      let probability;
+      if (type !== 'dyn_low' && previous >= 0) {
+        probability = (1 - TARGET_LEAVE_RATE) * (chosen === previous ? 1 : 0) + TARGET_LEAVE_RATE / n;
+      } else {
+        const picks = targetRuleChoices(type, candidates);
+        const noise = previousTarget == null ? TARGET_NOISE_UNKNOWN_PREVIOUS[type] : TARGET_NOISE[type];
+        probability = (1 - noise) * (picks.some(row => row.key === observation.targetKey) ? 1 / picks.length : 0) + noise / n;
+      }
+      logWeights[type] += Math.log(Math.max(1e-12, probability));
+    }
+    const max = Math.max(...Object.values(logWeights));
+    for (const type of TARGET_TYPES) logWeights[type] -= max;
+    previousTarget = observation.targetKey;
+    used++;
+  }
+  const total = TARGET_TYPES.reduce((sum, type) => sum + Math.exp(logWeights[type]), 0);
+  const posterior = {};
+  for (const type of TARGET_TYPES) posterior[type] = Math.exp(logWeights[type]) / total;
+  return { schema: 'veyra_game_ai_target_behavior_posterior_r376_v1', observationCount: observations.length, informativeObservationCount: used, posterior, qualification: 'historical_observational_prior_only' };
+}
+function getUnitSlot(ref) {
+  const match = /:(\d+)$/.exec(String(ref));
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+function roleForUnit(unit) {
+  return String(unit.public?.role || ROLE_BY_CLASS[unit.public?.class] || unit.public?.class || '');
+}
+function makeTargetCandidates(input, chosenSkill, configuration = {}) {
+  const observation = input.observation;
+  const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
+  const legal = input.candidates.filter(row => row.skill === chosenSkill && row.target
+    && ['attack', 'atk'].includes(String(row.kind).toLowerCase()) && byRef.has(row.target));
+  const unique = new Map();
+  for (const row of legal) {
+    const unit = byRef.get(row.target);
+    if (unit.side !== 'opponent' || unit.public.alive === false || !(Number(unit.public.hp) > 0)) continue;
+    unique.set(row.target, { key: row.target, hp: Number(unit.public.hp), hpMax: Number(unit.public.maxHP),
+      slot: getUnitSlot(row.target), role: roleForUnit(unit) });
+  }
+  let candidates = [...unique.values()];
+  // Captured Taunt behavior is represented as a caster-owned aura. When an
+  // opposing taunter is already inside this exact skill's native legal target
+  // set, prefer that subset. This is a game-managed policy preference only:
+  // it never adds a target, overrides skill-specific legality, or asserts a
+  // server-enforced redirect/taunt rule.
+  if (configuration.tauntAwareTargetPreference !== false) {
+    const tauntCandidates = candidates.filter(row =>
+      Number(byRef.get(row.key)?.public?.tauntTurnsRemaining || 0) > 0);
+    if (tauntCandidates.length) candidates = tauntCandidates;
+  }
+  // Historical v2.9.0 client-side 5v5 hypothesis only. This is a policy
+  // preference filter over the supplied legal candidates, never a legality
+  // provider or a claim about the authenticated server rules.
+  if (configuration.retiredClientBacklineGuardHypothesis === true && chosenSkill !== 'Back Stab') {
+    const livingFront = observation.units.some(unit => unit.side === 'opponent'
+      && unit.public.alive !== false && Number(unit.public.hp) > 0
+      && getUnitSlot(unit.ref) >= 1 && getUnitSlot(unit.ref) <= 4);
+    if (livingFront) candidates = candidates.filter(row => row.slot !== 5);
+  }
+  return candidates;
+}
+function sampleTargetType(posterior, rng) {
+  const rows = TARGET_TYPES.map(type => ({ value: type, weight: Number(posterior?.[type] ?? TARGET_PRIOR[type]) }));
+  return chooseWeighted(rows, rng) || 'st_low';
+}
+function makeActorProfile(profile = {}) {
+  if (!isRecord(profile)) throw new TypeError('actor profile must be an object');
+  const slots = profile.rotationSlots == null ? null : normalizeRotationSlots(profile.rotationSlots);
+  const skip = slots ? normalizeSkipFlags(profile.skipIfEffectActive, slots) : {};
+  const pointer = Number(profile.pointer ?? 0);
+  if (!Number.isInteger(pointer) || pointer < 0 || (slots && slots.length && pointer >= slots.length)) {
+    throw new TypeError('profile.pointer must be a valid slot index');
+  }
+  const targetType = profile.targetType == null ? null : String(profile.targetType);
+  if (targetType && !TARGET_TYPES.includes(targetType)) throw new TypeError(`invalid targetType: ${targetType}`);
+  if (profile.targetPosterior != null && !isRecord(profile.targetPosterior)) throw new TypeError('targetPosterior must be an object');
+  return {
+    rotationSlots: slots,
+    skipIfEffectActive: skip,
+    pointer,
+    ownActionIndex: Number.isInteger(profile.ownActionIndex) && profile.ownActionIndex >= 0 ? profile.ownActionIndex : 0,
+    lastUsed: isRecord(profile.lastUsed) ? { ...profile.lastUsed } : {},
+    targetType,
+    targetPosterior: profile.targetPosterior ? { ...profile.targetPosterior } : null,
+    targetLast: profile.targetLast == null ? null : String(profile.targetLast),
+    supportTargetRule: profile.supportTargetRule || 'first_legal',
+    rotationInference: profile.rotationInference || null,
+    status: profile.rotationInference ? 'inferred_rotation_profile' : (slots && slots.length ? 'explicit_user_rotation' : 'unresolved_rotation')
+  };
+}
+function selectRotationSkill(profile, candidates, actorPublic) {
+  const slots = profile.rotationSlots;
+  if (!slots || !slots.length) {
+    const fallback = candidates.find(row => row.skill === 'Slash') || null;
+    return { candidate: fallback, slotIndex: -1, unresolved: true };
+  }
+  for (let offset = 0; offset < slots.length; offset++) {
+    const slotIndex = (profile.pointer + offset) % slots.length;
+    const skillName = slots[slotIndex];
+    if (!skillName) continue;
+    const action = candidates.find(row => row.skill === skillName);
+    if (!action) continue; // Current engine legal-action set is the final readiness/target authority.
+    const duration = SKIP_DURATION_OWN_ACTIONS[skillName];
+    const last = profile.lastUsed[skillName];
+    if (profile.skipIfEffectActive[skillName] === true && duration != null
+        && last != null && profile.ownActionIndex - Number(last) <= duration) continue;
+    return { candidate: action, slotIndex, unresolved: false };
+  }
+  // Old rotation contract: default Slash when no configured slot is usable; pointer stays in place.
+  const fallback = candidates.find(row => row.skill === 'Slash') || null;
+  return { candidate: fallback, slotIndex: -1, unresolved: false };
+}
+function applyTargetPreference(profile, input, selected, configuration = {}) {
+  if (!selected || !['attack', 'atk'].includes(String(selected.kind).toLowerCase()) || !selected.target) return selected;
+  const candidates = makeTargetCandidates(input, selected.skill, configuration);
+  if (candidates.length === 1) {
+    // The legacy simulator persists tgtLast after every attack, even when only
+    // one reachable target meant there was no target-choice distribution.
+    // Return the exact current candidate for that sole target. This matters
+    // when a policy preference (such as Taunt) narrows a multi-target legal
+    // set to one; returning `selected` would silently ignore the preference.
+    const soleTarget = candidates[0].key;
+    profile.targetLast = soleTarget;
+    return input.candidates.find(row => row.skill === selected.skill && row.target === soleTarget
+      && ['attack', 'atk'].includes(String(row.kind).toLowerCase())) || selected;
+  }
+  if (candidates.length < 2) return selected;
+  const actorRef = input.observation.perspective.actorRef;
+  const actorRng = makeRng(Number.parseInt(sha256(`${input.ply}|${actorRef}|${profile.targetType || 'prior'}`).slice(0, 8), 16));
+  if (!profile.targetType) profile.targetType = sampleTargetType(profile.targetPosterior, actorRng);
+  const target = chooseTargetFromCandidates(candidates, {
+    type: profile.targetType,
+    previousTarget: profile.targetLast,
+    rng: actorRng
+  });
+  profile.targetLast = target.key;
+  return input.candidates.find(row => row.skill === selected.skill && row.target === target.key && ['attack', 'atk'].includes(String(row.kind).toLowerCase())) || selected;
+}
+function advanceProfile(profile, selected, slotIndex) {
+  const currentIndex = profile.ownActionIndex;
+  if (slotIndex >= 0 && profile.rotationSlots?.length) {
+    const skillName = profile.rotationSlots[slotIndex];
+    if (skillName && profile.skipIfEffectActive[skillName] === true
+        && Object.hasOwn(SKIP_DURATION_OWN_ACTIONS, skillName)) profile.lastUsed[skillName] = currentIndex;
+    profile.pointer = (slotIndex + 1) % profile.rotationSlots.length;
+  }
+  profile.ownActionIndex++;
+}
+function createGameAiBehaviorPolicy({
+  id = 'veyra-game-ai-user-rotation-proxy-r376',
+  version = 'r376-user-rotation-sticky-target-v1',
+  seed = 37601,
+  profiles = {},
+  defaultProfile = {},
+  configuration = {}
+} = {}) {
+  if (typeof id !== 'string' || !id.trim() || typeof version !== 'string' || !version.trim()) {
+    throw new TypeError('policy id and version must be nonempty strings');
+  }
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('profiles, defaultProfile, and configuration must be objects');
+  }
+  const normalizedProfiles = {};
+  for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
+  const normalizedDefault = makeActorProfile(defaultProfile);
+  const configForHash = { seed, profiles, defaultProfile, configuration, modelVersion: version };
+  const configSha256 = hashConfig(configForHash);
+  const states = new Map();
+  function profileFor(actorRef) {
+    if (!states.has(actorRef)) {
+      const original = normalizedProfiles[actorRef] || normalizedDefault;
+      states.set(actorRef, structuredClone(original));
+    }
+    return states.get(actorRef);
+  }
+  function selectAction(input) {
+    if (!isRecord(input) || !isRecord(input.observation) || !Array.isArray(input.candidates)
+        || !input.candidates.length || !isRecord(input.observation.perspective)) {
+      throw new TypeError('actor-observable selector input with legal candidates is required');
+    }
+    const actorRef = String(input.observation.perspective.actorRef || '');
+    if (!actorRef) throw new TypeError('selector input is missing structural actorRef');
+    const active = input.observation.units.find(unit => unit.ref === actorRef);
+    if (!active || active.side !== 'self' || !isRecord(active.public)) throw new TypeError('active actor public observation is missing');
+    const profile = profileFor(actorRef);
+    const chosen = selectRotationSkill(profile, input.candidates, active.public);
+    if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
+    const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration);
+    advanceProfile(profile, targeted, chosen.slotIndex);
+    return targeted.handle;
+  }
+  return Object.freeze({
+    id, version, configSha256, selectAction,
+    snapshotState() {
+      const out = {};
+      for (const [key, value] of states.entries()) out[key] = structuredClone(value);
+      return { schema: 'veyra_game_ai_behavior_policy_state_r376_v1', policyId: id, version, configSha256, actors: out };
+    },
+    restoreState(snapshot) {
+      if (!isRecord(snapshot) || snapshot.schema !== 'veyra_game_ai_behavior_policy_state_r376_v1'
+          || snapshot.policyId !== id || snapshot.version !== version || snapshot.configSha256 !== configSha256
+          || !isRecord(snapshot.actors)) {
+        const error = new Error('game-AI behavior snapshot identity/schema does not match this configured policy');
+        error.code = 'R376_POLICY_STATE_IDENTITY_MISMATCH';
+        throw error;
+      }
+      const staged = new Map();
+      for (const [actorRef, actorState] of Object.entries(snapshot.actors)) {
+        if (!/^self:\d+$/.test(actorRef)) throw new TypeError(`invalid saved actor reference: ${actorRef}`);
+        staged.set(actorRef, makeActorProfile(actorState));
+      }
+      states.clear();
+      for (const [actorRef, actorState] of staged.entries()) states.set(actorRef, actorState);
+      return { restoredActorCount: states.size, policyId: id, configSha256 };
+    },
+    describe() {
+      return { schema: 'veyra_game_ai_behavior_policy_r376_v1', id, version, configSha256,
+        policyScope: 'game_managed_or_timeout_opponent_proxy',
+        sourceModel: 'legacy_v2_9_5_rotation_and_v2_9_8_skip_target_model',
+        sourceEvidence: {
+          rotation: { reportedSoloMatches: 5388, enemyExactRotationFraction: 0.990, allyAutoExactRotationFraction: 0.988,
+            manualControlIsSeparate: true, independentlyReproducedInR376: false },
+          targeting: { reportedTeamMatches: 1058, reportedAttackDecisions: 12518, heldOutOddMatches: true,
+            independentlyReproducedInR376: false }
+        },
+        targetRulesQualification: 'observational_prior_not_server_authenticated',
+        tauntTargetPreference: configuration.tauntAwareTargetPreference === false
+          ? 'disabled'
+          : 'active_taunter_preference_within_current_legal_candidates_only',
+        retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
+          ? 'enabled_policy_preference_only_not_server_legality'
+          : 'disabled_default_not_server_legality',
+        unresolvedActorRefs: [...states.entries()].filter(([, state]) => state.status === 'unresolved_rotation').map(([key]) => key)
+      };
+    }
+  });
+}
+function createInferredActorProfile(observations, options = {}, rng = Math.random) {
+  const { targetObservations = [], ...rotationOptions } = options;
+  const inference = inferRotationHypotheses(observations, rotationOptions);
+  const selected = sampleRotationHypothesis(inference, rng);
+  if (!selected) return { inference, targetInference: null, profile: null };
+  const targetInference = targetObservations.length ? inferTargetBehavior(targetObservations) : null;
+  return {
+    inference, targetInference,
+    profile: {
+      rotationSlots: selected.rotationSlots,
+      skipIfEffectActive: selected.skipIfEffectActive,
+      pointer: selected.pointer,
+      ownActionIndex: selected.ownActionIndex,
+      lastUsed: selected.lastUsed,
+      ...(targetInference ? { targetPosterior: targetInference.posterior } : {}),
+      rotationInference: { observationCount: inference.observationCount, hypothesisCount: inference.hypotheses.length, selectedWeight: selected.weight }
+    }
+  };
+}
+
+function assessRotationTraceSource(rows, { controllerMode = null } = {}) {
+  if (!Array.isArray(rows)) throw new TypeError('rows must be an array');
+  const autoFlagCounts = { true: 0, false: 0, missing: 0, other: 0 };
+  let explicitTimeoutRows = 0;
+  const evidenceFailures = [];
+  for (const [index, row] of rows.entries()) {
+    if (row?.actionAutoFlag === true) autoFlagCounts.true++;
+    else if (row?.actionAutoFlag === false) autoFlagCounts.false++;
+    else if (row?.actionAutoFlag == null) autoFlagCounts.missing++;
+    else autoFlagCounts.other++;
+
+    const timeoutId = Number(row?.timeoutLogId);
+    const actionId = Number(row?.logId);
+    const sameActor = typeof row?.actorId === 'string' && row.actorId.length > 0
+      && row?.timeoutActorId === row.actorId;
+    const sameTurn = row?.timeoutTurnNo != null && row?.turnNo != null
+      && String(row.timeoutTurnNo) === String(row.turnNo);
+    const priorTimeout = Number.isFinite(timeoutId) && Number.isFinite(actionId) && timeoutId < actionId;
+    const explicitMessage = row?.explicitTimeoutMessage === true
+      && row?.controllerEvidence === 'explicit_same_actor_same_turn_timeout_message';
+    const valid = explicitMessage && sameActor && sameTurn && priorTimeout;
+    if (valid) explicitTimeoutRows++;
+    else evidenceFailures.push({ index,
+      explicitMessage, sameActor, sameTurn, priorTimeout,
+      reason: !explicitMessage ? 'explicit_timeout_message_marker_missing'
+        : !sameActor ? 'timeout_actor_identity_mismatch'
+        : !sameTurn ? 'timeout_turn_mismatch'
+        : 'timeout_message_not_before_action' });
+  }
+
+  const distinct = field => [...new Set(rows.map(row => row?.[field]).filter(value => value != null && String(value).trim() !== '').map(String))];
+  const traceIdentity = {
+    matchIds: distinct('matchId'), actorIds: distinct('actorId'),
+    actorClasses: distinct('actorClass'), modes: distinct('mode')
+  };
+  const singleActorMatchTrace = traceIdentity.matchIds.length === 1
+    && traceIdentity.actorIds.length === 1
+    && traceIdentity.actorClasses.length === 1
+    && traceIdentity.modes.length === 1;
+  const actionLogIds = rows.map(row => Number(row?.logId));
+  const timeoutLogIds = rows.map(row => Number(row?.timeoutLogId));
+  const timestamps = rows.map(row => Number(row?.timestamp));
+  const uniqueActionLogIds = actionLogIds.every(Number.isSafeInteger)
+    && new Set(actionLogIds).size === actionLogIds.length;
+  const uniqueTimeoutLogIds = timeoutLogIds.every(Number.isSafeInteger)
+    && new Set(timeoutLogIds).size === timeoutLogIds.length;
+  const strictlyIncreasingLogIds = actionLogIds.every(Number.isSafeInteger)
+    && actionLogIds.every((value, index) => index === 0 || value > actionLogIds[index - 1]);
+  const nondecreasingTimestamps = timestamps.every(Number.isFinite)
+    && timestamps.every((value, index) => index === 0 || value >= timestamps[index - 1]);
+  const traceOrder = {
+    uniqueActionLogIds, uniqueTimeoutLogIds, strictlyIncreasingLogIds, nondecreasingTimestamps,
+    valid: uniqueActionLogIds && uniqueTimeoutLogIds && strictlyIncreasingLogIds && nondecreasingTimestamps
+  };
+  const common = {
+    schema: 'veyra.game_ai_rotation_trace_admission_r378.v1',
+    rows: rows.length, autoFlagCounts, explicitTimeoutRows, traceIdentity, singleActorMatchTrace, traceOrder,
+    rawAutoFlagDisagreementRows: rows.filter(row => row?.actionAutoFlag === false
+      && row?.explicitTimeoutMessage === true).length,
+    declaredControllerMode: controllerMode,
+    patternMiningEligible: rows.length > 0
+  };
+  if (rows.length === 0) return {
+    ...common, status: 'insufficient_observations', rotationInferenceEligible: false,
+    reason: 'No action rows are available.'
+  };
+  if (explicitTimeoutRows === rows.length && !singleActorMatchTrace) return {
+    ...common,
+    status: 'explicit_timeout_ai_action_inventory',
+    rotationInferenceEligible: false,
+    controllerEvidence: 'each_action_has_per_action_same_actor_same_turn_timeout_message',
+    qualification: 'action_inventory_only_group_by_match_and_actor_before_rotation_inference',
+    rawAutoFlagIsNonAuthoritative: true,
+    reason: 'Every action is directly linked to a timeout-to-Battle-AI message, but this input contains multiple actor/match traces. It is an action inventory, not one rotation sequence; partition by matchId and actorId before inference.'
+  };
+  if (explicitTimeoutRows === rows.length && !traceOrder.valid) return {
+    ...common,
+    status: 'explicit_timeout_ai_action_order_invalid',
+    rotationInferenceEligible: false,
+    reason: 'Every action has a direct timeout-to-Battle-AI link, but the per-actor sequence contains duplicate or non-monotonic source ordering. Sort and deduplicate by source log identity before inference; do not infer a rotation from this input.'
+  };
+  if (explicitTimeoutRows === rows.length) return {
+    ...common,
+    status: 'explicit_timeout_ai_action_candidate',
+    rotationInferenceEligible: true,
+    controllerEvidence: 'per_action_same_actor_same_turn_timeout_message',
+    qualification: 'timeout_battle_ai_action_sequence_only_not_saved_rotation_configuration',
+    rawAutoFlagIsNonAuthoritative: true,
+    reason: 'Every action is preceded by a roster-resolved, same-actor, same-turn timeout message identifying Battle AI control. Raw actionAutoFlag values are retained but do not override that direct event evidence.'
+  };
+  if (explicitTimeoutRows > 0) return {
+    ...common,
+    status: 'mixed_or_incomplete_controller_evidence', rotationInferenceEligible: false,
+    reason: 'Only some rows have a complete same-actor, same-turn timeout-to-Battle-AI linkage. Do not infer a single continuous rotation across unsupported rows.',
+    evidenceFailures
+  };
+  const onlyFalse = autoFlagCounts.false === rows.length;
+  const onlyTrue = autoFlagCounts.true === rows.length;
+  return {
+    ...common,
+    status: onlyFalse ? (singleActorMatchTrace ? 'controller_unverified_pattern_candidate' : 'controller_unverified_pattern_inventory')
+      : onlyTrue ? (singleActorMatchTrace ? 'auto_flag_only_pattern_candidate' : 'auto_flag_only_pattern_inventory')
+      : 'controller_not_established',
+    rotationInferenceEligible: false,
+    reason: 'No per-action controller event or saved configuration is established. Spectator actionAutoFlag and match-level auto_play fields are treated as noisy metadata: retain these rows for descriptive pattern mining, but do not label them as game-managed actions.',
+    evidenceFailures
+  };
+}
+
+module.exports = {
+  SKIP_DURATION_OWN_ACTIONS,
+  SKIP_FLAG_PRIOR,
+  TARGET_TYPES,
+  TARGET_PRIOR,
+  TARGET_NOISE,
+  TARGET_LEAVE_RATE,
+  LEGACY_UNSEEN_ULTIMATE_PRIORS,
+  inferRotationHypotheses,
+  replayRotation,
+  sampleRotationHypothesis,
+  createInferredActorProfile,
+  inferTargetBehavior,
+  chooseTargetFromCandidates,
+  createGameAiBehaviorPolicy,
+  assessRotationTraceSource,
+  stableJson,
+  hashConfig,
+  getSkill,
+  skillBook
+};

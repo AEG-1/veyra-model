@@ -1,0 +1,462 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+// The maintained action-envelope/catalog modules use the repository loader
+// bridge. Keep the test fixture on the same CommonJS path used by the Engine.
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const R445 = require('../src/actions/current_viewer_action_envelope_provider_r445.js');
+const SkillRules = require('../src/core/skill_rules.js');
+
+const HISTORICAL_HEAL_REVIVE_FIELDS = [
+  'actor_cleric_passive_heal',
+  'actual_healed',
+  'heal_amount',
+  'heal_rate',
+  'healed',
+  'healing_reduction',
+  'max_hp_rate',
+  'raw_heal',
+  'recipient_max_hp',
+  'revive_hp',
+  'revive_rate',
+  'source_max_hp',
+  'target_hp_max'
+];
+
+function makePayload(formula, kind = 'attack') {
+  return {
+    ok: true,
+    season_match: { id: 90210 },
+    match: { turn_no: 17, ended: false },
+    last_log_id: 1,
+    new_logs: [{
+      id: 1,
+      datetime: 'synthetic-clock-unverified',
+      details: {
+        kind,
+        formula,
+        actor: { key: 'synthetic-actor', side: 'ally', name: 'actor' },
+        target: { key: 'synthetic-target', side: 'enemy', name: 'target' },
+        skill: { name: 'Synthetic healing/revive probe' }
+      }
+    }],
+    teams: {
+      ally: { players_by_num: { '1': { key: 'synthetic-actor' } } },
+      enemy: { players_by_num: { '1': { key: 'synthetic-target' }, '2': { key: 'synthetic-enemy' } } }
+    }
+  };
+}
+
+function makeCombatant(id, side, { hp = 1000, maxHP = 1000, tokens = 100, shield = 0, className = 'Cleric' } = {}) {
+  return api.effects.makeCombatant({
+    id,
+    side,
+    class: className,
+    hp,
+    maxHP,
+    tokens,
+    tokensMax: 100,
+    shield
+  });
+}
+
+function tokenTransition(cost) {
+  return {
+    cost,
+    gain: 25,
+    max: 100,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+}
+
+function baseAction({ actorId, targetId, name, kind, cost }) {
+  return {
+    actorId,
+    targetId,
+    skill: { name, kind, cost, ultimate: false },
+    tokenTransition: tokenTransition(cost),
+    resourceTransition: null,
+    resourceTransitionDeclared: true,
+    turnBonus: 1,
+    turnBonusDeclared: true
+  };
+}
+
+function execute(roster, action, seed) {
+  const transition = api.nativeTransition.createNativeActionTransition();
+  return transition(roster, action, {
+    rng: new api.triggers.RandomStream(seed),
+    eventKey: 'heal-revive-support-contract:' + seed
+  });
+}
+
+async function main() {
+  // All 13 candidate fields stay in the R246 raw formula snapshot. None is
+  // promoted into attack/defense/exchange/resolution semantics by name alone.
+  const formula = {
+    actor_cleric_passive_heal: 0,
+    actual_healed: 55,
+    heal_amount: 65,
+    heal_rate: 0.05,
+    healed: 45,
+    healing_reduction: 0.5,
+    max_hp_rate: 0.10,
+    raw_heal: 50,
+    recipient_max_hp: 1000,
+    revive_hp: 100,
+    revive_rate: 0.10,
+    source_max_hp: 800,
+    target_hp_max: 900
+  };
+  assert.deepEqual(Object.keys(formula), HISTORICAL_HEAL_REVIVE_FIELDS);
+  const payload = makePayload(formula);
+  const before = structuredClone(payload);
+  const batch = R246.extractLiveCombatStatObservationsResearch246(payload);
+  assert.equal(batch.attackObservations.length, 1);
+  const observation = batch.attackObservations[0];
+  assert.deepEqual(observation.rawFormula, formula);
+  assert.deepEqual(observation.formulaFieldsPresent, HISTORICAL_HEAL_REVIVE_FIELDS);
+  assert.deepEqual(observation.actorCombatStats, { attack: {}, defense: {} });
+  assert.deepEqual(observation.targetCombatStats, { attack: {}, defense: {} });
+  assert.deepEqual(observation.exchange, {});
+  assert.deepEqual(observation.resolution, {});
+  assert.deepEqual(payload, before, 'R246 observation must not mutate the source formula');
+
+  // Missing fields stay absent; supplied zero and null remain distinct.
+  const partialFormula = {
+    actor_cleric_passive_heal: 0,
+    actual_healed: null,
+    healed: 0,
+    revive_rate: 0
+  };
+  const partial = R246.extractLiveCombatStatObservationsResearch246(
+    makePayload(partialFormula)
+  ).attackObservations[0];
+  assert.deepEqual(partial.rawFormula, partialFormula);
+  assert.deepEqual(partial.formulaFieldsPresent, Object.keys(partialFormula));
+  assert.equal(Object.prototype.hasOwnProperty.call(partial.rawFormula, 'heal_rate'), false);
+  assert.equal(partial.rawFormula.actual_healed, null);
+  assert.equal(partial.rawFormula.healed, 0);
+
+  const nonAttack = R246.extractLiveCombatStatObservationsResearch246(
+    makePayload(formula, 'status')
+  );
+  assert.equal(nonAttack.attackObservations.length, 0);
+  assert.equal(nonAttack.logRows[0].hasFormula, true);
+  assert.equal(nonAttack.logRows[0].rawDetails.formula.heal_rate, 0.05);
+
+  // Current native Heal resolver consumes the canonical 5% skill rate and a
+  // caller-supplied complete pre-Poison multiplier. This is a model contract,
+  // not proof that any historical row used the same source fields.
+  const healActor = makeCombatant('heal-actor', 'ally', { className: 'Cleric' });
+  const healTarget = makeCombatant('heal-target', 'ally', { hp: 200, className: 'Paladin' });
+  const healRoster = [healActor, healTarget];
+  const healAction = baseAction({
+    actorId: healActor.id, targetId: healTarget.id, name: 'Heal', kind: 'heal', cost: 5
+  });
+  healAction.skill.healRate = 0.05;
+  healAction.healMultiplier = 1.3;
+  healAction.healMultiplierComplete = true;
+  healAction.healMultiplierStage = 'pre_poison';
+  const healed = execute(healRoster, healAction, 61001);
+  const healedTarget = healed.afterState.find(unit => unit.id === 'heal-target');
+  assert.equal(healedTarget.hp, 265);
+  assert.equal(healedTarget.alive, true);
+  assert.equal(healed.uncertainty.length, 0);
+  assert.equal(healed.afterState.find(unit => unit.id === 'heal-actor').tokens, 100);
+
+  // Recipient-side Poison is applied after the complete pre-Poison multiplier.
+  const poisonedActor = makeCombatant('poisoned-heal-actor', 'ally', { className: 'Cleric' });
+  const poisonedTarget = makeCombatant('poisoned-heal-target', 'ally', { hp: 200, className: 'Paladin' });
+  poisonedTarget.poisonTurns = 1;
+  const poisonedAction = baseAction({
+    actorId: poisonedActor.id, targetId: poisonedTarget.id, name: 'Heal', kind: 'heal', cost: 5
+  });
+  Object.assign(poisonedAction.skill, { healRate: 0.05 });
+  Object.assign(poisonedAction, {
+    healMultiplier: 1.3,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison'
+  });
+  const poisonedResult = execute([poisonedActor, poisonedTarget], poisonedAction, 61002);
+  assert.equal(poisonedResult.afterState.find(unit => unit.id === poisonedTarget.id).hp, 233,
+    'Math.round(Math.round(1000 * 0.05 * 1.3) * 0.5) is 33');
+
+  // Missing state-derived multiplier fails closed before the caller's roster
+  // is committed; no neutral multiplier is silently substituted.
+  const blockedActor = makeCombatant('blocked-heal-actor', 'ally', { className: 'Cleric' });
+  const blockedTarget = makeCombatant('blocked-heal-target', 'ally', { hp: 200, className: 'Paladin' });
+  const blockedRoster = [blockedActor, blockedTarget];
+  const blockedAction = baseAction({
+    actorId: blockedActor.id, targetId: blockedTarget.id, name: 'Heal', kind: 'heal', cost: 5
+  });
+  blockedAction.skill.healRate = 0.05;
+  assert.throws(
+    () => execute(blockedRoster, blockedAction, 61003),
+    error => error.code === 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE'
+  );
+  assert.equal(blockedTarget.hp, 200);
+  assert.equal(blockedActor.tokens, 100);
+
+  // Generic healing and event-time applied healing are distinct entry points:
+  // the former applies current status reductions; the latter takes an explicit
+  // already-applied amount and must not multiply it a second time.
+  const genericTarget = makeCombatant('generic-heal-target', 'ally', { hp: 200 });
+  genericTarget.poisonTurns = 1;
+  genericTarget.miracleThreadHealCut = 1;
+  const genericHeal = api.effects.applyHeal(genericTarget, 100, { source: 'synthetic-generic-heal' });
+  assert.equal(genericHeal.input, 100);
+  assert.equal(genericHeal.healed, 25);
+  const loggedTarget = makeCombatant('logged-heal-target', 'ally', { hp: 200 });
+  loggedTarget.poisonTurns = 1;
+  const loggedHeal = api.effects.applyLoggedHeal(loggedTarget, {
+    healed: 40,
+    source: 'synthetic-applied-heal'
+  });
+  assert.equal(loggedHeal.input, 40);
+  assert.equal(loggedHeal.healed, 40);
+  assert.equal(loggedHeal.observedAppliedAmount, true);
+
+  // The native Revive resolver uses a fixed 10% max-HP restoration and 10%
+  // shield, with one recipient-owner-turn shield clock. Historical field names
+  // remain candidates, not proven aliases to these outputs.
+  const reviveActor = makeCombatant('revive-actor', 'ally', { className: 'Cleric' });
+  const reviveTarget = makeCombatant('revive-target', 'ally', { hp: 0, className: 'Paladin' });
+  const reviveAction = baseAction({
+    actorId: reviveActor.id, targetId: reviveTarget.id, name: 'Revive', kind: 'revive', cost: 10
+  });
+  Object.assign(reviveAction, {
+    expiryClock: 'recipient_owner_turn',
+    hpRate: 0.10,
+    shieldRate: 0.10,
+    durationFullTurns: 1
+  });
+  const revived = execute([reviveActor, reviveTarget], reviveAction, 61004);
+  const revivedTarget = revived.afterState.find(unit => unit.id === reviveTarget.id);
+  assert.equal(revivedTarget.hp, 100);
+  assert.equal(revivedTarget.shield, 100);
+  assert.equal(revivedTarget.alive, true);
+  assert.equal(revivedTarget.reviveShieldTurns, 1);
+  assert.equal(revived.uncertainty.length, 0);
+
+  const shieldedActor = makeCombatant('shielded-revive-actor', 'ally', { className: 'Cleric' });
+  const shieldedTarget = makeCombatant('shielded-revive-target', 'ally', { hp: 0, shield: 10 });
+  const shieldedRoster = [shieldedActor, shieldedTarget];
+  const shieldedAction = baseAction({
+    actorId: shieldedActor.id, targetId: shieldedTarget.id, name: 'Revive', kind: 'revive', cost: 10
+  });
+  Object.assign(shieldedAction, {
+    expiryClock: 'recipient_owner_turn',
+    hpRate: 0.10,
+    shieldRate: 0.10,
+    durationFullTurns: 1
+  });
+  assert.throws(
+    () => execute(shieldedRoster, shieldedAction, 61005),
+    error => error.code === 'STRATEGY_REVIVE_PREEXISTING_SHIELD_UNRESOLVED'
+  );
+  assert.equal(shieldedTarget.hp, 0);
+  assert.equal(shieldedTarget.shield, 10);
+  assert.equal(shieldedActor.tokens, 100);
+
+  // The maintained current-viewer R447 action-envelope path (implemented
+  // in the R445 source module) must never turn an absent/partial event-time
+  // Heal modifier into a neutral 1.0. The modifier is a synthetic fixture;
+  // historical formula leaves above remain raw-only and have no event join.
+  const nativeHealEnvelopeProvider = R445.createCurrentViewerActionEnvelopeProviderR447();
+  const callbackBinding = { callbackKind: 'actionEnvelopeProvider', decisionKey: 'synthetic-heal-envelope' };
+  const canonicalHeal = SkillRules.getSkill('Heal');
+  const completeHealActor = {
+    id: 'synthetic-healer',
+    side: 'ally',
+    class: 'Cleric',
+    tokens: 10,
+    tokensMax: 100,
+    healMultiplier: 1.25,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison',
+    healMultiplierEvidence: 'synthetic complete event-time pre_poison modifier'
+  };
+  const callHealEnvelope = actor => nativeHealEnvelopeProvider({
+    actor,
+    skill: canonicalHeal,
+    context: { runtimeProviderCallbackBinding: callbackBinding }
+  });
+
+  const positiveHealEnvelope = callHealEnvelope(completeHealActor);
+  assert.equal(positiveHealEnvelope.healMultiplier, 1.25);
+  assert.equal(positiveHealEnvelope.healMultiplierComplete, true);
+  assert.equal(positiveHealEnvelope.healMultiplierStage, 'pre_poison');
+  assert.equal(positiveHealEnvelope.evidence.healMultiplier,
+    completeHealActor.healMultiplierEvidence);
+  assert.equal(positiveHealEnvelope.resourceTransition, null);
+  assert.equal(positiveHealEnvelope.tokenTransition.cost, 5);
+
+  const missingHealMultiplierActor = { ...completeHealActor };
+  delete missingHealMultiplierActor.healMultiplier;
+  const missingHealEnvelope = callHealEnvelope(missingHealMultiplierActor);
+  assert.equal(missingHealEnvelope.status, 'unresolved');
+  assert.equal(missingHealEnvelope.reasonCode, 'action_envelope_input_unknown');
+  assert.ok(missingHealEnvelope.unresolvedInputs.includes('eventTimeHealMultiplier'));
+  assert.equal(Object.hasOwn(missingHealEnvelope, 'healMultiplier'), false,
+    'an absent event-time modifier must remain unresolved, not default to 1.0');
+
+  const malformedHealActors = [
+    { ...completeHealActor, healMultiplier: null },
+    { ...completeHealActor, healMultiplier: 0 },
+    { ...completeHealActor, healMultiplier: -0.01 },
+    { ...completeHealActor, healMultiplier: Number.NaN },
+    { ...completeHealActor, healMultiplier: Number.POSITIVE_INFINITY },
+    { ...completeHealActor, healMultiplier: '1.25' },
+    { ...completeHealActor, healMultiplierComplete: false },
+    { ...completeHealActor, healMultiplierStage: 'post_poison' },
+    { ...completeHealActor, healMultiplierEvidence: '   ' }
+  ];
+  for (const malformedActor of malformedHealActors) {
+    const unresolved = callHealEnvelope(malformedActor);
+    assert.equal(unresolved.status, 'unresolved');
+    assert.equal(unresolved.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(unresolved.unresolvedInputs.length > 0);
+    assert.equal(Object.hasOwn(unresolved, 'healMultiplier'), false);
+  }
+
+  // Exercise the existing native catalog's cross-target rollback. The first
+  // Heal recipient receives a complete envelope; the second deliberately has
+  // its event-time multiplier removed. No partial Heal subset may survive, but
+  // an independently validated Slash sibling must remain selectable.
+  const catalogSnapshot = structuredClone(SkillRules.skillBook());
+  catalogSnapshot.kits.Cleric = ['Heal', 'Slash'];
+  const catalogRoster = [
+    {
+      id: 'catalog-healer', side: 'ally', alive: true, hp: 900, maxHP: 1000,
+      class: 'Cleric', tokens: 20, tokensMax: 100, stunTurns: 0,
+      healMultiplier: 1.25, healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      healMultiplierEvidence: 'synthetic complete event-time pre_poison modifier'
+    },
+    { id: 'ally-2', side: 'ally', alive: true, hp: 250, maxHP: 1000 },
+    { id: 'ally-3', side: 'ally', alive: true, hp: 400, maxHP: 1000 },
+    { id: 'enemy-1', side: 'enemy', alive: true, hp: 1000, maxHP: 1000 }
+  ];
+  const gateNames = [
+    'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+    'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+  ];
+  const availabilityProvider = ({ skill }) => ({
+    status: 'available',
+    evidence: 'synthetic seven-gate availability fixture; not server legality',
+    gates: Object.fromEntries(gateNames.map(name => [name, {
+      status: name === 'ultimateReadiness' ? 'not_applicable' : 'satisfied',
+      evidence: `synthetic ${skill.name} ${name} disposition`
+    }]))
+  });
+  const targetProvider = ({ roster, actor, skill }) => {
+    const eligibleUnitIds = skill.name === 'Heal'
+      ? ['ally-2', 'ally-3']
+      : ['enemy-1'];
+    const eligible = new Set(eligibleUnitIds);
+    return {
+      complete: true,
+      evidence: `synthetic exhaustive ${skill.name} target partition; not current-client evidence`,
+      targets: eligibleUnitIds.map(targetId => ({ targetId })),
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleUnitIds,
+        excludedUnits: roster.filter(unit => !eligible.has(String(unit.id))).map(unit => ({
+          unitId: String(unit.id),
+          reason: String(unit.side) === String(actor.side) ? 'not_selected_by_synthetic_target_fixture' : 'opposing_or_irrelevant_side',
+          evidence: 'synthetic complete roster partition'
+        }))
+      }
+    };
+  };
+  const observedHealTargets = [];
+  let incompleteHealTargetId = null;
+  const actionEnvelopeProvider = args => {
+    if (args.skill.name === 'Heal') {
+      observedHealTargets.push(String(args.target?.id));
+      const nativeEnvelope = callHealEnvelope(args.actor);
+      if (nativeEnvelope.status === 'unresolved') return nativeEnvelope;
+      const { decisionBinding: _binding, ...envelope } = nativeEnvelope;
+      if (String(args.target?.id) === incompleteHealTargetId) delete envelope.healMultiplier;
+      return envelope;
+    }
+    assert.equal(args.skill.name, 'Slash');
+    return {
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0, gain: 0, max: 100,
+        costPhase: 'before_action', gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      procCatalogComplete: true,
+      procConfig: [],
+      evidence: {
+        turnBonus: 'synthetic sibling-action cadence',
+        resourceTransition: 'synthetic no-resource-transition fixture',
+        tokenTransition: 'synthetic canonical zero-token Slash cost fixture'
+      }
+    };
+  };
+  const legalActionsProvider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: catalogSnapshot,
+    availabilityProvider,
+    targetProvider,
+    actionEnvelopeProvider,
+    unresolvedAvailabilityPolicy: 'exclude_skill'
+  });
+  const completeLegalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
+  const completeHealDisposition = completeLegalActions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Heal');
+  assert.deepEqual(observedHealTargets, ['ally-2', 'ally-3']);
+  assert.equal(completeHealDisposition.status, 'legal_candidates');
+  assert.equal(completeHealDisposition.legalActionCount, 2);
+  assert.deepEqual(
+    completeLegalActions.filter(action => action.skill.name === 'Heal').map(action => action.targetId),
+    ['ally-2', 'ally-3'],
+    'all living same-side recipients remain selectable when every Heal envelope is complete'
+  );
+  assert.deepEqual(
+    completeLegalActions.filter(action => action.skill.name === 'Slash').map(action => action.targetId),
+    ['enemy-1']
+  );
+
+  incompleteHealTargetId = 'ally-3';
+  observedHealTargets.length = 0;
+  const legalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
+  const healDisposition = legalActions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Heal');
+  assert.deepEqual(observedHealTargets, ['ally-2', 'ally-3']);
+  assert.equal(healDisposition.status, 'unresolved');
+  assert.equal(healDisposition.reasonCode, 'action_envelope_input_unknown');
+  assert.ok(healDisposition.unresolvedInputs.includes('healMultiplier'));
+  assert.equal(healDisposition.legalActionCount, 0);
+  assert.equal(healDisposition.targetCandidateCount, 2);
+  assert.equal(healDisposition.envelopeRejections.length, 1);
+  assert.equal(healDisposition.envelopeRejections[0].targetId, 'ally-3');
+  assert.equal(legalActions.some(action => action.skill.name === 'Heal'), false,
+    'one incomplete target envelope must remove the entire Heal candidate set');
+  assert.deepEqual(
+    legalActions.filter(action => action.skill.name === 'Slash').map(action => action.targetId),
+    ['enemy-1'],
+    'Heal quarantine must preserve the independently validated Slash sibling'
+  );
+
+  console.log('Healing/revive formula support contract passed: R447 multiplier evidence and whole-set Heal quarantine verified;  13 raw-only fields preserved; native Heal/Revive resolver boundaries, status reductions, explicit multiplier and shield fail-closed behavior verified');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

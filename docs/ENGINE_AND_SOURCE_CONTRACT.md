@@ -1,0 +1,107 @@
+# Engine architecture and modeled game-client contract
+
+**Status:** implementation reference under the Plan 07 successor rebaseline. This document describes current repository adapter behavior and owner-supplied client context; modeled contracts are not automatically a fresh verification of the live game.
+
+## Logical components
+
+- **Client/state adapter:** normalizes one battle-state response and records viewer/actor identity, turn, roster, returned skill descriptors and UI diagnostics.
+- **Decision/action layer:** constructs bounded candidates from the controlled actor's returned inventory plus supported rules/state. It does not manufacture hidden teammate/opponent inventory or establish server legality.
+- **Strategy layer:** scores supported candidates. Research/counterfactual runners have narrower validated domains and must state exclusions.
+- **Transport/safety layer:** maps one selected action to the client request contract, checks actor/turn/leader conditions, correlates request IDs and fails closed on ambiguous responses. The production submission lock remains disabled.
+- **Observation/evidence layer:** records raw response, event cursor, perspective, version, timestamps and resulting state separately from reconstructed/derived values.
+
+These are logical responsibilities within the approved installable browser userscript, backed by the maintained modular Engine. Headless components remain development and evaluation tools.
+
+## Modeled endpoints and current-client claims
+
+The repository adapters model these client endpoints:
+
+| Endpoint | Modeled role |
+|---|---|
+| `pvp_battle.php` | Page and injected account identity |
+| `pvp_battle_state.php` | Current match, viewer, actor, turn, roster and logs since a cursor |
+| `pvp_battle_action.php` | Submit one selected skill action and receive accepted/rejected/ambiguous response |
+
+The modeled action request includes match ID, log cursor, action type, skill ID, target key, request ID, expected turn and CSRF token. Never store credentials, CSRF values or session material in repository evidence.
+
+Treat this as a source-contract record to be rechecked against the supplied client and a read-only runtime observation. Do not state that the live endpoint is currently verified solely because the repository tests pass.
+
+## Actor and viewer perspective
+
+- In a player-side state response, `me` and `me.skills` refer to the authenticated current viewer/controlled actor for that decision.
+- In spectator state, `me` is the spectator account. Participant private inventories are hidden; empty spectator `me.skills` must not be reinterpreted as a missing player read.
+- Never infer a teammate/opponent private inventory from class, role, historical skill use, a spectator record or an offline reference kit.
+- Public roster observations, aggregate shield display and effect labels may be useful inputs, but they do not automatically supply owner/layer/scheduler/expiry state.
+- Preserve exact field presence and type. In particular, client fallbacks such as `value || 0` must retain a fallback-applied marker and must not be reclassified as an observed zero.
+
+## Turn, leadership and autoplay
+
+The owner confirms the current client supports role-aware controls:
+- a spectator cannot enable autoplay;
+- the authorized attacking-side team leader can set autoplay through the client;
+- the existing client already handles AI-defense/timeout-cycle detection/handling.
+
+Keep `match.auto_play`, any team autoplay setting, `viewer.can_toggle_auto`, `viewer.is_spectator`, `viewer.side`, `viewer.is_party_leader`, `turn.user_id` and `turn.side` distinct. Bind each setting to its viewer/role context. Autoplay is optional match/team flow control; it does not establish action legality, action acceptance or turn/scheduler truth and is not a prerequisite for the core decision path.
+
+The R244 adapter and R245 transport bind a personal character action to the same-response page-account identity, own turn and side, living actor, and non-ended match. Both the native bridge and shared R245 eligibility boundary require `turn.key` to resolve exactly once in the same-response roster and to a row on that authenticated turn side, before the current turn is considered eligible. The Engine runner independently rechecks the selected actor's mapped live row against the same turn side before accepting the native roster. R244 accepts only canonical decimal roster slots 1 through 5 and rejects malformed or out-of-range slot keys. Party leadership is retained as a separate diagnostic for team-wide controls; it is not a prerequisite for the account's own-turn action. `viewer.can_act` and `match.auto_play` remain diagnostics rather than substitutes for those identity and state checks, and the action endpoint remains the final request-acceptance authority.
+
+**Explicit account-pin type at Start:** the userscript's `prompt()` returns text even when the page's numeric `USER_ID` and the state response's `me.user_id` / `turn.user_id` are JSON numbers. The bootstrap restores numeric type only for canonical nonnegative decimal input (`0` or a nonzero decimal without leading zeros) that round-trips to a JavaScript safe integer. Nonnumeric IDs remain strings; noncanonical numeric text (for example, leading zeros) and unsafe integers also remain strings. The live response is never coerced: R245 continues to require strict `turn.user_id === pageUserId` type/value equality, while the same-response `me.user_id` check remains an explicit value-identity comparison. Therefore a numeric response turn cannot be matched by a string pin, and a leading-zero or unsafe value is not guessed into a number; ambiguous type/value inputs fail closed before candidate generation. This conversion restores the type of explicit user input only; it is not authentication, a source-field default, or permission to act for another account.
+
+For actor eligibility, `match.ended`, `me.in_match` and `me.alive` must be present JSON booleans; missing, null, string and numeric lookalikes are not coerced into authorization state. In team matches, team-wide controls require both `viewer.is_party_leader === true` and the specific server permission (for example, `viewer.can_toggle_auto === true`). Numeric or string encodings remain unknown and fail closed. Those controls never broaden character-action authority beyond the authenticated account's own fresh turn. Optional `viewer.can_act`, `viewer.is_spectator` and `viewer.can_toggle_auto` indicators preserve malformed/missing values as unknown rather than truthy diagnostics.
+
+## Request outcome and reconciliation
+
+The current R245 transport model distinguishes:
+- explicit acceptance (the modeled response contains `ok: true` and a match payload);
+- explicit rejection (`ok: false`);
+- ambiguous response (timeout, malformed or incomplete response).
+
+An ambiguous outcome must trigger a fresh state read and reconciliation before retry. The exact request outcome is not enough to establish all resulting mechanics; correlate it with the returned match/state/log transition. The R245 polling shell requires `readBattleState()`, `reconcileFreshState()` and `submit()`; it stops before Engine/provider evaluation while the R459 ledger reports an unresolved, accepted-on-this-turn, rejected-on-this-turn or reconciliation-blocked outcome. After an accepted, rejected or ambiguous submission, the poller retains the original GET `since_log_id` recorded with that outcome until a fresh same-match contiguous response from that exact cursor proves advancement. Production submission remains hard-locked.
+
+## Limits
+
+- UI button availability is not a complete server legal-action list.
+- Spectator-visible roster fields are not private actor inventory.
+- Event logs are only complete for their verified cursor interval.
+- Current display effects and aggregate shields do not necessarily carry source owner, independent layer identity or scheduler expiry.
+- Historical R508 behavior and reconstructed skill catalogues are not current rules authority.
+- A synthetic canary proves only its tested behavior and exact assumptions.
+
+
+## Historical turn, actor and cursor evidence
+
+The pinned historical turns family has 492,520 rows but its perspective remains unknown. In particular, historical `d.myTurn`, `d.turn.key`, `d.turn.side` and numeric `d.t` are not interchangeable with current page-account turn ownership, a verified actor binding or a UTC clock. The 42,296 raw snapshots do stratify into 56 player-perspective and 42,240 spectator-perspective rows; the corresponding `me.skills`, alive and permission observations are context-specific and must not be pooled across viewers. Historical `d.logId` and `d.state.last_log_id` are cursor candidates only: their values are not correlated in the sanitized aggregate and neither is proved identical to the current response's `new_logs[].id` protocol. See [the turn/actor/roster/cursor evidence crosswalk](PLAN07_TURN_ACTOR_ROSTER_CROSSWALK.md) for denominators, exact code/test references and unresolved limits. The modeled R244/R245/R246 gates remain authoritative only as repository contract behavior pending current-client verification; do not relax them using historical marginals.
+
+
+## Historical target and match-result evidence
+
+The sanitized corpus exposes candidate target fields in match/turn/raw skill descriptors and combat logs, plus match-summary result/winner and raw snapshot winner-side fields. These observations do not establish a target-type translation or a current terminal-result encoding. Current R244/R245 target selection must continue to use the authenticated live skill descriptor, complete current roster, explicit target type, native-ID-to-battle-key mapping, and side/life checks; historical labels do not replace these gates. The terminal helper accepts only canonical ally/enemy winner values or an explicit draw and is not wired into the Engine exchange path. See [the target and result crosswalk](PLAN07_TARGET_RESULT_CROSSWALK.md) for family denominators, context-specific states, aggregate damage observations and exact limits. No historical result strings or target values are published, and production submission remains locked.
+
+
+## Historical shield and damage-application support boundary
+
+Eleven historical formula leaves related by name to shield rates/layers and generic damage application are now accounted for with per-path standalone-log, raw player/spectator parent and nested-occurrence denominators. Current helpers distinguish aggregate shield from source-owned layers, block damage when multiple positive sources have no established absorption priority, and expose separate input/blocked/post-shield/HP-dealt/net-HP-delta fields. The historical names do not prove layer identity, rate basis, ignore-shield boolean semantics or a same-event transaction mapping. See [the 11-field shield/damage support crosswalk](PLAN07_FORMULA_SHIELD_DAMAGE_SUPPORT.md); synthetic tests pin current helper boundaries only, not historical parity.
+
+## Per-path attack and exchange formula support
+
+The historical 192-leaf formula inventory has been refined for a bounded 43-field attack/defense/exchange subset. These 43 paths have exact current-response projections in R246 and a new synthetic contract, while the Engine has broader deterministic attack/defense calculations but no demonstrated one-to-one historical field/equation binding. The new crosswalk distinguishes observation support from arithmetic support and keeps historical formula equivalence unverified. See [the 43-path attack/exchange support classification](PLAN07_FORMULA_ATTACK_EXCHANGE_SUPPORT.md). This work does not infer any value-level historical parity or relax current action/cursor gates.
+
+
+## Per-path damage-resolution formula support
+
+A second bounded support classification now covers the 31 historical formula leaves mapped by R246 `RESOLUTION_FIELDS`. All 31 are directly projected as current attack-response observations; the Engine provides direct calculator inputs for 12, stage-output analogues for two, critical trigger/resolver and damage-transaction paths for 12, and five fields remain ambiguous or without a direct calculator mapping. This does not establish historical arithmetic or event parity. See [the 31-field resolution-stage support crosswalk](PLAN07_FORMULA_RESOLUTION_SUPPORT.md).
+
+
+## Per-path armor-penetration formula support
+
+Six historical leaves now have an explicit support classification. Three ignored core/equipment/pet channel values have diagnostic analogues in `armorChannels()`, the total percentage and Back Stab base remain candidate scalar/input correspondences, and the sparse true-critical penetration field has no current Engine consumer. The current model's penetration scalar affects the retaliation stage, while the ignored-channel breakdown is returned diagnostically and does not feed target-side damage. This asymmetry is regression-tested and is not asserted to match the historical server rule. See [the six-field armor-penetration crosswalk](PLAN07_FORMULA_ARMOR_PENETRATION_SUPPORT.md).
+
+
+
+## Per-path cost, advanced-resource and cooldown evidence
+
+Twelve historical scalar leaves now have a separate path-level accounting: four skill-cost candidates, five resource transition candidates, and the free-token, cooldown and solo-rate paths. The crosswalk keeps the current skill book, the separate 2026-11-06 cost-reference cohort, same-response R245 `me.skills` descriptor evidence, explicit native token ledgers and advanced-resource replay separate. It does not infer a per-event skill-cost equation, same-row advanced-resource tuple, numeric `free_token_chance` probability, general owner-turn cooldown or solo multiplier. See [the 12-path cost/resource/cooldown support crosswalk](PLAN07_FORMULA_COST_RESOURCE_COOLDOWN_SUPPORT.md). The dedicated regression exercises current helper/transition contracts and raw-only R246 preservation; historical value parity remains unverified.
+
+## Historical healing and Revive support boundary
+
+Thirteen historical formula leaves related by name to healing/Revive are now accounted for with separate standalone-log, raw snapshot parent, viewer-context and nested-occurrence denominators. They remain raw R246 observations rather than typed mechanics: current Heal, passive-heal and Revive helpers have explicit state/rate/amount contracts, but no historical row/event join establishes a field-to-argument or field-to-output mapping. This subset excludes the separately owned Poison healing-reduction/effect paths. See [the 13-field healing/Revive support crosswalk](PLAN07_FORMULA_HEALING_REVIVE_SUPPORT.md). Synthetic tests cover current helper/transition boundaries only; historical value parity remains unverified.

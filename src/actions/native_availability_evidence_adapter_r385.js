@@ -1,0 +1,341 @@
+
+'use strict';
+
+/**
+ * R385 same-response, current-viewer availability evidence adapter.
+ *
+ * This adapter consumes only the exact current pvp_battle_state response that
+ * is already part of the native decision hash. It is limited to the living
+ * current viewer actor and that actor's `me.skills` descriptors. It does not
+ * infer opponent/teammate inventories, backend legality, missing cooldowns,
+ * charges, or skill-specific availability from button state or action gaps.
+ */
+
+const stateAdapter244 = __require('runtime/adapters/game_client_state_adapter_research244.js');
+const { skillBook, riderBook } = __require('src/core/skill_rules.js');
+
+const AVAILABILITY_GATES = Object.freeze([
+  'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+  'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+]);
+const DECISION_IDENTITY_FIELDS = Object.freeze([
+  'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256'
+]);
+const CALLBACK_BINDING_FIELDS = Object.freeze([
+  ...DECISION_IDENTITY_FIELDS, 'callbackKind', 'callbackInvocation', 'requestSha256'
+]);
+const CURRENT_RESPONSE_EVIDENCE = 'same-response pvp_battle_state.php me.skills descriptor; frontend-consumed field contract only; backend legality is not authenticated';
+const COOLDOWN_FIELDS = Object.freeze(['cooldownRemaining', 'cooldown_remaining']);
+const CHARGE_FIELDS = Object.freeze(['chargesRemaining', 'charges_remaining']);
+const RESOURCE_COST_FIELDS = Object.freeze(['resource_cost', 'resCost']);
+const REQUIRE_FULL_FIELDS = Object.freeze(['requires_full_resource', 'full']);
+const RESOURCE_CURRENT_FIELDS = Object.freeze(['resource', 'advancedResource', 'advanced_resource']);
+const RESOURCE_MAX_FIELDS = Object.freeze(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
+const SKILL_ACTIVATION_GATE_RULE_FIELDS = Object.freeze([
+  'cooldown', 'cooldownTurns', 'cooldown_turns', 'charges', 'chargeLimit', 'maxCharges', 'max_charges',
+  'available', 'availability', 'availabilityRule', 'availability_rule',
+  'allowedModes', 'allowed_modes', 'modeRestriction', 'mode_restriction',
+  'restriction', 'restrictions', 'skillSpecificRestrictions', 'skill_specific_restrictions'
+]);
+
+// The canonical skill and rider books are the rules authority for activation.
+// Passive effect clocks (notably Oathshield) live under nonSkillEffects and are
+// intentionally not mistaken for active-skill cooldowns or charges.
+function assertCanonicalSkillActivationGateInventory(skillName) {
+  const row = skillBook().skills[skillName];
+  if (!row) fail('R441_CANONICAL_SKILL_RULE_MISSING', `canonical skill rules do not define ${skillName}`);
+  const rider = riderBook().skills[skillName] || {};
+  const unsupported = SKILL_ACTIVATION_GATE_RULE_FIELDS.filter(key =>
+    Object.prototype.hasOwnProperty.call(row, key) || Object.prototype.hasOwnProperty.call(rider, key));
+  if (unsupported.length) {
+    fail('R441_UNIMPLEMENTED_CANONICAL_SKILL_GATE_RULE',
+      `canonical skill ${skillName} now declares activation-gate rule fields that need a native evaluator`,
+      { skillName, unsupportedFields: unsupported });
+  }
+  return true;
+}
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function own(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function readNumericAlias(record, fields, label, { integer = false, min = 0 } = {}) {
+  const present = fields.filter(field => own(record, field));
+  if (!present.length) return { present: false, value: null, fields: [] };
+  const values = present.map(field => {
+    const raw = record[field];
+    const numericString = typeof raw === 'string' && raw.trim() !== '' && /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw.trim());
+    const value = typeof raw === 'number' ? raw : numericString ? Number(raw.trim()) : NaN;
+    if (!Number.isFinite(value) || (integer && !Number.isInteger(value)) || value < min) {
+      fail('R385_AVAILABILITY_NUMERIC_FIELD_INVALID', `${label}.${field} must be a finite ${integer ? 'integer' : 'number'} >= ${min}`, {
+        field, value: raw
+      });
+    }
+    return value;
+  });
+  if (values.some(value => value !== values[0])) {
+    fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
+      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+    });
+  }
+  return { present: true, value: values[0], fields: present };
+}
+
+function readBooleanLikeAlias(record, fields, label) {
+  const present = fields.filter(field => own(record, field));
+  if (!present.length) return { present: false, value: null, fields: [] };
+  const values = present.map(field => {
+    const raw = record[field];
+    if (raw === true || raw === 1 || raw === '1') return true;
+    if (raw === false || raw === 0 || raw === '0') return false;
+    fail('R385_AVAILABILITY_BOOLEAN_FIELD_INVALID', `${label}.${field} must be boolean or exact 0/1`, {
+      field, value: raw
+    });
+  });
+  if (values.some(value => value !== values[0])) {
+    fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
+      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+    });
+  }
+  return { present: true, value: values[0], fields: present };
+}
+
+function gate(status, evidence, reason = null) {
+  return { status, evidence, ...(reason ? { reason } : {}) };
+}
+
+function aggregateStatus(gates) {
+  if (AVAILABILITY_GATES.some(name => gates[name].status === 'blocked')) return 'unavailable';
+  if (AVAILABILITY_GATES.some(name => gates[name].status === 'unknown')) return 'unknown';
+  return 'available';
+}
+
+function validateCallbackBinding(context, actorId, skillName) {
+  const callback = context.runtimeProviderCallbackBinding;
+  const decision = context.runtimeDecisionBinding;
+  if (!isRecord(callback) || !isRecord(decision)) {
+    fail('R385_AVAILABILITY_DECISION_BINDING_MISSING',
+      `R385 availability for ${actorId}:${skillName} requires the native catalog's strict callback and decision bindings`);
+  }
+  const missing = CALLBACK_BINDING_FIELDS.filter(field => !own(callback, field));
+  const unknown = Object.keys(callback).filter(field => !CALLBACK_BINDING_FIELDS.includes(field));
+  if (missing.length || unknown.length || callback.callbackKind !== 'availabilityProvider'
+      || DECISION_IDENTITY_FIELDS.some(field => callback[field] !== decision[field])) {
+    fail('R385_AVAILABILITY_DECISION_BINDING_INVALID',
+      `R385 availability callback binding is malformed or belongs to a different decision for ${actorId}:${skillName}`,
+      { missingFields: missing, unknownFields: unknown, callbackKind: callback.callbackKind ?? null });
+  }
+  return structuredClone(callback);
+}
+
+function resolveCurrentViewerDescriptor({ roster, actor, skill, context }) {
+  if (!Array.isArray(roster)) fail('R385_AVAILABILITY_ROSTER_INVALID', 'current-viewer availability requires the native roster');
+  const actorId = String(actor?.id ?? '');
+  const actorMatches = roster.filter(unit => String(unit?.id ?? '') === actorId);
+  if (!actorId || actorMatches.length !== 1) {
+    fail('R385_AVAILABILITY_ACTOR_NOT_UNIQUE', 'the availability actor must occur exactly once in the supplied decision roster', {
+      actorId, matches: actorMatches.length
+    });
+  }
+  const side = context.gameClientBattleSide;
+  const payload = context.gameClientState;
+  if (!['ally', 'enemy'].includes(side) || !isRecord(payload)) {
+    fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING', 'current-viewer state payload and explicit ally/enemy side are required');
+  }
+  const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
+  if (String(context.gameClientActorId ?? '') !== actorId
+      || !mappedActorBattleKey.trim()
+      || context.gameClientPageUserId == null
+      || String(context.gameClientActorUserId ?? '') === '') {
+    fail('R385_AVAILABILITY_ACTOR_MAPPING_MISMATCH', 'native actor ID, source battle key, account ID and page user ID must be explicit', {
+      actorId,
+      mappedActorId: context.gameClientActorId ?? null,
+      mappedBattleKey: mappedActorBattleKey || null
+    });
+  }
+  const normalized = stateAdapter244.normalizeGameClientBattleState(payload, {
+    myBattleSide: side,
+    pageUserId: context.gameClientPageUserId,
+    allyLayout: context.gameClientAllyLayout,
+    enemyLayout: context.gameClientEnemyLayout,
+    isSoloBattle: context.gameClientIsSoloBattle
+  });
+  if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true
+      || normalized.turn.key !== mappedActorBattleKey || normalized.turn.side !== side
+      || String(normalized.me.userId) !== String(context.gameClientActorUserId)
+      || String(normalized.me.userId) !== String(context.gameClientPageUserId)
+      || String(actor.side) !== side || actor.alive !== true) {
+    fail('R385_AVAILABILITY_CURRENT_VIEWER_DECISION_MISMATCH',
+      'the same-response me.skills descriptor is usable only for the living current viewer actor on the exact page-owned turn', {
+        actorId, actorSide: actor.side, turnKey: normalized.turn.key, turnSide: normalized.turn.side,
+        currentViewer: normalized.decision.isViewerTurn, viewerAlive: normalized.me.alive
+      });
+  }
+  const viewerUnit = normalized.teams[side].find(unit => unit.key === mappedActorBattleKey);
+  if (!viewerUnit) {
+    fail('R385_AVAILABILITY_VIEWER_UNIT_MISSING', 'current turn unit must exist in the same-response side roster');
+  }
+  if (!viewerUnit.advancedClassName || String(viewerUnit.advancedClassName) !== String(actor.class)) {
+    fail('R385_AVAILABILITY_CLASS_IDENTITY_MISMATCH', 'native actor class must match the same-response advanced_class_name', {
+      actorClass: actor.class ?? null, observedClass: viewerUnit.advancedClassName ?? null
+    });
+  }
+  if (!Array.isArray(payload.me?.skills)) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ARRAY_MISSING', 'same-response me.skills must be an explicit array');
+  }
+  const rawRows = payload.me.skills;
+  const matching = rawRows.filter(row => isRecord(row) && String(row.name ?? '') === String(skill.name));
+  if (matching.length !== 1) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_NOT_UNIQUE', `expected exactly one same-response skill descriptor for ${skill.name}`, {
+      skillName: skill.name, matchingDescriptors: matching.length
+    });
+  }
+  const descriptor = matching[0];
+  if (descriptor.id == null || String(descriptor.id).trim() === '') {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ID_MISSING', `same-response descriptor for ${skill.name} requires its exact client skill ID`);
+  }
+  const descriptorId = String(descriptor.id);
+  const sameIdCount = rawRows.filter(row => isRecord(row) && String(row.id ?? '') === descriptorId).length;
+  if (sameIdCount !== 1) {
+    fail('R385_AVAILABILITY_DESCRIPTOR_ID_AMBIGUOUS', `same-response descriptor ID ${descriptorId} is not unique`, {
+      skillName: skill.name, descriptorId, sameIdCount
+    });
+  }
+  return { actorId, normalized, descriptor, descriptorId };
+}
+
+function resolveResourceReadiness(descriptor, actor, skill) {
+  if (skill.ultimate) {
+    return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
+  }
+  const cost = readNumericAlias(descriptor, RESOURCE_COST_FIELDS, 'me.skills resource cost');
+  const full = readBooleanLikeAlias(descriptor, REQUIRE_FULL_FIELDS, 'me.skills full-resource requirement');
+  if (!cost.present || !full.present) {
+    return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; resource requirement fields must be explicit together`,
+      `resource readiness for ${skill.name} is unresolved because ${!cost.present ? 'resource_cost/resCost' : 'requires_full_resource/full'} is absent`);
+  }
+  const current = readNumericAlias(actor, RESOURCE_CURRENT_FIELDS, 'native actor advanced resource');
+  const maximum = readNumericAlias(actor, RESOURCE_MAX_FIELDS, 'native actor advanced resource maximum');
+  if (cost.value === 0 && full.value === false) {
+    return gate('not_applicable', `${CURRENT_RESPONSE_EVIDENCE}; descriptor explicitly declares zero resource cost and no full-resource requirement`);
+  }
+  if (!current.present) {
+    return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; native actor resource must be bound to the same response`,
+      `current advanced resource is missing for ${skill.name}`);
+  }
+  if (full.value && !maximum.present) {
+    return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; full-resource requirements need an explicit same-decision maximum`,
+      `maximum advanced resource is missing for full-resource skill ${skill.name}`);
+  }
+  if (maximum.present && current.value > maximum.value) {
+    fail('R385_AVAILABILITY_RESOURCE_STATE_INVALID', `current advanced resource exceeds its declared maximum for ${skill.name}`, {
+      current: current.value, maximum: maximum.value
+    });
+  }
+  const fullBlocked = full.value && (maximum.value <= 0 || current.value !== maximum.value);
+  const costBlocked = current.value < cost.value;
+  if (fullBlocked || costBlocked) {
+    const reason = fullBlocked
+      ? `${skill.name} requires full advanced resource; observed ${current.value}/${maximum.present ? maximum.value : 'unknown'}`
+      : `${skill.name} requires ${cost.value} advanced resource; observed ${current.value}`;
+    return gate('blocked', `${CURRENT_RESPONSE_EVIDENCE}; explicit descriptor requirement compared with same-decision native actor state`, reason);
+  }
+  return gate('satisfied', `${CURRENT_RESPONSE_EVIDENCE}; explicit resource_cost/resCost and full-resource flag compared with same-decision actor state`);
+}
+
+function resolveModeRestrictions(descriptor, skill, context, roster) {
+  // Current viewer descriptors are frontend metadata, not a mode ruleset.
+  // The canonical skill/rider books contain no per-skill mode allowlists;
+  // Judgment Bash alone has separately bounded R188/R190 resource scopes.
+  if (skill.name === 'Judgment Bash') {
+    const mode = context.mode;
+    if (typeof mode !== 'string' || !mode.trim()) {
+      return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'Judgment Bash mode is absent from the decision context');
+    }
+    const sideCounts = new Map();
+    for (const unit of roster) {
+      if (!unit || unit.side == null) {
+        return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'roster side identity is incomplete');
+      }
+      const key = String(unit.side);
+      sideCounts.set(key, (sideCounts.get(key) || 0) + 1);
+    }
+    const counts = [...sideCounts.values()].sort((a, b) => a - b);
+    const isSoloScope = mode === 'solo' && sideCounts.size === 2 && counts[0] === 1 && counts[1] === 1;
+    const isTeamScope = ['team', '5v5'].includes(mode) && sideCounts.size === 2 && counts[0] === 5 && counts[1] === 5;
+    if (isSoloScope || isTeamScope) {
+      return gate('satisfied', `R188/R190 Judgment Bash mode and exact ${isSoloScope ? '1v1' : '5v5'} roster scope`);
+    }
+    return gate('blocked', 'R188/R190 Judgment Bash mode and roster scopes',
+      `Judgment Bash is outside the captured solo/1v1 or team/5v5 mode-roster scopes (${mode}; roster ${counts.join('v')})`);
+  }
+
+  return gate('not_applicable', 'R384 captured/native skill-rule inventory declares no additional per-skill mode predicate for this skill');
+}
+
+function assessSkillAvailabilityR385({ roster, actor, skill, context = {} }) {
+  const actorId = String(actor?.id ?? '');
+  const skillName = String(skill?.name ?? '');
+  if (!actorId || !skillName) fail('R385_AVAILABILITY_REQUEST_INVALID', 'availability request requires actor.id and skill.name');
+  const decisionBinding = validateCallbackBinding(context, actorId, skillName);
+  const { descriptor, descriptorId, normalized } = resolveCurrentViewerDescriptor({ roster, actor, skill, context });
+  assertCanonicalSkillActivationGateInventory(skillName);
+
+  // Cooldowns/charges on Oathshield are passive effect clocks, not per-skill
+  // activation gates. No canonical active skill or rider defines these fields.
+  // Likewise, the R244 page candidate logic does not consume descriptor.available.
+  const stunIsPresent = actor.stunTurns != null;
+  const stunIsValid = stunIsPresent && Number.isInteger(actor.stunTurns) && actor.stunTurns >= 0;
+
+  const gates = {
+    cooldown: gate('not_applicable', 'R441 canonical skill/rider rules: no active-skill cooldown predicate; passive Oathshield cooldown is modeled as an effect clock'),
+    charges: gate('not_applicable', 'R441 canonical skill/rider rules: no per-skill charge system'),
+    ultimateReadiness: gate('not_applicable', 'native catalog owns the captured 100/100 ultimate readiness preflight'),
+    resourceReadiness: resolveResourceReadiness(descriptor, actor, skill),
+    statusRestrictions: stunIsValid
+      ? (actor.stunTurns === 0
+        ? gate('satisfied', 'R63/R117 native owner-start Stun boundary; zero Stun charges before legal-action generation')
+        : gate('blocked', 'R63/R117 native owner-start Stun boundary', `${actorId} still has ${actor.stunTurns} Stun charge(s)`))
+      : stunIsPresent
+        ? gate('unknown', 'R63/R117 native owner-start Stun boundary', 'actor.stunTurns is present but malformed')
+        : normalized.decision.canSubmitServerRequest === true
+          ? gate('satisfied', 'same-response server state binds the living current account actor; canonical Stun rules own the status gate')
+          : gate('blocked', 'same-response state does not bind the living current account actor', 'actor identity, turn ownership, match state, or life state is not satisfied'),
+    modeRestrictions: resolveModeRestrictions(descriptor, skill, context, roster),
+    skillSpecificRestrictions: gate('not_applicable', 'R441 canonical skill/rider inventory has no separate activation-availability predicate; status, resource, mode and target rules are evaluated in their native paths')
+  };
+
+  const result = {
+    status: aggregateStatus(gates),
+    evidence: `${CURRENT_RESPONSE_EVIDENCE}; descriptorId=${descriptorId}; actorId=${actorId}; R441 active-skill activation gates are read from canonical rules rather than absent spectator/UI fields`,
+    gates,
+    decisionBinding
+  };
+  return result;
+}
+
+function createCurrentViewerAvailabilityEvidenceProviderR385() {
+  return function currentViewerAvailabilityEvidenceProviderR385(request) {
+    if (!isRecord(request) || !isRecord(request.context)) {
+      fail('R385_AVAILABILITY_REQUEST_INVALID', 'provider request and request.context must be objects');
+    }
+    return assessSkillAvailabilityR385(request);
+  };
+}
+
+module.exports = Object.freeze({
+  AVAILABILITY_GATES,
+  assessSkillAvailabilityR385,
+  createCurrentViewerAvailabilityEvidenceProviderR385
+});

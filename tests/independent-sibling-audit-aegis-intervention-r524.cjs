@@ -1,0 +1,382 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const R182 = require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
+const skillBook = require('../data/skill_book.json');
+
+const provider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const manifestFactory = provider.actorLoadoutManifestFactory;
+const clusterFactory = provider.rootClusterReceiptFactory;
+
+const AEGIS = 'Aegis Intervention';
+const identity = {
+  scenarioId: 'r524-aegis-intervention-r448',
+  initialStateCluster: 'r524-r448-recipient-set-cross-product'
+};
+const rosterIds = [
+  ...Array.from({ length: 5 }, (_, i) => `ally-${i + 1}`),
+  ...Array.from({ length: 5 }, (_, i) => `enemy-${i + 1}`)
+];
+
+assert.equal(skillBook.skills[AEGIS].kind, 'atk');
+assert.equal(skillBook.skills[AEGIS].cost, 6);
+assert.ok(skillBook.kits.Paladin.includes(AEGIS));
+assert.deepEqual(R182.skills[AEGIS].resourceNames, ['Oath']);
+assert.equal(R182.skills[AEGIS].fiveV5ActionPairs, 30);
+assert.deepEqual(R182.scope.pairRequirements, {
+  before: 0,
+  consumedBeforeGain: 0,
+  after: 25,
+  max: 100,
+  actionKind: 'attack'
+});
+
+const configurations = [
+  {
+    actorId: 'ally-1',
+    side: 'ally',
+    resourceName: 'Oath',
+    resource: 0,
+    protectionCase: 'none',
+    expectedCandidateCount: 50,
+    expectedRecipientCount: 4,
+    exact: true
+  },
+  {
+    actorId: 'ally-1',
+    side: 'ally',
+    resourceName: 'Oath',
+    resource: 0,
+    protectionCase: 'same_protector_active',
+    expectedCandidateCount: 50,
+    expectedRecipientCount: 4,
+    exact: true
+  },
+  {
+    actorId: 'ally-1',
+    side: 'ally',
+    resourceName: 'Oath',
+    resource: 0,
+    protectionCase: 'foreign_protector_active',
+    expectedCandidateCount: 30,
+    expectedRecipientCount: 3,
+    exact: true
+  },
+  {
+    actorId: 'enemy-1',
+    side: 'enemy',
+    resourceName: 'Oath',
+    resource: 0,
+    protectionCase: 'none',
+    expectedCandidateCount: 50,
+    expectedRecipientCount: 4,
+    exact: true
+  },
+  {
+    actorId: 'ally-1',
+    side: 'ally',
+    resourceName: 'Rage',
+    resource: 0,
+    protectionCase: 'none',
+    expectedCandidateCount: 0,
+    expectedTargetSetCandidateCount: 50,
+    expectedRecipientCount: 4,
+    exact: false
+  }
+];
+
+function makeRoster(config, variant) {
+  return rosterIds.map((id, index) => {
+    const side = id.startsWith('ally-') ? 'ally' : 'enemy';
+    const actor = id === config.actorId;
+    const unit = {
+      id,
+      side,
+      class: 'Paladin',
+      position: Number(id.slice(-1)) + (variant % 2),
+      alive: true,
+      hp: 100 - variant * 2 - (side === 'enemy' ? index % 5 : 0),
+      maxHP: 100,
+      shield: (variant + index) % 3,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: actor ? config.resourceName : 'Oath',
+      resource: actor ? config.resource : 25,
+      resourceMax: 100,
+      stunTurns: 0,
+      aegisProtections: []
+    };
+    if (config.protectionCase === 'same_protector_active'
+        && id === 'ally-2') {
+      unit.aegisProtections = [{
+        protectorId: 'ally-1',
+        actionsRemaining: 1,
+        sacredOathExtended: false,
+        source: AEGIS
+      }];
+    }
+    if (config.protectionCase === 'foreign_protector_active'
+        && id === 'ally-2') {
+      unit.aegisProtections = [{
+        protectorId: 'ally-3',
+        actionsRemaining: 1,
+        sacredOathExtended: false,
+        source: AEGIS
+      }];
+    }
+    return unit;
+  });
+}
+
+function makeManifests(roster, seed, actorId) {
+  return roster.map(unit => manifestFactory({
+    actorId: unit.id,
+    className: unit.class,
+    side: unit.side,
+    mode: '5v5',
+    ...identity,
+    seed,
+    skillNames: unit.id === actorId ? [AEGIS] : ['Judgment Bash'],
+    assumption: 'Tier 1 synthetic R524 Paladin actor-bound skill subset; class-kit membership is reference data and not an authenticated game loadout'
+  }));
+}
+
+function living(unit) {
+  return unit && unit.slotVacant !== true
+    && unit.alive === true && typeof unit.hp === 'number'
+    && Number.isFinite(unit.hp) && unit.hp > 0;
+}
+
+// Independent oracle: enumerate every living enemy target crossed with each
+// one- or two-member same-side recipient subset that has no active foreign
+// protector. Do not call R448's production helper here.
+function independentlyExpectedAegisPairs(roster, actor) {
+  const eligibleRecipients = roster.filter(unit =>
+    living(unit)
+    && unit.side === actor.side
+    && String(unit.id) !== String(actor.id)
+    && Array.isArray(unit.aegisProtections)
+    && unit.aegisProtections.every(link =>
+      Number.isInteger(link.actionsRemaining)
+      && link.actionsRemaining >= 0
+      && link.actionsRemaining <= 2
+      && typeof link.sacredOathExtended === 'boolean'
+      && link.actionsRemaining <= (link.sacredOathExtended ? 2 : 1)
+      && String(link.protectorId) !== ''
+      && (link.actionsRemaining === 0 || String(link.protectorId) === String(actor.id))
+    )
+  ).map(unit => String(unit.id)).sort();
+
+  const recipientSets = eligibleRecipients.map(id => [id]);
+  for (let i = 0; i < eligibleRecipients.length; i += 1) {
+    for (let j = i + 1; j < eligibleRecipients.length; j += 1) {
+      recipientSets.push([eligibleRecipients[i], eligibleRecipients[j]]);
+    }
+  }
+  const enemies = roster.filter(unit => living(unit) && unit.side !== actor.side)
+    .map(unit => String(unit.id)).sort();
+  return {
+    enemies,
+    eligibleRecipients,
+    recipientSets,
+    signatures: new Set(enemies.flatMap(enemyId => recipientSets.map(ids =>
+      `${enemyId}::${ids.slice().sort().join('|')}`)))
+  };
+}
+
+function actionSignature(action) {
+  const recipientIds = action?.riderOutcomes?.aegisProtection?.recipientIds;
+  if (!Array.isArray(recipientIds)) return null;
+  return `${String(action.targetId)}::${recipientIds.map(String).sort().join('|')}`;
+}
+
+function compareAegisCandidates(actions, expectedSignatures) {
+  const counts = new Map();
+  for (const action of actions) {
+    const signature = actionSignature(action);
+    if (signature == null) {
+      counts.set('!invalid-aegis-recipient-envelope!', (counts.get('!invalid-aegis-recipient-envelope!') || 0) + 1);
+    } else {
+      counts.set(signature, (counts.get(signature) || 0) + 1);
+    }
+  }
+  const missing = [...expectedSignatures].filter(key => !counts.has(key));
+  const extra = [...counts.keys()].filter(key => !expectedSignatures.has(key));
+  const duplicate = [...counts.entries()].filter(([, count]) => count > 1)
+    .map(([key]) => key);
+  return { missing, extra, duplicate, counts };
+}
+
+const rootSpecs = configurations.map((config, index) => {
+  const seed = 52401 + index;
+  const roster = makeRoster(config, index);
+  return {
+    seed,
+    actorId: config.actorId,
+    phase: 'action_decision',
+    roster,
+    sideOrder: index % 2 === 0 ? ['ally', 'enemy'] : ['enemy', 'ally'],
+    initialCycleEligibleActorIds: roster.filter(unit => unit.alive === true).map(unit => unit.id),
+    offlineActorLoadoutManifests: makeManifests(roster, seed, config.actorId)
+  };
+});
+
+const cluster = clusterFactory({
+  scenarioId: identity.scenarioId,
+  initialStateCluster: identity.initialStateCluster,
+  mode: '5v5',
+  rootSpecs
+});
+assert.equal(cluster.schema, 'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
+assert.equal(cluster.summary.rootCount, 5);
+assert.equal(cluster.summary.distinctSeedCount, 5);
+assert.equal(cluster.summary.distinctDecisionStateCount, 5);
+assert.equal(cluster.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(cluster.qualificationEligible, false);
+assert.equal(cluster.rootAdmissionEnabled, false);
+assert.equal(cluster.tier0Eligible, false);
+assert.equal(cluster.summary.allLegalSiblingsProven, false);
+assert.equal(cluster.variationReport.actorIds.varied, true);
+assert.equal(cluster.variationReport.actorSides.varied, true);
+assert.equal(cluster.variationReport.advancedResources.varied, true);
+assert.equal(cluster.variationReport.positions.varied, true);
+assert.equal(cluster.variationReport.hitPoints.varied, true);
+assert.equal(cluster.variationReport.shields.varied, true);
+
+let exactCandidateCount = 0;
+let exactRecipientSetCount = 0;
+let foreignProtectedRecipientExcluded = false;
+const positiveRoots = [];
+
+for (let index = 0; index < cluster.roots.length; index += 1) {
+  const config = configurations[index];
+  const spec = rootSpecs[index];
+  const receipt = cluster.roots[index].receipt;
+  const actor = spec.roster.find(unit => String(unit.id) === String(spec.actorId));
+  const expected = independentlyExpectedAegisPairs(spec.roster, actor);
+  const actions = receipt.legalActions.filter(row => row.skill.name === AEGIS);
+  const disposition = receipt.skillDispositionReport.find(row => row.skillName === AEGIS);
+
+  if (!config.exact) {
+    assert.equal(actions.length, 0);
+    assert.ok(disposition);
+    assert.notEqual(disposition.status, 'legal_candidates');
+    assert.ok(['unknown_availability_gate', 'action_envelope_input_unknown'].includes(disposition.reasonCode));
+    assert.equal(expected.signatures.size, config.expectedTargetSetCandidateCount);
+    continue;
+  }
+
+  assert.ok(disposition);
+  assert.equal(disposition.status, 'legal_candidates');
+  assert.equal(disposition.legalActionCount, config.expectedCandidateCount);
+  assert.equal(disposition.targetCandidateCount, config.expectedCandidateCount);
+  assert.equal(actions.length, config.expectedCandidateCount);
+  assert.equal(expected.eligibleRecipients.length, config.expectedRecipientCount);
+  assert.equal(expected.signatures.size, config.expectedCandidateCount);
+
+  const comparison = compareAegisCandidates(actions, expected.signatures);
+  assert.deepEqual(comparison.missing, []);
+  assert.deepEqual(comparison.extra, []);
+  assert.deepEqual(comparison.duplicate, []);
+  assert.equal(comparison.counts.size, config.expectedCandidateCount);
+
+  for (const action of actions) {
+    const signature = actionSignature(action);
+    assert.ok(signature && expected.signatures.has(signature));
+    assert.ok(expected.enemies.includes(String(action.targetId)));
+    assert.deepEqual(action.targetIds, []);
+    assert.ok(Array.isArray(action.riderOutcomes.aegisProtection.recipientIds));
+    assert.equal(action.riderOutcomes.aegisProtection.recipientIds.length >= 1, true);
+    assert.equal(action.riderOutcomes.aegisProtection.recipientIds.length <= 2, true);
+    assert.deepEqual(action.riderOutcomes.aegisProtection.recipientIds,
+      action.riderOutcomes.aegisProtection.recipientIds.slice().sort());
+    assert.equal(action.turnBonus, 1);
+    assert.equal(action.tokenTransition.cost, 6);
+    assert.deepEqual(action.resourceTransition, {
+      gain: 25,
+      max: 100,
+      consumeAtMax: false,
+      gainOnlyIfAlive: true
+    });
+    assert.equal(action.procCatalogComplete, true);
+    assert.deepEqual(action.procConfig, []);
+    assert.equal(action.legalityEvidence.availabilityGates.resourceReadiness.status, 'not_applicable');
+    assert.deepEqual(action.legalityEvidence.targetCoverage.eligibleUnitIds.slice().sort(), expected.enemies);
+    assert.equal(action.legalityEvidence.targetCoverage.evaluatedUnitIds.length, 10);
+  }
+
+  if (config.protectionCase === 'foreign_protector_active') {
+    assert.equal(actions.every(action =>
+      !action.riderOutcomes.aegisProtection.recipientIds.includes('ally-2')), true);
+    foreignProtectedRecipientExcluded = true;
+  }
+  if (config.protectionCase === 'same_protector_active') {
+    assert.equal(actions.some(action =>
+      action.riderOutcomes.aegisProtection.recipientIds.includes('ally-2')), true);
+  }
+  exactCandidateCount += actions.length;
+  exactRecipientSetCount += expected.recipientSets.length;
+  positiveRoots.push({ receipt, roster: spec.roster, actor, expected, config });
+}
+
+assert.equal(exactCandidateCount, 180);
+assert.equal(exactRecipientSetCount, 36);
+assert.equal(foreignProtectedRecipientExcluded, true);
+assert.equal(positiveRoots.length, 4);
+
+// Fail-closed canaries against the independently reconstructed candidate set.
+const base = positiveRoots[0];
+const firstAction = base.receipt.legalActions.find(row => row.skill.name === AEGIS);
+assert.ok(firstAction);
+
+const missingCanary = structuredClone(base.receipt.legalActions).slice(1);
+const missingResult = compareAegisCandidates(missingCanary.filter(row => row.skill.name === AEGIS),
+  base.expected.signatures);
+assert.equal(missingResult.missing.length, 1);
+assert.equal(missingResult.extra.length, 0);
+assert.equal(missingResult.duplicate.length, 0);
+
+const duplicateCanary = structuredClone(base.receipt.legalActions);
+duplicateCanary.push(structuredClone(firstAction));
+const duplicateResult = compareAegisCandidates(duplicateCanary.filter(row => row.skill.name === AEGIS),
+  base.expected.signatures);
+assert.equal(duplicateResult.missing.length, 0);
+assert.equal(duplicateResult.extra.length, 0);
+assert.equal(duplicateResult.duplicate.length, 1);
+
+const extraCanary = structuredClone(base.receipt.legalActions);
+const extra = structuredClone(firstAction);
+extra.riderOutcomes.aegisProtection.recipientIds = ['ally-2', 'ally-3', 'ally-4'];
+extraCanary.push(extra);
+const extraResult = compareAegisCandidates(extraCanary.filter(row => row.skill.name === AEGIS),
+  base.expected.signatures);
+assert.equal(extraResult.missing.length, 0);
+assert.equal(extraResult.extra.length, 1);
+assert.equal(extraResult.duplicate.length, 0);
+
+// Malformed Aegis link state must fail before a candidate receipt is emitted.
+const malformed = makeRoster(configurations[0], 9);
+malformed.find(unit => unit.id === 'ally-2').aegisProtections = [{
+  protectorId: 'ally-3',
+  actionsRemaining: 3,
+  sacredOathExtended: false,
+  source: AEGIS
+}];
+const malformedManifests = makeManifests(malformed, 52409, 'ally-1');
+assert.throws(
+  () => provider.decisionRootReceiptFactory({
+    roster: malformed,
+    mode: '5v5',
+    sideOrder: ['ally', 'enemy'],
+    actorId: 'ally-1',
+    phase: 'action_decision',
+    ...identity,
+    seed: 52409,
+    offlineActorLoadoutManifests: malformedManifests,
+    initialCycleEligibleActorIds: malformed.map(unit => unit.id)
+  }),
+  error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+);
+
+console.log('R524 Aegis R448/R182 audit passed: four exact Oath/5v5 roots enumerate 180 enemy/recipient-set candidates; same-protector refresh remains eligible, foreign protection excludes its recipient, wrong resource and malformed links fail closed; independent missing/extra/duplicate canaries pass; Tier 1 candidate/envelope proof only, not effect activation');
