@@ -288,6 +288,78 @@ assert.deepEqual(staged.stages, {
   retaliationAfterGlobal: 25,
   preCritRetaliation: 30
 });
+// Ten historical post-multiplier snapshots are retained by R246's
+// rawFormula projection. Seven have a corresponding named deterministic
+// calculator stage; three self-side snapshots have no direct named output.
+const HISTORICAL_POST_MULTIPLIER_STAGES = [
+  'after_outgoing_target_damage',
+  'after_outgoing_self_damage',
+  'after_power_slash_target_damage',
+  'after_power_slash_self_damage',
+  'after_turn_bonus_target_damage',
+  'after_turn_bonus_self_damage',
+  'after_global_multiplier_target_damage',
+  'after_global_multiplier_self_damage',
+  'after_exchange_buff_target_damage',
+  'after_exchange_buff_self_damage'
+];
+const HISTORICAL_TO_MODEL_STAGE = {
+  after_outgoing_target_damage: 'afterOutgoing',
+  after_power_slash_target_damage: 'afterPowerSlash',
+  after_turn_bonus_target_damage: 'afterTurnBonus',
+  after_global_multiplier_target_damage: 'afterGlobal',
+  after_exchange_buff_target_damage: 'afterExchangeBuff',
+  after_turn_bonus_self_damage: 'retaliationAfterTurnBonus',
+  after_global_multiplier_self_damage: 'retaliationAfterGlobal'
+};
+const UNMAPPED_SELF_STAGE_SNAPSHOTS = [
+  'after_outgoing_self_damage',
+  'after_power_slash_self_damage',
+  'after_exchange_buff_self_damage'
+];
+assert.equal(HISTORICAL_POST_MULTIPLIER_STAGES.length, 10);
+assert.equal(Object.keys(HISTORICAL_TO_MODEL_STAGE).length, 7);
+assert.equal(UNMAPPED_SELF_STAGE_SNAPSHOTS.length, 3);
+assert.deepEqual(
+  [...Object.keys(HISTORICAL_TO_MODEL_STAGE), ...UNMAPPED_SELF_STAGE_SNAPSHOTS].sort(),
+  [...HISTORICAL_POST_MULTIPLIER_STAGES].sort()
+);
+const historicalStageFormula = Object.fromEntries(
+  HISTORICAL_POST_MULTIPLIER_STAGES.map((field, index) => [field, index + 1])
+);
+const historicalStageObservation = extractLiveCombatStatObservationsResearch246(
+  makePayload(historicalStageFormula)
+).attackObservations[0];
+assert.deepEqual(historicalStageObservation.rawFormula, historicalStageFormula,
+  'R246 retains all ten stage snapshot source fields without inventing a calculator projection');
+assert.deepEqual(historicalStageObservation.formulaFieldsPresent, HISTORICAL_POST_MULTIPLIER_STAGES);
+for (const [historicalField, modelStage] of Object.entries(HISTORICAL_TO_MODEL_STAGE)) {
+  assert.equal(Object.prototype.hasOwnProperty.call(staged.stages, modelStage), true);
+  assert.equal(historicalStageFormula[historicalField] > 0, true);
+}
+for (const historicalField of UNMAPPED_SELF_STAGE_SNAPSHOTS) {
+  assert.equal(Object.prototype.hasOwnProperty.call(historicalStageObservation, historicalField), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(staged.stages, historicalField), false,
+    'no named direct calculator output exists for this self-side stage snapshot');
+}
+assert.deepEqual({
+  afterOutgoing: staged.stages.afterOutgoing,
+  afterPowerSlash: staged.stages.afterPowerSlash,
+  afterTurnBonus: staged.stages.afterTurnBonus,
+  afterGlobal: staged.stages.afterGlobal,
+  afterExchangeBuff: staged.stages.afterExchangeBuff,
+  retaliationAfterTurnBonus: staged.stages.retaliationAfterTurnBonus,
+  retaliationAfterGlobal: staged.stages.retaliationAfterGlobal
+}, {
+  afterOutgoing: 286,
+  afterPowerSlash: 429,
+  afterTurnBonus: 472,
+  afterGlobal: 236,
+  afterExchangeBuff: 234,
+  retaliationAfterTurnBonus: 50,
+  retaliationAfterGlobal: 25
+});
+
 assert.deepEqual(staged.target, { damageBeforeShield: 234, blocked: 20, dealt: 214 });
 assert.deepEqual(staged.retaliation, { damageBeforeShield: 30, blocked: 5, dealt: 25 });
 assert.equal(combatMath.resolveCrit(100, false, 1.5), 100);
