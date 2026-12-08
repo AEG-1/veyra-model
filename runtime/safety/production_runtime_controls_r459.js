@@ -298,8 +298,23 @@
         rejectedTurnNo: rejectedTurnByMatch.get(key) ?? null
       };
     }
+    function submissionEligibility(matchId, currentTurnNo, evidence = null) {
+      // A later turn is not by itself proof that an earlier POST did not land.
+      // Require the exact match-bound, contiguous response from the cursor saved
+      // with that outcome before clearing accepted/rejected/ambiguous state.
+      const reconciliation = reconcileFreshState(matchId, currentTurnNo, evidence);
+      const status = reconciliation.reconciliationBlocked
+        ? reconciliation.reconciliationBlockReason
+        : blockStatus(matchId, currentTurnNo);
+      return Object.freeze({
+        allowed: status === null,
+        status,
+        ...reconciliation
+      });
+    }
     return Object.freeze({
       blockStatus,
+      submissionEligibility,
       begin: matchId => pendingMatches.add(String(matchId)),
       finish: matchId => pendingMatches.delete(String(matchId)),
       markAccepted: (matchId, turnNo, sinceLogId = null) => {
