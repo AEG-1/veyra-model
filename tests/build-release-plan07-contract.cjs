@@ -57,15 +57,27 @@ function captureEvidence() {
       parseableJson: true,
       shape: ['$:object', 'match:object', 'me:object', 'turn:object', 'teams:object', 'new_logs:array']
     }],
+    blockedNonReadRequests: [],
     securitySummary: {
+      requestsObserved: 4,
+      preAuthLobbyGets: 1,
+      preAuthSignInRequestsBlocked: 0,
+      preAuthSignInRedirectsBlocked: 0,
+      preAuthNonLobbyNavigationsBlocked: 0,
       signInPostsAllowed: 1,
       signInPostAllowedAtMostOnce: true,
       signInPostConsumed: true,
       otherWriteMethodsAllowed: 0,
       allOtherWritesBlocked: true,
+      policyDeniedRequests: 0,
       crossOriginRequestsDenied: 0,
       crossOriginRedirectsDenied: 0,
+      webSocketConnectionsBlocked: 0,
       pageNonHttpTransportApisDisabled: true,
+      mutationOrUnknownEndpointRequestsDenied: 0,
+      redirectsInspected: 0,
+      redirectsDenied: 0,
+      blockedRequestCount: 0,
       battlePageRequested: true
     },
     retainedData: { ...retainedDataFalse }
@@ -328,6 +340,30 @@ try {
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, otherWriteMethodsAllowed: 1 } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, signInPostsAllowed: 2 } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, pageNonHttpTransportApisDisabled: false } }),
+    ...[
+      'requestsObserved',
+      'preAuthLobbyGets',
+      'preAuthSignInRequestsBlocked',
+      'preAuthSignInRedirectsBlocked',
+      'preAuthNonLobbyNavigationsBlocked',
+      'policyDeniedRequests',
+      'webSocketConnectionsBlocked',
+      'mutationOrUnknownEndpointRequestsDenied',
+      'redirectsInspected',
+      'redirectsDenied',
+      'blockedRequestCount'
+    ].map(field => evidence => {
+      const securitySummary = { ...evidence.securitySummary };
+      delete securitySummary[field];
+      return { ...evidence, securitySummary };
+    }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, webSocketConnectionsBlocked: '0' } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, mutationOrUnknownEndpointRequestsDenied: -1 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, redirectsDenied: 0.5 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, preAuthLobbyGets: 0 } }),
+    evidence => ({ ...evidence, blockedNonReadRequests: [{ request: 'POST /pvp_battle_action.php', count: 1 }] }),
+    evidence => ({ ...evidence, blockedNonReadRequests: [{ request: 'POST non_read_method', count: 1 }] }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, blockedRequestCount: 1 } }),
     evidence => ({ ...evidence, retainedData: { ...evidence.retainedData, cookies: true } }),
     evidence => ({ ...evidence, retainedData: { pageHtml: false } })
   ];
