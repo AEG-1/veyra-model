@@ -1272,6 +1272,44 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(validateSignInFormCandidates(zeroCandidates).reason, 'no_sign_in_form_detected');
     await zeroVisibleForms.context.close();
 
+    // A visible, otherwise valid POST sign-in form must never override a
+    // challenge marker. The production gate runs this stop check before it
+    // enumerates or fills any identity/password controls.
+    const captchaWithLogin = await createFixtureContext();
+    await captchaWithLogin.page.setContent(
+      '<html><body>' +
+      '<div class="cf-turnstile" data-sitekey="fixture-private-site-key"></div>' +
+      '<form method="post" action="' + allowedOrigin + SIGN_IN_PATH + '">' +
+      '<input name="username" value="fixture-private-user">' +
+      '<input type="password" name="password" value="fixture-private-password">' +
+      '<button type="submit">Continue</button></form>' +
+      '</body></html>'
+    );
+    const captchaDiagnostics = await inspectSignInDocumentDiagnostics(captchaWithLogin.page, {
+      responseStatus: 200,
+      contentType: 'text/html; charset=utf-8',
+      finalUrl: allowedOrigin + SIGN_IN_PATH,
+      navigationOutcomeAvailable: true,
+      expectedOrigin: allowedOrigin
+    });
+    const captchaCandidates = await collectVisibleSignInFormCandidates(captchaWithLogin.page);
+    assert.equal(validateSignInFormCandidates(captchaCandidates).allow, true,
+      'fixture contains a visible form that would otherwise pass sign-in structure checks');
+    assert.equal(hasSignInChallenge(captchaDiagnostics), true);
+    assert.equal(signInCaptureStopReason({
+      status: captchaDiagnostics.httpStatus,
+      challengeDetected: hasSignInChallenge(captchaDiagnostics),
+      outcomeAvailable: true,
+      diagnosticsAvailable: true
+    }), 'captcha_challenge_detected',
+    'the challenge gate must stop before credentials can be filled or posted');
+    const serializedCaptchaDiagnostics = JSON.stringify(captchaDiagnostics);
+    for (const forbidden of ['fixture-private-site-key', 'fixture-private-user', 'fixture-private-password', 'Continue', allowedOrigin]) {
+      assert.equal(serializedCaptchaDiagnostics.includes(forbidden), false,
+        'challenge diagnostics must not retain credentials, control text, site keys or URLs');
+    }
+    await captchaWithLogin.context.close();
+
     const noFormsPage = await createFixtureContext();
     await noFormsPage.page.setContent(
       '<html><body>' +
