@@ -20,8 +20,16 @@ def turn(mid, actor, turn_no=1, side="ally"):
     return {"d": {"matchId": mid, "turnNo": turn_no, "turn": {"userId": actor, "side": side}}}
 
 
-def summary(mid, mode="solo"):
-    return {"d": {"matchId": mid, "mode": mode}}
+_MISSING = object()
+
+
+def summary(mid, mode="solo", result=_MISSING, winner=_MISSING):
+    data = {"matchId": mid, "mode": mode}
+    if result is not _MISSING:
+        data["result"] = result
+    if winner is not _MISSING:
+        data["winner"] = winner
+    return {"d": data}
 
 
 class WprSnapshotReadinessTests(unittest.TestCase):
@@ -76,6 +84,63 @@ class WprSnapshotReadinessTests(unittest.TestCase):
         self.assertEqual(feature_cohort["enemy"], 0)
         encoded = json.dumps(result, sort_keys=True)
         for secret in matches:
+            self.assertNotIn(secret, encoded)
+
+    def test_match_summary_outcome_categories_are_sanitized_and_unmapped(self):
+        matches = [
+            summary("private-summary-draw", result="draw", winner="unknown"),
+            summary("private-summary-ally-token", result="ally", winner="win"),
+            summary("private-summary-other", result="private participant name", winner={"secret": "value"}),
+            summary("private-summary-null", result=None, winner=False),
+            summary("private-summary-missing"),
+        ]
+        turns = [turn("private-summary-draw", 11), turn("private-summary-ally-token", 12)]
+        raws = [
+            raw("private-summary-draw", ended=True, winner="ally", season_winner="ally"),
+            raw("private-summary-ally-token", ended=True, winner="enemy", season_winner="enemy"),
+        ]
+        result = audit_records(matches, turns, raws)
+        categories = result["match_summary_outcome_categories"]
+        self.assertEqual(categories["result"]["draw_token_unmapped"], 1)
+        self.assertEqual(categories["result"]["ally_token_unmapped"], 1)
+        self.assertEqual(categories["result"]["other_string_redacted"], 1)
+        self.assertEqual(categories["result"]["null"], 1)
+        self.assertEqual(categories["result"]["missing"], 1)
+        self.assertEqual(categories["winner"]["unknown_token"], 1)
+        self.assertEqual(categories["winner"]["generic_win_word_unmapped"], 1)
+        self.assertEqual(categories["winner"]["malformed_or_unhandled_type"], 1)
+        self.assertEqual(categories["winner"]["boolean_false"], 1)
+        mapping = result["summary_to_raw_winner_mapping"]
+        self.assertEqual(mapping["status"], "not_established")
+        cross_family = result["cross_family_consistency"]
+        self.assertEqual(cross_family["status"], "not_established")
+        self.assertEqual(cross_family["summary_and_valid_terminal_raw_matches_available"], 2)
+        self.assertEqual(cross_family["compared_matches"], 0)
+        self.assertEqual(cross_family["unmappable_matches"], 2)
+        encoded, markdown = json.dumps(result, sort_keys=True), render_markdown(result)
+        for secret in ("private-summary-draw", "private-summary-ally-token",
+                       "private participant name", "value", "private-summary-other"):
+            self.assertNotIn(secret, encoded)
+            self.assertNotIn(secret, markdown)
+
+    def test_duplicate_summary_outcome_categories_report_conflicts_without_mapping(self):
+        matches = [
+            summary("private-summary-duplicate", result="ally", winner="win"),
+            summary("private-summary-duplicate", result="draw", winner="loss"),
+            summary("private-summary-stable", result="unknown", winner="other"),
+            summary("private-summary-stable", result="unknown", winner="other"),
+        ]
+        result = audit_records(matches, [], [])
+        conflicts = result["match_summary_duplicate_outcome_conflicts"]
+        self.assertEqual(conflicts["duplicate_match_keys"], 2)
+        self.assertEqual(conflicts["keys_with_conflicting_result_categories"], 1)
+        self.assertEqual(conflicts["keys_with_conflicting_winner_categories"], 1)
+        self.assertEqual(conflicts["keys_with_any_outcome_category_conflict"], 1)
+        self.assertEqual(conflicts["scope"],
+                         "category_level_only; distinct values inside redacted buckets are intentionally not compared")
+        self.assertEqual(result["summary_to_raw_winner_mapping"]["status"], "not_established")
+        encoded = json.dumps(result, sort_keys=True)
+        for secret in ("private-summary-duplicate", "private-summary-stable", "ally", "unknown", "other"):
             self.assertNotIn(secret, encoded)
 
     def test_conflicting_terminal_sides_fail_closed(self):
