@@ -355,4 +355,40 @@ assert.equal(combatMath.resolveCrit(100, false, 1.5), 100);
 assert.equal(combatMath.resolveCrit(100, true, 1.5), 150);
 assert.throws(() => combatMath.resolveCrit(Number.NaN, true, 1.5), /Invalid crit inputs/);
 
+
+// Five auxiliary secondary-damage/counter paths are outside the named
+// actor/target/exchange and resolution projections above. Keep them as
+// exchange-scoped raw observations until a source-linked mapping is proven.
+const AUXILIARY_SECONDARY_DAMAGE_FIELDS = [
+  'balanced_damage_base',
+  'counter_multiplier',
+  'splash_damage_base',
+  'splash_damage_input',
+  'splash_ratio'
+];
+for (const field of AUXILIARY_SECONDARY_DAMAGE_FIELDS) {
+  assert.equal(HISTORICAL_FIELDS.includes(field), false,
+    `${field} is outside the bounded 43-field attack/exchange projection`);
+  assert.equal(mappedFields.includes(field), false,
+    `${field} must not be silently promoted into a named R246 projection`);
+}
+const auxiliaryFormula = Object.fromEntries(
+  AUXILIARY_SECONDARY_DAMAGE_FIELDS.map((field, index) => [field, index + 1])
+);
+const auxiliaryBatch = extractLiveCombatStatObservationsResearch246(makePayload(auxiliaryFormula));
+assert.equal(auxiliaryBatch.attackObservations.length, 1);
+assert.deepEqual(auxiliaryBatch.attackObservations[0].formulaFieldsPresent,
+  AUXILIARY_SECONDARY_DAMAGE_FIELDS);
+assert.deepEqual(auxiliaryBatch.attackObservations[0].rawFormula, auxiliaryFormula);
+assert.deepEqual(auxiliaryBatch.attackObservations[0].exchange, {},
+  'candidate counter/splash leaves remain raw rather than inferred exchange fields');
+assert.deepEqual(auxiliaryBatch.attackObservations[0].resolution, {},
+  'candidate counter/splash leaves remain raw rather than inferred damage-resolution fields');
+const auxiliaryNonAttack = extractLiveCombatStatObservationsResearch246(
+  makePayload(auxiliaryFormula, 'status')
+);
+assert.equal(auxiliaryNonAttack.attackObservations.length, 0);
+assert.deepEqual(auxiliaryNonAttack.effectObservations[0].formula, auxiliaryFormula,
+  'the same unclassified leaves survive on non-attack events without attack semantics');
+
 console.log('R246 projection and canonical combat-math contracts passed; historical field observation remains distinct from model arithmetic');
