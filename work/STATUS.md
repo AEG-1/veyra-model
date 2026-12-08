@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `fd04465f8c4f17b5293e0fe7cc7d4a7f51ce283c`  
+**Snapshot base:** `main` at `8c977d08fbecf5ece0566df5fbbf06ca1c84babe`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -43,7 +43,11 @@
 - [PR #310](https://github.com/AEG-1/veyra-model/pull/310) integrated the 13-path Heal/Revive crosswalk and current-helper boundary tests as `35114d568b1906d5feda81deba54b7c03e7bb594`. All fields remain raw R246 observations; historical field-to-helper binding and numeric parity are unproven.
 - Exact-head Engine validation for the R244 field-state change [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation.
 
-- [PR #311](https://github.com/AEG-1/veyra-model/pull/311) integrated 11 shield/damage-application paths as `fd04465f8c4f17b5293e0fe7cc7d4a7f51ce283c`. The crosswalk separates generic aggregate shield from source-owned layers, keeps numeric historical `ignore_shield` separate from the boolean model option, and leaves historical source/priority mapping unresolved. Exact Engine run [#48004115513](https://github.com/AEG-1/veyra-model/actions/runs/48004115513) passed preflight, source integrity, builds, full smoke/equivalence (including Heal/Revive), and fail-closed release; historical verifier [#48004115558](https://github.com/AEG-1/veyra-model/actions/runs/48004115558) passed its five synthetic suites.\n\n### Current-client capture boundary
+- [PR #311](https://github.com/AEG-1/veyra-model/pull/311) integrated 11 shield/damage-application paths as `fd04465f8c4f17b5293e0fe7cc7d4a7f51ce283c`. The crosswalk separates generic aggregate shield from source-owned layers, keeps numeric historical `ignore_shield` separate from the boolean model option, and leaves historical source/priority mapping unresolved. Exact Engine run [#48004115513](https://github.com/AEG-1/veyra-model/actions/runs/48004115513) passed preflight, source integrity, builds, full smoke/equivalence (including Heal/Revive), and fail-closed release; historical verifier [#48004115558](https://github.com/AEG-1/veyra-model/actions/runs/48004115558) passed its five synthetic suites.
+- [PR #314](https://github.com/AEG-1/veyra-model/pull/314) integrated the shared current-viewer R553 seven-gate legality provider as `ce1ffee6a3fb4cbfd2c08ec909931723efeca960`. Headless and browser entrypoints share the provider; the browser host constructs it on explicit Start and rejects caller replacement. The complete page-specific native roster/ID mapping remains outstanding; `completeUserscript=false` and production submission stay locked. Exact Engine run [#48006016356](https://github.com/AEG-1/veyra-model/actions/runs/48006016356) passed 75-module integrity, deterministic builds, checksum/syntax, smoke/equivalence and fail-closed release validation.
+- [PR #312](https://github.com/AEG-1/veyra-model/pull/312) integrated the read-only pinned-asset HTML structural scanner and redaction tests as `8c977d08fbecf5ece0566df5fbbf06ca1c84babe`. The retained real-source report is predecessor-head artifact `16142366463` (one 6,486-byte JSON file only); the hardened scanner's manual run [#48004283331](https://github.com/AEG-1/veyra-model/actions/runs/48004283331) returned `release not found`, downloaded no source and produced no report. Treat this as reusable static-review tooling, not current authenticated page-state evidence.
+
+### Current-client capture boundary
 
 - [PR #282](https://github.com/AEG-1/veyra-model/pull/282) corrected the collector's unnecessary anonymous lobby-2xx prerequisite and merged as `ca29accc3d86e2bf12759c2aaeb88eb779208597`. The route, origin and write allowlists were not expanded.
 - The reviewed-main capture [run #47995253329](https://github.com/AEG-1/veyra-model/actions/runs/47995253329) then reached the same-origin `/signin.php` GET, which returned HTTP 403. Sanitized receipt `16139241414` records `authentication.attempted=false`, `signInPostsAllowed=0`, no form/controls, no page scripts or state responses, and no credentials read.
@@ -57,5 +61,8 @@ The privacy receipt continues to prohibit public raw-Parquet release while allow
 - **Turn/state/raw/misc and mechanics discovery:** [#252](https://github.com/AEG-1/veyra-model/issues/252), assigned to Replithater. Several bounded evidence increments are integrated; the broader mechanics/signature census remains open.
 - **Historical WPR readiness:** [#272](https://github.com/AEG-1/veyra-model/issues/272), assigned to Dusk. Current evidence remains no-fit and no qualification; candidate session grouping does not establish shared-root ancestry.
 - **Shared Actions/data reliability:** [#254](https://github.com/AEG-1/veyra-model/issues/254) is complete. The full match/log and WPR aggregate analysis ran within the existing 15-minute job cap; no partition/reducer redesign was needed.
+
+- **Browser product integration:** host-owned legal-provider construction is merged, but the page-specific native roster/ID bridge and installable userscript remain incomplete. The same-origin sign-in GET remains HTTP 403; do not repeat unchanged capture attempts or route around it.
+- **Sanitized static-source review:** the offline scanner is merged; its hardened real-source scan remains unavailable while the exact pinned release assets are absent. The predecessor artifact is not current-client capture evidence.
 
 Ownership and next unfulfilled work remain live in #148 and the canonical issues. No production submission or autonomous live action is authorized; the production release lock remains in place.
