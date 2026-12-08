@@ -73,6 +73,24 @@ for (const field of ['coreAttackUsed', 'rate']) {
 assert.equal(api.effects.manaShieldAmount(120, 0.25, undefined), 31,
   'an undefined optional flatBonus retains the default value of 1');
 
+const defaultActivationOwner = api.effects.makeCombatant({
+  id: 'mana-shield-default-flat-bonus',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  shield: 0,
+  class: 'Warrior'
+});
+const defaultActivation = api.effects.activateManaShield(
+  defaultActivationOwner, 120, 0.25, undefined
+);
+assert.equal(defaultActivation.status, 'activated');
+assert.equal(defaultActivation.grantAmount, 31);
+assert.equal(defaultActivationOwner.shield, 31);
+assert.deepEqual(defaultActivationOwner.manaShieldLayer, {
+  remaining: 31, grantedTotal: 31, turnsRemaining: 5
+});
+
 for (const field of ['coreAttackUsed', 'rate', 'flatBonus']) {
   for (const value of invalidManaShieldValues) {
     const args = { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 };
