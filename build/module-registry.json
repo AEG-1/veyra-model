@@ -361,15 +361,15 @@
       "id": "src/entry/headless_automator_entry.js",
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
-      "bytes": 145232,
-      "sha256": "a27b4670de25e13d9c8dddc0227a4b15983f069b5d4afc7f72c32b61034a94e9"
+      "bytes": 143351,
+      "sha256": "c58aec9d6a235edd4542dfb3189aefc72fc2ea9d9ea54285574ef272e1d5d4e5"
     },
     {
       "id": "src/entry/player_decision_kernel_r508.js",
       "oldId": null,
       "type": "js",
-      "bytes": 2034,
-      "sha256": "453d11a265997a527e7aa8f02e438ffdad2689e44f2cd2e9940ca7e3bfcb6d2b"
+      "bytes": 2304,
+      "sha256": "527792812d8c0249df3829d46fffb60164b49e10cb2c9240815cac4617596c57"
     },
     {
       "id": "src/runtime/r455_policy_binding_r508.js",
