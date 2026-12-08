@@ -346,7 +346,10 @@ try {
       'preAuthSignInRequestsBlocked',
       'preAuthSignInRedirectsBlocked',
       'preAuthNonLobbyNavigationsBlocked',
+      'otherWriteMethodsAllowed',
       'policyDeniedRequests',
+      'crossOriginRequestsDenied',
+      'crossOriginRedirectsDenied',
       'webSocketConnectionsBlocked',
       'mutationOrUnknownEndpointRequestsDenied',
       'redirectsInspected',
@@ -360,7 +363,12 @@ try {
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, webSocketConnectionsBlocked: '0' } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, mutationOrUnknownEndpointRequestsDenied: -1 } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, redirectsDenied: 0.5 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, requestsObserved: 0 } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, preAuthLobbyGets: 0 } }),
+    evidence => {
+      const { blockedNonReadRequests, ...withoutBlockedSummary } = evidence;
+      return withoutBlockedSummary;
+    },
     evidence => ({ ...evidence, blockedNonReadRequests: [{ request: 'POST /pvp_battle_action.php', count: 1 }] }),
     evidence => ({ ...evidence, blockedNonReadRequests: [{ request: 'POST non_read_method', count: 1 }] }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, blockedRequestCount: 1 } }),
