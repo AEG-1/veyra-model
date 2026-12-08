@@ -95,6 +95,40 @@ assert.equal(oneTargetFeatures.targetCount, 1,
   'a singular candidate target contributes one target to the learned feature vector');
 assert.equal(oneTargetFeatures.targetIndex, 1,
   'a structural single target retains its one-based target slot feature');
+
+const rosterLifeObservation = {
+  perspective: { actorRef: 'self:1' },
+  units: [
+    { ...featureObservation.units[0], public: { ...featureObservation.units[0].public, alive: true } },
+    { ref: 'self:2', side: 'self', public: { alive: false } },
+    { ref: 'opponent:1', side: 'opponent', public: { alive: false } }
+  ]
+};
+const rosterLifeFeatures = api.policy.buildFeatures(rosterLifeObservation, {
+  kind: 'attack', skill: 'Slash', target: 'opponent:1'
+});
+assert.equal(rosterLifeFeatures.ownLivingFraction, 0.5,
+  'an explicit false remains a known defeated state in the own living fraction');
+assert.equal(rosterLifeFeatures.opponentLivingFraction, 0,
+  'an explicit false remains a known defeated state in the opponent living fraction');
+
+for (const [label, mutate, expectedState] of [
+  ['absent', unit => { delete unit.public.alive; }, 'missing'],
+  ['null', unit => { unit.public.alive = null; }, 'explicit_null'],
+  ['malformed', unit => { unit.public.alive = 'false'; }, 'malformed']
+]) {
+  const units = rosterLifeObservation.units.map(unit => ({
+    ...unit, public: { ...unit.public }
+  }));
+  mutate(units[1]);
+  assert.throws(() => api.policy.buildFeatures({
+    ...rosterLifeObservation, units
+  }, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
+  error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+    && error.unknownInputs.some(row => row.field === 'unitAlive'
+      && row.index === 1 && row.state === expectedState),
+  `unknown ${label} life state must not be treated as defeated`);
+}
 const twoTargetFeatures = api.policy.buildFeatures(featureObservation, {
   kind: 'attack', skill: 'Slash', targets: ['opponent:1', 'opponent:2']
 });
