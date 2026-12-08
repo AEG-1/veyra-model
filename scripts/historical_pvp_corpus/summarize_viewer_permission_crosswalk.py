@@ -20,13 +20,6 @@ RAW_PARQUET_SHA256 = "766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a
 RAW_PARQUET_BYTES = 25_628_590
 RAW_ROWS = 42_296
 EXPECTED_CONTEXT_ROWS = {"player": 56, "spectator": 42_240}
-RAW_COLUMNS = [
-    "d.state.viewer.is_spectator",
-    "d.state.viewer.is_party_leader",
-    "d.state.viewer.can_act",
-    "d.state.viewer.can_toggle_auto",
-    "d.state.viewer.side",
-]
 SIDE_LABELS = {"ally", "enemy", "spectator"}
 EXPECTED_STATES = {
     "player": {
@@ -218,8 +211,23 @@ def _iter_raw_records(raw_path: Path) -> Iterator[dict[str, Any]]:
     parquet = pq.ParquetFile(raw_path)
     if parquet.metadata.num_rows != RAW_ROWS:
         raise ValueError("raw Parquet row count mismatch")
-    for batch in parquet.iter_batches(batch_size=1024, columns=RAW_COLUMNS):
-        yield from batch.to_pylist()
+    if "original_json" not in parquet.schema_arrow.names:
+        raise ValueError("raw Parquet original_json column is missing")
+    seen = 0
+    for batch in parquet.iter_batches(batch_size=1024, columns=["original_json"]):
+        for raw_json in batch.column(0).to_pylist():
+            if not isinstance(raw_json, str):
+                raise ValueError("raw Parquet source row is not a string")
+            try:
+                record = json.loads(raw_json)
+            except json.JSONDecodeError as error:
+                raise ValueError("raw Parquet source row is invalid JSON") from error
+            if not isinstance(record, dict):
+                raise ValueError("raw Parquet source row is not an object")
+            seen += 1
+            yield record
+    if seen != RAW_ROWS:
+        raise ValueError("raw Parquet iterated row count mismatch")
 
 
 def build_report(source_dir: Path, coverage_dir: Path) -> dict[str, Any]:
