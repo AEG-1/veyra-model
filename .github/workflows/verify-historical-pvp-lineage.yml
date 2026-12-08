@@ -19,7 +19,7 @@ on:
       - tests/test_historical_pvp_privacy.py
       - tests/test_historical_pvp_source_review.py
       - tests/test_historical_pvp_formula_path_crosswalk.py
-      - tests/test_historical_pvp_target_result_crosswalk.py
+      - tests/test_historical_pvp_target_result_crosswalk.py tests/test_historical_pvp_viewer_permissions.py scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
  tests/test_historical_pvp_viewer_permissions.py scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
       - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
       - tests/test_historical_pvp_viewer_permissions.py
@@ -147,12 +147,7 @@ jobs:
       - name: Install pinned Parquet reader
         run: python -m pip install --disable-pip-version-check pyarrow==18.1.0
       - name: Validate identities and compute same-row viewer cross-tab
-        run: |
-          mkdir -p "$REPORT_DIR"
-          python scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py \\
-            --source-dir "$SOURCE_DIR" \\
-            --coverage-dir "$COVERAGE_DIR" \\
-            --output "$REPORT_DIR/viewer-permission-cross-tab.json"
+        run: python scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py --source-dir "$SOURCE_DIR" --coverage-dir "$COVERAGE_DIR" --output "$REPORT_DIR/viewer-permission-cross-tab.json"
       - name: Upload only the minimized aggregate report
         uses: actions/upload-artifact@v4
         with:
