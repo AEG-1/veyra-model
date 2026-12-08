@@ -163,9 +163,10 @@ const chooserResult = api.policy.chooseStrategicMove({
   luckSamples: 0
 });
 assert.ok(chooserResult && typeof chooserResult === 'object');
-assert.equal(chooserResult.selectedAction.skill.name, 'Heal');
-assert.equal(chooserResult.candidateValues.length, 1);
-assert.equal(Number.isFinite(chooserResult.candidateValues[0].score), true,
+assert.equal(chooserResult.chosenAction.skillName, 'Heal');
+assert.equal(chooserResult.rankedActions.length, 1);
+assert.equal(chooserResult.chosenDecisionBasis, 'engine_self_play_action_value_model');
+assert.equal(Number.isFinite(chooserResult.chosenScore), true,
   'the public chooser must complete learned scoring through its one-object feature-provider callback');
 
 console.log('browser decision kernel smoke passed; R455 feature knownness is fail-closed; no Node built-ins; production remains locked');
