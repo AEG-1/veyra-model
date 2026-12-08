@@ -207,8 +207,8 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   });
   const isPartyMatch = teamCounts.some(count => count > 1);
   const partyLeaderValue = viewer.is_party_leader;
-  // A team actor requires the exact server boolean; numeric/string truthy
-  // encodings are ambiguous and cannot authorize a shared actor action.
+  // Retain exact party-leadership evidence for team-wide controls and
+  // diagnostics. It does not gate this account's own fresh character turn.
   const isPartyLeader = typeof partyLeaderValue === 'boolean' ? partyLeaderValue : null;
   const partyLeadershipStatus = !isPartyMatch ? 'not_required_1v1'
     : isPartyLeader === true ? 'verified_match_leader'
@@ -223,21 +223,16 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
   if (me.alive === false) reasons.push('viewer_not_alive');
   else if (me.alive !== true) reasons.push('viewer_alive_state_unavailable');
-  // In team matches the account must be the match/party leader to control the
-  // shared team actor. This is separate from page-control and autoplay UI flags.
-  if (isPartyMatch && isPartyLeader === false) reasons.push('not_match_leader');
-  else if (isPartyMatch && isPartyLeader !== true) reasons.push('match_leader_status_unavailable');
+  // Party leadership and the specific server permission are required by
+  // team-wide controls only; they do not restrict a personal own-turn action.
   // viewer.can_act and match.auto_play remain diagnostics, not authority gates:
   // the spectator/client view can omit or misreport client-side autoplay state.
   // The action endpoint decides whether the constructed action is accepted.
   if (expectedTurnNo != null && turnNo !== finiteInteger(expectedTurnNo, 'expectedTurnNo', 0)) {
     reasons.push('turn_number_changed');
   }
-  const message = reasons.includes('not_match_leader')
-    ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
-    : reasons.includes('match_leader_status_unavailable')
-      ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
-      : reasons.length > 0 ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null;
+  const message = reasons.length > 0
+    ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null;
   return {
     eligible: reasons.length === 0,
     reasons,
@@ -245,7 +240,7 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     isPartyMatch,
     isPartyLeader,
     partyLeadershipStatus,
-    actionAuthority: 'live_account_turn_identity_plus_party_leader_for_team_matches_plus_action_endpoint_response',
+    actionAuthority: 'live_account_turn_identity_plus_action_endpoint_response',
     turnNo,
     turnKey,
     myBattleSide,
