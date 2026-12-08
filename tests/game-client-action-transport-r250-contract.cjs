@@ -101,6 +101,66 @@ async function main() {
   // The actual request builder uses the validated response identity, not an
   // unrelated caller-provided value.
   const request = buildRequest();
+
+  // A GET can return rows after its request cursor. Preserve the original GET
+  // cursor for reconciliation while retaining the newest log ID for the POST.
+  const responseWithNewLogs = battlePayload({
+    last_log_id: 14,
+    new_logs: [{ id: 13 }, { id: 14 }]
+  });
+  const cursorPair = R245.resolveSubmissionCursorPairResearch245({
+    payload: responseWithNewLogs,
+    sinceLogId: 12
+  });
+  assert.deepEqual(cursorPair, { sinceLogId: 12, lastLogId: 14 });
+  const responseBatchEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    responseWithNewLogs, { matchId: 7001, sinceLogId: cursorPair.sinceLogId }
+  );
+  assert.equal(responseBatchEvidence.cursor.sinceLogId, 12);
+  assert.equal(responseBatchEvidence.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(R245.resolveSubmissionCursorPairResearch245({
+    payload: responseWithNewLogs
+  }).sinceLogId, 14,
+  'legacy/direct callers without a distinct GET cursor retain the last-log fallback');
+
+  // Verify that the runner itself uses the cursor-pair helper and forwards both
+  // values to submit. The production lock intentionally prevents executing
+  // transport.submit in this test; do not bypass it just to capture arguments.
+  const runnerSource = R245.runGameClientEngineTurnResearch245.toString();
+  assert.ok(runnerSource.includes('resolveSubmissionCursorPairResearch245({'),
+    'the one-turn runner must use the tested cursor-pair resolver');
+  assert.ok(runnerSource.includes('payload, sinceLogId, lastLogId'),
+    'the runner must resolve the original GET cursor alongside the POST cursor');
+  assert.ok(runnerSource.includes('sinceLogId: submissionCursors.sinceLogId'),
+    'the original GET cursor must be forwarded to the transport boundary');
+  assert.ok(runnerSource.includes('lastLogId: submissionCursors.lastLogId'),
+    'the POST cursor must remain distinct and unchanged');
+  assert.ok(
+    runnerSource.indexOf('if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled)')
+      < runnerSource.indexOf('transport.submit({'),
+    'the hard release lock must remain ahead of any transport submission');
+
+  const cursorBoundLedger = R459.createSubmissionLedgerR459();
+  cursorBoundLedger.markUnknown('7001', 4, 12);
+  assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: responseBatchEvidence.cursor
+  }), null, 'the original GET cursor can reconcile the previously ambiguous outcome');
+  assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
+    responseWithNewLogs, { matchId: 7001, sinceLogId: 14 }
+  ), error => error && error.code === 'R246_LOG_ORDER_INVALID',
+  'the response-end cursor cannot reclassify already-returned rows as a fresh batch');
+  const wrongResponseEndCursor = {
+    ...responseBatchEvidence.cursor,
+    sinceLogId: 14,
+    expectedLogCount: 0
+  };
+  const wrongCursorLedger = R459.createSubmissionLedgerR459();
+  wrongCursorLedger.markUnknown('7001', 4, 12);
+  assert.equal(wrongCursorLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: wrongResponseEndCursor
+  }), 'reconciliation_blocked',
+  'even a zero-length response-end cursor cannot masquerade as proof from the original GET cursor');
+
   assert.equal(request.matchId, '7001');
   assert.equal(request.skillId, 'live-skill-0');
   assert.equal(request.targetKey, 'enemy:1');

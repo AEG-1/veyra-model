@@ -499,7 +499,7 @@ function createGameClientActionTransportResearch245({
   }
 
   async function submit({ payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
-    nativeIdToBattleKey, matchId, lastLogId = null, expectedTurnNo = null } = {}) {
+    nativeIdToBattleKey, matchId, sinceLogId = null, lastLogId = null, expectedTurnNo = null } = {}) {
     if (!killSwitch || killSwitch.allowsSubmission() !== true) {
       const error = productionSubmissionDisabledError();
       error.interlockCode = 'R459_KILL_SWITCH_ENGAGED';
@@ -511,13 +511,14 @@ function createGameClientActionTransportResearch245({
     if (!turn.eligible) {
       return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
     }
+    const submissionCursors = resolveSubmissionCursorPairResearch245({ payload, sinceLogId, lastLogId });
     const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
       matchId: turn.matchIdentity.matchId,
-      sinceLogId: lastLogId
+      sinceLogId: submissionCursors.sinceLogId
     });
     const request = buildGameClientUseSkillRequestResearch245({
       payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
-      nativeIdToBattleKey, matchId, lastLogId
+      nativeIdToBattleKey, matchId, lastLogId: submissionCursors.lastLogId
     });
     const matchKey = request.matchId;
     const blockedStatus = submissionLedger.blockStatus(matchKey, turn.turnNo, cursorEvidence);
@@ -735,6 +736,19 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
 }
 
 /**
+ * Keep the state-read cursor distinct from the POST cursor. A GET response can
+ * contain new_logs after sinceLogId, so payload.last_log_id (the action request
+ * cursor) must not replace the original cursor used to assess this response.
+ */
+function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, lastLogId = null } = {}) {
+  const requestLastLogId = lastLogId ?? payload?.last_log_id ?? 0;
+  return Object.freeze({
+    sinceLogId: sinceLogId ?? requestLastLogId,
+    lastLogId: requestLastLogId
+  });
+}
+
+/**
  * One-turn orchestration boundary: wait for the page's own manual turn,
  * obtain the full simulator roster/ID bridge from a caller-owned adapter,
  * enumerate with the current native seven-gate provider, rank with the
@@ -948,6 +962,9 @@ async function runGameClientEngineTurnResearch245({
       decision
     };
   }
+  const submissionCursors = resolveSubmissionCursorPairResearch245({
+    payload, sinceLogId, lastLogId
+  });
   const submission = await transport.submit({
     payload,
     action: candidateAction,
@@ -957,7 +974,8 @@ async function runGameClientEngineTurnResearch245({
     actorBattleKey,
     nativeIdToBattleKey,
     matchId: matchIdentity.matchId,
-    lastLogId: lastLogId ?? payload.last_log_id ?? 0,
+    sinceLogId: submissionCursors.sinceLogId,
+    lastLogId: submissionCursors.lastLogId,
     expectedTurnNo: turn.turnNo
   });
   return {
@@ -1126,6 +1144,7 @@ module.exports = {
   currentManualTurn,
   resolveGameClientResponseMatchIdentityResearch250,
   requireContiguousResponseLogCursorResearch245,
+  resolveSubmissionCursorPairResearch245,
   observedSkillTokenCost,
   observedSkillResourceCost,
   strictObservedNonNegativeInteger,
