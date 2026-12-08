@@ -352,12 +352,13 @@ const wprModel = WprLearning.trainWpr({
   policyVersion: wprPolicy.version, policyId: wprPolicy.id,
   policyConfigSha256: wprPolicy.configSha256, epochs: 100
 });
-function makeCalibration(trainingClusters) {
+function makeCalibration(trainingClusters, trainingInitialStateHashes = ['b'.repeat(64)]) {
   const body = {
     kind: 'cluster_cross_fitted_identity_fallback',
     version: 1,
     foldCount: 2,
     trainingClusters,
+    trainingInitialStateHashes,
     outOfFoldCount: 36,
     outOfFoldSha256: WprLearning.digest({ fixture: 'cross-fitted-out-of-fold' }),
     fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
@@ -412,6 +413,24 @@ assert.throws(
   () => WprPipeline.validateWprCalibrationArtifact(makeCalibration([
     'wpr-calibration:duplicate', 'wpr-calibration:duplicate'
   ])),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+);
+
+const exactRootOverlap = makeCalibration(
+  ['wpr-calibration:root:0', 'wpr-calibration:root:1'],
+  [wprEvaluationRollouts[0].initialStateSha256]
+);
+assert.throws(
+  () => WprPipeline.evaluateCalibratedWpr({
+    model: wprModel, calibration: exactRootOverlap, rollouts: wprEvaluationRollouts
+  }),
+  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.overlapRootHashCount === 1
+);
+assert.throws(
+  () => WprPipeline.validateWprCalibrationArtifact(makeCalibration(
+    ['wpr-calibration:root:0', 'wpr-calibration:root:1'],
+    ['c'.repeat(64), 'c'.repeat(64)]
+  )),
   error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
 );
 
