@@ -553,7 +553,7 @@ export function redirectTargetDecision(currentUrl, status, location, method, aut
   if (target.origin !== allowedOrigin) {
     return { allow: false, reason: 'cross_origin_redirect' };
   }
-  if (blockSignInRedirects === true && [SIGN_IN_PATH, '/login.php'].includes(target.pathname)) {
+  if (blockSignInRedirects === true && [SIGN_IN_PATH, '/login.php'].includes(target.pathname.toLowerCase())) {
     return { allow: false, reason: 'sign_in_redirect_blocked' };
   }
   if (target.pathname === BATTLE_PATH && allowBattlePage !== true) {
@@ -650,9 +650,10 @@ export function validateWorkflowGate(workflowText) {
       /^  [A-Za-z0-9_-]+:$/.test(line)
     )
     : [];
-  const noOtherTriggers = eventDeclarations.length === 2 &&
+  const noOtherTriggers = eventDeclarations.length === 3 &&
     eventDeclarations[0] === '  push:' &&
-    eventDeclarations[1] === '  workflow_dispatch:';
+    eventDeclarations[1] === '  pull_request:' &&
+    eventDeclarations[2] === '  workflow_dispatch:';
   const dispatchBlock = dispatchIndex >= 0 && permissionsIndex > dispatchIndex
     ? lines.slice(dispatchIndex, permissionsIndex).join('\n')
     : '';
@@ -663,6 +664,29 @@ export function validateWorkflowGate(workflowText) {
   const expectedAuthorizedMainGate =
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
   const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
+  const pullRequestIndex = lines.indexOf('  pull_request:');
+  const pullRequestBlock = pullRequestIndex >= 0 && dispatchIndex > pullRequestIndex
+    ? lines.slice(pullRequestIndex, dispatchIndex)
+    : [];
+  const expectedPullRequestBlock = [
+    '  pull_request:',
+    '    branches: [main]',
+    '    paths:',
+    '      - .github/workflows/phase1-readonly-client-capture.yml',
+    '      - scripts/phase1/readonly-game-client-capture.mjs'
+  ];
+  const pullRequestPathsScoped = pullRequestBlock.length === expectedPullRequestBlock.length &&
+    pullRequestBlock.every((line, index) => line === expectedPullRequestBlock[index]);
+  const captureSafetyIndex = lines.indexOf('  capture-safety:');
+  const captureJobIndex = lines.indexOf('  readonly-capture:');
+  const captureSafetyBlock = captureSafetyIndex >= 0 && captureJobIndex > captureSafetyIndex
+    ? lines.slice(captureSafetyIndex, captureJobIndex).join('\\n')
+    : '';
+  const noCredentialsInSafetyJob = !captureSafetyBlock.includes('secrets.') &&
+    !captureSafetyBlock.includes('DEMONICSCANS_LOGIN_USER') &&
+    !captureSafetyBlock.includes('DEMONICSCANS_LOGIN_PASSWORD');
+  const pullRequestSafetyOnly = pullRequestPathsScoped && noCredentialsInSafetyJob &&
+    authorizedMainGate;
   const noActorGate = !captureJobGate.includes('github.actor') &&
     !captureJobGate.includes('github.triggering_actor');
   const noRunAttemptGate = !captureJobGate.includes('run_attempt');
@@ -688,7 +712,7 @@ export function validateWorkflowGate(workflowText) {
     lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
     allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      dispatchHasNoInputs && authorizedMainGate && noActorGate &&
+      dispatchHasNoInputs && authorizedMainGate && pullRequestSafetyOnly && noActorGate &&
       noRunAttemptGate && noBattlePageOptIn && battlePageAlwaysEnabled &&
       noActionsHistoryLedger && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
@@ -698,6 +722,7 @@ export function validateWorkflowGate(workflowText) {
     noOtherTriggers,
     dispatchHasNoInputs,
     authorizedMainGate,
+    pullRequestSafetyOnly,
     noActorGate,
     noRunAttemptGate,
     noBattlePageOptIn,
@@ -1563,6 +1588,7 @@ async function runSelfTest() {
   assert.equal(workflowGate.manualFallback, true);
   assert.equal(workflowGate.noOtherTriggers, true);
   assert.equal(workflowGate.authorizedMainGate, true);
+  assert.equal(workflowGate.pullRequestSafetyOnly, true);
   assert.equal(workflowGate.noActionsHistoryLedger, true);
 
   assert.equal(workflowGate.dispatchHasNoInputs, true);
@@ -2071,7 +2097,7 @@ async function runCapture() {
       requestTrace.requestsObserved += 1;
 
       if (preAuthLobbyProbeActive && requestUrl.origin === ORIGIN
-          && [SIGN_IN_PATH, '/login.php'].includes(requestUrl.pathname)) {
+          && [SIGN_IN_PATH, '/login.php'].includes(requestUrl.pathname.toLowerCase())) {
         requestTrace.preAuthSignInRequestsBlocked += 1;
         if (method !== 'GET' && method !== 'HEAD') requestTrace.otherWriteMethodsAllowed += 0;
         blocked.push({ method, reason: 'pre_auth_sign_in_route_blocked' });
