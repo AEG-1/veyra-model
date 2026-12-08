@@ -88,7 +88,32 @@ function makeCombatant({ id, side, maxHP, hp = maxHP, shield = 0, resource, reso
 // cap, matching capture-ledger components. `dealt` is HP removed before a
 // resurrection, while `hpDelta` reports the final net state change. This keeps
 // overkill and Miracle Thread visible instead of collapsing them into one value.
-function applyDamage(target, amount, { ignoreShield = false, source = 'unknown', tag = 'damage' } = {}) {
+function readIgnoreShieldOption(options, fail) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
+      'Damage options must be an object with an optional own boolean ignoreShield flag');
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(options, 'ignoreShield');
+  if (!descriptor && 'ignoreShield' in options) {
+    fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
+      'ignoreShield must be an own boolean option; inherited bypass flags are not accepted');
+  }
+  if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || typeof descriptor.value !== 'boolean')) {
+    fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
+      'ignoreShield must be an own boolean option when supplied');
+  }
+  return descriptor ? descriptor.value : false;
+}
+
+function applyDamage(target, amount, options = {}) {
+  const failDamageOptions = (code, message) => {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+  };
+  const ignoreShield = readIgnoreShieldOption(options, failDamageOptions);
+  const { source = 'unknown', tag = 'damage' } = options;
   assertRealCombatantTarget(target, 'damage');
   if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Damage must be finite and non-negative');
   if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
@@ -390,6 +415,12 @@ function applyLoggedDamage(target, options = {}) {
       'Logged damage requires an explicit damageInput or complete blocked/dealt pair');
   }
 
+  const failDamageOptions = (code, message) => {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+  };
+  const ignoreShield = readIgnoreShieldOption(options, failDamageOptions);
   const owns = key => Object.prototype.hasOwnProperty.call(options, key);
   const hasDamageInput = owns('damageInput');
   const hasBlocked = owns('blocked');
@@ -404,7 +435,6 @@ function applyLoggedDamage(target, options = {}) {
     damageInput,
     blocked,
     dealt,
-    ignoreShield = false,
     source = 'logged-effect',
     tag = 'logged'
   } = options;
@@ -417,6 +447,10 @@ function applyLoggedDamage(target, options = {}) {
     return applyDamage(target, damageInput, { ignoreShield, source, tag });
   }
 
+  if (hasPairInput && ignoreShield) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS',
+      'ignoreShield cannot be combined with a blocked/dealt pair representation');
+  }
   if (!hasBlocked || !hasDealt) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
       'Logged damage requires both explicit blocked and dealt amounts');
