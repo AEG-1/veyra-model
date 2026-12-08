@@ -73,9 +73,7 @@ The A–F capability sections and final acceptance checklist remain required out
 **A1. Current-client evidence (bounded to the approved workflow)**
 - Use only the behavior and permission controls already present in `.github/workflows/phase1-readonly-client-capture.yml` on protected `main`. Reuse its existing secret references; never expose secret values.
 - The standard authenticated scope is both the lobby and battle page. Any team contributor with repository write access may dispatch the credentialed workflow from reviewed `main`; do not add a user allowlist, actor/triggering-actor equality gate, first-attempt-only restriction, separate battle-page opt-in or per-run owner approval. Keep the workflow pinned to `main`; GitHub's normal repository write access and protected-main review/checks remain the dispatch boundary.
-- Permit one validated same-origin sign-in POST; after authentication, allow only same-origin GET/HEAD. Keep gameplay actions, unknown/mutation endpoints, cross-origin requests/redirects and account/team-setting changes blocked.
-- Keep output within the minimized receipt: bounded external-script fingerprints (asset count/size caps, SHA-256, byte size, content type and safe static signals) plus sanitized read-only state/API response shapes. Do not retain raw JavaScript bodies, authenticated HTML, raw state values, request/response headers, cookies, CSRF material, HAR, screenshots or credential/session values.
-- The recorded no-form/403 attempts are pre-auth diagnostics, not current-client source or state-shape evidence. Do not repeat the unchanged sign-in request or edit one selector/line at a time to force another live run. Re-run capture only after a materially changed, still-authorized input/source condition makes new evidence plausible; local self-tests must pass first and capture changes must be batched.
+- 
 - A capture blocker delays only claims that require current external-client evidence. It does not block existing-Parquet analysis, work on the maintained Engine, offline adapter/contract tests or WPR/data-baseline work.
 
 **A2. Historical corpus research**
