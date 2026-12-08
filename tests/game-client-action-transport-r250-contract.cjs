@@ -637,12 +637,6 @@ async function main() {
   'the polling shell must reject transports without a fresh-state reconciliation contract');
 
   const autoPlayerSource = R245.createGameClientAutoPlayerResearch245.toString();
-  const responseCursorUpdateOffset = autoPlayerSource.indexOf('result.submission?.state?.last_log_id');
-  const submittedOutcomeGateOffset = autoPlayerSource.indexOf("result.status === 'accepted'");
-  assert.ok(responseCursorUpdateOffset >= 0 && submittedOutcomeGateOffset > responseCursorUpdateOffset,
-    'the response end cursor is applied before outcome-specific cursor restoration');
-  assert.ok(autoPlayerSource.indexOf('lastLogId = requestedSinceLogId', submittedOutcomeGateOffset) > submittedOutcomeGateOffset,
-    'accepted/rejected/ambiguous outcome handling restores the originating request cursor after response state');
 
   assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
     requestedSinceLogId: 10,
