@@ -361,8 +361,8 @@
       "id": "src/entry/player_decision_kernel_r508.js",
       "oldId": null,
       "type": "js",
-      "bytes": 2304,
-      "sha256": "527792812d8c0249df3829d46fffb60164b49e10cb2c9240815cac4617596c57"
+      "bytes": 2530,
+      "sha256": "3abffea7ae95a35fcf424d45d8e6526337500f3ec47c301bab2c293ca98e6e7f"
     },
     {
       "id": "src/runtime/r455_policy_binding_r508.js",
