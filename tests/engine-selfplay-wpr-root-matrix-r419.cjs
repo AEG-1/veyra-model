@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
+global.nativeRequire = require;
 global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
