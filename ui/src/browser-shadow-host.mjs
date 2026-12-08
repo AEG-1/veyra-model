@@ -233,6 +233,15 @@ export function createVeyraBrowserShadowHost({
       ? value : fallback;
   }
 
+  // Runtime errors can originate in the page-supplied Engine input provider.
+  // Forward only bounded symbolic codes from maintained internal contracts;
+  // arbitrary caller-provided strings may contain account IDs, URLs or tokens.
+  function safeRuntimeErrorCode(value) {
+    return typeof value === 'string'
+        && /^(?:VEYRA_BROWSER|GAME_CLIENT|R245)_[A-Z0-9_]{1,72}$/.test(value)
+      ? value : 'VEYRA_BROWSER_RUNTIME_ERROR';
+  }
+
   const TURN_REASON_CODES = new Set([
     'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
@@ -315,7 +324,7 @@ export function createVeyraBrowserShadowHost({
   }
 
   function reportError(error) {
-    const summary = Object.freeze({ code: error?.code || 'VEYRA_BROWSER_RUNTIME_ERROR' });
+    const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
