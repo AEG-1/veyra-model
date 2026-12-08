@@ -91,6 +91,40 @@ function explicitRequestLogCursorResearch245(value) {
   return Number(value);
 }
 
+const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES = new Set([
+  'outcome_unknown_requires_fresh_state',
+  'already_accepted_this_turn',
+  'server_rejected_this_turn',
+  'reconciliation_blocked'
+]);
+const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = new Set([
+  ...AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES,
+  'accepted',
+  'ambiguous',
+  'rejected',
+  'already_pending'
+]);
+
+function resolveGameClientAutoPlayerCursorResearch245({
+  requestedSinceLogId,
+  currentLastLogId,
+  submissionLastLogId = null,
+  status = null,
+  reconciliation = null
+} = {}) {
+  const requestedCursor = explicitRequestLogCursorResearch245(requestedSinceLogId);
+  const currentCursor = currentLastLogId == null
+    ? requestedCursor : explicitRequestLogCursorResearch245(currentLastLogId);
+  if (AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES.has(status)) {
+    const expectedCursor = reconciliation?.expectedSinceLogId;
+    return Number.isSafeInteger(expectedCursor) && expectedCursor >= 0
+      ? expectedCursor : requestedCursor;
+  }
+  if (AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES.has(status)) return requestedCursor;
+  if (submissionLastLogId == null) return currentCursor;
+  return Math.max(currentCursor, explicitRequestLogCursorResearch245(submissionLastLogId));
+}
+
 function strictObservedNonNegativeInteger(value, path) {
   const number = typeof value === 'number'
     ? value
@@ -1116,9 +1150,12 @@ function createGameClientAutoPlayerResearch245({
         // uncertain POST. Keep polling from that exact cursor until the ledger
         // can prove advancement; advancing to this response's end cursor here
         // would make the required reconciliation evidence impossible to match.
-        const reconciliationCursor = reconciliation?.expectedSinceLogId;
-        lastLogId = Number.isSafeInteger(reconciliationCursor) && reconciliationCursor >= 0
-          ? reconciliationCursor : requestedSinceLogId;
+        lastLogId = resolveGameClientAutoPlayerCursorResearch245({
+          requestedSinceLogId,
+          currentLastLogId: lastLogId,
+          status: reconciliationStatus,
+          reconciliation
+        });
         const result = {
           status: reconciliationStatus,
           matchId: String(resolvedMatchId),
@@ -1141,9 +1178,12 @@ function createGameClientAutoPlayerResearch245({
       });
       lastResult = result;
       lastError = null;
-      if (result.submission?.state?.last_log_id != null) {
-        lastLogId = Math.max(lastLogId, finiteInteger(result.submission.state.last_log_id, 'response.last_log_id', 0));
-      }
+      lastLogId = resolveGameClientAutoPlayerCursorResearch245({
+        requestedSinceLogId,
+        currentLastLogId: lastLogId,
+        submissionLastLogId: result.submission?.state?.last_log_id,
+        status: result.status
+      });
       if (result.status === 'accepted' || result.status === 'ambiguous' || result.status === 'rejected'
           || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
@@ -1151,13 +1191,9 @@ function createGameClientAutoPlayerResearch245({
           || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only') {
         // A shadow decision is intentionally one observation per viewer turn;
         // do not recompute it every poll unless retryCurrentTurn() is explicit.
+        // The cursor policy above preserves the original request cursor for
+        // submitted outcomes until R459 confirms fresh-state reconciliation.
         blockedTurnNo = turnNo;
-        if (result.status !== 'shadow_only') {
-          // R459 records outcomes against the request's original since_log_id.
-          // Repeat that same read cursor so a later turn can reconcile the
-          // accepted/rejected/ambiguous outcome using exact-bound evidence.
-          lastLogId = requestedSinceLogId;
-        }
       }
       try { onResult(result); } catch (_) { /* observer errors must not break the action loop */ }
     } catch (error) {
@@ -1225,6 +1261,7 @@ module.exports = {
   resolveGameClientResponseMatchIdentityResearch250,
   requireContiguousResponseLogCursorResearch245,
   resolveSubmissionCursorPairResearch245,
+  resolveGameClientAutoPlayerCursorResearch245,
   observedSkillTokenCost,
   observedSkillResourceCost,
   strictObservedNonNegativeInteger,
