@@ -355,14 +355,14 @@
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
       "bytes": 143351,
-      "sha256": "19112e104cd3ec6a2b393ad8942e3c2acdcdcc32ad35f4c4d106e357d39f897a"
+      "sha256": "c58aec9d6a235edd4542dfb3189aefc72fc2ea9d9ea54285574ef272e1d5d4e5"
     },
     {
       "id": "src/entry/player_decision_kernel_r508.js",
       "oldId": null,
       "type": "js",
       "bytes": 2304,
-      "sha256": "563105eee1feb0c268e608856243b5efddf77748aa2bd2092e56597f8f9ce0b0"
+      "sha256": "527792812d8c0249df3829d46fffb60164b49e10cb2c9240815cac4617596c57"
     },
     {
       "id": "src/runtime/r455_policy_binding_r508.js",
@@ -532,7 +532,7 @@
       "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
       "type": "js",
       "bytes": 3787,
-      "sha256": "fa19ecbbc14078a8c56aa55839b2798f3b60af9f1b65c7f1546c94f53fae2caa"
+      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
     }
   ],
   "modularization": {
