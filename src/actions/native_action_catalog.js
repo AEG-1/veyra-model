@@ -1532,9 +1532,23 @@ function createNativeLegalActionProvider({
           || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
           || unit.alive !== (unit.hp > 0));
         if (invalidLifeState.length) {
-          fail('STRATEGY_REVIVE_TARGET_STATE_INCOMPLETE',
-            `Revive requires explicit consistent alive/HP state for every same-side unit: ${invalidLifeState.map(unit => unit.id).join(', ')}`,
-            { targetIds: invalidLifeState.map(unit => String(unit.id)) });
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: 'revive_target_life_state_unknown',
+            reason: 'Revive candidate completeness cannot be established because one or more same-side combatants have absent, null, or inconsistent life/HP state; independently validated sibling actions remain available',
+            unresolvedInputs: ['sameSideRoster.alive', 'sameSideRoster.hp'],
+            legalActionCount: 0,
+            targetCandidateCount: 0,
+            targetCandidateCountKnown: false,
+            evidence: {
+              policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+              requiredState: 'every non-vacant same-side combatant must have explicit boolean alive and finite nonnegative numeric hp with alive === (hp > 0)'
+            },
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+            } } : {})
+          });
+          continue;
         }
         const deadAllies = sameSideRoster.filter(unit => unit.alive === false && unit.hp === 0);
         const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
@@ -1543,9 +1557,32 @@ function createNativeLegalActionProvider({
           || (unit.reviveShieldAmount != null && (typeof unit.reviveShieldAmount !== 'number'
             || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0)));
         if (invalidDeadTargetState.length) {
-          fail('STRATEGY_REVIVE_TARGET_STATE_INCOMPLETE',
-            `Revive requires explicit maxHP/shield state for every defeated same-side target: ${invalidDeadTargetState.map(unit => unit.id).join(', ')}`,
-            { targetIds: invalidDeadTargetState.map(unit => String(unit.id)) });
+          const unresolvedInputs = [
+            ...(deadAllies.some(unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0)
+              ? ['sameSideRoster.maxHP'] : []),
+            ...(deadAllies.some(unit => typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0)
+              ? ['sameSideRoster.shield'] : []),
+            ...(deadAllies.some(unit => unit.reviveShieldAmount != null
+              && (typeof unit.reviveShieldAmount !== 'number' || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
+              ? ['sameSideRoster.reviveShieldAmount'] : [])
+          ];
+          skillDispositionByName.set(skillName, {
+            skillName, kind: skill.kind, status: 'unresolved',
+            reasonCode: 'revive_target_state_unknown',
+            reason: 'Revive recipients are identifiable, but the complete defeated-target HP-maximum/shield state is not established; independently validated sibling actions remain available',
+            unresolvedInputs,
+            legalActionCount: 0,
+            targetCandidateCount: 0,
+            targetCandidateCountKnown: false,
+            evidence: {
+              policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+              requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; a supplied reviveShieldAmount must also be finite and nonnegative'
+            },
+            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+              availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+            } } : {})
+          });
+          continue;
         }
         // Existing shield state is evaluated against the provider's exhaustive
         // Revive candidates below. An unresolved shield on one Revive target
