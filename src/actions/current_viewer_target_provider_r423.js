@@ -33,14 +33,8 @@ function createCurrentViewerR244TargetProviderR423({
       isSoloBattle: context.gameClientIsSoloBattle
     });
     const actorId = String(actor.id);
-    const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
-    const nativeIdToBattleKey = context.gameClientNativeIdToBattleKey;
-    if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object' || Array.isArray(nativeIdToBattleKey)
-        || !Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, actorId)
-        || String(nativeIdToBattleKey[actorId] ?? '') !== mappedActorBattleKey
-        || normalized.decision.canSubmitServerRequest !== true
-        || normalized.me.alive !== true || !mappedActorBattleKey.trim()
-        || String(normalized.turn.key) !== mappedActorBattleKey
+    if (normalized.decision.canSubmitServerRequest !== true
+        || normalized.me.alive !== true || String(normalized.turn.key) !== actorId
         || String(context.gameClientActorId ?? '') !== actorId
         || String(context.gameClientActorBattleKey ?? '') !== normalized.turn.key
         || String(actor.side) !== String(side)) {
@@ -76,23 +70,18 @@ function createCurrentViewerR244TargetProviderR423({
       liveByKey.set(String(unit.key), unit);
     }
     const rosterById = new Map();
-    const rosterByBattleKey = new Map();
     for (const unit of roster) {
       const id = String(unit?.id ?? '');
-      const battleKey = String(nativeIdToBattleKey[id] ?? '');
-      const live = battleKey ? liveByKey.get(battleKey) : null;
-      if (!id || !battleKey || rosterById.has(id) || rosterByBattleKey.has(battleKey)
-          || !live || String(unit.side) !== String(live.side)
+      const live = liveByKey.get(id);
+      if (!id || rosterById.has(id) || !live || String(unit.side) !== String(live.side)
           || unit.alive !== live.alive || Number(unit.hp) !== Number(live.hp)) {
         throw Object.assign(new Error(`R423 native roster is not the same-response R244 roster at ${id || '(blank)'}`), {
           code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH', unitId: id
         });
       }
       rosterById.set(id, unit);
-      rosterByBattleKey.set(battleKey, unit);
     }
-    if (rosterById.size !== liveByKey.size || rosterByBattleKey.size !== liveByKey.size
-        || [...liveByKey.keys()].some(key => !rosterByBattleKey.has(key))) {
+    if (rosterById.size !== liveByKey.size || [...liveByKey.keys()].some(id => !rosterById.has(id))) {
       throw Object.assign(new Error('R423 native roster does not account for every R244 combatant exactly once'), {
         code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
       });
