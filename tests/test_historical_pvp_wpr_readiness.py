@@ -40,6 +40,29 @@ class WprSnapshotReadinessTests(unittest.TestCase):
         self.assertEqual(result["counts"]["raw_player_perspective_rows"], 1)
         self.assertEqual(result["counts"].get("preterminal_feature_rows_with_same_match_terminal_label", 0), 0)
 
+    def test_terminal_and_preterminal_feature_prevalence_use_separate_denominators(self):
+        matches = ["private-feature-a", "private-feature-b", "private-terminal-only"]
+        raws = [
+            raw(matches[0], ended=False, turn=1),
+            raw(matches[0], ended=True, winner="ally", season_winner="ally", turn=2),
+            raw(matches[1], ended=False, turn=1),
+            raw(matches[1], ended=True, winner="ally", season_winner="ally", turn=2),
+            raw(matches[2], ended=True, winner="enemy", season_winner="enemy", turn=1),
+        ]
+        turns = [turn(mid, index + 100) for index, mid in enumerate(matches)]
+        result = audit_records([summary(mid) for mid in matches], turns, raws)
+        all_terminal = result["labelled_match_natural_prevalence"]
+        feature_cohort = result["preterminal_feature_labelled_match_natural_prevalence"]
+        self.assertEqual(all_terminal["labelled_match_denominator"], 3)
+        self.assertEqual(all_terminal["ally"], 2 / 3)
+        self.assertEqual(all_terminal["enemy"], 1 / 3)
+        self.assertEqual(feature_cohort["labelled_feature_match_denominator"], 2)
+        self.assertEqual(feature_cohort["ally"], 1)
+        self.assertEqual(feature_cohort["enemy"], 0)
+        encoded = json.dumps(result, sort_keys=True)
+        for secret in matches:
+            self.assertNotIn(secret, encoded)
+
     def test_conflicting_terminal_sides_fail_closed(self):
         result = audit_records([], [turn("private-conflict", 11)], [
             raw("private-conflict", ended=False),
