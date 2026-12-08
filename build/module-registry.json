@@ -489,7 +489,7 @@
       "id": "training/pipeline/engine_learning_pipeline.js",
       "oldId": "src/engine_learning_pipeline.js",
       "type": "js",
-      "bytes": 155914,
+      "bytes": 169545,
       "sha256": "1c81a41cab6dd81e2d73ed6c7527ace6921bd289a3672986498905d101f08991"
     },
     {
@@ -503,8 +503,8 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 36755,
-      "sha256": "d1d5f004569693f7c4d38964862b4e9313d87365ec6a9418837725f25a81e971"
+      "bytes": 44002,
+      "sha256": "b34d25dee3712b2d7c7240f3f4392acc8d68119474d2c1c7dbadb48b2b8e5552"
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
