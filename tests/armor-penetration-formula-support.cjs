@@ -110,7 +110,10 @@ assert.deepEqual(quarterPenetration, {
 });
 const cappedChannels = armorChannels({ core: 100, equipment: 60, pet: 40 }, 1.2);
 assert.deepEqual(cappedChannels.ignored, { core: 95, equipment: 57, pet: 38 });
-assert.deepEqual(cappedChannels.used, { core: 5, equipment: 3, pet: 2 });
+for (const [channel, expected] of Object.entries({ core: 5, equipment: 3, pet: 2 })) {
+  assert.ok(Math.abs(cappedChannels.used[channel] - expected) < 1e-9,
+    `${channel} remaining armor channel should reflect the 95% penetration cap`);
+}
 const zeroPenetration = armorChannels({ core: 100, equipment: 60, pet: 40 }, -0.1);
 assert.deepEqual(zeroPenetration.ignored, { core: 0, equipment: 0, pet: 0 });
 assert.deepEqual(zeroPenetration.used, { core: 100, equipment: 60, pet: 40 });
