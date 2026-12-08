@@ -200,6 +200,101 @@ async function main() {
   assert.equal(logged.hp, 80);
   assert.equal(logged.shield, 0);
 
+  // The pair form is a complete observation: absence, null or undefined is
+  // not evidence of zero blocked/dealt damage. Mixed representations are
+  // ambiguous and must not silently prefer one value source.
+  const invalidLoggedInputs = [
+    { name: 'dealt-only', input: { dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE' },
+    { name: 'blocked-only', input: { blocked: 10 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE' },
+    { name: 'null-options', input: null, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE' },
+    { name: 'blocked-undefined', input: { blocked: undefined, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'blocked-null', input: { blocked: null, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'dealt-undefined', input: { blocked: 10, dealt: undefined }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'dealt-null', input: { blocked: 10, dealt: null }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'input-undefined', input: { damageInput: undefined }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'input-null', input: { damageInput: null }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'mixed-representation', input: { damageInput: 30, blocked: 10, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS' },
+    { name: 'null-input-mixed', input: { damageInput: null, blocked: 0, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS' },
+    { name: 'overflow-pair', input: { blocked: Number.MAX_VALUE, dealt: Number.MAX_VALUE }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' }
+  ];
+  for (const field of ['damageInput', 'blocked', 'dealt']) {
+    const invalidValues = [true, false, '0', '20', -1, NaN, Infinity, -Infinity];
+    for (const [valueIndex, value] of invalidValues.entries()) {
+      const input = field === 'damageInput'
+        ? { damageInput: value }
+        : field === 'blocked'
+          ? { blocked: value, dealt: 1 }
+          : { blocked: 1, dealt: value };
+      invalidLoggedInputs.push({
+        name: field + '-invalid-' + valueIndex,
+        input,
+        code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID'
+      });
+    }
+  }
+  for (const { name, input, code } of invalidLoggedInputs) {
+    const target = makeCombatant('invalid-logged-' + name, {
+      hp: 100,
+      maxHP: 100,
+      shield: 10,
+      oathShieldLayer: { remaining: 10, capacity: 20, turnsRemaining: 1 }
+    });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedDamage(target, input),
+      error => error.code === code
+    );
+    assert.deepEqual(target, before, 'incomplete/ambiguous logged damage must fail before mutation');
+  }
+
+  // Explicit zero values remain valid for both complete input forms; zero is
+  // not interchangeable with an omitted, null or undefined observation.
+  const explicitZeroBlocked = makeCombatant('explicit-zero-blocked', {
+    hp: 100, maxHP: 100, shield: 0
+  });
+  const explicitZeroResult = api.effects.applyLoggedDamage(explicitZeroBlocked, {
+    blocked: 0,
+    dealt: 20
+  });
+  assert.equal(explicitZeroResult.input, 20);
+  assert.equal(explicitZeroResult.blocked, 0);
+  assert.equal(explicitZeroResult.dealt, 20);
+  assert.equal(explicitZeroBlocked.hp, 80);
+
+  const explicitZeroPair = makeCombatant('explicit-zero-pair', {
+    hp: 100, maxHP: 100, shield: 0
+  });
+  const explicitZeroPairResult = api.effects.applyLoggedDamage(explicitZeroPair, {
+    blocked: 0,
+    dealt: 0
+  });
+  assert.equal(explicitZeroPairResult.input, 0);
+  assert.equal(explicitZeroPairResult.blocked, 0);
+  assert.equal(explicitZeroPairResult.dealt, 0);
+  assert.equal(explicitZeroPair.hp, 100);
+
+  const explicitZeroInput = makeCombatant('explicit-zero-input', {
+    hp: 100, maxHP: 100, shield: 0
+  });
+  const explicitZeroInputResult = api.effects.applyLoggedDamage(explicitZeroInput, {
+    damageInput: 0
+  });
+  assert.equal(explicitZeroInputResult.input, 0);
+  assert.equal(explicitZeroInputResult.blocked, 0);
+  assert.equal(explicitZeroInputResult.dealt, 0);
+  assert.equal(explicitZeroInput.hp, 100);
+
+  const explicitInput = makeCombatant('explicit-damage-input', {
+    hp: 100, maxHP: 100, shield: 10
+  });
+  const explicitInputResult = api.effects.applyLoggedDamage(explicitInput, {
+    damageInput: 30
+  });
+  assert.equal(explicitInputResult.input, 30);
+  assert.equal(explicitInputResult.blocked, 10);
+  assert.equal(explicitInputResult.dealt, 20);
+  assert.equal(explicitInput.hp, 80);
+
   assert.throws(
     () => api.effects.applyDamage(makeCombatant('bad-damage'), -1),
     /finite and non-negative/

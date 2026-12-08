@@ -379,11 +379,58 @@ function advanceAegisProtectionAction(units, protectorId) {
   return expired;
 }
 
-function applyLoggedDamage(target, { damageInput, blocked = 0, dealt = null, ignoreShield = false, source = 'logged-effect', tag = 'logged' }) {
-  if (damageInput == null && dealt == null) throw new TypeError('Logged damage requires damageInput or dealt');
-  if (damageInput != null) return applyDamage(target, damageInput, { ignoreShield, source, tag });
-  if (!(blocked >= 0 && dealt >= 0) || !Number.isFinite(blocked + dealt)) throw new TypeError('Invalid logged damage amounts');
+function applyLoggedDamage(target, options = {}) {
+  const failLoggedDamageInput = (code, message) => {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+  };
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
+      'Logged damage requires an explicit damageInput or complete blocked/dealt pair');
+  }
+
+  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
+  const hasDamageInput = owns('damageInput');
+  const hasBlocked = owns('blocked');
+  const hasDealt = owns('dealt');
+  const hasPairInput = hasBlocked || hasDealt;
+  if (hasDamageInput && hasPairInput) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS',
+      'Logged damage must use exactly one input representation: damageInput or blocked/dealt');
+  }
+
+  const {
+    damageInput,
+    blocked,
+    dealt,
+    ignoreShield = false,
+    source = 'logged-effect',
+    tag = 'logged'
+  } = options;
+
+  if (hasDamageInput) {
+    if (typeof damageInput !== 'number' || !Number.isFinite(damageInput) || damageInput < 0) {
+      failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INVALID',
+        'Logged damageInput must be a finite non-negative number');
+    }
+    return applyDamage(target, damageInput, { ignoreShield, source, tag });
+  }
+
+  if (!hasBlocked || !hasDealt) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
+      'Logged damage requires both explicit blocked and dealt amounts');
+  }
+  if (typeof blocked !== 'number' || !Number.isFinite(blocked) || blocked < 0
+      || typeof dealt !== 'number' || !Number.isFinite(dealt) || dealt < 0) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INVALID',
+      'Logged blocked and dealt amounts must both be finite non-negative numbers');
+  }
   const amount = blocked + dealt;
+  if (!Number.isFinite(amount)) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INVALID',
+      'Combined logged damage amount must be finite');
+  }
   return applyDamage(target, amount, { ignoreShield: false, source, tag });
 }
 
