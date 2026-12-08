@@ -10,6 +10,8 @@ on:
       - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
       - tests/test_historical_pvp_turns_same_row_control.py
       - tests/test_historical_pvp_raw_misc_schema.py
+      - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
+      - tests/test_historical_pvp_raw_roster_member_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
       - tests/test_historical_pvp_raw_embedded_formula_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
@@ -30,6 +32,8 @@ on:
       - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
       - tests/test_historical_pvp_turns_same_row_control.py
       - tests/test_historical_pvp_raw_misc_schema.py
+      - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
+      - tests/test_historical_pvp_raw_roster_member_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
       - tests/test_historical_pvp_raw_embedded_formula_paths.py
       - .github/workflows/analyze-pinned-match-log.yml
@@ -40,6 +44,7 @@ on:
       - tests/test_historical_pvp_raw_automation_controls.py
       - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
       - tests/test_historical_pvp_wpr_readiness.py
+  workflow_dispatch:
 
 permissions:
   actions: read
@@ -75,7 +80,9 @@ jobs:
             scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py \
             tests/test_historical_pvp_raw_embedded_formula_paths.py \
             scripts/historical_pvp_corpus/summarize_turns_same_row_control.py \
-            tests/test_historical_pvp_turns_same_row_control.py
+            tests/test_historical_pvp_turns_same_row_control.py \
+            scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py \
+            tests/test_historical_pvp_raw_roster_member_paths.py
       - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
       - name: Run synthetic same-row viewer permission tests
@@ -90,9 +97,12 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_raw_embedded_formula_paths.py -v
       - name: Run same-row turns/roster control tests
         run: python -m unittest tests/test_historical_pvp_turns_same_row_control.py -v
+      - name: Run raw roster member path tests
+        run: python -m unittest tests/test_historical_pvp_raw_roster_member_paths.py -v
 
   analyze-pinned-artifact:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(fromJSON('["opened","ready_for_review","synchronize"]'), github.event.action))
+    # Focused tests stay automatic; full Parquet analysis is an explicit exact-ref dispatch.
+    if: github.event_name == 'workflow_dispatch'
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -139,6 +149,19 @@ jobs:
           path: |
             ${{ runner.temp }}/raw-embedded-formula-paths.json
             ${{ runner.temp }}/raw-embedded-formula-paths.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+      - name: Analyze non-effect raw roster member paths from sanitized receipt
+        run: |
+          python scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py \
+            --input-json "${{ runner.temp }}/raw-misc-schema.json" \
+            --output-json "${{ runner.temp }}/raw-roster-member-paths.json"
+      - name: Upload aggregate-only raw roster member path receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-raw-roster-member-paths
+          path: ${{ runner.temp }}/raw-roster-member-paths.json
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
