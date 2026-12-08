@@ -1077,12 +1077,14 @@
       };
       const legacyInput=structuredClone(input), rawCells=new Map();
       const receiptByRoot=new Map(), seedByRoot=new Map(), seedIds=new Set(), seedValues=new Set(), populationHashes=new Set();
+      for (const rawCell of input.cells || []) {
+        const key=rawCell.populationId+'::'+rawCell.matchMode;
+        if (rawCells.has(key)) fail('R557 matrix repeats a cell','WPR_V2_ROOT_CELL_DUPLICATE');
+        rawCells.set(key,rawCell);
+      }
       legacyInput.source={...normalizedSource}; delete legacyInput.source.rootGeneratorConfigSha256;
       for (const cell of legacyInput.cells || []) {
         if (!isRecord(cell) || !Array.isArray(cell.roots)) fail('R557 matrix cell is malformed','WPR_V2_ROOT_CELL_INVALID');
-        const key=cell.populationId+'::'+cell.matchMode;
-        if (rawCells.has(key)) fail('R557 matrix repeats a cell','WPR_V2_ROOT_CELL_DUPLICATE');
-        rawCells.set(key,cell);
         cell.roots=cell.roots.map(raw=>{
           const allowed=['sourceRootIdentitySha256','clusterId','initialStateSha256','sourceRootReceiptSha256',
             'populationRootReceiptSha256','sourceRootReceipt','populationRootReceipt'];
@@ -1241,8 +1243,30 @@
           populationRootReceiptRegistrySha256: rootManifest.populationRootReceiptRegistrySha256
         } : {})
       };
-      return deepFreezeRootManifest(rootManifest.sourceRootReceiptMode === true
-        ? {...bindingCore,sha256:canonicalSha(bindingCore)} : bindingCore);
+      if (rootManifest.sourceRootReceiptMode !== true) {
+        return deepFreezeRootManifest(bindingCore);
+      }
+      const bindingSha256 = canonicalSha(bindingCore);
+      const rowReceipts = rows.map(row => ({
+        sourceRootIdentitySha256: sha(row.sourceRootIdentitySha256, 'R557 row sourceRootIdentitySha256'),
+        sourceRootReceiptSha256: sha(row.sourceRootReceiptSha256, 'R557 row sourceRootReceiptSha256'),
+        populationRootReceiptSha256: sha(row.populationRootReceiptSha256, 'R557 row populationRootReceiptSha256'),
+        initialStateSha256: sha(row.initialStateSha256, 'R557 row initialStateSha256')
+      })).sort((a,b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+      const cellRunReceiptCore = {
+        schema: 'veyra.plan07.wpr_cell_run_receipt.r557.v1',
+        populationId,
+        matchMode,
+        populationContractSha256: cell.populationContractSha256,
+        rootClusterManifestSha256: rootManifest.manifestSha256,
+        cellBindingSha256: bindingSha256,
+        sourceRootReceiptRegistrySha256: rootManifest.sourceRootReceiptRegistrySha256,
+        populationRootReceiptRegistrySha256: rootManifest.populationRootReceiptRegistrySha256,
+        rowReceiptSetSha256: canonicalSha(rowReceipts),
+        rowCount: rowReceipts.length
+      };
+      const cellRunReceipt = { ...cellRunReceiptCore, sha256: canonicalSha(cellRunReceiptCore) };
+      return deepFreezeRootManifest({ ...bindingCore, sha256: bindingSha256, cellRunReceipt });
     }
 
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, rootClusterManifest,
