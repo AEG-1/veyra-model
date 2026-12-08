@@ -391,12 +391,16 @@ export function shouldContinueAfterPreAuthLobbyProbe(summary, navigationComplete
   signInRedirectsBlocked = 0,
   nonLobbyNavigationsBlocked = 0
 } = {}) {
+  // Anonymous 401/403 is a diagnostic, not a reason to suppress the approved
+  // same-origin login flow. Continue only when the response is HTML, has no
+  // redirect, and the guarded pre-auth navigation made no other request.
+  const anonymousAccessDenied = summary?.httpStatus === 401 || summary?.httpStatus === 403;
   return navigationCompleted === true &&
     signInRequestsBlocked === 0 &&
     signInRedirectsBlocked === 0 &&
     nonLobbyNavigationsBlocked === 0 &&
     summary?.requestedPageKind === 'pvp_lobby' &&
-    summary.httpSuccess === true &&
+    (summary.httpSuccess === true || anonymousAccessDenied) &&
     summary.contentTypeCategory === 'html' &&
     summary.redirectPresent === false &&
     summary.redirectedToSignIn === false;
@@ -2134,7 +2138,28 @@ async function runSelfTest() {
   );
   assert.equal(forbiddenProbe.summary.httpStatus, 403);
   assert.equal(forbiddenProbe.summary.httpStatusClass, '4xx');
-  assert.equal(shouldContinueAfterPreAuthLobbyProbe(forbiddenProbe.summary, true), false);
+  assert.equal(shouldContinueAfterPreAuthLobbyProbe(forbiddenProbe.summary, true), true,
+    'an anonymous HTML 403 is diagnostic and must not block the authorized sign-in flow');
+
+  const unauthorizedProbe = await inspectLobbyNavigationWithoutRedirects(
+    ORIGIN + PVP_PATH,
+    async () => ({ status: () => 401, headers: () => ({ 'content-type': 'text/html' }) })
+  );
+  assert.equal(shouldContinueAfterPreAuthLobbyProbe(unauthorizedProbe.summary, true), true);
+
+  const missingProbe = await inspectLobbyNavigationWithoutRedirects(
+    ORIGIN + PVP_PATH,
+    async () => ({ status: () => 404, headers: () => ({ 'content-type': 'text/html' }) })
+  );
+  assert.equal(shouldContinueAfterPreAuthLobbyProbe(missingProbe.summary, true), false,
+    'unexpected 4xx responses remain fail-closed');
+
+  const upstreamFailureProbe = await inspectLobbyNavigationWithoutRedirects(
+    ORIGIN + PVP_PATH,
+    async () => ({ status: () => 503, headers: () => ({ 'content-type': 'text/html' }) })
+  );
+  assert.equal(shouldContinueAfterPreAuthLobbyProbe(upstreamFailureProbe.summary, true), false,
+    'server failures remain fail-closed');
 
   const successfulProbe = await inspectLobbyNavigationWithoutRedirects(
     ORIGIN + PVP_PATH,
@@ -2297,7 +2322,7 @@ async function runCapture() {
     generatedAt: new Date().toISOString(),
     repositoryCommit: process.env.GITHUB_SHA,
     workflowRunId: process.env.GITHUB_RUN_ID || null,
-    authorizationScope: 'owner_approved_read_only_authenticated_capture_with_lobby_preflight',
+    authorizationScope: 'plan07_read_only_authenticated_capture_single_signin_post',
     origin: ORIGIN,
     preAuthLobbyProbe: {
       attempted: true,
@@ -2758,14 +2783,9 @@ async function runCapture() {
       throw safeFailure('pre_auth_lobby_probe_not_successful');
     }
 
-    // Credentials are not read or used until the anonymous lobby GET has
-    // returned a successful 2xx response without following any redirect.
-    checkEnvironment();
-    secrets = [
-      process.env.DEMONICSCANS_LOGIN_USER,
-      process.env.DEMONICSCANS_LOGIN_PASSWORD
-    ];
-
+    // The anonymous lobby status is diagnostic only. In particular, an HTML
+    // 401/403 may simply require authentication; inspect the existing same-origin
+    // sign-in page and its form before accessing credentials.
     const signInNavigationResponse = await page.goto(
       ORIGIN + SIGN_IN_PATH,
       { waitUntil: 'domcontentloaded', timeout: 25000 }
@@ -2847,6 +2867,14 @@ async function runCapture() {
     }
     const identityInput = identityInputs[0];
     const passwordInput = passwordInputs[0];
+
+    // Read the configured secrets only after a valid, visible same-origin POST
+    // form and unambiguous identity/password controls have been verified.
+    checkEnvironment();
+    secrets = [
+      process.env.DEMONICSCANS_LOGIN_USER,
+      process.env.DEMONICSCANS_LOGIN_PASSWORD
+    ];
 
     report.authentication.attempted = true;
     await identityInput.fill(secrets[0]);
