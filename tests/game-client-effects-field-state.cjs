@@ -135,7 +135,7 @@ assert.deepEqual(memberStateUnit.effectMemberFieldObservations, [
       kind: 'boolean_true',
       label: 'empty_array',
       turns: 'nonempty_string',
-      value: 'object'
+      value: 'nonempty_object'
     },
     unmodeledMemberCount: 0
   },
