@@ -145,6 +145,12 @@ async function main() {
   identityError(() => R244.buildGameClientNativeEngineInputResearch244({
     payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');
+  const opposingTurnKeyPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: opposingTurnKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH');
   const duplicatedBattleKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'shared:key' },
     teams: {
@@ -189,6 +195,20 @@ async function main() {
   // The actual request builder uses the validated response identity, not an
   // unrelated caller-provided value.
   const request = buildRequest();
+  const opposingSideActorPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
+  });
+  identityError(() => R245.buildGameClientUseSkillRequestResearch245({
+    payload: opposingSideActorPayload,
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-enemy' },
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    nativeActorId: 'native-ally',
+    actorBattleKey: 'enemy:1',
+    nativeIdToBattleKey: { 'native-ally': 'enemy:1', 'native-enemy': 'ally:1' },
+    matchId: 7001,
+    lastLogId: 12
+  }), 'GAME_CLIENT_ACTION_ACTOR_SIDE_MISMATCH');
 
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
