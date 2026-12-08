@@ -329,7 +329,7 @@ const wprPolicy = {
 };
 function makeWprRollouts(prefix, clusterCount, count) {
   return Array.from({ length: count }, (_, index) => {
-    const features = [((index * 7) % 19) / 18];
+    const features = { pressure: ((index * 7) % 19) / 18 };
     const initialStateSnapshot = { prefix, index, seed: index * 13 + 7 };
     return {
       provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
