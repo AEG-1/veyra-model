@@ -30,4 +30,47 @@ def state(obj: dict, key: str) -> str:
     v = obj[key]
     if v is None: return "null"
     if isinstance(v, bool): return "boolean_true" if v else "boolean_false"
-    if isinstance(v, st
+    if isinstance(v, str): return "nonempty_string" if v.strip() else "empty_string"
+    if isinstance(v, (int, float)):
+        if isinstance(v, float) and not math.isfinite(v): return "number_non_finite"
+        return "number_zero" if v == 0 else "number_nonzero"
+    if isinstance(v, list): return "array_nonempty" if v else "array_empty"
+    if isinstance(v, dict): return "object"
+    return "other"
+
+def result_label(v: Any, present: bool = True) -> str:
+    if not present: return "missing"
+    if v is None: return "null"
+    if not isinstance(v, str): return "non_string_or_malformed"
+    s = v.strip().casefold().replace("-", "_").replace(" ", "_")
+    return RESULTS.get(s, "other_redacted") if s else "empty_string"
+
+def side(v: Any, present: bool = True, draws: bool = True) -> str:
+    if not present: return "missing"
+    if v is None: return "null"
+    if not isinstance(v, str): return "non_string_or_malformed"
+    s = v.strip().casefold()
+    if not s: return "empty_string"
+    allow = {"ally": "ally", "enemy": "enemy"}
+    if draws: allow.update({"draw": "draw_candidate", "tie": "draw_candidate"})
+    return allow.get(s, "other_redacted")
+
+def data(record: Any, family: str) -> dict:
+    d = record.get("d") if isinstance(record, dict) else None
+    if not isinstance(d, dict): raise AnalysisError(f"Invalid {family} row data")
+    return d
+
+def mid(d: dict) -> str | None:
+    v = d.get("matchId")
+    return v if isinstance(v, str) and v else None
+
+def root_entries(d: dict) -> list[tuple[str, Any]]:
+    out = [("d." + k, d[k]) for k in ROOT_KEYS if k in d]
+    s = d.get("state")
+    m = s.get("match") if isinstance(s, dict) else None
+    if isinstance(m, dict): out.extend(("d.state.match." + k, m[k]) for k in ROOT_KEYS if k in m)
+    return out
+
+def root_token(v: Any) -> str | int | None:
+    if isinstance(v, str) and v.strip(): return v
+    if isinstance(v, int)
