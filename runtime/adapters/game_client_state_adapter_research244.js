@@ -272,6 +272,9 @@ function normalizeClientUnitMap(rawMap, side) {
         ? 'not_present_in_current_roster_payload'
         : 'current_aggregate_value_not_source_owned_shield_layer_ledger',
       tokens: raw.tokens == null ? null : finiteNumber(raw.tokens, `${side}.${slot}.tokens`, { min: 0 }),
+      // Optional source maximum: preserve only an explicit same-response field.
+      // Missing tokens_max remains unknown for R455 feature-knownness checks.
+      tokensMax: raw.tokens_max == null ? null : finiteNumber(raw.tokens_max, `${side}.${slot}.tokens_max`, { integer: true, min: 1 }),
       advancedClassName: raw.advanced_class_name == null ? null : String(raw.advanced_class_name),
       advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
       advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
@@ -692,6 +695,7 @@ function buildGameClientNativeEngineInputResearch244({
     ['hp_max', 'hpMax', 'maxHP'],
     ['shield', 'shield', 'shield'],
     ['tokens', 'tokens', 'tokens'],
+    ['tokens_max', 'tokensMax', 'tokensMax'],
     ['advanced_resource', 'advancedResource', 'resource'],
     ['advanced_resource_max', 'advancedResourceMax', 'resourceMax'],
     ['advanced_resource_name', 'advancedResourceName', 'advancedResourceName'],
@@ -775,7 +779,49 @@ function buildGameClientNativeEngineInputResearch244({
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH',
       'normalized turn.key must resolve to a roster row on the authenticated viewer turn side');
   }
-  return { roster, actorId, actorBattleKey, nativeIdToBattleKey };
+  // Mode is derived only for exact complete 1v1 or 5v5 roster shapes. Other
+  // roster sizes remain unclassified; no page-layout hint or inferred mode is
+  // promoted into the native decision context.
+  const sideCounts = { ally: 0, enemy: 0 };
+  for (const unit of roster) {
+    if (!Object.prototype.hasOwnProperty.call(sideCounts, unit.side)) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID',
+        'native Engine roster side must be ally or enemy');
+    }
+    sideCounts[unit.side] += 1;
+  }
+  const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
+    : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
+
+  // R385/R423/R447 require a descriptor binding to the exact R244 response.
+  // Build it here, next to the roster/account/turn projection, so callbacks
+  // cannot silently operate without whole-descriptor identity and freshness.
+  const context = {};
+  if (mode) context.mode = mode;
+  if (normalized.me.skills.length > 0) {
+    const DescriptorR422 = __require('src/actions/current_viewer_skill_descriptor_metadata_r422.js');
+    const rootConstruction = {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    };
+    context.rootConstruction = rootConstruction;
+    context.currentViewerSkillDescriptorBinding = DescriptorR422.createCurrentViewerSkillDescriptorBinding({
+      matchId: rootConstruction.matchId,
+      lastLogId: rootConstruction.lastLogId,
+      turnNo: rootConstruction.turnNo,
+      actorBattleKey,
+      viewerUserId: rootConstruction.viewerUserId,
+      viewerSide: rootConstruction.viewerSide,
+      pageUserId,
+      pageUserIdType: typeof pageUserId,
+      skills: normalized.me.skills
+    });
+  }
+  return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
 }
 
 module.exports = {
