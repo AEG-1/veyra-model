@@ -118,10 +118,24 @@ async function main() {
   );
   assert.equal(responseBatchEvidence.cursor.sinceLogId, 12);
   assert.equal(responseBatchEvidence.cursor.status, 'contiguous_response_batch_only');
-  assert.equal(R245.resolveSubmissionCursorPairResearch245({
-    payload: responseWithNewLogs
-  }).sinceLogId, 14,
-  'legacy/direct callers without a distinct GET cursor retain the last-log fallback');
+  // A response-end cursor cannot stand in for the original GET request
+  // cursor. Missing, blank, malformed, negative and fractional cursors fail
+  // closed; zero is a valid explicit first-page cursor.
+  for (const missingCursor of [undefined, null, '', ' ', '12x', -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => R245.resolveSubmissionCursorPairResearch245({
+      payload: responseWithNewLogs,
+      sinceLogId: missingCursor
+    }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
+  }
+  assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
+    payload: responseWithNewLogs,
+    sinceLogId: 0
+  }), { sinceLogId: 0, lastLogId: 14 });
+  assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
+    payload: responseWithNewLogs,
+    sinceLogId: '12',
+    lastLogId: 15
+  }), { sinceLogId: 12, lastLogId: 15 });
 
   // Verify that the runner itself uses the cursor-pair helper and forwards both
   // values to submit. The production lock intentionally prevents executing
