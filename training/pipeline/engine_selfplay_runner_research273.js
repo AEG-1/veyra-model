@@ -296,6 +296,8 @@ function buildRollouts({ policy, policySeat, match, initialState, scenario, roll
       policyConfigSha256: policy.configSha256,
       initialStateCluster: rootReceiptBindings
         ? rootReceiptBindings.clusterId : String(scenario.initialStateCluster || scenario.scenarioId),
+      cluster: rootReceiptBindings
+        ? rootReceiptBindings.clusterId : String(scenario.initialStateCluster || scenario.scenarioId),
       ...(rootReceiptBindings ? {
         sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
         sourceRootReceipt: structuredClone(scenario.sourceRootReceipt),

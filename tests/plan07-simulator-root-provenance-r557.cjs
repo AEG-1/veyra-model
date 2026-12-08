@@ -246,6 +246,8 @@ function main() {
     assert.equal(binding.populationRootReceiptRegistrySha256, bundle.populationRootReceiptRegistrySha256);
 
     const runReceipt = RootSource.createWprCellRunReceipt({ cellBinding: binding, rows });
+    assert.deepEqual(binding.cellRunReceipt, runReceipt,
+      'R419 validation must return the exact per-cell run receipt for the same bound rows');
     assert.equal(runReceipt.populationId, contract.contract.populationId);
     assert.equal(runReceipt.matchMode, contract.contract.matchMode);
     assert.equal(runReceipt.rowCount, 8);
