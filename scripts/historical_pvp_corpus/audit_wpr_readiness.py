@@ -175,4 +175,66 @@ JJBXÝÜØÛÛ\Û[ÈHÛÝ[\XÝÜÝY[
 
 HJJHÜH[ZYÊBXÝÜÜÚ^\ÈHÛÜY
 XÝÜØÛÛ\Û[Ë[Y\Ê
-K]\ÙOUYJB
+K]\ÙOUYJBactor == 0: actor_zero += 1
+            continue
+        actor_rows += 1; actor_ids.add(actor); actor_matches[actor].add(m); match_actors[m].add(actor)
+        if m in mids: actor_uf.union(("a", actor), ("m", m))
+    actor_spanning = sum(len(mys) > 1 for ms in actor_matches.values())
+    actor_components = Counter(actor_uf.find(("m", m)) for m in mids)
+    actor_sizes = sorted(actor_components.values(), reverse=True)
+
+
+    # Raw snapshots. Explicit spectator exclusion is required for player labels.
+    n_raw = raw_missing_match = player_rows = spectator_rows = perspective_unknown = 0
+    raw_mids, player_mids, spectator_mids = set(), set(), set()
+    winner_sides, viewer_sides, ended_values, spectator_states, raw_t_states = Counter(), Counter(), Counter(), Counter(), Counter()
+    player_outcomes, outcomes_by_match = Counter(), defaultdict(set)
+    raw_key, raw_key_rows, raw_key_missing = Counter(), 0, 0
+    raw_root_by_match = defaultdict(set); raw_root_rows = 0
+    for record in raw:
+        n_raw += 1; d = data(record, "raw"); m = mid(d)
+        if m is None: raw_missing_match += 1
+        else: raw_mids.add(m)
+        s = d.get("state") if isinstance(d.get("state"), dict) else {}
+        ms = s.get("match") if isinstance(s.get("match"), dict) else {}
+        vw = s.get("viewer") if isinstance(s.get("viewer"), dict) else {}
+        ws = side(ms.get("winner_side"), "winner_side" in ms)
+        vs = side(vw.get("side"), "side" in vw, draws=False)
+        winner_sides[ws] += 1; viewer_sides[vs] += 1
+        ended = ms.get("ended"); ended_values["true" if ended is True else "false" if ended is False else "missing_or_other"] += 1
+        spectator_states[state(vw, "is_spectator")] += 1; raw_t_statesState(d, "t")] += 1
+        ll = exact_integer(s.get("last_log_id")); tn = exact_integer(ms.get("turn_no"))
+        side_key = vw.get("side")
+        if m and ll is not None and tn is not None and isinstance(side_key, str):
+            raw_key[[, ll, tn, side_key] += 1; raw_key_rows += 1
+        else: raw_key_missing += 1
+        rr = set()
+        for p, v in root_entries(d):
+            raw_root_rows += 1; tok = root_token(v)
+            if tok is not None: rr.add(tok)
+        if m and rr: raw_root_by_match[m].update(rr)
+        spec = vw.get("is_spectator")
+        if spec is True:
+            spectator_rows += 1
+            if m: spectator_mids.add(m)
+            player_outcomes["spectator_excluded"] += 1; continue
+        if spec is not False:
+            perspective_unknown += 1; player_outcomes["perspective_unknown"] += 1; continue
+        player_rows += 1
+        if m: player_mids.add(m)
+        if vs not in ("ally", "enemy"):
+            player_outcomes["player_side_unknown"] += 1; continue
+        if ended is not True:
+            player_outcomes["not_confirmed_terminal"] += 1; continue
+        if ws in ("ally", "enemy"):
+            outcome = "viewer_win_candidate" if ws == vs else "viewer_loss_candidate"
+        elif ws == "draw_candidate": outcome = "draw_candidate"
+        elif ws == "empty_string": outcome = "ended_without_winner_side_unknown"
+        else: outcome = "winner_side_other_or_malformed"
+        player_outcomes[outcome] += 1
+        if outcome in ("viewer_win_candidate", "viewer_loss_candidate", "draw_candidate") and m:
+            outcomes_by_match[m].add(outcome)
+    outcome_conflicts = sum(len(v) > 1 for v in outcomes_by_match.values())
+    candidate_label_matches = set(outcomes_by_match)
+    candidate_rows = sum(player_outcomes[k] for k in ("viewer_win_candidate", "viewer_loss_candidate", "draw_candidate"))
+
