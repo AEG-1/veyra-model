@@ -65,7 +65,43 @@ class Element {
   click() { if (!this.disabled) this.listeners.click?.(); }
 }
 
-function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId, turnSide = 'ally' } = {}) {
+function makeBattlePayload({
+  meUserId = 'another-account',
+  turnUserId = meUserId,
+  turnSide = 'ally',
+  teamMode = false
+} = {}) {
+  const playersPerSide = teamMode ? 5 : 1;
+  const teams = {};
+  for (const side of ['ally', 'enemy']) {
+    const players = {};
+    for (let slot = 1; slot <= playersPerSide; slot += 1) {
+      const viewerActor = side === 'ally' && slot === 1;
+      players[String(slot)] = {
+        key: side + ':' + slot,
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        shield: 0,
+        role: viewerActor ? 'Paladin' : 'Warrior',
+        tokens: 10,
+        ...(viewerActor ? {
+          advanced_class_name: 'Paladin',
+          tokens_max: 20,
+          advanced_resource: 0,
+          advanced_resource_max: 100,
+          advanced_resource_name: 'Oath'
+        } : {})
+      };
+    }
+    teams[side] = { players_by_num: players };
+  }
+
+  // Ironclad Strike is used only in the synthetic 5v5 fixture. Its Paladin
+  // Oath readiness has an explicit R182 5v5 pair; the solo fixture continues
+  // to use the previously validated Judgment Bash case.
+  const skillName = teamMode ? 'Ironclad Strike' : 'Judgment Bash';
+  const skillCost = teamMode ? 6 : 5;
   return {
     ok: true,
     season_match: { id: 7001 },
@@ -78,35 +114,28 @@ function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId
       tokens: 10,
       advanced_resource: 0,
       advanced_resource_max: 100,
+      advanced_resource_name: 'Oath',
       skills: [{
-        id: 'live-skill-0', name: 'Judgment Bash', target: 'enemy', cost: 5,
+        id: 'live-skill-0', name: skillName, target: 'enemy', cost: skillCost,
         resource_cost: 0, requires_full_resource: 0
       }]
     },
     turn: { user_id: turnUserId, side: turnSide, key: turnSide + ':1' },
-    teams: {
-      ally: { players_by_num: { '1': {
-        key: 'ally:1', alive: true, hp: 100, hp_max: 100, shield: 0,
-        role: 'Paladin', advanced_class_name: 'Paladin', tokens: 10, tokens_max: 20,
-        advanced_resource: 0, advanced_resource_max: 100, advanced_resource_name: 'Oath'
-      } } },
-      enemy: { players_by_num: { '1': {
-        key: 'enemy:1', alive: true, hp: 100, hp_max: 100, shield: 0, role: 'Warrior'
-      } } }
-    },
+    teams,
     last_log_id: 0,
     new_logs: []
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
+async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamMode = false,
   expectedStatus = 'not_ready', seedSyntheticProfile = true }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
   const fetchCalls = [];
   const prompts = [];
-  const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide });
+  const engineModes = [];
+  const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide, teamMode });
   let timerSequence = 0;
   const timers = new Map();
   const intervals = new Map();
@@ -178,6 +207,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
     Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
       value: options => {
         const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
+        engineModes.push(input.context?.mode ?? null);
         return {
           ...input,
           roster: input.roster.map(unit => ({
@@ -276,7 +306,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
     assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
       'missing model field names are not surfaced in the installed status');
     assert.equal(installed.getStatus().requestSent, false);
-  } else if (expectedStatus === 'shadow_only') {
+  } else if (expectedStatus === 'shadow_only' || expectedStatus === 'team_shadow_only') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only',
       'the matched account/turn/side fixture reaches the maintained R245 Engine and returns a shadow-only decision');
@@ -313,7 +343,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts };
+  return { fetchCalls, prompts, engineModes };
 }
 
 async function main() {
@@ -347,30 +377,25 @@ async function main() {
   assert.equal(Object.hasOwn(absentMaximumActor, 'tokensMax'), false,
     'R244 never invents a token maximum when the source omits it');
 
-  const teamPayload = structuredClone(matchedPayload);
-  for (const side of ['ally', 'enemy']) {
-    const players = {};
-    for (let slot = 1; slot <= 5; slot += 1) {
-      players[String(slot)] = {
-        key: side + ':' + slot, alive: true, hp: 100, hp_max: 100,
-        shield: 0, role: 'Warrior', tokens: 10
-      };
-    }
-    players['1'].role = side === 'ally' ? 'Paladin' : 'Warrior';
-    players['1'].advanced_class_name = side === 'ally' ? 'Paladin' : undefined;
-    if (side === 'ally') {
-      players['1'].tokens_max = 20;
-      players['1'].advanced_resource = 0;
-      players['1'].advanced_resource_max = 100;
-      players['1'].advanced_resource_name = 'Oath';
-    }
-    teamPayload.teams[side].players_by_num = players;
-  }
+  const teamPayload = makeBattlePayload({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    teamMode: true
+  });
   const teamBridge = R244.buildGameClientNativeEngineInputResearch244({
     payload: teamPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
   });
   assert.equal(teamBridge.context.mode, 'team',
     'only an exact 5-per-side roster is classified as team mode');
+  assert.equal(teamBridge.roster.length, 10);
+  const teamBridgeActor = teamBridge.roster.find(unit => unit.id === teamBridge.actorId);
+  assert.equal(teamBridgeActor.tokensMax, 20,
+    'the 5v5 actor carries only the explicit source tokens_max field');
+  assert.equal(Object.hasOwn(teamBridgeActor, 'chaosMarks'), false,
+    'the 5v5 R244 bridge does not invent Engine-only chaos state');
+  assert.equal(Object.hasOwn(teamBridgeActor, 'attackCore'), false,
+    'the 5v5 R244 bridge does not invent Engine combat profile inputs');
 
   const accountMismatch = await runScenario({
     meUserId: 'authenticated-user',
@@ -398,6 +423,18 @@ async function main() {
   });
   assert.equal(profilelessMatch.prompts.length, 2);
 
+  const teamMatch = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    promptValues: ['authenticated-user', 'ally'],
+    teamMode: true,
+    expectedStatus: 'team_shadow_only'
+  });
+  assert.equal(teamMatch.prompts.length, 2);
+  assert.ok(teamMatch.engineModes.includes('team'),
+    'the installed userscript reaches the maintained R245 path with exact R244 team mode');
+
   const positiveMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
@@ -407,7 +444,7 @@ async function main() {
   });
   assert.equal(positiveMatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: positive synthetic matched-account R455 decision, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: positive synthetic solo and 5v5 team R455 decisions, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
