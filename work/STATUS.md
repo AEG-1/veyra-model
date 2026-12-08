@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Single coordination queue:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot verified:** 2026-12-08 against protected main at `be474df0f8a449cc3fe69987de4d110da6c58806`  
+**Snapshot verified:** 2026-12-08 against protected main at `40a4a859dc61f189211e1153c3fac5c99cd7dfd2`  
 **State:** active parallel engineering; production submission and activation remain locked.
 
 ## Active work
@@ -11,7 +11,7 @@
 
 - **Mechanics and behavior — [#252](https://github.com/AEG-1/veyra-model/issues/252), primary replithater.** Accepted raw turn/state/roster and mechanics crosswalks are integrated, including [PR #403](https://github.com/AEG-1/veyra-model/pull/403). The explicit unknown-versus-absent advanced-resource guard is integrated by [PR #402](https://github.com/AEG-1/veyra-model/pull/402), exact-head run [#48182060383](https://github.com/AEG-1/veyra-model/actions/runs/48182060383) passing applicable modular integrity/build/generated-output/smoke/equivalence/release checks; the retained legacy suite was skipped by path scope. Current behavior work:
   - [PR #404](https://github.com/AEG-1/veyra-model/pull/404) logged-damage complete-input guard merged to protected main as `be474df0f8a449cc3fe69987de4d110da6c58806`. Exact Engine run [#48182777893](https://github.com/AEG-1/veyra-model/actions/runs/48182777893) passed preflight, source/data integrity, deterministic builds, generated-output integrity/syntax, full applicable module smoke/equivalence and release fail-closed. The retained R508 suite was skipped by path scope. Independent review approved this exact head.
-  - [PR #406](https://github.com/AEG-1/veyra-model/pull/406) Mana Shield finite-input guard: current head `3a3ef5471cd94c7bc7e404ead5e9fd891d4d3ca9`, draft, 10 commits ahead / 0 behind current main. Exact-head Engine run [#48183451878](https://github.com/AEG-1/veyra-model/actions/runs/48183451878) passed preflight, source/data integrity, deterministic builds, generated-output integrity/syntax, full applicable module smoke/equivalence and release fail-closed. The retained legacy suite was skipped by path scope. WerewuIf independently approved this exact head; owner readiness/merge decision remains pending.
+  - [PR #406](https://github.com/AEG-1/veyra-model/pull/406) Mana Shield finite-input guard merged to protected main as `40a4a859dc61f189211e1153c3fac5c99cd7dfd2`. Exact head `3a3ef5471cd94c7bc7e404ead5e9fd891d4d3ca9` passed Engine run [#48183451878](https://github.com/AEG-1/veyra-model/actions/runs/48183451878): preflight, source/data integrity, deterministic builds, generated-output integrity/syntax, full applicable module smoke/equivalence and release fail-closed. The retained legacy suite was skipped by path scope. WerewuIf independently approved this exact head; no historical R246 argument mapping or production behavior claim.
   - The parallel older advanced-resource duplicate [#407](https://github.com/AEG-1/veyra-model/pull/407) was closed as superseded by merged #402; its branch/history is preserved.
   
   Continue with one evidence-backed formula/skill behavior family at a time. The historical mechanics census and 448 historical viewer skill descriptors remain incomplete; path-presence is not formula semantics, value parity or legality. Do not open more adjacent path-only PRs.

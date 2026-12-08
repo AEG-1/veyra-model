@@ -1084,8 +1084,20 @@ function keraunionThunderChain(target, { baseDamage = null, turnBonusMultiplier 
     formula: { baseDamage, turnBonusMultiplier, fixedMultiplier: 10, globalMultiplier: 0.5, damageInput } };
 }
 function manaShieldAmount(coreAttackUsed, rate, flatBonus = 1) {
-  if (!(coreAttackUsed >= 0 && rate >= 0 && flatBonus >= 0)) throw new TypeError('Invalid Mana Shield inputs');
-  return coreAttackUsed * rate + flatBonus;
+  const inputs = [coreAttackUsed, rate, flatBonus];
+  if (!inputs.every(value =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
+    const error = new TypeError('Invalid Mana Shield inputs: expected finite nonnegative numbers');
+    error.code = 'STRATEGY_MANA_SHIELD_INPUT_INVALID';
+    throw error;
+  }
+  const amount = coreAttackUsed * rate + flatBonus;
+  if (!Number.isFinite(amount)) {
+    const error = new RangeError('Invalid Mana Shield amount: computed grant is not finite');
+    error.code = 'STRATEGY_MANA_SHIELD_INPUT_INVALID';
+    throw error;
+  }
+  return amount;
 }
 const SHIELD_EPSILON = 1e-9;
 
