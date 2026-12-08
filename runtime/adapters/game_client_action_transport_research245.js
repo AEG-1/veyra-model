@@ -1141,6 +1141,9 @@ function createGameClientAutoPlayerResearch245({
       });
       lastResult = result;
       lastError = null;
+      if (result.submission?.state?.last_log_id != null) {
+        lastLogId = Math.max(lastLogId, finiteInteger(result.submission.state.last_log_id, 'response.last_log_id', 0));
+      }
       if (result.status === 'accepted' || result.status === 'ambiguous' || result.status === 'rejected'
           || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
@@ -1155,9 +1158,6 @@ function createGameClientAutoPlayerResearch245({
           // accepted/rejected/ambiguous outcome using exact-bound evidence.
           lastLogId = requestedSinceLogId;
         }
-      }
-      if (result.submission?.state?.last_log_id != null) {
-        lastLogId = Math.max(lastLogId, finiteInteger(result.submission.state.last_log_id, 'response.last_log_id', 0));
       }
       try { onResult(result); } catch (_) { /* observer errors must not break the action loop */ }
     } catch (error) {
