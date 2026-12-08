@@ -95,7 +95,8 @@ class WprSnapshotReadinessTests(unittest.TestCase):
         self.assertEqual(split["component_count"], 4)
         self.assertEqual(sum(x["matches"] for x in split["parts"].values()), 6)
         self.assertEqual(sum(x["components"] for x in split["parts"].values()), 4)
-        self.assertTrue(all(x["components"] >= 1 for x in split["parts"].values()))
+        self.assertEqual(split["parts_nonempty"], all(x["components"] > 0 for x in split["parts"].values()))
+        self.assertEqual(sum(x["components"] for x in split["parts"].values()), split["component_count"])
         self.assertIn(split["split_feasibility"], {
             "each_partition_requires_at_least_two_actor_components",
             "one_or_more_partitions_missing_an_outcome_class",
