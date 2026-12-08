@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   APPROVED_CAPTURE_WORKFLOW,
+  APPROVED_CAPTURE_COLLECTOR,
   VERIFIED_CAPTURE_SCHEMA,
   VERIFIED_CAPTURE_SCOPE,
   collectPlan07ReleaseBlockers,
@@ -84,6 +85,7 @@ function verifiedCurrentClientCapture(overrides = {}) {
   return {
     status: 'verified',
     workflow: APPROVED_CAPTURE_WORKFLOW,
+    collector: APPROVED_CAPTURE_COLLECTOR,
     workflowRef: 'refs/heads/main',
     workflowEvent: 'workflow_dispatch',
     workflowConclusion: 'success',
@@ -92,6 +94,10 @@ function verifiedCurrentClientCapture(overrides = {}) {
     authorizationScope: VERIFIED_CAPTURE_SCOPE,
     origin: 'https://demonicscans.org',
     receiptArtifactId: 16190000001,
+    receiptArtifactName: 'veyra-phase1-readonly-capture',
+    receiptSha256: 'e'.repeat(64),
+    workflowRunUrl: 'https://github.com/AEG-1/veyra-model/actions/runs/' + workflowRunId,
+    sourceCommitUrl: 'https://github.com/AEG-1/veyra-model/commit/' + repositoryCommit,
     receipt,
     ...overrides
   };
@@ -138,11 +144,21 @@ for (const expected of [
   'plan07AcceptanceIncomplete',
   'ownerActivationAuthorizationMissing',
   'productionSubmissionDisabled',
-  'currentClientSourceBlocked',
-  'userscriptBootstrapMissing',
-  'userscriptAssemblerMissing'
+  'currentClientSourceBlocked'
 ]) {
   assert.ok(actualCodes.includes(expected), `current Plan 07 state must report ${expected}`);
+}
+
+// Source/bootstrap blockers must track real maintained paths, not a frozen
+// snapshot: the parallel shadow-only bootstrap can land independently.
+for (const [relativePath, blockerCode] of [
+  ['src/userscript/entry.js', 'userscriptBootstrapMissing'],
+  ['scripts/build-userscript.js', 'userscriptAssemblerMissing'],
+  ['runtime/safety/production_runtime_controls_r459.js', 'killSwitchImplementationMissing']
+]) {
+  const pathIsMissing = !fs.existsSync(path.join(repositoryRoot, relativePath));
+  assert.equal(actualCodes.includes(blockerCode), pathIsMissing,
+    `${blockerCode} must reflect whether ${relativePath} actually exists`);
 }
 
 const stalePlan06 = JSON.parse(fs.readFileSync(
@@ -160,7 +176,9 @@ assert.equal(main({
 }), 2);
 assert.match(output.join(''), /blocked by Plan 07/);
 assert.match(output.join(''), /ownerActivationAuthorizationMissing/);
-assert.match(output.join(''), /userscriptBootstrapMissing/);
+if (!fs.existsSync(path.join(repositoryRoot, 'src/userscript/entry.js'))) {
+  assert.match(output.join(''), /userscriptBootstrapMissing/);
+}
 assert.match(output.join(''), /No release artifact was written/);
 
 // Prove the readiness evaluator is driven by the Plan 07 manifest and actual
@@ -279,7 +297,12 @@ try {
     { sourceCommit: 'not-a-commit' },
     { authorizationScope: 'unknown-scope' },
     { origin: 'https://other.example' },
+    { collector: 'scripts/unreviewed-capture.mjs' },
     { receiptArtifactId: 0 },
+    { receiptArtifactName: 'other-artifact' },
+    { receiptSha256: 'not-a-hash' },
+    { workflowRunUrl: 'https://github.com/AEG-1/veyra-model/actions/runs/1' },
+    { sourceCommitUrl: 'https://github.com/AEG-1/veyra-model/commit/not-the-capture-commit' },
     { workflowRunId: '48000000099' }
   ];
   for (const overrides of malformedCurrentCaptures) {

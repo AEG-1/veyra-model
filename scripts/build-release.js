@@ -11,6 +11,7 @@ const USER_SCRIPT_BOOTSTRAP = 'src/userscript/entry.js';
 const USER_SCRIPT_ASSEMBLER = 'scripts/build-userscript.js';
 const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
 const APPROVED_CAPTURE_WORKFLOW = '.github/workflows/phase1-readonly-client-capture.yml';
+const APPROVED_CAPTURE_COLLECTOR = 'scripts/phase1/readonly-game-client-capture.mjs';
 const VERIFIED_CAPTURE_SCHEMA = 'veyra.phase1.readonly_capture.v3';
 const VERIFIED_CAPTURE_SCOPE = 'plan07_read_only_authenticated_capture_single_signin_post';
 const VERIFIED_CAPTURE_ORIGIN = 'https://demonicscans.org';
@@ -121,15 +122,20 @@ function isVerifiedCurrentClientCapture(capture) {
   if (!isRecord(capture) || !isRecord(receipt)) return false;
   return capture.status === 'verified'
     && capture.workflow === APPROVED_CAPTURE_WORKFLOW
+    && capture.collector === APPROVED_CAPTURE_COLLECTOR
     && capture.workflowRef === 'refs/heads/main'
     && ['push', 'workflow_dispatch'].includes(capture.workflowEvent)
     && capture.workflowConclusion === 'success'
     && positiveSafeInteger(capture.workflowRunId)
     && String(capture.workflowRunId) === String(receipt.workflowRunId)
     && positiveSafeInteger(capture.receiptArtifactId)
+    && capture.receiptArtifactName === 'veyra-phase1-readonly-capture'
+    && isSha256(capture.receiptSha256)
     && typeof capture.sourceCommit === 'string'
     && /^[0-9a-f]{40}$/i.test(capture.sourceCommit)
     && capture.sourceCommit === receipt.repositoryCommit
+    && capture.workflowRunUrl === 'https://github.com/AEG-1/veyra-model/actions/runs/' + capture.workflowRunId
+    && capture.sourceCommitUrl === 'https://github.com/AEG-1/veyra-model/commit/' + capture.sourceCommit
     && capture.authorizationScope === VERIFIED_CAPTURE_SCOPE
     && capture.authorizationScope === receipt.authorizationScope
     && capture.origin === VERIFIED_CAPTURE_ORIGIN
@@ -280,6 +286,7 @@ module.exports = Object.freeze({
   USER_SCRIPT_BOOTSTRAP,
   USER_SCRIPT_ASSEMBLER,
   APPROVED_CAPTURE_WORKFLOW,
+  APPROVED_CAPTURE_COLLECTOR,
   VERIFIED_CAPTURE_SCHEMA,
   VERIFIED_CAPTURE_SCOPE,
   isVerifiedCurrentClientCapture,
