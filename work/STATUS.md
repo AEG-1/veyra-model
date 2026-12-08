@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `22651639ed55e6bb5fc02db16c5af04e5dde0d09`  
+**Snapshot base:** `main` at `35114d568b1906d5feda81deba54b7c03e7bb594`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -32,7 +32,16 @@
 - [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
 - [PR #286](https://github.com/AEG-1/veyra-model/pull/286) integrated the R244 roster-effects field-state correction as `22651639ed55e6bb5fc02db16c5af04e5dde0d09`: missing, explicit null, empty array, nonempty array and malformed top-level wire types are now distinct additive observations. The existing display projection and Engine effect semantics are unchanged.
 - [PR #287](https://github.com/AEG-1/veyra-model/pull/287) integrated the historical turn-FX, raw roster-effect/badge, match-badge and nested event-context crosswalk as `436a57a57c7a1ba8f4602847322d7d0400b3458c`. Its row/occurrence denominators remain separate; no historical effect identity, actor join, expiry clock or Engine parity is inferred.
-- Exact-head Engine validation [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation for the R244 field-state increment. The maintained source and generated-output pins now match the checked-in artifacts.
+- [PR #289](https://github.com/AEG-1/veyra-model/pull/289) integrated the digest-pinned target/result crosswalk as `62aa5c6182baf67c7c696b37f3c74b703a96fdbf`. It preserves match version/mode cohorts, player/spectator winner-side context, target candidate paths, explicit-null target level and aggregate damage; no result/target semantic mapping or event attribution is inferred.
+- [PR #290](https://github.com/AEG-1/veyra-model/pull/290) integrated the R244 same-response account-identity guard as `eb9985a8bf7bc513a4447473e5fb6b9dfb2155d4`: a matching turn owner cannot make a state viewer-eligible when `me.user_id` differs from page `USER_ID`.
+- [PR #293](https://github.com/AEG-1/veyra-model/pull/293) integrated the 43-path R246 attack/defense/exchange classification as `cf306ebc52a0e6bfa8690184db302f915337e151`; it preserves exact projection coverage and independent Engine arithmetic tests without claiming historical equation parity.
+- [PR #296](https://github.com/AEG-1/veyra-model/pull/296) integrated the submission-ledger reconciliation guard as `53e4beb49c9e8c7c61ad9c2af74c965678a5037f`: a strictly later same-match state and exact contiguous cursor evidence are required before a direct submit can advance past an accepted/rejected/unknown outcome. No live POST was used.
+- [PR #297](https://github.com/AEG-1/veyra-model/pull/297) integrated 31 historical damage-resolution/critical/shield paths as `4b4f0abf550333271b74faf387a08cbe76a8260b`. It separates calculator inputs, stage observations, critical trigger inputs/outcomes and post-calculator effects; no source parity is inferred.
+- [PR #300](https://github.com/AEG-1/veyra-model/pull/300) integrated ten post-multiplier target/self stage paths as `d706327540cc02f25b46baa281de0b78c5110e48`: five target-side and two retaliation-side paths have named stage analogues, while three self-side paths remain unsupported.
+- [PR #304](https://github.com/AEG-1/veyra-model/pull/304) integrated six armor-penetration path classifications as `83491f2997a70e6659435384e24fd1a0b38ab11e`. Three ignored channels remain diagnostic-only; the current scalar affects retaliation only. No target-side formula was changed.
+- [PR #305](https://github.com/AEG-1/veyra-model/pull/305) integrated the R245 GET cursor/POST cursor separation as `cc25d4ba430fd17c28ce394b5afe48a9a9f51efe`. The runner validates from the original GET `sinceLogId`, while the request builder retains response-end `lastLogId`; the release lock remains unchanged.
+- [PR #310](https://github.com/AEG-1/veyra-model/pull/310) integrated the 13-path Heal/Revive crosswalk and current-helper boundary tests as `35114d568b1906d5feda81deba54b7c03e7bb594`. All fields remain raw R246 observations; historical field-to-helper binding and numeric parity are unproven.
+- Exact-head Engine validation for the R244 field-state change [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation.
 
 ### Current-client capture boundary
 
