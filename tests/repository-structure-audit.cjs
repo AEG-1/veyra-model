@@ -22,6 +22,18 @@ assert.ok(report.classifications.some(item =>
 assert.ok(report.classifications.some(item =>
   item.path.startsWith('docs/') && item.classification === 'documentation'
 ));
+for (const file of ['training/models/r455/README.md', 'ui/README.md']) {
+  assert.equal(
+    report.classifications.find(item => item.path === file)?.classification,
+    'documentation',
+    file + ' must be classified as documentation, not an orphan candidate'
+  );
+}
+assert.equal(
+  report.classifications.find(item => item.path === 'ui/package.json')?.classification,
+  'package_configuration'
+);
+assert.ok(!report.trackedFiles.includes('ui/src/panel.css'), 'unused UI stylesheet must not return');
 assert.equal(report.scope.versionSuffixesAreNotHistoricalProof, true);
 assert.equal(report.scope.noFilesDeletedOrModified, true);
 

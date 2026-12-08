@@ -28,7 +28,7 @@ export function mountVeyraStatusPanel({ root, client, documentRef = globalThis.d
     controls.appendChild(button);
   }
   const style = doc.createElement('style');
-  style.textContent = ':host{font:13px system-ui;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}button{margin:4px;padding:6px 10px}';
+  style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}button{margin:4px;padding:6px 10px}';
   shadow.append(style, title, status, controls);
   function render() {
     const current = client.getStatus() || {};
