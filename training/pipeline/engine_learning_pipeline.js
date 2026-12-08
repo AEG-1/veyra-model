@@ -699,6 +699,101 @@ function summarizeWprPredictionRows(rows) {
   });
 }
 
+
+function clusterBootstrapIntervalsWpr(rows, requestedReplicates = 200) {
+  const byCluster = new Map();
+  for (const row of rows) {
+    if (!byCluster.has(row.cluster)) byCluster.set(row.cluster, []);
+    byCluster.get(row.cluster).push(row);
+  }
+  const clusters = [...byCluster.keys()].sort();
+  for (const clusterRows of byCluster.values()) {
+    clusterRows.sort((left, right) => left.p - right.p || left.y - right.y);
+  }
+  const metricKeys = [
+    'brier', 'brierSkillScore', 'logLoss', 'logLossSkillScore', 'accuracy',
+    'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
+    'eceFixed20', 'eceFixed50', 'eceAdaptive20', 'eceAdaptive50',
+    'calibrationIntercept', 'calibrationSlope'
+  ];
+  const emptyIntervals = Object.freeze(Object.fromEntries(metricKeys.map(key => [key, null])));
+  if (clusters.length < 2) {
+    return Object.freeze({
+      method: 'deterministic_initial_state_cluster_bootstrap_percentile_v1',
+      status: 'insufficient_independent_clusters',
+      confidenceLevel: 0.95,
+      requestedReplicates,
+      validReplicates: 0,
+      independentRootClusterCount: clusters.length,
+      samplingUnit: 'initialStateCluster',
+      intervals: emptyIntervals
+    });
+  }
+  const seedRows = rows.slice()
+    .sort((left, right) => left.cluster.localeCompare(right.cluster)
+      || left.p - right.p || left.y - right.y)
+    .map(row => [row.cluster, row.y, row.p]);
+  let randomState = Number.parseInt(Learning.digest(seedRows).slice(0, 8), 16) >>> 0;
+  if (randomState === 0) randomState = 0x9e3779b9;
+  const random = () => {
+    randomState ^= randomState << 13;
+    randomState ^= randomState >>> 17;
+    randomState ^= randomState << 5;
+    return (randomState >>> 0) / 0x100000000;
+  };
+  const values = Object.fromEntries(metricKeys.map(key => [key, []]));
+  let validReplicates = 0;
+  for (let replicate = 0; replicate < requestedReplicates; replicate++) {
+    const sampleRows = [];
+    for (let draw = 0; draw < clusters.length; draw++) {
+      const selected = clusters[Math.floor(random() * clusters.length)];
+      sampleRows.push(...byCluster.get(selected));
+    }
+    let summary;
+    try {
+      summary = summarizeWprPredictionRows(sampleRows);
+    } catch {
+      continue;
+    }
+    validReplicates++;
+    for (const key of metricKeys) {
+      if (Number.isFinite(summary[key])) values[key].push(summary[key]);
+    }
+  }
+  const minimumValidReplicates = Math.ceil(requestedReplicates * 0.8);
+  const percentile = (sorted, probability) => {
+    const position = (sorted.length - 1) * probability;
+    const lowerIndex = Math.floor(position);
+    const upperIndex = Math.ceil(position);
+    const fraction = position - lowerIndex;
+    return sorted[lowerIndex] * (1 - fraction) + sorted[upperIndex] * fraction;
+  };
+  const intervals = {};
+  for (const key of metricKeys) {
+    const sorted = values[key].slice().sort((left, right) => left - right);
+    intervals[key] = sorted.length >= minimumValidReplicates
+      ? Object.freeze({
+        lower: percentile(sorted, 0.025),
+        upper: percentile(sorted, 0.975),
+        validReplicates: sorted.length
+      })
+      : null;
+  }
+  const status = validReplicates < minimumValidReplicates
+    ? 'insufficient_valid_replicates'
+    : clusters.length < 10 ? 'low_cluster_count' : 'available';
+  return Object.freeze({
+    method: 'deterministic_initial_state_cluster_bootstrap_percentile_v1',
+    status,
+    confidenceLevel: 0.95,
+    requestedReplicates,
+    validReplicates,
+    independentRootClusterCount: clusters.length,
+    samplingUnit: 'initialStateCluster',
+    intervals: Object.freeze(intervals)
+  });
+}
+
 function buildPlan07WprCalibrationAssessment(metrics) {
   if (!metrics || !Number.isInteger(metrics.count) || metrics.count < 0
       || !Number.isInteger(metrics.initialStateClusterCount) || metrics.initialStateClusterCount < 0) {
@@ -745,12 +840,16 @@ function evaluateCalibratedWpr({ model, calibration, rollouts }) {
       cluster: row.initialStateCluster
     };
   });
-  const rawMetrics = summarizeWprPredictionRows(rows.map(row => ({
-    y: row.y, p: row.raw, cluster: row.cluster
-  })));
-  const calibratedMetrics = summarizeWprPredictionRows(rows.map(row => ({
-    y: row.y, p: row.p, cluster: row.cluster
-  })));
+  const rawMetricRows = rows.map(row => ({ y: row.y, p: row.raw, cluster: row.cluster }));
+  const calibratedMetricRows = rows.map(row => ({ y: row.y, p: row.p, cluster: row.cluster }));
+  const rawMetrics = Object.freeze({
+    ...summarizeWprPredictionRows(rawMetricRows),
+    uncertainty: clusterBootstrapIntervalsWpr(rawMetricRows)
+  });
+  const calibratedMetrics = Object.freeze({
+    ...summarizeWprPredictionRows(calibratedMetricRows),
+    uncertainty: clusterBootstrapIntervalsWpr(calibratedMetricRows)
+  });
   const bins = Array.from({ length: 10 }, (_, index) => {
     const lo = index / 10, hi = (index + 1) / 10;
     const part = rows.filter(row => row.p >= lo && (index === 9 ? row.p <= hi : row.p < hi));

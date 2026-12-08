@@ -341,7 +341,7 @@ function makeWprRollouts(prefix, clusterCount, count) {
       policyConfigSha256: wprPolicy.configSha256,
       simulatorVersion: 'plan07-sim-v1',
       deterministicNoLuck: true,
-      initialStateCluster: `${prefix}:cluster:${index % clusterCount}`,
+      initialStateCluster: `${prefix}:cluster:${Math.floor(index / Math.ceil(count / clusterCount))}`,
       initialStateSha256: WprLearning.digest(initialStateSnapshot),
       initialStateSnapshot,
       features,
@@ -412,6 +412,21 @@ assert.equal(wprReport.rawMetrics.reliabilityAdaptive20.every(bin => bin.tiesPre
 assert.equal(wprReport.rawMetrics.reliabilityAdaptive50.every(bin => bin.tiesPreserved), true);
 assert.equal(wprReport.rawMetrics.calibrationFitConverged, true);
 assert.equal(wprReport.calibratedMetrics.calibrationFitConverged, true);
+for (const metricSummary of [wprReport.rawMetrics, wprReport.calibratedMetrics]) {
+  const uncertainty = metricSummary.uncertainty;
+  assert.equal(uncertainty.method, 'deterministic_initial_state_cluster_bootstrap_percentile_v1');
+  assert.equal(uncertainty.status, 'low_cluster_count');
+  assert.equal(uncertainty.confidenceLevel, 0.95);
+  assert.equal(uncertainty.requestedReplicates, 200);
+  assert.equal(uncertainty.validReplicates, 200);
+  assert.equal(uncertainty.independentRootClusterCount, 4);
+  assert.equal(uncertainty.samplingUnit, 'initialStateCluster');
+  for (const key of ['brier', 'logLoss', 'rocAuc', 'averagePrecision', 'eceFixed20', 'eceAdaptive20']) {
+    assert.equal(Number.isFinite(uncertainty.intervals[key].lower), true, key + ' lower CI');
+    assert.equal(Number.isFinite(uncertainty.intervals[key].upper), true, key + ' upper CI');
+    assert.equal(uncertainty.intervals[key].lower <= uncertainty.intervals[key].upper, true, key + ' CI order');
+  }
+}
 
 const shuffledWprReport = WprPipeline.evaluateCalibratedWpr({
   model: wprModel, calibration: disjointCalibration,
@@ -420,6 +435,8 @@ const shuffledWprReport = WprPipeline.evaluateCalibratedWpr({
 assert.equal(shuffledWprReport.rawMetrics.eceAdaptive20, wprReport.rawMetrics.eceAdaptive20);
 assert.equal(shuffledWprReport.rawMetrics.eceAdaptive50, wprReport.rawMetrics.eceAdaptive50);
 assert.equal(shuffledWprReport.rawMetrics.averagePrecision, wprReport.rawMetrics.averagePrecision);
+assert.deepEqual(shuffledWprReport.rawMetrics.uncertainty, wprReport.rawMetrics.uncertainty);
+assert.deepEqual(shuffledWprReport.calibratedMetrics.uncertainty, wprReport.calibratedMetrics.uncertainty);
 
 const overlappingCalibration = makeCalibration([
   'wpr-calibration:root:0', 'wpr-eval:cluster:0'
