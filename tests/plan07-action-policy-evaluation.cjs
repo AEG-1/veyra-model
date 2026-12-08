@@ -87,26 +87,31 @@ const report = Learning.evaluateActionPolicy({
   rows: [
     makeRow('evaluation-root-reversed', { reverse: true }),
     makeRow('evaluation-root-correct', { reverse: false }),
+    makeRow('evaluation-root-flat', { equalUtility: true }),
     makeRow('evaluation-root-partial', { complete: false })
   ]
 });
 
-assert.equal(report.rowsEvaluated, 3);
-assert.equal(report.stateCount, 2,
+assert.equal(report.rowsEvaluated, 4);
+assert.equal(report.stateCount, 3,
   'only complete legal candidate sets contribute to global ranking/optimality metrics');
 assert.equal(report.incompleteCandidateSetStateCount, 1);
-assert.equal(report.legalCandidateSetCoverage.completeRows, 2);
+assert.equal(report.legalCandidateSetCoverage.completeRows, 3);
 assert.equal(report.legalCandidateSetCoverage.incompleteRows, 1);
-assert.equal(report.legalCandidateSetCoverage.rate, 2 / 3);
+assert.equal(report.legalCandidateSetCoverage.rate, 3 / 4);
 assert.equal(report.globalOptimalActionLabelEligible, false,
   'a diagnostic-subset-trained model cannot qualify global-optimal labels');
-assert.equal(report.legalCandidateSelectionCount, 2);
-assert.equal(report.illegalCandidateSelectionCount, 0,
-  'the ranker selects structurally from the exact validated candidate array');
-assert.equal(report.illegalCandidateSelectionRate, 0);
-assert.equal(report.top1OptimalActionRate, 0.5);
+assert.equal(report.selectionAudit.status, 'not_measured');
+assert.equal(report.selectionAudit.illegalSelectionMeasured, false,
+  'the ranking evaluator does not receive an independent runtime selector result');
+assert.equal(Object.prototype.hasOwnProperty.call(report, 'illegalCandidateSelectionRate'), false,
+  'a structural in-array ranker choice is not reported as an empirical zero-illegal rate');
+assert.equal(report.top1OptimalActionRate, 2 / 3);
+assert.equal(report.top1OptimalActionSampleCount, 3);
 assert.equal(report.pairwiseActionRankingAccuracy, 0.5);
 assert.equal(report.normalizedRegret.sampleCount, 2);
+assert.equal(report.normalizedRegret.eligibleDenominator, 2);
+assert.equal(report.normalizedRegret.excludedZeroUtilityRangeStateCount, 1);
 assert.equal(report.normalizedRegret.mean, 0.5);
 assert.equal(report.normalizedRegret.p95, 0.95);
 assert.equal(report.normalizedRegret.p99, 0.99);
@@ -115,7 +120,15 @@ assert.equal(report.normalizedRegret.zeroUtilityRangeStateCount, 0);
 assert.ok(Math.abs(report.ndcgAtK - ((1 + 1 / Math.log2(3)) / 2)) < 1e-12,
   'NDCG@5 uses min-max normalized utility gain and logarithmic rank discount');
 assert.equal(report.ndcgK, 5);
-assert.equal(report.globalOptimalEvaluationInitialStateClusterCount, 2);
+assert.equal(report.globalOptimalEvaluationInitialStateClusterCount, 3);
+assert.equal(report.ndcgEligibleStateCount, 2);
+assert.equal(report.ndcgExcludedFlatUtilityStateCount, 1);
+assert.equal(report.ndcgDisposition, 'measured');
+const flatState = report.stateResults.find(row => row.rankingDisposition === 'non_discriminating_flat_utility');
+assert.ok(flatState);
+assert.equal(flatState.ndcgAtK, null);
+assert.equal(flatState.normalizedRegret, null);
+assert.equal(report.absoluteRegretSampleCount, 3);
 
 // A flat-utility root contains no ranking opportunity. Its regret normalizes
 // to zero and NDCG is defined as one rather than NaN or an arbitrary failure.
@@ -127,10 +140,24 @@ const flatReport = Learning.evaluateActionPolicy({
     makeRow('evaluation-flat-root-b', { equalUtility: true })
   ]
 });
-assert.equal(flatReport.normalizedRegret.mean, 0);
-assert.equal(flatReport.normalizedRegret.worst, 0);
+assert.equal(flatReport.normalizedRegret.mean, null);
+assert.equal(flatReport.normalizedRegret.p95, null);
+assert.equal(flatReport.normalizedRegret.p99, null);
+assert.equal(flatReport.normalizedRegret.worst, null);
+assert.equal(flatReport.normalizedRegret.sampleCount, 0);
+assert.equal(flatReport.normalizedRegret.eligibleDenominator, 0);
+assert.equal(flatReport.normalizedRegret.excludedZeroUtilityRangeStateCount, 2);
+assert.equal(flatReport.normalizedRegret.disposition, 'non_discriminating_all_eligible_roots_have_zero_utility_range');
+
 assert.equal(flatReport.normalizedRegret.zeroUtilityRangeStateCount, 2);
-assert.equal(flatReport.ndcgAtK, 1);
+assert.equal(flatReport.ndcgAtK, null);
+assert.equal(flatReport.ndcgEligibleStateCount, 0);
+assert.equal(flatReport.ndcgExcludedFlatUtilityStateCount, 2);
+assert.equal(flatReport.ndcgDisposition, 'non_discriminating_all_eligible_roots_have_zero_utility_range');
+assert.equal(flatReport.top1OptimalActionRate, 1,
+  'top-1 keeps its explicit tie-is-optimal semantics on flat utilities');
+assert.equal(flatReport.meanTerminalUtilityRegret, 0);
+assert.equal(flatReport.absoluteRegretSampleCount, 2);
 
 // Strict complete-catalog models fail closed if an evaluation row is incomplete.
 const strictModel = trainModel('complete_catalog_only');
