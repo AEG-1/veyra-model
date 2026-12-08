@@ -296,7 +296,20 @@ function probabilityLogit(value) {
 function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, trainingOptions = {}, method = 'platt' }) {
   if (!['platt', 'isotonic'].includes(method)) fail('WPR calibration method must be platt or isotonic');
   const clusters = [...new Set(rollouts.map(row => row.initialStateCluster))].sort();
-  const trainingInitialStateHashes = [...new Set(rollouts.map(row => row.initialStateSha256.toLowerCase()))].sort();
+  const rootClusterByHash = new Map();
+  for (const row of rollouts) {
+    const hash = row.initialStateSha256.toLowerCase();
+    const priorCluster = rootClusterByHash.get(hash);
+    if (priorCluster && priorCluster !== row.initialStateCluster) {
+      fail('the same initial state cannot be split across WPR calibration clusters',
+        'SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
+    }
+    rootClusterByHash.set(hash, row.initialStateCluster);
+  }
+  const trainingRootIdentities = [...rootClusterByHash.entries()]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([initialStateSha256, cluster]) => ({ initialStateSha256, cluster }));
+  const trainingInitialStateHashes = trainingRootIdentities.map(row => row.initialStateSha256);
   const foldCount = Math.min(5, Math.floor(clusters.length / 5));
   if (foldCount < 2) fail('cross-fitted WPR calibration requires at least ten independent training clusters', 'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT');
   const ordered = clusters.map(cluster => ({ cluster, key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster }) }))
@@ -368,7 +381,7 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
     }));
     const body = {
       kind: 'cluster_cross_fitted_isotonic', version: 1, foldCount,
-      trainingClusters: clusters, trainingInitialStateHashes, outOfFoldCount: outOfFold.length,
+      trainingClusters: clusters, trainingInitialStateHashes, trainingRootIdentities, outOfFoldCount: outOfFold.length,
       outOfFoldSha256: Learning.digest(outOfFold), knots
     };
     return Object.freeze({ ...body, calibrationSha256: Learning.digest(body) });
@@ -400,7 +413,7 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
     // into an apparently well-calibrated but rank-inverted constant-like model.
     const body = {
       kind: 'cluster_cross_fitted_identity_fallback', version: 1, foldCount,
-      trainingClusters: clusters, trainingInitialStateHashes, outOfFoldCount: outOfFold.length,
+      trainingClusters: clusters, trainingInitialStateHashes, trainingRootIdentities, outOfFoldCount: outOfFold.length,
       outOfFoldSha256: Learning.digest(outOfFold),
       fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
     };
@@ -408,7 +421,7 @@ function fitCrossFittedWprCalibration({ rollouts, featureNames, policy, training
   }
   const body = {
     kind: 'cluster_cross_fitted_platt', version: 1, foldCount,
-    trainingClusters: clusters, trainingInitialStateHashes, outOfFoldCount: outOfFold.length,
+    trainingClusters: clusters, trainingInitialStateHashes, trainingRootIdentities, outOfFoldCount: outOfFold.length,
     outOfFoldSha256: Learning.digest(outOfFold), coefficients: { intercept, slope },
     regularization
   };
@@ -1489,6 +1502,17 @@ function validateWprCalibrationArtifact(calibration) {
     && calibration.trainingInitialStateHashes.every(value => /^[a-f0-9]{64}$/i.test(value))
     && new Set(calibration.trainingInitialStateHashes.map(value => value.toLowerCase())).size
       === calibration.trainingInitialStateHashes.length;
+  const trainingRootIdentities = calibration?.trainingRootIdentities;
+  const rootIdentitiesValid = Array.isArray(trainingRootIdentities)
+    && trainingRootIdentities.length === calibration?.trainingInitialStateHashes?.length
+    && trainingRootIdentities.every(row => typeof row?.cluster === 'string' && row.cluster.trim()
+      && /^[a-f0-9]{64}$/i.test(row.initialStateSha256 || ''))
+    && new Set(trainingRootIdentities.map(row => row.initialStateSha256.toLowerCase())).size
+      === trainingRootIdentities.length
+    && JSON.stringify([...new Set(trainingRootIdentities.map(row => row.cluster))].sort())
+      === JSON.stringify(calibration?.trainingClusters?.slice().sort())
+    && JSON.stringify(trainingRootIdentities.map(row => row.initialStateSha256.toLowerCase()).sort())
+      === JSON.stringify(calibration?.trainingInitialStateHashes?.map(value => value.toLowerCase()).sort());
   const calibrationKindValid = calibration?.version === 1 && trainingClustersValid && (
     (calibration.kind === 'cluster_cross_fitted_platt'
       && Number.isFinite(calibration.coefficients?.intercept)
@@ -1503,7 +1527,8 @@ function validateWprCalibrationArtifact(calibration) {
         && (index === 0 || (calibration.knots[index - 1].x < row.x
           && calibration.knots[index - 1].p <= row.p))))
   );
-  if (!trainingHashesValid || !calibrationKindValid || Learning.digest(calibrationBody) !== calibrationSha256) {
+  if (!trainingHashesValid || !rootIdentitiesValid || !calibrationKindValid
+      || Learning.digest(calibrationBody) !== calibrationSha256) {
     fail('WPR calibration artifact digest or schema is invalid', 'SELFPLAY_WPR_CALIBRATION_INVALID');
   }
   return true;
