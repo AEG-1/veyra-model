@@ -112,4 +112,60 @@ assert.throws(() => api.policy.buildFeatures({
 }, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
 error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
   && error.unknownInputs.some(row => row.field === 'actorRef' && row.state === 'missing_actor_reference'));
+assert.throws(() => api.policy.buildFeatures({
+  perspective: {},
+  units: [{ public: { ...featureObservation.units[0].public } }]
+}, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
+error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'actorRef' && row.state === 'missing_actor_reference'));
+assert.throws(() => api.policy.buildFeatures({
+  perspective: { actorRef: '   ' },
+  units: [{ ref: '   ', public: { ...featureObservation.units[0].public } }]
+}, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
+error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'actorRef' && row.state === 'missing_actor_reference'));
+
+const emptyTargetsFallback = api.policy.buildFeatures(featureObservation, {
+  kind: 'attack', skill: 'Slash', target: 'opponent:1', targets: []
+});
+assert.equal(emptyTargetsFallback.targetCount, 1,
+  'an empty targets projection must not mask a valid singular target');
+const explicitTargetCountFallback = api.policy.buildFeatures(featureObservation, {
+  kind: 'attack', skill: 'Slash', target: 'opponent:1', targets: [], targetCount: 3
+});
+assert.equal(explicitTargetCountFallback.targetCount, 3,
+  'an explicit targetCount must remain visible when the target list is empty');
+
+// Exercise the real public chooser and its one-object actionFeatureProvider
+// contract. The Heal resolver is a deterministic identity transition; no live
+// action, transport or browser submission path is invoked.
+const chooserActor = {
+  id: 'actor', side: 'self', class: 'Warrior', alive: true,
+  hp: 80, maxHP: 100, shield: 0, resource: 0, resourceMax: 100,
+  tokens: 0, tokensMax: 100, chaosMarks: 0,
+  attackCore: 50, attackEquipment: 0, petAttackContribution: 0,
+  defenseCore: 10, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+};
+const chooserTarget = {
+  id: 'target', side: 'opponent', class: 'Archer', alive: true,
+  hp: 100, maxHP: 100, shield: 0, resource: 0, resourceMax: 100,
+  tokens: 0, tokensMax: 100, chaosMarks: 0,
+  attackCore: 40, attackEquipment: 0, petAttackContribution: 0,
+  defenseCore: 10, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+};
+const chooserResult = api.policy.chooseStrategicMove({
+  state: { combatants: [chooserActor, chooserTarget] },
+  actorId: 'actor',
+  legalActions: [{ actorId: 'actor', skill: 'Heal', targetId: 'target' }],
+  actionResolvers: {
+    Heal: ({ state }) => ({ afterState: state.map(unit => ({ ...unit })) })
+  },
+  luckSamples: 0
+});
+assert.ok(chooserResult && typeof chooserResult === 'object');
+assert.equal(chooserResult.selectedAction.skill.name, 'Heal');
+assert.equal(chooserResult.candidateValues.length, 1);
+assert.equal(Number.isFinite(chooserResult.candidateValues[0].score), true,
+  'the public chooser must complete learned scoring through its one-object feature-provider callback');
+
 console.log('browser decision kernel smoke passed; R455 feature knownness is fail-closed; no Node built-ins; production remains locked');
