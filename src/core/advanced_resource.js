@@ -79,6 +79,22 @@ function finiteNonnegative(value, label) {
 /** Read one canonical resource value without guessing when aliases conflict. */
 function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('unit must be a combatant object');
+// Null and undefined are explicit unknown observations when the caller
+  // supplied the alias. Only a truly absent field may use the legacy default;
+  // this matters for R244, which preserves a source null on the native roster.
+  const unknownResourceFields = RESOURCE_KEYS.filter(key =>
+    Object.prototype.hasOwnProperty.call(unit, key) && unit[key] == null);
+  const unknownResourceMaxFields = RESOURCE_MAX_KEYS.filter(key =>
+    Object.prototype.hasOwnProperty.call(unit, key) && unit[key] == null);
+  if (unknownResourceFields.length || unknownResourceMaxFields.length) {
+    const unknownFields = [...unknownResourceFields, ...unknownResourceMaxFields];
+    const error = new RangeError('Combatant resource state contains explicitly unknown aliases');
+    error.code = 'RESOURCE_STATE_UNKNOWN';
+    error.unknownFields = unknownFields;
+    error.unknownResourceFields = unknownResourceFields;
+    error.unknownResourceMaxFields = unknownResourceMaxFields;
+    throw error;
+  }
   const present = RESOURCE_KEYS.filter(key => unit[key] != null);
   const values = present.map(key => finiteNonnegative(unit[key], `unit.${key}`));
   if (values.some(value => value !== values[0])) {
