@@ -872,9 +872,249 @@
     ]);
     const V2_REQUIRED_ARTIFACT_HASHES = Object.freeze([
       'engine','policy','wpr','featureSchema','simulator','opponentPolicy',
-      'populationContract','configuration','dataManifest'
+      'populationContract','configuration','dataManifest','rootClusterManifest'
     ]);
-    function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest,
+    const V2_ROOT_CLUSTER_MANIFEST_SCHEMA = 'veyra.wpr.v2.cross_population_root_cluster_manifest.v1';
+    const V2_ROOT_CLUSTER_MATCH_MODES = Object.freeze(['1v1', '5v5']);
+
+    function deepFreezeRootManifest(value) {
+      if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+        Object.values(value).forEach(deepFreezeRootManifest);
+        Object.freeze(value);
+      }
+      return value;
+    }
+
+    function validateCrossPopulationRootClusterManifestV2(input) {
+      if (!isRecord(input) || input.schema !== V2_ROOT_CLUSTER_MANIFEST_SCHEMA) {
+        fail('V2 cross-population root manifest schema is missing or unsupported', 'WPR_V2_ROOT_MANIFEST_INVALID');
+      }
+      const allowedManifestKeys = new Set(['schema', 'source', 'populationMatrixSha256', 'cells', 'splitManifest', 'sha256']);
+      if (Object.keys(input).some(key => !allowedManifestKeys.has(key))) {
+        fail('V2 cross-population root manifest contains an unrecognized field', 'WPR_V2_ROOT_MANIFEST_INVALID');
+      }
+      const source = input.source;
+      const allowedSourceKeys = new Set([
+        'simulatorVersion', 'rootGeneratorId', 'rootGeneratorVersion',
+        'seedManifestSha256', 'sourceRootRegistrySha256'
+      ]);
+      if (!isRecord(source) || Object.keys(source).some(key => !allowedSourceKeys.has(key))) {
+        fail('V2 root manifest source identity is incomplete or contains unrecognized fields', 'WPR_V2_ROOT_SOURCE_INVALID');
+      }
+      const normalizedSource = {
+        simulatorVersion: nonempty(source.simulatorVersion, 'root manifest simulatorVersion'),
+        rootGeneratorId: nonempty(source.rootGeneratorId, 'root manifest rootGeneratorId'),
+        rootGeneratorVersion: nonempty(source.rootGeneratorVersion, 'root manifest rootGeneratorVersion'),
+        seedManifestSha256: sha(source.seedManifestSha256, 'root manifest seedManifestSha256'),
+        sourceRootRegistrySha256: sha(source.sourceRootRegistrySha256, 'root manifest sourceRootRegistrySha256')
+      };
+      if (!Array.isArray(input.cells) || input.cells.length !== POPULATIONS.length * V2_ROOT_CLUSTER_MATCH_MODES.length) {
+        fail('V2 root manifest must contain exactly all three populations by both match modes', 'WPR_V2_ROOT_MATRIX_INCOMPLETE');
+      }
+      const cellsByKey = new Map();
+      const normalizedCells = [];
+      let referenceRoots = null;
+      let referenceRootSet = null;
+      const snapshotHashesByRoot = new Map();
+      const clusterIds = new Set();
+      for (const rawCell of input.cells) {
+        if (!isRecord(rawCell)
+            || Object.keys(rawCell).some(key => !['populationId', 'matchMode', 'populationContractSha256', 'roots'].includes(key))) {
+          fail('V2 root manifest cell has an invalid shape', 'WPR_V2_ROOT_CELL_INVALID');
+        }
+        const populationId = nonempty(rawCell.populationId, 'root manifest populationId');
+        const matchMode = rawCell.matchMode;
+        if (!POPULATIONS.includes(populationId) || !V2_ROOT_CLUSTER_MATCH_MODES.includes(matchMode)) {
+          fail('V2 root manifest cell has an unsupported population or match mode', 'WPR_V2_ROOT_CELL_INVALID');
+        }
+        const cellKey = populationId + '::' + matchMode;
+        if (cellsByKey.has(cellKey)) fail('V2 root manifest contains a duplicate population/mode cell', 'WPR_V2_ROOT_CELL_DUPLICATE');
+        const populationContractSha256 = sha(rawCell.populationContractSha256, 'root manifest populationContractSha256');
+        if (!Array.isArray(rawCell.roots) || rawCell.roots.length < 4) {
+          fail('V2 root manifest cell must contain at least four source roots to cover the locked split partitions', 'WPR_V2_ROOTS_INCOMPLETE');
+        }
+        const rootByIdentity = new Map();
+        const snapshotHashes = new Set();
+        for (const rawRoot of rawCell.roots) {
+          if (!isRecord(rawRoot)
+              || Object.keys(rawRoot).some(key => !['sourceRootIdentitySha256', 'clusterId', 'initialStateSha256'].includes(key))) {
+            fail('V2 root manifest root entry has an invalid shape', 'WPR_V2_ROOT_ENTRY_INVALID');
+          }
+          const sourceRootIdentitySha256 = sha(rawRoot.sourceRootIdentitySha256, 'sourceRootIdentitySha256');
+          const clusterId = sha(rawRoot.clusterId, 'root clusterId');
+          const initialStateSha256 = sha(rawRoot.initialStateSha256, 'root initialStateSha256');
+          if (rootByIdentity.has(sourceRootIdentitySha256)) {
+            fail('V2 root manifest cell repeats a source root identity', 'WPR_V2_ROOT_IDENTITY_DUPLICATE');
+          }
+          if (snapshotHashes.has(initialStateSha256)) {
+            fail('V2 root manifest cell repeats an initial-state snapshot digest across source roots', 'WPR_V2_ROOT_SNAPSHOT_DUPLICATE');
+          }
+          rootByIdentity.set(sourceRootIdentitySha256, {
+            sourceRootIdentitySha256, clusterId, initialStateSha256
+          });
+          snapshotHashes.add(initialStateSha256);
+          clusterIds.add(clusterId);
+        }
+        const roots = [...rootByIdentity.values()].sort((a, b) =>
+          a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+        if (referenceRoots === null) {
+          referenceRoots = roots;
+          referenceRootSet = new Set(roots.map(root => root.sourceRootIdentitySha256));
+        } else {
+          if (roots.length !== referenceRoots.length
+              || roots.some(root => !referenceRootSet.has(root.sourceRootIdentitySha256))) {
+            fail('V2 source-root identities must have exact coverage in all six population/mode cells', 'WPR_V2_ROOT_MATRIX_INCOMPLETE');
+          }
+          for (const root of roots) {
+            const reference = referenceRoots.find(item => item.sourceRootIdentitySha256 === root.sourceRootIdentitySha256);
+            if (reference.clusterId !== root.clusterId) {
+              fail('A simulator source root maps to different cluster identities across 1v1/5v5 or population cells', 'WPR_V2_ROOT_CLUSTER_MAPPING_MISMATCH');
+            }
+            const hashes = snapshotHashesByRoot.get(root.sourceRootIdentitySha256) || new Set();
+            if (hashes.has(root.initialStateSha256)) {
+              fail('Each population/mode cell must bind a distinct initial-state digest for the shared source root', 'WPR_V2_ROOT_POPULATION_SNAPSHOT_DUPLICATE');
+            }
+            hashes.add(root.initialStateSha256);
+            snapshotHashesByRoot.set(root.sourceRootIdentitySha256, hashes);
+          }
+        }
+        if (referenceRoots === roots) {
+          for (const root of roots) snapshotHashesByRoot.set(root.sourceRootIdentitySha256, new Set([root.initialStateSha256]));
+        }
+        const cell = { populationId, matchMode, populationContractSha256, roots };
+        cellsByKey.set(cellKey, cell);
+        normalizedCells.push(cell);
+      }
+      const expectedCellKeys = POPULATIONS.flatMap(populationId =>
+        V2_ROOT_CLUSTER_MATCH_MODES.map(matchMode => populationId + '::' + matchMode));
+      if (expectedCellKeys.some(key => !cellsByKey.has(key))) {
+        fail('V2 root manifest omits at least one population/match-mode cell', 'WPR_V2_ROOT_MATRIX_INCOMPLETE');
+      }
+      normalizedCells.sort((a, b) => (a.populationId + '::' + a.matchMode).localeCompare(b.populationId + '::' + b.matchMode));
+      const rootRegistry = referenceRoots.map(root => ({
+        sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+        clusterId: root.clusterId
+      })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+      const expectedRootRegistrySha256 = canonicalSha(rootRegistry);
+      if (normalizedSource.sourceRootRegistrySha256 !== expectedRootRegistrySha256) {
+        fail('V2 root registry digest does not match the shared source-root to cluster mapping', 'WPR_V2_ROOT_REGISTRY_DIGEST_MISMATCH');
+      }
+      const populationMatrixCore = normalizedCells.map(cell => ({
+        populationId: cell.populationId,
+        matchMode: cell.matchMode,
+        populationContractSha256: cell.populationContractSha256
+      }));
+      const populationMatrixSha256 = canonicalSha(populationMatrixCore);
+      if (sha(input.populationMatrixSha256, 'populationMatrixSha256') !== populationMatrixSha256) {
+        fail('V2 population matrix digest does not match all six bound population contracts', 'WPR_V2_POPULATION_MATRIX_DIGEST_MISMATCH');
+      }
+      const splitManifest = validateFinalSplitManifestV2(
+        input.splitManifest,
+        input.splitManifest?.finalTestClusters
+      );
+      const declaredSplitClusters = new Set([
+        ...splitManifest.trainingClusters,
+        ...splitManifest.modelSelectionClusters,
+        ...splitManifest.calibrationClusters,
+        ...splitManifest.finalTestClusters
+      ]);
+      if (declaredSplitClusters.size !== clusterIds.size
+          || [...clusterIds].some(clusterId => !declaredSplitClusters.has(clusterId))) {
+        fail('V2 shared split manifest must assign every and only source-root cluster exactly once', 'WPR_V2_ROOT_SPLIT_COVERAGE_MISMATCH');
+      }
+      const core = {
+        schema: V2_ROOT_CLUSTER_MANIFEST_SCHEMA,
+        source: normalizedSource,
+        populationMatrixSha256,
+        cells: normalizedCells,
+        splitManifest
+      };
+      const manifestSha256 = canonicalSha(core);
+      if (sha(input.sha256, 'root cluster manifest sha256') !== manifestSha256) {
+        fail('V2 cross-population root-cluster manifest SHA-256 mismatch', 'WPR_V2_ROOT_MANIFEST_DIGEST_MISMATCH');
+      }
+      const rootsByCell = Object.fromEntries(normalizedCells.map(cell => [
+        cell.populationId + '::' + cell.matchMode,
+        Object.freeze(cell.roots.map(root => Object.freeze({ ...root })))
+      ]));
+      return deepFreezeRootManifest({
+        schema: V2_ROOT_CLUSTER_MANIFEST_SCHEMA,
+        source: normalizedSource,
+        populationMatrixSha256,
+        manifestSha256,
+        sourceRootRegistrySha256: expectedRootRegistrySha256,
+        sourceRootCount: referenceRoots.length,
+        rootClusterCount: clusterIds.size,
+        splitManifest,
+        cells: normalizedCells,
+        rootsByCell
+      });
+    }
+
+    function validateWprCellRootBindingsV2({
+      rootClusterManifest, populationId, matchMode, rows, splitManifest, populationContractSha256
+    } = {}) {
+      const rootManifest = validateCrossPopulationRootClusterManifestV2(rootClusterManifest);
+      const cell = rootManifest.cells.find(item =>
+        item.populationId === populationId && item.matchMode === matchMode);
+      if (!cell) fail('V2 WPR cell is absent from the cross-population root manifest', 'WPR_V2_ROOT_CELL_MISSING');
+      if (sha(populationContractSha256, 'WPR cell populationContractSha256') !== cell.populationContractSha256) {
+        fail('V2 WPR cell population contract differs from its source-root manifest binding', 'WPR_V2_ROOT_POPULATION_CONTRACT_MISMATCH');
+      }
+      if (!Array.isArray(rows) || !rows.length) fail('V2 WPR cell rows are required for source-root binding', 'WPR_V2_ROOT_ROWS_MISSING');
+      const expectedRoots = new Map(cell.roots.map(root => [root.sourceRootIdentitySha256, root]));
+      const finalClusters = new Set(rootManifest.splitManifest.finalTestClusters);
+      const expectedFinalRoots = new Set(cell.roots
+        .filter(root => finalClusters.has(root.clusterId))
+        .map(root => root.sourceRootIdentitySha256));
+      const observedRoots = new Set();
+      for (let index = 0; index < rows.length; index++) {
+        const row = rows[index];
+        if (!isRecord(row)) fail('V2 WPR row must be an object', 'WPR_V2_ROOT_ROW_INVALID');
+        if (typeof row.simulatorVersion !== 'string' || !row.simulatorVersion.trim()
+            || row.simulatorVersion !== rootManifest.source.simulatorVersion) {
+          fail('V2 WPR row simulator version is missing, malformed, or differs from the root manifest', 'WPR_V2_ROOT_SIMULATOR_MISMATCH');
+        }
+        const rootIdentity = sha(row.sourceRootIdentitySha256, 'WPR row sourceRootIdentitySha256');
+        const initialStateSha256 = sha(row.initialStateSha256, 'WPR row initialStateSha256');
+        const expectedRoot = expectedRoots.get(rootIdentity);
+        if (!expectedRoot) fail('V2 WPR row references a source root absent from the six-cell manifest', 'WPR_V2_ROOT_IDENTITY_UNKNOWN');
+        if (expectedRoot.initialStateSha256 !== initialStateSha256) {
+          fail('V2 WPR row initial-state digest differs from the source-root manifest for this population/mode', 'WPR_V2_ROOT_SNAPSHOT_DIGEST_MISMATCH');
+        }
+        if (row.cluster !== expectedRoot.clusterId) {
+          fail('V2 WPR row cluster differs from the stable cross-population source-root mapping', 'WPR_V2_ROOT_CLUSTER_MAPPING_MISMATCH');
+        }
+        if (!finalClusters.has(expectedRoot.clusterId)) {
+          fail('V2 WPR final-holdout row references a non-final split cluster', 'WPR_V2_ROOT_SPLIT_LEAKAGE');
+        }
+        observedRoots.add(rootIdentity);
+      }
+      if (observedRoots.size !== expectedFinalRoots.size
+          || [...expectedFinalRoots].some(identity => !observedRoots.has(identity))) {
+        fail('V2 WPR final-holdout rows do not cover every source root assigned to final test in this cell', 'WPR_V2_FINAL_ROOT_COVERAGE_MISMATCH');
+      }
+      const observedClusters = [...new Set(rows.map(row => row.cluster))].sort();
+      const split = validateFinalSplitManifestV2(splitManifest, observedClusters);
+      if (split.sha256 !== rootManifest.splitManifest.sha256) {
+        fail('V2 WPR cell split assignment differs from the shared cross-population split manifest', 'WPR_V2_CROSS_POPULATION_SPLIT_MISMATCH');
+      }
+      return deepFreezeRootManifest({
+        schema: 'veyra.wpr.v2.cell_root_binding.v1',
+        populationId,
+        matchMode,
+        populationContractSha256: cell.populationContractSha256,
+        rootClusterManifestSha256: rootManifest.manifestSha256,
+        sourceRootRegistrySha256: rootManifest.sourceRootRegistrySha256,
+        splitManifestSha256: split.sha256,
+        sourceRootCount: rootManifest.sourceRootCount,
+        finalTestRootCount: expectedFinalRoots.size,
+        finalTestClusterCount: observedClusters.length,
+        rowCount: rows.length
+      });
+    }
+
+    function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, rootClusterManifest,
       supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, evaluationManifest } = {}) {
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
@@ -910,11 +1150,21 @@
             && classClusters.size >= V2_WPR_THRESHOLDS.minPerClassClusters };
       });
       if (classEvidence.some(row => !row.pass)) fail('V2 WPR cell misses at least one per-class outcome or root-cluster floor', 'WPR_V2_CLASS_SAMPLE_FLOOR_NOT_MET');
+      const rootBinding = validateWprCellRootBindingsV2({
+        rootClusterManifest, populationId, matchMode, rows,
+        splitManifest, populationContractSha256: artifactHashes?.populationContract
+      });
       const split = validateFinalSplitManifestV2(splitManifest, clusters);
+      if (split.sha256 !== rootBinding.splitManifestSha256) {
+        fail('V2 WPR cell split digest differs from its source-root binding', 'WPR_V2_CROSS_POPULATION_SPLIT_MISMATCH');
+      }
       for (const key of V2_REQUIRED_ARTIFACT_HASHES) {
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
         }
+      }
+      if (artifactHashes.rootClusterManifest !== rootBinding.rootClusterManifestSha256) {
+        fail('V2 WPR artifact rootClusterManifest hash differs from the verified cross-population manifest', 'WPR_V2_ROOT_MANIFEST_ARTIFACT_MISMATCH');
       }
       const requiredManifestFlags = {
         finalTestNaturalPrevalence: true,
@@ -930,6 +1180,7 @@
       return Object.freeze({ populationId, matchMode, outcomeCount: validatedRows.length,
         positiveOutcomes: positives, negativeOutcomes: negatives, rootClusterCount: clusters.length,
         classEvidence: Object.freeze(classEvidence), splitManifest: split,
+        rootClusterBinding: rootBinding, rootClusterManifestSha256: rootBinding.rootClusterManifestSha256,
         artifactHashes: Object.freeze({ ...artifactHashes }),
         evaluationManifest: Object.freeze({ ...requiredManifestFlags }), rows: validatedRows });
     }
@@ -967,7 +1218,9 @@
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze({ status: 'valid', outcomeCount: evidence.outcomeCount,
           positiveOutcomes: evidence.positiveOutcomes, negativeOutcomes: evidence.negativeOutcomes,
           rootClusterCount: evidence.rootClusterCount, classEvidence: evidence.classEvidence,
-          splitManifestSha256: evidence.splitManifest.sha256, artifactHashes: evidence.artifactHashes }),
+          splitManifestSha256: evidence.splitManifest.sha256,
+          rootClusterManifestSha256: evidence.rootClusterManifestSha256,
+          rootClusterBinding: evidence.rootClusterBinding, artifactHashes: evidence.artifactHashes }),
         rawMetrics, calibratedMetrics, metrics: calibratedMetrics, bootstrap, subgroupEvidence,
         qualification: Object.freeze({ sourceAuthenticated: false, liveMatchQualified: false,
           wprQualified: false, finalEngineQualified: false, productionSubmissionQualified: false }) });
@@ -1208,6 +1461,8 @@
       clusterBootstrapWprV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
+      validateCrossPopulationRootClusterManifestV2,
+      validateWprCellRootBindingsV2,
       validateWprCellEvidenceV2,
       subgroupManifestSha256V2,
       evaluateWprSubgroupsV2,

@@ -40,6 +40,20 @@ Modeled integration paths include:
 
 The current source-capture thread is [Issue #152](https://github.com/AEG-1/veyra-model/issues/152). There is no external game build to obtain: the repository capture source uses the existing Actions secrets for authenticated lobby and battle-page capture. Any contributor with repository write access may dispatch the workflow from reviewed `main`; there is no actor allowlist, actor-equality check, first-attempt-only rule or separate battle-page opt-in. The receipt contains bounded external-script fingerprints (SHA-256, byte size, content type and safe static signals) and sanitized state/API shapes, not raw JavaScript bodies or page content.
 
+### Owner-supplied manual GET-only observation (2026-12-08)
+
+Issue [#329](https://github.com/AEG-1/veyra-model/issues/329) contains a sanitized DevTools receipt generated at `2026-12-08T18:37:41.284Z`, explicitly scoped as `manual_logged_in_browser_devtools_get_only`. It is supplemental current-page shape evidence from an owner-supplied logged-in browser session, not an Actions capture receipt or a release-equivalent alternative.
+
+The receipt reports:
+- Same-origin lobby `GET /pvp.php` and battle-page `GET /pvp_battle.php` both returned HTTP 200. It observed 17 forms / 12 scripts on the lobby page and 1 form / 12 scripts on the battle page.
+- One external JavaScript asset was fingerprinted in memory: 2,819 bytes, SHA-256 `2549ee5fc8e3143025cd77fd042efc02b5e5ffd3f5d62007114dad175b5ab9d1`. No script body or asset path was retained.
+- Same-origin `GET /pvp_battle_state.php` returned HTTP 200 with parseable JSON. Its allowlisted shape includes numeric `me.user_id` and `turn.user_id`; `me.skills[]` entries with string `id`, `name`, `type`, `target` and numeric `cost` / `resource_cost`; roster `effects[]`; and cursor-linked `new_logs[]` with nested skill/target objects.
+- The battle-page static-signal scan detected references consistent with the state endpoint, action endpoint, log cursor, turn identity, team-control permission, current-actor skills and cost descriptors. These are static script signals only; they do not show that an action request was sent or accepted.
+
+**Keep the limits explicit.** This GET-only observation does not establish the exact `POST /pvp_battle_action.php` payload, headers, CSRF handling, response schema, server acceptance/rejection behavior or resulting action transition. The action-endpoint signal is not a request trace. The allowlisted shape uses wildcard paths and truncates log samples; it does not enumerate every response field. In particular, no explicit `requires_full_resource` / advanced-skill metadata field was observed in this receipt, so those descriptors remain unknown rather than absent. The party-leader static signal was not detected; that does not prove the server state lacks a leader field.
+
+The receipt marks page HTML, inline script bodies, response bodies, cookies, authorization headers, CSRF values, request bodies, HAR, screenshots, source excerpts, external asset paths and account/match identifiers as not retained. This minimizes the reported evidence but does not make it equivalent to the approved authenticated capture workflow. The separate reviewed-main capture last reached same-origin `GET /signin.php` and received HTTP 403 with no form controls; the manual browser receipt does not change that workflow result or remove the current-client capture/release-evidence blocker.
+
 ## 4. Capture and runtime safety
 
 Capture uses one same-origin sign-in POST. After login, all capture requests are same-origin GET/HEAD. Gameplay action/mutation endpoints, unknown routes and cross-origin redirects are blocked; no game action or account/team setting is changed. The collector inspects a bounded number/size of external JavaScript assets in memory and records hashes, size/type and safe static signals with sanitized JSON schema/type summaries. It does not retain raw JavaScript bodies, authenticated HTML, inline scripts, raw state values, account/player records, cookies, headers, CSRF values, HAR or screenshots.

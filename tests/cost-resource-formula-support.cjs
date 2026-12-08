@@ -318,6 +318,77 @@ async function main() {
   assert.equal(coupledAction.afterState[0].resource, 25);
   assert.equal(coupledAction.events[0].resourceTransition.after, 25);
 
+  // R244 preserves an explicitly null advanced_resource as native
+  // resource:null. The attack Engine must reject that unknown pre-action state
+  // before damage, token settlement or any caller-roster mutation.
+  const unknownResourceActor = api.effects.makeCombatant({
+    id: 'unknown-resource-actor',
+    side: 'ally',
+    maxHP: 100,
+    hp: 100,
+    resource: 0,
+    resourceMax: 100,
+    class: 'Warrior',
+    tokens: 40,
+    tokensMax: 100,
+    chaosMarks: 0,
+    attackCore: 100,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 100,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  const unknownResourceTarget = api.effects.makeCombatant({
+    id: 'unknown-resource-target',
+    side: 'enemy',
+    maxHP: 100,
+    hp: 100,
+    resource: 0,
+    resourceMax: 100,
+    class: 'Warrior',
+    defenseCore: 20,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  unknownResourceActor.resource = null;
+  const unknownResourceRoster = [unknownResourceActor, unknownResourceTarget];
+  const unknownResourceBefore = structuredClone(unknownResourceRoster);
+  const unknownResourceAction = {
+    actorId: unknownResourceActor.id,
+    targetId: unknownResourceTarget.id,
+    skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+    tokenTransition: {
+      cost: 0, gain: 25, max: 100,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    resourceTransition: null,
+    resourceTransitionDeclared: true,
+    turnBonus: 1,
+    turnBonusDeclared: true,
+    procCatalogComplete: true,
+    procConfig: [],
+    riderOutcomes: {}
+  };
+  assert.throws(
+    () => api.nativeTransition.createNativeActionTransition()(
+      unknownResourceRoster,
+      unknownResourceAction,
+      {
+        rng: new api.triggers.RandomStream(73002),
+        eventKey: 'unknown-resource-null-preaction'
+      }
+    ),
+    error => error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceFields.includes('resource')
+  );
+  assert.deepEqual(unknownResourceRoster, unknownResourceBefore,
+    'unknown resource state must fail before the caller roster is committed');
+
   assert.throws(
     () => runTokenAction({ tokens: 10, cost: 11 }),
     error => error.code === 'STRATEGY_TOKEN_COST_UNAFFORDABLE'
