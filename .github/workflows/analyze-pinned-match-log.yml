@@ -8,6 +8,8 @@ on:
       - .github/workflows/analyze-pinned-match-log.yml
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - tests/test_historical_pvp_match_log_analysis.py
+      - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
+      - tests/test_historical_pvp_wpr_readiness.py
   pull_request:
     branches:
       - main
@@ -16,6 +18,8 @@ on:
       - .github/workflows/analyze-pinned-match-log.yml
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - tests/test_historical_pvp_match_log_analysis.py
+      - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
+      - tests/test_historical_pvp_wpr_readiness.py
 
 permissions:
   actions: read
@@ -36,12 +40,19 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile analysis and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/analyze_pinned_match_logs.py tests/test_historical_pvp_match_log_analysis.py
-      - name: Run sanitized analysis tests
+        run: |
+          python -m py_compile \
+            scripts/historical_pvp_corpus/analyze_pinned_match_logs.py \
+            tests/test_historical_pvp_match_log_analysis.py \
+            scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py \
+            tests/test_historical_pvp_wpr_readiness.py
+      - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
+      - name: Run sanitized WPR readiness tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_wpr_readiness.py" -v
 
   analyze-pinned-artifact:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(fromJSON('["ready_for_review","synchronize"]'), github.event.action))
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -66,13 +77,29 @@ jobs:
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
             --output "${{ runner.temp }}/match-log-analysis.json" \
             --markdown "${{ runner.temp }}/match-log-analysis.md"
-      - name: Upload aggregate-only analysis receipt
+      - name: Analyze WPR target and split readiness
+        run: |
+          python scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output "${{ runner.temp }}/wpr-readiness.json" \
+            --markdown "${{ runner.temp }}/wpr-readiness.md"
+      - name: Upload aggregate-only match/log analysis receipt
         uses: actions/upload-artifact@v4
         with:
           name: veyra-pinned-match-log-analysis
           path: |
             ${{ runner.temp }}/match-log-analysis.json
             ${{ runner.temp }}/match-log-analysis.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+      - name: Upload aggregate-only WPR readiness receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-wpr-readiness
+          path: |
+            ${{ runner.temp }}/wpr-readiness.json
+            ${{ runner.temp }}/wpr-readiness.md
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
