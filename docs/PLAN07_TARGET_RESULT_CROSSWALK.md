@@ -13,7 +13,7 @@ This review reuses sanitized coverage artifact **16062205698** from source run [
 | Combat logs | 7,016,751 | Perspective/version unknown |
 | Turn snapshots | 492,520 | Perspective/version unknown |
 
-Only path names, row/occurrence counts and sanitized value-state classes are reported. No result strings, winner values, target labels, participant names, IDs, raw rows or private inventory values are emitted. Nested roster-entry/descriptor occurrences are kept separate from parent-row counts. No Parquet row was re-read and no conversion was repeated.
+Only path names, row/occurrence counts and sanitized value-state classes are reported. No result strings, winner values, target labels, participant names, IDs, raw rows or private inventory values are emitted. Nested roster-entry/descriptor occurrences are kept separate from parent-row counts. No Parquet row was re-read and no conversion was repeated. The pinned aggregate can be regenerated with `scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py` by passing the original sanitized coverage ZIP to `--coverage-archive` and an output path to `--output`. The builder verifies the ZIP, manifest, report and source archive pins before emitting only the path/count/value-state summary; synthetic contract tests are in `tests/test_historical_pvp_target_result_crosswalk.py` and the privacy-audit workflow runs them on changes.
 
 ## Match result and winner-state candidates
 
