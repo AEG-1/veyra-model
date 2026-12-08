@@ -81,6 +81,8 @@ assert.equal(oneTargetFeatures.actorResourceFraction, 0);
 assert.equal(oneTargetFeatures.actorTokenFraction, 0);
 assert.equal(oneTargetFeatures.targetCount, 1,
   'a singular candidate target contributes one target to the learned feature vector');
+assert.equal(oneTargetFeatures.targetIndex, 1,
+  'a structural single target retains its one-based target slot feature');
 const twoTargetFeatures = api.policy.buildFeatures(featureObservation, {
   kind: 'attack', skill: 'Slash', targets: ['opponent:1', 'opponent:2']
 });

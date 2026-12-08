@@ -89,7 +89,7 @@ function r455RuntimeActionFeatures(observation, candidate) {
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
     ownLivingFraction: own.length / Math.max(1, units.filter(unit => unit.side === 'self').length),
     opponentLivingFraction: opponents.length / Math.max(1, units.filter(unit => unit.side === 'opponent').length),
-    targetIndex: Number((target.match(/:(\\d+)$/) || [])[1] || 0),
+    targetIndex: Number((target.match(/:(\d+)$/) || [])[1] || 0),
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
@@ -97,7 +97,7 @@ function r455RuntimeActionFeatures(observation, candidate) {
   for (const feature of skillFeatures) features[feature] = feature === skillFeature ? 1 : 0;
   return features;
 }
-function assertR455ActorTokenKnownness(input) {
+function assertR455ActorFeatureKnownness(input) {
   const roster = input.state?.combatants;
   const actorId = input.actorId == null ? '' : String(input.actorId);
   const matches = Array.isArray(roster) ? roster.filter(unit => unit && String(unit.id) === actorId) : [];
@@ -109,7 +109,7 @@ function assertR455ActorTokenKnownness(input) {
   throwR455FeatureKnownnessError(unknownInputs);
 }
 function chooseStrategicMoveR455Runtime(input = {}) {
-  assertR455ActorTokenKnownness(input);
+  assertR455ActorFeatureKnownness(input);
   return strategicPolicy.chooseStrategicMove({
     ...input,
     actionValueModel: model,
@@ -126,5 +126,5 @@ function getCompactPolicyInfo() {
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({ MODEL_ID, MODEL_SHA256, model, r455RuntimeActionFeatures,
-  assertR455ActorTokenKnownness, assertR455ActorFeatureKnownness: assertR455ActorTokenKnownness,
+  assertR455ActorTokenKnownness: assertR455ActorFeatureKnownness, assertR455ActorFeatureKnownness,
   chooseStrategicMoveR455Runtime, withR455Selector, getCompactPolicyInfo });
