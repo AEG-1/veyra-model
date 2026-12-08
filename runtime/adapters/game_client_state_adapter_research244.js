@@ -793,36 +793,6 @@ function buildGameClientNativeEngineInputResearch244({
   const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
     : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
 
-  // R385/R423/R447 require a descriptor binding to the exact R244 response.
-  // Build it here, next to the roster/account/turn projection, so callbacks
-  // cannot silently operate without whole-descriptor identity and freshness.
-  const context = {};
-  if (mode) context.mode = mode;
-  if (normalized.me.skills.length > 0
-      && Number.isSafeInteger(normalized.stream.lastLogId)
-      && Number.isSafeInteger(normalized.match.turnNo)) {
-    const DescriptorR422 = __require('src/actions/current_viewer_skill_descriptor_metadata_r422.js');
-    const rootConstruction = {
-      matchId: normalized.match.matchId,
-      lastLogId: normalized.stream.lastLogId,
-      turnNo: normalized.match.turnNo,
-      actorBattleKey,
-      viewerUserId: normalized.me.userId,
-      viewerSide: normalized.turn.side
-    };
-    context.rootConstruction = rootConstruction;
-    context.currentViewerSkillDescriptorBinding = DescriptorR422.createCurrentViewerSkillDescriptorBinding({
-      matchId: rootConstruction.matchId,
-      lastLogId: rootConstruction.lastLogId,
-      turnNo: rootConstruction.turnNo,
-      actorBattleKey,
-      viewerUserId: rootConstruction.viewerUserId,
-      viewerSide: rootConstruction.viewerSide,
-      pageUserId,
-      pageUserIdType: typeof pageUserId,
-      skills: normalized.me.skills
-    });
-  }
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
 }
 
