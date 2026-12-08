@@ -62,7 +62,7 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
-  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams});
+  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams,structuredClone});
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
@@ -70,6 +70,10 @@ async function main() {
     'browser decision bundle exposes the maintained R245 transport factory');
   assert.equal(typeof engineApi.createGameClientAutoPlayer,'function',
     'browser decision bundle exposes the maintained R245 own-turn poller');
+  assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider,'function',
+    'browser decision bundle owns the canonical current-viewer seven-gate provider');
+  assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider(),'function',
+    'the browser kernel constructs the shared R244/R385/R423/R447 provider');
   assert.equal(engineApi.productionSubmissionStatus.enabled,false);
   assert.equal(engineApi.production.submissionEnabled,false);
   assert.equal(engineApi.production.activationAuthorized,false);
@@ -90,8 +94,7 @@ async function main() {
     getStartContext:()=>{
       contextCalls+=1;
       return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
-        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'FIXTURE_PROVIDER_UNAVAILABLE'});},
-        legalActionsProvider:()=>[]};
+        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'FIXTURE_PROVIDER_UNAVAILABLE'});}};
     },
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
     onError:error=>errors.push(error)
@@ -130,9 +133,14 @@ async function main() {
 
   let diagnosticClock=2000;
   let submitCalls=0;
+  let ownedLegalProviderCalls=0;
   const diagnosticEngineApi = {
     productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
     production:{submissionEnabled:false,activationAuthorized:false},
+    createCurrentViewerNativeLegalActionProvider() {
+      ownedLegalProviderCalls+=1;
+      return () => [];
+    },
     createGameClientActionTransport({fetchImpl}) {
       return {
         async readBattleState(matchId,sinceLogId) {
@@ -195,8 +203,7 @@ async function main() {
     },
     getStartContext:()=>({
       matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
-      engineInputProvider:()=>({}),
-      legalActionsProvider:()=>[]
+      engineInputProvider:()=>({})
     }),
     nowImpl:()=>diagnosticClock,
     setTimeoutImpl:timerFn,
@@ -204,6 +211,8 @@ async function main() {
     onResult:result=>{reportedDiagnostics=result;}
   });
   assert.equal(diagnosticHost.startShadow(),true);
+  assert.equal(ownedLegalProviderCalls,1,
+    'the shadow host constructs the canonical legal-action provider at explicit Start');
   await new Promise(resolve=>setTimeout(resolve,0));
   const diagnosticStatus=diagnosticHost.getStatus();
   assert.equal(diagnosticStatus.localStateReadAgeMs,175);
@@ -243,11 +252,22 @@ async function main() {
     fetchImpl:async()=>{throw new Error('must not run');},
     getStartContext:()=>({matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
       transport:{submit:async()=>{throw new Error('caller transport must never be accepted');}},
-      engineInputProvider:()=>({}),legalActionsProvider:()=>[]}),
+      engineInputProvider:()=>({})}),
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer
   });
   assert.equal(badHost.startShadow(),false);
   assert.equal(badHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED');
+
+  const providerOverrideHost = createVeyraBrowserShadowHost({
+    engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async()=>{throw new Error('must not run');},
+    getStartContext:()=>({matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
+      engineInputProvider:()=>({}),legalActionsProvider:()=>[]}),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer
+  });
+  assert.equal(providerOverrideHost.startShadow(),false);
+  assert.equal(providerOverrideHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
+    'page adapters cannot replace the canonical seven-gate legal-action provider');
 
   assert.equal(pageUrl.origin,'https://game.example');
   console.log('browser shadow host smoke passed; explicit start, same-origin GET-only and submission lock verified');
