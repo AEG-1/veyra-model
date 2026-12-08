@@ -13,15 +13,39 @@ const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
 const VERIFIED_CAPTURE_RECEIPT_SCHEMA = 'veyra.phase1.readonly_capture.v3';
 const APPROVED_CAPTURE_WORKFLOW = '.github/workflows/phase1-readonly-client-capture.yml';
 
+function positiveSafeInteger(value) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\\d+$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(number) && number > 0;
+}
+
 function isVerifiedCurrentClientCapture(capture) {
   if (!capture || typeof capture !== 'object' || Array.isArray(capture)) return false;
-  const verification = capture.verification;
+  const receipt = capture.receipt;
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
+  const pages = Array.isArray(receipt.pages) ? receipt.pages : [];
+  const pageSucceeded = kind => pages.some(page => page && typeof page === 'object'
+    && page.kind === kind
+    && page.reached === true
+    && page.httpSuccess === true
+    && page.finalPageKind === kind
+    && page.redirectedToSignIn === false);
+  const security = receipt.securitySummary;
   return Boolean(capture.workflow === APPROVED_CAPTURE_WORKFLOW
-    && verification && typeof verification === 'object' && !Array.isArray(verification)
-    && verification.status === 'verified'
-    && verification.receiptSchema === VERIFIED_CAPTURE_RECEIPT_SCHEMA
-    && Number.isSafeInteger(verification.workflowRunId) && verification.workflowRunId > 0
-    && Number.isSafeInteger(verification.receiptArtifactId) && verification.receiptArtifactId > 0);
+    && receipt.schema === VERIFIED_CAPTURE_RECEIPT_SCHEMA
+    && typeof receipt.repositoryCommit === 'string'
+    && /^[0-9a-f]{40}$/i.test(receipt.repositoryCommit)
+    && positiveSafeInteger(receipt.workflowRunId)
+    && positiveSafeInteger(receipt.artifactId)
+    && receipt.authentication?.succeeded === true
+    && pageSucceeded('pvp_lobby')
+    && pageSucceeded('battle_page')
+    && Number.isSafeInteger(receipt.scriptAssetCount) && receipt.scriptAssetCount > 0
+    && Number.isSafeInteger(receipt.stateResponseCount) && receipt.stateResponseCount > 0
+    && security?.allOtherWritesBlocked === true
+    && security?.signInPostAllowedAtMostOnce === true
+    && security?.battlePageRequested === true);
 }
 
 function isApprovedAlternativeCaptureSource(capture) {
