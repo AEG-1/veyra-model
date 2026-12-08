@@ -76,19 +76,28 @@ function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId
       tokens: 10,
       advanced_resource: 0,
       advanced_resource_max: 100,
-      skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
+      skills: [{
+        id: 'live-skill-0', name: 'Judgment Bash', target: 'enemy', cost: 5,
+        resource_cost: 0, requires_full_resource: 0
+      }]
     },
     turn: { user_id: turnUserId, side: turnSide, key: turnSide + ':1' },
     teams: {
-      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
-      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
+      ally: { players_by_num: { '1': {
+        key: 'ally:1', alive: true, hp: 100, hp_max: 100, shield: 0,
+        role: 'Paladin', advanced_class_name: 'Paladin', tokens: 10, tokens_max: 20,
+        advanced_resource: 0, advanced_resource_max: 100, advanced_resource_name: 'Oath'
+      } } },
+      enemy: { players_by_num: { '1': {
+        key: 'enemy:1', alive: true, hp: 100, hp_max: 100, shield: 0, role: 'Warrior'
+      } } }
     },
     last_log_id: 0,
     new_logs: []
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
+async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expectedStatus = 'not_ready' }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
@@ -186,14 +195,36 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
     'the installed host issues no non-GET requests');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().activationAuthorized, false);
-  assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
-    'an account or side mismatch is reported as not ready before Engine evaluation');
-  assert.equal(installed.getStatus().lastResult?.actorTurnStatus, 'not_eligible',
-    'the host exposes the sanitized actor eligibility diagnostic');
-  assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
-    'mismatched account/side never reaches candidate generation');
-  assert.equal(installed.getStatus().lastResult?.submission, undefined,
-    'a rejected account/side pin returns before an action submission result exists');
+  if (expectedStatus === 'shadow_only') {
+    const result = installed.getStatus().lastResult;
+    assert.equal(result?.status, 'shadow_only',
+      'the matched account/turn/side fixture reaches the maintained R245 Engine and returns a shadow-only decision');
+    assert.equal(result?.actorTurnStatus, 'current_viewer_actor_verified');
+    assert.equal(result?.candidateAvailability, 'available',
+      'the canonical R385/R423/R447 provider generated a legal candidate');
+    assert.equal(result?.candidateSetStatus, 'verified_complete');
+    assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
+    assert.equal(result?.selectedAction.status, 'selected',
+      'the maintained R455 decision policy selected a generated candidate');
+    assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
+      'production submission remains disabled after the successful shadow decision');
+  } else {
+    assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
+      'an account or side mismatch is reported as not ready before Engine evaluation');
+    assert.equal(installed.getStatus().lastResult?.actorTurnStatus, 'not_eligible',
+      'the host exposes the sanitized actor eligibility diagnostic');
+    assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
+      'mismatched account/side never reaches candidate generation');
+    assert.equal(installed.getStatus().lastResult?.submission, undefined,
+      'a rejected account/side pin returns before an action submission result exists');
+  }
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(fetchCalls.some(call => {
+    const url = new URL(call.url);
+    return url.origin !== 'https://demonicscans.org'
+      || url.pathname === '/pvp_battle_action.php'
+      || /matchmaking/i.test(url.pathname);
+  }), false, 'the positive and negative browser paths never leave the same-origin state-read route');
 
   installed.destroy();
   assert.equal(body.children.length, 0, 'teardown removes the panel mount');
@@ -221,7 +252,16 @@ async function main() {
   });
   assert.equal(sideMismatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: explicit account/side pinning, same-origin GET-only start, locked controls, duplicate guard and teardown');
+  const positiveMatch = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    promptValues: ['authenticated-user', 'ally'],
+    expectedStatus: 'shadow_only'
+  });
+  assert.equal(positiveMatch.prompts.length, 2);
+
+  console.log('Shadow userscript build smoke passed: positive matched-account R455 shadow decision, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
