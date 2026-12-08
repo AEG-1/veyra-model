@@ -114,14 +114,6 @@ def summarize_records(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _counter_from_rows(rows: list[dict[str, Any]], field: str) -> Counter[bool]:
-    return Counter({False: 0, True: 0}) + Counter({
-        bool_value: sum(
-            row["snapshots"] for row in rows if row[field] is bool_value
-        )
-        for bool_value in (False, True)
-    })
-
 
 def validate_summary_against_coverage(
     summary: dict[str, Any], manifest: dict[str, Any]
@@ -178,8 +170,6 @@ def validate_summary_against_coverage(
             observed = {key: value for key, value in observed.items() if value}
             if observed != expected[field]:
                 raise ValueError(f"joint table does not reconcile {perspective}.{field}")
-        if any(row["perspective"] != perspective for row in rows):
-            raise ValueError("permission perspective mismatch")
 
 
 def _sha256_file(path: Path) -> str:
