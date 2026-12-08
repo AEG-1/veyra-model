@@ -122,20 +122,25 @@ const trackedGameAiDescriptor = {
 {
   const outside = stubDescriptor('outside-baseline', () => 'candidate:99');
   const asyncPolicy = stubDescriptor('async-baseline', () => Promise.resolve('candidate:0'));
+  const rejectedAsyncPolicy = stubDescriptor('rejected-async-baseline', () =>
+    Promise.reject(new Error('synthetic rejected async selector')));
   const throwing = stubDescriptor('throwing-baseline', () => {
     const error = new Error('synthetic selector failure'); error.code = 'BASELINE_FIXTURE_FAILURE'; throw error;
   });
   const malformed = stubDescriptor('malformed-baseline', () => null);
   const results = SelfPlay.selectDecisionBaselineActions({
-    policies: [outside, asyncPolicy, throwing, malformed],
+    policies: [outside, asyncPolicy, rejectedAsyncPolicy, throwing, malformed],
     selectorInput: selectorInput(), actionIdByHandle
   });
-  assert.deepEqual(results.map(row => row.status), ['out_of_set', 'async_not_supported', 'selection_failed', 'invalid_selection']);
+  assert.deepEqual(results.map(row => row.status), [
+    'out_of_set', 'async_not_supported', 'async_not_supported', 'selection_failed', 'invalid_selection'
+  ]);
   assert.equal(results[0].selectedActionId, null);
   assert.equal(results[0].failureCode, 'BASELINE_SELECTOR_OUTSIDE_CURRENT_CANDIDATES');
   assert.equal(results[1].failureCode, 'BASELINE_ASYNC_SELECTOR_NOT_SUPPORTED');
-  assert.equal(results[2].failureCode, 'BASELINE_FIXTURE_FAILURE');
-  assert.equal(results[3].failureCode, 'BASELINE_SELECTOR_HANDLE_INVALID');
+  assert.equal(results[2].failureCode, 'BASELINE_ASYNC_SELECTOR_NOT_SUPPORTED');
+  assert.equal(results[3].failureCode, 'BASELINE_FIXTURE_FAILURE');
+  assert.equal(results[4].failureCode, 'BASELINE_SELECTOR_HANDLE_INVALID');
   const mismatch = {
     ...outside,
     createPolicy: () => ({

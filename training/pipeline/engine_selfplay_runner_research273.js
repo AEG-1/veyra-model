@@ -115,6 +115,10 @@ function selectDecisionBaselineActions({ policies = [], selectorInput, actionIdB
     try {
       const selectedHandle = actual.selectAction(clone(selectorInput));
       if (selectedHandle && typeof selectedHandle.then === 'function') {
+        // Async selection is unsupported, but consume rejection so a failed
+        // baseline cannot turn its local disposition into a process-level
+        // unhandled rejection after the synchronous evaluator returns.
+        void Promise.resolve(selectedHandle).catch(() => {});
         status = 'async_not_supported';
         failureCode = 'BASELINE_ASYNC_SELECTOR_NOT_SUPPORTED';
       } else if (typeof selectedHandle !== 'string') {
