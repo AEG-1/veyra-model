@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {
+  buildGameClientNativeEngineInputResearch244,
   normalizeGameClientBattleState
 } = require('../runtime/adapters/game_client_state_adapter_research244.js');
 
@@ -87,7 +88,102 @@ for (const entry of cases) {
   assert.equal(unit.effectsFieldPresent, entry.present, entry.name + ' presence');
   assert.equal(unit.effectsFieldState, entry.state, entry.name + ' state');
   assert.deepEqual(unit.effects, entry.effects, entry.name + ' normalized observation');
+  const expectedMemberObservations = entry.state === 'empty_array' ? [] : null;
+  if (entry.state === 'nonempty_array') {
+    assert.deepEqual(unit.effectMemberFieldObservations, [{
+      sourceFieldStates: {
+        key: 'nonempty_string',
+        kind: 'nonempty_string',
+        label: 'nonempty_string',
+        turns: 'number_positive',
+        value: 'number_positive'
+      },
+      unmodeledMemberCount: 0
+    }], entry.name + ' per-member source field states');
+  } else {
+    assert.deepEqual(unit.effectMemberFieldObservations, expectedMemberObservations,
+      entry.name + ' per-member source field state disposition');
+  }
 }
+
+// Member-level field states must retain absent vs null, empty vs nonempty,
+// explicit numeric zero vs string "0", false booleans and unmodeled key counts.
+const memberStatePayload = battlePayload([
+  { kind: null, label: '', turns: 0, value: false },
+  { key: 0, kind: true, label: [], turns: '0', value: { fixture: true } },
+  { key: '', kind: 'Burn', label: 'Burn', turns: null, value: null, unmodeled_member: 'private-value' },
+  { key: undefined, kind: 'Frostfire', label: 'Frostfire', turns: 1, value: 0 }
+]);
+const memberStateUnit = normalize(memberStatePayload);
+assert.deepEqual(memberStateUnit.effectMemberFieldObservations, [
+  {
+    sourceFieldStates: {
+      key: 'absent',
+      kind: 'null',
+      label: 'empty_string',
+      turns: 'number_zero',
+      value: 'boolean_false'
+    },
+    unmodeledMemberCount: 0
+  },
+  {
+    sourceFieldStates: {
+      key: 'number_zero',
+      kind: 'boolean_true',
+      label: 'empty_array',
+      turns: 'nonempty_string',
+      value: 'object'
+    },
+    unmodeledMemberCount: 0
+  },
+  {
+    sourceFieldStates: {
+      key: 'empty_string',
+      kind: 'nonempty_string',
+      label: 'nonempty_string',
+      turns: 'null',
+      value: 'null'
+    },
+    unmodeledMemberCount: 1
+  },
+  {
+    sourceFieldStates: {
+      key: 'undefined',
+      kind: 'nonempty_string',
+      label: 'nonempty_string',
+      turns: 'number_positive',
+      value: 'number_zero'
+    },
+    unmodeledMemberCount: 0
+  }
+]);
+assert.equal(memberStateUnit.effects[0].turns, 0,
+  'the existing normalized value remains unchanged when its source state is explicit numeric zero');
+assert.equal(memberStateUnit.effects[0].value, 'false',
+  'the existing normalized display value remains backward-compatible while its boolean source type is explicit');
+assert.equal(memberStateUnit.effects[1].turns, 0,
+  'string zero keeps its existing normalized numeric behavior while remaining distinguishable in source state');
+const memberObservationsJson = JSON.stringify(memberStateUnit.effectMemberFieldObservations);
+assert.equal(memberObservationsJson.includes('unmodeled_member'), false,
+  'unmodeled source member names are not emitted');
+assert.equal(memberObservationsJson.includes('private-value'), false,
+  'unmodeled source member values are not emitted');
+
+// Source member-state metadata is diagnostic-only and must not enter Engine rules.
+const nativePayload = battlePayload([{
+  key: 'poison:1', kind: 'Poison', label: 'Poison', turns: 2, value: 10
+}]);
+const nativeInput = buildGameClientNativeEngineInputResearch244({
+  payload: nativePayload,
+  pageUserId: 'viewer-1',
+  myBattleSide: 'ally'
+});
+const nativeActor = nativeInput.roster.find(unit => unit.side === 'ally');
+assert.ok(nativeActor);
+assert.equal(nativeActor.effectsFieldState, 'nonempty_array');
+assert.deepEqual(nativeActor.effects, [expectedObservedEffect]);
+assert.equal(Object.prototype.hasOwnProperty.call(nativeActor, 'effectMemberFieldObservations'), false,
+  'source member-state metadata is not forwarded into the Engine input');
 
 // JSON-compatible but invalid top-level wire shapes remain distinguishable
 // from absence/null/empty and never silently become an empty effects list.
