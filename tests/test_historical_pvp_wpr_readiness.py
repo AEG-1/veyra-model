@@ -1,136 +1,163 @@
 from __future__ import annotations
-
 import json
 import unittest
-
-from scripts.historical_pvp_corpus.analyze_pinned_wpr_readiness import (
-    aggregate_wpr_readiness,
-    render_markdown,
-)
-from scripts.historical_pvp_corpus.analyze_pinned_match_logs import AnalysisError
+from scripts.historical_pvp_corpus.analyze_pinned_wpr_readiness import audit_records, render_markdown
 
 
-class HistoricalWprReadinessTests(unittest.TestCase):
-    def test_join_counts_actor_groups_and_winner_candidates_are_aggregate_only(self):
-        matches = [
-            {"type": "match_summary", "d": {
-                "matchId": "private-match-alpha", "ver": "0.5.3.0", "mode": "team",
-                "result": "private-result-win", "winner": "Private Player A", "ended": True,
-                "myKey": "private-battle-key", "mySide": "ally",
-            }},
-            {"type": "match_summary", "d": {
-                "matchId": "private-match-alpha", "ver": "0.5.3.0", "mode": "team",
-                "result": None, "winner": "Private Player A", "ended": True,
-            }},
-            {"type": "match_summary", "d": {
-                "matchId": "private-match-beta", "ver": "0.5.2.0", "mode": "solo",
-                "result": "private-result-loss", "winner": "Private Player B", "ended": True,
-            }},
-            {"type": "match_summary", "d": {"result": "unjoinable-private-result"}},
-        ]
-        raw = [
-            {"type": "raw_state", "d": {
-                "matchId": "private-match-alpha",
-                "state": {
-                    "viewer": {"is_spectator": False, "side": "ally"},
-                    "match": {"winner_side": "enemy"},
-                    "season_match": {"winner_side": "enemy"},
-                },
-            }},
-            {"type": "raw_state", "d": {
-                "matchId": "private-match-alpha",
-                "state": {
-                    "viewer": {"is_spectator": True, "side": "spectator"},
-                    "match": {"winner_side": "enemy"},
-                    "season_match": {"winner_side": "enemy"},
-                },
-            }},
-            {"type": "raw_state", "d": {
-                "matchId": "private-match-beta",
-                "state": {
-                    "viewer": {"is_spectator": False, "side": "enemy"},
-                    "match": {"winner_side": "ally"},
-                    "season_match": {"winner_side": "ally"},
-                },
-            }},
-            {"type": "raw_state", "d": {
-                "state": {
-                    "viewer": {"is_spectator": False, "side": "ally"},
-                    "match": {"winner_side": "unrecognized-winner"},
-                    "season_match": {"winner_side": ""},
-                },
-            }},
-        ]
-        turns = [
-            {"type": "turn", "d": {"matchId": "private-match-alpha", "turn": {"userId": "private-user-1"}}},
-            {"type": "turn", "d": {"matchId": "private-match-beta", "turn": {"userId": "private-user-1"}}},
-            {"type": "turn", "d": {"matchId": "private-match-beta", "turn": {"userId": "private-user-2"}}},
-            {"type": "turn", "d": {"matchId": "private-match-beta", "turn": {"userId": None}}},
-        ]
+def team(name, hp):
+    return {"players_by_num": {name: {"username": name, "hp": hp, "hp_max": 100, "alive": hp > 0,
+                                      "shield": 5, "advanced_resource": 25, "advanced_resource_max": 100}}}
 
-        result = aggregate_wpr_readiness(matches, raw, turns)
+
+def raw(mid, *, ended, winner="", season_winner="", turn=1):
+    return {"d": {"matchId": mid, "state": {"viewer": {"is_spectator": True},
+        "match": {"ended": ended, "winner_side": winner, "turn_no": turn},
+        "season_match": {"winner_side": season_winner},
+        "teams": {"ally": team("PRIVATE_ALLY_NAME", 80), "enemy": team("PRIVATE_ENEMY_NAME", 60)}}}}
+
+
+def turn(mid, actor, turn_no=1, side="ally"):
+    return {"d": {"matchId": mid, "turnNo": turn_no, "turn": {"userId": actor, "side": side}}}
+
+
+def summary(mid, mode="solo"):
+    return {"d": {"matchId": mid, "mode": mode}}
+
+
+class WprSnapshotReadinessTests(unittest.TestCase):
+    def test_joins_only_preterminal_spectator_state_to_agreeing_terminal_label(self):
+        result = audit_records([summary("private-a")], [turn("private-a", 11), turn("private-a", 22, side="enemy")],
+                               [raw("private-a", ended=False, turn=3), raw("private-a", ended=True, winner="ally", season_winner="ally", turn=4)])
+        self.assertEqual(result["counts"]["preterminal_feature_rows_with_same_match_terminal_label"], 1)
+        self.assertEqual(result["labelled_match_side_counts"], {"ally": 1, "enemy": 0})
+        self.assertFalse(result["source_scope"]["terminal_snapshots_used_as_features"])
+
+    def test_player_perspective_and_terminal_rows_are_excluded_from_features(self):
+        player = raw("private-player", ended=False)
+        player["d"]["state"]["viewer"]["is_spectator"] = False
+        result = audit_records([], [turn("private-player", 11)],
+                               [player, raw("private-terminal", ended=True, winner="enemy", season_winner="enemy")])
+        self.assertEqual(result["counts"]["raw_player_perspective_rows"], 1)
+        self.assertEqual(result["counts"].get("preterminal_feature_rows_with_same_match_terminal_label", 0), 0)
+
+    def test_conflicting_terminal_sides_fail_closed(self):
+        result = audit_records([], [turn("private-conflict", 11)], [
+            raw("private-conflict", ended=False),
+            raw("private-conflict", ended=True, winner="ally", season_winner="ally"),
+            raw("private-conflict", ended=True, winner="enemy", season_winner="enemy")])
+        self.assertEqual(result["counts"]["matches_with_conflicting_terminal_winner_sides"], 1)
+        self.assertEqual(result["counts"].get("preterminal_feature_rows_with_same_match_terminal_label", 0), 0)
+
+    def test_winner_field_disagreement_fails_closed(self):
+        result = audit_records([], [turn("private-disagree", 11)], [
+            raw("private-disagree", ended=False),
+            raw("private-disagree", ended=True, winner="ally", season_winner="enemy")])
+        self.assertEqual(result["counts"]["terminal_winner_field_conflict_rows"], 1)
+
+    def test_draw_and_other_winner_values_have_distinct_sanitized_categories(self):
+        result = audit_records([], [turn("private-draw", 11), turn("private-other", 12)], [
+            raw("private-draw", ended=False),
+            raw("private-draw", ended=True, winner="draw", season_winner="draw"),
+            raw("private-other", ended=False),
+            raw("private-other", ended=True, winner="secret-side", season_winner="secret-side")])
+        counts = result["counts"]
+        self.assertEqual(counts["raw_winner_side_category_draw"], 1)
+        self.assertEqual(counts["season_winner_side_category_draw"], 1)
+        self.assertEqual(counts["raw_winner_side_category_other_string"], 1)
+        self.assertEqual(counts["season_winner_side_category_other_string"], 1)
+        self.assertEqual(counts["terminal_missing_or_unknown_winner_side_rows"], 2)
         encoded = json.dumps(result, sort_keys=True)
-        markdown = render_markdown(result)
+        self.assertNotIn("secret-side", encoded)
+        self.assertNotIn("private-draw", encoded)
 
-        self.assertEqual(result["counts"]["match_rows"], 4)
-        self.assertEqual(result["counts"]["unique_match_ids_in_summaries"], 2)
-        self.assertEqual(result["counts"]["match_rows_without_key"], 1)
-        self.assertEqual(result["counts"]["duplicate_match_rows"], 1)
-        self.assertEqual(result["counts"]["duplicate_match_ids_with_field_state_conflict"], 1)
-        self.assertEqual(result["counts"]["raw_rows"], 4)
-        self.assertEqual(result["counts"]["raw_rows_without_key"], 1)
-        self.assertEqual(result["counts"]["unique_match_ids_in_raw"], 2)
-        self.assertEqual(result["counts"]["player_perspective_raw_rows"], 3)
-        self.assertEqual(result["counts"]["player_perspective_unique_matches"], 2)
-        self.assertEqual(result["counts"]["turn_rows"], 4)
-        self.assertEqual(result["counts"]["turn_rows_without_actor_key"], 1)
-        self.assertEqual(result["counts"]["unique_turn_user_ids"], 2)
-        self.assertEqual(result["counts"]["actors_seen_in_multiple_matches"], 1)
-        self.assertEqual(result["counts"]["actor_disjoint_components"], 1)
-        self.assertEqual(result["counts"]["largest_actor_connected_component_matches"], 2)
-        self.assertEqual(result["join_intersections"]["all_three"], 2)
+    def test_unknown_winner_value_is_not_promoted_to_binary_label(self):
+        result = audit_records([], [turn("private-unknown", 11)], [
+            raw("private-unknown", ended=False),
+            raw("private-unknown", ended=True, winner="secret-side", season_winner="secret-side")])
+        self.assertEqual(result["counts"]["terminal_missing_or_unknown_winner_side_rows"], 1)
 
-        self.assertEqual(
-            result["winner_side_observations"]["player_perspective_relative_outcome_candidates"],
-            {
-                "excluded_spectator_or_unknown": 1,
-                "not_canonical_or_unoriented": 1,
-                "viewer_loss_candidate": 2,
-            },
-        )
-        self.assertEqual(
-            result["winner_side_observations"]["within_snapshot_field_agreement"],
-            {"not_both_canonical": 1, "same": 3},
-        )
-        self.assertEqual(result["readiness"]["status"], "not_ready_for_real_data_wpr_fit_or_qualification")
-        self.assertFalse(result["readiness"]["thresholds_frozen"])
+    def test_in_progress_nonempty_winner_is_excluded(self):
+        result = audit_records([], [turn("private-progress", 11)], [
+            raw("private-progress", ended=False, winner="ally", season_winner="ally"),
+            raw("private-progress", ended=True, winner="ally", season_winner="ally")])
+        self.assertEqual(result["counts"]["in_progress_rows_with_nonempty_winner_side"], 1)
 
-        for secret in (
-            "private-match-alpha", "private-match-beta", "private-user-1",
-            "private-user-2", "Private Player A", "Private Player B",
-            "private-battle-key", "private-result-win", "private-result-loss",
-            "unrecognized-winner", "unjoinable-private-result",
-        ):
+    def test_actor_overlap_unites_matches_before_partition_assignment(self):
+        mids = [f"private-match-{i}" for i in range(6)]
+        raws, matches = [], []
+        for mid in mids:
+            raws += [raw(mid, ended=False), raw(mid, ended=True, winner="ally", season_winner="ally")]
+            matches.append(summary(mid))
+        turns = [turn(mids[0], 100), turn(mids[1], 100), turn(mids[2], 200), turn(mids[3], 200),
+                 turn(mids[4], 300), turn(mids[5], 400)]
+        split = audit_records(matches, turns, raws)["actor_component_split"]
+        self.assertEqual(split["eligible_matches"], 6)
+        self.assertEqual(split["component_count"], 4)
+        self.assertEqual(sum(x["matches"] for x in split["parts"].values()), 6)
+        self.assertEqual(sum(x["components"] for x in split["parts"].values()), 4)
+        self.assertTrue(all(x["components"] >= 1 for x in split["parts"].values()))
+        self.assertIn(split["split_feasibility"], {
+            "each_partition_requires_at_least_two_actor_components",
+            "one_or_more_partitions_missing_an_outcome_class",
+            "actor_disjoint_partitions_present_with_both_classes_and_two_components_each"
+        })
+
+    def test_actorless_match_is_not_in_actor_disjoint_partition(self):
+        result = audit_records([], [turn("private-actorless", 0)],
+                               [raw("private-actorless", ended=False),
+                                raw("private-actorless", ended=True, winner="enemy", season_winner="enemy")])
+        self.assertEqual(result["counts"]["distinct_preterminal_labelled_matches_without_actor_identity"], 1)
+        self.assertEqual(result["actor_component_split"]["eligible_matches"], 0)
+
+    def test_duplicate_raw_and_turn_keys_are_counted(self):
+        result = audit_records([], [turn("private-dup", 10), turn("private-dup", 10)], [
+            raw("private-dup", ended=False, turn=2), raw("private-dup", ended=False, turn=2),
+            raw("private-dup", ended=True, winner="ally", season_winner="ally", turn=3)])
+        self.assertEqual(result["counts"]["raw_snapshot_duplicate_match_turn_keys"], 1)
+        self.assertEqual(result["counts"]["turn_duplicate_match_turn_actor_keys"], 1)
+
+    def test_identifiers_names_and_row_values_are_never_emitted(self):
+        mid = "private-match-secret-987"
+        result = audit_records([summary(mid)], [turn(mid, 123456789)],
+                               [raw(mid, ended=False), raw(mid, ended=True, winner="ally", season_winner="ally")])
+        encoded, markdown = json.dumps(result, sort_keys=True), render_markdown(result)
+        for secret in (mid, "PRIVATE_ALLY_NAME", "PRIVATE_ENEMY_NAME", "123456789"):
             self.assertNotIn(secret, encoded)
             self.assertNotIn(secret, markdown)
-        self.assertFalse(result["source"]["identifiers_emitted"])
-        self.assertFalse(result["source"]["raw_rows_emitted"])
+        self.assertFalse(result["source_scope"]["raw_ids_names_or_row_values_emitted"])
+        self.assertEqual(result["shared_root_disjointness"]["status"], "not_established")
 
-    def test_malformed_family_rows_fail_closed(self):
-        with self.assertRaisesRegex(AnalysisError, "Pinned match row has an invalid data object"):
-            aggregate_wpr_readiness([{"type": "match_summary", "d": None}], [], [])
-        with self.assertRaisesRegex(AnalysisError, "Pinned raw row has an invalid data object"):
-            aggregate_wpr_readiness([], [{"type": "raw_state", "d": None}], [])
-        with self.assertRaisesRegex(AnalysisError, "Pinned turn row has an invalid data object"):
-            aggregate_wpr_readiness([], [], [{"type": "turn", "d": []}])
 
-    def test_empty_artifact_families_have_explicit_zero_denominators(self):
-        result = aggregate_wpr_readiness([], [], [])
-        self.assertEqual(result["counts"]["match_rows"], 0)
+
+    def test_typed_integer_match_keys_are_joined_and_serialized_as_counts_only(self):
+        result = audit_records([summary(7001)], [turn(7001, 101)],
+                               [raw(7001, ended=False),
+                                raw(7001, ended=True, winner="ally", season_winner="ally")])
+        self.assertEqual(result["counts"]["unique_match_summary_ids"], 1)
+        self.assertEqual(result["counts"]["unique_raw_spectator_match_ids"], 1)
+        self.assertEqual(result["counts"]["distinct_matches_with_preterminal_feature_and_label"], 1)
+        encoded = json.dumps(result, sort_keys=True)
+        self.assertNotIn("7001", encoded)
+        self.assertNotIn("101", encoded)
+
+    def test_invalid_family_rows_are_aggregated_without_emitting_values(self):
+        result = audit_records([{"d": None}], [{"d": []}], [{"d": None}])
+        self.assertEqual(result["counts"]["match_summary_invalid_data_rows"], 1)
+        self.assertEqual(result["counts"]["turn_invalid_data_rows"], 1)
+        self.assertEqual(result["counts"]["raw_invalid_data_rows"], 1)
+        encoded = json.dumps(result, sort_keys=True)
+        self.assertNotIn("None", encoded)
+        self.assertNotIn("[]", encoded)
+
+    def test_empty_input_families_have_explicit_empty_split_and_zero_denominator(self):
+        result = audit_records([], [], [])
+        self.assertEqual(result["counts"]["match_summary_rows"], 0)
         self.assertEqual(result["counts"]["raw_rows"], 0)
         self.assertEqual(result["counts"]["turn_rows"], 0)
-        self.assertEqual(result["split_feasibility"]["actor_disjoint_component_count"], 0)
-        self.assertEqual(result["readiness"]["qualification_decision"], "not_assessed")
+        self.assertEqual(result["actor_component_split"]["eligible_matches"], 0)
+        self.assertEqual(result["labelled_match_natural_prevalence"]["labelled_match_denominator"], 0)
+        self.assertIsNone(result["labelled_match_natural_prevalence"]["ally"])
+        self.assertEqual(result["shared_root_disjointness"]["status"], "not_established")
 
 
 if __name__ == "__main__":
