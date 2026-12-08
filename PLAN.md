@@ -167,6 +167,7 @@ WPR is essential. Evaluate three separate outcomes: action-selection quality (th
 - Define the predicted outcome, prediction time, target population, supported scope and treatment of draws/non-binary outcomes.
 - Keep development, model selection, calibration and untouched confirmation data separate by actor, match and shared-root ancestry. Preserve natural prevalence.
 - Report raw and calibrated Brier score/skill, log loss/skill, fixed and adaptive ECE (declared bins), calibration slope/intercept, reliability diagrams and appropriate discrimination metrics (ROC-AUC and precision-recall where meaningful). Include denominators, sample counts, exclusions, uncertainty and supported mode/class slices.
+- Set the Brier score/skill acceptance bar as demanding as pilot evidence can defensibly support for the declared population. Do not use a permissive cutoff merely to secure a pass: lower Brier score and higher Brier skill are better.
 - Track confidence and abstention. Do not present WPR as reliable outside its validated scope.
 
 **Integrated decision and match quality**
