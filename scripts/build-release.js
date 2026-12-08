@@ -10,6 +10,26 @@ const EXPECTED_ENGINE_SCHEMA = 'veyra.current_engine_manifest.v1';
 const USER_SCRIPT_BOOTSTRAP = 'src/userscript/entry.js';
 const USER_SCRIPT_ASSEMBLER = 'scripts/build-userscript.js';
 const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
+const VERIFIED_CAPTURE_RECEIPT_SCHEMA = 'veyra.phase1.readonly_capture.v3';
+
+function isVerifiedCurrentClientCapture(capture) {
+  if (!capture || typeof capture !== 'object' || Array.isArray(capture)) return false;
+  const verification = capture.verification;
+  return Boolean(verification && typeof verification === 'object' && !Array.isArray(verification)
+    && verification.status === 'verified'
+    && verification.receiptSchema === VERIFIED_CAPTURE_RECEIPT_SCHEMA
+    && Number.isSafeInteger(verification.workflowRunId) && verification.workflowRunId > 0
+    && Number.isSafeInteger(verification.receiptArtifactId) && verification.receiptArtifactId > 0);
+}
+
+function isApprovedAlternativeCaptureSource(capture) {
+  if (!capture || typeof capture !== 'object' || Array.isArray(capture)) return false;
+  const alternative = capture.alternativeSource;
+  return Boolean(alternative && typeof alternative === 'object' && !Array.isArray(alternative)
+    && alternative.approved === true
+    && typeof alternative.source === 'string' && alternative.source.trim() !== ''
+    && typeof alternative.provenance === 'string' && alternative.provenance.trim() !== '');
+}
 
 function readCurrentEngineManifest(root = ROOT) {
   const filename = path.join(root, CURRENT_ENGINE_MANIFEST);
@@ -51,12 +71,23 @@ function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.e
     add('productionSubmissionDisabled', 'production action submission remains disabled');
   }
 
-  const captureStatus = String(manifest.currentClientCapture?.status ?? '');
-  const alternativeSourceApproved = manifest.currentClientCapture?.alternativeSource?.approved === true;
-  if (/403/.test(captureStatus) && !alternativeSourceApproved) {
-    add('currentClientSourceBlocked', 'the reviewed same-origin sign-in GET returned HTTP 403; no current page scripts or state responses were captured');
-  } else if (!captureStatus && !alternativeSourceApproved) {
-    add('currentClientSourceUnverified', 'no verified current-client capture or equivalent approved source is recorded');
+  const capture = manifest.currentClientCapture;
+  const captureStatus = typeof capture?.status === 'string' ? capture.status : '';
+  const verifiedCapture = isVerifiedCurrentClientCapture(capture);
+  const approvedAlternativeSource = isApprovedAlternativeCaptureSource(capture);
+  if (!verifiedCapture && !approvedAlternativeSource) {
+    // Descriptive text is diagnostic only. A nonempty status such as
+    // "CAPTCHA", "redirected", "capture incomplete" or even "approved" is not
+    // proof that a current-client receipt exists. Require a structured v3
+    // receipt identity (workflow + artifact) or a provenance-backed owner
+    // approval for an alternative source.
+    if (/403|blocked|captcha|redirect|denied|forbidden|incomplete/i.test(captureStatus)) {
+      add('currentClientSourceBlocked',
+        'the current-client capture is blocked or incomplete; no verified read-only source receipt or approved alternative is recorded');
+    } else {
+      add('currentClientSourceUnverified',
+        'no verified v3 current-client receipt with workflow/artifact provenance or provenance-backed approved alternative source is recorded');
+    }
   }
 
   if (!exists(USER_SCRIPT_BOOTSTRAP)) {
@@ -107,6 +138,8 @@ module.exports = Object.freeze({
   CURRENT_ENGINE_MANIFEST,
   USER_SCRIPT_BOOTSTRAP,
   USER_SCRIPT_ASSEMBLER,
+  isVerifiedCurrentClientCapture,
+  isApprovedAlternativeCaptureSource,
   readCurrentEngineManifest,
   collectPlan07ReleaseBlockers,
   main
