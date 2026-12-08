@@ -25,7 +25,7 @@ assert.deepEqual(riders.skills[SKILL],{poisonAllEnemiesTurns:3});
 // Invalid calls must not partially mutate the recipient.
 const effectApi=api.effects;
 const poisonBoundary=effectApi.makeCombatant({id:'poison-duration-boundary',side:'enemy',maxHP:1000});
-for(const invalidTurns of [0,-1,1.5,NaN,Infinity,'3',null]){
+for(const invalidTurns of [0,-1,1.5,NaN,Infinity,'3',null,true,false]){
  assert.throws(
   ()=>effectApi.addPoison(poisonBoundary,invalidTurns),
   error=>error instanceof TypeError && /Poison duration/.test(error.message)
@@ -40,7 +40,7 @@ effectApi.addPoison(poisonBoundary,5);
 assert.equal(poisonBoundary.poisonTurns,5);
 
 const bleedBoundary=effectApi.makeCombatant({id:'bleed-duration-boundary',side:'enemy',maxHP:1000});
-for(const invalidTurns of [0,-1,1.5,NaN,Infinity,'2',null]){
+for(const invalidTurns of [0,-1,1.5,NaN,Infinity,'2',null,true,false]){
  assert.throws(
   ()=>effectApi.addBleed(bleedBoundary,1,invalidTurns),
   error=>error instanceof TypeError && /Bleed duration/.test(error.message)
