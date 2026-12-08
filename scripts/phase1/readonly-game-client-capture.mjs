@@ -41,6 +41,7 @@ const IDENTITY_INPUT_SELECTOR = 'input[type="email"], input[name="email"], input
 const PASSWORD_INPUT_SELECTOR = 'input[type="password"]';
 const SUBMIT_CONTROL_SELECTOR = 'button[type="submit"], input[type="submit"]';
 const MAX_REDIRECT_HOPS = 5;
+const AUTH_STOP_DOCUMENT = '<!doctype html><html><head></head><body></body></html>';
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
 const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
@@ -1029,6 +1030,7 @@ export async function runLocalTransportIntegrationTest() {
 
   const observed = {
     normalLoginPosts: 0,
+    stateReads: 0,
     preservedRedirectPosts: 0,
     externalRedirectPosts: 0,
     actionEndpointPosts: 0,
@@ -1037,6 +1039,12 @@ export async function runLocalTransportIntegrationTest() {
   };
 
   let externalOrigin = null;
+  let signInGetStatusOverride = null;
+  let signInPostStatusOverride = null;
+  const signInStopAttackDocument = '<!doctype html><html><head>' +
+    '<meta http-equiv="refresh" content="0;url=' + STATE_PATH + '?match_id=stop-fixture">' +
+    '</head><body><script>fetch(' + JSON.stringify(STATE_PATH + '?match_id=stop-fixture') +
+    ')</script></body></html>';
   const externalObserved = { requests: 0, postRequests: 0, webSocketUpgrades: 0 };
   const server = http.createServer(async (request, response) => {
     const chunks = [];
@@ -1044,6 +1052,11 @@ export async function runLocalTransportIntegrationTest() {
     const body = Buffer.concat(chunks).toString('utf8');
 
     if (request.method === 'GET' && request.url === SIGN_IN_PATH) {
+      if (signInGetStatusOverride !== null) {
+        response.writeHead(signInGetStatusOverride, { 'content-type': 'text/html; charset=utf-8' });
+        response.end(signInStopAttackDocument);
+        return;
+      }
       const beaconTarget = JSON.stringify(externalOrigin + '/phase1-init-script-beacon');
       const firstPageProbe =
         'const beaconResult = navigator.sendBeacon(' + beaconTarget + ', "phase1-init-script-probe");' +
@@ -1074,6 +1087,11 @@ export async function runLocalTransportIntegrationTest() {
     }
 
     if (request.method === 'POST' && request.url === SIGN_IN_PATH) {
+      if (signInPostStatusOverride !== null) {
+        response.writeHead(signInPostStatusOverride, { 'content-type': 'text/html; charset=utf-8' });
+        response.end(signInStopAttackDocument);
+        return;
+      }
       const externalScenario = ['external302', 'external307', 'external308'].find((scenario) => body.includes('scenario=' + scenario));
       if (externalScenario) {
         observed.externalRedirectPosts += 1;
@@ -1100,6 +1118,13 @@ export async function runLocalTransportIntegrationTest() {
         'set-cookie': 'phase1_fixture_session=local-only; HttpOnly; Path=/; SameSite=Lax'
       });
       response.end('login redirect');
+      return;
+    }
+
+    if (request.method === 'GET' && request.url.startsWith(STATE_PATH)) {
+      observed.stateReads += 1;
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end('{"data":{}}');
       return;
     }
 
@@ -1154,12 +1179,30 @@ export async function runLocalTransportIntegrationTest() {
     });
     const page = await context.newPage();
     let authPostConsumed = false;
+    let signInStopEnforced = false;
+    let blockedAfterSignInStop = 0;
+    let followUpStateReadsAfterSignInStop = 0;
     const navigationOutcomes = new Map();
+    page.on('request', (observedRequest) => {
+      if (!signInStopEnforced) return;
+      try {
+        if (new URL(observedRequest.url()).pathname === STATE_PATH) followUpStateReadsAfterSignInStop += 1;
+      } catch {}
+    });
 
     await context.route('**/*', async (route) => {
       const request = route.request();
       const requestUrl = new URL(request.url());
       const method = request.method().toUpperCase();
+      const isSignInNavigation = request.isNavigationRequest() &&
+        ['/signin.php', '/login.php'].includes(requestUrl.pathname.toLowerCase()) &&
+        (method === 'GET' || method === 'POST');
+      if (signInStopEnforced) {
+        blockedAfterSignInStop += 1;
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        await route.abort('blockedbyclient').catch(() => {});
+        return;
+      }
       const decision = classifyRequestPolicy({
         origin: requestUrl.origin,
         method,
@@ -1172,6 +1215,7 @@ export async function runLocalTransportIntegrationTest() {
       });
 
       if (!decision.allow) {
+        if (isSignInNavigation) signInStopEnforced = true;
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         await route.fulfill({ status: 403, contentType: 'text/plain', body: 'local fixture policy deny' });
         return;
@@ -1203,16 +1247,37 @@ export async function runLocalTransportIntegrationTest() {
       );
 
       if (!chain.allow) {
+        if (isSignInNavigation) signInStopEnforced = true;
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         await route.fulfill({ status: 403, contentType: 'text/plain', body: 'local fixture redirect deny' });
         return;
       }
 
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
+      const responseStatus = chain.response.status();
+      if (isSignInNavigation && signInCaptureStopReason({ status: responseStatus }) !== null) {
+        signInStopEnforced = true;
+        navigationOutcomes.set(request.url(), {
+          finalUrl: chain.finalUrl,
+          status: responseStatus,
+          responseBodySuppressed: true
+        });
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: AUTH_STOP_DOCUMENT
+        }).catch(() => route.abort());
+        return;
+      }
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: responseStatus });
       await route.fulfill({ response: chain.response });
     });
 
-    return { context, page, navigationOutcomes };
+    return {
+      context,
+      page,
+      navigationOutcomes,
+      getStopState: () => ({ signInStopEnforced, blockedAfterSignInStop, followUpStateReadsAfterSignInStop })
+    };
   }
 
   try {
@@ -1307,6 +1372,58 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(fixtureCookie.httpOnly, true);
     assert.deepEqual(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), { finalUrl: allowedOrigin + '/game_dash.php', status: 200 });
     await normal.context.close();
+
+    const stateReadsBeforeBadGet = observed.stateReads;
+    signInGetStatusOverride = 503;
+    const badInitialSignIn = await createFixtureContext();
+    const safeInitialResponse = await badInitialSignIn.page.goto(
+      allowedOrigin + SIGN_IN_PATH,
+      { waitUntil: 'domcontentloaded' }
+    );
+    await badInitialSignIn.page.waitForTimeout(100);
+    assert.equal(safeInitialResponse.status(), 200,
+      'an unexpected sign-in GET response must be replaced with an inert document');
+    assert.deepEqual(badInitialSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
+      finalUrl: allowedOrigin + SIGN_IN_PATH,
+      status: 503,
+      responseBodySuppressed: true
+    });
+    assert.equal(await badInitialSignIn.page.locator('form').count(), 0,
+      'the upstream non-2xx sign-in GET body must not be exposed to the page');
+    assert.equal(observed.stateReads, stateReadsBeforeBadGet,
+      'the non-2xx sign-in GET script/meta-refresh must not trigger a state read');
+    assert.deepEqual(badInitialSignIn.getStopState(), {
+      signInStopEnforced: true,
+      blockedAfterSignInStop: 0,
+      followUpStateReadsAfterSignInStop: 0
+    });
+    await badInitialSignIn.context.close();
+    signInGetStatusOverride = null;
+
+    const stateReadsBeforeBadPost = observed.stateReads;
+    signInPostStatusOverride = 503;
+    const badPostSignIn = await createFixtureContext();
+    await badPostSignIn.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    const badPostForm = badPostSignIn.page.locator('form').nth(2);
+    await badPostForm.locator('input[name="username"]').fill('fixture-user');
+    await badPostForm.locator('input[name="password"]').fill('fixture-password');
+    await badPostForm.locator('button[type="submit"]').click();
+    await badPostSignIn.page.waitForLoadState('domcontentloaded').catch(() => {});
+    await badPostSignIn.page.waitForTimeout(100);
+    assert.deepEqual(badPostSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
+      finalUrl: allowedOrigin + SIGN_IN_PATH,
+      status: 503,
+      responseBodySuppressed: true
+    });
+    assert.equal(observed.stateReads, stateReadsBeforeBadPost,
+      'the non-2xx sign-in POST script/meta-refresh must not trigger a state read');
+    assert.deepEqual(badPostSignIn.getStopState(), {
+      signInStopEnforced: true,
+      blockedAfterSignInStop: 0,
+      followUpStateReadsAfterSignInStop: 0
+    });
+    await badPostSignIn.context.close();
+    signInPostStatusOverride = null;
 
     for (const scenario of ['external302', 'external307', 'external308']) {
       const fixture = await createFixtureContext();
@@ -2229,6 +2346,7 @@ async function runCapture() {
     let preAuthLobbyProbeActive = true;
     let preAuthLobbyProbeConsumed = false;
     let authPostOutcome = null;
+    let signInStopEnforced = false;
     const blocked = [];
     const requestTrace = {
       requestsObserved: 0,
@@ -2266,6 +2384,16 @@ async function runCapture() {
       const requestUrl = new URL(request.url());
       const method = request.method().toUpperCase();
       requestTrace.requestsObserved += 1;
+      const isSignInNavigation = request.isNavigationRequest() &&
+        ['/signin.php', '/login.php'].includes(requestUrl.pathname.toLowerCase()) &&
+        (method === 'GET' || method === 'POST');
+      if (signInStopEnforced) {
+        requestTrace.policyDenied += 1;
+        blocked.push({ method, reason: 'sign_in_stop_enforced' });
+        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+        await route.abort('blockedbyclient').catch(() => {});
+        return;
+      }
 
       if (preAuthLobbyProbeActive && requestUrl.origin === ORIGIN
           && [SIGN_IN_PATH, '/login.php'].includes(requestUrl.pathname.toLowerCase())) {
@@ -2360,6 +2488,7 @@ async function runCapture() {
       });
 
       if (!decision.allow) {
+        if (isSignInNavigation) signInStopEnforced = true;
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         requestTrace.policyDenied += 1;
         if (decision.reason === 'cross_origin') requestTrace.crossOriginDenied += 1;
@@ -2407,6 +2536,7 @@ async function runCapture() {
           { allowBattlePage: captureBattlePage, blockSignInRedirects: preAuthLobbyProbeActive }
         );
       } catch {
+        if (isSignInNavigation) signInStopEnforced = true;
         if (isSignInPost) {
           authPostOutcome = {
             status: null,
@@ -2423,6 +2553,7 @@ async function runCapture() {
 
       requestTrace.redirectsInspected += chain.redirectsInspected;
       if (!chain.allow) {
+        if (isSignInNavigation) signInStopEnforced = true;
         if (isSignInPost) {
           authPostOutcome = {
             status: 403,
@@ -2442,15 +2573,32 @@ async function runCapture() {
         return;
       }
 
+      const responseStatus = chain.response.status();
       if (isSignInPost) {
         authPostOutcome = {
-          status: chain.response.status(),
+          status: responseStatus,
           finalLocationCategory: signInLocationCategory(chain.finalUrl),
           externalRedirectDenied: false,
           upstreamFailure: false
         };
       }
-      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
+      if (isSignInNavigation && signInCaptureStopReason({ status: responseStatus }) !== null) {
+        signInStopEnforced = true;
+        if (request.isNavigationRequest()) {
+          navigationOutcomes.set(request.url(), {
+            finalUrl: chain.finalUrl,
+            status: responseStatus,
+            responseBodySuppressed: true
+          });
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: AUTH_STOP_DOCUMENT
+        }).catch(() => route.abort());
+        return;
+      }
+      if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: responseStatus });
       await route.fulfill({ response: chain.response });
     });
 
@@ -2623,7 +2771,7 @@ async function runCapture() {
     try {
       const responseHeaders = signInNavigationResponse?.headers?.() || {};
       initialSignInDiagnostics = await inspectSignInDocumentDiagnostics(page, {
-        responseStatus: signInNavigationResponse?.status?.() ?? signInNavigationOutcome?.status ?? null,
+        responseStatus: signInNavigationOutcome?.status ?? signInNavigationResponse?.status?.() ?? null,
         contentType: responseHeaders['content-type'] || null,
         finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
         navigationOutcomeAvailable: signInNavigationOutcome !== null
