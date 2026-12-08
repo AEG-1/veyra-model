@@ -1,429 +1,597 @@
 #!/usr/bin/env python3
-"""Aggregate-only readiness audit for the pinned historical PvP WPR dataset.
-
-IDs are transient join keys only. No raw row values, participant identifiers,
-names, or identifier hashes are emitted. Winner-side categories are descriptive
-candidate observations, not accepted WPR labels.
-"""
+"""Aggregate-only readiness audit for pinned historical PvP WPR snapshots."""
 from __future__ import annotations
-
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Iterable
 
 try:
     from .analyze_pinned_match_logs import (
-        AnalysisError,
-        EXPECTED_MANIFEST_SHA256,
-        iter_parquet_records,
-        sha256_file,
-        validate_artifact as validate_existing_families,
+        AnalysisError, EXPECTED_ARCHIVE_SHA256, EXPECTED_MANIFEST_SHA256,
+        iter_parquet_records, sha256_file, validate_artifact,
     )
-except ImportError:  # direct script execution places this directory on sys.path
+except ImportError:  # direct script execution puts this directory on sys.path
     from analyze_pinned_match_logs import (
-        AnalysisError,
-        EXPECTED_MANIFEST_SHA256,
-        iter_parquet_records,
-        sha256_file,
-        validate_artifact as validate_existing_families,
+        AnalysisError, EXPECTED_ARCHIVE_SHA256, EXPECTED_MANIFEST_SHA256,
+        iter_parquet_records, sha256_file, validate_artifact,
     )
 
-EXPECTED_ADDITIONAL_ROWS = {"raw": 42_296, "turns": 492_520}
-SCHEMA = "veyra.historical_pvp_wpr_readiness.v1"
-SAFE_SIDES = {"ally", "enemy", "draw"}
+SCHEMA = "veyra.historical_pvp_wpr_snapshot_readiness.v1"
+SEED = "veyra-plan07-actor-component-split-2026-12-08-v1"
+SPLITS = (("development", 0, 50), ("model_selection", 50, 65),
+          ("calibration", 65, 80), ("untouched_confirmation", 80, 100))
+SIDES = {"ally", "enemy"}
+MODES = {"solo", "team"}
 
 
-def object_data(record: Any, family: str) -> dict[str, Any]:
+def number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def data_of(record: Any) -> dict[str, Any] | None:
     if not isinstance(record, dict) or not isinstance(record.get("d"), dict):
-        raise AnalysisError("Pinned " + family + " row has an invalid data object")
+        return None
     return record["d"]
 
 
-def identity_key(value: Any) -> tuple[str, str] | None:
-    """Transient, type-preserving key; callers must never serialize it."""
-    if isinstance(value, bool) or value is None:
+def key_of(v: Any) -> str | None:
+    """Type-preserving transient join key; never serialized into receipts."""
+    if isinstance(v, bool) or v is None:
         return None
-    if isinstance(value, str):
-        return ("str", value) if value else None
-    if isinstance(value, int):
-        return ("int", str(value))
+    if isinstance(v, str):
+        return "s:" + v if v.strip() else None
+    if isinstance(v, int):
+        return "n:" + str(v)
+    if isinstance(v, float) and math.isfinite(v) and v.is_integer():
+        return "n:" + str(int(v))
     return None
 
 
-def side_category(value: Any, *, present: bool = True) -> str:
-    if not present:
-        return "missing"
-    if value is None:
-        return "null"
-    if not isinstance(value, str):
-        return "other_redacted"
-    if not value.strip():
-        return "empty_string"
-    normalized = value.strip().casefold()
-    return normalized if normalized in SAFE_SIDES else "other_redacted"
+def safe_side(v: Any) -> str:
+    return v if isinstance(v, str) and v in SIDES else "other_or_missing"
 
 
-def field_state(mapping: dict[str, Any], name: str) -> str:
-    if name not in mapping:
+def outcome_value_category(row: dict[str, Any], key: str) -> str:
+    if key not in row:
         return "missing"
-    value = mapping[name]
+    value = row[key]
     if value is None:
         return "null"
     if isinstance(value, bool):
         return "boolean_true" if value else "boolean_false"
     if isinstance(value, str):
-        return "empty_string" if not value.strip() else "nonempty_string"
-    if isinstance(value, (int, float)):
+        normalized = value.strip().casefold()
+        if not normalized:
+            return "empty_string"
+        if normalized in SIDES:
+            return normalized
+        if normalized in {"draw", "tie"}:
+            return "draw"
+        return "other_string"
+    if number(value):
         return "number_zero" if value == 0 else "number_nonzero"
-    if isinstance(value, list):
-        return "empty_array" if not value else "nonempty_array"
-    if isinstance(value, dict):
-        return "empty_object" if not value else "nonempty_object"
-    return "other"
+    return "other_or_malformed"
 
 
-def safe_cohort(value: Any, allowed: set[str]) -> str:
-    return value if isinstance(value, str) and value in allowed else "other_redacted"
+def field_state(row: dict[str, Any], key: str) -> str:
+    if key not in row:
+        return "missing"
+    v = row[key]
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "boolean_true" if v else "boolean_false"
+    if isinstance(v, str):
+        return "empty_string" if not v.strip() else "nonempty_string"
+    if number(v):
+        return "number_zero" if v == 0 else "number_nonzero"
+    return "other_or_malformed"
 
 
-def union_find_component_count(groups: Iterable[set[tuple[str, str]]]) -> tuple[int, int, int]:
-    parent: dict[tuple[str, str], tuple[str, str]] = {}
+def side_features(team: Any) -> tuple[dict[str, float] | None, str]:
+    roster = team.get("players_by_num") if isinstance(team, dict) else None
+    if not isinstance(roster, dict) or not roster:
+        return None, "players_missing"
+    players = list(roster.values())
+    if any(not isinstance(p, dict) for p in players):
+        return None, "player_shape_invalid"
+    hp = hpmax = shield = resource = resource_max = 0.0
+    alive = 0
+    resource_ok = True
+    for p in players:
+        h, hm, sh, al = p.get("hp"), p.get("hp_max"), p.get("shield"), p.get("alive")
+        r, rm = p.get("advanced_resource"), p.get("advanced_resource_max")
+        if (not number(h) or not number(hm) or hm <= 0 or h < 0 or h > hm
+                or not number(sh) or sh < 0 or not isinstance(al, bool)):
+            return None, "core_feature_invalid"
+        hp += float(h); hpmax += float(hm); shield += float(sh); alive += int(al)
+        if not number(r) or not number(rm) or rm <= 0 or r < 0 or r > rm:
+            resource_ok = False
+        else:
+            resource += float(r); resource_max += float(rm)
+    result = {
+        "hp_fraction": hp / hpmax,
+        "alive_fraction": alive / len(players),
+        "shield_fraction": shield / hpmax,
+        "player_count": float(len(players)),
+    }
+    if resource_ok and resource_max > 0:
+        result["resource_fraction"] = resource / resource_max
+    status = "core_complete_resource_complete" if resource_ok else "core_complete_resource_incomplete"
+    return result, status
 
-    def find(value: tuple[str, str]) -> tuple[str, str]:
-        parent.setdefault(value, value)
-        while parent[value] != value:
-            parent[value] = parent[parent[value]]
-            value = parent[value]
-        return value
 
-    def union(left: tuple[str, str], right: tuple[str, str]) -> None:
-        a, b = find(left), find(right)
-        if a != b:
-            parent[b] = a
-
-    observed_matches: set[tuple[str, str]] = set()
-    for group in groups:
-        if not group:
-            continue
-        ordered = list(group)
-        observed_matches.update(ordered)
-        for item in ordered[1:]:
-            union(ordered[0], item)
-    sizes = Counter(find(item) for item in observed_matches)
-    return len(sizes), len(observed_matches), max(sizes.values(), default=0)
+def snapshot_features(state: Any) -> tuple[dict[str, float] | None, str]:
+    teams = state.get("teams") if isinstance(state, dict) else None
+    if not isinstance(teams, dict):
+        return None, "teams_missing"
+    ally, a_status = side_features(teams.get("ally"))
+    enemy, e_status = side_features(teams.get("enemy"))
+    if ally is None or enemy is None:
+        return None, "ally_" + a_status + "|enemy_" + e_status
+    result: dict[str, float] = {}
+    for name in ("hp_fraction", "alive_fraction", "shield_fraction", "resource_fraction", "player_count"):
+        if name in ally and name in enemy:
+            result["ally_" + name] = ally[name]
+            result["enemy_" + name] = enemy[name]
+            result[name + "_difference"] = ally[name] - enemy[name]
+    status = "core_complete_both_sides_resource_complete" if (
+        "resource_fraction" in ally and "resource_fraction" in enemy
+    ) else "core_complete_both_sides_resource_incomplete"
+    return result, status
 
 
-def aggregate_wpr_readiness(
-    match_records: Iterable[dict[str, Any]],
-    raw_records: Iterable[dict[str, Any]],
-    turn_records: Iterable[dict[str, Any]],
-) -> dict[str, Any]:
-    """Join family rows transiently and emit aggregate-only readiness evidence."""
-    match_rows = 0
-    match_rows_without_key = 0
-    duplicate_match_rows = 0
-    match_summaries: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
-    match_cohorts: Counter = Counter()
-    result_states: Counter = Counter()
-    winner_states: Counter = Counter()
-    my_side_categories: Counter = Counter()
+class UnionFind:
+    def __init__(self):
+        self.parent: dict[str, str] = {}
+        self.size: dict[str, int] = {}
+
+    def add(self, x: str):
+        if x not in self.parent:
+            self.parent[x] = x
+            self.size[x] = 1
+
+    def find(self, x: str) -> str:
+        if self.parent[x] != x:
+            self.parent[x] = self.find(self.parent[x])
+        return self.parent[x]
+
+    def union(self, a: str, b: str):
+        self.add(a); self.add(b)
+        a, b = self.find(a), self.find(b)
+        if a == b:
+            return
+        if self.size[a] < self.size[b]:
+            a, b = b, a
+        self.parent[b] = a
+        self.size[a] += self.size[b]
+
+
+def split_name(component: list[str]) -> str:
+    material = SEED + "\n" + "\n".join(sorted(component))
+    bucket = int(hashlib.sha256(material.encode("utf-8")).hexdigest()[:8], 16) % 100
+    for name, low, high in SPLITS:
+        if low <= bucket < high:
+            return name
+    raise AssertionError("split bucket out of range")
+
+
+def audit_records(match_records: Iterable[dict[str, Any]],
+                  turn_records: Iterable[dict[str, Any]],
+                  raw_records: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    c: Counter[str] = Counter()
+    modes: dict[str, set[str]] = defaultdict(set)
+    summary_ids: set[str] = set()
+    summary_rows: Counter[str] = Counter()
+    summary_states: Counter[str] = Counter()
+    summary_modes: dict[str, set[str]] = defaultdict(set)
 
     for record in match_records:
-        data = object_data(record, "match")
-        match_rows += 1
-        version = safe_cohort(data.get("ver"), {"0.5.2.0", "0.5.3.0"})
-        mode = safe_cohort(data.get("mode"), {"solo", "team"})
-        match_cohorts[(version, mode)] += 1
-        result_states[field_state(data, "result")] += 1
-        winner_states[field_state(data, "winner")] += 1
-        my_side_categories[side_category(data.get("mySide"), present="mySide" in data)] += 1
-        match_key = identity_key(data.get("matchId"))
-        if match_key is None:
-            match_rows_without_key += 1
+        c["match_summary_rows"] += 1
+        d = data_of(record)
+        if d is None:
+            c["match_summary_invalid_data_rows"] += 1
             continue
-        signature = (field_state(data, "result"), field_state(data, "winner"), field_state(data, "ended"))
-        if match_key in match_summaries:
-            duplicate_match_rows += 1
-            match_summaries[match_key].add(signature)
-        else:
-            match_summaries[match_key] = {signature}
+        mid = key_of(d.get("matchId"))
+        if mid is None:
+            c["match_summary_missing_match_key_rows"] += 1
+            continue
+        summary_ids.add(mid); summary_rows[mid] += 1
+        mode = d.get("mode")
+        modes[mid].add(mode if isinstance(mode, str) and mode in MODES else "other_or_missing")
+        summary_modes[mid].add(mode if isinstance(mode, str) and mode in MODES else "other_or_missing")
+        for field in ("result", "winner", "ended", "lastTurnNo"):
+            summary_states[field + "_" + field_state(d, field)] += 1
+    c["match_summary_duplicate_match_key_rows"] = sum(n - 1 for n in summary_rows.values() if n > 1)
 
-    raw_rows = 0
-    raw_rows_without_key = 0
-    raw_spectator_states: Counter = Counter()
-    raw_viewer_sides: Counter = Counter()
-    raw_match_winner_sides: Counter = Counter()
-    raw_season_winner_sides: Counter = Counter()
-    winner_field_agreement: Counter = Counter()
-    candidate_viewer_outcomes: Counter = Counter()
-    raw_by_match: dict[tuple[str, str], dict[str, Any]] = {}
-    player_perspective_match_ids: set[tuple[str, str]] = set()
+    terminal: dict[str, set[str]] = defaultdict(set)
+    invalid_terminal: set[str] = set()
+    terminal_rows: Counter[str] = Counter()
+    raw_ids: set[str] = set()
+    preterminal: list[tuple[str, dict[str, float]]] = []
+    raw_keys: Counter[tuple[str, int]] = Counter()
+    signatures: dict[tuple[str, int], set[tuple[tuple[str, float], ...]]] = defaultdict(set)
 
     for record in raw_records:
-        data = object_data(record, "raw")
-        raw_rows += 1
-        match_key = identity_key(data.get("matchId"))
-        if match_key is None:
-            raw_rows_without_key += 1
-        state = data.get("state") if isinstance(data.get("state"), dict) else {}
-        viewer = state.get("viewer") if isinstance(state.get("viewer"), dict) else {}
-        spectator = viewer.get("is_spectator")
-        spectator_state = "spectator" if spectator is True else "player" if spectator is False else "unknown"
-        raw_spectator_states[spectator_state] += 1
-        viewer_side = side_category(viewer.get("side"), present="side" in viewer)
-        raw_viewer_sides[viewer_side] += 1
-
-        match_state = state.get("match") if isinstance(state.get("match"), dict) else {}
-        season_match = state.get("season_match") if isinstance(state.get("season_match"), dict) else {}
-        match_winner = side_category(match_state.get("winner_side"), present="winner_side" in match_state)
-        season_winner = side_category(season_match.get("winner_side"), present="winner_side" in season_match)
-        raw_match_winner_sides[match_winner] += 1
-        raw_season_winner_sides[season_winner] += 1
-        comparable = match_winner in SAFE_SIDES and season_winner in SAFE_SIDES
-        winner_field_agreement[
-            "same" if comparable and match_winner == season_winner
-            else "different" if comparable else "not_both_canonical"
-        ] += 1
-
-        row = None
-        if match_key is not None:
-            row = raw_by_match.setdefault(match_key, {
-                "rows": 0, "match_winner_sides": set(), "season_winner_sides": set(),
-            })
-            row["rows"] += 1
-            if match_winner in SAFE_SIDES:
-                row["match_winner_sides"].add(match_winner)
-            if season_winner in SAFE_SIDES:
-                row["season_winner_sides"].add(season_winner)
-
-        if spectator is False:
-            if match_key is not None:
-                player_perspective_match_ids.add(match_key)
-            if viewer_side in {"ally", "enemy"} and season_winner in SAFE_SIDES:
-                if season_winner == "draw":
-                    candidate_viewer_outcomes["draw_candidate"] += 1
-                elif season_winner == viewer_side:
-                    candidate_viewer_outcomes["viewer_win_candidate"] += 1
-                else:
-                    candidate_viewer_outcomes["viewer_loss_candidate"] += 1
-            else:
-                candidate_viewer_outcomes["not_canonical_or_unoriented"] += 1
+        c["raw_rows"] += 1
+        d = data_of(record)
+        if d is None:
+            c["raw_invalid_data_rows"] += 1
+            continue
+        mid, state = key_of(d.get("matchId")), d.get("state")
+        if mid is None:
+            c["raw_rows_without_match_key"] += 1
+        if not isinstance(state, dict):
+            c["raw_rows_without_state_object"] += 1
+            continue
+        viewer = state.get("viewer")
+        if not isinstance(viewer, dict) or not isinstance(viewer.get("is_spectator"), bool):
+            c["raw_unknown_perspective_rows"] += 1
+            continue
+        if not viewer["is_spectator"]:
+            c["raw_player_perspective_rows"] += 1
+            continue
+        c["raw_spectator_rows"] += 1
+        if mid is None:
+            continue
+        raw_ids.add(mid)
+        match = state.get("match")
+        if not isinstance(match, dict) or not isinstance(match.get("ended"), bool):
+            c["raw_invalid_ended_state_rows"] += 1
+            continue
+        ended = match["ended"]
+        turn_no = match.get("turn_no")
+        if isinstance(turn_no, int) and not isinstance(turn_no, bool) and turn_no >= 0:
+            raw_keys[(mid, turn_no)] += 1
+        season = state.get("season_match")
+        season = season if isinstance(season, dict) else {}
+        winner_category = outcome_value_category(match, "winner_side")
+        season_category = outcome_value_category(season, "winner_side")
+        c["raw_winner_side_category_" + winner_category] += 1
+        c["season_winner_side_category_" + season_category] += 1
+        winner_raw, season_raw = match.get("winner_side"), season.get("winner_side")
+        winner, season_side = safe_side(winner_raw), safe_side(season_raw)
+        if ended:
+            c["raw_terminal_rows"] += 1
+            terminal_rows[mid] += 1
+            if winner not in SIDES:
+                c["terminal_missing_or_unknown_winner_side_rows"] += 1
+                invalid_terminal.add(mid); continue
+            if season_side not in SIDES:
+                c["terminal_missing_or_unknown_season_winner_side_rows"] += 1
+                invalid_terminal.add(mid); continue
+            if winner != season_side:
+                c["terminal_winner_field_conflict_rows"] += 1
+                invalid_terminal.add(mid); continue
+            terminal[mid].add(winner)
         else:
-            candidate_viewer_outcomes["excluded_spectator_or_unknown"] += 1
+            c["raw_in_progress_rows"] += 1
+            if winner_category not in {"missing", "null", "empty_string"} or season_category not in {"missing", "null", "empty_string"}:
+                c["in_progress_rows_with_nonempty_winner_side"] += 1
+                continue
+            features, status = snapshot_features(state)
+            c["feature_status_" + status] += 1
+            if features is not None:
+                preterminal.append((mid, features))
+                if isinstance(turn_no, int) and not isinstance(turn_no, bool) and turn_no >= 0:
+                    signatures[(mid, turn_no)].add(tuple(sorted(features.items())))
 
-    turn_rows = 0
-    turn_rows_without_match = 0
-    turn_rows_without_actor = 0
-    turn_actor_ids: set[tuple[str, str]] = set()
-    actor_matches: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
-    turns_by_match: Counter = Counter()
+    valid_labels: dict[str, str] = {}
+    conflicts = 0
+    for mid, sides in terminal.items():
+        if mid in invalid_terminal:
+            continue
+        if len(sides) == 1:
+            valid_labels[mid] = next(iter(sides))
+        else:
+            conflicts += 1
+    c["matches_with_conflicting_terminal_winner_sides"] = conflicts
+    c["distinct_raw_spectator_matches"] = len(raw_ids)
+    c["distinct_matches_with_terminal_rows"] = len(terminal_rows)
+    c["distinct_matches_with_valid_terminal_label"] = len(valid_labels)
+    c["distinct_matches_with_invalid_terminal_label"] = len(invalid_terminal) + conflicts
+    c["distinct_matches_with_multiple_terminal_rows"] = sum(n > 1 for n in terminal_rows.values())
+    c["raw_snapshot_duplicate_match_turn_keys"] = sum(n > 1 for n in raw_keys.values())
+    c["raw_snapshot_conflicting_feature_keys"] = sum(len(v) > 1 for v in signatures.values())
 
+    row_labels: Counter[str] = Counter()
+    feature_rows_by_match: Counter[str] = Counter()
+    feature_matches: set[str] = set()
+    for mid, _features in preterminal:
+        label = valid_labels.get(mid)
+        if label is None:
+            c["preterminal_rows_without_valid_terminal_label"] += 1
+            continue
+        c["preterminal_feature_rows_with_same_match_terminal_label"] += 1
+        row_labels[label] += 1
+        feature_rows_by_match[mid] += 1
+        feature_matches.add(mid)
+    c["distinct_matches_with_preterminal_feature_and_label"] = len(feature_matches)
+    c["distinct_matches_with_any_match_summary"] = len(summary_ids & raw_ids)
+    c["distinct_labelled_matches_with_match_summary"] = len(set(valid_labels) & summary_ids)
+    c["distinct_labelled_matches_without_match_summary"] = len(set(valid_labels) - summary_ids)
+
+    actors_by_match: dict[str, set[str]] = defaultdict(set)
+    turn_ids: set[str] = set()
+    turn_match_ids: set[str] = set()
+    turn_keys: Counter[tuple[str, int, str]] = Counter()
+    turn_rows_without_match_key = 0
+    turn_rows_without_actor_identity = 0
+    turn_rows_without_turn_object = 0
     for record in turn_records:
-        data = object_data(record, "turn")
-        turn_rows += 1
-        match_key = identity_key(data.get("matchId"))
-        if match_key is None:
-            turn_rows_without_match += 1
+        c["turn_rows"] += 1
+        d = data_of(record)
+        if d is None:
+            c["turn_invalid_data_rows"] += 1
             continue
-        turns_by_match[match_key] += 1
-        turn = data.get("turn") if isinstance(data.get("turn"), dict) else {}
-        actor_key = identity_key(turn.get("userId"))
-        if actor_key is None:
-            turn_rows_without_actor += 1
+        mid, turn = key_of(d.get("matchId")), d.get("turn")
+        if mid is None:
+            turn_rows_without_match_key += 1
             continue
-        turn_actor_ids.add(actor_key)
-        actor_matches[actor_key].add(match_key)
+        if not isinstance(turn, dict):
+            turn_rows_without_turn_object += 1
+            continue
+        turn_match_ids.add(mid)
+        side = turn.get("side")
+        c["turn_side_ally_rows"] += side == "ally"
+        c["turn_side_enemy_rows"] += side == "enemy"
+        c["turn_side_other_or_missing_rows"] += side not in SIDES
+        user_id = turn.get("userId")
+        valid_actor = (isinstance(user_id, (int, float)) and not isinstance(user_id, bool)
+                       and math.isfinite(user_id) and user_id > 0 and float(user_id).is_integer())
+        turn_no = d.get("turnNo")
+        if valid_actor:
+            actor = str(int(user_id))
+            actors_by_match[mid].add(actor); turn_ids.add(actor)
+            if isinstance(turn_no, int) and not isinstance(turn_no, bool) and turn_no >= 0:
+                turn_keys[(mid, turn_no, actor)] += 1
+        else:
+            turn_rows_without_actor_identity += 1
+    c["turn_rows_without_match_key"] = turn_rows_without_match_key
+    c["turn_rows_without_turn_object"] = turn_rows_without_turn_object
+    c["turn_rows_without_actor_identity"] = turn_rows_without_actor_identity
+    c["distinct_matches_with_turn_snapshots"] = len(turn_match_ids)
+    c["distinct_turn_actor_ids"] = len(turn_ids)
+    c["turn_duplicate_match_turn_actor_keys"] = sum(n > 1 for n in turn_keys.values())
 
-    component_count, actor_linked_match_count, largest_actor_component = union_find_component_count(
-        actor_matches.values()
+    eligible = feature_matches & set(actors_by_match)
+    c["distinct_preterminal_labelled_matches_with_actor_identity"] = len(eligible)
+    c["distinct_preterminal_labelled_matches_without_actor_identity"] = len(feature_matches - set(actors_by_match))
+    c["distinct_eligible_matches_joining_turns"] = len(feature_matches & turn_match_ids)
+
+    uf = UnionFind()
+    by_actor: dict[str, set[str]] = defaultdict(set)
+    for mid in eligible:
+        uf.add(mid)
+        for actor in actors_by_match[mid]:
+            by_actor[actor].add(mid)
+    for linked in by_actor.values():
+        ordered = sorted(linked)
+        for other in ordered[1:]:
+            uf.union(ordered[0], other)
+    components: dict[str, list[str]] = defaultdict(list)
+    for mid in eligible:
+        components[uf.find(mid)].append(mid)
+    sizes = [len(v) for v in components.values()]
+    buckets = Counter("1" if n == 1 else "2_to_5" if n <= 5 else "6_to_20" if n <= 20
+                      else "21_to_100" if n <= 100 else "101_plus" for n in sizes)
+    parts = {name: {"components": 0, "matches": 0, "preterminal_feature_rows": 0,
+                    "ally_label_matches": 0, "enemy_label_matches": 0}
+             for name, _, _ in SPLITS}
+    for component in components.values():
+        part = split_name(component)
+        parts[part]["components"] += 1
+        parts[part]["matches"] += len(component)
+        parts[part]["preterminal_feature_rows"] += sum(feature_rows_by_match[mid] for mid in component)
+        parts[part]["ally_label_matches"] += sum(valid_labels[mid] == "ally" for mid in component)
+        parts[part]["enemy_label_matches"] += sum(valid_labels[mid] == "enemy" for mid in component)
+    nonempty = all(parts[name]["components"] > 0 for name, _, _ in SPLITS)
+    two_each = all(parts[name]["components"] >= 2 for name, _, _ in SPLITS)
+    both_labels_each = all(
+        parts[name]["ally_label_matches"] > 0 and parts[name]["enemy_label_matches"] > 0
+        for name, _, _ in SPLITS
     )
-    actors_in_multiple_matches = sum(1 for ids in actor_matches.values() if len(ids) > 1)
-    turn_match_ids = set(turns_by_match)
-    raw_match_ids = set(raw_by_match)
-    summary_match_ids = set(match_summaries)
-    intersections = {
-        "summaries_and_raw": len(summary_match_ids & raw_match_ids),
-        "summaries_and_turns": len(summary_match_ids & turn_match_ids),
-        "raw_and_turns": len(raw_match_ids & turn_match_ids),
-        "all_three": len(summary_match_ids & raw_match_ids & turn_match_ids),
+    largest_share = max(sizes, default=0) / len(eligible) if eligible else None
+    mode_counts = Counter()
+    for mid in feature_matches:
+        found = modes.get(mid, set())
+        mode_counts[next(iter(found)) if len(found) == 1 else "conflicting" if found else "missing"] += 1
+    label_matches = Counter(valid_labels.values())
+    total_labelled_matches = sum(label_matches.values())
+    label_prevalence = {
+        "ally": label_matches["ally"] / total_labelled_matches if total_labelled_matches else None,
+        "enemy": label_matches["enemy"] / total_labelled_matches if total_labelled_matches else None,
+        "labelled_match_denominator": total_labelled_matches,
     }
-    raw_winner_conflicts = {
-        "match_winner_side": sum(1 for v in raw_by_match.values() if len(v["match_winner_sides"]) > 1),
-        "season_match_winner_side": sum(1 for v in raw_by_match.values() if len(v["season_winner_sides"]) > 1),
-    }
+    if not nonempty:
+        split_feasibility = "insufficient_actor_components_for_four_way_split"
+    elif not two_each:
+        split_feasibility = "each_partition_requires_at_least_two_actor_components"
+    elif not both_labels_each:
+        split_feasibility = "one_or_more_partitions_missing_an_outcome_class"
+    else:
+        split_feasibility = "actor_disjoint_partitions_present_with_both_classes_and_two_components_each"
 
     return {
         "schema": SCHEMA,
-        "source": {
-            "workflow_run_id": 47816824681,
-            "workflow_head_sha": "b517c73391f62faa79464558abb8dbaeb3dc956a",
-            "archive_sha256": "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053",
-            "manifest_sha256": EXPECTED_MANIFEST_SHA256,
-            "parquet_reader": "pyarrow==18.1.0",
-            "raw_rows_emitted": False,
-            "identifiers_emitted": False,
+        "status": "descriptive_source_readiness_audit",
+        "qualification": "not_assessed",
+        "qualification": "not_assessed",
+        "source_scope": {
+            "families": ["matches", "raw", "turns"],
+            "raw_perspective_used": "spectator_only_for_preterminal_candidate_features; player_perspective_rows_counted_but_excluded",
+            "candidate_features": "raw spectator state where state.match.ended is exactly false",
+            "label_source": "same-match terminal raw spectator state; state.match.winner_side and state.season_match.winner_side must both be ally/enemy and agree",
+            "terminal_snapshots_used_as_features": False,
+            "player_perspective_raw_rows_used": False,
+            "timestamp_use": "none; raw and turn d.t units/clock basis unverified",
+            "logs_used_for_features_or_labels": False,
+            "shared_root_identity_used": False,
+            "raw_ids_names_or_row_values_emitted": False,
         },
         "counts": {
-            "match_rows": match_rows,
-            "unique_match_ids_in_summaries": len(summary_match_ids),
-            "match_rows_without_key": match_rows_without_key,
-            "duplicate_match_rows": duplicate_match_rows,
-            "duplicate_match_ids_with_field_state_conflict": sum(1 for values in match_summaries.values() if len(values) > 1),
-            "raw_rows": raw_rows,
-            "unique_match_ids_in_raw": len(raw_match_ids),
-            "raw_rows_without_key": raw_rows_without_key,
-            "turn_rows": turn_rows,
-            "unique_match_ids_in_turns": len(turn_match_ids),
-            "turn_rows_without_match_key": turn_rows_without_match,
-            "turn_rows_without_actor_key": turn_rows_without_actor,
-            "unique_turn_user_ids": len(turn_actor_ids),
-            "actors_seen_in_multiple_matches": actors_in_multiple_matches,
-            "match_ids_linked_to_turn_actors": actor_linked_match_count,
-            "actor_disjoint_components": component_count,
-            "largest_actor_connected_component_matches": largest_actor_component,
-            "raw_matches_with_turn_rows": len(raw_match_ids & turn_match_ids),
-            "player_perspective_raw_rows": raw_spectator_states.get("player", 0),
-            "player_perspective_unique_matches": len(player_perspective_match_ids),
-            "player_perspective_matches_with_turn_rows": len(player_perspective_match_ids & turn_match_ids),
+            **dict(sorted(c.items())),
+            "unique_match_summary_ids": len(summary_ids),
+            "duplicate_match_summary_rows": sum(n - 1 for n in summary_rows.values() if n > 1),
+            "raw_rows_without_match_key": c["raw_rows_without_match_key"],
+            "unique_raw_spectator_match_ids": len(raw_ids),
+            "unique_turn_match_ids": len(turn_match_ids),
+            "summary_and_raw_match_intersection": len(summary_ids & raw_ids),
+            "summary_and_turn_match_intersection": len(summary_ids & turn_match_ids),
+            "raw_and_turn_match_intersection": len(raw_ids & turn_match_ids),
+            "all_three_family_match_intersection": len(summary_ids & raw_ids & turn_match_ids),
+            "actors_observed_in_multiple_matches": sum(1 for values in actors_by_match.values() if len(values) > 1),
         },
-        "join_intersections": intersections,
-        "match_field_states": {
-            "result": dict(sorted(result_states.items())),
-            "winner": dict(sorted(winner_states.items())),
-            "my_side": dict(sorted(my_side_categories.items())),
-            "safe_version_mode_cohorts": {
-                version + "|" + mode: count for (version, mode), count in sorted(match_cohorts.items())
+        "labelled_match_side_counts": {"ally": label_matches["ally"], "enemy": label_matches["enemy"]},
+        "labelled_match_natural_prevalence": label_prevalence,
+        "label_side_candidate_rows": {"ally": row_labels["ally"], "enemy": row_labels["enemy"]},
+        "feature_complete_match_mode_counts": dict(sorted(mode_counts.items())),
+        "match_summary_outcome_field_states": dict(sorted(summary_states.items())),
+        "match_summary_mode_categories": {
+            "unique_match_ids_by_mode_state": {
+                key: sum(key in states for states in summary_modes.values())
+                for key in sorted({value for states in summary_modes.values() for value in states})
             },
+            "unique_match_ids_with_conflicting_mode_categories": sum(len(states) > 1 for states in summary_modes.values()),
         },
-        "raw_perspective": {
-            "is_spectator_states": dict(sorted(raw_spectator_states.items())),
-            "viewer_side_categories": dict(sorted(raw_viewer_sides.items())),
+        "actor_component_split": {
+            "schema": "veyra.wpr.actor_component_split.v1",
+            "seed": SEED,
+            "algorithm": "union eligible matches sharing any positive numeric turns.d.turn.userId; assign whole components by SHA-256(seed + sorted internal match keys) mod 100",
+            "split_ranges": {name: {"start_inclusive": low, "end_exclusive": high} for name, low, high in SPLITS},
+            "eligible_matches": len(eligible),
+            "component_count": len(components),
+            "component_size_buckets": dict(sorted(buckets.items())),
+            "largest_component_match_share": largest_share,
+            "parts_nonempty": nonempty,
+            "each_part_has_at_least_two_components": two_each,
+            "each_part_has_both_outcome_classes": both_labels_each,
+            "parts": parts,
+            "split_feasibility": split_feasibility,
         },
-        "winner_side_observations": {
-            "match_winner_side_categories": dict(sorted(raw_match_winner_sides.items())),
-            "season_match_winner_side_categories": dict(sorted(raw_season_winner_sides.items())),
-            "within_snapshot_field_agreement": dict(sorted(winner_field_agreement.items())),
-            "matches_with_conflicting_canonical_sides_across_snapshots": raw_winner_conflicts,
-            "player_perspective_relative_outcome_candidates": dict(sorted(candidate_viewer_outcomes.items())),
-            "label_status": "candidate_only_unverified_semantics_and_prediction_time",
+        "shared_root_disjointness": {
+            "status": "not_established",
+            "reason": "No source-supported shared-root/ancestry key was validated; actor/match grouping alone does not prove root independence.",
         },
-        "split_feasibility": {
-            "match_disjoint_partition": "match_key_available_for_joined_rows",
-            "actor_disjoint_grouping": "observed_turn_userId_association_graph_counted",
-            "actor_disjoint_component_count": component_count,
-            "shared_root_disjointness": "not_established_no_verified_shared_root_identity",
-            "temporal_holdout": "not_established_timestamp_units_and_ordering_unverified",
-            "prediction_time_contract": "not_established_no_verified_pre_outcome_snapshot_rule",
-        },
-        "readiness": {
-            "status": "not_ready_for_real_data_wpr_fit_or_qualification",
-            "reasons": [
-                "match result/winner value semantics are not established by field presence or type",
-                "raw winner_side is a candidate label until semantics and within-match consistency are corroborated",
-                "player-perspective raw snapshots are a narrow subset and are not automatically unique matches",
-                "historical timestamp units/order and pre-outcome prediction time are unverified",
-                "shared-root ancestry disjointness is not established",
-                "current viewer identity is not directly joined to player-perspective snapshots",
-            ],
-            "thresholds_frozen": False,
-            "qualification_decision": "not_assessed",
-        },
+        "baseline_decision": "not_fit_shared_root_ancestry_unverified",
         "limitations": [
-            "Match, actor and roster identifiers are transient in-memory join keys and are never serialized.",
-            "Result and winner values are reduced to field states; no raw value, name or private value is emitted.",
-            "Canonical winner_side categories are observations only and are not accepted ground-truth WPR labels.",
-            "Actor connected components use turn.userId associations; they do not prove current-viewer identity.",
-            "Timestamp units, temporal ordering, shared-root ancestry and prediction-time semantics remain unverified.",
-            "This is descriptive readiness evidence, not model training, real-data WPR qualification, pilot-threshold freeze or release authorization.",
+            "This audit establishes join and feature availability only; it does not establish predictive quality or model qualification.",
+            "Historical outcomes are observational match outcomes, not optimal-action labels or causal treatment effects.",
+            "Numeric source timestamps are not used because their units and clock semantics are unverified.",
+            "Actor grouping uses turns.d.turn.userId and may over-join reused service actors or miss identities absent from turn snapshots.",
+            "Shared-root ancestry is not established; actor-disjoint components alone are insufficient for confirmatory WPR evaluation.",
         ],
     }
 
 
-def validate_artifact(artifact_dir: Path) -> dict[str, Path]:
-    paths = validate_existing_families(artifact_dir)
+def validate_wpr_artifact(artifact_dir: Path):
+    paths = validate_artifact(artifact_dir)
     manifest = json.loads((Path(artifact_dir) / "manifest.json").read_text(encoding="utf-8"))
     parquet = manifest.get("parquet")
     if not isinstance(parquet, dict):
         raise AnalysisError("Pinned Parquet family inventory is invalid")
-    for family, expected_rows in EXPECTED_ADDITIONAL_ROWS.items():
-        descriptor = parquet.get(family)
-        if not isinstance(descriptor, dict):
-            raise AnalysisError("Pinned " + family + " Parquet descriptor is missing")
-        path = Path(artifact_dir) / str(descriptor.get("path", ""))
-        if not path.is_file() or path.stat().st_size != descriptor.get("bytes"):
-            raise AnalysisError("Pinned " + family + " Parquet size/path mismatch")
-        if descriptor.get("rows") != expected_rows or sha256_file(path) != descriptor.get("sha256"):
-            raise AnalysisError("Pinned " + family + " Parquet identity mismatch")
+    for family, rows in (("raw", 42_296), ("turns", 492_520)):
+        desc = parquet.get(family)
+        if not isinstance(desc, dict):
+            raise AnalysisError(f"Pinned {family} family descriptor is missing")
+        path = Path(artifact_dir) / str(desc.get("path", ""))
+        if not path.is_file() or path.stat().st_size != desc.get("bytes"):
+            raise AnalysisError(f"Pinned {family} family file is missing or has an unexpected size")
+        if desc.get("rows") != rows or sha256_file(path) != desc.get("sha256"):
+            raise AnalysisError(f"Pinned {family} family row/hash validation failed")
         paths[family] = path
-    return paths
+    return paths, manifest
 
 
 def analyze_artifact(artifact_dir: Path) -> dict[str, Any]:
-    paths = validate_artifact(artifact_dir)
-    return aggregate_wpr_readiness(
-        iter_parquet_records(paths["matches"]),
-        iter_parquet_records(paths["raw"]),
-        iter_parquet_records(paths["turns"]),
-    )
+    paths, manifest = validate_wpr_artifact(artifact_dir)
+    result = audit_records(iter_parquet_records(paths["matches"]),
+                           iter_parquet_records(paths["turns"]),
+                           iter_parquet_records(paths["raw"]))
+    parquet = manifest["parquet"]
+    result["source"] = {
+        "archive_sha256": EXPECTED_ARCHIVE_SHA256,
+        "manifest_sha256": EXPECTED_MANIFEST_SHA256,
+        "family_rows": {n: parquet[n]["rows"] for n in ("matches", "raw", "turns")},
+        "family_bytes": {n: parquet[n]["bytes"] for n in ("matches", "raw", "turns")},
+        "family_sha256": {n: parquet[n]["sha256"] for n in ("matches", "raw", "turns")},
+    }
+    result["analysis_code_sha256"] = sha256_file(Path(__file__))
+    return result
 
 
 def render_markdown(result: dict[str, Any]) -> str:
-    counts = result["counts"]
-    winners = result["winner_side_observations"]
+    c, split, source = result["counts"], result["actor_component_split"], result.get("source", {})
     lines = [
-        "# Pinned historical PvP WPR readiness audit",
-        "",
-        "Aggregate-only readiness receipt. No source IDs, names, raw rows, or private values are emitted.",
-        "",
-        f"- Source run: {result['source']['workflow_run_id']}",
-        f"- Match summaries: {counts['match_rows']:,} rows / {counts['unique_match_ids_in_summaries']:,} unique keys",
-        f"- Raw snapshots: {counts['raw_rows']:,} rows / {counts['unique_match_ids_in_raw']:,} unique match keys",
-        f"- Turn rows: {counts['turn_rows']:,} rows / {counts['unique_match_ids_in_turns']:,} unique match keys",
-        f"- Player-perspective raw snapshots: {counts['player_perspective_raw_rows']:,}",
-        f"- Player-perspective unique matches: {counts['player_perspective_unique_matches']:,}",
-        f"- Distinct turn.userId values (transient join keys only): {counts['unique_turn_user_ids']:,}",
-        f"- Actors appearing in multiple matches: {counts['actors_seen_in_multiple_matches']:,}",
-        f"- Actor-connected match components: {counts['actor_disjoint_components']:,}",
-        "",
-        "## Winner-side observations (not accepted labels)",
-        "",
-        "- Raw match winner-side categories: " + json.dumps(winners["match_winner_side_categories"], sort_keys=True),
-        "- Raw season-match winner-side categories: " + json.dumps(winners["season_match_winner_side_categories"], sort_keys=True),
-        "- Within-snapshot field agreement: " + json.dumps(winners["within_snapshot_field_agreement"], sort_keys=True),
-        "- Player-perspective relative outcome candidates: " + json.dumps(winners["player_perspective_relative_outcome_candidates"], sort_keys=True),
-        "",
-        "## Readiness",
-        "",
-        result["readiness"]["status"],
-        "",
+        "# Pinned historical WPR snapshot readiness audit", "",
+        "Schema: " + result["schema"],
+        "Status: " + result["status"],
+        "Qualification: " + result["qualification"],
+        "Archive SHA-256: " + source.get("archive_sha256", "pending_artifact_validation"),
+        "Manifest SHA-256: " + source.get("manifest_sha256", "pending_artifact_validation"),
+        "Analysis code SHA-256: " + result.get("analysis_code_sha256", "pending_artifact_validation"),
+        "", "## Source joins and eligibility", "",
     ]
-    lines.extend("- " + reason for reason in result["readiness"]["reasons"])
-    lines.extend(["", "## Split feasibility", ""])
-    lines.extend("- " + key.replace("_", " ") + ": " + str(value) for key, value in result["split_feasibility"].items())
-    lines.extend(["", "## Scope limits", ""])
-    lines.extend("- " + limitation for limitation in result["limitations"])
-    return "\n".join(lines) + "\n"
+    for key in (
+        "match_summary_rows", "match_summary_duplicate_match_key_rows",
+        "raw_rows", "raw_spectator_rows", "raw_player_perspective_rows",
+        "raw_in_progress_rows", "raw_terminal_rows", "distinct_raw_spectator_matches",
+        "distinct_matches_with_valid_terminal_label", "preterminal_feature_rows_with_same_match_terminal_label",
+        "distinct_matches_with_preterminal_feature_and_label",
+        "distinct_preterminal_labelled_matches_with_actor_identity",
+        "distinct_preterminal_labelled_matches_without_actor_identity", "distinct_turn_actor_ids",
+        "turn_duplicate_match_turn_actor_keys",
+    ):
+        if key in c:
+            lines.append(f"- {key}: {c[key]:,}")
+    lines += ["", "## Outcome and snapshot checks", "",
+              f"- Labelled matches by terminal side: ally {result['labelled_match_side_counts']['ally']:,}, enemy {result['labelled_match_side_counts']['enemy']:,}.",
+              f"- Natural prevalence: ally {result['labelled_match_natural_prevalence']['ally']}, enemy {result['labelled_match_natural_prevalence']['enemy']} (denominator {result['labelled_match_natural_prevalence']['labelled_match_denominator']:,})."]
+    for key in (
+        "terminal_missing_or_unknown_winner_side_rows", "terminal_missing_or_unknown_season_winner_side_rows",
+        "terminal_winner_field_conflict_rows", "matches_with_conflicting_terminal_winner_sides",
+        "distinct_matches_with_invalid_terminal_label", "in_progress_rows_with_nonempty_winner_side",
+        "raw_snapshot_duplicate_match_turn_keys", "raw_snapshot_conflicting_feature_keys",
+        "turn_rows_without_actor_identity",
+    ):
+        if key in c:
+            lines.append(f"- {key}: {c[key]:,}")
+    lines += ["", "## Actor-disjoint partition feasibility", "",
+              f"- Eligible labelled matches with actor identity: {split['eligible_matches']:,}",
+              f"- Actor-connected components: {split['component_count']:,}",
+              f"- Largest component share: {split['largest_component_match_share']}",
+              f"- At least two components in every partition: {split['each_part_has_at_least_two_components']}",
+              f"- Both outcome classes in every partition: {split['each_part_has_both_outcome_classes']}",
+              f"- Split feasibility: {split['split_feasibility']}",
+              f"- Shared-root independence: {result['shared_root_disjointness']['status']}",
+              "", "| Partition | Components | Matches | Ally | Enemy | Pre-terminal feature rows |",
+              "|---|---:|---:|---:|---:|---:|"]
+    for name, part in split["parts"].items():
+        lines.append(f"| {name} | {part['components']:,} | {part['matches']:,} | {part['ally_label_matches']:,} | {part['enemy_label_matches']:,} | {part['preterminal_feature_rows']:,} |")
+    lines += ["", "## Decision", "", result["baseline_decision"],
+              "", "No model was fitted or qualified by this readiness audit.", "", "## Limitations", ""]
+    lines.extend("- " + item for item in result["limitations"])
+    lines += ["", "Identifiers, names, raw state values, per-match predictions and identifier hashes are not emitted.", ""]
+    return "\n".join(lines)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artifact-dir", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--markdown", required=True, type=Path)
+    parser.add_argument("--artifact-dir", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--markdown", type=Path, required=True)
     args = parser.parse_args()
     result = analyze_artifact(args.artifact_dir)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.markdown.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    args.markdown.write_text(render_markdown(result), encoding="utf-8")
-    print(
-        "Audited pinned WPR readiness: "
-        + f"{result['counts']['match_rows']:,} matches, "
-        + f"{result['counts']['raw_rows']:,} raw snapshots, "
-        + f"{result['counts']['turn_rows']:,} turn rows; aggregate-only."
-    )
+    args.markdown.write_text(render_markdown(result) + "\n", encoding="utf-8")
+    print("Audited pinned WPR snapshots: "
+          f"{result['counts'].get('preterminal_feature_rows_with_same_match_terminal_label', 0):,} preterminal feature rows joined to same-match terminal outcomes; aggregate-only.")
     return 0
 
 
