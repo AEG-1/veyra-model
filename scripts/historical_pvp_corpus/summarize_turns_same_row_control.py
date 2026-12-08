@@ -9,7 +9,7 @@ try:
 except ImportError:
     from audit_raw_privacy import PINNED_ARCHIVE_SHA256, PINNED_MANIFEST_SHA256, PINNED_SOURCE_HEAD_SHA, PINNED_SOURCE_RUN_ID, sha256_file
 
-SCHEMA = "veyra.historical_pvp_turns_same_row_control.v1"
+SCHEMA = "veyra.historical_pvp_turns_same_row_control.v2"
 FAMILY = "turns"
 EXPECTED_ROWS = 492_520
 ORIGINAL_JSON_COLUMN = "original_json"
@@ -128,7 +128,7 @@ def _row_observation(record: dict[str, Any]) -> dict[str, Any]:
 
     match_token = _private_token(match_p, match_v)
     turn_no_token = _private_token(turn_no_p, turn_no_v) if _finite(turn_no_v) else None
-    actor_key = key_v if key_p and isinstance(key_v, str) and key_v.strip() else None
+    turn_key_value = key_v if key_p and isinstance(key_v, str) and key_v.strip() else None
 
     roster_key_counts: Counter[str] = Counter()
     unit_side_counts: Counter[str] = Counter()
@@ -148,7 +148,7 @@ def _row_observation(record: dict[str, Any]) -> dict[str, Any]:
             unit_side_counts[_side_state(unit_side_p, unit_side_v)] += 1
 
     matched_unit = None
-    if actor_key is None:
+    if turn_key_value is None:
         roster_status = "turn_key_unavailable"
     elif units_state == "missing":
         roster_status = "units_missing"
@@ -157,7 +157,7 @@ def _row_observation(record: dict[str, Any]) -> dict[str, Any]:
     elif units_state == "malformed_type":
         roster_status = "units_malformed"
     else:
-        count = roster_key_counts.get(actor_key, 0)
+        count = roster_key_counts.get(turn_key_value, 0)
         if count == 0:
             roster_status = "no_roster_key_match"
         elif count > 1:
@@ -166,7 +166,7 @@ def _row_observation(record: dict[str, Any]) -> dict[str, Any]:
             roster_status = "matched_unique"
             matched_unit = next(
                 unit for unit in units_v
-                if isinstance(unit, dict) and unit.get("key") == actor_key
+                if isinstance(unit, dict) and unit.get("key") == turn_key_value
             )
 
     if matched_unit is None:
@@ -214,7 +214,7 @@ def _row_observation(record: dict[str, Any]) -> dict[str, Any]:
             "units": units_state,
         },
         "match_token": match_token,
-        "actor_key": actor_key,
+        "turn_key_value": turn_key_value,
         "turn_no_token": turn_no_token,
         "unit_occurrences": unit_occurrences,
         "malformed_unit_items": malformed_unit_items,
@@ -247,10 +247,10 @@ def summarize_turn_records(
     malformed_unit_items = 0
 
     match_rows: Counter[str] = Counter()
-    match_actors: dict[str, set[str]] = defaultdict(set)
-    match_turn_actor_rows: Counter[tuple[str, str, str]] = Counter()
-    match_turn_actors: dict[tuple[str, str], set[str]] = defaultdict(set)
-    actor_keys: set[str] = set()
+    match_turn_key_values_by_match: dict[str, set[str]] = defaultdict(set)
+    match_turn_key_rows: Counter[tuple[str, str, str]] = Counter()
+    match_turn_key_values_by_turn: dict[tuple[str, str], set[str]] = defaultdict(set)
+    turn_key_values: set[str] = set()
 
     for record in records:
         if not isinstance(record, dict):
@@ -272,18 +272,18 @@ def summarize_turn_records(
             side_buckets[side][_bucket(count)] += 1
 
         match_token = observed["match_token"]
-        actor_key = observed["actor_key"]
+        turn_key_value = observed["turn_key_value"]
         turn_no_token = observed["turn_no_token"]
         if match_token is not None:
             match_rows[match_token] += 1
-            if actor_key is not None:
-                match_actors[match_token].add(actor_key)
-                actor_keys.add(actor_key)
+            if turn_key_value is not None:
+                match_turn_key_values_by_match[match_token].add(turn_key_value)
+                turn_key_values.add(turn_key_value)
                 if turn_no_token is not None:
-                    match_turn_actor_rows[
-                        (match_token, turn_no_token, actor_key)
+                    match_turn_key_rows[
+                        (match_token, turn_no_token, turn_key_value)
                     ] += 1
-                    match_turn_actors[(match_token, turn_no_token)].add(actor_key)
+                    match_turn_key_values_by_turn[(match_token, turn_no_token)].add(turn_key_value)
 
     if rows != expected_rows:
         raise TurnsCrossTabError("turns family row count differs from pinned denominator")
@@ -310,16 +310,16 @@ def summarize_turn_records(
     rows_per_match: Counter[str] = Counter()
     for count in match_rows.values():
         rows_per_match[_bucket(count)] += 1
-    actor_keys_per_match: Counter[str] = Counter()
-    for actors in match_actors.values():
-        actor_keys_per_match[_bucket(len(actors))] += 1
+    turn_key_values_per_match: Counter[str] = Counter()
+    for actors in match_turn_key_values_by_match.values():
+        turn_key_values_per_match[_bucket(len(actors))] += 1
 
-    duplicate_groups = [count for count in match_turn_actor_rows.values() if count > 1]
-    multi_actor_turn_groups = sum(
-        1 for actors in match_turn_actors.values() if len(actors) > 1
+    duplicate_groups = [count for count in match_turn_key_rows.values() if count > 1]
+    multi_turn_key_groups = sum(
+        1 for actors in match_turn_key_values_by_turn.values() if len(actors) > 1
     )
-    multi_actor_matches = sum(
-        1 for actors in match_actors.values() if len(actors) > 1
+    multi_turn_key_matches = sum(
+        1 for actors in match_turn_key_values_by_match.values() if len(actors) > 1
     )
 
     return {
@@ -357,24 +357,24 @@ def summarize_turn_records(
                 for side, counts in sorted(side_buckets.items())
             },
         },
-        "match_actor_cardinality": {
+        "match_turn_key_value_cardinality": {
             "rows_with_valid_match_key": int(sum(match_rows.values())),
             "distinct_match_keys": len(match_rows),
             "rows_without_valid_match_key": rows - int(sum(match_rows.values())),
             "rows_per_match_bucket_counts": {
                 key: int(value) for key, value in sorted(rows_per_match.items())
             },
-            "distinct_turn_actor_keys": len(actor_keys),
-            "matches_with_multiple_distinct_turn_actor_keys": int(multi_actor_matches),
-            "rows_with_match_actor_and_turn_number": int(sum(match_turn_actor_rows.values())),
-            "distinct_match_turn_actor_tuples": len(match_turn_actor_rows),
-            "duplicate_match_turn_actor_tuple_groups": len(duplicate_groups),
-            "duplicate_rows_beyond_first_in_match_turn_actor_tuples": int(
+            "distinct_turn_key_values_across_corpus": len(turn_key_values),
+            "matches_with_multiple_distinct_turn_key_values": int(multi_turn_key_matches),
+            "rows_with_match_turn_number_and_turn_key": int(sum(match_turn_key_rows.values())),
+            "distinct_match_turn_number_turn_key_tuples": len(match_turn_key_rows),
+            "duplicate_match_turn_number_turn_key_tuple_groups": len(duplicate_groups),
+            "duplicate_rows_beyond_first_in_match_turn_number_turn_key_tuples": int(
                 sum(count - 1 for count in duplicate_groups)
             ),
-            "match_turn_groups_with_multiple_actor_keys": int(multi_actor_turn_groups),
-            "distinct_actor_keys_per_match_bucket_counts": {
-                key: int(value) for key, value in sorted(actor_keys_per_match.items())
+            "match_turn_number_groups_with_multiple_turn_key_values": int(multi_turn_key_groups),
+            "distinct_turn_key_values_per_match_bucket_counts": {
+                key: int(value) for key, value in sorted(turn_key_values_per_match.items())
             },
         },
         "scope": {
@@ -383,7 +383,7 @@ def summarize_turn_records(
             "timestamp_unit_epoch_timezone_order": "unverified_not_used",
             "cursor_candidate_paths": [],
             "cursor_semantics": "not_established",
-            "match_actor_keys_transient_only": True,
+            "match_turn_key_values_transient_only": True,
             "raw_values_emitted": False,
             "identifiers_or_names_emitted": False,
             "unit_side_values": "ally_enemy_other_or_malformed_only",
@@ -391,7 +391,7 @@ def summarize_turn_records(
         "limitations": [
             "This is a same-row historical turn/roster cross-tab, not authenticated current-client or server-permission evidence.",
             "The turns family perspective is unknown; myTurn is not treated as the controlled account's turn.",
-            "Match, actor and turn keys are transient in-memory grouping keys only; values and hashes are never emitted.",
+            "Match identifiers and literal turn-key string values are transient in-memory grouping keys only; values and hashes are never emitted.",
             "Turn-key/roster co-occurrence does not prove authenticated actor identity, request authority, server acceptance or a join to raw/match/log families.",
             "The exact semantics of turnNo, slot, secondsLeft, myTurn and numeric d.t remain unverified; no timestamp ordering or cursor protocol is inferred.",
             "Side values outside the allowlisted ally/enemy enum are collapsed to other.",
@@ -534,23 +534,23 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append("| " + " | ".join(values) + f" | {cell['rows']:,} |")
     lines.extend([
         "",
-        "## Transient match/actor grouping",
+        "## Transient match/turn-key value grouping",
         "",
         "| Aggregate | Count |",
         "|---|---:|",
     ])
-    cardinality = turns["match_actor_cardinality"]
+    cardinality = turns["match_turn_key_value_cardinality"]
     for key in (
         "rows_with_valid_match_key",
         "distinct_match_keys",
         "rows_without_valid_match_key",
-        "distinct_turn_actor_keys",
-        "matches_with_multiple_distinct_turn_actor_keys",
-        "rows_with_match_actor_and_turn_number",
-        "distinct_match_turn_actor_tuples",
-        "duplicate_match_turn_actor_tuple_groups",
-        "duplicate_rows_beyond_first_in_match_turn_actor_tuples",
-        "match_turn_groups_with_multiple_actor_keys",
+        "distinct_turn_key_values_across_corpus",
+        "matches_with_multiple_distinct_turn_key_values",
+        "rows_with_match_turn_number_and_turn_key",
+        "distinct_match_turn_number_turn_key_tuples",
+        "duplicate_match_turn_number_turn_key_tuple_groups",
+        "duplicate_rows_beyond_first_in_match_turn_number_turn_key_tuples",
+        "match_turn_number_groups_with_multiple_turn_key_values",
     ):
         lines.append(f"| {key} | {cardinality[key]:,} |")
     lines.extend(["", "## Interpretation limits", ""])

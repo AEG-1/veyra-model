@@ -31,45 +31,15 @@ The `turns` family has **492,520 rows**. The published classifier leaves perspec
 
 Other paths including `d.turn.{name,userId}`, `d.me.{res,resMax,tokens}` and `d.units[].side` are present in the published family coverage. Their presence does not establish a complete roster, an authenticated actor binding or the meanings of client fallbacks.
 
-## Same-row turn/roster cross-tab — full pinned turns family
+## Same-row turn/roster cross-tab
 
-The initial table above showed only marginal counts. This bounded follow-up computes same-row co-occurrence and transient match/actor grouping with `scripts/historical_pvp_corpus/summarize_turns_same_row_control.py`, registered in the existing single-download workflow. It reads the already-pinned `turns` Parquet family; no conversion or new source artifact was produced.
+The detailed, aggregate-only result and exact source/analysis receipt are maintained in the [dedicated same-row turns crosswalk](PLAN07_TURNS_SAME_ROW_CONTROL_CROSSWALK.md), produced by [PR #378](https://github.com/AEG-1/veyra-model/pull/378). It reuses the existing pinned turns Parquet family; no reconversion or raw-value publication occurs.
 
-- Source Parquet artifact: [`16062205690`](https://github.com/AEG-1/veyra-model/actions/runs/47816824681/artifacts/16062205690), source run [`47816824681`](https://github.com/AEG-1/veyra-model/actions/runs/47816824681).
-- Turns file: 492,520 rows, 41,821,980 bytes, SHA-256 `86554db187c9b38ea24d0348680992c9b6e5791cabda1788ace62c7c5e62e650`. Source archive SHA-256: `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`; parser manifest SHA-256 remains `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`.
-- Exact analysis head: [PR #378](https://github.com/AEG-1/veyra-model/pull/378), `eb6089dd8d578d7c273bdb3dfb7b28e9b5ab015f`; full-corpus run [`48134716227`](https://github.com/AEG-1/veyra-model/actions/runs/48134716227), aggregate-only receipt [`16202591541`](https://github.com/AEG-1/veyra-model/actions/runs/48134716227/artifacts/16202591541). The run reported 14 sanitized state tuples. The accompanying synthetic cross-tab tests and modular Engine validation both passed.
+The bounded result covers all 492,520 turns rows (14 sanitized tuples). Of 486,416 nonempty `d.turn.key` values, every one resolves to exactly one `d.units[].key` in the same row; side and slot agree for all those rows. The other 6,104 rows have an empty turn key and are not assessed for side/slot agreement. No duplicate, unmatched, side-mismatched or slot-mismatched key was observed.
 
-The source states and denominators are:
+All 127 `d.myTurn=true` rows also have `d.me.alive=true`, nonempty `d.me.skills`, a unique same-row roster match, and `d.turn.side=enemy`. Perspective is unknown, so this is not an owner-turn or permission signal. Transient grouping counted 12,028 match-key values, 2,750 distinct literal `d.turn.key` strings across the corpus, and 11,152 match groups with multiple such strings. The report found no duplicate `(matchId, turnNo, turn.key)` tuples and no `(matchId, turnNo)` group containing multiple distinct turn-key strings.
 
-| Field | Observed states (rows / 492,520) |
-|---|---|
-| `d.myTurn` | boolean false 492,393; boolean true 127 |
-| `d.me.alive` | boolean false 491,852; boolean true 668 |
-| `d.turn.key` | nonempty string 486,416; empty string 6,104 |
-| `d.turn.side` | ally 277,901; enemy 208,515; empty 6,104 |
-| `d.turn.slot` | positive number 486,416; explicit zero 6,104 |
-| `d.turn.secondsLeft` | positive number 484,578; explicit zero 7,942 |
-| `d.me.skills` | empty array 491,848; nonempty array 672 |
-| `d.units` | nonempty array 492,520 |
-
-All eight paths are present on every row in this family; the state distinctions above preserve empty strings and numeric zero rather than treating them as missing. No null or malformed-type states occurred in this particular pinned family slice.
-
-Same-row roster reconciliation:
-
-| Check | Rows | Interpretation |
-|---|---:|---|
-| Nonempty `d.turn.key` matched exactly one `d.units[].key` | 486,416 | Unique same-row roster match |
-| Turn key unavailable (empty string) | 6,104 | Lookup not attempted; side/slot comparison not assessed |
-| Turn side equals the uniquely matched unit side | 486,416 | No mismatch observed |
-| Turn slot equals the uniquely matched unit slot | 486,416 | No mismatch observed |
-| `d.myTurn=true` with unique roster match | 127 | All 127 also have `d.me.alive=true` in the same row |
-| `d.myTurn=false` with unique roster match | 486,289 | Historical boolean state only |
-
-No duplicate roster-key match, missing roster-key match, side mismatch, or slot mismatch was observed. The 14 sanitized tuple cells account for all 492,520 rows; this is a same-row cross-tab, not a cross-family join.
-
-Transient-only grouping adds bounded structural counts: all 492,520 rows had a valid match-key candidate; 12,028 distinct match-key candidates and 2,750 distinct turn-actor-key candidates were observed. 11,152 match-key groups contained multiple distinct actor-key candidates. For 486,416 rows with match, actor and finite turn-number candidates, the analyzer found 486,416 distinct `(match, turn number, actor)` tuples, no duplicate tuple groups, and no `(match, turn number)` group with multiple actor keys. These values and keys are not emitted; they are held only in memory to calculate counts.
-
-**Interpretation boundary:** the turns-family perspective remains unknown. The 127 `myTurn=true` rows therefore do not establish the authenticated owner's turn, actor authority, team permission, or legal action availability. Same-row key/side/slot agreement is a structural observation, not proof of server semantics or action acceptance. Match/turn identifiers were not joined to raw, log or match-family rows. `turnNo`, `slot`, `secondsLeft`, `myTurn` and timestamp `d.t` remain semantically unverified; no chronology, clock, cursor protocol, WPR split or authorization conclusion is inferred. The aggregate receipt contains counts and fixed state labels only, never raw values, IDs, names or hashes of identifiers.
+The source perspective, identity, time/turn semantics, cursor behavior, server permissions and action legality remain unresolved. The full report records denominators, independent per-side unit-count marginals and interpretation limits; it does not promote historical co-occurrence into authentication, chronology or server-acceptance evidence.
 
 ## Raw-state snapshots and viewer perspective
 

@@ -8,7 +8,7 @@ This is an aggregate-only historical turns-family cross-tab. It checks whether t
 - Source archive SHA-256: `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`
 - Parser manifest SHA-256: `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`
 - Turns Parquet: 492,520 rows; 41,821,980 bytes; SHA-256 `86554db187c9b38ea24d0348680992c9b6e5791cabda1788ace62c7c5e62e650`
-- Analyzer code SHA-256: `c84562eefadc9e32c24c01d895b22b67b40f490b87b621e8cdbc09559e983b08`
+- Initial v1 analyzer code SHA-256: `c84562eefadc9e32c24c01d895b22b67b40f490b87b621e8cdbc09559e983b08` (superseded by the v2 field-name clarification described in the #378 PR discussion).
 - Exact PR-head pinned-analysis run: [#48134716227](https://github.com/AEG-1/veyra-model/actions/runs/48134716227), head `eb6089dd8d578d7c273bdb3dfb7b28e9b5ab015f`
 - Exact PR-head Engine validation: [#48134716279](https://github.com/AEG-1/veyra-model/actions/runs/48134716279), same head
 - Aggregate-only output: artifact `16202591541` (`veyra-pinned-turns-same-row-control`), ZIP SHA-256 `5e4cbbb46d6713cee63072d5908fa2bb7ac50d89488cba7dee29698fcc385f7c`, 3,784 bytes
@@ -48,22 +48,21 @@ All 486,416 rows with a nonempty turn key resolve uniquely inside the same row's
 | `d.turn.secondsLeft` positive number | 484,578 | 492,520 |
 | `d.turn.secondsLeft = 0` | 7,942 | 492,520 |
 
-**Important interpretation warning:** all 127 rows with `myTurn=true` also have `me.alive=true`, a nonempty `me.skills` array, a uniquely matched roster key, and `turn.side=enemy`. The turns-family perspective is unknown. This makes it unsafe to treat `myTurn` as an assertion that the controlled account owns the current turn. The 545 rows with `me.alive=true`, nonempty skills and `myTurn=false` also show that the inventory's presence is not equivalent to current-turn status. These are historical tuple observations, not semantics or permission.
+**Important interpretation warning:** all 127 rows with `myTurn=true` also have `me.alive=true`, a nonempty `me.skills` array, a uniquely matched roster key, and `turn.side=enemy`. The turns-family perspective is unknown. This makes it unsafe to treat `myTurn` as an assertion that the controlled account owns the current turn. The 541 rows with `me.alive=true`, nonempty skills and `myTurn=false` also show that the inventory's presence is not equivalent to current-turn status. These are historical tuple observations, not semantics or permission.
 
 The cross-tab has 14 distinct sanitized state tuples. Their counts sum to all 492,520 turns rows. Every field-state count, row-presence/absence denominator, roster status, side/slot agreement and roster-side count bucket independently reconciles to 492,520.
 
-## Roster and transient match/actor cardinality
+## Roster and transient match/turn-key-value cardinality
 
 - Total nested `d.units[]` object occurrences: 1,565,410.
-- 419,842 turn rows contain one ally-side and one enemy-side unit.
-- 72,678 turn rows contain two-to-five ally-side and two-to-five enemy-side units.
+- The per-row ally-side unit-count marginal is one on 419,842 rows and two-to-five on 72,678 rows. The enemy-side marginal has the same counts; the receipt stores these distributions independently and does not establish same-row pairing between them.
 - No unit-side value outside the allowlisted `ally`/`enemy` set or malformed unit item was observed in this scan.
 - 12,028 distinct `d.matchId` grouping keys were counted transiently; all 492,520 rows had a valid grouping key.
-- 2,750 distinct nonempty turn-actor keys were counted transiently.
-- 11,152 match groups contain multiple distinct turn-actor keys.
-- Across 486,416 rows with match key, numeric `turnNo` and nonempty turn key, all 486,416 `(matchId, turnNo, turn.key)` group tuples are distinct; no duplicate tuple group or multi-actor same-turn group was observed.
+- 2,750 distinct nonempty literal `d.turn.key` string values across the corpus were counted transiently.
+- 11,152 match groups contain multiple distinct `d.turn.key` string values.
+- Across 486,416 rows with match-key candidate, finite numeric `turnNo` and nonempty `d.turn.key`, all 486,416 `(matchId, turnNo, turn.key)` tuples are distinct; no duplicate tuple group or `(matchId, turnNo)` group with multiple distinct turn-key values was observed.
 
-Match, actor and turn keys are discarded after aggregation. No raw key, identifier hash, participant/account value or row-level event sequence is emitted. The groupings do not prove cross-family joins, timestamp ordering or stable identity beyond the source row.
+Match identifiers and literal turn-key strings are discarded after aggregation. No raw key, identifier hash, participant/account value or row-level event sequence is emitted. The groupings do not prove cross-family joins, timestamp ordering or stable identity beyond the source row.
 
 ## Interpretation limits and next work
 
