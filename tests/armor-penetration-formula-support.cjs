@@ -69,12 +69,13 @@ assert.equal(effectivePenetration({
   poisoned: true,
   armorPenBuff: 0.1
 }), 0.1);
-assert.equal(effectivePenetration({
+assert.ok(Math.abs(effectivePenetration({
   skillName: 'Back Stab',
   backStabBase: 0.2,
   poisoned: false,
   armorPenBuff: 0.1
-}), 0.3);
+}) - 0.3) < 1e-12,
+'Back Stab base and buff add within floating-point tolerance');
 assert.equal(effectivePenetration({
   skillName: 'Back Stab',
   backStabBase: 0.2,
