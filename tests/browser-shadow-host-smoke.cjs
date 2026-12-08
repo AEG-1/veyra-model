@@ -77,6 +77,7 @@ async function main() {
   let contextCalls=0;
   const runtimeRequests=[];
   const errors=[];
+  let clock=1000;
   let timers=0;
   const timerFn=()=>++timers;
   const clearTimer=()=>{};
@@ -92,7 +93,7 @@ async function main() {
         engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'FIXTURE_PROVIDER_UNAVAILABLE'});},
         legalActionsProvider:()=>[]};
     },
-    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
     onError:error=>errors.push(error)
   });
   assert.equal(contextCalls,0,'host construction never reads account or match context');
@@ -110,6 +111,13 @@ async function main() {
   assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
   assert.equal(errors[0]?.code,'FIXTURE_PROVIDER_UNAVAILABLE',
     'fresh current-turn state reaches the injected maintained Engine provider');
+  clock=1350;
+  assert.equal(host.getStatus().localStateReadAgeMs,350,
+    'state-read age is measured locally from the successfully decoded response');
+  assert.equal(host.getStatus().stateReadAgeBasis,'local_elapsed_since_successfully_decoded_state_response');
+  assert.equal(host.getStatus().serverTimestampUsed,false);
+  assert.equal(host.getStatus().lastStateReadTurnNo,4,
+    'the diagnostic reports a turn number without exposing actor identifiers');
   assert.equal(host.getStatus().requestSent,false);
   assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedMatchId'),false);
   assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedSide'),false);
@@ -119,6 +127,106 @@ async function main() {
   assert.equal(host.stop(),true);
   assert.equal(host.getStatus().shadowRunning,false);
   assert.equal(runtimeRequests.length,1,'stop prevents further polling');
+
+  let diagnosticClock=2000;
+  let submitCalls=0;
+  const diagnosticEngineApi = {
+    productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
+    production:{submissionEnabled:false,activationAuthorized:false},
+    createGameClientActionTransport({fetchImpl}) {
+      return {
+        async readBattleState(matchId,sinceLogId) {
+          const url=new URL('pvp_battle_state.php',pageHref);
+          url.searchParams.set('match_id',String(matchId));
+          url.searchParams.set('since_log_id',String(sinceLogId));
+          url.searchParams.set('fresh','1');
+          const response=await fetchImpl(url.href,{method:'GET'});
+          return response.json();
+        },
+        reconcileFreshState(payload) {
+          return {
+            status:'no_pending_submission',
+            currentTurnNo:payload.match.turn_no,
+            matchId:'private-match-id',
+            requestId:'private-request-id'
+          };
+        },
+        async submit() { submitCalls+=1; throw new Error('shadow diagnostics must never submit'); }
+      };
+    },
+    createGameClientAutoPlayer(options) {
+      return {
+        start() {
+          void (async()=>{
+            const payload=await options.transport.readBattleState(7001,12);
+            options.transport.reconcileFreshState(payload,{});
+            diagnosticClock=2175;
+            options.onResult({
+              status:'shadow_only',
+              turnNo:payload.match.turn_no,
+              actorId:'private-actor-id',
+              actorBattleKey:'private-battle-key',
+              legalActionCount:2,
+              chosenAction:{
+                actorId:'private-actor-id',
+                skill:{name:'Slash'},
+                targetId:'private-target-id',
+                targetIds:['private-target-a','private-target-b']
+              },
+              submission:{status:'disabled',requestSent:false,requestId:'private-request-id'}
+            });
+          })().catch(options.onError);
+          return true;
+        },
+        stop(){return true;},
+        tickNow(){return true;}
+      };
+    }
+  };
+  const diagnosticHost=createVeyraBrowserShadowHost({
+    engineApi:diagnosticEngineApi,
+    locationRef:{href:pageHref},
+    URLCtor:URL,
+    URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url,options)=>{
+      runtimeRequests.push({url,options});
+      return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
+    },
+    getStartContext:()=>({
+      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+      engineInputProvider:()=>({}),
+      legalActionsProvider:()=>[]
+    }),
+    nowImpl:()=>diagnosticClock,
+    setTimeoutImpl:timerFn,
+    clearTimeoutImpl:clearTimer
+  });
+  assert.equal(diagnosticHost.startShadow(),true);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const diagnosticStatus=diagnosticHost.getStatus();
+  assert.equal(diagnosticStatus.localStateReadAgeMs,175);
+  assert.equal(diagnosticStatus.stateReadAgeBasis,'local_elapsed_since_successfully_decoded_state_response');
+  assert.equal(diagnosticStatus.serverTimestampUsed,false);
+  assert.equal(diagnosticStatus.lastStateReadTurnNo,4);
+  assert.equal(diagnosticStatus.lastReconciliation.status,'no_pending_submission');
+  assert.equal(diagnosticStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
+  assert.equal(diagnosticStatus.lastResult.turnNo,4);
+  assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
+  assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'verified_complete');
+  assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
+  assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
+    {status:'selected',skill:'Slash',targetCount:2});
+  assert.deepEqual({...diagnosticStatus.lastResult.requestOutcome},
+    {status:'disabled',requestSent:false});
+  assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
+  assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
+  assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
+  const serializedDiagnostics=JSON.stringify(diagnosticStatus);
+  for (const secret of ['private-match-id','private-request-id','private-actor-id',
+    'private-battle-key','private-target-id','private-target-a','private-target-b']) {
+    assert.equal(serializedDiagnostics.includes(secret),false,'diagnostics must omit private IDs');
+  }
+  diagnosticHost.stop();
 
   const badHost = createVeyraBrowserShadowHost({
     engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,

@@ -53,8 +53,31 @@ buttons.Stop.click();
 assert.equal(calls.stop,1,'Stop remains operable while production is locked');
 
 status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRunning:true,
-  productionSubmissionEnabled:false,activationAuthorized:false,requestSent:false};
+  productionSubmissionEnabled:false,activationAuthorized:false,requestSent:false,
+  localStateReadAgeMs:175,
+  stateReadAgeBasis:'local_elapsed_since_successfully_decoded_state_response',
+  serverTimestampUsed:false,
+  lastStateReadTurnNo:4,
+  lastReconciliation:{status:'no_pending_submission'},
+  lastResult:{
+    actorTurnStatus:'current_viewer_actor_verified',
+    turnNo:4,
+    candidateAvailability:'available',
+    legalActionCount:2,
+    selectedAction:{status:'selected',skill:'Slash',targetCount:1},
+    requestOutcome:{status:'disabled',requestSent:false}
+  }};
 panel.refresh();
+assert.equal(host.children[2].textContent.includes('"localStateReadAgeMs": 175'),true,
+  'the panel exposes local state-read age');
+assert.equal(host.children[2].textContent.includes('"serverTimestampUsed": false'),true,
+  'the panel does not imply a server timestamp was used');
+assert.equal(host.children[2].textContent.includes('"candidateAvailability": "available"'),true,
+  'the panel shows candidate availability');
+assert.equal(host.children[2].textContent.includes('"requestOutcome"'),true,
+  'the panel shows request outcome');
+assert.equal(host.children[2].textContent.includes('"no_pending_submission"'),true,
+  'the panel shows reconciliation status');
 assert.equal(buttons['Start shadow'].disabled,true,'a running shadow session cannot start twice');
 assert.equal(buttons.Start.disabled,true);
 assert.equal(buttons['Run one decision'].disabled,true);
