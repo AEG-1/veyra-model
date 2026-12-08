@@ -167,10 +167,12 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
     observedStatus = installed.getStatus();
   }
   assert.equal(fetchCalls.length, 1, 'one initial state read follows explicit start');
+  assert.ok(observedStatus.lastResult || observedStatus.lastError,
+    'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
+  assert.equal(observedStatus.lastError, null,
+    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify(observedStatus));
   assert.ok(observedStatus.lastResult,
     'the poller completes its fresh-state eligibility assessment before the smoke assertion');
-  assert.equal(observedStatus.lastError, null,
-    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error');
   assert.equal(fetchCalls[0].options.method, 'GET');
   assert.equal(fetchCalls[0].options.credentials, 'same-origin');
   assert.equal(fetchCalls[0].options.cache, 'no-store');
