@@ -12,7 +12,7 @@ No raw rows or values, field values, player/account/match identifiers, or identi
 
 ## Historical path and shape observations
 
-All parent-row denominators below are **42,296 raw snapshots**. Child paths' parent-row presence is not a per-object missing-field count.
+All parent-row denominators below are **42,296 raw snapshots**. Table path suffixes are relative to `d.state.new_logs[].`. Child paths' parent-row presence is not a per-object missing-field count.
 
 ### Actor object
 
