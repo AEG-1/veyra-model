@@ -155,11 +155,6 @@ def build_report(receipt: dict[str, Any], *, verify_pinned: bool = True) -> dict
             "members": members,
         }
 
-    token_max_paths = [
-        path for path in entries
-        if any(path.startswith(f"d.state.teams.{side}.players_by_num.") for side in SIDES)
-        and path.endswith(".tokens_max")
-    ]
     return {
         "schema": SCHEMA,
         "input_receipt": {
@@ -193,7 +188,6 @@ def build_report(receipt: dict[str, Any], *, verify_pinned: bool = True) -> dict
             },
             "named_member_paths_per_side": len(MEMBER_NAMES),
             "redacted_dynamic_member_paths_per_side": 1,
-            "token_max_path_observed": bool(token_max_paths),
         },
         "sides": side_reports,
         "limitations": [

@@ -85,7 +85,6 @@ class RawRosterMemberPathTests(unittest.TestCase):
         })
         self.assertEqual(report["summary"]["named_member_paths_per_side"], 17)
         self.assertEqual(report["summary"]["redacted_dynamic_member_paths_per_side"], 1)
-        self.assertFalse(report["summary"]["token_max_path_observed"])
         self.assertEqual(len(report["sides"]["ally"]["members"]), 18)
         self.assertEqual(report["sides"]["enemy"]["members"]["slot"]["value_shape_counts"], {
             "number_positive": 2
