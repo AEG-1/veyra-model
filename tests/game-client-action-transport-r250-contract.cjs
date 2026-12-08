@@ -311,17 +311,37 @@ async function main() {
     teams: teamRoster,
     viewer: leader === 'absent' ? {} : { is_party_leader: leader }
   });
-  assert.equal(assessActor(teamPayload(true)).eligible, true);
-  assert.equal(assessActor(teamPayload(false)).reasons.includes('not_match_leader'), true);
+  const leaderAssessment = assessActor(teamPayload(true));
+  assert.equal(leaderAssessment.eligible, true);
+  assert.equal(leaderAssessment.isPartyLeader, true);
+  const nonLeaderAssessment = assessActor(teamPayload(false));
+  assert.equal(nonLeaderAssessment.eligible, true,
+    'an owner on their own fresh turn can act in a team match without being party leader');
+  assert.equal(nonLeaderAssessment.isPartyLeader, false,
+    'party-leader state remains available as a distinct diagnostic');
+  assert.equal(nonLeaderAssessment.reasons.includes('not_match_leader'), false);
   for (const ambiguousLeader of [null, 0, 1, '0', '1', 'false', 'true']) {
     const assessment = assessActor(teamPayload(ambiguousLeader));
-    assert.equal(assessment.eligible, false);
+    assert.equal(assessment.eligible, true,
+      'unknown party leadership does not block a personal own-turn action');
     assert.equal(assessment.isPartyLeader, null);
-    assert.ok(assessment.reasons.includes('match_leader_status_unavailable'));
+    assert.equal(assessment.reasons.includes('match_leader_status_unavailable'), false);
   }
   const absentLeaderAssessment = assessActor(teamPayload('absent'));
-  assert.equal(absentLeaderAssessment.eligible, false);
-  assert.ok(absentLeaderAssessment.reasons.includes('match_leader_status_unavailable'));
+  assert.equal(absentLeaderAssessment.eligible, true,
+    'a missing party-leader diagnostic does not block the verified personal turn');
+  assert.equal(absentLeaderAssessment.isPartyLeader, null);
+
+  const wrongTeamTurn = teamPayload(false);
+  wrongTeamTurn.turn.user_id = 'another-account';
+  const wrongTeamTurnAssessment = assessActor(wrongTeamTurn);
+  assert.equal(wrongTeamTurnAssessment.eligible, false);
+  assert.ok(wrongTeamTurnAssessment.reasons.includes('not_viewer_user_turn_strict_identity'));
+  const deadTeamActor = teamPayload(false);
+  deadTeamActor.me.alive = false;
+  const deadTeamActorAssessment = assessActor(deadTeamActor);
+  assert.equal(deadTeamActorAssessment.eligible, false);
+  assert.ok(deadTeamActorAssessment.reasons.includes('viewer_not_alive'));
 
   const normalizeState = payload => R244.normalizeGameClientBattleState(payload, actorOptions);
   const normalizedActor = normalizeState(battlePayload());
@@ -364,10 +384,23 @@ async function main() {
     delete missing[parent][field];
     assert.throws(() => normalizeState(missing));
   }
+  const normalizedNonLeader = normalizeState(teamPayload(false));
+  assert.equal(normalizedNonLeader.viewer.isPartyLeader, false);
+  assert.equal(normalizedNonLeader.decision.partyLeaderEligible, false);
+  assert.equal(normalizedNonLeader.decision.canSubmitServerRequest, true,
+    'R244 must keep personal own-turn eligibility separate from party-leader diagnostics');
   const ambiguousNormalizedLeader = normalizeState(teamPayload('true'));
   assert.equal(ambiguousNormalizedLeader.viewer.isPartyLeader, null);
-  assert.equal(ambiguousNormalizedLeader.decision.canSubmitServerRequest, false);
+  assert.equal(ambiguousNormalizedLeader.decision.partyLeaderEligible, false);
+  assert.equal(ambiguousNormalizedLeader.decision.canSubmitServerRequest, true);
+  assert.equal(normalizeState(teamPayload('absent')).decision.canSubmitServerRequest, true);
   assert.equal(normalizeState(teamPayload(true)).decision.canSubmitServerRequest, true);
+
+  const nonLeaderBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: teamPayload(false), pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  assert.equal(nonLeaderBridge.actorBattleKey, 'ally:1',
+    'the native bridge must bind a verified own-turn actor without requiring party leadership');
 
   // Optional viewer permission indicators preserve malformed values as unknown
   // instead of promoting truthy strings into positive diagnostics.
