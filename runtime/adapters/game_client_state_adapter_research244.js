@@ -232,6 +232,13 @@ function normalizeClientUnitMap(rawMap, side) {
   return Object.entries(rawMap).map(([slot, raw]) => {
     objectAt(raw, `teams.${side}.players_by_num.${slot}`);
     const key = nonEmpty(raw.key, `teams.${side}.players_by_num.${slot}.key`);
+    // Preserve source presence and container shape for display-only effects.
+    // A missing/null/non-array field is not an empty observed effect list.
+    const effectsFieldPresent = Object.prototype.hasOwnProperty.call(raw, 'effects');
+    const effectsSourceType = !effectsFieldPresent ? 'absent'
+      : raw.effects === null ? 'null'
+        : Array.isArray(raw.effects) ? 'array' : typeof raw.effects;
+    const effectsShapeValid = !effectsFieldPresent || raw.effects === null || Array.isArray(raw.effects);
     if (!Object.prototype.hasOwnProperty.call(raw, 'alive')) {
       fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING', `unit ${key} requires an alive field consumed by the client`, { side, slot });
     }
@@ -258,6 +265,9 @@ function normalizeClientUnitMap(rawMap, side) {
       advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
       advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
       advancedResourceMax: raw.advanced_resource_max == null ? null : finiteNumber(raw.advanced_resource_max, `${side}.${slot}.advanced_resource_max`, { min: 0 }),
+      effectsFieldPresent,
+      effectsSourceType,
+      effectsShapeValid,
       effects: Array.isArray(raw.effects) ? raw.effects.map((effect, i) => {
         objectAt(effect, `${side}.${slot}.effects[${i}]`);
         return {
