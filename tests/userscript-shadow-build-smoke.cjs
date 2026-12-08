@@ -114,6 +114,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   const context = vm.createContext({
     document: doc,
     location,
+    __veyraStateFixtureJson: JSON.stringify(responsePayload),
     URL,
     URLSearchParams,
     TextEncoder,
@@ -127,7 +128,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
         redirected: false,
         type: 'basic',
         url: String(url),
-        json: async () => responsePayload
+        json: async () => vm.runInContext('JSON.parse(__veyraStateFixtureJson)', context)
       };
     },
     prompt: message => {
