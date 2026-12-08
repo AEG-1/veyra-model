@@ -83,7 +83,7 @@ function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId
       ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
       enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
     },
-    last_log_id: 12,
+    last_log_id: 0,
     new_logs: []
   };
 }
