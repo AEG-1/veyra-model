@@ -56,4 +56,61 @@ For `d.details.skill`, `d.derived.skill` and `d.details.source_skill`, the denom
 5. **Class-kit evidence remains bounded.** The 174-row matrix leaves 168 reference-only rows; no actor loadout is authenticated. Do not treat `skill_book.json` class kits or historical name presence as current server legality.
 6. **Unknown descriptors remain fail-closed at request construction.** The canonical action catalog validates that a selected skill has a fixed nonnegative integer token cost in `skill_book.json`; R245 separately requires an exact live descriptor and verified cost. No synthetic or historical aggregate is substituted for those checks.
 
-This crosswalk is a synthesis of existing sanitized aggregates and current maintained contracts. It adds no new Parquet query, raw-row analysis or source implementation. The source path inventory for #252 and Dusk's separate effect/proc crosswalk remain independently open; this document does not claim exhaustive mechanics coverage, live-client parity, class/skill legality, model quality or production qualification.
+This initial crosswalk synthesizes existing sanitized aggregates and current maintained contracts. The broader #252 mechanic-bearing path/signature inventory and Dusk's separate effect/proc coverage remain open; this document does not claim exhaustive mechanics coverage, live-client parity, class/skill legality, model quality or production qualification.
+
+## Supplemental 25-candidate skill-like path census
+
+This supplement expands the seven mapped paths above using the already-published sanitized source-content review from source run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681), parser v1.0.3. The downloaded review JSON is 190,577 bytes with SHA-256 `6bd9e985448b8ef036ef4fbdefd9c8e04b9ef3e1079133562409dc7a299720ec`. Its privacy receipt states that raw skill IDs and names are not emitted. No Parquet rows were inspected, no input was reconverted, and no raw values were reproduced for this supplement.
+
+The source-content review enumerates **25 candidate paths** across the logs (7,016,751 rows), matches (29,756), raw snapshots (42,296), turns (492,520) and misc (7) families. Eight candidates have nonzero path observations. Seven are the typed skill/descriptor or inventory paths already mapped in this crosswalk; the eighth, `d.skill`, is only a single unclassified misc object. The other 17 candidates have zero path observations in every reviewed family.
+
+### Nonzero candidates
+
+| Candidate path | Family denominator; rows with path | Entry/descriptor count and observed shape | Bounded interpretation |
+|---|---:|---|---|
+| `d.details.skill` | logs: 2,284,413 / 7,016,751 | 2,284,413 objects; 43 name-only known names. `name` present on all objects. `id` and `cost` each present on 1,020,953; numeric ID states: 217,083 negative / 628,675 zero / 175,195 positive; cost states: 628,675 zero / 392,278 positive. | Event descriptor observations; numeric event IDs and costs are not current inventory IDs or verified current token/resource semantics. |
+| `d.derived.skill` | logs: 1,557,675 / 7,016,751 | 1,557,675 scalar strings; 40 name-only known names. | Derived string label, not a descriptor object or stable ID. |
+| `d.details.source_skill` | logs: 3,313 / 7,016,751 | 3,313 scalar strings; one name-only known name. | Sparse source-skill annotation; it does not prove an actor, legal action or inventory. |
+| `d.me.skills` | turns: array on 492,520 / 492,520 | 491,848 empty arrays / 672 nonempty; 5,376 descriptor objects across 8 name-only known names. ID, name, target, cost and `full` present on all 5,376 objects; IDs are nonempty strings; cost 4,704 positive / 672 zero; `full` false 4,704 / true 672. | Turn perspective remains unknown. The descriptor totals and the marginal turn fields do not establish a same-row authenticated actor/current-turn join. |
+| `d.skills` | matches: array on 29,756 / 29,756 | 29,715 empty / 41 nonempty; 328 descriptor objects across 8 name-only known names. ID, name, target, cost and `full` present on all objects; IDs are nonempty strings; cost 287 positive / 41 zero; `full` false 287 / true 41. | Match-summary inventory-like content is not bound here to a particular actor or decision-time loadout. |
+| `d.state.me.skills` | raw: array on 42,296 / 42,296 | 42,240 empty / 56 nonempty; 448 descriptor objects across 8 name-only known names. ID, name, target and cost present on all objects; IDs are nonempty strings; cost 392 positive / 56 zero. | The already-published raw-context split places all 56 nonempty arrays in player-perspective snapshots and all 42,240 empty arrays in spectator snapshots. This still does not identify an account owner or prove turn ownership. |
+| `d.state.new_logs[].details.skill` | raw: 9,393 / 42,296 parent snapshot rows | 181,264 nested descriptor objects across 43 name-only known names; `name` on all objects. `id` and `cost` each on 99,434 objects; IDs: 40,988 negative / 45,044 zero / 13,402 positive; costs: 45,044 zero / 54,390 positive. | Nested event descriptor counts are not raw parent-row counts. Identity and cost caveats match the combat-log descriptor path. |
+| `d.skill` | misc: 1 / 7 | One object at this path; no recognized `name`, `id`, `cost` or `target` field was counted. | **Unclassified object only.** The path name and object shape are insufficient to call this a skill descriptor or mechanics observation. |
+
+The seven mapped paths above are the same seven covered in the main crosswalk tables; this supplement adds a complete candidate-path accounting view, not another semantic mapping. Name matches remain explicitly name-only. Do not merge the repeated 43-name or 8-name sets into ID identities, class availability, current legality or a cross-family actor join.
+
+### Candidates with no observed path rows
+
+For each path below, the sanitized review reports `rowsWithPath=0` and `descriptorCount=0` in every reviewed family (logs, matches, raw, turns and misc):
+
+| Candidate path | Candidate family surface |
+|---|---|
+| `d.derived.skills` | logs / derived |
+| `d.derived.source_skill` | logs / derived |
+| `d.details.skills` | logs / details |
+| `d.new_logs[].details.skill` | logs / nested new-log details |
+| `d.new_logs[].details.skills` | logs / nested new-log details |
+| `d.players[].skills` | logs / player array |
+| `d.roster{}.skills` | logs / roster map |
+| `d.state.new_logs[].details.skills` | raw / nested snapshot log details |
+| `d.state.new_logs[].skill` | raw / nested snapshot log |
+| `d.state.players[].skills` | raw / player array |
+| `d.state.roster{}.skills` | raw / roster map |
+| `d.state.skill` | raw / state scalar/object candidate |
+| `d.state.skills` | raw / state collection candidate |
+| `d.state.teams.ally.players_by_num{}.skills` | raw / ally roster entry |
+| `d.state.teams.enemy.players_by_num{}.skills` | raw / enemy roster entry |
+| `d.teams.ally.players_by_num{}.skills` | logs / ally roster entry |
+| `d.teams.enemy.players_by_num{}.skills` | logs / enemy roster entry |
+
+Zero means not observed at these enumerated candidate paths in the inspected family aggregates. It does not prove that no other unenumerated skill-bearing path exists, nor that a path could not occur in another source version or capture context.
+
+### Census disposition
+
+- **25** enumerated candidate paths: **8** with a nonzero observation, **17** with no observed path rows.
+- Of the eight nonzero candidates, **7** are skill-related paths already mapped above and **1** is the unclassified misc `d.skill` object.
+- The row denominator is family-specific; array parent rows, nested descriptor occurrences and scalar string occurrences are separate measures and must not be summed together.
+- The source review's 43- and 8-name comparisons are reference-name observations only. Numeric event descriptor IDs, string inventory IDs, costs and the historical `full` flag remain different evidence domains.
+- No source semantics, actor linkage, action legality, formula equivalence, class-kit completeness or server acceptance is inferred from these counts. Existing R244/R245 exact current-response gates and the production submission lock remain unchanged.
+
+**Reproducibility check performed on the downloaded review JSON:** SHA-256 and byte size matched the published issue/PR provenance; assertions confirmed 25 candidate paths, 8 with nonzero rows, 17 with zero rows across all five families, and the stated family denominators. The supplement is documentation-only; it adds no registry, runtime logic, new data scan or generated output.
