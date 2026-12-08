@@ -680,7 +680,7 @@ function buildGameClientNativeEngineInputResearch244({
   });
   if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
-      'native Engine roster bridge requires the same-response living current viewer actor and exact team leadership evidence');
+      'native Engine roster bridge requires the same-response living current viewer actor');
   }
 
   const rawTeams = objectAt(payload.teams, 'teams');
@@ -768,6 +768,12 @@ function buildGameClientNativeEngineInputResearch244({
   if (!actorId) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
       'normalized turn.key must map to exactly one Engine-local roster ID');
+  }
+  const actorUnit = roster.find(unit => unit.id === actorId);
+  if (!actorUnit || actorUnit.side !== normalized.turn.side
+      || normalized.turn.side !== myBattleSide) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH',
+      'normalized turn.key must resolve to a roster row on the authenticated viewer turn side');
   }
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey };
 }
