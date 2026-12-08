@@ -61,6 +61,10 @@ assert.throws(() => api.policy.assertActorKnownness({
   actorId: 'actor', state: { combatants: [completeActor, completeActor] }
 }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
   && error.unknownInputs.some(row => row.field === 'actor' && row.state === 'ambiguous_actor_id'));
+assert.throws(() => api.policy.assertActorKnownness({
+  actorId: 'actor', state: { combatants: [{ ...completeActor, tokens: 101 }] }
+}), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'tokens' && row.state === 'exceeds_maximum'));
 
 const featureObservation = {
   perspective: { actorRef: 'self:1' },

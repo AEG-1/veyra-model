@@ -39,6 +39,11 @@ function actorFeatureProfileUnknownInputs(actor) {
       unknownInputs.push({ field, state: 'nonpositive_maximum' });
     }
   }
+  if (typeof actor.tokens === 'number' && Number.isFinite(actor.tokens)
+      && typeof actor.tokensMax === 'number' && Number.isFinite(actor.tokensMax)
+      && actor.tokens > actor.tokensMax) {
+    unknownInputs.push({ field: 'tokens', state: 'exceeds_maximum' });
+  }
   if (typeof actor.class !== 'string' || !actor.class.trim()) {
     unknownInputs.push({ field: 'class', state: 'missing_or_malformed' });
   } else if (!actorClassFeatures.includes('actorClass_' + slug(actor.class))) {
