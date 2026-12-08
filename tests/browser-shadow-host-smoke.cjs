@@ -111,6 +111,9 @@ async function main() {
   assert.equal(errors[0]?.code,'FIXTURE_PROVIDER_UNAVAILABLE',
     'fresh current-turn state reaches the injected maintained Engine provider');
   assert.equal(host.getStatus().requestSent,false);
+  assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedMatchId'),false);
+  assert.equal(Object.prototype.hasOwnProperty.call(host.getStatus(),'pinnedSide'),false);
+  assert.equal(Object.prototype.hasOwnProperty.call(errors[0] || {},'message'),false);
   assert.equal(host.getStatus().productionSubmissionEnabled,false);
   assert.equal(host.getStatus().activationAuthorized,false);
   assert.equal(host.stop(),true);

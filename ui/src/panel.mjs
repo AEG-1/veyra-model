@@ -59,8 +59,6 @@ export function mountVeyraStatusPanel({ root, client, documentRef = globalThis.d
       productionSubmissionEnabled: current.productionSubmissionEnabled === true,
       activationAuthorized: current.activationAuthorized === true,
       requestSent: current.requestSent === true,
-      pinnedMatchId: current.pinnedMatchId ?? null,
-      pinnedSide: current.pinnedSide ?? null,
       lastResult: current.lastResult ?? null,
       lastError: current.lastError?.code ?? current.lastError ?? null,
       policy: policy?.id || null

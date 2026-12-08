@@ -61,8 +61,13 @@ export function createSameOriginStateFetch({
   } catch {
     fail('VEYRA_BROWSER_PAGE_URL_INVALID', 'the pinned page URL must be valid');
   }
-  if (!['http:', 'https:'].includes(pageUrl.protocol)) {
-    fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only HTTP(S) game pages are supported');
+  if (!['http:', 'https:'].includes(pageUrl.protocol) || pageUrl.username || pageUrl.password || pageUrl.hash
+      || !/\/pvp_battle\.php$/.test(pageUrl.pathname)) {
+    fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only credential-free HTTP(S) pvp_battle.php pages are supported');
+  }
+  const pageMatchIds = pageUrl.searchParams.getAll('match_id');
+  if (pageMatchIds.length > 1 || (pageMatchIds.length === 1 && pageMatchIds[0] !== String(expectedMatchId))) {
+    fail('VEYRA_BROWSER_PAGE_MATCH_MISMATCH', 'page match_id must agree with the explicitly pinned match');
   }
 
   return async function sameOriginStateFetch(input, init = {}) {
@@ -77,13 +82,19 @@ export function createSameOriginStateFetch({
     if (method !== 'GET' || init.body != null) {
       throw responseFailure('VEYRA_BROWSER_READ_ONLY_METHOD_BLOCKED', 'browser shadow host permits read-only GET requests only');
     }
-    if (requestUrl.origin !== pageUrl.origin || requestUrl.pathname !== stateUrl.pathname) {
+    if (requestUrl.origin !== pageUrl.origin || requestUrl.username || requestUrl.password || requestUrl.hash
+        || requestUrl.pathname !== stateUrl.pathname) {
       throw responseFailure('VEYRA_BROWSER_ENDPOINT_BLOCKED', 'browser shadow host permits only the same-origin battle-state endpoint');
     }
-    if (requestUrl.searchParams.get('match_id') !== String(expectedMatchId)
-        || !/^\d+$/.test(requestUrl.searchParams.get('since_log_id') || '')
-        || requestUrl.searchParams.get('fresh') !== '1') {
-      throw responseFailure('VEYRA_BROWSER_STATE_QUERY_INVALID', 'state request must bind the pinned match, exact log cursor and fresh read');
+    const matchIds = requestUrl.searchParams.getAll('match_id');
+    const cursors = requestUrl.searchParams.getAll('since_log_id');
+    const freshFlags = requestUrl.searchParams.getAll('fresh');
+    const queryKeys = [...requestUrl.searchParams.keys()];
+    if (matchIds.length !== 1 || matchIds[0] !== String(expectedMatchId)
+        || cursors.length !== 1 || safeCursor(cursors[0]) == null
+        || freshFlags.length !== 1 || freshFlags[0] !== '1'
+        || queryKeys.length !== 3 || queryKeys.some(key => !['match_id', 'since_log_id', 'fresh'].includes(key))) {
+      throw responseFailure('VEYRA_BROWSER_STATE_QUERY_INVALID', 'state request must bind one pinned match, one exact log cursor and fresh=1 only');
     }
 
     let response;
@@ -102,7 +113,7 @@ export function createSameOriginStateFetch({
     }
 
     const status = response && response.status;
-    if (!response || !Number.isInteger(status) || status < 200 || status >= 300
+    if (!response || response.ok !== true || !Number.isInteger(status) || status < 200 || status >= 300
         || response.redirected === true || response.type === 'opaqueredirect' || response.type === 'opaque') {
       throw responseFailure('VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE', 'state response was not a verifiable same-origin 2xx response');
     }
@@ -124,7 +135,8 @@ function normalizeStartContext(value) {
   if (!matchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'startContext.matchId must be a positive safe integer');
   const pageUserId = context.pageUserId;
   if ((typeof pageUserId !== 'string' && typeof pageUserId !== 'number')
-      || String(pageUserId).trim() === '' || typeof pageUserId === 'boolean') {
+      || String(pageUserId).trim() === '' || typeof pageUserId === 'boolean'
+      || (typeof pageUserId === 'number' && !Number.isSafeInteger(pageUserId))) {
     fail('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'startContext.pageUserId must be the explicit page account identity');
   }
   if (!['ally', 'enemy'].includes(context.myBattleSide)) {
@@ -221,14 +233,11 @@ export function createVeyraBrowserShadowHost({
     pollCount += 1;
     lastResult = summarizeResult(result);
     lastError = null;
-    try { onResult(result, { pollCount, pinnedContext: pinned }); } catch (_) { /* observer callbacks cannot alter the loop */ }
+    try { onResult(lastResult, { pollCount }); } catch (_) { /* callbacks receive only the sanitized summary */ }
   }
 
   function reportError(error) {
-    const summary = Object.freeze({
-      code: error?.code || 'VEYRA_BROWSER_RUNTIME_ERROR',
-      message: String(error?.message || error)
-    });
+    const summary = Object.freeze({ code: error?.code || 'VEYRA_BROWSER_RUNTIME_ERROR' });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
@@ -312,8 +321,6 @@ export function createVeyraBrowserShadowHost({
         activationAuthorized: false,
         requestSent: false,
         pollCount,
-        pinnedMatchId: pinned?.matchId ?? null,
-        pinnedSide: pinned?.myBattleSide ?? null,
         lastResult,
         lastError
       });
