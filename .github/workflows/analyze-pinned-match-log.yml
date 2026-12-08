@@ -108,11 +108,8 @@ jobs:
             --output "${{ runner.temp }}/wpr-readiness.json" \
             --markdown "${{ runner.temp }}/wpr-readiness.md"
       - name: Analyze raw and misc schema presence
-        run: |
-          python scripts/historical_pvp_corpus/summarize_raw_misc_schema.py \\
-            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \\
-            --output "${{ runner.temp }}/raw-misc-schema.json" \\
-            --markdown "${{ runner.temp }}/raw-misc-schema.md"
+        run: >-
+          python scripts/historical_pvp_corpus/summarize_raw_misc_schema.py --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" --output "${{ runner.temp }}/raw-misc-schema.json" --markdown "${{ runner.temp }}/raw-misc-schema.md"
       - name: Upload aggregate-only raw/misc schema receipt
         uses: actions/upload-artifact@v4
         with:
