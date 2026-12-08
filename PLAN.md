@@ -167,7 +167,6 @@ WPR is essential. Evaluate three separate outcomes: action-selection quality (th
 - Define the predicted outcome, prediction time, target population, supported scope and treatment of draws/non-binary outcomes.
 - Keep development, model selection, calibration and untouched confirmation data separate by actor, match and shared-root ancestry. Preserve natural prevalence.
 - Report raw and calibrated Brier score/skill, log loss/skill, fixed and adaptive ECE (declared bins), calibration slope/intercept, reliability diagrams and appropriate discrimination metrics (ROC-AUC and precision-recall where meaningful). Include denominators, sample counts, exclusions, uncertainty and supported mode/class slices.
-- Set the Brier score/skill acceptance bar as demanding as pilot evidence can defensibly support for the declared population. Do not use a permissive cutoff merely to secure a pass: lower Brier score and higher Brier skill are better.
 - Track confidence and abstention. Do not present WPR as reliable outside its validated scope.
 
 **Integrated decision and match quality**
@@ -176,7 +175,7 @@ WPR is essential. Evaluate three separate outcomes: action-selection quality (th
 - Keep simulator results separate from observed-game results; synthetic performance is not live-match verification.
 
 **Qualification**
-- Use pilot results to set sample floors and numerical point/uncertainty thresholds for each declared scope. Freeze scope, baselines, metrics, splits, thresholds and analysis method before examining untouched confirmatory results. Do not import Plan 06's fixed thresholds or six-cell matrix by default.
+- Set sample floors and every acceptance threshold across decision-policy, WPR, integrated outcomes and subgroup checks at the most demanding level pilot evidence can defensibly support. Do not relax a criterion merely to secure a pass, or let strength on one metric compensate for failure on another. Freeze scope, baselines, metrics, splits, thresholds and analysis method before untouched confirmation; do not import Plan 06's fixed thresholds or six-cell matrix by default.
 - Bind results to exact Engine, policy, WPR, schema, evaluator, simulator/runtime, data and baseline identities. Report training completion, decision-policy qualification, WPR qualification and integrated-quality qualification separately. None implies another or production readiness.
 
 **Exit for Stage D:** reproducible, leak-safe evaluations show whether action selection, WPR and integrated match/decision quality meet preregistered thresholds on untouched data, with explicit scope and limitations. Missing thresholds, insufficient samples or failed metrics mean NOT_QUALIFIED—not an assumed pass. They do not stop independent work elsewhere.
