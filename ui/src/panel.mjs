@@ -59,6 +59,11 @@ export function mountVeyraStatusPanel({ root, client, documentRef = globalThis.d
       productionSubmissionEnabled: current.productionSubmissionEnabled === true,
       activationAuthorized: current.activationAuthorized === true,
       requestSent: current.requestSent === true,
+      localStateReadAgeMs: Number.isFinite(current.localStateReadAgeMs) ? current.localStateReadAgeMs : null,
+      stateReadAgeBasis: current.stateReadAgeBasis || 'not_observed',
+      serverTimestampUsed: current.serverTimestampUsed === true,
+      lastStateReadTurnNo: Number.isSafeInteger(current.lastStateReadTurnNo) ? current.lastStateReadTurnNo : null,
+      lastReconciliation: current.lastReconciliation ?? null,
       lastResult: current.lastResult ?? null,
       lastError: current.lastError?.code ?? current.lastError ?? null,
       policy: policy?.id || null

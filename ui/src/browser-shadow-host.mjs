@@ -187,6 +187,7 @@ export function createVeyraBrowserShadowHost({
   pollIntervalMs = 650,
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
+  nowImpl = () => globalThis.performance?.now?.() ?? Date.now(),
   onResult = () => {},
   onError = () => {}
 } = {}) {
@@ -208,6 +209,50 @@ export function createVeyraBrowserShadowHost({
   if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
     fail('VEYRA_BROWSER_TIMERS_REQUIRED', 'browser timeout functions are required');
   }
+  if (typeof nowImpl !== 'function') {
+    fail('VEYRA_BROWSER_CLOCK_REQUIRED', 'nowImpl must provide a local monotonic clock');
+  }
+
+  function localNow() {
+    try {
+      const value = nowImpl();
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function localStateReadAgeMs() {
+    const now = localNow();
+    if (lastStateReadAtMs == null || now == null) return null;
+    return Math.max(0, Math.round(now - lastStateReadAtMs));
+  }
+
+  function safeDiagnosticCode(value, fallback = 'not_observed') {
+    return typeof value === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(value)
+      ? value : fallback;
+  }
+
+  const TURN_REASON_CODES = new Set([
+    'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
+    'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
+    'not_viewer_user_turn_strict_identity', 'turn_side_mismatch',
+    'viewer_not_alive', 'viewer_alive_state_unavailable', 'not_match_leader',
+    'match_leader_status_unavailable', 'turn_number_changed'
+  ]);
+  const PARTY_LEADERSHIP_CODES = new Set([
+    'not_required_1v1', 'verified_match_leader', 'not_match_leader',
+    'match_leader_status_unavailable'
+  ]);
+
+  function summarizeReconciliation(value) {
+    return Object.freeze({
+      status: safeDiagnosticCode(value?.status),
+      currentTurnNo: Number.isSafeInteger(value?.currentTurnNo) ? value.currentTurnNo : null,
+      accepted: value?.accepted === true,
+      reconciled: value?.reconciled === true
+    });
+  }
 
   let agent = null;
   let pinned = null;
@@ -215,17 +260,50 @@ export function createVeyraBrowserShadowHost({
   let lastResult = null;
   let lastError = null;
   let pollCount = 0;
+  let lastStateReadAtMs = null;
+  let lastStateReadTurnNo = null;
+  let lastReconciliation = null;
 
   function summarizeResult(result) {
-    const skill = typeof result?.chosenAction?.skill === 'string'
-      ? result.chosenAction.skill : result?.chosenAction?.skill?.name;
+    const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
+    const selectedSkill = result?.chosenAction?.skill != null;
+    const legalActionCount = Number.isSafeInteger(result?.legalActionCount)
+      && result.legalActionCount >= 0 ? result.legalActionCount : null;
+    const targetCount = Array.isArray(result?.chosenAction?.targetIds)
+      ? result.chosenAction.targetIds.length
+      : result?.chosenAction?.targetId == null ? 0 : 1;
+    const hasMappedActor = typeof result?.actorId === 'string' && result.actorId.length > 0
+      && typeof result?.actorBattleKey === 'string' && result.actorBattleKey.length > 0;
+    const reasons = Array.isArray(result?.reasons)
+      ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
+    const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
+      ? result.partyLeadershipStatus : 'not_observed';
     return Object.freeze({
-      status: result?.status || 'unknown',
+      status: safeDiagnosticCode(result?.status, 'unknown'),
+      actorTurnStatus: result?.status === 'not_ready' ? 'not_eligible'
+        : hasMappedActor ? 'current_viewer_actor_verified' : 'not_observed',
+      eligibilityReasons: Object.freeze(reasons),
+      partyLeadershipStatus,
       turnNo: Number.isSafeInteger(result?.turnNo) ? result.turnNo : null,
-      legalActionCount: Number.isInteger(result?.legalActionCount) ? result.legalActionCount : null,
-      chosenSkill: typeof skill === 'string' ? skill : null,
-      submissionStatus: result?.submission?.status || 'disabled',
-      requestSent: result?.submission?.requestSent === true
+      stateReadTurnNo: lastStateReadTurnNo,
+      localStateReadAgeMs: localStateReadAgeMs(),
+      candidateAvailability: legalActionCount == null ? 'not_observed'
+        : legalActionCount > 0 ? 'available' : 'none',
+      legalActionCount,
+      candidateSetStatus: legalActionCount == null ? 'not_observed' : 'verified_complete',
+      selectedAction: Object.freeze({
+        status: chosenAction ? 'selected' : 'not_selected',
+        actionType: chosenAction
+          ? selectedSkill ? 'skill' : 'other' : 'not_observed',
+        targetCount
+      }),
+      requestOutcome: Object.freeze({
+        status: safeDiagnosticCode(result?.submission?.status, 'not_attempted'),
+        requestSent: result?.submission?.requestSent === true
+      }),
+      reconciliation: lastReconciliation
+        ? Object.freeze({ ...lastReconciliation }) : Object.freeze({ status: 'not_observed' }),
+      serverTimestampUsed: false
     });
   }
 
@@ -250,10 +328,38 @@ export function createVeyraBrowserShadowHost({
       const safeFetch = createSameOriginStateFetch({
         pageHref: locationRef.href, matchId: context.matchId, fetchImpl, URLCtor
       });
-      const transport = engineApi.createGameClientActionTransport({
+      const baseTransport = engineApi.createGameClientActionTransport({
         fetchImpl: safeFetch,
         URLSearchParamsCtor
       });
+      if (!baseTransport || typeof baseTransport.readBattleState !== 'function'
+          || typeof baseTransport.reconcileFreshState !== 'function'
+          || typeof baseTransport.submit !== 'function') {
+        fail('VEYRA_BROWSER_TRANSPORT_DIAGNOSTICS_REQUIRED',
+          'R245 transport must expose readBattleState(), reconcileFreshState() and submit()');
+      }
+      // Observe only the result of the existing state decoder and reconciliation
+      // ledger. The wrapper never changes payloads, requests or submission behavior.
+      const transport = {
+        readBattleState: async (...args) => {
+          const payload = await baseTransport.readBattleState(...args);
+          lastStateReadAtMs = localNow();
+          lastStateReadTurnNo = Number.isSafeInteger(payload?.match?.turn_no)
+            ? payload.match.turn_no : null;
+          return payload;
+        },
+        reconcileFreshState: (...args) => {
+          try {
+            const value = baseTransport.reconcileFreshState(...args);
+            lastReconciliation = summarizeReconciliation(value);
+            return value;
+          } catch (error) {
+            lastReconciliation = Object.freeze({ status: 'reconciliation_error' });
+            throw error;
+          }
+        },
+        submit: (...args) => baseTransport.submit(...args)
+      };
       agent = engineApi.createGameClientAutoPlayer({
         matchId: context.matchId,
         pageUserId: context.pageUserId,
@@ -280,6 +386,9 @@ export function createVeyraBrowserShadowHost({
       });
       lastResult = null;
       lastError = null;
+      lastStateReadAtMs = null;
+      lastStateReadTurnNo = null;
+      lastReconciliation = null;
       running = agent.start() === true;
       return running;
     } catch (error) {
@@ -321,6 +430,11 @@ export function createVeyraBrowserShadowHost({
         activationAuthorized: false,
         requestSent: false,
         pollCount,
+        localStateReadAgeMs: localStateReadAgeMs(),
+        stateReadAgeBasis: 'local_elapsed_since_successfully_decoded_state_response',
+        serverTimestampUsed: false,
+        lastStateReadTurnNo,
+        lastReconciliation,
         lastResult,
         lastError
       });
