@@ -1,7 +1,7 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
   "status": "locked_plan07_execution_baseline",
-  "updatedAt": "2026-12-07",
+  "updatedAt": "2026-12-08",
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
@@ -46,13 +46,13 @@
     "outputs": {
       "mechanicsKernel": {
         "path": "dist/veyra-engine-kernel-r508.cjs",
-        "bytes": 347619,
-        "sha256": "9f87b323cb2713d1e553c1f293d2de82b15713900b835897303f8c0d4faa38cc"
+        "bytes": 348141,
+        "sha256": "8a38fe74bc71ef02fdda372c45f88b6730524c4e4a6a370bfd01443d06de6779"
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
-        "bytes": 1033822,
-        "sha256": "32f7fe844fd39bd6105ff0b6d3921e1482b065242b7114a2dda2f4e078aabf6a",
+        "bytes": 1035126,
+        "sha256": "706eb566dfd31d0ee1cb63872062dc7f243dad29bdca9f5aa9c575dee5d70d1c",
         "format": "browser_iife",
         "nodeBuiltins": false,
         "trainingPipelineIncluded": false,
@@ -62,8 +62,8 @@
       },
       "headlessRuntime": {
         "path": "dist/veyra-headless-runtime-r508.cjs",
-        "bytes": 1686694,
-        "sha256": "118a62d9e3e91e113b7417d16e9421d661e3e36dfbc02f1c587857723ded2411",
+        "bytes": 1687998,
+        "sha256": "99e37a3fa54741b4ed63a429ed06a34a45f922e11f59176f8f2c1a81fbc4efac",
         "format": "node_commonjs",
         "trainingPipelineIncluded": true,
         "offlineSelfPlayIncluded": true
@@ -90,8 +90,8 @@
     "workflow": ".github/workflows/phase1-readonly-client-capture.yml",
     "collector": "scripts/phase1/readonly-game-client-capture.mjs",
     "credentials": "existing GitHub Actions secrets DEMONICSCANS_LOGIN_USER and DEMONICSCANS_LOGIN_PASSWORD",
-    "status": "authenticated game source not yet captured; prior no-form/403 attempts are diagnostics only",
-    "target": "approved authenticated lobby capture with minimized external-script fingerprints and sanitized state/API shapes; battle-page access remains an AEG-1-only optional input in the current workflow"
+    "status": "Reviewed-main run 47995253329 passed anonymous lobby HTML 403 as a diagnostic, then the same-origin sign-in GET itself returned 403. authentication.attempted=false; no credentials were read, no sign-in POST occurred, and no page scripts or state responses were captured. Do not retry unchanged conditions.",
+    "target": "Read-only authenticated capture of both lobby and battle pages on reviewed main; one validated same-origin sign-in POST, then same-origin GET/HEAD only. All gameplay and other writes remain blocked. The current sign-in GET is upstream-blocked; resume only on a materially changed authorized condition."
   },
   "privacy": {
     "canonicalReceiptArtifactId": 16092340933,
@@ -134,6 +134,6 @@
   "completion": {
     "state": "in_progress",
     "governingChecklist": "PLAN.md §10",
-    "nextMilestone": "produce real aggregate results from the existing Parquet artifact while continuing supported Engine, browser and WPR work in parallel; resume capture only when a materially changed authorized condition can yield new evidence"
+    "nextMilestone": "Complete the remaining mechanics/path/signature evidence and supported Engine/browser integration on synthetic and offline fixtures; keep the userscript/production activation locked until the current client adapter, safe lifecycle, WPR quality, decision quality and Plan §10 evidence are satisfied. Resume live capture only after a materially changed authorized sign-in/source condition."
   }
 }
