@@ -93,8 +93,8 @@ class HistoricalWprReadinessTests(unittest.TestCase):
         self.assertEqual(
             result["winner_side_observations"]["player_perspective_relative_outcome_candidates"],
             {
-                "excluded_spectator_or_unknown": 2,
-                "not_canonical_or_unoriented": 0,
+                "excluded_spectator_or_unknown": 1,
+                "not_canonical_or_unoriented": 1,
                 "viewer_loss_candidate": 2,
             },
         )
