@@ -644,6 +644,39 @@ async function main() {
   assert.ok(autoPlayerSource.indexOf('lastLogId = requestedSinceLogId', submittedOutcomeGateOffset) > submittedOutcomeGateOffset,
     'accepted/rejected/ambiguous outcome handling restores the originating request cursor after response state');
 
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    submissionLastLogId: 14,
+    status: 'accepted'
+  }), 10,
+  'an accepted response may carry a later last_log_id, but reconciliation must poll from the originating GET cursor');
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    submissionLastLogId: 14,
+    status: 'ambiguous'
+  }), 10,
+  'an ambiguous response retains the original GET cursor for reconciliation');
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    status: 'reconciliation_blocked',
+    reconciliation: { expectedSinceLogId: 9 }
+  }), 9,
+  'ledger-bound cursor evidence takes precedence while reconciliation is blocked');
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    submissionLastLogId: 14,
+    status: 'shadow_only'
+  }), 14,
+  'a shadow-only result without a submitted outcome can advance to the observed response cursor');
+
+  const autoPlayerSource = R245.createGameClientAutoPlayerResearch245.toString();
+  assert.ok(autoPlayerSource.includes('resolveGameClientAutoPlayerCursorResearch245'),
+    'the polling shell must use the cursor policy helper for submitted outcomes and ledger reconciliation');
+
   const autoPlayerErrors = [];
   const autoPlayer = R245.createGameClientAutoPlayerResearch245({
     matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
