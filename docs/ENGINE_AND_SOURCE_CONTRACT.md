@@ -79,3 +79,8 @@ The sanitized corpus exposes candidate target fields in match/turn/raw skill des
 ## Per-path attack and exchange formula support
 
 The historical 192-leaf formula inventory has been refined for a bounded 43-field attack/defense/exchange subset. These 43 paths have exact current-response projections in R246 and a new synthetic contract, while the Engine has broader deterministic attack/defense calculations but no demonstrated one-to-one historical field/equation binding. The new crosswalk distinguishes observation support from arithmetic support and keeps historical formula equivalence unverified. See [the 43-path attack/exchange support classification](PLAN07_FORMULA_ATTACK_EXCHANGE_SUPPORT.md). This work does not infer any value-level historical parity or relax current action/cursor gates.
+
+
+## Per-path damage-resolution formula support
+
+A second bounded support classification now covers the 31 historical formula leaves mapped by R246 `RESOLUTION_FIELDS`. All 31 are directly projected as current attack-response observations; the Engine provides direct calculator inputs for 12, stage-output analogues for two, critical trigger/resolver and damage-transaction paths for 12, and five fields remain ambiguous or without a direct calculator mapping. This does not establish historical arithmetic or event parity. See [the 31-field resolution-stage support crosswalk](PLAN07_FORMULA_RESOLUTION_SUPPORT.md).
