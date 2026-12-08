@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { TextEncoder } = require('node:util');
 const bundle = fs.readFileSync(require('node:path').join(__dirname, '../dist/veyra-player-decision-kernel-r508.js'), 'utf8');
-const context = vm.createContext({ TextEncoder });
+// Mirror the browser structured-clone global used by the actor-observation projection.
+const context = vm.createContext({ TextEncoder, structuredClone });
 vm.runInContext(bundle, context, { timeout: 15000 });
 const api = context.VEYRA_DECISION_KERNEL_R508;
 assert.ok(api);
