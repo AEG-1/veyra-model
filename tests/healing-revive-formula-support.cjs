@@ -32,14 +32,14 @@ function makePayload(formula, kind = 'attack') {
       details: {
         kind,
         formula,
-        actor: { key: 'synthetic-actor', side: 'ally', name: null },
-        target: { key: 'synthetic-target', side: 'ally', name: null },
+        actor: { key: 'synthetic-actor', side: 'ally', name: 'actor' },
+        target: { key: 'synthetic-target', side: 'enemy', name: 'target' },
         skill: { name: 'Synthetic healing/revive probe' }
       }
     }],
     teams: {
-      ally: { players_by_num: { '1': { key: 'synthetic-actor' }, '2': { key: 'synthetic-target' } } },
-      enemy: { players_by_num: { '1': { key: 'synthetic-enemy' } } }
+      ally: { players_by_num: { '1': { key: 'synthetic-actor' } } },
+      enemy: { players_by_num: { '1': { key: 'synthetic-target' }, '2': { key: 'synthetic-enemy' } } }
     }
   };
 }
