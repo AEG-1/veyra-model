@@ -596,6 +596,26 @@ async function main() {
   assert.equal(changedTurnResult.status, 'not_ready');
   assert.equal(changedTurnProviderCalls, 0);
 
+  let wrongSideEngineProviderCalls = 0;
+  const wrongSideTurnResult = await R245.runGameClientEngineTurnResearch245({
+    payload: battlePayload({
+      last_log_id: 12,
+      new_logs: [],
+      turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
+    }),
+    matchId: 7001,
+    sinceLogId: 12,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    engineInputProvider() { wrongSideEngineProviderCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: { submit() { throw new Error('must not be reached for a contradictory turn key'); } }
+  });
+  assert.equal(wrongSideTurnResult.status, 'not_ready');
+  assert.ok(wrongSideTurnResult.reasons.includes('turn_key_side_mismatch'));
+  assert.equal(wrongSideEngineProviderCalls, 0,
+    'the shared turn gate rejects an opposing-side turn key before custom Engine providers run');
+
   let gapEngineProviderCalls = 0;
   await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
     payload: battlePayload({ last_log_id: 13, new_logs: [{ id: 13 }] }),
