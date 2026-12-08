@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const registry = JSON.parse(fs.readFileSync(path.join(root, 'build/module-registry.json'), 'utf8'));
@@ -90,5 +91,5 @@ fs.mkdirSync(dist, { recursive: true });
 const outputPath = path.join(dist, target.output);
 fs.writeFileSync(outputPath, output);
 const includedSourceBytes = ordered.reduce((sum, id) => sum + fs.statSync(path.join(root, id)).size, 0);
-console.log(JSON.stringify({ output: path.relative(root, outputPath), bytes: Buffer.byteLength(output), sourceModules: ordered.length,
+console.log(JSON.stringify({ output: path.relative(root, outputPath), bytes: Buffer.byteLength(output), sha256: createHash('sha256').update(output, 'utf8').digest('hex'), sourceModules: ordered.length,
   sourceBytes: includedSourceBytes, excludedTrainingAndWprReceipts: true, format: target.format, target: arg, entry: target.entry }, null, 2));
