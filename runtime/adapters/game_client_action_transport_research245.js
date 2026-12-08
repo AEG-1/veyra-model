@@ -14,6 +14,7 @@
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
@@ -976,8 +977,46 @@ async function runGameClientEngineTurnResearch245({
       actorId, actorFound: Boolean(actor), actorSide: actor?.side ?? null, actorAlive: actor?.alive ?? null, actorHp: actor?.hp ?? null
     });
   }
+  // Build the R420 descriptor binding from the exact state response and the
+  // cursor/turn identity already validated by R245. The R385/R423/R447
+  // providers require this same-response root so cached or page-supplied
+  // descriptor data cannot cross account, match, turn or cursor boundaries.
+  const descriptorState = GameClientStateR244.normalizeGameClientBattleState(payload, {
+    myBattleSide, pageUserId,
+    ...(Array.isArray(pageLayout?.ally) ? { allyLayout: pageLayout.ally } : {}),
+    ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),
+    ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
+  });
+  const rootConstruction = Object.freeze({
+    matchId: matchIdentity.matchIdString,
+    lastLogId: cursorEvidence.lastLogId,
+    turnNo: turn.turnNo,
+    actorBattleKey,
+    viewerUserId: descriptorState.me.userId,
+    viewerSide: myBattleSide,
+    pageUserId: String(pageUserId),
+    pageUserIdType: typeof pageUserId
+  });
+  const currentViewerSkillDescriptorBinding =
+    CurrentViewerSkillDescriptorMetadataR422.createCurrentViewerSkillDescriptorBinding({
+      ...rootConstruction,
+      skills: descriptorState.me.skills.map(skill => ({
+        id: skill.id,
+        name: skill.name,
+        targetType: skill.targetType,
+        tokenCost: skill.tokenCost,
+        resourceCost: skill.resourceCost,
+        requiresFullResource: skill.requiresFullResource,
+        descriptorMetadata: skill.descriptorMetadata
+      }))
+    });
   const context = {
     ...(engineInput.context && typeof engineInput.context === 'object' ? engineInput.context : {}),
+    // These two engine-owned values deliberately follow the spread above:
+    // a page adapter may provide roster/context inputs, never the root or
+    // descriptor identity that authorizes current-viewer provider callbacks.
+    rootConstruction,
+    currentViewerSkillDescriptorBinding,
     gameClientState: payload,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
