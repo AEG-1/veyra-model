@@ -385,8 +385,15 @@ export async function inspectLobbyNavigationWithoutRedirects(requestUrl, fetchOn
   };
 }
 
-export function shouldContinueAfterPreAuthLobbyProbe(summary, navigationCompleted) {
+export function shouldContinueAfterPreAuthLobbyProbe(summary, navigationCompleted, {
+  signInRequestsBlocked = 0,
+  signInRedirectsBlocked = 0,
+  nonLobbyNavigationsBlocked = 0
+} = {}) {
   return navigationCompleted === true &&
+    signInRequestsBlocked === 0 &&
+    signInRedirectsBlocked === 0 &&
+    nonLobbyNavigationsBlocked === 0 &&
     summary?.requestedPageKind === 'pvp_lobby' &&
     summary.httpSuccess === true &&
     summary.redirectPresent === false &&
@@ -1838,6 +1845,15 @@ async function runSelfTest() {
     assert.equal(probe.summary.redirectTargetCategory, 'sign_in');
     assert.equal(probe.summary.redirectedToSignIn, true);
     assert.equal(shouldContinueAfterPreAuthLobbyProbe(probe.summary, true), false);
+    assert.equal(shouldContinueAfterPreAuthLobbyProbe(probe.summary, true, {
+      signInRequestsBlocked: 1
+    }), false, 'a client-side sign-in navigation blocked during the successful lobby load must stop authentication');
+    assert.equal(shouldContinueAfterPreAuthLobbyProbe(probe.summary, true, {
+      signInRedirectsBlocked: 1
+    }), false);
+    assert.equal(shouldContinueAfterPreAuthLobbyProbe(probe.summary, true, {
+      nonLobbyNavigationsBlocked: 1
+    }), false, 'a different top-level navigation during the preflight must not fall through to credentials');
     assert.equal(JSON.stringify(probe.summary).includes(secretLocation), false);
     assert.equal(JSON.stringify(probe.summary).includes('/signin.php'), false);
   }
@@ -2329,7 +2345,12 @@ async function runCapture() {
     report.preAuthLobbyProbe.navigationCompleted = preAuthNavigationCompleted;
     const continueToAuthentication = shouldContinueAfterPreAuthLobbyProbe(
       report.preAuthLobbyProbe,
-      preAuthNavigationCompleted
+      preAuthNavigationCompleted,
+      {
+        signInRequestsBlocked: requestTrace.preAuthSignInRequestsBlocked,
+        signInRedirectsBlocked: requestTrace.preAuthSignInRedirectsBlocked,
+        nonLobbyNavigationsBlocked: requestTrace.preAuthNonLobbyNavigationsBlocked
+      }
     );
     report.preAuthLobbyProbe.continueToAuthentication = continueToAuthentication;
     if (!continueToAuthentication) {
