@@ -1072,6 +1072,7 @@ function createGameClientAutoPlayerResearch245({
       lastError = null;
       if (result.status === 'rejected' || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
+          || result.status === 'outcome_turn_not_advanced'
           || result.status === 'fresh_contiguous_match_bound_cursor_evidence_required'
           || result.status === 'shadow_only') {
         // A shadow decision is intentionally one observation per viewer turn;
