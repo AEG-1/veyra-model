@@ -64,3 +64,8 @@ An ambiguous outcome must trigger a fresh state read and reconciliation before r
 - Current display effects and aggregate shields do not necessarily carry source owner, independent layer identity or scheduler expiry.
 - Historical R508 behavior and reconstructed skill catalogues are not current rules authority.
 - A synthetic canary proves only its tested behavior and exact assumptions.
+
+
+## Historical turn, actor and cursor evidence
+
+The pinned historical turns family has 492,520 rows but its perspective remains unknown. In particular, historical `d.myTurn`, `d.turn.key`, `d.turn.side` and numeric `d.t` are not interchangeable with current page-account turn ownership, a verified actor binding or a UTC clock. The 42,296 raw snapshots do stratify into 56 player-perspective and 42,240 spectator-perspective rows; the corresponding `me.skills`, alive and permission observations are context-specific and must not be pooled across viewers. Historical `d.logId` and `d.state.last_log_id` are cursor candidates only: their values are not correlated in the sanitized aggregate and neither is proved identical to the current response's `new_logs[].id` protocol. See [the turn/actor/roster/cursor evidence crosswalk](PLAN07_TURN_ACTOR_ROSTER_CROSSWALK.md) for denominators, exact code/test references and unresolved limits. The modeled R244/R245/R246 gates remain authoritative only as repository contract behavior pending current-client verification; do not relax them using historical marginals.
