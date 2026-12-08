@@ -204,17 +204,19 @@ async function main() {
   // not evidence of zero blocked/dealt damage. Mixed representations are
   // ambiguous and must not silently prefer one value source.
   const invalidLoggedInputs = [
-    [{ dealt: 20 }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE'],
-    [{ blocked: 10 }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE'],
-    [{ blocked: undefined, dealt: 20 }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID'],
-    [{ blocked: null, dealt: 20 }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID'],
-    [{ blocked: 10, dealt: undefined }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID'],
-    [{ blocked: 10, dealt: null }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID'],
-    [{ damageInput: undefined }, 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID'],
-    [{ damageInput: 30, blocked: 10, dealt: 20 }, 'STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS']
+    { name: 'dealt-only', input: { dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE' },
+    { name: 'blocked-only', input: { blocked: 10 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE' },
+    { name: 'null-options', input: null, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE' },
+    { name: 'blocked-undefined', input: { blocked: undefined, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'blocked-null', input: { blocked: null, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'dealt-undefined', input: { blocked: 10, dealt: undefined }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'dealt-null', input: { blocked: 10, dealt: null }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'input-undefined', input: { damageInput: undefined }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'input-null', input: { damageInput: null }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_INVALID' },
+    { name: 'mixed-representation', input: { damageInput: 30, blocked: 10, dealt: 20 }, code: 'STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS' }
   ];
-  for (const [input, code] of invalidLoggedInputs) {
-    const target = makeCombatant('invalid-logged-' + code + '-' + Object.keys(input).join('-'), {
+  for (const { name, input, code } of invalidLoggedInputs) {
+    const target = makeCombatant('invalid-logged-' + name, {
       hp: 100, maxHP: 100, shield: 10
     });
     const before = structuredClone(target);
