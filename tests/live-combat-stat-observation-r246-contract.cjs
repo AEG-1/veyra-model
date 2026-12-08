@@ -181,6 +181,39 @@ assert.deepEqual(partialObservation.targetCombatStats, { attack: {}, defense: {}
 assert.deepEqual(partialObservation.exchange, { winner: 'opaque-but-present' });
 assert.deepEqual(partialObservation.formulaFieldsPresent, Object.keys(partialFormula));
 
+// The ten later damage-stage snapshots are not in the explicit 43-field
+// map, but R246 must still retain them as raw attack-formula evidence.
+const HISTORICAL_POST_MULTIPLIER_STAGE_FIELDS = [
+  'after_outgoing_target_damage',
+  'after_outgoing_self_damage',
+  'after_power_slash_target_damage',
+  'after_power_slash_self_damage',
+  'after_turn_bonus_target_damage',
+  'after_turn_bonus_self_damage',
+  'after_global_multiplier_target_damage',
+  'after_global_multiplier_self_damage',
+  'after_exchange_buff_target_damage',
+  'after_exchange_buff_self_damage'
+];
+const stageSnapshotFormula = Object.fromEntries(
+  HISTORICAL_POST_MULTIPLIER_STAGE_FIELDS.map((field, index) => [field, index + 1])
+);
+const stageSnapshotBatch = extractLiveCombatStatObservationsResearch246(
+  makePayload(stageSnapshotFormula)
+);
+assert.equal(stageSnapshotBatch.attackObservations.length, 1);
+assert.deepEqual(stageSnapshotBatch.attackObservations[0].rawFormula, stageSnapshotFormula,
+  'all ten later-stage source paths remain available in rawFormula');
+assert.deepEqual(stageSnapshotBatch.attackObservations[0].formulaFieldsPresent,
+  HISTORICAL_POST_MULTIPLIER_STAGE_FIELDS,
+  'the raw presence manifest retains every later-stage source key without inventing a projection');
+const nonAttackStageBatch = extractLiveCombatStatObservationsResearch246(
+  makePayload(stageSnapshotFormula, 'status')
+);
+assert.equal(nonAttackStageBatch.attackObservations.length, 0);
+assert.deepEqual(nonAttackStageBatch.logRows[0].rawDetails.formula, stageSnapshotFormula,
+  'non-attack stage formulas remain generic event observations');
+
 const nonAttackBatch = extractLiveCombatStatObservationsResearch246(makePayload(formula, 'status'));
 assert.equal(nonAttackBatch.attackObservations.length, 0,
   'the 43-field attack projection is not applied to status/passive/support events');
@@ -290,6 +323,34 @@ assert.deepEqual(staged.stages, {
 });
 assert.deepEqual(staged.target, { damageBeforeShield: 234, blocked: 20, dealt: 214 });
 assert.deepEqual(staged.retaliation, { damageBeforeShield: 30, blocked: 5, dealt: 25 });
+
+// Ten historical stage-snapshot candidates are compared only to the current
+// deterministicDamage output contract. This is not a source-value replay.
+assert.deepEqual({
+  after_outgoing_target_damage: staged.stages.afterOutgoing,
+  after_power_slash_target_damage: staged.stages.afterPowerSlash,
+  after_turn_bonus_target_damage: staged.stages.afterTurnBonus,
+  after_global_multiplier_target_damage: staged.stages.afterGlobal,
+  after_exchange_buff_target_damage: staged.stages.afterExchangeBuff,
+  after_turn_bonus_self_damage: staged.stages.retaliationAfterTurnBonus,
+  after_global_multiplier_self_damage: staged.stages.retaliationAfterGlobal
+}, {
+  after_outgoing_target_damage: 286,
+  after_power_slash_target_damage: 429,
+  after_turn_bonus_target_damage: 472,
+  after_global_multiplier_target_damage: 236,
+  after_exchange_buff_target_damage: 234,
+  after_turn_bonus_self_damage: 50,
+  after_global_multiplier_self_damage: 25
+}, 'current deterministic target/retaliation stage outputs remain independently reproducible');
+for (const unsupportedStage of [
+  'retaliationAfterOutgoing',
+  'retaliationAfterPowerSlash',
+  'retaliationAfterExchangeBuff'
+]) {
+  assert.equal(Object.hasOwn(staged.stages, unsupportedStage), false,
+    'do not invent a direct self-side stage output absent from the maintained calculator');
+}
 assert.equal(combatMath.resolveCrit(100, false, 1.5), 100);
 assert.equal(combatMath.resolveCrit(100, true, 1.5), 150);
 assert.throws(() => combatMath.resolveCrit(Number.NaN, true, 1.5), /Invalid crit inputs/);
