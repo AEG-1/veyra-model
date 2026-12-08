@@ -853,6 +853,11 @@ async function runGameClientEngineTurnResearch245({
       });
     }
   }
+  const liveActorSnapshot = liveUnitsByKey.get(actorBattleKey);
+  if (!liveActorSnapshot || liveActorSnapshot.side !== turn.myBattleSide) {
+    fail('GAME_CLIENT_ENGINE_ACTOR_SIDE_MISMATCH',
+      'selected native actor battle key must resolve to the authenticated viewer turn side');
+  }
   const nativeIds = new Set();
   const mappedKeys = new Set();
   for (const [index, unit] of engineInput.roster.entries()) {
