@@ -1,0 +1,322 @@
+'use strict';
+
+const STATE_ENDPOINT = 'pvp_battle_state.php';
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  throw error;
+}
+
+function validRecord(value, path) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail('VEYRA_BROWSER_CONTEXT_INVALID', path + ' must be an object');
+  }
+  return value;
+}
+
+function positiveMatchId(value) {
+  const text = typeof value === 'number' ? String(value) : value;
+  if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
+  const number = Number(text);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function safeCursor(value) {
+  const text = typeof value === 'number' ? String(value) : value;
+  if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
+  const number = Number(text);
+  return Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+function responseFailure(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  error.requestSent = false;
+  return error;
+}
+
+/**
+ * Constrain the browser transport to one same-origin, read-only state route.
+ * The R245 transport receives this function as its fetch implementation, so
+ * even an accidental future POST or endpoint override is rejected here.
+ */
+export function createSameOriginStateFetch({
+  pageHref,
+  matchId,
+  fetchImpl = globalThis.fetch,
+  URLCtor = globalThis.URL
+} = {}) {
+  const expectedMatchId = positiveMatchId(matchId);
+  if (!expectedMatchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'matchId must be a positive safe integer');
+  if (typeof fetchImpl !== 'function') fail('VEYRA_BROWSER_FETCH_REQUIRED', 'fetchImpl must be a function');
+  if (typeof URLCtor !== 'function') fail('VEYRA_BROWSER_URL_REQUIRED', 'URLCtor must be available');
+
+  let pageUrl;
+  let stateUrl;
+  try {
+    pageUrl = new URLCtor(pageHref);
+    stateUrl = new URLCtor(STATE_ENDPOINT, pageUrl.href);
+  } catch {
+    fail('VEYRA_BROWSER_PAGE_URL_INVALID', 'the pinned page URL must be valid');
+  }
+  if (!['http:', 'https:'].includes(pageUrl.protocol)) {
+    fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only HTTP(S) game pages are supported');
+  }
+
+  return async function sameOriginStateFetch(input, init = {}) {
+    const rawUrl = typeof input === 'string' ? input : input?.url;
+    let requestUrl;
+    try {
+      requestUrl = new URLCtor(rawUrl, pageUrl.href);
+    } catch {
+      throw responseFailure('VEYRA_BROWSER_STATE_URL_INVALID', 'state request URL is invalid');
+    }
+    const method = String(init.method || input?.method || 'GET').toUpperCase();
+    if (method !== 'GET' || init.body != null) {
+      throw responseFailure('VEYRA_BROWSER_READ_ONLY_METHOD_BLOCKED', 'browser shadow host permits read-only GET requests only');
+    }
+    if (requestUrl.origin !== pageUrl.origin || requestUrl.pathname !== stateUrl.pathname) {
+      throw responseFailure('VEYRA_BROWSER_ENDPOINT_BLOCKED', 'browser shadow host permits only the same-origin battle-state endpoint');
+    }
+    if (requestUrl.searchParams.get('match_id') !== String(expectedMatchId)
+        || !/^\d+$/.test(requestUrl.searchParams.get('since_log_id') || '')
+        || requestUrl.searchParams.get('fresh') !== '1') {
+      throw responseFailure('VEYRA_BROWSER_STATE_QUERY_INVALID', 'state request must bind the pinned match, exact log cursor and fresh read');
+    }
+
+    let response;
+    try {
+      response = await fetchImpl(requestUrl.href, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'manual',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      });
+    } catch (cause) {
+      const error = responseFailure('VEYRA_BROWSER_STATE_FETCH_FAILED', 'same-origin state read failed');
+      error.cause = String(cause?.message || cause);
+      throw error;
+    }
+
+    const status = response && response.status;
+    if (!response || !Number.isInteger(status) || status < 200 || status >= 300
+        || response.redirected === true || response.type === 'opaqueredirect' || response.type === 'opaque') {
+      throw responseFailure('VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE', 'state response was not a verifiable same-origin 2xx response');
+    }
+    if (response.url) {
+      let finalUrl;
+      try { finalUrl = new URLCtor(response.url); }
+      catch { throw responseFailure('VEYRA_BROWSER_STATE_FINAL_URL_INVALID', 'state response final URL is invalid'); }
+      if (finalUrl.origin !== pageUrl.origin || finalUrl.pathname !== stateUrl.pathname) {
+        throw responseFailure('VEYRA_BROWSER_STATE_REDIRECT_BLOCKED', 'state response left the pinned same-origin endpoint');
+      }
+    }
+    return response;
+  };
+}
+
+function normalizeStartContext(value) {
+  const context = validRecord(value, 'startContext');
+  const matchId = positiveMatchId(context.matchId);
+  if (!matchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'startContext.matchId must be a positive safe integer');
+  const pageUserId = context.pageUserId;
+  if ((typeof pageUserId !== 'string' && typeof pageUserId !== 'number')
+      || String(pageUserId).trim() === '' || typeof pageUserId === 'boolean') {
+    fail('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'startContext.pageUserId must be the explicit page account identity');
+  }
+  if (!['ally', 'enemy'].includes(context.myBattleSide)) {
+    fail('VEYRA_BROWSER_SIDE_INVALID', 'startContext.myBattleSide must be ally or enemy');
+  }
+  if (typeof context.engineInputProvider !== 'function' || typeof context.legalActionsProvider !== 'function') {
+    fail('VEYRA_BROWSER_ENGINE_PROVIDERS_REQUIRED', 'explicit native roster and seven-gate legal-action providers are required');
+  }
+  const sinceLogId = safeCursor(context.initialSinceLogId ?? 0);
+  if (sinceLogId == null) fail('VEYRA_BROWSER_CURSOR_INVALID', 'initialSinceLogId must be a nonnegative safe integer');
+
+  // Do not accept caller-supplied transport/fetch/endpoints: the host owns the
+  // read-only transport and its one-route allowlist.
+  for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint']) {
+    if (Object.prototype.hasOwnProperty.call(context, forbidden)) {
+      fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED', forbidden + ' cannot override the host transport boundary', { field: forbidden });
+    }
+  }
+  return Object.freeze({
+    matchId,
+    pageUserId,
+    myBattleSide: context.myBattleSide,
+    pageLayout: context.pageLayout && typeof context.pageLayout === 'object' ? context.pageLayout : undefined,
+    isSoloBattle: typeof context.isSoloBattle === 'boolean' ? context.isSoloBattle : undefined,
+    engineInputProvider: context.engineInputProvider,
+    legalActionsProvider: context.legalActionsProvider,
+    actionResolvers: context.actionResolvers && typeof context.actionResolvers === 'object' ? context.actionResolvers : {},
+    strategyOptions: context.strategyOptions && typeof context.strategyOptions === 'object' ? context.strategyOptions : {},
+    initialSinceLogId: sinceLogId
+  });
+}
+
+/**
+ * Explicit-start browser shadow host.
+ *
+ * getStartContext is invoked only by startShadow(), normally from the user's
+ * Start shadow button. Identity and side are pinned for that session. Polling
+ * is GET-only and the R245 Engine path returns shadow_only while its production
+ * release lock is closed; this host additionally blocks every non-GET request.
+ */
+export function createVeyraBrowserShadowHost({
+  engineApi,
+  getStartContext,
+  locationRef = globalThis.location,
+  fetchImpl = globalThis.fetch,
+  URLCtor = globalThis.URL,
+  URLSearchParamsCtor = globalThis.URLSearchParams,
+  pollIntervalMs = 650,
+  setTimeoutImpl = globalThis.setTimeout,
+  clearTimeoutImpl = globalThis.clearTimeout,
+  onResult = () => {},
+  onError = () => {}
+} = {}) {
+  if (!engineApi || typeof engineApi.createGameClientActionTransport !== 'function'
+      || typeof engineApi.createGameClientAutoPlayer !== 'function') {
+    fail('VEYRA_BROWSER_ENGINE_API_REQUIRED', 'a browser decision kernel exposing the R245 current-viewer runtime is required');
+  }
+  if (engineApi.productionSubmissionStatus?.enabled !== false
+      || engineApi.productionSubmissionStatus?.code !== 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'
+      || engineApi.production?.submissionEnabled !== false
+      || engineApi.production?.activationAuthorized !== false) {
+    fail('VEYRA_BROWSER_PRODUCTION_LOCK_REQUIRED', 'browser shadow host requires the canonical production submission lock to remain engaged');
+  }
+  if (typeof getStartContext !== 'function') fail('VEYRA_BROWSER_START_CONTEXT_REQUIRED', 'getStartContext must explicitly supply the pinned account/match context');
+  if (!locationRef || typeof locationRef.href !== 'string') fail('VEYRA_BROWSER_LOCATION_REQUIRED', 'a browser page location is required');
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
+    fail('VEYRA_BROWSER_POLL_INTERVAL_INVALID', 'pollIntervalMs must be an integer between 250 and 10000');
+  }
+  if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
+    fail('VEYRA_BROWSER_TIMERS_REQUIRED', 'browser timeout functions are required');
+  }
+
+  let agent = null;
+  let pinned = null;
+  let running = false;
+  let lastResult = null;
+  let lastError = null;
+  let pollCount = 0;
+
+  function summarizeResult(result) {
+    const skill = typeof result?.chosenAction?.skill === 'string'
+      ? result.chosenAction.skill : result?.chosenAction?.skill?.name;
+    return Object.freeze({
+      status: result?.status || 'unknown',
+      turnNo: Number.isSafeInteger(result?.turnNo) ? result.turnNo : null,
+      legalActionCount: Number.isInteger(result?.legalActionCount) ? result.legalActionCount : null,
+      chosenSkill: typeof skill === 'string' ? skill : null,
+      submissionStatus: result?.submission?.status || 'disabled',
+      requestSent: result?.submission?.requestSent === true
+    });
+  }
+
+  function reportResult(result) {
+    pollCount += 1;
+    lastResult = summarizeResult(result);
+    lastError = null;
+    try { onResult(result, { pollCount, pinnedContext: pinned }); } catch (_) { /* observer callbacks cannot alter the loop */ }
+  }
+
+  function reportError(error) {
+    const summary = Object.freeze({
+      code: error?.code || 'VEYRA_BROWSER_RUNTIME_ERROR',
+      message: String(error?.message || error)
+    });
+    lastError = summary;
+    try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
+  }
+
+  function startShadow() {
+    if (running) return false;
+    let context;
+    try {
+      context = normalizeStartContext(getStartContext());
+      const safeFetch = createSameOriginStateFetch({
+        pageHref: locationRef.href, matchId: context.matchId, fetchImpl, URLCtor
+      });
+      const transport = engineApi.createGameClientActionTransport({
+        fetchImpl: safeFetch,
+        URLSearchParamsCtor
+      });
+      agent = engineApi.createGameClientAutoPlayer({
+        matchId: context.matchId,
+        pageUserId: context.pageUserId,
+        myBattleSide: context.myBattleSide,
+        pageLayout: context.pageLayout,
+        isSoloBattle: context.isSoloBattle,
+        engineInputProvider: context.engineInputProvider,
+        legalActionsProvider: context.legalActionsProvider,
+        actionResolvers: context.actionResolvers,
+        strategyOptions: context.strategyOptions,
+        transport,
+        fetchImpl: safeFetch,
+        pollIntervalMs,
+        initialSinceLogId: context.initialSinceLogId,
+        onResult: reportResult,
+        onError: reportError,
+        setTimeoutImpl,
+        clearTimeoutImpl
+      });
+      pinned = Object.freeze({
+        matchId: context.matchId,
+        pageUserId: context.pageUserId,
+        myBattleSide: context.myBattleSide
+      });
+      lastResult = null;
+      lastError = null;
+      running = agent.start() === true;
+      return running;
+    } catch (error) {
+      reportError(error);
+      agent = null;
+      pinned = null;
+      running = false;
+      return false;
+    }
+  }
+
+  function stop() {
+    const wasRunning = running;
+    running = false;
+    if (agent) {
+      try { agent.stop(); } catch (error) { reportError(error); }
+    }
+    agent = null;
+    pinned = null;
+    return wasRunning;
+  }
+
+  function tickNow() {
+    if (!running || !agent) return false;
+    return agent.tickNow() === true;
+  }
+
+  return Object.freeze({
+    startShadow,
+    stop,
+    tickNow,
+    getStatus() {
+      return Object.freeze({
+        status: running ? 'shadow_running' : lastError ? 'shadow_stopped_error' : 'shadow_stopped',
+        mode: 'shadow_only',
+        shadowAvailable: true,
+        shadowRunning: running,
+        productionSubmissionEnabled: false,
+        activationAuthorized: false,
+        requestSent: false,
+        pollCount,
+        pinnedMatchId: pinned?.matchId ?? null,
+        pinnedSide: pinned?.myBattleSide ?? null,
+        lastResult,
+        lastError
+      });
+    }
+  });
+}
