@@ -1139,12 +1139,18 @@ async function main() {
   // Unknown source HP is neither a numeric zero nor an ordinary exclusion.
   // R423 must keep the native/source roster mapping intact while quarantining
   // only candidate domains whose full same-response life state is unresolved.
-  function makeTargetDomainFixture({ enemyHpState = 'present', allyExtraHpState = null } = {}) {
+  function makeTargetDomainFixture({
+    enemyHpState = 'present', allyExtraHpState = null, skillKind = 'atk'
+  } = {}) {
     const sourceUnit = (id, side, key, hpState, hp) => {
       const unit = { id, side, alive: true, sourceFieldStates: { hp: hpState } };
-      if (hpState !== 'absent') unit.hp = hpState === 'null' ? null : hp;
+      if (hpState !== 'absent') {
+        unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
+      }
       return { native: unit, live: { key, side, alive: true, hp: hpState === 'present' ? hp : null } };
     };
+    const targetType = skillKind === 'heal' ? 'self' : 'enemy';
+    const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' } : { name: 'Slash', kind: 'atk' };
     const rows = [
       sourceUnit('native-ally', 'ally', 'ally:1', 'present', 100)
     ];
@@ -1171,35 +1177,47 @@ async function main() {
           decision: { canSubmitServerRequest: true },
           me: {
             alive: true,
-            skills: [{ id: 'live-skill-0', name: 'Slash', targetType: 'enemy' }]
+            skills: [{ id: 'live-skill-0', name: skill.name, targetType }]
           },
           turn: { key: 'ally:1' },
           teams
         };
       },
       resolveCurrentViewerSkillDescriptorBinding() {
-        return { descriptor: { id: 'live-skill-0', targetType: 'enemy' } };
+        return { descriptor: { id: 'live-skill-0', targetType } };
       }
     });
     const result = provider({
       roster,
       actor: roster[0],
-      skill: { name: 'Slash', kind: 'atk' },
+      skill,
       context
     });
     return { result, roster };
   }
 
-  for (const unknownState of ['null', 'absent']) {
+  for (const unknownState of ['null', 'absent', 'undefined']) {
     const unknownTarget = makeTargetDomainFixture({ enemyHpState: unknownState });
     assert.equal(unknownTarget.result.status, 'unresolved',
       unknownState + ' target HP must not be converted into a complete empty target set');
     assert.deepEqual(unknownTarget.result.unresolvedInputs, ['targetSideLifeState']);
   }
-  const irrelevantUnknownAlly = makeTargetDomainFixture({ allyExtraHpState: 'absent' });
-  assert.equal(irrelevantUnknownAlly.result.complete, true,
-    'unknown HP outside an attack target-side partition does not block the attack candidate set');
-  assert.deepEqual(irrelevantUnknownAlly.result.targets, [{ targetId: 'native-enemy' }]);
+  for (const unknownState of ['absent', 'undefined']) {
+    const irrelevantUnknownAlly = makeTargetDomainFixture({ allyExtraHpState: unknownState });
+    assert.equal(irrelevantUnknownAlly.result.complete, true,
+      'unknown HP outside an attack target-side partition does not block the attack candidate set');
+    assert.deepEqual(irrelevantUnknownAlly.result.targets, [{ targetId: 'native-enemy' }]);
+  }
+  const selfHealWithLivingAlly = makeTargetDomainFixture({
+    allyExtraHpState: 'present', skillKind: 'heal'
+  });
+  assert.equal(selfHealWithLivingAlly.result.complete, true);
+  assert.deepEqual(selfHealWithLivingAlly.result.targets, [{ targetId: 'native-ally' }]);
+  assert.equal(
+    selfHealWithLivingAlly.result.coverage.excludedUnits.find(unit => unit.unitId === 'native-ally-two')?.reason,
+    'not_self_target',
+    'living same-side allies excluded by self-heal must not be mislabeled as not living'
+  );
 
   // Native Revive state uncertainty is a per-skill disposition, not a thrown
   // provider error that discards independently validated attack siblings.
