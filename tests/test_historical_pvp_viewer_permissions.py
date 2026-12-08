@@ -122,13 +122,14 @@ class ViewerPermissionCrossTabTests(unittest.TestCase):
                     crosswalk.summarize_records([invalid])
 
     def test_pinned_marginals_validate_the_joint_table(self):
-        player_rows = []
-        player_rows.append(record(leader=True, can_act=True, can_toggle=True, side="ally"))
+        # The coverage receipt pins only a nonempty-string side marginal, not
+        # its value distribution. Unknown values must safely pool as "other".
+        player_rows = [record(leader=True, can_act=True, can_toggle=True, side="unlisted-side") ]
         player_rows.extend(
-            record(leader=True, side="enemy") for _ in range(18)
+            record(leader=True, side="unlisted-side") for _ in range(18)
         )
         player_rows.extend(
-            record(side="enemy") for _ in range(37)
+            record(side="unlisted-side") for _ in range(37)
         )
         spectator_rows = [
             record(spectator=True, leader=True, side="spectator")
