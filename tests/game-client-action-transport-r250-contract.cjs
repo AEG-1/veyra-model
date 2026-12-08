@@ -1218,6 +1218,17 @@ async function main() {
     'not_self_target',
     'living same-side allies excluded by self-heal must not be mislabeled as not living'
   );
+  const selfHealWithUnknownUnrelatedAlly = makeTargetDomainFixture({
+    allyExtraHpState: 'undefined', skillKind: 'heal'
+  });
+  assert.equal(selfHealWithUnknownUnrelatedAlly.result.complete, true,
+    'unknown HP on an unrelated ally does not block a self-heal whose only target is the actor');
+  assert.deepEqual(selfHealWithUnknownUnrelatedAlly.result.targets, [{ targetId: 'native-ally' }]);
+  assert.equal(
+    selfHealWithUnknownUnrelatedAlly.result.coverage.excludedUnits
+      .find(unit => unit.unitId === 'native-ally-two')?.reason,
+    'not_self_target'
+  );
 
   // Native Revive state uncertainty is a per-skill disposition, not a thrown
   // provider error that discards independently validated attack siblings.
