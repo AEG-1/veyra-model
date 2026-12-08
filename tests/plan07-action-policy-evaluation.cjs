@@ -116,7 +116,7 @@ assert.equal(report.normalizedRegret.mean, 0.5);
 assert.equal(report.normalizedRegret.p95, 0.95);
 assert.equal(report.normalizedRegret.p99, 0.99);
 assert.equal(report.normalizedRegret.worst, 1);
-assert.equal(report.normalizedRegret.excludedZeroUtilityRangeStateCount, 1);
+assert.equal(report.zeroUtilityRangeStateCount, 1);
 assert.ok(Math.abs(report.ndcgAtK - ((1 + 1 / Math.log2(3)) / 2)) < 1e-12,
   'NDCG@5 uses min-max normalized utility gain and logarithmic rank discount');
 assert.equal(report.ndcgK, 5);
@@ -130,8 +130,8 @@ assert.equal(flatState.ndcgAtK, null);
 assert.equal(flatState.normalizedRegret, null);
 assert.equal(report.absoluteRegretSampleCount, 3);
 
-// A flat-utility root contains no ranking opportunity. Its regret normalizes
-// to zero and NDCG is defined as one rather than NaN or an arbitrary failure.
+// Flat-utility roots contain no ranking information. They remain in the
+// top-1/absolute-regret denominator but are excluded from NDCG/normalized regret.
 const flatReport = Learning.evaluateActionPolicy({
   model,
   featureNames: ['score'],
@@ -148,8 +148,7 @@ assert.equal(flatReport.normalizedRegret.sampleCount, 0);
 assert.equal(flatReport.normalizedRegret.eligibleDenominator, 0);
 assert.equal(flatReport.zeroUtilityRangeStateCount, 2);
 assert.equal(flatReport.normalizedRegret.disposition, 'non_discriminating_all_eligible_roots_have_zero_utility_range');
-
-assert.equal(flatReport.normalizedRegret.excludedZeroUtilityRangeStateCount, 2);
+assert.equal(flatReport.zeroUtilityRangeStateCount, 2);
 assert.equal(flatReport.ndcgAtK, null);
 assert.equal(flatReport.ndcgEligibleStateCount, 0);
 assert.equal(flatReport.ndcgExcludedFlatUtilityStateCount, 2);
