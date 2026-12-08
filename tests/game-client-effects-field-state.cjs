@@ -112,7 +112,10 @@ const memberStatePayload = battlePayload([
   { kind: null, label: '', turns: 0, value: false },
   { key: 0, kind: true, label: [], turns: '0', value: { fixture: true } },
   { key: '', kind: 'Burn', label: 'Burn', turns: null, value: null, unmodeled_member: 'private-value' },
-  { key: undefined, kind: 'Frostfire', label: 'Frostfire', turns: 1, value: 0 }
+  { key: undefined, kind: 'Frostfire', label: 'Frostfire', turns: 1, value: 0 },
+  { key: '  ', kind: 'Burn', label: '  ', turns: 1, value: {} },
+  { key: ['opaque-key'], kind: [], label: { fixture: true }, turns: 1, value: -2 },
+  { key: 'Shield', kind: 'Shield', label: 'Shield', turns: 1, value: Number.POSITIVE_INFINITY }
 ]);
 const memberStateUnit = normalize(memberStatePayload);
 assert.deepEqual(memberStateUnit.effectMemberFieldObservations, [
@@ -153,6 +156,36 @@ assert.deepEqual(memberStateUnit.effectMemberFieldObservations, [
       label: 'nonempty_string',
       turns: 'number_positive',
       value: 'number_zero'
+    },
+    unmodeledMemberCount: 0
+  },
+  {
+    sourceFieldStates: {
+      key: 'empty_string',
+      kind: 'nonempty_string',
+      label: 'empty_string',
+      turns: 'number_positive',
+      value: 'empty_object'
+    },
+    unmodeledMemberCount: 0
+  },
+  {
+    sourceFieldStates: {
+      key: 'nonempty_array',
+      kind: 'empty_array',
+      label: 'nonempty_object',
+      turns: 'number_positive',
+      value: 'number_negative'
+    },
+    unmodeledMemberCount: 0
+  },
+  {
+    sourceFieldStates: {
+      key: 'nonempty_string',
+      kind: 'nonempty_string',
+      label: 'nonempty_string',
+      turns: 'number_positive',
+      value: 'non_finite_number'
     },
     unmodeledMemberCount: 0
   }

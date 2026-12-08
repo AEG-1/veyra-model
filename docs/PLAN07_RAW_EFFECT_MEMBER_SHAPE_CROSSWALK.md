@@ -42,7 +42,7 @@ These are independent per-side marginals, pooled over all roster slots. They do 
 
 Merged [PR #386](https://github.com/AEG-1/veyra-model/pull/386) adds `effectMemberFieldObservations` on the R244 current-client normalized roster. Its fixed `EFFECT_SOURCE_FIELDS` allowlist is `key`, `kind`, `label`, `turns`, and `value`. For each element in a nonempty effects array, the adapter records source-shape labels and an `unmodeledMemberCount`; it does not publish unknown member names or values.
 
-The adapter shape labels distinguish absent/undefined/null, empty/nonempty strings, numeric negative/zero/positive/non-finite, boolean true/false, empty/nonempty arrays, objects and malformed types. The [R244 regression](../tests/game-client-effects-field-state.cjs) covers missing/null/empty/nonempty containers; absent/null/empty/zero/false/wrong-type element fields; a redacted unmodeled member count; suppression of unknown names/values; and the invariant that diagnostic observations are not forwarded into native Engine roster input.
+The adapter shape labels distinguish absent/undefined/null, whitespace-trimmed empty/nonempty strings, numeric negative/zero/positive/non-finite, boolean true/false, empty/nonempty arrays, empty/nonempty objects and malformed types. The [R244 regression](../tests/game-client-effects-field-state.cjs) covers missing/null/empty/nonempty containers; absent/null/empty/zero/false/wrong-type element fields; a redacted unmodeled member count; suppression of unknown names/values; and the invariant that diagnostic observations are not forwarded into native Engine roster input.
 
 | Historical observation | R244 diagnostic relationship | Evidence status |
 |---|---|---|
