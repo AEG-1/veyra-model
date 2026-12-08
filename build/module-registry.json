@@ -518,8 +518,8 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 44002,
-      "sha256": "b34d25dee3712b2d7c7240f3f4392acc8d68119474d2c1c7dbadb48b2b8e5552"
+      "bytes": 46962,
+      "sha256": "e768efd26296f110bc4794ebafed929d6f972c3468c4a6edc5995ad1d82ee856"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
@@ -533,8 +533,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "oldId": "src/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 89059,
-      "sha256": "d03384ce83594b60b5bf92d9a241757d6d8406945c4d4d546bb01e100b25276a"
+      "bytes": 99789,
+      "sha256": "b158a0fcc4a3093b6f4c604e23c5d6ecdf04118cc660220496301768b6357f02"
     },
     {
       "id": "training/wpr/policy_win_features.js",
