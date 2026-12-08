@@ -442,9 +442,38 @@ function applyHeal(target, amount, { poisoned = target.poisonTurns > 0, source =
   const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + effective);
   return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp };
 }
-function applyLoggedHeal(target, { input, healed = null, source = 'logged-heal' }) {
-  if (input != null) return applyHeal(target, input, { source });
-  if (!(healed >= 0) || !Number.isFinite(healed)) throw new TypeError('Logged heal requires a finite non-negative amount');
+function applyLoggedHeal(target, options = {}) {
+  const failLoggedHealInput = (code, message) => {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+  };
+
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE',
+      'Logged heal requires an explicit input or already-applied healed amount');
+  }
+
+  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
+  const hasInput = owns('input');
+  const hasHealed = owns('healed');
+  if (hasInput && hasHealed) {
+    failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS',
+      'Logged heal must use exactly one input representation: input or healed');
+  }
+  if (!hasInput && !hasHealed) {
+    failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE',
+      'Logged heal requires exactly one explicit input or healed amount');
+  }
+
+  const { input, healed, source = 'logged-heal' } = options;
+  const amount = hasInput ? input : healed;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+    failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INVALID',
+      `Logged ${hasInput ? 'input' : 'already-applied healed'} amount must be a finite non-negative number`);
+  }
+
+  if (hasInput) return applyHeal(target, input, { source });
   if (!target.alive) return { source, input: healed, healed: 0, ignored: true };
   const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + healed);
   return { source, input: healed, healed: target.hp - before, hpBefore: before, hpAfter: target.hp, observedAppliedAmount: true };

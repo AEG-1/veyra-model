@@ -227,6 +227,106 @@ async function main() {
   assert.equal(loggedHeal.healed, 40);
   assert.equal(loggedHeal.observedAppliedAmount, true);
 
+  // The logged adapter has exactly one of two distinct representations:
+  // raw input re-applies current status reductions, while healed is already
+  // applied and must not be reduced a second time.
+  const loggedRawInputTarget = makeCombatant('logged-heal-raw-input', 'ally', { hp: 200 });
+  loggedRawInputTarget.poisonTurns = 1;
+  loggedRawInputTarget.miracleThreadHealCut = 1;
+  const loggedRawInput = api.effects.applyLoggedHeal(loggedRawInputTarget, {
+    input: 40,
+    source: 'synthetic-raw-logged-input'
+  });
+  assert.equal(loggedRawInput.input, 40);
+  assert.equal(loggedRawInput.healed, 10,
+    'raw input applies both current Poison and Miracle Thread reductions');
+  assert.equal(loggedRawInputTarget.hp, 210);
+
+  // With little remaining HP, the same raw-input reductions occur once before
+  // the HP cap; the result reports only the amount actually applied.
+  const cappedLoggedRawInputTarget = makeCombatant('logged-heal-raw-input-capped', 'ally', {
+    hp: 995,
+    maxHP: 1000
+  });
+  cappedLoggedRawInputTarget.poisonTurns = 1;
+  cappedLoggedRawInputTarget.miracleThreadHealCut = 1;
+  const cappedLoggedRawInput = api.effects.applyLoggedHeal(cappedLoggedRawInputTarget, {
+    input: 40,
+    source: 'synthetic-raw-logged-input-capped'
+  });
+  assert.equal(cappedLoggedRawInput.input, 40);
+  assert.equal(cappedLoggedRawInput.healed, 5,
+    'Poison and Miracle Thread reductions run once before the remaining HP cap');
+  assert.equal(cappedLoggedRawInput.hpBefore, 995);
+  assert.equal(cappedLoggedRawInput.hpAfter, 1000);
+  assert.equal(cappedLoggedRawInputTarget.hp, 1000);
+
+  const explicitZeroInputTarget = makeCombatant('logged-heal-zero-input', 'ally', { hp: 200 });
+  const explicitZeroInput = api.effects.applyLoggedHeal(explicitZeroInputTarget, { input: 0 });
+  assert.equal(explicitZeroInput.input, 0);
+  assert.equal(explicitZeroInput.healed, 0);
+  assert.equal(explicitZeroInputTarget.hp, 200);
+
+  const explicitZeroAppliedTarget = makeCombatant('logged-heal-zero-applied', 'ally', { hp: 200 });
+  const explicitZeroApplied = api.effects.applyLoggedHeal(explicitZeroAppliedTarget, { healed: 0 });
+  assert.equal(explicitZeroApplied.input, 0);
+  assert.equal(explicitZeroApplied.healed, 0);
+  assert.equal(explicitZeroApplied.observedAppliedAmount, true);
+  assert.equal(explicitZeroAppliedTarget.hp, 200);
+
+  const invalidLoggedHealInputs = [
+    [{}, 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'],
+    [{ source: 'no-representation' }, 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'],
+    [{ input: null }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ input: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
+    [{ input: 20, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 0, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: null, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: undefined, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 20, healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 20, healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS']
+  ];
+  for (const field of ['input', 'healed']) {
+    for (const value of [true, false, '20', -1, NaN, Infinity, -Infinity]) {
+      invalidLoggedHealInputs.push([{ [field]: value }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID']);
+    }
+  }
+  for (const invalidOptions of [null, [], 'not-an-options-object', 7]) {
+    const target = makeCombatant('invalid-logged-heal-options-' + String(invalidOptions), 'ally', { hp: 200 });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedHeal(target, invalidOptions),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'
+    );
+    assert.deepEqual(target, before, 'malformed option containers must fail before target mutation');
+  }
+  const inheritedOnlyTarget = makeCombatant('logged-heal-inherited-only', 'ally', { hp: 200 });
+  const inheritedOnlyBefore = structuredClone(inheritedOnlyTarget);
+  const inheritedOnlyOptions = Object.create({ input: 20 });
+  assert.throws(
+    () => api.effects.applyLoggedHeal(inheritedOnlyTarget, inheritedOnlyOptions),
+    error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'
+  );
+  assert.deepEqual(inheritedOnlyTarget, inheritedOnlyBefore,
+    'inherited fields do not satisfy the own-input contract');
+
+  for (const [input, code] of invalidLoggedHealInputs) {
+    const target = makeCombatant('invalid-logged-heal-' + code + '-' + Object.keys(input).join('-'), 'ally', {
+      hp: 200
+    });
+    target.poisonTurns = 1;
+    target.miracleThreadHealCut = 1;
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedHeal(target, input),
+      error => error.code === code
+    );
+    assert.deepEqual(target, before,
+      'incomplete/ambiguous/invalid logged heal representations must fail before target mutation');
+  }
+
   // The native Revive resolver uses a fixed 10% max-HP restoration and 10%
   // shield, with one recipient-owner-turn shield clock. Historical field names
   // remain candidates, not proven aliases to these outputs.
