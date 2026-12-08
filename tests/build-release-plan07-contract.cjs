@@ -93,6 +93,7 @@ try {
     product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: true },
     completion: { state: 'complete' },
     currentClientCapture: {
+      workflow: '.github/workflows/phase1-readonly-client-capture.yml',
       status: 'capture completed',
       verification: {
         status: 'verified',
@@ -111,6 +112,10 @@ try {
   assert.deepEqual(collectPlan07ReleaseBlockers(readyShape, { root: tempRoot }), []);
   assert.equal(isVerifiedCurrentClientCapture(readyShape.currentClientCapture), true,
     'a verified capture requires a recognized receipt schema, successful workflow run and receipt artifact');
+  assert.equal(isVerifiedCurrentClientCapture({
+    ...readyShape.currentClientCapture,
+    workflow: '.github/workflows/unreviewed-capture.yml'
+  }), false, 'a matching receipt shape from an unapproved workflow is not current-client capture proof');
 
   // Free-text status is never evidence of a completed capture, even when it
   // sounds positive. Blocked and partial statuses must remain release blockers.
