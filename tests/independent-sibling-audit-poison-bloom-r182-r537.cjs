@@ -19,7 +19,8 @@ assert.equal(R182.skills[SKILL].uniqueMatches,16);
 assert.deepEqual(R182.scope.pairRequirements,{before:0,consumedBeforeGain:0,after:25,max:100,actionKind:'attack'});
 assert.deepEqual(riders.skills[SKILL],{poisonAllEnemiesTurns:3});
 
-// Direct DOT helper boundary: Poison and Bleed owner-turn durations must be
+// Direct DOT helper boundary tests exercise the same exported effects module used by Engine.
+// Poison and Bleed owner-turn durations must be
 // positive integers, matching the native turn-preparation counter contract.
 // Invalid calls must not partially mutate the recipient.
 const effectApi=api.effects;
