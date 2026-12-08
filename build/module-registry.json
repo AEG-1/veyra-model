@@ -47,7 +47,7 @@
       "oldId": null,
       "type": "json",
       "bytes": 4013,
-      "sha256": "146dc0885028794bbe755871e439dce733e79f245e369dbbd80ce99d06b63242",
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
@@ -413,7 +413,7 @@
       "oldId": "src/strategic_counterfactual_runner_research173.js",
       "type": "js",
       "bytes": 194335,
-      "sha256": "15702574705946e3d5e3052b6b60459c940d23d0f0b640962e2bfa28607f2f6f"
+      "sha256": "273dfb8fe9493f6e8896c3874ba4f8259570a808f2a57afe678fd2a2b1cbd051"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual_research267.js",
@@ -519,7 +519,7 @@
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
       "bytes": 47100,
-      "sha256": "2ee842604859e1dd8ed7d7af25ec4584982e51868590a131d53657f2a4f1f6a8"
+      "sha256": "f063a11bec164742ad17ec368ded4f5ecb0d5a515f48fe4823adabb43ee22e06"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
