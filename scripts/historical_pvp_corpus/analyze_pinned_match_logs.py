@@ -24,6 +24,11 @@ try:
 except ImportError:  # direct script execution from the workflow CLI
     from summarize_viewer_permission_crosswalk import build_report as build_viewer_permission_report
 
+try:
+    from .summarize_raw_automation_control_crosswalk import build_report as build_raw_automation_control_report
+except ImportError:  # direct script execution from the workflow CLI
+    from summarize_raw_automation_control_crosswalk import build_report as build_raw_automation_control_report
+
 EXPECTED_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
 EXPECTED_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
 SOURCE_RUN_ID = 47816824681
@@ -732,6 +737,35 @@ def render_markdown(result: dict[str, Any]) -> str:
                 f"{str(row['canToggleAuto']).lower()} | {row['snapshots']:,} |"
             )
         lines.extend(["", "Raw viewer flags are observational counts, not authenticated identity or server permission.", ""])
+    automation = result.get("raw_automation_control_cross_tab")
+    if isinstance(automation, dict):
+        denominators = automation.get("denominators", {})
+        lines.extend([
+            "",
+            "## Raw match automation settings vs viewer controls",
+            "",
+            f"- Raw snapshot rows: {denominators.get('allRawSnapshots', 0):,}",
+            f"- Player-perspective rows: {denominators.get('playerPerspectiveSnapshots', 0):,}",
+            f"- Spectator-perspective rows: {denominators.get('spectatorPerspectiveSnapshots', 0):,}",
+            "",
+            "| Perspective | Side | Leader | Can act | Can toggle | Auto play | Party auto | Fast enemy | Solo mode shape | Caravan auto state | Fully player controlled | Snapshots |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|",
+        ])
+        for row in automation.get("crossTab", []):
+            lines.append(
+                f"| {row['perspective']} | {row['viewerSide']} | "
+                f"{str(row['isPartyLeader']).lower()} | {str(row['canAct']).lower()} | "
+                f"{str(row['canToggleAuto']).lower()} | {str(row['autoPlay']).lower()} | "
+                f"{str(row['partyAutoPlay']).lower()} | {str(row['fastEnemyTurns']).lower()} | "
+                f"{row['soloControlModeState']} | {row['caravanAutoPlayState']} | "
+                f"{str(row['fullyPlayerControlled']).lower()} | {row['snapshots']:,} |"
+            )
+        lines.extend([
+            "",
+            "Match-level settings are state observations, not evidence that the snapshot viewer set or controls them. "
+            "Missing caravan autoplay remains distinct from explicit false; solo-control mode values are withheld.",
+            "",
+        ])
     lines.extend(["## Numeric transition buckets", ""])
     for metric, values in result["numeric_state_transitions"].items():
         lines.append(f"### {metric}")
@@ -758,6 +792,7 @@ def analyze_artifact(artifact_dir: Path) -> dict[str, Any]:
     )
     result["source"]["artifact_manifest_sha256"] = EXPECTED_MANIFEST_SHA256
     result["viewer_permission_cross_tab"] = build_viewer_permission_report(artifact_dir, artifact_dir)
+    result["raw_automation_control_cross_tab"] = build_raw_automation_control_report(artifact_dir)
     return result
 
 
