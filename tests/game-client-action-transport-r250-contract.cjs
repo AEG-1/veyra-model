@@ -518,6 +518,47 @@ async function main() {
   assert.equal(unknownClear.reconciliationBlocked, false);
   assert.equal(ledger.blockStatus('7001', 5), null);
 
+  // The submit gate must reconcile against this exact response's match/cursor
+  // before treating a later turn as eligible. A poller-side call is not enough:
+  // direct one-turn transport callers must receive the same fail-closed gate.
+  const guardedLedger = R459.createSubmissionLedgerR459();
+  guardedLedger.markUnknown('7001', 4, 12);
+  const sameTurnEligibility = guardedLedger.submissionEligibility('7001', 4, completeReconciliationEvidence);
+  assert.equal(sameTurnEligibility.allowed, false);
+  assert.equal(sameTurnEligibility.status, 'outcome_unknown_requires_fresh_state',
+    'a duplicate on the originating turn stays blocked even with matching cursor evidence');
+
+  const missingEvidence = guardedLedger.submissionEligibility('7001', 5, null);
+  assert.equal(missingEvidence.allowed, false);
+  assert.equal(missingEvidence.status, 'fresh_contiguous_match_bound_cursor_evidence_required',
+    'turn advancement without exact fresh evidence must remain blocked');
+
+  const crossMatchEvidence = guardedLedger.submissionEligibility('7001', 5, {
+    ...completeReconciliationEvidence, matchId: '7002'
+  });
+  assert.equal(crossMatchEvidence.allowed, false);
+  assert.equal(crossMatchEvidence.status, 'fresh_contiguous_match_bound_cursor_evidence_required');
+
+  const wrongCursorEvidence = guardedLedger.submissionEligibility('7001', 5, {
+    ...completeReconciliationEvidence,
+    cursor: { ...completeReconciliationEvidence.cursor, sinceLogId: 11 }
+  });
+  assert.equal(wrongCursorEvidence.allowed, false);
+  assert.equal(wrongCursorEvidence.status, 'fresh_contiguous_match_bound_cursor_evidence_required');
+
+  const gappedEvidence = guardedLedger.submissionEligibility('7001', 5, {
+    ...completeReconciliationEvidence,
+    cursor: { ...completeReconciliationEvidence.cursor, status: 'response_batch_has_cursor_gaps' }
+  });
+  assert.equal(gappedEvidence.allowed, false);
+  assert.equal(gappedEvidence.status, 'fresh_contiguous_match_bound_cursor_evidence_required');
+
+  const matchingEvidence = guardedLedger.submissionEligibility('7001', 5, completeReconciliationEvidence);
+  assert.equal(matchingEvidence.allowed, true);
+  assert.equal(matchingEvidence.status, null);
+  assert.equal(matchingEvidence.clearedUnknownOutcome, true);
+  assert.equal(guardedLedger.blockStatus('7001', 5), null);
+
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
   const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
