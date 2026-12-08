@@ -269,6 +269,25 @@ async function main() {
       invalidLoggedHealInputs.push([{ [field]: value }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID']);
     }
   }
+  for (const invalidOptions of [null, [], 'not-an-options-object', 7]) {
+    const target = makeCombatant('invalid-logged-heal-options-' + String(invalidOptions), 'ally', { hp: 200 });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedHeal(target, invalidOptions),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'
+    );
+    assert.deepEqual(target, before, 'malformed option containers must fail before target mutation');
+  }
+  const inheritedOnlyTarget = makeCombatant('logged-heal-inherited-only', 'ally', { hp: 200 });
+  const inheritedOnlyBefore = structuredClone(inheritedOnlyTarget);
+  const inheritedOnlyOptions = Object.create({ input: 20 });
+  assert.throws(
+    () => api.effects.applyLoggedHeal(inheritedOnlyTarget, inheritedOnlyOptions),
+    error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'
+  );
+  assert.deepEqual(inheritedOnlyTarget, inheritedOnlyBefore,
+    'inherited fields do not satisfy the own-input contract');
+
   for (const [input, code] of invalidLoggedHealInputs) {
     const target = makeCombatant('invalid-logged-heal-' + code + '-' + Object.keys(input).join('-'), 'ally', {
       hp: 200
