@@ -129,6 +129,19 @@ assert.throws(
   'attack projection rejects a noncanonical actor side instead of silently coercing it'
 );
 
+const invalidTargetAttackPayload = makePayload([{
+  id: 1,
+  details: {
+    ...attackDetails,
+    target: { ...attackDetails.target, side: 'spectator' }
+  }
+}]);
+assert.throws(
+  () => extractLiveCombatStatObservationsResearch246(invalidTargetAttackPayload),
+  error => error && error.code === 'R246_ATTACK_SIDE_INVALID',
+  'attack projection independently rejects a noncanonical target side'
+);
+
 // Missing actor/target/skill objects are acceptable only as generic event
 // context; they do not produce a typed attack observation.
 const sparseStatusPayload = makePayload([{
