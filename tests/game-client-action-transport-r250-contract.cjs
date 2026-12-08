@@ -963,7 +963,43 @@ async function main() {
   // descriptor binding. A page adapter may provide roster context, but cannot
   // substitute stale/mismatched root identity or skill metadata.
   let observedProviderContext = null;
+  // These are the 21 leaf members observed under d.state.me.skills[] in
+  // accepted raw artifact 16198699041. The fixture values are synthetic and
+  // used only to assert R244/R420 field preservation, not source semantics.
+  const observedRawViewerSkillMembers = [
+    'advanced_class_id', 'advanced_effect_json', 'advanced_effect_key',
+    'advanced_skill_id', 'cost', 'cost_base', 'cost_multiplier', 'cost_scaled',
+    'damage_mult', 'effect_id', 'flat_bonus', 'free_token_chance', 'icon',
+    'id', 'name', 'rate', 'requires_full_resource', 'resource_cost',
+    'skill_numeric_id', 'target', 'type'
+  ].sort();
+  const richViewerSkill = {
+    id: 'live-skill-0',
+    name: 'Slash',
+    target: 'enemy',
+    cost: 4,
+    resource_cost: 0,
+    requires_full_resource: 0,
+    advanced_skill_id: 8,
+    advanced_class_id: 7,
+    advanced_effect_json: '{"fixture":"synthetic-only"}',
+    advanced_effect_key: 'fixture-effect-key',
+    cost_base: 4,
+    cost_multiplier: 1,
+    cost_scaled: 4,
+    damage_mult: 2,
+    effect_id: 0,
+    flat_bonus: 0,
+    free_token_chance: 0,
+    icon: 'fixture-icon',
+    rate: 0,
+    skill_numeric_id: -1,
+    type: 'atk'
+  };
+  assert.deepEqual(Object.keys(richViewerSkill).sort(), observedRawViewerSkillMembers,
+    'the fixture accounts for each of the 21 observed viewer-skill members exactly once');
   const positiveContextState = battlePayload({ last_log_id: 12, new_logs: [] });
+  positiveContextState.me.skills = [richViewerSkill];
   await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
     payload: positiveContextState,
     pageUserId: 'u-1',
@@ -1007,6 +1043,33 @@ async function main() {
   assert.equal(resolvedDescriptor.descriptor.id, 'live-skill-0');
   assert.equal(resolvedDescriptor.descriptor.targetType, 'enemy');
   assert.equal(resolvedDescriptor.descriptor.descriptorMetadata.rawDescriptor.name, 'Slash');
+  const boundSkill = resolvedDescriptor.descriptor;
+  const boundMetadata = boundSkill.descriptorMetadata;
+  assert.deepEqual(boundMetadata.sourceFieldsPresent, observedRawViewerSkillMembers,
+    'R420 records the complete set of observed descriptor members without silently dropping keys');
+  assert.deepEqual(boundMetadata.rawDescriptor, richViewerSkill,
+    'the current-viewer binding retains the exact rich descriptor JSON');
+  assert.equal(boundSkill.targetType, 'enemy');
+  assert.equal(boundSkill.tokenCost, 4);
+  assert.equal(boundSkill.resourceCost, 0);
+  assert.equal(boundSkill.requiresFullResource, false);
+  assert.equal(boundMetadata.skillNumericId, -1);
+  assert.equal(boundMetadata.descriptorType, 'atk');
+  assert.equal(boundMetadata.effectId, 0);
+  assert.equal(boundMetadata.rate, 0);
+  assert.equal(boundMetadata.flatBonus, 0);
+  assert.equal(boundMetadata.costBase, 4);
+  assert.equal(boundMetadata.costScaled, 4);
+  assert.equal(boundMetadata.costMultiplier, 1);
+  assert.equal(boundMetadata.freeTokenChance, 0);
+  assert.equal(boundMetadata.advancedSkillId, 8);
+  assert.equal(boundMetadata.advancedClassId, 7);
+  assert.equal(boundMetadata.advancedEffectKey, 'fixture-effect-key');
+  assert.equal(boundMetadata.advancedEffectJson, richViewerSkill.advanced_effect_json);
+  assert.equal(boundMetadata.damageMultiplier, 2);
+  assert.equal(boundMetadata.icon, 'fixture-icon');
+  // Metadata-only fields remain observations: this contract test does not use
+  // any of them to change resource gates, costs, target rules or action legality.
   assert.equal(observedProviderContext.currentViewerSkillDescriptorBinding.identity.lastLogId, 12);
   assert.notEqual(observedProviderContext.currentViewerSkillDescriptorBinding.schema, 'stale-page-value',
     'page-supplied descriptor bindings are replaced by the exact current-response binding');
