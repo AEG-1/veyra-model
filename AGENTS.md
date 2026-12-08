@@ -9,6 +9,8 @@ Start or resume here. The repository is the durable project context; private cha
 - Current ownership, contributor availability and task focus are live GitHub state. Derive them from #148 and the relevant current issue/PR, branch head and published artifacts. Do not rely on a username-to-job mapping, a previous chat, or a stale assignment in a prompt.
 - At startup, read this file and the governing Plan, then inspect the current dispatch entry and only the task's relevant files, changed paths, checks and outputs. Avoid rereading unrelated comment history or auditing every branch on every continuation.
 
+- Tech lead can start a new dispatch queue to replace 148 if previous becomes too cluttered.
+
 ## Roles and collaboration
 
 - The Tech Lead coordinates priorities/interfaces, removes bottlenecks, reviews and integrates, and may implement directly. The lead is a force multiplier—not a task-start, assignment, context-recovery or per-commit approval gate.
