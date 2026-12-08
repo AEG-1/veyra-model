@@ -309,3 +309,246 @@ assert.throws(() => {
   cluster.roots[0].receipt.legalActions[0].targetId = 'tampered-target';
 }, TypeError);
 assert.equal(cluster.clusterReceiptSha256, frozenClusterDigest);
+
+
+// Plan 07 WPR: calibration training roots are a second independent leakage
+// boundary, and metric reports remain descriptive until pilot thresholds are
+// preregistered and frozen.
+const path = require('node:path');
+// The learning pipeline imports native Node modules through its host-provided loader.
+global.__nativeRequire = require;
+global.nativeRequire = require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+const WprLearning = require('../training/pipeline/engine_selfplay_learning.js');
+const WprPipeline = require('../training/pipeline/engine_learning_pipeline.js');
+
+const wprPolicy = {
+  id: 'plan07-wpr-calibration-boundary',
+  version: '1.0.0',
+  configSha256: 'a'.repeat(64)
+};
+function makeWprRollouts(prefix, clusterCount, count) {
+  return Array.from({ length: count }, (_, index) => {
+    const features = { pressure: ((index * 7) % 19) / 18 };
+    const initialStateSnapshot = { prefix, index, seed: index * 13 + 7 };
+    return {
+      provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
+      complete: true,
+      terminal: true,
+      outcome: index % 4 === 0 || index % 4 === 2 ? 'ally' : 'enemy',
+      policyVersion: wprPolicy.version,
+      policyId: wprPolicy.id,
+      policyConfigSha256: wprPolicy.configSha256,
+      simulatorVersion: 'plan07-sim-v1',
+      deterministicNoLuck: true,
+      initialStateCluster: `${prefix}:cluster:${Math.floor(index / Math.ceil(count / clusterCount))}`,
+      initialStateSha256: WprLearning.digest(initialStateSnapshot),
+      initialStateSnapshot,
+      features,
+      stateFeaturesSha256: WprLearning.digest(features)
+    };
+  });
+}
+const wprTrainingRollouts = makeWprRollouts('wpr-train', 6, 36);
+const wprModel = WprLearning.trainWpr({
+  rollouts: wprTrainingRollouts, featureNames: ['pressure'],
+  policyVersion: wprPolicy.version, policyId: wprPolicy.id,
+  policyConfigSha256: wprPolicy.configSha256, epochs: 100
+});
+function makeCalibration(trainingClusters, trainingInitialStateHashes = ['b'.repeat(64), 'c'.repeat(64)]) {
+  const body = {
+    kind: 'cluster_cross_fitted_identity_fallback',
+    version: 1,
+    foldCount: 2,
+    trainingClusters,
+    trainingInitialStateHashes,
+    trainingRootIdentities: trainingClusters.map((cluster, index) => ({
+      cluster, initialStateSha256: trainingInitialStateHashes[index]
+    })),
+    outOfFoldCount: 36,
+    outOfFoldSha256: WprLearning.digest({ fixture: 'cross-fitted-out-of-fold' }),
+    fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
+  };
+  return { ...body, calibrationSha256: WprLearning.digest(body) };
+}
+const wprEvaluationRollouts = makeWprRollouts('wpr-eval', 4, 40);
+
+const splitRootHashRollouts = makeWprRollouts('wpr-crossfold-duplicate', 10, 30);
+splitRootHashRollouts[1] = {
+  ...splitRootHashRollouts[1],
+  initialStateCluster: 'wpr-crossfold-duplicate:cluster:1',
+  initialStateSha256: splitRootHashRollouts[0].initialStateSha256
+};
+assert.throws(
+  () => WprPipeline.fitCrossFittedWprCalibration({
+    rollouts: splitRootHashRollouts,
+    featureNames: ['pressure'],
+    policy: wprPolicy
+  }),
+  error => error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH'
+);
+
+const disjointCalibration = makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']);
+assert.equal(WprPipeline.validateWprCalibrationArtifact(disjointCalibration), true);
+
+const wprReport = WprPipeline.evaluateCalibratedWpr({
+  model: wprModel, calibration: disjointCalibration, rollouts: wprEvaluationRollouts
+});
+assert.equal(wprReport.metricBasis,
+  'engine_self_play_terminal_outcomes_with_cluster_cross_fitted_identity_fallback_calibration');
+assert.equal(wprReport.rawMetrics.count, 40);
+assert.equal(wprReport.calibratedMetrics.count, 40);
+assert.equal(wprReport.rawMetrics.positives + wprReport.rawMetrics.negatives, 40);
+assert.equal(wprReport.calibratedMetrics.positives + wprReport.calibratedMetrics.negatives, 40);
+for (const key of [
+  'logLoss', 'brier', 'brierSkillScore', 'rocAuc', 'averagePrecision',
+  'averagePrecisionSkill', 'eceFixed20', 'eceFixed50', 'eceAdaptive20', 'eceAdaptive50'
+]) {
+  assert.equal(Number.isFinite(wprReport.rawMetrics[key]), true, 'raw metric ' + key);
+  assert.equal(Number.isFinite(wprReport.calibratedMetrics[key]), true, 'calibrated metric ' + key);
+}
+assert.equal(wprReport.rawMetrics.reliabilityFixed20.length, 20);
+assert.equal(wprReport.rawMetrics.reliabilityFixed50.length, 50);
+assert.equal(wprReport.rawMetrics.reliabilityAdaptive20.every(bin => bin.tiesPreserved), true);
+assert.equal(wprReport.rawMetrics.reliabilityAdaptive50.every(bin => bin.tiesPreserved), true);
+assert.equal(wprReport.rawMetrics.calibrationFitConverged, true);
+assert.equal(wprReport.calibratedMetrics.calibrationFitConverged, true);
+for (const metricSummary of [wprReport.rawMetrics, wprReport.calibratedMetrics]) {
+  const uncertainty = metricSummary.uncertainty;
+  assert.equal(uncertainty.method, 'deterministic_initial_state_cluster_bootstrap_percentile_v1');
+  assert.equal(uncertainty.status, 'low_cluster_count');
+  assert.equal(uncertainty.confidenceLevel, 0.95);
+  assert.equal(uncertainty.requestedReplicates, 200);
+  assert.equal(uncertainty.validReplicates, 200);
+  assert.equal(uncertainty.independentRootClusterCount, 4);
+  assert.equal(uncertainty.samplingUnit, 'initialStateCluster');
+  for (const key of ['brier', 'logLoss', 'rocAuc', 'averagePrecision', 'eceFixed20', 'eceAdaptive20']) {
+    assert.equal(Number.isFinite(uncertainty.intervals[key].lower), true, key + ' lower CI');
+    assert.equal(Number.isFinite(uncertainty.intervals[key].upper), true, key + ' upper CI');
+    assert.equal(uncertainty.intervals[key].lower <= uncertainty.intervals[key].upper, true, key + ' CI order');
+  }
+}
+
+const shuffledWprReport = WprPipeline.evaluateCalibratedWpr({
+  model: wprModel, calibration: disjointCalibration,
+  rollouts: wprEvaluationRollouts.slice().reverse()
+});
+assert.equal(shuffledWprReport.rawMetrics.eceAdaptive20, wprReport.rawMetrics.eceAdaptive20);
+assert.equal(shuffledWprReport.rawMetrics.eceAdaptive50, wprReport.rawMetrics.eceAdaptive50);
+assert.equal(shuffledWprReport.rawMetrics.averagePrecision, wprReport.rawMetrics.averagePrecision);
+assert.deepEqual(shuffledWprReport.rawMetrics.uncertainty, wprReport.rawMetrics.uncertainty);
+assert.deepEqual(shuffledWprReport.calibratedMetrics.uncertainty, wprReport.calibratedMetrics.uncertainty);
+
+const overlappingCalibration = makeCalibration([
+  'wpr-calibration:root:0', 'wpr-eval:cluster:0'
+]);
+assert.throws(
+  () => WprPipeline.evaluateCalibratedWpr({
+    model: wprModel, calibration: overlappingCalibration, rollouts: wprEvaluationRollouts
+  }),
+  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.details?.overlapClusterCount === 1
+);
+assert.throws(
+  () => WprPipeline.validateWprCalibrationArtifact(makeCalibration([
+    'wpr-calibration:duplicate', 'wpr-calibration:duplicate'
+  ])),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+);
+
+const exactRootOverlap = makeCalibration(
+  ['wpr-calibration:root:0', 'wpr-calibration:root:1'],
+  [wprEvaluationRollouts[0].initialStateSha256, 'c'.repeat(64)]
+);
+assert.throws(
+  () => WprPipeline.evaluateCalibratedWpr({
+    model: wprModel, calibration: exactRootOverlap, rollouts: wprEvaluationRollouts
+  }),
+  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.details?.overlapRootHashCount === 1
+);
+assert.throws(
+  () => WprPipeline.validateWprCalibrationArtifact(makeCalibration(
+    ['wpr-calibration:root:0', 'wpr-calibration:root:1'],
+    ['c'.repeat(64), 'c'.repeat(64)]
+  )),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+);
+
+
+assert.throws(
+  () => WprPipeline.validateWprCalibrationArtifact({
+    ...makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']),
+    trainingRootIdentities: [
+      { cluster: 'wpr-calibration:root:0', initialStateSha256: 'd'.repeat(64) },
+      { cluster: 'wpr-calibration:root:1', initialStateSha256: 'd'.repeat(64) }
+    ],
+    trainingInitialStateHashes: ['d'.repeat(64)],
+    calibrationSha256: (() => {
+      const { calibrationSha256, ...body } = makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']);
+      const altered = {
+        ...body,
+        trainingRootIdentities: [
+          { cluster: 'wpr-calibration:root:0', initialStateSha256: 'd'.repeat(64) },
+          { cluster: 'wpr-calibration:root:1', initialStateSha256: 'd'.repeat(64) }
+        ],
+        trainingInitialStateHashes: ['d'.repeat(64)]
+      };
+      return WprLearning.digest(altered);
+    })()
+  }),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+);
+
+const assessment = WprPipeline.buildPlan07WprCalibrationAssessment(wprReport);
+assert.equal(assessment.status, 'descriptive_only');
+assert.equal(assessment.qualificationDecision, 'not_assessed');
+assert.equal(assessment.thresholdsFrozen, false);
+assert.equal(assessment.thresholdSource, 'pilot_evidence_required');
+assert.equal(assessment.outcomeCount, 40);
+assert.equal(assessment.independentRootClusterCount, 4);
+assert.equal(assessment.outcomeEligibleInitialStateClusterCount, 4);
+assert.equal(assessment.allRolloutInitialStateClusterCount, 4);
+
+// A separate fifth root contains only a draw. It belongs in the all-rollout
+// denominator but cannot inflate the independent cluster count for binary
+// outcome metrics or their cluster bootstrap.
+const drawOnlyInitialStateSnapshot = {
+  ...wprEvaluationRollouts[0].initialStateSnapshot,
+  prefix: 'wpr-eval-draw-only',
+  index: 0,
+  seed: 99173
+};
+const drawOnlyEvaluationRollout = {
+  ...wprEvaluationRollouts[0],
+  outcome: 'draw',
+  initialStateCluster: 'wpr-eval:draw-only-cluster',
+  initialStateSha256: WprLearning.digest(drawOnlyInitialStateSnapshot),
+  initialStateSnapshot: drawOnlyInitialStateSnapshot
+};
+const drawOnlyClusterReport = WprPipeline.evaluateCalibratedWpr({
+  model: wprModel,
+  calibration: disjointCalibration,
+  rollouts: [...wprEvaluationRollouts, drawOnlyEvaluationRollout]
+});
+assert.equal(drawOnlyClusterReport.count, 40);
+assert.equal(drawOnlyClusterReport.initialStateClusterCount, 5);
+assert.equal(drawOnlyClusterReport.outcomeEligibleInitialStateClusterCount, 4);
+assert.equal(drawOnlyClusterReport.rawMetrics.count, 40);
+assert.equal(drawOnlyClusterReport.calibratedMetrics.count, 40);
+assert.equal(drawOnlyClusterReport.rawMetrics.uncertainty.independentRootClusterCount, 4);
+assert.equal(drawOnlyClusterReport.calibratedMetrics.uncertainty.independentRootClusterCount, 4);
+const drawOnlyAssessment = WprPipeline.buildPlan07WprCalibrationAssessment(drawOnlyClusterReport);
+assert.equal(drawOnlyAssessment.outcomeCount, 40);
+assert.equal(drawOnlyAssessment.independentRootClusterCount, 4);
+assert.equal(drawOnlyAssessment.outcomeEligibleInitialStateClusterCount, 4);
+assert.equal(drawOnlyAssessment.allRolloutInitialStateClusterCount, 5);
+
+// The assessment rejects a missing or contradictory outcome-cluster denominator.
+assert.throws(
+  () => WprPipeline.buildPlan07WprCalibrationAssessment({
+    ...drawOnlyClusterReport,
+    outcomeEligibleInitialStateClusterCount: 6
+  }),
+  error => error.code === 'PLAN07_WPR_ASSESSMENT_INPUT_INVALID'
+);
+
+console.log('Plan 07 WPR regressions passed: calibration-root leakage blocked; raw/calibrated proper scores, skills, discrimination, fixed/adaptive reliability and calibration fit reported descriptively; draw-only roots remain excluded from outcome-eligible cluster denominators; pilot thresholds remain unfrozen');
