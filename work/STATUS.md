@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `22651639ed55e6bb5fc02db16c5af04e5dde0d09`  
+**Snapshot base:** `main` at `cf306ebc52a0e6bfa8690184db302f915337e151`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -32,6 +32,9 @@
 - [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
 - [PR #286](https://github.com/AEG-1/veyra-model/pull/286) integrated the R244 roster-effects field-state correction as `22651639ed55e6bb5fc02db16c5af04e5dde0d09`: missing, explicit null, empty array, nonempty array and malformed top-level wire types are now distinct additive observations. The existing display projection and Engine effect semantics are unchanged.
 - [PR #287](https://github.com/AEG-1/veyra-model/pull/287) integrated the historical turn-FX, raw roster-effect/badge, match-badge and nested event-context crosswalk as `436a57a57c7a1ba8f4602847322d7d0400b3458c`. Its row/occurrence denominators remain separate; no historical effect identity, actor join, expiry clock or Engine parity is inferred.
+- [PR #289](https://github.com/AEG-1/veyra-model/pull/289) integrated the digest-pinned target/result crosswalk as `62aa5c6182baf67c7c696b37f3c74b703a96fdbf`. It preserves four match version/mode cohorts, player/spectator winner-side context, target candidate paths, explicit-null target level and aggregate damage; no result/target semantic mapping or event attribution is inferred.
+- [PR #290](https://github.com/AEG-1/veyra-model/pull/290) integrated the R244 same-response account-identity guard as `eb9985a8bf7bc513a4447473e5fb6b9dfb2155d4`: a matching turn owner cannot make a state viewer-eligible when `me.user_id` differs from page `USER_ID`. Exact Engine run [#47998191183](https://github.com/AEG-1/veyra-model/actions/runs/47998191183) passed source integrity, deterministic builds, output checksums/syntax, smoke/equivalence and fail-closed release validation.
+- [PR #293](https://github.com/AEG-1/veyra-model/pull/293) integrated the 43-path R246 attack/defense/exchange observation classification as `cf306ebc52a0e6bfa8690184db302f915337e151`. Exact R246 projection is now regression-tested, with independent broad Engine arithmetic tests; historical field-to-equation parity remains unverified. Engine run [#47998691027](https://github.com/AEG-1/veyra-model/actions/runs/47998691027) and lineage verifier run [#47998691035](https://github.com/AEG-1/veyra-model/actions/runs/47998691035) passed their applicable gates.
 - Exact-head Engine validation [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation for the R244 field-state increment. The maintained source and generated-output pins now match the checked-in artifacts.
 
 ### Current-client capture boundary
@@ -49,4 +52,4 @@ The privacy receipt continues to prohibit public raw-Parquet release while allow
 - **Historical WPR readiness:** [#272](https://github.com/AEG-1/veyra-model/issues/272), assigned to Dusk. Current evidence remains no-fit and no qualification; candidate session grouping does not establish shared-root ancestry.
 - **Shared Actions/data reliability:** [#254](https://github.com/AEG-1/veyra-model/issues/254) is complete. The full match/log and WPR aggregate analysis ran within the existing 15-minute job cap; no partition/reducer redesign was needed.
 
-Ownership and next unfulfilled work remain live in #148 and the canonical issues. No production submission or autonomous live action is authorized; the production release lock remains in place.
+- **Browser host integration:** [PR #294](https://github.com/AEG-1/veyra-model/pull/294) extracts the shared current-viewer seven-gate provider into a browser-portable module, makes the shadow host own that provider on explicit Start, and rejects page-supplied legal-provider overrides. Exact-head Engine run [#47998820708](https://github.com/AEG-1/veyra-model/actions/runs/47998820708) passed preflight, all 75 registered source modules, deterministic builds, output checksum/syntax, full smoke/equivalence and fail-closed release validation; independent review is requested. This remains an offline integration increment, not an installable userscript or current-client page adapter.
