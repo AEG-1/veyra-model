@@ -128,7 +128,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamMode = false,
-  expectedStatus = 'not_ready', seedSyntheticProfile = true }) {
+  expectedStatus = 'not_ready', expectedEligibilityReason = null, seedSyntheticProfile = true }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
@@ -330,6 +330,10 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
       'mismatched account/side never reaches candidate generation');
     assert.equal(installed.getStatus().lastResult?.submission, undefined,
       'a rejected account/side pin returns before an action submission result exists');
+    if (expectedEligibilityReason) {
+      assert.ok(installed.getStatus().lastResult?.eligibilityReasons?.includes(expectedEligibilityReason),
+        'the rejection is the intended strict identity reason; status=' + JSON.stringify(installed.getStatus()));
+    }
   }
   assert.equal(installed.getStatus().requestSent, false);
   assert.equal(fetchCalls.some(call => {
@@ -434,6 +438,25 @@ async function main() {
   });
   assert.equal(wrongNumericAccount.prompts.length, 2);
 
+  const maximumSafeNumericAccount = await runScenario({
+    meUserId: Number.MAX_SAFE_INTEGER,
+    turnUserId: Number.MAX_SAFE_INTEGER,
+    turnSide: 'ally',
+    promptValues: [String(Number.MAX_SAFE_INTEGER), 'ally'],
+    expectedStatus: 'shadow_only'
+  });
+  assert.ok(maximumSafeNumericAccount.enginePageUserIdTypes.includes('number'),
+    'the maximum safe integer account ID is restored as a number');
+
+  const unsafeNumericAccount = await runScenario({
+    meUserId: 9007199254740992,
+    turnUserId: 9007199254740992,
+    turnSide: 'ally',
+    promptValues: ['9007199254740992', 'ally'],
+    expectedEligibilityReason: 'not_viewer_user_turn_strict_identity'
+  });
+  assert.equal(unsafeNumericAccount.prompts.length, 2);
+
   const nonCanonicalNumericAccount = await runScenario({
     meUserId: 42,
     turnUserId: 42,
@@ -473,7 +496,7 @@ async function main() {
   });
   assert.equal(positiveMatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: positive synthetic solo, 5v5 team and numeric-account R455 decisions, wrong/noncanonical numeric identity gates, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: positive synthetic solo, 5v5 team, numeric-account and max-safe-integer R455 decisions, wrong/noncanonical/unsafe numeric identity gates, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
