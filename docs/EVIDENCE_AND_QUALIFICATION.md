@@ -44,6 +44,6 @@ Privacy scan [#47885025626](https://github.com/AEG-1/veyra-model/actions/runs/47
 ## Current status
 
 - Data dissection, current-client capture and parallel Actions orchestration run independently.
-- No successor evaluation thresholds, WPR fitting/calibration or model qualification are claimed.
+- Plan 07 defines separate decision-policy, WPR and integrated-quality measures. Pilot-derived confirmatory thresholds are not yet preregistered; no WPR fitting/calibration or model qualification is claimed.
 - Old Plan 06 receipts keep their historical definitions.
 - Live gameplay action submission and production activation remain separate runtime/release decisions.

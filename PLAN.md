@@ -154,19 +154,31 @@ Keep adapters, state, rules/mechanics, candidate generation, simulation/forecast
 
 **Exit for Stage C:** the browser decision kernel can process representative real-source-shaped states, build only supported candidates, produce reproducible rankings, abstain safely, and pass actor/turn/target/cost/unknownness/regression tests. Synthetic behavior is clearly labeled and never described as live verification.
 
-### Stage D — Deliver and validate WPR and decision quality
+### Stage D — Validate decision quality and WPR
 
-WPR is essential, not optional polish. Treat outcome prediction and action selection as related but separately measured capabilities.
+WPR is essential. Evaluate three separate outcomes: action-selection quality (the decision policy, historically called Strategic Move), WPR predictive quality, and improvement from the integrated decision path. Passing one does not imply the others.
 
-- Establish the target population, match modes, class coverage, outcome definition and observation limitations.
-- Establish pilot variance and a reproducible baseline before choosing confirmatory thresholds.
-- Prevent leakage across actor, match and shared-root ancestry. Use disjoint development, calibration/validation and untouched confirmatory evaluation data.
-- Compare raw and calibrated WPR using Brier score, log loss, calibration intercept/slope, reliability diagrams and discrimination. Report sample sizes, denominators, uncertainty and relevant mode/class slices.
-- Measure action selection separately using decision/match outcome uplift against strong reproducible baselines on the same scope. Historical human choices are not optimal labels.
-- Freeze the confirmatory protocol and thresholds before looking at confirmatory results. Do not weaken thresholds after seeing outcomes.
-- Track confidence and abstention. A probability is not authoritative when the state/evidence is outside the validated domain.
+**Action selection**
+- Scope results to supported modes, classes and action families. Each scored root must contain the complete legal candidate set available from the controlled actor's verified inventory and supported rules. Unknown or incomplete domains fail closed and do not qualify.
+- On untouched decision roots, measure top-choice agreement, pairwise ranking, NDCG@k and normalized regret (mean, p95, p99 and worst case) against independently converged references. Where utility-based reference scoring is used, require two independently implemented evaluators. Report legal-candidate coverage and illegal selections separately.
+- Compare the policy with named, reproducible baselines on equivalent roots. Historical human actions and winners are not optimal-action labels.
 
-**Exit for Stage D:** reproducible WPR fitting/calibration pipeline, leak-safe evaluation, named baselines, a preregistered protocol, results on untouched evaluation data and explicit limits by mode/class/population. No claim of state-of-the-art or global qualification without comparable evidence.
+**WPR**
+- Define the predicted outcome, prediction time, target population, supported scope and treatment of draws/non-binary outcomes.
+- Keep development, model selection, calibration and untouched confirmation data separate by actor, match and shared-root ancestry. Preserve natural prevalence.
+- Report raw and calibrated Brier score/skill, log loss/skill, fixed and adaptive ECE (declared bins), calibration slope/intercept, reliability diagrams and appropriate discrimination metrics (ROC-AUC and precision-recall where meaningful). Include denominators, sample counts, exclusions, uncertainty and supported mode/class slices.
+- Track confidence and abstention. Do not present WPR as reliable outside its validated scope.
+
+**Integrated decision and match quality**
+- Compare the actual integrated decision path with named, reproducible baselines on matched supported roots or starting states, using comparable information, rules and compute.
+- Report win/draw/loss and relevant tactical outcomes with denominators, uncertainty and subgroup results. Require a practically meaningful improvement fixed before confirmation, with no material supported-scope regression or safety/reliability trade-off.
+- Keep simulator results separate from observed-game results; synthetic performance is not live-match verification.
+
+**Qualification**
+- Set sample floors and every acceptance threshold across decision-policy, WPR, integrated outcomes and subgroup checks at the most demanding level pilot evidence can defensibly support. Do not relax a criterion merely to secure a pass, or let strength on one metric compensate for failure on another. Freeze scope, baselines, metrics, splits, thresholds and analysis method before untouched confirmation; do not import Plan 06's fixed thresholds or six-cell matrix by default.
+- Bind results to exact Engine, policy, WPR, schema, evaluator, simulator/runtime, data and baseline identities. Report training completion, decision-policy qualification, WPR qualification and integrated-quality qualification separately. None implies another or production readiness.
+
+**Exit for Stage D:** reproducible, leak-safe evaluations show whether action selection, WPR and integrated match/decision quality meet preregistered thresholds on untouched data, with explicit scope and limitations. Missing thresholds, insufficient samples or failed metrics mean NOT_QUALIFIED—not an assumed pass. They do not stop independent work elsewhere.
 
 ### Stage E — Integrate the browser product
 
@@ -355,8 +367,10 @@ The project is complete only when all of these are true:
 - [ ] Solo/team and all currently supported classes/action families have explicit coverage status; unsupported cases fail closed.
 - [ ] Autonomous decisions are limited to the pinned owner account on its fresh turn; team controls verify leader and server permission.
 - [ ] Submission, idempotency, response classification, reconciliation, retry behavior, kill switch and rollback are tested.
-- [ ] WPR is fitted/calibrated and validated on leak-safe data against named baselines.
-- [ ] Decision quality is measured against strong reproducible baselines with uncertainty and subgroup results.
+- [ ] **Decision-policy quality:** on untouched roots, the complete supported legal-action set is ranked against converged references; top-choice agreement, pairwise ranking, NDCG@k, normalized regret and legality meet preregistered thresholds against named baselines.
+- [ ] **WPR quality:** raw and calibrated predictions meet preregistered Brier/skill, log-loss/skill, fixed/adaptive ECE, calibration, reliability and discrimination thresholds on leak-safe untouched data, with adequate samples, natural prevalence, uncertainty and supported subgroup results.
+- [ ] **Integrated improvement:** the actual decision path improves match/tactical outcomes over reproducible baselines on matched supported scenarios, with statistical support and no material subgroup regression or safety/reliability trade-off.
+- [ ] **Qualification evidence:** scope, sample floors, baselines, metrics and thresholds were frozen before confirmation; results are reproducible and tied to exact artifacts. Training, decision-policy, WPR and integrated-quality claims are separate and do not imply production readiness.
 - [ ] Exact release package, version, provenance, install/update instructions and rollback artifact are ready.
 - [ ] Repository structure and cleanup audit is complete: every active source/data/test/workflow/build file has a documented purpose and consumer; duplicate authoritative implementations are resolved; proven-unused files are removed or archived with provenance; stale contradictory instructions are retired; generated outputs are reproducible; intentional history is clearly separated.
 - [ ] All relevant code checks pass at the exact release candidate; no irrelevant full workflows were run.
