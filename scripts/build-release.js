@@ -10,6 +10,172 @@ const EXPECTED_ENGINE_SCHEMA = 'veyra.current_engine_manifest.v1';
 const USER_SCRIPT_BOOTSTRAP = 'src/userscript/entry.js';
 const USER_SCRIPT_ASSEMBLER = 'scripts/build-userscript.js';
 const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
+const APPROVED_CAPTURE_WORKFLOW = '.github/workflows/phase1-readonly-client-capture.yml';
+const VERIFIED_CAPTURE_SCHEMA = 'veyra.phase1.readonly_capture.v3';
+const VERIFIED_CAPTURE_SCOPE = 'plan07_read_only_authenticated_capture_single_signin_post';
+const VERIFIED_CAPTURE_ORIGIN = 'https://demonicscans.org';
+const APPROVED_OWNER_LOGIN = 'AEG-1';
+const RETAINED_DATA_FIELDS = Object.freeze([
+  'pageHtml', 'inlineScriptBodies', 'responseBodies', 'cookies',
+  'authorizationHeaders', 'csrfValues', 'requestBodies', 'rawHar',
+  'screenshots', 'sourceExcerpts', 'externalAssetPaths',
+  'accountOrMatchIdentifiers'
+]);
+
+function isRecord(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function positiveSafeInteger(value) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(number) && number > 0;
+}
+
+function isSha256(value) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
+}
+
+function isIsoTimestamp(value) {
+  return typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value)
+    && Number.isFinite(Date.parse(value));
+}
+
+function hasSafeRetainedDataFlags(retainedData) {
+  return isRecord(retainedData)
+    && Object.keys(retainedData).length === RETAINED_DATA_FIELDS.length
+    && RETAINED_DATA_FIELDS.every(key => retainedData[key] === false);
+}
+
+function hasSuccessfulCapturePages(evidence) {
+  if (!Array.isArray(evidence?.pages) || evidence.pages.length !== 2) return false;
+  return ['pvp_lobby', 'battle_page'].every(kind => {
+    const matching = evidence.pages.filter(page => isRecord(page) && page.kind === kind);
+    return matching.length === 1
+      && matching[0].reached === true
+      && matching[0].httpSuccess === true
+      && matching[0].finalPageKind === kind
+      && matching[0].redirectedToSignIn === false;
+  });
+}
+
+function hasExternalScriptFingerprints(evidence) {
+  if (!Array.isArray(evidence?.scripts) || evidence.scripts.length === 0) return false;
+  return evidence.scripts.some(script => isRecord(script)
+    && positiveSafeInteger(script.index)
+    && positiveSafeInteger(script.bytes)
+    && script.contentType === 'javascript'
+    && isSha256(script.sha256)
+    && isRecord(script.signals)
+    && Object.keys(script.signals).length > 0
+    && Object.values(script.signals).every(value => typeof value === 'boolean'));
+}
+
+function hasSanitizedStateShapes(evidence) {
+  if (!Array.isArray(evidence?.stateResponses) || evidence.stateResponses.length === 0) return false;
+  return evidence.stateResponses.some(response => isRecord(response)
+    && response.method === 'GET'
+    && Number.isInteger(response.status) && response.status >= 200 && response.status < 300
+    && response.contentType === 'json'
+    && response.parseableJson === true
+    && Array.isArray(response.shape)
+    && response.shape.length > 0
+    && response.shape.every(path => typeof path === 'string' && path.length > 0)
+    && response.shape.some(path => /(?:^|[.$])(?:match|me|turn|teams|new_logs|last_log_id)(?:[.:[\]]|$)/i.test(path)));
+}
+
+function hasApprovedReadOnlySecuritySummary(summary) {
+  return isRecord(summary)
+    && summary.signInPostsAllowed === 1
+    && summary.signInPostAllowedAtMostOnce === true
+    && summary.signInPostConsumed === true
+    && summary.otherWriteMethodsAllowed === 0
+    && summary.allOtherWritesBlocked === true
+    && Number.isSafeInteger(summary.crossOriginRequestsDenied)
+    && summary.crossOriginRequestsDenied >= 0
+    && Number.isSafeInteger(summary.crossOriginRedirectsDenied)
+    && summary.crossOriginRedirectsDenied >= 0
+    && summary.pageNonHttpTransportApisDisabled === true
+    && summary.battlePageRequested === true;
+}
+
+function hasEquivalentReadOnlyCaptureEvidence(evidence) {
+  return isRecord(evidence)
+    && evidence.authorizationScope === VERIFIED_CAPTURE_SCOPE
+    && evidence.origin === VERIFIED_CAPTURE_ORIGIN
+    && evidence.battlePageRequested === true
+    && isRecord(evidence.authentication)
+    && evidence.authentication.attempted === true
+    && evidence.authentication.succeeded === true
+    && hasSuccessfulCapturePages(evidence)
+    && hasExternalScriptFingerprints(evidence)
+    && hasSanitizedStateShapes(evidence)
+    && hasApprovedReadOnlySecuritySummary(evidence.securitySummary)
+    && hasSafeRetainedDataFlags(evidence.retainedData);
+}
+
+function isVerifiedCurrentClientCapture(capture) {
+  const receipt = capture?.receipt;
+  if (!isRecord(capture) || !isRecord(receipt)) return false;
+  return capture.status === 'verified'
+    && capture.workflow === APPROVED_CAPTURE_WORKFLOW
+    && capture.workflowRef === 'refs/heads/main'
+    && ['push', 'workflow_dispatch'].includes(capture.workflowEvent)
+    && capture.workflowConclusion === 'success'
+    && positiveSafeInteger(capture.workflowRunId)
+    && String(capture.workflowRunId) === String(receipt.workflowRunId)
+    && positiveSafeInteger(capture.receiptArtifactId)
+    && typeof capture.sourceCommit === 'string'
+    && /^[0-9a-f]{40}$/i.test(capture.sourceCommit)
+    && capture.sourceCommit === receipt.repositoryCommit
+    && capture.authorizationScope === VERIFIED_CAPTURE_SCOPE
+    && capture.authorizationScope === receipt.authorizationScope
+    && capture.origin === VERIFIED_CAPTURE_ORIGIN
+    && receipt.schema === VERIFIED_CAPTURE_SCHEMA
+    && isIsoTimestamp(receipt.generatedAt)
+    && receipt.battlePageRequested === true
+    && hasEquivalentReadOnlyCaptureEvidence(receipt);
+}
+
+function isApprovedAlternativeCaptureSource(capture) {
+  if (!isRecord(capture) || capture.status !== 'verified_alternative') return false;
+  const alternative = capture.alternativeSource;
+  const approval = alternative?.ownerApproval;
+  const identity = alternative?.sourceIdentity;
+  const evidence = alternative?.evidence;
+  if (!isRecord(alternative) || !isRecord(approval) || !isRecord(identity) || !isRecord(evidence)) return false;
+  let approvalUrl;
+  let sourceUrl;
+  try {
+    approvalUrl = new URL(approval.approvalReference);
+    sourceUrl = new URL(identity.reference);
+  } catch {
+    return false;
+  }
+  const durableOwnerReference = approvalUrl.protocol === 'https:'
+    && approvalUrl.hostname === 'github.com'
+    && approvalUrl.username === '' && approvalUrl.password === ''
+    && approvalUrl.search === ''
+    && /^\/AEG-1\/veyra-model\/(?:issues|pull)\/\d+$/.test(approvalUrl.pathname)
+    && /^#(?:issuecomment|pullrequestreview)-\d+$/.test(approvalUrl.hash);
+  const immutableSourceIdentity = sourceUrl.protocol === 'https:'
+    && sourceUrl.username === '' && sourceUrl.password === ''
+    && sourceUrl.search === '' && sourceUrl.hash === ''
+    && typeof identity.version === 'string' && identity.version.trim() !== ''
+    && isSha256(identity.sha256);
+  return approval.approved === true
+    && approval.approverLogin === APPROVED_OWNER_LOGIN
+    && durableOwnerReference
+    && isIsoTimestamp(approval.approvedAt)
+    && immutableSourceIdentity
+    && evidence.schema === 'veyra.phase1.readonly_capture.equivalent.v1'
+    && evidence.sourceReference === identity.reference
+    && evidence.sourceVersion === identity.version
+    && evidence.sourceSha256 === identity.sha256
+    && hasEquivalentReadOnlyCaptureEvidence(evidence);
+}
 
 function readCurrentEngineManifest(root = ROOT) {
   const filename = path.join(root, CURRENT_ENGINE_MANIFEST);
@@ -51,12 +217,18 @@ function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.e
     add('productionSubmissionDisabled', 'production action submission remains disabled');
   }
 
-  const captureStatus = String(manifest.currentClientCapture?.status ?? '');
-  const alternativeSourceApproved = manifest.currentClientCapture?.alternativeSource?.approved === true;
-  if (/403/.test(captureStatus) && !alternativeSourceApproved) {
-    add('currentClientSourceBlocked', 'the reviewed same-origin sign-in GET returned HTTP 403; no current page scripts or state responses were captured');
-  } else if (!captureStatus && !alternativeSourceApproved) {
-    add('currentClientSourceUnverified', 'no verified current-client capture or equivalent approved source is recorded');
+  const capture = manifest.currentClientCapture;
+  const captureStatus = typeof capture?.status === 'string' ? capture.status : '';
+  if (!isVerifiedCurrentClientCapture(capture) && !isApprovedAlternativeCaptureSource(capture)) {
+    // Status text is diagnostic only. The approved collector writes a v3
+    // receipt even when the sign-in GET stops with 403 and no source is read.
+    if (/403|blocked|captcha|redirect|denied|forbidden|incomplete/i.test(captureStatus)) {
+      add('currentClientSourceBlocked',
+        'current-client source capture is blocked/incomplete; no verified authenticated pages, scripts and state shapes or approved equivalent are recorded');
+    } else {
+      add('currentClientSourceUnverified',
+        'no receipt with complete Plan 07 page/script/state-shape, source, scope, read-only and privacy provenance is recorded');
+    }
   }
 
   if (!exists(USER_SCRIPT_BOOTSTRAP)) {
@@ -107,6 +279,12 @@ module.exports = Object.freeze({
   CURRENT_ENGINE_MANIFEST,
   USER_SCRIPT_BOOTSTRAP,
   USER_SCRIPT_ASSEMBLER,
+  APPROVED_CAPTURE_WORKFLOW,
+  VERIFIED_CAPTURE_SCHEMA,
+  VERIFIED_CAPTURE_SCOPE,
+  isVerifiedCurrentClientCapture,
+  isApprovedAlternativeCaptureSource,
+  hasEquivalentReadOnlyCaptureEvidence,
   readCurrentEngineManifest,
   collectPlan07ReleaseBlockers,
   main
