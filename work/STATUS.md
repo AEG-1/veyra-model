@@ -2,24 +2,48 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
+**Snapshot base:** `main` at `924eecaba1fbde0bfbd71cfcadc03ae20ebd8105`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
 
-- Existing Parquet artifact `16062205690` from run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681) contains 7,581,330 rows and remains lineage-pinned. Reuse it; do not reconvert unchanged data.
-- Schema-v2 match/log analysis completed on exact analyzer head `acc77a029ea4b8f2000001a3da6411f7d153dee7` in [run #47967171177](https://github.com/AEG-1/veyra-model/actions/runs/47967171177), producing aggregate-only artifact `16126049679` (ZIP SHA-256 `afbc0e222b0ef6f649c7147187bc62188559e884e9af52eeaae2068f49e99c16`).
-- The result covers 29,756 match summaries and 7,016,751 logs; all 29,756 summary IDs join to logs, 38 log-only IDs remain, and no summary lacks logs.
-- Sanitized event signatures: top-level kind has 7,016,751 nonempty-string values and six distinct unknown source tokens in `other_redacted`; object-valued details has 4,062,165 rows, all with nonempty-string kind and five distinct unknown tokens in `other_redacted`. `details` shape is 2,954,586 null and 4,062,165 object rows. All state and category denominators reconcile.
-- No raw event tokens or stable unsalted token hashes are emitted. The six/five unknown signatures are cardinality-only; their semantics are unresolved. Zero allowlisted effect-lifecycle buckets is not evidence that no unrecognized lifecycle events exist.
-- This is bounded descriptive evidence, not exhaustive cross-family mechanics coverage, privacy clearance, WP-A acceptance or publication authorization. PR #248 remains open for independent review.
-- Authenticated current game-client source has not yet been captured. Previous 403/no-form receipts are pre-auth diagnostics only.
-- The privacy receipt blocks public raw-Parquet release. It does not block minimized aggregate-only internal analysis.
+### Pinned historical source and match/log analysis
+
+- Reuse the existing lineage-pinned Parquet artifact `16062205690` from [source run #47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681): 7,581,330 rows across the five reviewed families. Do not reconvert unchanged input.
+- The bounded schema-v2 match/log analysis is integrated by [PR #248](https://github.com/AEG-1/veyra-model/pull/248), merged as `091aa1fd0c811022bd5bca318f52d3805d8609e9`. The exact-head full-corpus rerun in [#47994492899](https://github.com/AEG-1/veyra-model/actions/runs/47994492899) uploaded match/log receipt [artifact 16139055729](https://github.com/AEG-1/veyra-model/actions/runs/47994492899).
+- The analysis covers 29,756 match summaries and 7,016,751 log rows: all 29,756 summary IDs join to logs, 38 log-only IDs remain, and no summary lacks logs. Source-row log-ID order is not established as server sequence semantics.
+- Event-kind coverage keeps explicit field-state denominators and counts distinct source-token cardinalities without emitting raw tokens or stable fingerprints. Six unknown top-level tokens and five unknown object-valued detail tokens remain pooled in `other_redacted`. Zero allowlisted effect-lifecycle observations do not prove there are no unrecognized lifecycle signatures.
+- This is bounded descriptive evidence, not exhaustive cross-family mechanics coverage, privacy/publication clearance, WP-A acceptance, current legality or production qualification.
+
+### WPR readiness and session grouping
+
+- [PR #274](https://github.com/AEG-1/veyra-model/pull/274) integrated the historical target/split readiness audit as `a5dca0bd71b9876d2b85a2a51ebdedc7f3417cf2`; [PR #280](https://github.com/AEG-1/veyra-model/pull/280) integrated the aggregate-only `matches.d.sessionId` candidate-grouping diagnostic as `4ef95eb942ac90437cf0251d48b47f9355893c3e`.
+- The refreshed pinned-artifact receipt is [artifact 16137319657](https://github.com/AEG-1/veyra-model/actions/runs/47994492899). It covers 29,756 match summaries, 42,296 raw snapshots (42,240 spectator / 56 player-perspective), 492,520 turn rows, 12,121 in-progress raw snapshots, and 12,082 preterminal feature rows with terminal labels.
+- Only 11,987 of those 12,082 eligible feature matches have actor identity; 95 do not. Actor grouping yields six components, with the largest containing 99.925% of eligible matches. A four-way split cannot put at least two components and both outcome classes into each partition; the untouched confirmation partition is empty.
+- The session candidate has three distinct keys, each linked to 101+ matches. One candidate session spans multiple actor components; diagnostic-only unioning would collapse six components to one. The receipt explicitly keeps `used_for_partition_assignment=false` and `root_identity_established=false`: co-occurrence is not proof of shared initial-state ancestry.
+- WPR remains **not fit** (`not_fit_shared_root_ancestry_unverified`). Prediction time, forecast horizon and shared-root ancestry are not established; qualification is not assessed. Do not train, tune, score or claim a qualified model from this audit.
+
+### Turn, actor, skill and Engine increments
+
+- [PR #283](https://github.com/AEG-1/veyra-model/pull/283) integrated the turn/actor/roster/cursor evidence crosswalk as `fd0374d4f45a022634f5997cc650a0da4914435b`. It preserves the unknown perspective of the 492,520-row turns family and separates historical timestamp/cursor candidates from the current R244/R245/R246 contracts.
+- [PR #276](https://github.com/AEG-1/veyra-model/pull/276) integrated the reproducible 192-path historical scalar-formula inventory as `3ed7bf9eb14a66d1ed8fb0135a78d4b14de76be6`. It preserves separate log/raw row denominators and nested occurrences; it is a path/value-state census, not formula parity or verified current mechanics.
+- [PR #277](https://github.com/AEG-1/veyra-model/pull/277) integrated the seven-path skill descriptor/inventory crosswalk. [PR #284](https://github.com/AEG-1/veyra-model/pull/284) integrated the bounded 25-candidate census as `924eecaba1fbde0bfbd71cfcadc03ae20ebd8105`: eight paths have nonzero observations (seven mapped skill-related paths and one unclassified misc object); 17 are unobserved across all five reviewed families. Exact-head repository preflight passed and independent review is recorded. This enumerated census is not proof that no other skill-bearing paths exist.
+- [PR #281](https://github.com/AEG-1/veyra-model/pull/281) integrated the Engine guard against conflicting resource maximum aliases as `d70156fde1c00b0d6b916be61ebc5991bf1b933e`. It adds fail-closed alias consistency coverage; it does not expand resource gain/consumption formulas or establish new historical mechanics.
+- [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
+
+### Current-client capture boundary
+
+- [PR #282](https://github.com/AEG-1/veyra-model/pull/282) corrected the collector's unnecessary anonymous lobby-2xx prerequisite and merged as `ca29accc3d86e2bf12759c2aaeb88eb779208597`. The route, origin and write allowlists were not expanded.
+- The reviewed-main capture [run #47995253329](https://github.com/AEG-1/veyra-model/actions/runs/47995253329) then reached the same-origin `/signin.php` GET, which returned HTTP 403. Sanitized receipt `16139241414` records `authentication.attempted=false`, `signInPostsAllowed=0`, no form/controls, no page scripts or state responses, and no credentials read.
+- This is an actual upstream sign-in-route denial, not merely the former anonymous lobby preflight. Do not retry under unchanged conditions, change routes/origins, or work around the denial. Resume only after a materially changed authorized sign-in/source condition.
+
+The privacy receipt continues to prohibit public raw-Parquet release while allowing minimized aggregate-only internal analysis. Historical evidence, synthetic tests and passing repository checks do not substitute for current authenticated source, server acceptance, complete mechanics coverage or qualification.
 
 ## Current delivery focus
 
-- Capture and source interpretation: [#152](https://github.com/AEG-1/veyra-model/issues/152).
-- Match/log evidence: [PR #248](https://github.com/AEG-1/veyra-model/pull/248).
-- Turn/state/raw/misc and mechanics discovery: [#252](https://github.com/AEG-1/veyra-model/issues/252).
-- Shared Actions/data reliability proof [#254](https://github.com/AEG-1/veyra-model/issues/254) is complete. The schema-v2 full analysis completed in 3m36s end-to-end, within the 15-minute job cap; no partition/reducer redesign was needed.
+- **Current-client capture and source interpretation:** [#152](https://github.com/AEG-1/veyra-model/issues/152), assigned to Dusk; blocked at the same-origin sign-in GET 403. No unchanged retry or route-around.
+- **Turn/state/raw/misc and mechanics discovery:** [#252](https://github.com/AEG-1/veyra-model/issues/252), assigned to Replithater. Several bounded evidence increments are integrated; the broader mechanics/signature census remains open.
+- **Historical WPR readiness:** [#272](https://github.com/AEG-1/veyra-model/issues/272), assigned to Dusk. Current evidence remains no-fit and no qualification; candidate session grouping does not establish shared-root ancestry.
+- **Shared Actions/data reliability:** [#254](https://github.com/AEG-1/veyra-model/issues/254) is complete. The full match/log and WPR aggregate analysis ran within the existing 15-minute job cap; no partition/reducer redesign was needed.
 
-See #148 for live ownership and next work. This file changes only when a material evidence or product milestone changes.
+Ownership and next unfulfilled work remain live in #148 and the canonical issues. No production submission or autonomous live action is authorized; the production release lock remains in place.
