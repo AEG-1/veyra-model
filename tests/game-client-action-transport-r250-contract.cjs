@@ -8,6 +8,7 @@ global.__require = id => require(path.join(repositoryRoot, id));
 
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -957,7 +958,58 @@ async function main() {
   assert.throws(() => R245.strictObservedNonNegativeInteger(false, 'cost'),
     error => error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
 
-  console.log('Plan 07 R245 identity/cost contract tests passed; production remains locked');
+  // The maintained R245 runner owns the current-viewer root and R420
+  // descriptor binding. A page adapter may provide roster context, but cannot
+  // substitute stale/mismatched root identity or skill metadata.
+  let observedProviderContext = null;
+  const positiveContextState = battlePayload({ last_log_id: 12, new_logs: [] });
+  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+    payload: positiveContextState,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    matchId: 7001,
+    lastLogId: 12,
+    sinceLogId: 12,
+    expectedTurnNo: 4,
+    engineInputProvider: ({ payload, pageUserId, myBattleSide }) => ({
+      ...R244.buildGameClientNativeEngineInputResearch244({ payload, pageUserId, myBattleSide }),
+      context: {
+        rootConstruction: { matchId: 'stale-page-value' },
+        currentViewerSkillDescriptorBinding: { schema: 'stale-page-value' }
+      }
+    }),
+    legalActionsProvider(_roster, _actorId, context) {
+      observedProviderContext = context;
+      const error = new Error('stop after checking the Engine-created R420 binding');
+      error.code = 'TEST_R420_CONTEXT_CAPTURED';
+      throw error;
+    },
+    chooseMove() {
+      throw new Error('the context contract fixture stops before move selection');
+    },
+    transport: { submit: async () => { throw new Error('shadow test must never submit'); } }
+  }), error => error && error.code === 'TEST_R420_CONTEXT_CAPTURED');
+  assert.ok(observedProviderContext);
+  assert.equal(observedProviderContext.rootConstruction.matchId, '7001');
+  assert.equal(observedProviderContext.rootConstruction.lastLogId, 12);
+  assert.equal(observedProviderContext.rootConstruction.turnNo, 4);
+  assert.equal(observedProviderContext.rootConstruction.actorBattleKey, 'ally:1');
+  assert.equal(observedProviderContext.rootConstruction.viewerUserId, 'u-1');
+  assert.equal(observedProviderContext.rootConstruction.viewerSide, 'ally');
+  assert.equal(observedProviderContext.rootConstruction.pageUserIdType, 'string');
+  const resolvedDescriptor = R420.resolveCurrentViewerSkillDescriptorBinding(
+    observedProviderContext,
+    observedProviderContext.gameClientActorId,
+    'Slash'
+  );
+  assert.equal(resolvedDescriptor.descriptor.id, 'live-skill-0');
+  assert.equal(resolvedDescriptor.descriptor.targetType, 'enemy');
+  assert.equal(resolvedDescriptor.descriptor.descriptorMetadata.rawDescriptor.name, 'Slash');
+  assert.equal(observedProviderContext.currentViewerSkillDescriptorBinding.identity.lastLogId, 12);
+  assert.notEqual(observedProviderContext.currentViewerSkillDescriptorBinding.schema, 'stale-page-value',
+    'page-supplied descriptor bindings are replaced by the exact current-response binding');
+
+  console.log('Plan 07 R245 identity/cost/R420 current-viewer descriptor contract tests passed; production remains locked');
 }
 
 main().catch(error => {
