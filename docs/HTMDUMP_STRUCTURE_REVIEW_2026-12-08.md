@@ -31,6 +31,16 @@ This current hardened-scanner result supersedes the predecessor-head artifact fo
 
 The debug-marker counter found 30 Eruda/Chobitsu references in `my-file.txt`; none in the other two files. This file parses as a third HTML document rather than a plain-text report.
 
+The hardened rerun also preserves input **types only**:
+
+| Page | Checkbox | Hidden | Number | Text |
+|---|---:|---:|---:|---:|
+| Pre-season HTML | 12 | 45 | 9 | 3 |
+| Solo match HTML | 0 | 1 | 9 | 1 |
+| `my-file.txt` | 0 | 1 | 9 | 1 |
+
+Additional aggregate static-reference counters across all three assets: **33** `fetch` call sites, **30** with a nearby POST-method pattern, and **4** absolute-URL literal occurrences. The scanner found **zero** `XMLHttpRequest.open('post')`, `axios.post`, jQuery `$.post`, `sendBeacon`, WebSocket-constructor, and EventSource-constructor matches. These are bounded source-text counts, not request executions or server endpoint findings.
+
 Other inert source-reference totals were: nine `document.cookie` references, 16 CSRF-term references, 19 user-ID-term references, and 22 local-storage references. No WebSocket or EventSource constructors were detected. These are occurrence counts only; the report did not record any actual cookie, token, account value, input name/value, URL, or script source.
 
 ## Interpretation limits
