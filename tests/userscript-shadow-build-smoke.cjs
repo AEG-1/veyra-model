@@ -109,6 +109,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   let timerSequence = 0;
   const timers = new Map();
   const intervals = new Map();
+  const diagnosticErrorCodes = [];
   const context = vm.createContext({
     document: doc,
     location,
@@ -162,8 +163,18 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     };
   `, context);
 
-  // Exercise the generated userscript without modifying the production bundle.
-  vm.runInContext(bundle, context, { timeout: 20000 });
+  // Test-only diagnostic observer: capture the synthetic runtime's fixed
+  // symbolic error code before the browser host sanitizes it. No message,
+  // provider details, response data or identifiers are recorded.
+  context.__veyraDiagnosticErrorCodes = diagnosticErrorCodes;
+  const errorCodeHook = 'const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });';
+  const diagnosticBundle = bundle.replace(
+    errorCodeHook,
+    "globalThis.__veyraDiagnosticErrorCodes?.push(typeof error?.code === 'string' ? error.code : 'UNCODED_RUNTIME_ERROR');\n    " + errorCodeHook
+  );
+  assert.notEqual(diagnosticBundle, bundle, 'test-only error-code observer is attached at the host boundary');
+  // Exercise the generated userscript without changing its production source.
+  vm.runInContext(diagnosticBundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
@@ -174,7 +185,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
 
   // A second execution must not mount a duplicate panel or start another host.
-  vm.runInContext(bundle, context, { timeout: 20000 });
+  vm.runInContext(diagnosticBundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'duplicate injection cannot mount a second panel');
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
@@ -198,7 +209,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   assert.equal(observedStatus.lastError, null,
-    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify(observedStatus));
+    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify({ observedStatus, diagnosticErrorCodes }));
   assert.ok(observedStatus.lastResult,
     'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   assert.equal(fetchCalls[0].options.method, 'GET');
