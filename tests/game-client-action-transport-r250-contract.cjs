@@ -1394,7 +1394,7 @@ async function main() {
     return R385.assessSkillAvailabilityR385({
       roster: [actor, enemy],
       actor,
-      skill: skillBook().skills.Slash,
+      skill: { ...skillBook().skills.Slash, name: 'Slash' },
       context
     });
   }
