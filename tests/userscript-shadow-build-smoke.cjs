@@ -192,6 +192,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
     'the host exposes the sanitized actor eligibility diagnostic');
   assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
     'mismatched account/side never reaches candidate generation');
+  assert.equal(installed.getStatus().lastResult?.submission, undefined,
+    'a rejected account/side pin returns before an action submission result exists');
 
   installed.destroy();
   assert.equal(body.children.length, 0, 'teardown removes the panel mount');
