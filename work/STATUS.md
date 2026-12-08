@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `22651639ed55e6bb5fc02db16c5af04e5dde0d09`  
+**Snapshot base:** `main` at `d706327540cc02f25b46baa281de0b78c5110e48`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -32,6 +32,9 @@
 - [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
 - [PR #286](https://github.com/AEG-1/veyra-model/pull/286) integrated the R244 roster-effects field-state correction as `22651639ed55e6bb5fc02db16c5af04e5dde0d09`: missing, explicit null, empty array, nonempty array and malformed top-level wire types are now distinct additive observations. The existing display projection and Engine effect semantics are unchanged.
 - [PR #287](https://github.com/AEG-1/veyra-model/pull/287) integrated the historical turn-FX, raw roster-effect/badge, match-badge and nested event-context crosswalk as `436a57a57c7a1ba8f4602847322d7d0400b3458c`. Its row/occurrence denominators remain separate; no historical effect identity, actor join, expiry clock or Engine parity is inferred.
+- [PR #296](https://github.com/AEG-1/veyra-model/pull/296) integrated exact R245 later-turn outcome reconciliation as `53e4beb49c9e8c7c61ad9c2af74c965678a5037f`: any subsequent transport submit now requires same-match, strictly later-turn, contiguous response-batch evidence at the exact original cursor. Unknown outcomes without an original cursor cannot be cleared by guessing.
+- [PR #297](https://github.com/AEG-1/veyra-model/pull/297) integrated the 31-field R246 damage-resolution path crosswalk as `4b4f0abf550333271b74faf387a08cbe76a8260b`. It differentiates calculator inputs, trigger probability/outcomes, pre-critical stage candidates, damage transactions and ambiguous paths; no historic numeric parity or actor join is claimed.
+- [PR #300](https://github.com/AEG-1/veyra-model/pull/300) integrated ten post-multiplier stage snapshots as `d706327540cc02f25b46baa281de0b78c5110e48`: seven current named stage-output analogues and three unsupported/ambiguous self-side outputs. Exact deterministic Engine fixtures do not establish historic value parity.
 - Exact-head Engine validation [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation for the R244 field-state increment. The maintained source and generated-output pins now match the checked-in artifacts.
 
 ### Current-client capture boundary
@@ -40,6 +43,8 @@
 - The reviewed-main capture [run #47995253329](https://github.com/AEG-1/veyra-model/actions/runs/47995253329) then reached the same-origin `/signin.php` GET, which returned HTTP 403. Sanitized receipt `16139241414` records `authentication.attempted=false`, `signInPostsAllowed=0`, no form/controls, no page scripts or state responses, and no credentials read.
 - This is an actual upstream sign-in-route denial, not merely the former anonymous lobby preflight. Do not retry under unchanged conditions, change routes/origins, or work around the denial. Resume only after a materially changed authorized sign-in/source condition.
 
+- **Browser host integration:** [PR #303](https://github.com/AEG-1/veyra-model/pull/303) is the current-main integration of the shared R553 current-viewer seven-gate provider. It makes the shadow host own legality on explicit Start and rejects page-supplied provider overrides, while retaining a required explicit native-roster/ID mapping from the not-yet-complete page adapter. Exact-head validation is running; no userscript or production readiness is claimed.
+ 
 The privacy receipt continues to prohibit public raw-Parquet release while allowing minimized aggregate-only internal analysis. Historical evidence, synthetic tests and passing repository checks do not substitute for current authenticated source, server acceptance, complete mechanics coverage or qualification.
 
 ## Current delivery focus
