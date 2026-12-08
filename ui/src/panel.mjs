@@ -11,16 +11,26 @@ export function mountVeyraStatusPanel({ root, client, documentRef = globalThis.d
   const status = doc.createElement('pre');
   status.setAttribute('aria-live', 'polite');
   const buttons = {};
-  const actions = [['start', 'Start', 'start'], ['stop', 'Stop', 'stop'], ['tick', 'Run one decision', 'tickNow']];
+  const actions = [
+    ['start', 'Start', 'start'],
+    ['shadowStart', 'Start shadow', 'startShadow'],
+    ['stop', 'Stop', 'stop'],
+    ['tick', 'Run one decision', 'tickNow']
+  ];
   const controls = doc.createElement('div');
   for (const [key, label, method] of actions) {
     const button = doc.createElement('button');
     button.type = 'button';
     button.textContent = label;
     button.addEventListener('click', () => {
-      const current = client.getStatus();
-      const authorized = current?.productionSubmissionEnabled === true && current?.activationAuthorized === true;
-      if (key !== 'stop' && !authorized) return;
+      const current = client.getStatus() || {};
+      const productionAuthorized = current.productionSubmissionEnabled === true
+        && current.activationAuthorized === true;
+      const shadowAvailable = current.shadowAvailable === true
+        && current.productionSubmissionEnabled === false
+        && current.activationAuthorized === false;
+      if (key === 'shadowStart' && !shadowAvailable) return;
+      if (key !== 'stop' && key !== 'shadowStart' && !productionAuthorized) return;
       if (typeof client[method] === 'function') client[method]();
       render();
     });
@@ -33,14 +43,24 @@ export function mountVeyraStatusPanel({ root, client, documentRef = globalThis.d
   function render() {
     const current = client.getStatus() || {};
     const policy = typeof client.getCompactPolicyInfo === 'function' ? client.getCompactPolicyInfo() : null;
-    const authorized = current.productionSubmissionEnabled === true && current.activationAuthorized === true;
-    buttons.start.disabled = !authorized;
-    buttons.tick.disabled = !authorized;
+    const productionAuthorized = current.productionSubmissionEnabled === true
+      && current.activationAuthorized === true;
+    const shadowAvailable = current.shadowAvailable === true
+      && current.productionSubmissionEnabled === false
+      && current.activationAuthorized === false;
+    buttons.start.disabled = !productionAuthorized;
+    buttons.tick.disabled = !productionAuthorized;
+    buttons.shadowStart.disabled = !shadowAvailable || current.shadowRunning === true;
     buttons.stop.disabled = typeof client.stop !== 'function';
     status.textContent = JSON.stringify({
       status: current.status || 'unknown',
+      mode: current.mode || (shadowAvailable ? 'shadow_available' : 'production'),
+      shadowRunning: current.shadowRunning === true,
       productionSubmissionEnabled: current.productionSubmissionEnabled === true,
       activationAuthorized: current.activationAuthorized === true,
+      requestSent: current.requestSent === true,
+      lastResult: current.lastResult ?? null,
+      lastError: current.lastError?.code ?? current.lastError ?? null,
       policy: policy?.id || null
     }, null, 2);
   }
