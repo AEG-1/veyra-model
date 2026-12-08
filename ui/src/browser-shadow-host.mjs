@@ -421,6 +421,10 @@ export function createVeyraBrowserShadowHost({
       const transport = {
         readBattleState: async (...args) => {
           const payload = await baseTransport.readBattleState(...args);
+          // A stopped/superseded poller may finish an already-issued GET after a
+          // later session has started. Discard it before reconciliation or shared
+          // host diagnostics can be touched by the old session.
+          if (!isCurrentSession()) throw browserRunStoppedError();
           lastStateReadAtMs = localNow();
           lastStateReadTurnNo = Number.isSafeInteger(payload?.match?.turn_no)
             ? payload.match.turn_no : null;

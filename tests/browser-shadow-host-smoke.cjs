@@ -404,6 +404,129 @@ async function main() {
   assert.equal(stopLifecycleHost.getStatus().status, 'shadow_stopped');
   assert.equal(stopLifecycleHost.getStatus().lastError, null);
 
+  // A GET can be in flight before Stop, just like the async Engine input
+  // provider tested above. Its completion must be discarded before the old
+  // poller reconciles state or updates diagnostics shared with a later session.
+  function createDeferredReadHarness() {
+    const pendingReads = [];
+    const counts = { reconciliationCalls: 0, providerCalls: 0, timerSchedules: 0, timerClears: 0 };
+    const errors = [];
+    const instrumentedEngineApi = Object.assign({}, engineApi, {
+      createGameClientActionTransport(options) {
+        const baseTransport = engineApi.createGameClientActionTransport(options);
+        return Object.assign({}, baseTransport, {
+          reconcileFreshState(...args) {
+            counts.reconciliationCalls += 1;
+            const result = baseTransport.reconcileFreshState(...args);
+            return {
+              ...(result && typeof result === 'object' ? result : {}),
+              status: 'fixture_reconciled',
+              currentTurnNo: args[0]?.match?.turn_no ?? null
+            };
+          }
+        });
+      }
+    });
+    const host = createVeyraBrowserShadowHost({
+      engineApi: instrumentedEngineApi,
+      locationRef: { href: pageHref },
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async url => {
+        const read = deferred();
+        pendingReads.push({ ...read, url });
+        return read.promise;
+      },
+      getStartContext: () => ({
+        matchId: 7001,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        initialSinceLogId: 12,
+        engineInputProvider: () => {
+          counts.providerCalls += 1;
+          throw Object.assign(new Error('synthetic provider stop'), {
+            code: 'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'
+          });
+        }
+      }),
+      setTimeoutImpl: () => ++counts.timerSchedules,
+      clearTimeoutImpl: () => { counts.timerClears += 1; },
+      nowImpl: () => 2000,
+      onError: error => errors.push(error)
+    });
+    return { host, pendingReads, counts, errors };
+  }
+
+  function resolveDeferredRead(read, turnNo) {
+    read.resolve({
+      ok: true,
+      status: 200,
+      redirected: false,
+      type: 'basic',
+      url: read.url,
+      json: async () => battlePayload({
+        match: { match_id: 7001, turn_no: turnNo, ended: false }
+      })
+    });
+  }
+
+  const stopDuringRead = createDeferredReadHarness();
+  assert.equal(stopDuringRead.host.startShadow(), true);
+  assert.equal(stopDuringRead.pendingReads.length, 1,
+    'the explicit start issues one state GET before Stop');
+  assert.equal(stopDuringRead.host.stop(), true,
+    'Stop invalidates a session while its state GET is still pending');
+  resolveDeferredRead(stopDuringRead.pendingReads[0], 6);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopDuringRead.counts.reconciliationCalls, 0,
+    'a state GET completed after Stop cannot enter reconciliation');
+  assert.equal(stopDuringRead.counts.providerCalls, 0,
+    'a state GET completed after Stop cannot enter the Engine input provider');
+  assert.equal(stopDuringRead.counts.timerSchedules, 0,
+    'a stopped poller does not schedule another timer after its GET settles');
+  assert.equal(stopDuringRead.host.getStatus().lastStateReadTurnNo, null,
+    'a stopped session cannot publish diagnostics from its late state response');
+  assert.equal(stopDuringRead.host.getStatus().lastReconciliation, null);
+  assert.equal(stopDuringRead.errors.length, 0,
+    'the internal stopped-session sentinel is not reported as a runtime failure');
+
+  const readAcrossRestart = createDeferredReadHarness();
+  assert.equal(readAcrossRestart.host.startShadow(), true);
+  const oldRead = readAcrossRestart.pendingReads[0];
+  assert.ok(oldRead);
+  assert.equal(readAcrossRestart.host.stop(), true);
+  assert.equal(readAcrossRestart.host.startShadow(), true,
+    'a new explicit session can start while the old state GET is still pending');
+  const newRead = readAcrossRestart.pendingReads[1];
+  assert.ok(newRead);
+  resolveDeferredRead(newRead, 8);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readAcrossRestart.counts.reconciliationCalls, 1,
+    'the current session reconciles its own fresh state');
+  assert.equal(readAcrossRestart.counts.providerCalls, 1,
+    'the current session proceeds to its own Engine input provider');
+  assert.equal(readAcrossRestart.host.getStatus().lastStateReadTurnNo, 8);
+  const currentReconciliation = readAcrossRestart.host.getStatus().lastReconciliation;
+  assert.equal(currentReconciliation.currentTurnNo, 8);
+  assert.equal(readAcrossRestart.counts.timerSchedules, 1,
+    'only the current poller schedules its next timer');
+
+  resolveDeferredRead(oldRead, 4);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readAcrossRestart.counts.reconciliationCalls, 1,
+    'the superseded GET cannot reconcile after the replacement session starts');
+  assert.equal(readAcrossRestart.counts.providerCalls, 1,
+    'the superseded GET cannot enter the Engine input provider');
+  assert.equal(readAcrossRestart.host.getStatus().lastStateReadTurnNo, 8,
+    'the old response cannot overwrite the replacement session state-read diagnostics');
+  assert.deepEqual(readAcrossRestart.host.getStatus().lastReconciliation, currentReconciliation,
+    'the old response cannot overwrite replacement-session reconciliation diagnostics');
+  assert.equal(readAcrossRestart.counts.timerSchedules, 1,
+    'the superseded poller cannot schedule a timer after its GET settles');
+  assert.equal(readAcrossRestart.host.stop(), true);
+  assert.equal(readAcrossRestart.counts.timerClears, 1,
+    'Stop still clears the replacement poller timer exactly once');
+
   const badHost = createVeyraBrowserShadowHost({
     engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async()=>{throw new Error('must not run');},
