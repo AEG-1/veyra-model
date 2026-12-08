@@ -46,7 +46,7 @@ The stages below describe the capabilities VEYRA must deliver, not a serial appr
 
 ### Current primary work
 
-The three workers have one initial focus each:
+The initial work is organized around a few current focus threads. These are orientation points, not a count of contributors or exclusive assignments:
 
 | Initial focus | Starting thread | First useful result |
 |---|---|---|
@@ -190,7 +190,7 @@ After launch, maintain a rolling evidence and defect backlog. Game updates trigg
 
 ## 4. Team and continuity
 
-The operating model supports one Tech Lead and up to three worker contributors. The number, identity and availability of contributors may vary. Current ownership and active work are live GitHub state recorded in [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) and the relevant issue/PR; they are not permanent username-to-job assignments.
+The operating model supports a coordinating Tech Lead and a variable number of cross-functional contributors. The Tech Lead is a useful coordination function, not a required project dependency: any available contributor may temporarily coordinate when the lead is absent, and the rest of the team continues without waiting. Contributor count, identity, availability and current ownership are live GitHub state recorded in [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) and the relevant issue/PR; they are not permanent username-to-job assignments.
 
 **The Tech Lead is a force multiplier, not a gate.** The lead keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. The lead can also take implementation work directly. Routine task starts, ordinary technical decisions and independent work do not wait for the Tech Lead.
 
