@@ -443,9 +443,6 @@ function applyHeal(target, amount, { poisoned = target.poisonTurns > 0, source =
   return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp };
 }
 function applyLoggedHeal(target, options = {}) {
-  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
-  const hasInput = owns('input');
-  const hasHealed = owns('healed');
   const failLoggedHealInput = (code, message) => {
     const error = new TypeError(message);
     error.code = code;
@@ -456,6 +453,10 @@ function applyLoggedHeal(target, options = {}) {
     failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE',
       'Logged heal requires an explicit input or already-applied healed amount');
   }
+
+  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
+  const hasInput = owns('input');
+  const hasHealed = owns('healed');
   if (hasInput && hasHealed) {
     failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS',
       'Logged heal must use exactly one input representation: input or healed');
