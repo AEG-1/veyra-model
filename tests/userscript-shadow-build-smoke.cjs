@@ -118,7 +118,6 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     URL,
     URLSearchParams,
     TextEncoder,
-    structuredClone,
     performance: { now: () => 1000 },
     fetch: async (url, options = {}) => {
       fetchCalls.push({ url: String(url), options: { ...options } });
@@ -150,6 +149,21 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     },
     clearInterval: id => intervals.delete(id)
   });
+
+  // The browser's structuredClone creates values in the page realm. Node's
+  // host-realm function would leak foreign object prototypes into the kernel.
+  vm.runInContext(`
+    globalThis.structuredClone = value => {
+      const clone = input => {
+        if (input === null || typeof input !== 'object') return input;
+        if (Array.isArray(input)) return input.map(clone);
+        const output = {};
+        for (const key of Object.keys(input)) output[key] = clone(input[key]);
+        return output;
+      };
+      return clone(value);
+    };
+  `, context);
 
   // Observe raw error metadata only at this deterministic synthetic-test
   // boundary. Production userscript output and browser diagnostics stay
