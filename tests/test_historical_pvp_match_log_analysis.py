@@ -9,6 +9,7 @@ from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
     event_kind_category,
     exact_integer,
     value_state,
+    render_markdown,
     AnalysisError,
     EXPECTED_ARCHIVE_SHA256,
 )
@@ -183,6 +184,89 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertEqual(delta_bucket(10, 10), "unchanged")
         self.assertEqual(delta_bucket(0, 1005), "increased_1000_plus")
         self.assertIsNone(delta_bucket("hidden", 0))
+
+
+    def test_event_signature_counts_are_distinct_redacted_and_fully_reconciled(self):
+        sentinels = (
+            "private-unknown-kind-omega",
+            "another-private-kind-sentinel",
+            "operator@example.invalid",
+            "private-detail-signature",
+        )
+        logs = [
+            {"d": {"kind": "Effect-Apply", "details": {"kind": "effect_tick"}}},
+            {"d": {"kind": "effect_apply", "details": {"kind": "tick_effect"}}},
+            {"d": {"kind": "apply_effect", "details": {"kind": sentinels[3]}}},
+            {"d": {"kind": sentinels[0], "details": None}},
+            {"d": {"kind": sentinels[0]}},
+            {"d": {"kind": sentinels[2], "details": {"kind": None}}},
+            {"d": {"details": {"kind": ""}}},
+            {"d": {"kind": None, "details": {"kind": 7}}},
+            {"d": {"kind": "   ", "details": {}}},
+            {"d": {"kind": 17, "details": {"kind": []}}},
+            {"d": {"kind": sentinels[1], "details": "not-an-object"}},
+        ]
+
+        result = aggregate_match_log_records([], logs)
+        coverage = result["event_kind_signature_coverage"]
+        top = coverage["top_level_d_kind"]
+        detail = coverage["details_kind"]
+        shape = coverage["details_field_shape"]
+
+        self.assertEqual(result["schema"], "veyra.historical_pvp_match_log_analysis.v2")
+        self.assertEqual(top["denominator"], 11)
+        self.assertEqual(top["state_counts"], {
+            "empty_string": 1,
+            "missing": 1,
+            "non_string_or_malformed": 1,
+            "nonempty_string": 7,
+            "null": 1,
+        })
+        self.assertEqual(top["category_occurrence_counts"], {
+            "effect_apply": 3,
+            "other_redacted": 4,
+        })
+        self.assertEqual(top["distinct_source_tokens_by_category"]["effect_apply"], 3)
+        self.assertEqual(top["distinct_source_tokens_by_category"]["other_redacted"], 3)
+        self.assertEqual(top["distinct_unknown_source_tokens"], 3)
+        self.assertTrue(top["state_counts_reconcile_to_denominator"])
+        self.assertTrue(top["category_occurrences_reconcile_to_nonempty_strings"])
+        self.assertTrue(top["distinct_token_counts_reconcile"])
+
+        self.assertEqual(shape["denominator"], 11)
+        self.assertEqual(shape["shape_counts"], {
+            "missing": 1,
+            "null": 1,
+            "object": 8,
+            "other": 1,
+        })
+        self.assertTrue(shape["shape_counts_reconcile_to_denominator"])
+
+        self.assertEqual(detail["denominator"], 8)
+        self.assertEqual(detail["state_counts"], {
+            "empty_string": 1,
+            "missing": 1,
+            "non_string_or_malformed": 2,
+            "nonempty_string": 3,
+            "null": 1,
+        })
+        self.assertEqual(detail["category_occurrence_counts"], {
+            "effect_tick": 2,
+            "other_redacted": 1,
+        })
+        self.assertEqual(detail["distinct_source_tokens_by_category"]["effect_tick"], 2)
+        self.assertEqual(detail["distinct_unknown_source_tokens"], 1)
+        self.assertTrue(detail["state_counts_reconcile_to_denominator"])
+        self.assertTrue(detail["category_occurrences_reconcile_to_nonempty_strings"])
+        self.assertTrue(detail["distinct_token_counts_reconcile"])
+
+        self.assertFalse(coverage["raw_source_tokens_emitted"])
+        self.assertFalse(coverage["stable_unsalted_token_hashes_emitted"])
+        json_output = json.dumps(result, sort_keys=True)
+        markdown_output = render_markdown(result)
+        for sentinel in sentinels:
+            self.assertNotIn(sentinel, json_output)
+            self.assertNotIn(sentinel, markdown_output)
 
 
 if __name__ == "__main__":
