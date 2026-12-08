@@ -95,6 +95,7 @@ async function main() {
     payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');
   const duplicatedBattleKeyPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'shared:key' },
     teams: {
       ally: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } },
       enemy: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } }
