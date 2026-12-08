@@ -1046,6 +1046,16 @@ async function main() {
   assert.deepEqual(mappedTargetResult.targets, [{ targetId: 'game-client:enemy:1' }],
     'target candidates retain native IDs after validation through source battle keys');
 
+  const contextWithoutNativeBridge = { ...targetContext };
+  delete contextWithoutNativeBridge.gameClientNativeIdToBattleKey;
+  assert.throws(() => targetProvider({
+    roster: bridged.roster,
+    actor: bridgedActor,
+    skill: { name: 'Slash', kind: 'atk' },
+    context: contextWithoutNativeBridge
+  }), error => error && error.code === 'R423_NATIVE_ID_BRIDGE_MISSING',
+  'an entirely absent Engine-owned native-ID bridge fails closed before target enumeration');
+
   assert.throws(() => targetProvider({
     roster: bridged.roster,
     actor: bridgedActor,
