@@ -150,7 +150,8 @@ async function main() {
   });
   identityError(() => R244.buildGameClientNativeEngineInputResearch244({
     payload: opposingTurnKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
-  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH');
+  }), 'GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER',
+  'R244 rejects an opposing-side key before constructing a native actor');
   const duplicatedBattleKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'shared:key' },
     teams: {
