@@ -41,6 +41,58 @@ For `d.details.skill`, `d.derived.skill` and `d.details.source_skill`, the denom
 | `runtime/adapters/game_client_action_transport_research245.js` | Resolves the selected native skill to exactly one live `payload.me.skills` row by name, requires its nonempty live descriptor ID, rejects duplicate IDs/names, verifies observed token/resource cost fields and token-cost agreement, then checks target type and live roster binding before building a request. | The historical numeric `d.details.skill.id` values are not used as current request IDs. Historical cost buckets do not authorize a request; only the exact current response is checked. |
 | `docs/ENGINE_AND_SOURCE_CONTRACT.md` | Defines `me.skills` as the current viewer/controlled actor's private inventory in a player-side state; spectator `me.skills` belongs to the spectator and must not be reinterpreted as a participant inventory. | Neither `myTurn` marginals nor empty spectator inventory prove another participant's private inventory or action authority. |
 
+## Current raw `d.state.me.skills[]` member-to-contract crosswalk
+
+The accepted aggregate-only raw/misc schema receipt `16198699041` reports the current-viewer skill array on all 42,296 raw snapshots, but with 42,240 empty arrays and 56 nonempty player-perspective arrays. Those 56 rows contain 448 nested descriptor objects across eight name-only historical skill labels. All 21 observed descriptor leaf paths below are present in 56 snapshot rows (42,240 absent); nested occurrence counts are not snapshot rows or unique descriptors beyond this artifact's object accounting.
+
+| Observed member | Nested occurrences / observed shape | Maintained projection | Classification and limit |
+|---|---:|---|---|
+| `id` | 448 nonempty strings | R244 `id` / `sourceFieldsPresent.id`; R420 binding identity; R245 exact live descriptor-ID check | Decision-critical inventory identity in the current-response contract; historical string IDs are not joined to event numeric IDs |
+| `name` | 448 nonempty strings | R244 `name`; R420 binding name; R245 selected-skill resolution | Decision-critical lookup key in the maintained path; historical names are name-only observations, not authenticated loadout proof |
+| `target` | 448 nonempty strings | R244 `targetType`; R420 typed `targetType`; R423 uses the current descriptor with the complete same-response roster | Decision-critical target-kind input; historical strings do not prove target semantics or server acceptance |
+| `cost` | 448 numbers (392 positive, 56 zero) | R244 `tokenCost` plus `costEvidence` / field-presence; R245 strict live token-cost and canonical-cost checks | Decision-critical token-cost input in the modeled current-response contract; historical numeric values do not establish a universal event-cost formula |
+| `resource_cost` | 224 numbers (56 positive, 168 zero) | R244 `resourceCost` plus field-presence; R420 `descriptorResourceCost`; R385 current-viewer resource-readiness gate | Decision-critical only when explicit and bound to the same response; absent remains unknown and cannot be replaced by a guessed cost |
+| `requires_full_resource` | 224 numbers (56 positive, 168 zero) | R244 `requiresFullResource`; R420 typed boolean; R385 full-resource readiness gate | Decision-critical only after explicit 0/1 normalization and same-response actor-resource binding; historical numeric flag alone does not prove semantics across versions |
+| `advanced_skill_id` | 224 positive numbers | R244 `advancedSkillId` / `isAdvanced`; R420 `advancedSkillId` | Inventory/display classification metadata; not a stable mapping to canonical skill IDs, loadout legality or a readiness gate |
+| `skill_numeric_id` | 448 numbers (280 negative, 56 zero, 112 positive) | R420 `skillNumericId` and raw descriptor | Observation-only numeric metadata; no crosswalk to string inventory `id` or event `details.skill.id` |
+| `type` | 448 nonempty strings | R420 `descriptorType` and raw descriptor | Observation-only descriptor classification; does not replace canonical native action kind or prove mechanics |
+| `effect_id` | 448 numbers (336 zero, 112 positive) | R420 `effectId` and raw descriptor | Observation-only reference; no effect-registry identity or application semantics inferred |
+| `rate` | 448 numbers (336 zero, 112 positive) | R420 `rate` and raw descriptor | Observation-only numeric metadata; not interpreted as a proc probability, multiplier or formula |
+| `flat_bonus` | 448 numbers, all zero | R420 `flatBonus` and raw descriptor | Observation-only numeric metadata; no effect on native formulas or candidate scoring |
+| `cost_base` | 448 numbers (56 zero, 392 positive) | R420 `costBase` and raw descriptor | Observation-only cost metadata; not used as the action token/resource cost |
+| `cost_scaled` | 448 numbers (56 zero, 392 positive) | R420 `costScaled` and raw descriptor | Observation-only cost metadata; no scale equation inferred |
+| `cost_multiplier` | 448 positive numbers | R420 `costMultiplier` and raw descriptor | Observation-only multiplier metadata; not applied to current token/resource costs |
+| `free_token_chance` | 448 numbers, all zero | R420 `freeTokenChance` and raw descriptor | Observation-only metadata; zero observations do not establish a numeric probability or chance rule |
+| `advanced_class_id` | 224 positive numbers | R420 `advancedClassId` and raw descriptor | Observation-only class metadata; not a class-ID registry or identity binding |
+| `advanced_effect_key` | 224 nonempty strings | R420 `advancedEffectKey` and raw descriptor | Observation-only effect-key metadata; no owner, lifecycle or effect-rule mapping inferred |
+| `advanced_effect_json` | 224 nonempty strings | R420 `advancedEffectJson` and raw descriptor | Preserved JSON string metadata; the adapter does not execute or infer rules from its contents |
+| `damage_mult` | 224 positive numbers | R420 `damageMultiplier` and raw descriptor | Observation-only numeric metadata; not injected into deterministic combat math or treated as server formula evidence |
+| `icon` | 448 nonempty strings | R420 `icon` and raw descriptor | Presentation metadata only; not action identity, legality or mechanics evidence |
+
+R244 deliberately exposes a smaller normalized skill object for inventory and current action construction. R420 normalizes the additional descriptor members into `descriptorMetadata`, records the complete sorted `sourceFieldsPresent` member list, and preserves `rawDescriptor` as JSON. R245 creates the descriptor binding from that exact normalized same-response `me.skills` state; R385/R423 consume only the relevant resource/target/identity evidence. The other metadata fields are preserved for traceability, not silently promoted into native formulas or eligibility.
+
+The focused R250/R420 regression uses an explicit synthetic rich descriptor to assert that all 21 observed keys survive the maintained binding, the decision-critical typed values are projected, and explicit zero values remain zero. It does not assert that any metadata-only field changes legal candidates. The player-perspective/spectator distinction above remains historical cohort evidence only: it does not identify an owner, prove that the viewer was on turn, or reveal teammate/opponent private skills. Current inventory authority still comes from the exact authenticated viewer response, and the action endpoint remains the final acceptance authority.
+## Supplemental current-page observation — owner-supplied manual GET-only receipt
+
+An owner-supplied sanitized DevTools observation was posted on 2026-12-08 in [issue #329](https://github.com/AEG-1/veyra-model/issues/329#issuecomment-7527176800). Its declared scope is `manual_logged_in_browser_devtools_get_only`; the report records successful logged-in lobby and battle page GETs and a parseable HTTP 200 `pvp_battle_state.php` JSON response. This is a supplemental manual observation, not output from the approved protected-main capture workflow.
+
+The report explicitly names these current-response `me.skills[]` descriptor members:
+
+| Explicit path | Reported shape | Bounded observation |
+|---|---|---|
+| `id` | string | Present in the sanitized shape sample; no identifier value retained |
+| `name` | string | Present in the sanitized shape sample; no skill-name value retained |
+| `type` | string | Present as a descriptor field; no skill semantics inferred |
+| `target` | string | Present as a descriptor field; no target-rule semantics inferred |
+| `cost` | number; explicit-zero and nonzero classes | Both numeric classes occur in the sanitized sample; no exact cost values retained |
+| `resource_cost` | number; explicit-zero and nonzero classes | Both numeric classes occur in the sanitized sample; no exact resource-cost values retained |
+
+The same response shape report includes `me.user_id` and `turn.user_id` as numeric fields, `turn.side` as a string, roster `effects[]`, and `new_logs[]` with nested skill/target/actor-like objects. A single external JavaScript asset is fingerprinted (2,819 bytes; SHA-256 `2549ee5fc8e3143025cd77fd042efc02b5e5ffd3f5d62007114dad175b5ab9d1`); boolean inline-script signals are lexical source observations, not proof of executed behavior or server permission. The report confirms raw HTML, inline script bodies, response bodies, cookies, authorization headers, CSRF values, request bodies, HAR, screenshots, source excerpts, external paths and account/match identifiers were not retained.
+
+**Unknown remains unknown:** generic `$.me.skills[].*:number` and `$.me.skills[].*:string` paths hide field names. This report does not explicitly identify `requires_full_resource`, `advanced_skill_id`, `skill_numeric_id` or the advanced effect/cost metadata; no presence or absence is inferred for those keys. It also contains no retained account/turn values, so it cannot establish same-account own-turn binding, a legal candidate set, team-leader/server permission, action request acceptance or a current skill-loadout identity.
+
+**Release boundary:** this manual receipt is not a `verified` collector record or a `verified_alternative` under `scripts/build-release.js`. It does not include the required approved capture scope, authenticated sign-in attempt/success, pre-auth lobby probe, full read-only security counters (including the single validated sign-in POST), owner-approval reference, immutable source identity and matching source SHA. Because the manual observation deliberately stayed GET-only, those missing fields must not be fabricated. Use it only as supplemental current-page shape evidence; it does not replace the approved capture or satisfy Plan §10's current-client evidence item.
+
 ## Existing regression and qualification evidence
 
 - `tests/game-client-action-transport-r250-contract.cjs` covers exact live skill-ID/name resolution, duplicate ID and duplicate-name rejection, missing/null/empty/false cost fallbacks that block request construction, explicit zero cost, malformed cost and canonical/live cost mismatch, plus target side/life checks. It tests the current adapter/transport contract; it does not validate a historical row against a live server.
