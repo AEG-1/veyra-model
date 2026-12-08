@@ -369,6 +369,9 @@ export async function inspectSignInDocumentDiagnostics(page, {
       headingCount: count('h1, h2, h3, h4, h5, h6'),
       metaRefreshCount: count('meta[http-equiv="refresh" i]'),
       challengeFramePresent,
+      challengeElementPresent: Boolean(document.querySelector(
+        '[id*="challenge" i], [class*="challenge" i], [id*="captcha" i], [class*="captcha" i], [data-cf-chl-widget]'
+      )),
       recaptchaPresent,
       turnstilePresent,
       hcaptchaPresent
@@ -389,6 +392,39 @@ export async function inspectSignInDocumentDiagnostics(page, {
     finalLocationSecure,
     document: documentShape
   };
+}
+
+/**
+ * Stop conditions for authentication are intentionally evaluated before any
+ * credential fill and again after the single sign-in POST. Diagnostics stay
+ * aggregate-only; no response text, URL, headers, or challenge token is read.
+ */
+export function signInCaptureStopReason({
+  status = null,
+  challengeDetected = false,
+  externalRedirectDenied = false,
+  outcomeAvailable = true,
+  diagnosticsAvailable = true,
+  upstreamFailure = false
+} = {}) {
+  if (challengeDetected === true) return 'captcha_challenge_detected';
+  if (externalRedirectDenied === true) return 'external_redirect_denied';
+  if (status === 403) return 'sign_in_http_403';
+  if (upstreamFailure === true) return 'sign_in_upstream_failure';
+  if (outcomeAvailable !== true) return 'sign_in_outcome_unavailable';
+  if (diagnosticsAvailable !== true) return 'sign_in_diagnostics_unavailable';
+  return null;
+}
+
+export function hasSignInChallenge(documentDiagnostics) {
+  const document = documentDiagnostics?.document;
+  return Boolean(document && (
+    document.challengeFramePresent === true ||
+    document.challengeElementPresent === true ||
+    document.recaptchaPresent === true ||
+    document.turnstilePresent === true ||
+    document.hcaptchaPresent === true
+  ));
 }
 
 /**
@@ -1865,6 +1901,7 @@ async function runCapture() {
   try {
     let authPostPath = null;
     let authPostConsumed = false;
+    let authPostOutcome = null;
     const blocked = [];
     const requestTrace = {
       requestsObserved: 0,
@@ -1920,7 +1957,8 @@ async function runCapture() {
         return;
       }
 
-      if (decision.consumeAuthPost) {
+      const isSignInPost = decision.consumeAuthPost === true;
+      if (isSignInPost) {
         authPostConsumed = true;
         requestTrace.signInPostsAllowed += 1;
       } else if (method !== 'GET' && method !== 'HEAD') {
@@ -1956,6 +1994,14 @@ async function runCapture() {
           { allowBattlePage: captureBattlePage }
         );
       } catch {
+        if (isSignInPost) {
+          authPostOutcome = {
+            status: null,
+            finalLocationCategory: 'unknown',
+            externalRedirectDenied: false,
+            upstreamFailure: true
+          };
+        }
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         blocked.push({ method, reason: 'upstream_request_failed' });
         await route.fulfill({ status: 502, contentType: 'text/plain', body: 'read-only upstream request failed' }).catch(() => route.abort());
@@ -1964,6 +2010,14 @@ async function runCapture() {
 
       requestTrace.redirectsInspected += chain.redirectsInspected;
       if (!chain.allow) {
+        if (isSignInPost) {
+          authPostOutcome = {
+            status: 403,
+            finalLocationCategory: 'blocked',
+            externalRedirectDenied: chain.reason === 'cross_origin_redirect',
+            upstreamFailure: false
+          };
+        }
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
         requestTrace.redirectsDenied += 1;
         if (chain.reason === 'cross_origin_redirect') requestTrace.crossOriginRedirectsDenied += 1;
@@ -1972,9 +2026,42 @@ async function runCapture() {
         return;
       }
 
+      if (isSignInPost) {
+        authPostOutcome = {
+          status: chain.response.status(),
+          finalLocationCategory: signInLocationCategory(chain.finalUrl),
+          externalRedirectDenied: false,
+          upstreamFailure: false
+        };
+      }
       if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: chain.response.status() });
       await route.fulfill({ response: chain.response });
     });
+
+    const writeSanitizedStopAndThrow = async (reason, diagnostics, reportField) => {
+      report.authentication.stopReason = reason;
+      if (diagnostics) report.authentication[reportField] = diagnostics;
+      report.securitySummary = {
+        requestsObserved: requestTrace.requestsObserved,
+        signInPostsAllowed: requestTrace.signInPostsAllowed,
+        signInPostAllowedAtMostOnce: requestTrace.signInPostsAllowed <= 1,
+        signInPostConsumed: authPostConsumed,
+        otherWriteMethodsAllowed: requestTrace.otherWriteMethodsAllowed,
+        allOtherWritesBlocked: requestTrace.otherWriteMethodsAllowed === 0,
+        policyDeniedRequests: requestTrace.policyDenied,
+        crossOriginRequestsDenied: requestTrace.crossOriginDenied,
+        crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
+        webSocketConnectionsBlocked,
+        pageNonHttpTransportApisDisabled: true,
+        mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
+        redirectsInspected: requestTrace.redirectsInspected,
+        redirectsDenied: requestTrace.redirectsDenied,
+        blockedRequestCount: blocked.length,
+        battlePageRequested: captureBattlePage
+      };
+      await writeReport(report, outputDir);
+      throw safeFailure(reason);
+    };
 
     page.on('response', (response) => {
       const task = (async () => {
@@ -2041,6 +2128,30 @@ async function runCapture() {
       throw safeFailure('page_transport_guard_not_active');
     }
 
+    let initialSignInDiagnostics;
+    try {
+      const responseHeaders = signInNavigationResponse?.headers?.() || {};
+      initialSignInDiagnostics = await inspectSignInDocumentDiagnostics(page, {
+        responseStatus: signInNavigationResponse?.status?.() ?? signInNavigationOutcome?.status ?? null,
+        contentType: responseHeaders['content-type'] || null,
+        finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
+        navigationOutcomeAvailable: signInNavigationOutcome !== null
+      });
+    } catch {
+      initialSignInDiagnostics = { available: false };
+    }
+    const initialStopReason = signInCaptureStopReason({
+      status: initialSignInDiagnostics.httpStatus ?? null,
+      challengeDetected: hasSignInChallenge(initialSignInDiagnostics),
+      externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
+      outcomeAvailable: signInNavigationOutcome !== null,
+      diagnosticsAvailable: initialSignInDiagnostics.available !== false
+    });
+    if (initialStopReason) {
+      report.authentication.formSelectionResult = 'not_attempted_due_to_sign_in_stop';
+      await writeSanitizedStopAndThrow(initialStopReason, initialSignInDiagnostics, 'signInDocumentDiagnostics');
+    }
+
     const formCandidates = await collectVisibleSignInFormCandidates(page);
     const formGate = validateSignInFormCandidates(formCandidates);
     if (!formGate.allow) {
@@ -2048,12 +2159,7 @@ async function runCapture() {
       try {
         report.authentication.formSelectionDiagnostics = await inspectSignInFormStructure(page);
         const responseHeaders = signInNavigationResponse?.headers?.() || {};
-        report.authentication.signInDocumentDiagnostics = await inspectSignInDocumentDiagnostics(page, {
-          responseStatus: signInNavigationResponse?.status?.() ?? signInNavigationOutcome?.status ?? null,
-          contentType: responseHeaders['content-type'] || null,
-          finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
-          navigationOutcomeAvailable: signInNavigationOutcome !== null
-        });
+        report.authentication.signInDocumentDiagnostics = initialSignInDiagnostics;
       } catch {
         report.authentication.formSelectionDiagnostics = { available: false };
         report.authentication.signInDocumentDiagnostics = { available: false };
@@ -2106,6 +2212,37 @@ async function runCapture() {
     }
     await page.waitForLoadState('domcontentloaded', { timeout: 12000 }).catch(() => {});
     await page.waitForTimeout(1200);
+
+    let postSignInDiagnostics;
+    try {
+      postSignInDiagnostics = await inspectSignInDocumentDiagnostics(page, {
+        responseStatus: authPostOutcome?.status ?? null,
+        contentType: null,
+        finalUrl: page.url(),
+        navigationOutcomeAvailable: authPostOutcome !== null
+      });
+    } catch {
+      postSignInDiagnostics = { available: false };
+    }
+    report.authentication.signInPostOutcome = authPostOutcome
+      ? {
+          httpStatus: Number.isInteger(authPostOutcome.status) ? authPostOutcome.status : null,
+          finalLocationCategory: authPostOutcome.finalLocationCategory,
+          externalRedirectDenied: authPostOutcome.externalRedirectDenied === true,
+          upstreamFailure: authPostOutcome.upstreamFailure === true
+        }
+      : { available: false };
+    const postStopReason = signInCaptureStopReason({
+      status: authPostOutcome?.status ?? null,
+      challengeDetected: hasSignInChallenge(postSignInDiagnostics),
+      externalRedirectDenied: authPostOutcome?.externalRedirectDenied === true,
+      outcomeAvailable: authPostOutcome !== null && requestTrace.signInPostsAllowed === 1,
+      diagnosticsAvailable: postSignInDiagnostics.available !== false,
+      upstreamFailure: authPostOutcome?.upstreamFailure === true
+    });
+    if (postStopReason) {
+      await writeSanitizedStopAndThrow(postStopReason, postSignInDiagnostics, 'postSignInDocumentDiagnostics');
+    }
 
     for (const target of pageTargets) {
       let navigationSucceeded = false;
