@@ -403,11 +403,11 @@ async function main() {
     last_log_id: 15,
     new_logs: [11, 12, 13, 14, 15].map(id => ({ id }))
   });
-  const originalGetCursorEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    responseWithNewRows, { matchId: 7001, sinceLogId: 10 }
+  const originalGetCursorEvidence = R246.extractLiveCombatStatObservationsResearch246(
+    responseWithNewRows, { sinceLogId: 10 }
   );
-  const responseEndCursorEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    responseWithNewRows, { matchId: 7001, sinceLogId: 15 }
+  const responseEndCursorEvidence = R246.extractLiveCombatStatObservationsResearch246(
+    responseWithNewRows, { sinceLogId: 15 }
   );
   assert.equal(originalGetCursorEvidence.cursor.status, 'contiguous_response_batch_only');
   assert.equal(originalGetCursorEvidence.cursor.sinceLogId, 10);
@@ -418,10 +418,12 @@ async function main() {
   assert.equal(responseEndCursorEvidence.cursor.expectedLogCount, 0);
   const cursorBoundOutcomeLedger = R459.createSubmissionLedgerR459();
   cursorBoundOutcomeLedger.markUnknown('7001', 4, 10);
-  assert.equal(cursorBoundOutcomeLedger.blockStatus('7001', 5, originalGetCursorEvidence), null,
-    'the original GET cursor proves the exact later snapshot can reconcile the prior outcome');
-  assert.equal(cursorBoundOutcomeLedger.blockStatus('7001', 5, responseEndCursorEvidence), 'reconciliation_blocked',
-    'using the newest response ID in place of the GET cursor must not clear the prior outcome');
+  assert.equal(cursorBoundOutcomeLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: originalGetCursorEvidence.cursor
+  }), null, 'the original GET cursor proves the exact later snapshot can reconcile the prior outcome');
+  assert.equal(cursorBoundOutcomeLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: responseEndCursorEvidence.cursor
+  }), 'reconciliation_blocked', 'using the newest response ID in place of the GET cursor must not clear the prior outcome');
   assert.deepEqual(gapBatch.cursor.missingLogIds, [11, 12]);
   const gapFrame = R248.buildLiveDecisionObservationResearch248(battlePayload(), {
     myBattleSide: 'ally', pageUserId: 'u-1', sinceLogId: 10, expectedMatchId: 7001
