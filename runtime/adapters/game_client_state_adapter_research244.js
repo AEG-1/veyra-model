@@ -792,6 +792,7 @@ function buildGameClientNativeEngineInputResearch244({
   }
   const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
     : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
+  const context = mode ? { mode } : {};
 
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
 }
