@@ -661,10 +661,121 @@ function createGameClientRuntimeSkillInventoryProvider({
   };
 }
 
+
+/**
+ * Build an R245 Engine input from one normalized R244 state response.
+ *
+ * Native IDs are Engine-local structural IDs derived from the source roster's
+ * side and slot, not page account IDs. Their page battle-key mapping is exact,
+ * one-to-one, and the actor is selected only by the same-response turn.key
+ * after R244's current-account/side/life/party-leader guards pass.
+ *
+ * Only R244-normalized observations are copied. Missing values stay absent
+ * (or null when the raw source explicitly supplied null); the class field uses
+ * the same existing R245 precedence (advanced_class_name, otherwise role).
+ * No token maximum or combat profile is invented.
+ */
+function buildGameClientNativeEngineInputResearch244({
+  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+} = {}) {
+  const normalized = normalizeGameClientBattleState(payload, {
+    pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+  });
+  if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
+      'native Engine roster bridge requires the same-response living current viewer actor and exact team leadership evidence');
+  }
+
+  const rawTeams = objectAt(payload.teams, 'teams');
+  const roster = [];
+  const nativeIdToBattleKey = Object.create(null);
+  const nativeIdByBattleKey = new Map();
+  const observedFields = [
+    ['hp', 'hp', 'hp'],
+    ['hp_max', 'hpMax', 'maxHP'],
+    ['shield', 'shield', 'shield'],
+    ['tokens', 'tokens', 'tokens'],
+    ['advanced_resource', 'advancedResource', 'resource'],
+    ['advanced_resource_max', 'advancedResourceMax', 'resourceMax'],
+    ['advanced_resource_name', 'advancedResourceName', 'advancedResourceName'],
+    ['advanced_class_name', 'advancedClassName', 'advancedClassName'],
+    ['role', 'role', 'role']
+  ];
+
+  for (const side of ['ally', 'enemy']) {
+    const normalizedRows = normalized.teams[side];
+    const rawSide = objectAt(rawTeams[side], 'teams.' + side);
+    const rawPlayers = objectAt(rawSide.players_by_num, 'teams.' + side + '.players_by_num');
+    if (!Array.isArray(normalizedRows)) {
+      fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
+    }
+    for (const unit of normalizedRows) {
+      const battleKey = nonEmpty(unit.key, side + ' battle key');
+      if (nativeIdByBattleKey.has(battleKey)) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE',
+          'same-response battle keys must be unique across both teams');
+      }
+      const slot = nonEmpty(unit.slot, side + ' roster slot');
+      const rawRow = objectAt(rawPlayers[slot], 'teams.' + side + '.players_by_num.' + slot);
+      const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
+      if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
+        fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
+          'generated Engine-local IDs must be unique across the complete roster');
+      }
+
+      const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
+        rawField,
+        !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
+          : rawRow[rawField] === undefined ? 'undefined'
+            : rawRow[rawField] === null ? 'null' : 'present'
+      ]));
+      const nativeUnit = {
+        id: nativeId,
+        side,
+        alive: unit.alive,
+        sourceFieldStates,
+        effectsFieldPresent: unit.effectsFieldPresent === true,
+        effectsFieldState: unit.effectsFieldState || 'unknown'
+      };
+      const numericSlot = /^\\d+$/.test(slot) ? Number(slot) : NaN;
+      if (Number.isSafeInteger(numericSlot) && numericSlot > 0) nativeUnit.position = numericSlot;
+
+      for (const [rawField, normalizedField, nativeField] of observedFields) {
+        const state = sourceFieldStates[rawField];
+        if (state === 'absent') continue;
+        if (state === 'null') nativeUnit[nativeField] = null;
+        else if (state === 'undefined') nativeUnit[nativeField] = undefined;
+        else nativeUnit[nativeField] = unit[normalizedField];
+      }
+      if (unit.effectsFieldPresent === true) nativeUnit.effects = unit.effects;
+
+      // Match R245's established page-class comparison exactly. Do not use
+      // any other page label or an inferred profile as class evidence.
+      const className = unit.advancedClassName != null && String(unit.advancedClassName).trim() !== ''
+        ? String(unit.advancedClassName)
+        : (unit.role == null ? null : String(unit.role));
+      if (className != null) nativeUnit.class = className;
+
+      roster.push(nativeUnit);
+      nativeIdToBattleKey[nativeId] = battleKey;
+      nativeIdByBattleKey.set(battleKey, nativeId);
+    }
+  }
+
+  const actorBattleKey = normalized.turn.key;
+  const actorId = nativeIdByBattleKey.get(actorBattleKey);
+  if (!actorId) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
+      'normalized turn.key must map to exactly one Engine-local roster ID');
+  }
+  return { roster, actorId, actorBattleKey, nativeIdToBattleKey };
+}
+
 module.exports = {
   captureGameClientCostFieldEvidenceResearch244,
   resolveGameClientMatchIdentityResearch244,
   normalizeGameClientBattleState,
+  buildGameClientNativeEngineInputResearch244,
   createGameClientRuntimeSkillInventoryProvider
 };
 

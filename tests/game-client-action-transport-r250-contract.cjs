@@ -68,6 +68,42 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0)
 async function main() {
   const resolve = R245.resolveGameClientResponseMatchIdentityResearch250;
 
+  // R244 builds a stable Engine-local ID bridge from the complete same-response
+  // roster. Unknown class/max-token/profile fields remain unknown; role follows
+  // the exact class fallback already enforced by R245.
+  const bridged = R244.buildGameClientNativeEngineInputResearch244({
+    payload: battlePayload(), pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  assert.equal(bridged.roster.length, 2);
+  assert.equal(bridged.actorBattleKey, 'ally:1');
+  const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
+  assert.ok(bridgedActor);
+  assert.equal(bridgedActor.side, 'ally');
+  assert.equal(bridgedActor.alive, true);
+  assert.equal(bridgedActor.hp, 100);
+  assert.equal(bridgedActor.maxHP, 100);
+  assert.equal(bridgedActor.class, 'Warrior');
+  assert.equal(bridged.nativeIdToBattleKey[bridged.actorId], 'ally:1');
+  assert.equal(Object.getPrototypeOf(bridged.nativeIdToBattleKey), null);
+  assert.equal(Object.hasOwn(bridgedActor, 'tokensMax'), false,
+    'the bridge does not infer an unsupported token maximum');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_class_name, 'absent');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(Object.hasOwn(bridgedActor, 'username'), false,
+    'account display names never enter the Engine roster');
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');
+  const duplicatedBattleKeyPayload = battlePayload({
+    teams: {
+      ally: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } },
+      enemy: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } }
+    }
+  });
+  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    payload: duplicatedBattleKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE');
+
   // Any one supported identity field is sufficient, but every populated field
   // must be valid and all populated identities must agree.
   for (const payload of [

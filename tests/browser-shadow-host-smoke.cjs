@@ -72,6 +72,8 @@ async function main() {
     'browser decision bundle exposes the maintained R245 own-turn poller');
   assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider,'function',
     'browser decision bundle owns the canonical current-viewer seven-gate provider');
+  assert.equal(typeof engineApi.buildGameClientNativeEngineInputResearch244,'function',
+    'browser decision bundle exposes the canonical R244 roster bridge');
   assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider(),'function',
     'the browser kernel constructs the shared R244/R385/R423/R447 provider');
   assert.equal(engineApi.productionSubmissionStatus.enabled,false);
@@ -159,6 +161,49 @@ async function main() {
     'a syntactically symbolic token-like code is not forwarded');
   assert.equal(Object.prototype.hasOwnProperty.call(unsafeErrors[0] || {},'message'),false);
   unsafeHost.stop();
+
+  // With no custom page engineInputProvider, the shadow host uses the
+  // canonical R244 bridge. The fixture omits token maximum/profile data; the
+  // bridge preserves those unknowns. No real network or submission occurs.
+  let defaultBridgeResult = null;
+  const defaultBridgeEngineApi = Object.assign({}, engineApi, {
+    createGameClientAutoPlayer(options) {
+      return {
+        start() {
+          defaultBridgeResult = options.engineInputProvider({
+            payload: battlePayload(), pageUserId: options.pageUserId,
+            myBattleSide: options.myBattleSide
+          });
+          options.onResult({
+            status: 'shadow_only', legalActionCount: 0,
+            submission: { status: 'disabled', requestSent: false }
+          });
+          return true;
+        },
+        stop() { return true; },
+        tickNow() { return false; }
+      };
+    }
+  });
+  const defaultBridgeHost = createVeyraBrowserShadowHost({
+    engineApi: defaultBridgeEngineApi, locationRef: { href: pageHref },
+    URLCtor: URL, URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async () => { throw new Error('fake poller must not fetch'); },
+    getStartContext: () => ({ matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally' }),
+    setTimeoutImpl: timerFn, clearTimeoutImpl: clearTimer
+  });
+  assert.equal(defaultBridgeHost.startShadow(), true);
+  assert.equal(defaultBridgeResult.roster.length, 2);
+  assert.equal(defaultBridgeResult.actorBattleKey, 'ally:1');
+  assert.equal(defaultBridgeResult.nativeIdToBattleKey[defaultBridgeResult.actorId], 'ally:1');
+  const defaultBridgeActor = defaultBridgeResult.roster.find(unit => unit.id === defaultBridgeResult.actorId);
+  assert.equal(defaultBridgeActor.class, 'Warrior');
+  assert.equal(Object.hasOwn(defaultBridgeActor, 'tokensMax'), false);
+  const defaultBridgeStatus = defaultBridgeHost.getStatus();
+  assert.equal(defaultBridgeStatus.productionSubmissionEnabled, false);
+  assert.equal(defaultBridgeStatus.activationAuthorized, false);
+  assert.equal(defaultBridgeStatus.requestSent, false);
+  defaultBridgeHost.stop();
 
   let diagnosticClock=2000;
   let submitCalls=0;
