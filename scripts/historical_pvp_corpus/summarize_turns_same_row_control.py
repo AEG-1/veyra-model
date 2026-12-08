@@ -16,6 +16,20 @@ ORIGINAL_JSON_COLUMN = "original_json"
 ALLOWED_SIDES = frozenset(("ally", "enemy"))
 MALFORMED_CONSTANT = object()
 
+TUPLE_FIELDS = (
+    "myTurn",
+    "meAlive",
+    "turnKey",
+    "turnSide",
+    "turnSlot",
+    "secondsLeft",
+    "meSkills",
+    "units",
+    "turnKeyRoster",
+    "turnSideRoster",
+    "turnSlotRoster",
+)
+
 class TurnsCrossTabError(ValueError):
     pass
 
