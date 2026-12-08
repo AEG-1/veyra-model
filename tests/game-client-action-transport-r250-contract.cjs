@@ -1350,39 +1350,60 @@ async function main() {
       ...descriptorFields
     }];
     payload.teams.ally.players_by_num['1'].advanced_class_name = 'Warrior';
-    const actor = {
-      id: 'ally-1',
-      side: 'ally',
-      class: 'Warrior',
-      alive: true,
-      resource: 0,
-      resourceMax: 100,
-      stunTurns: 0,
-      ...actorFields
-    };
-    if (actorFields.omitResourceMaximum === true) delete actor.resourceMax;
-    delete actor.omitResourceMaximum;
-    const enemy = {
-      id: 'enemy-1',
-      side: 'enemy',
-      class: 'Warrior',
-      alive: true,
-      hp: 100,
-      maxHP: 100,
-      shield: 0,
-      tokens: 10,
-      tokensMax: 100,
-      stunTurns: 0
-    };
+
+    // R244's native bridge derives Engine actor resource fields from the
+    // matching same-response teams.*.players_by_num row. Keep the viewer
+    // summary and roster row aligned, then consume only the bridge output.
+    const rawActor = payload.teams.ally.players_by_num['1'];
+    const resource = Object.prototype.hasOwnProperty.call(actorFields, 'resource')
+      ? actorFields.resource : 0;
+    payload.me.advanced_resource = resource;
+    rawActor.advanced_resource = resource;
+
+    const omitResourceMaximum = actorFields.omitResourceMaximum === true;
+    const resourceMax = Object.prototype.hasOwnProperty.call(actorFields, 'resourceMax')
+      ? actorFields.resourceMax : 100;
+    if (omitResourceMaximum) {
+      delete payload.me.advanced_resource_max;
+      delete rawActor.advanced_resource_max;
+    } else {
+      payload.me.advanced_resource_max = resourceMax;
+      rawActor.advanced_resource_max = resourceMax;
+    }
+
+    const bridged = R244.buildGameClientNativeEngineInputResearch244({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    const actor = bridged.roster.find(unit => unit.id === bridged.actorId);
+    const enemy = bridged.roster.find(unit => unit.side === 'enemy');
+    assert.ok(actor, 'R244 must produce the current-viewer native actor');
+    assert.ok(enemy, 'R244 must preserve the opposing roster member');
+    assert.equal(actor.resource, resource,
+      'native actor resource must originate from the same-response team row');
+    assert.equal(payload.me.advanced_resource, actor.resource,
+      'same-response viewer and roster resource values must agree');
+    if (omitResourceMaximum) {
+      assert.equal(Object.hasOwn(actor, 'resourceMax'), false,
+        'a genuinely absent team-row maximum must stay absent in the native actor');
+      assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+    } else {
+      assert.equal(actor.resourceMax, resourceMax,
+        'native actor maximum must originate from the same-response team row');
+      assert.equal(payload.me.advanced_resource_max, actor.resourceMax,
+        'same-response viewer and roster resource maximums must agree');
+    }
+
     const context = {
       gameClientState: payload,
       gameClientBattleSide: 'ally',
-      gameClientActorBattleKey: 'ally:1',
-      gameClientActorId: 'ally-1',
+      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientActorId: bridged.actorId,
       gameClientActorUserId: 'u-1',
       gameClientPageUserId: 'u-1',
       gameClientIsSoloBattle: true,
-      mode: 'solo',
+      mode: bridged.context.mode,
       runtimeDecisionBinding: { ...r385DecisionBinding },
       runtimeProviderCallbackBinding: {
         ...r385DecisionBinding,
@@ -1392,7 +1413,7 @@ async function main() {
       }
     };
     return R385.assessSkillAvailabilityR385({
-      roster: [actor, enemy],
+      roster: bridged.roster,
       actor,
       skill: { ...skillBook().skills.Slash, name: 'Slash' },
       context
@@ -1459,7 +1480,7 @@ async function main() {
     ['malformed cost rejected by R244 normalization', { resource_cost: 'not-a-number', requires_full_resource: 0 }, 'GAME_CLIENT_SKILL_NUMBER_INVALID'],
     ['null full flag', { resource_cost: 0, requires_full_resource: null }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
     ['undefined full flag', { resource_cost: 0, requires_full_resource: undefined }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
-    ['malformed full flag', { resource_cost: 0, requires_full_resource: 'false' }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
+    ['malformed full flag rejected by R420 normalization', { resource_cost: 0, requires_full_resource: 'false' }, 'R420_SKILL_DESCRIPTOR_BOOLEAN_INVALID'],
     ['conflicting cost aliases', { resource_cost: 0, resCost: 5, requires_full_resource: 0 }, 'R385_AVAILABILITY_ALIAS_CONFLICT'],
     ['conflicting full aliases', { resource_cost: 0, requires_full_resource: 0, full: 1 }, 'R385_AVAILABILITY_ALIAS_CONFLICT']
   ]) {
