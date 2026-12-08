@@ -80,6 +80,14 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
+  // Reject malformed configured Stun durations before any part of the exchange
+  // can mutate either combatant. Missing/undefined keeps addStun's one-turn default.
+  for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
+    if (proc?.effect === 'stun' && proc.duration !== undefined
+        && (!Number.isInteger(proc.duration) || proc.duration < 1)) {
+      throw new TypeError('Stun duration must be a positive integer');
+    }
+  }
   if (attacker.slotVacant === true || defender.slotVacant === true) {
     const error = new Error('vacant initiative slots are inactive roster positions, not combatants');
     error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
@@ -1330,7 +1338,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
       }
       else if (proc.effect === 'stun') {
-        addStun(procTarget, proc.duration || 1);
+        addStun(procTarget, proc.duration);
         applied = { turns: procTarget.stunTurns };
         // Captures show that Oathshield may protect an ally other than the
         // stunner. Never guess the recipient from the proc owner or stun target.

@@ -515,7 +515,13 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   };
 }
 
-function addStun(target, turns = 1) { assertRealCombatantTarget(target, 'Stun'); target.stunTurns = Math.max(target.stunTurns, turns); }
+function addStun(target, turns = 1) {
+  assertRealCombatantTarget(target, 'Stun');
+  if (!Number.isInteger(turns) || turns < 1) {
+    throw new TypeError('Stun duration must be a positive integer');
+  }
+  target.stunTurns = Math.max(target.stunTurns, turns);
+}
 function addFrostfire(target, totalDamage, turns = 2) {
   assertRealCombatantTarget(target, 'Frostfire');
   if (!Number.isInteger(totalDamage) || !(totalDamage > 0) || !Number.isInteger(turns) || turns < 1) {
