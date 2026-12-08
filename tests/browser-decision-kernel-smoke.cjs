@@ -28,6 +28,88 @@ const modelFeatures = Object.fromEntries(api.policy.model.featureNames.map((name
 assert.equal(api.modelInference.predictActionValue(api.policy.model, modelFeatures), -0.5043815544167276);
 assert.equal(api.policy.modelInfo.status, 'frozen_synthetic_research_policy');
 assert.equal(api.sha256.sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
-assert.doesNotThrow(() => api.policy.assertActorKnownness({ actorId: 'actor', state: { combatants: [{ id: 'actor', tokens: 0, tokensMax: 100 }] } }));
-assert.throws(() => api.policy.assertActorKnownness({ actorId: 'actor', state: { combatants: [{ id: 'actor', tokens: null, tokensMax: 100 }] } }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE');
-console.log('browser decision kernel smoke passed; no Node built-ins; production remains locked');
+const completeActor = {
+  id: 'actor', class: 'Warrior',
+  hp: 80, maxHP: 100, shield: 0,
+  resource: 0, resourceMax: 100, tokens: 0, tokensMax: 100
+};
+assert.doesNotThrow(() => api.policy.assertActorKnownness({
+  actorId: 'actor', state: { combatants: [completeActor] }
+}));
+for (const field of ['hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax']) {
+  for (const state of ['missing', 'explicit_null', 'malformed']) {
+    const actor = { ...completeActor };
+    if (state === 'missing') delete actor[field];
+    else actor[field] = state === 'explicit_null' ? null : 'not-a-number';
+    assert.throws(() => api.policy.assertActorKnownness({
+      actorId: 'actor', state: { combatants: [actor] }
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === field));
+  }
+}
+for (const field of ['maxHP', 'resourceMax', 'tokensMax']) {
+  assert.throws(() => api.policy.assertActorKnownness({
+    actorId: 'actor', state: { combatants: [{ ...completeActor, [field]: 0 }] }
+  }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+    && error.unknownInputs.some(row => row.field === field && row.state === 'nonpositive_maximum'));
+}
+assert.throws(() => api.policy.assertActorKnownness({
+  actorId: 'actor', state: { combatants: [{ ...completeActor, class: 'Unlisted Future Class' }] }
+}), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'class' && row.state === 'not_in_model_vocabulary'));
+assert.throws(() => api.policy.assertActorKnownness({
+  actorId: 'actor', state: { combatants: [completeActor, completeActor] }
+}), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'actor' && row.state === 'ambiguous_actor_id'));
+assert.throws(() => api.policy.assertActorKnownness({
+  actorId: 'actor', state: { combatants: [{ ...completeActor, tokens: 101 }] }
+}), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'tokens' && row.state === 'exceeds_maximum'));
+
+const featureObservation = {
+  perspective: { actorRef: 'self:1' },
+  units: [{
+    ref: 'self:1', side: 'self',
+    public: {
+      class: 'Warrior', hp: 80, maxHP: 100, alive: true, shield: 0,
+      resource: 0, resourceMax: 100, tokens: 0, tokensMax: 100
+    }
+  }]
+};
+const oneTargetFeatures = api.policy.buildFeatures(featureObservation, {
+  kind: 'attack', skill: 'Slash', target: 'opponent:1'
+});
+assert.equal(oneTargetFeatures.actorHpFraction, 0.8);
+assert.equal(oneTargetFeatures.actorShieldFraction, 0);
+assert.equal(oneTargetFeatures.actorResourceFraction, 0);
+assert.equal(oneTargetFeatures.actorTokenFraction, 0);
+assert.equal(oneTargetFeatures.targetCount, 1,
+  'a singular candidate target contributes one target to the learned feature vector');
+assert.equal(oneTargetFeatures.targetIndex, 1,
+  'a structural single target retains its one-based target slot feature');
+const twoTargetFeatures = api.policy.buildFeatures(featureObservation, {
+  kind: 'attack', skill: 'Slash', targets: ['opponent:1', 'opponent:2']
+});
+assert.equal(twoTargetFeatures.targetCount, 2);
+assert.throws(() => api.policy.buildFeatures({
+  perspective: { actorRef: 'self:1' },
+  units: [{ ...featureObservation.units[0], public: { ...featureObservation.units[0].public, shield: null } }]
+}, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
+error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'shield' && row.state === 'explicit_null'));
+assert.throws(() => api.policy.buildFeatures({
+  perspective: { actorRef: 'self:1' },
+  units: [{ ...featureObservation.units[0], public: { ...featureObservation.units[0].public, class: 'Unlisted Future Class' } }]
+}, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
+error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'class' && row.state === 'not_in_model_vocabulary'));
+assert.throws(() => api.policy.buildFeatures(featureObservation, {
+  kind: 'attack', skill: 'Unlisted Future Skill', target: 'opponent:1'
+}), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'skill' && row.state === 'not_in_model_vocabulary'));
+assert.throws(() => api.policy.buildFeatures({
+  perspective: { actorRef: 'missing:actor' }, units: featureObservation.units
+}, { kind: 'attack', skill: 'Slash', target: 'opponent:1' }),
+error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+  && error.unknownInputs.some(row => row.field === 'actorRef' && row.state === 'missing_actor_reference'));
+console.log('browser decision kernel smoke passed; R455 feature knownness is fail-closed; no Node built-ins; production remains locked');
