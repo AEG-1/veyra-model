@@ -428,7 +428,7 @@ assert.throws(
   () => WprPipeline.evaluateCalibratedWpr({
     model: wprModel, calibration: overlappingCalibration, rollouts: wprEvaluationRollouts
   }),
-  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.overlapCount === 1
+  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.details?.overlapClusterCount === 1
 );
 assert.throws(
   () => WprPipeline.validateWprCalibrationArtifact(makeCalibration([
