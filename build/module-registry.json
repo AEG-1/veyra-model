@@ -103,7 +103,7 @@
       "oldId": "src/game_client_action_transport_research245.js",
       "type": "js",
       "bytes": 66083,
-      "sha256": "f5046dd3d7ba12e2ac53653f0afaff2340250de0518d4a9ee549d2a9f6c7fc50"
+      "sha256": "80c415a966221a50fce52ff04eb599b7a9fdca9fe231227b27c3187efa2fe9d4"
     },
     {
       "id": "runtime/adapters/game_client_log_observation_research246.js",
@@ -201,7 +201,7 @@
       "oldId": "src/current_viewer_target_provider_r423.js",
       "type": "js",
       "bytes": 8921,
-      "sha256": "d5642e67bf32b813e68128368f928e8267a424c36def91598b63e1efae7e5777"
+      "sha256": "f1b211a9924f336a7d69e09bcecf6de7cb51eb4cf24760a63e44b0eaacb24e87"
     },
     {
       "id": "src/actions/native_action_catalog.js",
