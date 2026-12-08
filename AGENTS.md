@@ -9,7 +9,28 @@ Start or resume here. The repository is the durable project context; private cha
 - Current ownership, contributor availability and task focus are live GitHub state. Derive them from #148 and the relevant current issue/PR, branch head and published artifacts. Do not rely on a username-to-job mapping, a previous chat, or a stale assignment in a prompt.
 - At startup, read this file and the governing Plan, then inspect the current dispatch entry and only the task's relevant files, changed paths, checks and outputs. Avoid rereading unrelated comment history or auditing every branch on every continuation.
 
-- Tech lead can start a new dispatch queue to replace 148 if previous becomes too cluttered.
+## Cross-conversation recovery and tool capability
+
+A new chat, resumed agent or replacement worker starts from repository state—not a previous chat summary. Use this bounded recovery sequence:
+
+1. Read `AGENTS.md` and the current `PLAN.md`; fetch the latest #148 body and recent coordination comments.
+2. Read `work/STATUS.md` only as a short milestone snapshot. Treat it as potentially stale; verify its claims against current main, issues/PRs and Actions.
+3. Identify the one canonical issue/PR for the deliverable. Fetch its current base/head, changed paths, latest comments, review requests, review records, exact-head checks and accepted artifacts. Do not repeat completed analysis or broad repo archaeology.
+4. Reconcile what is **merged**, **open/in progress**, **blocked**, **awaiting review**, and **not yet started**. Record only a real state transition in #148. Before new work, check for another worker's current claim and changed paths; coordinate a distinct slice rather than competing over the same files.
+5. State one concrete next action and continue every independent task. A reviewer or external blocker holds only the integration or claim that depends on it.
+
+Before invoking a GitHub/Actions operation, inspect the tools actually exposed in the current environment. A workflow being configured with `workflow_dispatch` does **not** mean this agent has a dispatch operation. The current GitHub connector may expose run/job inspection and rerun operations without exposing workflow dispatch. Never claim a workflow was launched or completed without a returned run ID and verified run state. If no supported dispatch action exists, record `NOT_DISPATCHED_TOOL_UNAVAILABLE`, name the exact workflow/ref/input that needs dispatch, and hand the operation to a contributor/operator with authorized GitHub UI/API access. Do not invent a tool, use an unrelated rerun operation as dispatch, or imply that a skipped job is a pass. Recheck tool availability at each new context; connector capabilities can differ.
+
+## Multi-worker coordination and scope control
+
+- Use #148 for shared ownership, claims, handoffs and genuine blockers; use the canonical issue/PR for technical detail. Never create a parallel queue or duplicate a work log across status files, prompts and comments.
+- Each deliverable has one primary owner and one canonical branch/PR. Helpers/reviewers may work in parallel only on an explicitly distinct output or file set. Before touching shared files (workflow, package registry, path index, module registry, tests), announce the exact paths and coordinate who owns the edit.
+- For a parent issue with several evidence families, keep a single prioritized backlog there. Group adjacent read-only inventories from the same artifact into one reusable report or analysis increment when practical; split only when the output has a distinct consumer, test boundary or independent acceptance criterion. Do not issue one PR per field/table.
+- Keep contributors moving on non-overlapping work while another PR awaits review or a workflow. A pending review is an integration dependency, not a reason to pause the contributor or block other work.
+- Every claim/handoff states the parent issue, canonical branch/PR, exact head, intended output/paths, existing artifact/source to reuse, acceptance check, and what work is explicitly out of scope. Every completion states exact checks (including skips), artifacts/receipts and limitations.
+- When work lands, update #148 once with the changed ownership/state and next actionable item. Refresh `work/STATUS.md` only at a genuine milestone; keep it short and link to the canonical threads.
+
+- Do not create a parallel dispatch queue. If #148 ever needs replacement, migrate its contents and links as one coordinated change, update this instruction and the Plan reference, and leave exactly one canonical live queue.
 
 ## Roles and collaboration
 

@@ -892,11 +892,12 @@ function evaluateCalibratedWpr({ model, calibration, rollouts }) {
 }
 function runScheduledActionOracleR390({ scenarios, legalActionsProvider, legalActionProviderId,
   legalActionProviderConfigHash, continuation, gameManaged, actionFeatureProvider, options = {}, scheduledCounterfactualRunner,
-  perspectiveSide = 'ally' } = {}) {
+  perspectiveSide = 'ally', decisionBaselinePolicies = [] } = {}) {
   if (typeof scheduledCounterfactualRunner !== 'function') fail('R390 scheduled counterfactual runner is required');
   if (typeof legalActionsProvider !== 'function') fail('R390 legalActionsProvider is required');
   if (typeof actionFeatureProvider !== 'function') fail('R390 actionFeatureProvider is required');
   if (!['ally', 'enemy'].includes(perspectiveSide)) fail('R390 perspectiveSide must be ally or enemy');
+  const baselineDescriptors = SelfPlay.validateDecisionBaselinePolicies(decisionBaselinePolicies);
   const nativeProviderDescriptor = typeof legalActionsProvider.describe === 'function'
     ? legalActionsProvider.describe() : null;
   if (!nativeProviderDescriptor
@@ -1131,6 +1132,12 @@ function runScheduledActionOracleR390({ scenarios, legalActionsProvider, legalAc
               ? 'known_candidates_with_unresolved_and_client_restricted_skill_exclusions'
               : unresolvedSkillNames.length ? 'known_candidates_with_unresolved_skill_exclusions'
                 : 'known_candidates_with_client_restricted_skill_exclusions');
+      const actionIdByHandle = new Map(first.candidates.map(candidate => [candidate?.handle, candidate?.handle]));
+      const decisionBaselineSelections = SelfPlay.selectDecisionBaselineActions({
+        policies: baselineDescriptors,
+        selectorInput: { observation: first.observation, candidates: first.candidates },
+        actionIdByHandle
+      });
       const actions = [];
       for (let candidateIndex = 0; candidateIndex < first.candidates.length; candidateIndex++) {
         const candidate = first.candidates[candidateIndex];
@@ -1185,6 +1192,7 @@ function runScheduledActionOracleR390({ scenarios, legalActionsProvider, legalAc
         unresolvedNativeActionNames,
         partiallyRestrictedSkillNames,
         globalOptimalActionLabelEligible: candidateSetComplete,
+        decisionBaselineSelections,
         stateHash: observationSha256,
         sourceInitialStateSha256,
         sourceInitialStateSnapshot,
@@ -1233,7 +1241,8 @@ function runScheduledActionOracleR390({ scenarios, legalActionsProvider, legalAc
 
 function runActionOracle({ scenarios, legalActionsProvider, legalActionProviderId,
   legalActionProviderConfigHash, continuationPolicy, gameManagedPolicy, actionFeatureProvider, options = {},
-  scheduledCounterfactualRunner = null } = {}) {
+  scheduledCounterfactualRunner = null, decisionBaselinePolicies = [] } = {}) {
+  const baselineDescriptors = SelfPlay.validateDecisionBaselinePolicies(decisionBaselinePolicies);
   const continuation = descriptor(continuationPolicy, 'continuationPolicy');
   const gameManaged = descriptor(gameManagedPolicy, 'gameManagedPolicy');
   const perspectiveSide = options.perspectiveSide || 'ally';
@@ -1269,7 +1278,7 @@ function runActionOracle({ scenarios, legalActionsProvider, legalActionProviderI
     return runScheduledActionOracleR390({
       scenarios, legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
       continuation, gameManaged, actionFeatureProvider, options, scheduledCounterfactualRunner,
-      perspectiveSide
+      perspectiveSide, decisionBaselinePolicies: baselineDescriptors
     });
   }
   const actorObservablePolicy = input => continuation.selectAction(input);
@@ -1325,13 +1334,153 @@ function runActionOracle({ scenarios, legalActionsProvider, legalActionProviderI
     chaosEruptionInputsProvider: options.chaosEruptionInputsProvider || null,
     chaosRecoveryHealMultiplierProvider: options.chaosRecoveryHealMultiplierProvider || null,
     chaosOwnerStartProviderId: options.chaosOwnerStartProviderId || null,
-    chaosOwnerStartProviderConfigHash: options.chaosOwnerStartProviderConfigHash || null
+    chaosOwnerStartProviderConfigHash: options.chaosOwnerStartProviderConfigHash || null,
+    decisionBaselinePolicies: baselineDescriptors
   });
   if (result.blocked.length) {
     fail('action-value oracle could not complete every root; incomplete roots are never trained',
       'SELFPLAY_ACTION_ORACLE_BLOCKED', result.blocked);
   }
   return result;
+}
+
+
+function evaluateDecisionBaselines(rows, policies = []) {
+  if (!Array.isArray(rows)) fail('decision baseline evaluation rows must be an array');
+  const baselines = SelfPlay.validateDecisionBaselinePolicies(policies);
+  if (!baselines.length) return Object.freeze([]);
+  if (!rows.length) fail('decision baseline evaluation requires matched root rows');
+  const summaries = baselines.map(policy => ({
+    policy: Object.freeze({ id: policy.id, version: policy.version, configSha256: policy.configSha256 }),
+    rootCount: 0,
+    candidateSetCoverage: { completeRootCount: 0, incompleteRootCount: 0, completeRate: null, denominator: rows.length },
+    selection: {
+      attemptCount: 0, completeCandidateSetAttemptCount: 0, selectedCount: 0,
+      observedSynchronousOutcomeCount: 0, completeCandidateSetOutcomeCount: 0,
+      asyncCount: 0, failureCount: 0, invalidSelectionCount: 0, outOfSetCount: 0,
+      illegalSelectionCount: 0, illegalSelectionDenominator: 0, illegalSelectionRate: null
+    },
+    top1: { optimalCount: 0, sampleCount: 0, eligibleDenominator: 0, rate: null },
+    absoluteRegret: { mean: null, p95: null, p99: null, worst: null, sampleCount: 0, eligibleDenominator: 0 },
+    normalizedRegret: {
+      mean: null, p95: null, p99: null, worst: null, sampleCount: 0, eligibleDenominator: 0,
+      excludedZeroUtilityRangeRootCount: 0, disposition: 'not_measured_no_eligible_complete_selection'
+    },
+    _top1Values: [], _absoluteRegrets: [], _normalizedRegrets: []
+  }));
+  function percentile(values, fraction) {
+    if (!values.length) return null;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const position = (sorted.length - 1) * fraction;
+    const lower = Math.floor(position), upper = Math.ceil(position);
+    if (lower === upper) return sorted[lower];
+    return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+  }
+  for (const [rowIndex, row] of rows.entries()) {
+    const selections = row && row.decisionBaselineSelections;
+    if (!Array.isArray(selections) || selections.length !== baselines.length) {
+      fail('decision baseline row ' + rowIndex + ' does not contain exactly one result for every configured baseline',
+        'SELFPLAY_BASELINE_RESULT_MISSING');
+    }
+    const complete = row.candidateSetComplete === true && row.globalOptimalActionLabelEligible === true;
+    let actionUtilities = null;
+    if (complete) {
+      if (!Array.isArray(row.actions) || !row.actions.length) {
+        fail('complete decision baseline row ' + rowIndex + ' has no legal candidate utilities',
+          'SELFPLAY_BASELINE_CANDIDATE_SET_INVALID');
+      }
+      actionUtilities = new Map();
+      for (const action of row.actions) {
+        if (!action || typeof action.actionId !== 'string' || !action.actionId
+            || !Number.isFinite(action.meanUtility) || actionUtilities.has(action.actionId)) {
+          fail('complete decision baseline row ' + rowIndex + ' has duplicate or malformed candidate utility identities',
+            'SELFPLAY_BASELINE_CANDIDATE_SET_INVALID');
+        }
+        actionUtilities.set(action.actionId, action.meanUtility);
+      }
+    }
+    for (let index = 0; index < baselines.length; index++) {
+      const expected = baselines[index], selection = selections[index];
+      if (!selection || selection.policyId !== expected.id || selection.policyVersion !== expected.version
+          || selection.policyConfigSha256 !== expected.configSha256) {
+        fail('decision baseline row ' + rowIndex + ' identity/order does not match the frozen baseline descriptor',
+          'SELFPLAY_BASELINE_POLICY_IDENTITY_MISMATCH');
+      }
+      const summary = summaries[index];
+      summary.rootCount++;
+      summary.selection.attemptCount++;
+      if (complete) {
+        summary.candidateSetCoverage.completeRootCount++;
+        summary.selection.completeCandidateSetAttemptCount++;
+      } else summary.candidateSetCoverage.incompleteRootCount++;
+      const status = selection.status;
+      if (status === 'selected') {
+        summary.selection.selectedCount++;
+        summary.selection.observedSynchronousOutcomeCount++;
+        if (!complete) continue;
+        summary.selection.completeCandidateSetOutcomeCount++;
+        summary.selection.illegalSelectionDenominator++;
+        const utility = actionUtilities.get(selection.selectedActionId);
+        if (typeof selection.selectedActionId !== 'string' || utility === undefined) {
+          summary.selection.invalidSelectionCount++;
+          summary.selection.illegalSelectionCount++;
+          continue;
+        }
+        const best = Math.max(...actionUtilities.values()), worst = Math.min(...actionUtilities.values());
+        const rawRegret = Math.max(0, best - utility), range = best - worst;
+        summary._top1Values.push(Math.abs(utility - best) <= 1e-12 ? 1 : 0);
+        summary._absoluteRegrets.push(rawRegret);
+        if (range > 1e-12) summary._normalizedRegrets.push(Math.max(0, Math.min(1, rawRegret / range)));
+        else summary.normalizedRegret.excludedZeroUtilityRangeRootCount++;
+      } else if (status === 'out_of_set') {
+        summary.selection.outOfSetCount++;
+        summary.selection.observedSynchronousOutcomeCount++;
+        if (complete) {
+          summary.selection.completeCandidateSetOutcomeCount++;
+          summary.selection.illegalSelectionDenominator++;
+          summary.selection.illegalSelectionCount++;
+        }
+      } else if (status === 'invalid_selection') {
+        summary.selection.invalidSelectionCount++;
+        summary.selection.observedSynchronousOutcomeCount++;
+        if (complete) {
+          summary.selection.completeCandidateSetOutcomeCount++;
+          summary.selection.illegalSelectionDenominator++;
+          summary.selection.illegalSelectionCount++;
+        }
+      } else if (status === 'async_not_supported') summary.selection.asyncCount++;
+      else if (status === 'selection_failed') summary.selection.failureCount++;
+      else fail('decision baseline row ' + rowIndex + ' has unsupported selection status ' + String(status),
+        'SELFPLAY_BASELINE_SELECTION_STATUS_INVALID');
+    }
+  }
+  return Object.freeze(summaries.map(summary => {
+    const roots = summary.rootCount, completeRoots = summary.candidateSetCoverage.completeRootCount;
+    const top1Count = summary._top1Values.length, absoluteCount = summary._absoluteRegrets.length;
+    const normalizedCount = summary._normalizedRegrets.length;
+    const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+    summary.candidateSetCoverage.completeRate = roots ? completeRoots / roots : null;
+    summary.top1.optimalCount = summary._top1Values.reduce((sum, value) => sum + value, 0);
+    summary.top1.sampleCount = top1Count; summary.top1.eligibleDenominator = top1Count;
+    summary.top1.rate = mean(summary._top1Values);
+    summary.absoluteRegret.mean = mean(summary._absoluteRegrets);
+    summary.absoluteRegret.p95 = percentile(summary._absoluteRegrets, 0.95);
+    summary.absoluteRegret.p99 = percentile(summary._absoluteRegrets, 0.99);
+    summary.absoluteRegret.worst = absoluteCount ? Math.max(...summary._absoluteRegrets) : null;
+    summary.absoluteRegret.sampleCount = absoluteCount; summary.absoluteRegret.eligibleDenominator = absoluteCount;
+    summary.normalizedRegret.mean = mean(summary._normalizedRegrets);
+    summary.normalizedRegret.p95 = percentile(summary._normalizedRegrets, 0.95);
+    summary.normalizedRegret.p99 = percentile(summary._normalizedRegrets, 0.99);
+    summary.normalizedRegret.worst = normalizedCount ? Math.max(...summary._normalizedRegrets) : null;
+    summary.normalizedRegret.sampleCount = normalizedCount; summary.normalizedRegret.eligibleDenominator = normalizedCount;
+    summary.normalizedRegret.disposition = normalizedCount ? 'measured'
+      : absoluteCount ? 'non_discriminating_all_eligible_roots_have_zero_utility_range'
+        : 'not_measured_no_eligible_complete_selection';
+    summary.selection.illegalSelectionRate = summary.selection.illegalSelectionDenominator
+      ? summary.selection.illegalSelectionCount / summary.selection.illegalSelectionDenominator : null;
+    delete summary._top1Values; delete summary._absoluteRegrets; delete summary._normalizedRegrets;
+    return Object.freeze(summary);
+  }));
 }
 
 function completeTournament(result, label) {
@@ -1653,6 +1802,7 @@ function runEngineLearningPipeline({
   teammateGameManagedPolicy = null,
   baselinePolicy = null,
   opponentPolicies = [],
+  decisionBaselinePolicies = [],
   actionFeatureProvider,
   actionFeatureNames = null,
   actionFeatureProviderId = null,
@@ -1690,6 +1840,7 @@ function runEngineLearningPipeline({
   const continuation = descriptor(continuationPolicy, 'continuationPolicy');
   const gameManaged = descriptor(gameManagedPolicy, 'gameManagedPolicy');
   const baseline = descriptor(baselinePolicy || continuationPolicy, 'baselinePolicy');
+  const decisionBaselineDescriptors = SelfPlay.validateDecisionBaselinePolicies(decisionBaselinePolicies);
   if (!Array.isArray(opponentPolicies)) fail('opponentPolicies must be an array of frozen policy descriptors');
   const additionalOpponents = opponentPolicies.map((policy, index) => descriptor(policy, `opponentPolicies[${index}]`));
   const leaguePolicies = [baseline, ...additionalOpponents];
@@ -1737,7 +1888,7 @@ function runEngineLearningPipeline({
   const evaluationOracle = runActionOracle({
     scenarios: evaluationScenarios, legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
     continuationPolicy: continuation, gameManagedPolicy: gameManaged, actionFeatureProvider, options: actionOracleOptions,
-    scheduledCounterfactualRunner
+    scheduledCounterfactualRunner, decisionBaselinePolicies: decisionBaselineDescriptors
   });
   validateFeatureSchema(evaluationOracle.rows, inferredActionFeatureNames, 'evaluation action oracle');
   if (evaluationOracle.rows.some(row => row.continuationPolicyId !== actionContinuationPolicy.id
@@ -1748,6 +1899,7 @@ function runEngineLearningPipeline({
   const actionEvaluation = Learning.evaluateActionPolicy({
     model: actionValueModel, rows: evaluationOracle.rows, featureNames: inferredActionFeatureNames
   });
+  const decisionBaselineEvaluation = evaluateDecisionBaselines(evaluationOracle.rows, decisionBaselineDescriptors);
 
   const selector = SelfPlay.createActionValueSelector({ model: actionValueModel, featureProvider: actionFeatureProvider });
   const generatedPolicyId = candidatePolicyId || `r369-action-value-${actionValueModel.modelSha256.slice(0, 12)}`;
@@ -1973,6 +2125,7 @@ function runEngineLearningPipeline({
         completeRows: evaluationOracle.rows.filter(row => row.candidateSetComplete === true).length,
         incompleteRows: evaluationOracle.rows.filter(row => row.candidateSetComplete !== true).length }),
       actionValue: actionEvaluation,
+      decisionBaselines: decisionBaselineEvaluation,
       wprRolloutCount: evaluationRollouts.length,
       wpr: wprEvaluation,
       tournamentPairCount: evaluationTournament?.pairs?.length ?? 0,
@@ -1986,6 +2139,9 @@ function runEngineLearningPipeline({
       continuation: Object.freeze({ id: continuation.id, version: continuation.version, configSha256: continuation.configSha256 }),
       actionValueContinuation: Object.freeze({ id: actionContinuationPolicy.id, version: actionContinuationPolicy.version, configSha256: actionContinuationPolicy.configSha256 }),
       baseline: Object.freeze({ id: baseline.id, version: baseline.version, configSha256: baseline.configSha256 }),
+      decisionBaselines: Object.freeze(decisionBaselineDescriptors.map(policy => Object.freeze({
+        id: policy.id, version: policy.version, configSha256: policy.configSha256
+      }))),
       trained: Object.freeze({ id: trainedPolicy.id, version: trainedPolicy.version, configSha256: trainedPolicy.configSha256 }),
       wprCandidate: Object.freeze({ id: wprCandidatePolicy.id, version: wprCandidatePolicy.version, configSha256: wprCandidatePolicy.configSha256 })
     }),
@@ -2466,6 +2622,7 @@ module.exports = Object.freeze({
   validateWprCalibrationArtifact,
   runActionOracle,
   runScheduledActionOracleR390,
+  evaluateDecisionBaselines,
   collectEngineGeneratedDecisionRootsR391,
   inspectWprDecisionActionSet,
   summarizeWprActionSetCoverageAudit,
