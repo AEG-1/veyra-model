@@ -389,6 +389,13 @@ async function main() {
   assert.equal(teamBridge.context.mode, 'team',
     'only an exact 5-per-side roster is classified as team mode');
   assert.equal(teamBridge.roster.length, 10);
+  const teamBridgeActor = teamBridge.roster.find(unit => unit.id === teamBridge.actorId);
+  assert.equal(teamBridgeActor.tokensMax, 20,
+    'the 5v5 actor carries only the explicit source tokens_max field');
+  assert.equal(Object.hasOwn(teamBridgeActor, 'chaosMarks'), false,
+    'the 5v5 R244 bridge does not invent Engine-only chaos state');
+  assert.equal(Object.hasOwn(teamBridgeActor, 'attackCore'), false,
+    'the 5v5 R244 bridge does not invent Engine combat profile inputs');
 
   const accountMismatch = await runScenario({
     meUserId: 'authenticated-user',
