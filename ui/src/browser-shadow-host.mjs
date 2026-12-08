@@ -235,7 +235,7 @@ export function createVeyraBrowserShadowHost({
 
   function safeSkillName(value) {
     return typeof value === 'string' && value.length > 0 && value.length <= 64
-      && !/[\\u0000-\\u001f\\u007f]/.test(value) ? value : null;
+      && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
   }
 
   const TURN_REASON_CODES = new Set([

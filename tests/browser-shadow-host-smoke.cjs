@@ -169,7 +169,7 @@ async function main() {
               legalActionCount:2,
               chosenAction:{
                 actorId:'private-actor-id',
-                skill:{name:'Slash'},
+                skill:{name:'Revive'},
                 targetId:'private-target-id',
                 targetIds:['private-target-a','private-target-b']
               },
@@ -215,7 +215,7 @@ async function main() {
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'verified_complete');
   assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
   assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
-    {status:'selected',skill:'Slash',targetCount:2});
+    {status:'selected',skill:'Revive',targetCount:2});
   assert.deepEqual({...diagnosticStatus.lastResult.requestOutcome},
     {status:'disabled',requestSent:false});
   assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
