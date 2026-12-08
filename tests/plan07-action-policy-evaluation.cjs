@@ -198,4 +198,85 @@ assert.throws(
   /ndcgK must be a positive integer/
 );
 
-console.log('Plan 07 action-policy evaluator passed: complete-set-only labels, candidate coverage, NDCG@k, normalized regret tails, flat-utility handling and strict incomplete-set rejection');
+function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4) {
+  return outcomes.map((outcome, index) => {
+    const cluster = prefix + '-root-' + Math.floor(index / rowsPerRoot);
+    const initialStateSnapshot = { syntheticRoot: cluster };
+    const features = { score: outcome === 'ally' ? 1 : outcome === 'enemy' ? -1 : 0.25 };
+    return {
+      provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
+      complete: true, terminal: true, outcome,
+      policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+      policyConfigSha256: 'a'.repeat(64), simulatorVersion: 'synthetic-wpr-simulator-v1',
+      deterministicNoLuck: true, initialStateCluster: cluster, initialStateSnapshot,
+      initialStateSha256: Learning.digest(initialStateSnapshot), features,
+      stateFeaturesSha256: Learning.digest(features)
+    };
+  });
+}
+
+const syntheticTrainingRollouts = makeWprRollouts('wpr-training', [
+  ...Array(12).fill('ally'), ...Array(12).fill('enemy'), ...Array(8).fill('draw')
+]);
+const syntheticWprModel = Learning.trainWpr({
+  rollouts: syntheticTrainingRollouts, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 50
+});
+assert.equal(syntheticWprModel.version, 5);
+assert.equal(syntheticWprModel.outcomeTarget, 'ally_win_conditional_on_non_draw');
+assert.equal(syntheticWprModel.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
+assert.deepEqual(syntheticWprModel.trainingOutcomeCounts, {
+  totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, allyWins: 12, enemyWins: 12
+});
+assert.equal(syntheticWprModel.trainingRolloutCount, 32);
+assert.equal(Learning.validateWprModel(syntheticWprModel), true);
+
+assert.throws(() => Learning.trainWpr({
+  rollouts: makeWprRollouts('wpr-insufficient', [
+    ...Array(10).fill('ally'), ...Array(9).fill('enemy'), ...Array(5).fill('draw')
+  ]),
+  featureNames: ['score'], policyId: 'synthetic-wpr-policy',
+  policyVersion: 'synthetic-wpr-policy-v1', policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /at least 20 decisive non-draw rollouts/);
+
+const syntheticWprEvaluation = Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-evaluation', [
+    'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+  ], 5)
+});
+assert.equal(syntheticWprEvaluation.outcomeTarget, 'ally_win_conditional_on_non_draw');
+assert.equal(syntheticWprEvaluation.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
+assert.equal(syntheticWprEvaluation.rolloutStateCount, 10);
+assert.equal(syntheticWprEvaluation.count, 6);
+assert.equal(syntheticWprEvaluation.decisiveOutcomeCount, 6);
+assert.equal(syntheticWprEvaluation.drawCount, 4);
+assert.equal(syntheticWprEvaluation.allyWinCount, 3);
+assert.equal(syntheticWprEvaluation.enemyWinCount, 3);
+assert.equal(syntheticWprEvaluation.decisiveOutcomePrevalence, 0.5);
+assert.equal(syntheticWprEvaluation.drawRate, 0.4);
+assert.deepEqual(syntheticWprEvaluation.evaluationOutcomeCounts, {
+  totalRollouts: 10, decisiveRollouts: 6, drawRollouts: 4, allyWins: 3, enemyWins: 3
+});
+const wprEvaluator = Learning.createWprOutcomeEvaluator({
+  model: syntheticWprModel, featureProvider: observation => observation
+});
+assert.equal(wprEvaluator.outcomeTarget, 'ally_win_conditional_on_non_draw');
+assert.equal(wprEvaluator.evaluate({ score: 1 }).outcomeTarget, 'ally_win_conditional_on_non_draw');
+
+const tamperedWprModel = {
+  ...syntheticWprModel,
+  trainingOutcomeCounts: { ...syntheticWprModel.trainingOutcomeCounts, drawRollouts: 7 }
+};
+assert.throws(() => Learning.validateWprModel(tamperedWprModel),
+  error => error && error.code === 'SELFPLAY_WPR_OUTCOME_COUNTS_INVALID');
+assert.throws(() => Learning.validateWprModel({
+  ...syntheticWprModel, outcomeTarget: 'ally_win_unconditional'
+}), error => error && error.code === 'SELFPLAY_WPR_OUTCOME_CONTRACT_INVALID');
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-all-draw-eval', Array(8).fill('draw'))
+}), /no decisive non-draw outcomes/);
+
+console.log('Plan 07 Stage D evaluator tests passed: action ranking plus explicit WPR binary target, draw counts, denominators and fail-closed validation');
