@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
+      - scripts/historical_pvp_corpus/summarize_raw_misc_schema.py
+      - tests/test_historical_pvp_raw_misc_schema.py
       - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
       - .github/workflows/analyze-pinned-match-log.yml
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
@@ -20,6 +22,8 @@ on:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
+      - scripts/historical_pvp_corpus/summarize_raw_misc_schema.py
+      - tests/test_historical_pvp_raw_misc_schema.py
       - .github/workflows/analyze-pinned-match-log.yml
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - tests/test_historical_pvp_match_log_analysis.py
@@ -57,7 +61,9 @@ jobs:
             scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py \
             tests/test_historical_pvp_raw_automation_controls.py \
             scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py \
-            tests/test_historical_pvp_wpr_readiness.py
+            tests/test_historical_pvp_wpr_readiness.py \
+            scripts/historical_pvp_corpus/summarize_raw_misc_schema.py \
+            tests/test_historical_pvp_raw_misc_schema.py
       - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
       - name: Run synthetic same-row viewer permission tests
@@ -66,9 +72,11 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_raw_automation_controls.py -v
       - name: Run sanitized WPR readiness tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_wpr_readiness.py" -v
+      - name: Run raw/misc schema-presence tests
+        run: python -m unittest tests/test_historical_pvp_raw_misc_schema.py -v
 
   analyze-pinned-artifact:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(fromJSON('["ready_for_review","synchronize"]'), github.event.action))
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(fromJSON('["opened","ready_for_review","synchronize"]'), github.event.action))
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -99,6 +107,22 @@ jobs:
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
             --output "${{ runner.temp }}/wpr-readiness.json" \
             --markdown "${{ runner.temp }}/wpr-readiness.md"
+      - name: Analyze raw and misc schema presence
+        run: |
+          python scripts/historical_pvp_corpus/summarize_raw_misc_schema.py \\
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \\
+            --output "${{ runner.temp }}/raw-misc-schema.json" \\
+            --markdown "${{ runner.temp }}/raw-misc-schema.md"
+      - name: Upload aggregate-only raw/misc schema receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-raw-misc-schema
+          path: |
+            ${{ runner.temp }}/raw-misc-schema.json
+            ${{ runner.temp }}/raw-misc-schema.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
       - name: Upload aggregate-only match/log analysis receipt
         uses: actions/upload-artifact@v4
         with:
