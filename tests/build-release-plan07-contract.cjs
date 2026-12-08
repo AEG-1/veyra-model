@@ -38,6 +38,23 @@ function captureEvidence() {
     authorizationScope: VERIFIED_CAPTURE_SCOPE,
     origin: 'https://demonicscans.org',
     battlePageRequested: true,
+    preAuthLobbyProbe: {
+      attempted: true,
+      inspectionCompleted: true,
+      navigationCompleted: true,
+      requestedPageKind: 'pvp_lobby',
+      httpStatus: 403,
+      httpStatusClass: '4xx',
+      contentTypeCategory: 'html',
+      redirectPresent: false,
+      redirectTargetCategory: null,
+      redirectTargetSameOrigin: null,
+      redirectTargetSecure: null,
+      httpSuccess: false,
+      finalPageKind: 'other',
+      redirectedToSignIn: false,
+      continueToAuthentication: true
+    },
     authentication: { attempted: true, succeeded: true },
     pages: [
       { kind: 'pvp_lobby', reached: true, httpSuccess: true, finalPageKind: 'pvp_lobby', redirectedToSignIn: false },
@@ -57,15 +74,27 @@ function captureEvidence() {
       parseableJson: true,
       shape: ['$:object', 'match:object', 'me:object', 'turn:object', 'teams:object', 'new_logs:array']
     }],
+    blockedNonReadRequests: [],
     securitySummary: {
+      requestsObserved: 4,
+      preAuthLobbyGets: 1,
+      preAuthSignInRequestsBlocked: 0,
+      preAuthSignInRedirectsBlocked: 0,
+      preAuthNonLobbyNavigationsBlocked: 0,
       signInPostsAllowed: 1,
       signInPostAllowedAtMostOnce: true,
       signInPostConsumed: true,
       otherWriteMethodsAllowed: 0,
       allOtherWritesBlocked: true,
+      policyDeniedRequests: 0,
       crossOriginRequestsDenied: 0,
       crossOriginRedirectsDenied: 0,
+      webSocketConnectionsBlocked: 0,
       pageNonHttpTransportApisDisabled: true,
+      mutationOrUnknownEndpointRequestsDenied: 0,
+      redirectsInspected: 0,
+      redirectsDenied: 0,
+      blockedRequestCount: 0,
       battlePageRequested: true
     },
     retainedData: { ...retainedDataFalse }
@@ -311,6 +340,20 @@ try {
     expectCaptureBlocked({ ...readyShape, currentClientCapture: capture });
   }
 
+  // Anonymous lobby 401/403 is a permitted pre-auth diagnostic when the
+  // exact request is inspected and the collector records continuation. It is
+  // not itself authenticated source evidence and does not waive later gates.
+  const anonymous401 = verifiedCurrentClientCapture({
+    receipt: {
+      ...verifiedCurrentClientCapture().receipt,
+      preAuthLobbyProbe: {
+        ...captureEvidence().preAuthLobbyProbe,
+        httpStatus: 401
+      }
+    }
+  });
+  assert.equal(isVerifiedCurrentClientCapture(anonymous401), true);
+
   // Positive source structure must be complete: authenticated pages, real
   // script fingerprint, parseable state shape, restrictive transport and
   // every retained-data prohibition.
@@ -328,6 +371,46 @@ try {
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, otherWriteMethodsAllowed: 1 } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, signInPostsAllowed: 2 } }),
     evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, pageNonHttpTransportApisDisabled: false } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: undefined }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, attempted: false } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, inspectionCompleted: false } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, requestedPageKind: 'battle_page' } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, navigationCompleted: false } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, contentTypeCategory: 'unknown' } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, redirectPresent: true } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, redirectedToSignIn: true } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, continueToAuthentication: false } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, httpStatus: 200, httpStatusClass: '2xx', httpSuccess: false } }),
+    evidence => ({ ...evidence, preAuthLobbyProbe: { ...evidence.preAuthLobbyProbe, httpStatus: 403, httpStatusClass: '4xx', httpSuccess: true } }),
+    ...[
+      'requestsObserved',
+      'preAuthLobbyGets',
+      'preAuthSignInRequestsBlocked',
+      'preAuthSignInRedirectsBlocked',
+      'preAuthNonLobbyNavigationsBlocked',
+      'otherWriteMethodsAllowed',
+      'policyDeniedRequests',
+      'crossOriginRequestsDenied',
+      'crossOriginRedirectsDenied',
+      'webSocketConnectionsBlocked',
+      'mutationOrUnknownEndpointRequestsDenied',
+      'redirectsInspected',
+      'redirectsDenied',
+      'blockedRequestCount'
+    ].map(field => evidence => {
+      const securitySummary = { ...evidence.securitySummary };
+      delete securitySummary[field];
+      return { ...evidence, securitySummary };
+    }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, webSocketConnectionsBlocked: '0' } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, mutationOrUnknownEndpointRequestsDenied: -1 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, redirectsDenied: 0.5 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, requestsObserved: 0 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, preAuthLobbyGets: 0 } }),
+    evidence => ({ ...evidence, blockedNonReadRequests: undefined }),
+    evidence => ({ ...evidence, blockedNonReadRequests: [{ request: 'POST /pvp_battle_action.php', count: 1 }] }),
+    evidence => ({ ...evidence, blockedNonReadRequests: [{ request: 'POST non_read_method', count: 1 }] }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, blockedRequestCount: 1 } }),
     evidence => ({ ...evidence, retainedData: { ...evidence.retainedData, cookies: true } }),
     evidence => ({ ...evidence, retainedData: { pageHtml: false } })
   ];
