@@ -171,7 +171,7 @@ const chooserResult = api.policy.chooseStrategicMove({
   luckSamples: 0
 });
 assert.ok(chooserResult && typeof chooserResult === 'object');
-assert.equal(chooserResult.chosenAction.skillName, 'Heal');
+assert.equal(chooserResult.chosenAction.skill, 'Heal');
 assert.equal(chooserResult.rankedActions.length, 1);
 assert.equal(chooserResult.chosenDecisionBasis, 'engine_self_play_action_value_model');
 assert.equal(Number.isFinite(chooserResult.chosenScore), true,
