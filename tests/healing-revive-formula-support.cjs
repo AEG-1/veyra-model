@@ -381,13 +381,14 @@ async function main() {
     };
   };
   const observedHealTargets = [];
+  let incompleteHealTargetId = null;
   const actionEnvelopeProvider = args => {
     if (args.skill.name === 'Heal') {
       observedHealTargets.push(String(args.target?.id));
       const nativeEnvelope = callHealEnvelope(args.actor);
       if (nativeEnvelope.status === 'unresolved') return nativeEnvelope;
       const { decisionBinding: _binding, ...envelope } = nativeEnvelope;
-      if (args.target?.id === 'ally-3') delete envelope.healMultiplier;
+      if (String(args.target?.id) === incompleteHealTargetId) delete envelope.healMultiplier;
       return envelope;
     }
     assert.equal(args.skill.name, 'Slash');
@@ -415,6 +416,24 @@ async function main() {
     actionEnvelopeProvider,
     unresolvedAvailabilityPolicy: 'exclude_skill'
   });
+  const completeLegalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
+  const completeHealDisposition = completeLegalActions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Heal');
+  assert.deepEqual(observedHealTargets, ['ally-2', 'ally-3']);
+  assert.equal(completeHealDisposition.status, 'legal_candidates');
+  assert.equal(completeHealDisposition.legalActionCount, 2);
+  assert.deepEqual(
+    completeLegalActions.filter(action => action.skill.name === 'Heal').map(action => action.targetId),
+    ['ally-2', 'ally-3'],
+    'all living same-side recipients remain selectable when every Heal envelope is complete'
+  );
+  assert.deepEqual(
+    completeLegalActions.filter(action => action.skill.name === 'Slash').map(action => action.targetId),
+    ['enemy-1']
+  );
+
+  incompleteHealTargetId = 'ally-3';
+  observedHealTargets.length = 0;
   const legalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
   const healDisposition = legalActions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Heal');
