@@ -14,7 +14,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, valid
   applyTaunt,
   cleanseBurnDamagePenalty, resolveCombatClass, markChaos } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
-const { observedFrostfireRate } = __require("src/core/frostfire_profiles.js");
+const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
 
 
@@ -811,7 +811,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (proc.recipient === 'attacker') return true;
     if (proc.rate != null) return false;
     if (proc.useObservedProfile !== true) return true;
-    return observedFrostfireRate(proc.unitId ?? attacker.id).status !== 'resolved';
+    return runtimeFrostfireRate(proc.unitId ?? attacker.id).status !== 'resolved';
   });
   const aegisRunicSkillSpec = runicSkillCoGrantSpec(sk.name);
   const aegisPositiveAggregateDamage = incomingAegis && incomingAegisPreview?.dealtTotal > 0;
@@ -1305,7 +1305,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         let rate = proc.rate;
         let rateProfile = null;
         if (rate == null && proc.useObservedProfile === true) {
-          rateProfile = observedFrostfireRate(proc.unitId ?? attacker.id);
+          rateProfile = runtimeFrostfireRate(proc.unitId ?? attacker.id);
           if (rateProfile.status === 'resolved') rate = rateProfile.rate;
         }
         const aegisRecipientProc = !!incomingAegis && procTarget === defender;
@@ -1325,7 +1325,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
         else applied = { ...addFrostfire(procTarget, totalDamage, proc.duration ?? 2),
           rate: rate ?? null,
-          rateSource: proc.totalDamage != null ? 'explicit_total' : (proc.rate != null ? 'explicit' : 'historical_unit_profile'),
+          rateSource: proc.totalDamage != null ? 'explicit_total' : (proc.rate != null ? 'explicit' : 'current_loadout_confirmed_unit_profile'),
           damageBasis: proc.totalDamage != null ? 'explicit_total' : damageBasis,
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
       }
