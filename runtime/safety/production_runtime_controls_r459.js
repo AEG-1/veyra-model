@@ -251,15 +251,24 @@
     const pendingMatches = new Set();
     function recordOutcomeCursor(matchId, sinceLogId) {
       const key = String(matchId);
-      const cursor = Number(sinceLogId);
+      const cursor = sinceLogId == null ? NaN : Number(sinceLogId);
       outcomeCursorByMatch.set(key, Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null);
     }
-    function blockStatus(matchId, turnNo) {
+    function blockStatus(matchId, turnNo, reconciliationEvidence = null) {
       const key = String(matchId), turn = Number(turnNo);
       if (pendingMatches.has(key)) return 'already_pending';
+
+      // Enforce reconciliation at the ledger boundary, not only in the
+      // polling shell. Direct callers of the one-turn runner must not submit
+      // on a later turn while an earlier outcome lacks matching cursor proof.
+      const reconciliation = reconcileFreshState(key, turn, reconciliationEvidence);
+      if (reconciliation.reconciliationBlocked) return 'reconciliation_blocked';
       if (acceptedTurnByMatch.get(key) === turn) return 'already_accepted_this_turn';
       if (rejectedTurnByMatch.get(key) === turn) return 'server_rejected_this_turn';
       if (unknownOutcomeByMatch.get(key) === turn) return 'outcome_unknown_requires_fresh_state';
+      if (acceptedTurnByMatch.has(key) || rejectedTurnByMatch.has(key) || unknownOutcomeByMatch.has(key)) {
+        return 'reconciliation_blocked';
+      }
       return null;
     }
     function reconcileFreshState(matchId, currentTurnNo, evidence = null) {
@@ -267,7 +276,8 @@
       const unknownTurn = unknownOutcomeByMatch.get(key);
       const acceptedTurn = acceptedTurnByMatch.get(key);
       const rejectedTurn = rejectedTurnByMatch.get(key);
-      const hasPendingOutcome = unknownTurn != null || acceptedTurn != null || rejectedTurn != null;
+      const outcomeTurns = [unknownTurn, acceptedTurn, rejectedTurn].filter(value => value != null);
+      const hasPendingOutcome = outcomeTurns.length > 0;
       const expectedCursor = outcomeCursorByMatch.get(key);
       const evidenceCursor = Number(evidence?.cursor?.sinceLogId);
       const evidenceValid = isRecord(evidence)
@@ -277,9 +287,10 @@
         && expectedCursor != null
         && Number.isSafeInteger(evidenceCursor)
         && evidenceCursor === expectedCursor;
-      const turnAdvanced = (unknownTurn != null && turn !== unknownTurn)
-        || (acceptedTurn != null && turn !== acceptedTurn)
-        || (rejectedTurn != null && turn !== rejectedTurn);
+      // A state from an older turn is not advancement. Reconciliation requires
+      // every still-recorded outcome turn to be strictly behind this snapshot.
+      const sameOutcomeTurn = outcomeTurns.some(outcomeTurn => turn === outcomeTurn);
+      const turnAdvanced = hasPendingOutcome && outcomeTurns.every(outcomeTurn => turn > outcomeTurn);
       const cleared = hasPendingOutcome && turnAdvanced && evidenceValid;
       if (cleared) {
         unknownOutcomeByMatch.delete(key);
@@ -289,9 +300,11 @@
       }
       return {
         clearedUnknownOutcome: cleared && unknownTurn != null && turn !== unknownTurn,
-        reconciliationBlocked: hasPendingOutcome && turnAdvanced && !evidenceValid,
-        reconciliationBlockReason: hasPendingOutcome && turnAdvanced && !evidenceValid
-          ? 'fresh_contiguous_match_bound_cursor_evidence_required' : null,
+        reconciliationBlocked: hasPendingOutcome && !sameOutcomeTurn && !cleared,
+        reconciliationBlockReason: hasPendingOutcome && !sameOutcomeTurn && !cleared
+          ? (turnAdvanced
+            ? 'fresh_contiguous_match_bound_cursor_evidence_required'
+            : 'outcome_turn_not_proven_advanced') : null,
         expectedSinceLogId: expectedCursor ?? null,
         unknownOutcomeTurnNo: unknownOutcomeByMatch.get(key) ?? null,
         acceptedTurnNo: acceptedTurnByMatch.get(key) ?? null,
@@ -309,11 +322,15 @@
       },
       markRejected: (matchId, turnNo, sinceLogId = null) => {
         const key = String(matchId);
+        acceptedTurnByMatch.delete(key);
+        unknownOutcomeByMatch.delete(key);
         rejectedTurnByMatch.set(key, Number(turnNo));
         recordOutcomeCursor(key, sinceLogId);
       },
       markUnknown: (matchId, turnNo, sinceLogId = null) => {
         const key = String(matchId);
+        acceptedTurnByMatch.delete(key);
+        rejectedTurnByMatch.delete(key);
         unknownOutcomeByMatch.set(key, Number(turnNo));
         recordOutcomeCursor(key, sinceLogId);
       },
@@ -464,23 +481,38 @@
       assert(classifyActionResponseR459({ httpOk: true, data: { ok: true } }) === 'ambiguous', 'incomplete success response is ambiguous');
       assert(classifyActionResponseR459({ httpOk: false, data: null }) === 'ambiguous', 'missing response is ambiguous');
     });
-    run('submission ledger blocks duplicates until a fresh turn is observed', () => {
+    run('submission ledger requires exact cursor reconciliation before advancing turns', () => {
       const ledger = createSubmissionLedgerR459();
       ledger.begin('123');
       assert(ledger.blockStatus('123', 9) === 'already_pending', 'pending request must block same match');
       ledger.finish('123');
-      ledger.markUnknown('123', 9);
+      ledger.markUnknown('123', 9, 4);
       assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state', 'ambiguous outcome must block same-turn retry');
       assert(ledger.reconcileFreshState('123', 9).clearedUnknownOutcome === false, 'same turn does not clear ambiguity');
       assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state', 'same-turn reconciliation cannot unlock retry');
-      assert(ledger.reconcileFreshState('123', 10).clearedUnknownOutcome === true, 'new turn clears ambiguous outcome');
-      assert(ledger.blockStatus('123', 10) === null, 'new turn becomes eligible after reconciliation');
-      ledger.markRejected('123', 10);
+
+      const wrongCursor = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 3 } };
+      assert(ledger.blockStatus('123', 10, wrongCursor) === 'reconciliation_blocked', 'wrong cursor cannot authorize a later-turn submission');
+      assert(ledger.blockStatus('123', 10) === 'reconciliation_blocked', 'missing evidence cannot authorize a later-turn submission');
+      const matchingCursor = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 4 } };
+      assert(ledger.blockStatus('123', 10, matchingCursor) === null, 'later turn plus exact contiguous cursor evidence clears ambiguity');
+
+      ledger.markRejected('123', 10, 5);
       assert(ledger.blockStatus('123', 10) === 'server_rejected_this_turn', 'explicit rejection blocks same-turn retry');
-      ledger.reconcileFreshState('123', 11);
-      assert(ledger.blockStatus('123', 11) === null, 'new turn clears explicit rejection guard');
-      ledger.markAccepted('123', 11);
+      assert(ledger.blockStatus('123', 11) === 'reconciliation_blocked', 'later turn still requires exact cursor evidence');
+      const rejectionEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 5 } };
+      assert(ledger.blockStatus('123', 11, rejectionEvidence) === null, 'exact later-turn cursor evidence clears rejection guard');
+
+      ledger.markAccepted('123', 11, 6);
       assert(ledger.blockStatus('123', 11) === 'already_accepted_this_turn', 'accepted action cannot be duplicated in the same turn');
+      assert(ledger.blockStatus('123', 12) === 'reconciliation_blocked', 'accepted prior turn cannot be skipped without reconciliation');
+      const acceptedEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 6 } };
+      assert(ledger.blockStatus('123', 12, acceptedEvidence) === null, 'exact later-turn cursor evidence clears accepted guard');
+
+      ledger.markUnknown('123', 12);
+      const missingCursorEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 0 } };
+      assert(ledger.blockStatus('123', 13, missingCursorEvidence) === 'reconciliation_blocked',
+        'an outcome recorded without its original cursor cannot be reconciled using an arbitrary cursor');
     });
     run('rollback manifest pins previous engine, policy, WPR and config hashes', () => {
       const hash = char => char.repeat(64);
