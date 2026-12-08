@@ -95,11 +95,23 @@ try {
     currentClientCapture: {
       workflow: '.github/workflows/phase1-readonly-client-capture.yml',
       status: 'capture completed',
-      verification: {
-        status: 'verified',
-        receiptSchema: 'veyra.phase1.readonly_capture.v3',
-        workflowRunId: 47995253329,
-        receiptArtifactId: 16139241414
+      receipt: {
+        schema: 'veyra.phase1.readonly_capture.v3',
+        repositoryCommit: 'a'.repeat(40),
+        workflowRunId: '47995253329',
+        artifactId: 16139241414,
+        authentication: { succeeded: true },
+        pages: [
+          { kind: 'pvp_lobby', reached: true, httpSuccess: true, finalPageKind: 'pvp_lobby', redirectedToSignIn: false },
+          { kind: 'battle_page', reached: true, httpSuccess: true, finalPageKind: 'battle_page', redirectedToSignIn: false }
+        ],
+        scriptAssetCount: 4,
+        stateResponseCount: 3,
+        securitySummary: {
+          allOtherWritesBlocked: true,
+          signInPostAllowedAtMostOnce: true,
+          battlePageRequested: true
+        }
       }
     },
     release: {
@@ -111,7 +123,7 @@ try {
   };
   assert.deepEqual(collectPlan07ReleaseBlockers(readyShape, { root: tempRoot }), []);
   assert.equal(isVerifiedCurrentClientCapture(readyShape.currentClientCapture), true,
-    'a verified capture requires a recognized receipt schema, successful workflow run and receipt artifact');
+    'a verified capture requires the approved workflow, v3 receipt identity, successful lobby/battle pages, scripts/state and read-only policy');
   assert.equal(isVerifiedCurrentClientCapture({
     ...readyShape.currentClientCapture,
     workflow: '.github/workflows/unreviewed-capture.yml'
@@ -135,14 +147,27 @@ try {
       `free-text capture status ${JSON.stringify(entry.status)} must not authorize a release`);
   }
 
-  // Malformed/partial provenance is not a successful capture receipt.
-  for (const verification of [
-    { status: 'verified', receiptSchema: 'veyra.phase1.readonly_capture.v3', workflowRunId: 0, receiptArtifactId: 5 },
-    { status: 'verified', receiptSchema: 'unknown-schema', workflowRunId: 10, receiptArtifactId: 5 },
-    { status: 'verified', receiptSchema: 'veyra.phase1.readonly_capture.v3', workflowRunId: '10', receiptArtifactId: 5 },
-    { status: 'verified', receiptSchema: 'veyra.phase1.readonly_capture.v3', workflowRunId: 10, receiptArtifactId: null }
-  ]) {
-    const capture = { status: 'capture completed', verification };
+  // A completed workflow/artifact is not sufficient: the underlying
+  // receipt must show authenticated lobby and battle source plus safe,
+  // nonempty script and state observations under the read-only policy.
+  const incompleteReceipts = [
+    receipt => ({ ...receipt, schema: 'unknown-schema' }),
+    receipt => ({ ...receipt, repositoryCommit: 'not-a-commit' }),
+    receipt => ({ ...receipt, workflowRunId: 'not-a-run-id' }),
+    receipt => ({ ...receipt, artifactId: 0 }),
+    receipt => ({ ...receipt, authentication: { succeeded: false } }),
+    receipt => ({ ...receipt, pages: receipt.pages.filter(page => page.kind !== 'battle_page') }),
+    receipt => ({ ...receipt, scriptAssetCount: 0 }),
+    receipt => ({ ...receipt, stateResponseCount: 0 }),
+    receipt => ({ ...receipt, securitySummary: { ...receipt.securitySummary, allOtherWritesBlocked: false } }),
+    receipt => ({ ...receipt, securitySummary: { ...receipt.securitySummary, signInPostAllowedAtMostOnce: false } }),
+    receipt => ({ ...receipt, securitySummary: { ...receipt.securitySummary, battlePageRequested: false } })
+  ];
+  for (const mutateReceipt of incompleteReceipts) {
+    const capture = {
+      ...readyShape.currentClientCapture,
+      receipt: mutateReceipt(readyShape.currentClientCapture.receipt)
+    };
     assert.equal(isVerifiedCurrentClientCapture(capture), false);
     const codes = collectPlan07ReleaseBlockers({
       ...readyShape, currentClientCapture: capture
