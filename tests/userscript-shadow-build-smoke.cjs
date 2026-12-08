@@ -99,7 +99,8 @@ function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expectedStatus = 'not_ready' }) {
+async function runScenario({ meUserId, turnUserId, turnSide, promptValues,
+  expectedStatus = 'not_ready', seedSyntheticProfile = true }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
@@ -163,9 +164,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   `, context);
 
   // The R244 bridge must not invent Engine-only model state from the page.
-  // For this synthetic match-start decision fixture only, supply the explicit
-  // model counter seed (zero) at the test Engine API boundary. Real current
-  // client runs remain blocked until that state can be source-backed/rebuilt.
+  // Only the positive controlled synthetic fixture gets the explicit profile
+  // values below. The profileless regression uses the canonical API unchanged.
   const hostApiStart = bundle.indexOf('var hostApi = ');
   const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
   assert.ok(hostApiStart > 0 && wrappersStart > 0,
@@ -173,34 +173,36 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
   const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
   assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
-  const syntheticEngineApi = Object.create(canonicalEngineApi);
-  Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
-    value: options => {
-      const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
-      return {
-        ...input,
-        roster: input.roster.map(unit => ({
-          ...unit,
-          // These are explicit synthetic combat-profile inputs for the
-          // controlled positive fixture, not source claims from R244.
-          chaosMarks: 0,
-          resource: 0,
-          tokensMax: 20,
-          attackCore: 50,
-          attackEquipment: 0,
-          petAttackContribution: 0,
-          defenseCore: 10,
-          defenseEquipment: 0,
-          petDefenseContribution: 0,
-          petDefenseRaw: 0,
-          critMultiplier: 1.5
-        }))
-      };
-    }
-  });
-  Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
-    value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
-  });
+  if (seedSyntheticProfile) {
+    const syntheticEngineApi = Object.create(canonicalEngineApi);
+    Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
+      value: options => {
+        const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
+        return {
+          ...input,
+          roster: input.roster.map(unit => ({
+            ...unit,
+            // Explicit synthetic combat-profile inputs for the positive
+            // controlled fixture only; these are not R244 source claims.
+            chaosMarks: 0,
+            resource: 0,
+            tokensMax: 20,
+            attackCore: 50,
+            attackEquipment: 0,
+            petAttackContribution: 0,
+            defenseCore: 10,
+            defenseEquipment: 0,
+            petDefenseContribution: 0,
+            petDefenseRaw: 0,
+            critMultiplier: 1.5
+          }))
+        };
+      }
+    });
+    Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
+      value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
+    });
+  }
 
   // Execute only the generated host wrapper and userscript entry after seeding
   // the synthetic Engine-only state. No production source or built file changes.
@@ -238,10 +240,18 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(fetchCalls.length, 1, 'one initial state read follows explicit start');
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
-  assert.equal(observedStatus.lastError, null,
-    'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
-  assert.ok(observedStatus.lastResult,
-    'the poller completes its fresh-state eligibility assessment before the smoke assertion');
+  if (expectedStatus === 'missing_profile') {
+    assert.equal(observedStatus.lastResult, null,
+      'profileless state does not produce a shadow decision');
+    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
+      .includes(observedStatus.lastError?.code),
+      'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+  } else {
+    assert.equal(observedStatus.lastError, null,
+      'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
+    assert.ok(observedStatus.lastResult,
+      'the poller completes its fresh-state eligibility assessment before the smoke assertion');
+  }
   assert.equal(fetchCalls[0].options.method, 'GET');
   assert.equal(fetchCalls[0].options.credentials, 'same-origin');
   assert.equal(fetchCalls[0].options.cache, 'no-store');
@@ -255,7 +265,13 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     'the installed host issues no non-GET requests');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().activationAuthorized, false);
-  if (expectedStatus === 'shadow_only') {
+  if (expectedStatus === 'missing_profile') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'missing source-backed profile inputs never produce a selected or candidate result');
+    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
+      .includes(installed.getStatus().lastError?.code));
+    assert.equal(installed.getStatus().requestSent, false);
+  } else if (expectedStatus === 'shadow_only') {
     const result = installed.getStatus().lastResult;
     assert.equal(result?.status, 'shadow_only',
       'the matched account/turn/side fixture reaches the maintained R245 Engine and returns a shadow-only decision');
@@ -367,6 +383,16 @@ async function main() {
   });
   assert.equal(sideMismatch.prompts.length, 2);
 
+  const profilelessMatch = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    promptValues: ['authenticated-user', 'ally'],
+    seedSyntheticProfile: false,
+    expectedStatus: 'missing_profile'
+  });
+  assert.equal(profilelessMatch.prompts.length, 2);
+
   const positiveMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
@@ -376,7 +402,7 @@ async function main() {
   });
   assert.equal(positiveMatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: positive matched-account R455 shadow decision, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: positive synthetic matched-account R455 decision, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
