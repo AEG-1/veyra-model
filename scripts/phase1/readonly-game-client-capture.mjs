@@ -687,7 +687,7 @@ export function validateWorkflowGate(workflowText) {
   const captureSafetyIndex = lines.indexOf('  capture-safety:');
   const captureJobIndex = lines.indexOf('  readonly-capture:');
   const captureSafetyBlock = captureSafetyIndex >= 0 && captureJobIndex > captureSafetyIndex
-    ? lines.slice(captureSafetyIndex, captureJobIndex).join('\\n')
+    ? lines.slice(captureSafetyIndex, captureJobIndex).join('\n')
     : '';
   const noCredentialsInSafetyJob = !captureSafetyBlock.includes('secrets.') &&
     !captureSafetyBlock.includes('DEMONICSCANS_LOGIN_USER') &&
@@ -1600,7 +1600,18 @@ async function runSelfTest() {
 
   const pullRequestCaptureWithCredentials = workflowText.replace(
     '      - name: Check script syntax',
-    '      - name: Check script syntax\\n        env:\\n          DEMONICSCANS_LOGIN_PASSWORD: ' + '
+    '      - name: Check script syntax\n        env:\n          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}'
+  );
+  assert.equal(validateWorkflowGate(pullRequestCaptureWithCredentials).allow, false,
+    'PR capture-safety jobs must not receive repository credentials');
+
+  const broadPullRequestTrigger = workflowText.replace(
+    '      - scripts/phase1/readonly-game-client-capture.mjs\n  workflow_dispatch:',
+    '      - "**"\n  workflow_dispatch:'
+  );
+  assert.equal(validateWorkflowGate(broadPullRequestTrigger).allow, false,
+    'PR safety checks must remain scoped to the collector and its workflow');
+
   assert.equal(workflowGate.noActorGate, true);
   assert.equal(workflowGate.noRunAttemptGate, true);
   assert.equal(workflowGate.noBattlePageOptIn, true);
