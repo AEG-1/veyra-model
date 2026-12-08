@@ -263,7 +263,7 @@ async function main() {
     fetchImpl:async()=>{throw new Error('must not run');},
     getStartContext:()=>({matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
       engineInputProvider:()=>({}),legalActionsProvider:()=>[]}),
-    setTimeoutImpl:timerFn,clearTimerImpl:clearTimer
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer
   });
   assert.equal(providerOverrideHost.startShadow(),false);
   assert.equal(providerOverrideHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
