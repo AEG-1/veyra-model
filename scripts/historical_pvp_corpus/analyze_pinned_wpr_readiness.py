@@ -158,7 +158,6 @@ def aggregate_wpr_readiness(
         match_key = identity_key(data.get("matchId"))
         if match_key is None:
             raw_rows_without_key += 1
-            continue
         state = data.get("state") if isinstance(data.get("state"), dict) else {}
         viewer = state.get("viewer") if isinstance(state.get("viewer"), dict) else {}
         spectator = viewer.get("is_spectator")
@@ -179,17 +178,20 @@ def aggregate_wpr_readiness(
             else "different" if comparable else "not_both_canonical"
         ] += 1
 
-        row = raw_by_match.setdefault(match_key, {
-            "rows": 0, "match_winner_sides": set(), "season_winner_sides": set(),
-        })
-        row["rows"] += 1
-        if match_winner in SAFE_SIDES:
-            row["match_winner_sides"].add(match_winner)
-        if season_winner in SAFE_SIDES:
-            row["season_winner_sides"].add(season_winner)
+        row = None
+        if match_key is not None:
+            row = raw_by_match.setdefault(match_key, {
+                "rows": 0, "match_winner_sides": set(), "season_winner_sides": set(),
+            })
+            row["rows"] += 1
+            if match_winner in SAFE_SIDES:
+                row["match_winner_sides"].add(match_winner)
+            if season_winner in SAFE_SIDES:
+                row["season_winner_sides"].add(season_winner)
 
         if spectator is False:
-            player_perspective_match_ids.add(match_key)
+            if match_key is not None:
+                player_perspective_match_ids.add(match_key)
             if viewer_side in {"ally", "enemy"} and season_winner in SAFE_SIDES:
                 if season_winner == "draw":
                     candidate_viewer_outcomes["draw_candidate"] += 1
