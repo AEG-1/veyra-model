@@ -142,17 +142,17 @@ function normalizeStartContext(value) {
   if (!['ally', 'enemy'].includes(context.myBattleSide)) {
     fail('VEYRA_BROWSER_SIDE_INVALID', 'startContext.myBattleSide must be ally or enemy');
   }
-  if (typeof context.engineInputProvider !== 'function' || typeof context.legalActionsProvider !== 'function') {
-    fail('VEYRA_BROWSER_ENGINE_PROVIDERS_REQUIRED', 'explicit native roster and seven-gate legal-action providers are required');
+  if (typeof context.engineInputProvider !== 'function') {
+    fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_REQUIRED', 'the page adapter must provide a complete native roster and explicit native-ID mappings');
   }
   const sinceLogId = safeCursor(context.initialSinceLogId ?? 0);
   if (sinceLogId == null) fail('VEYRA_BROWSER_CURSOR_INVALID', 'initialSinceLogId must be a nonnegative safe integer');
 
   // Do not accept caller-supplied transport/fetch/endpoints: the host owns the
   // read-only transport and its one-route allowlist.
-  for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint']) {
+  for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider']) {
     if (Object.prototype.hasOwnProperty.call(context, forbidden)) {
-      fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED', forbidden + ' cannot override the host transport boundary', { field: forbidden });
+      fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED', forbidden + ' cannot override the host-owned transport or legality boundary', { field: forbidden });
     }
   }
   return Object.freeze({
@@ -162,7 +162,6 @@ function normalizeStartContext(value) {
     pageLayout: context.pageLayout && typeof context.pageLayout === 'object' ? context.pageLayout : undefined,
     isSoloBattle: typeof context.isSoloBattle === 'boolean' ? context.isSoloBattle : undefined,
     engineInputProvider: context.engineInputProvider,
-    legalActionsProvider: context.legalActionsProvider,
     actionResolvers: context.actionResolvers && typeof context.actionResolvers === 'object' ? context.actionResolvers : {},
     strategyOptions: context.strategyOptions && typeof context.strategyOptions === 'object' ? context.strategyOptions : {},
     initialSinceLogId: sinceLogId
@@ -192,8 +191,9 @@ export function createVeyraBrowserShadowHost({
   onError = () => {}
 } = {}) {
   if (!engineApi || typeof engineApi.createGameClientActionTransport !== 'function'
-      || typeof engineApi.createGameClientAutoPlayer !== 'function') {
-    fail('VEYRA_BROWSER_ENGINE_API_REQUIRED', 'a browser decision kernel exposing the R245 current-viewer runtime is required');
+      || typeof engineApi.createGameClientAutoPlayer !== 'function'
+      || typeof engineApi.createCurrentViewerNativeLegalActionProvider !== 'function') {
+    fail('VEYRA_BROWSER_ENGINE_API_REQUIRED', 'the browser decision kernel must expose the R245 transport, auto-player and canonical current-viewer legality provider');
   }
   if (engineApi.productionSubmissionStatus?.enabled !== false
       || engineApi.productionSubmissionStatus?.code !== 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'
@@ -328,6 +328,11 @@ export function createVeyraBrowserShadowHost({
       const safeFetch = createSameOriginStateFetch({
         pageHref: locationRef.href, matchId: context.matchId, fetchImpl, URLCtor
       });
+      const legalActionsProvider = engineApi.createCurrentViewerNativeLegalActionProvider();
+      if (typeof legalActionsProvider !== 'function') {
+        fail('VEYRA_BROWSER_LEGALITY_PROVIDER_INVALID',
+          'the browser kernel did not construct the canonical current-viewer seven-gate provider');
+      }
       const baseTransport = engineApi.createGameClientActionTransport({
         fetchImpl: safeFetch,
         URLSearchParamsCtor
@@ -367,7 +372,7 @@ export function createVeyraBrowserShadowHost({
         pageLayout: context.pageLayout,
         isSoloBattle: context.isSoloBattle,
         engineInputProvider: context.engineInputProvider,
-        legalActionsProvider: context.legalActionsProvider,
+        legalActionsProvider,
         actionResolvers: context.actionResolvers,
         strategyOptions: context.strategyOptions,
         transport,
