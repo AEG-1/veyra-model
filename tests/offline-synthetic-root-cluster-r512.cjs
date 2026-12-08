@@ -317,6 +317,7 @@ assert.equal(cluster.clusterReceiptSha256, frozenClusterDigest);
 const path = require('node:path');
 // The learning pipeline imports native Node modules through its host-provided loader.
 global.__nativeRequire = require;
+global.nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const WprLearning = require('../training/pipeline/engine_selfplay_learning.js');
 const WprPipeline = require('../training/pipeline/engine_learning_pipeline.js');
