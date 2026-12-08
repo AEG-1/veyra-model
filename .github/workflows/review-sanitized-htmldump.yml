@@ -62,7 +62,7 @@ jobs:
 
       - name: Note that PR validation reuses the completed sanitized scan
         if: github.event_name == 'pull_request'
-        run: echo "PR validation runs scanner contract tests only; prior real-source evidence is artifact 16142366463 from run 48003869732."
+        run: echo "PR validation runs scanner contract tests only; artifact 16142366463 from run 48003869732 is predecessor-head evidence and no new raw source was downloaded."
 
       - name: Delete all raw release inputs
         if: always()
