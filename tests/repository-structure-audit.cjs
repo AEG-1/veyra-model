@@ -1,9 +1,25 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { auditRepository, parseBuildTargets, resolveImport, renderMarkdown, escapeMarkdownTableCell } = require('../scripts/audit-repository-structure.js');
 
 const report = auditRepository();
+
+const repositoryRoot = path.resolve(__dirname, '..');
+const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
+const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
+
+assert.match(agentInstructions, /PLAN\\.md.*sole authority/);
+assert.match(agentInstructions, /Issue #148.*single live dispatch queue/);
+assert.match(agentInstructions, /work\\/STATUS\\.md.*milestone snapshot, not another queue/);
+assert.match(agentInstructions, /Do not create a parallel dispatch queue/);
+assert.match(agentInstructions, /If #148 ever needs replacement, migrate its contents and links as one coordinated change/);
+assert.match(agentInstructions, /exactly one canonical live queue/);
+assert.doesNotMatch(agentInstructions, /Tech lead can start a new dispatch queue to replace 148/i);
+assert.match(operatingPlan, /LOCKED EXECUTION BASELINE/);
+
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
 assert.equal(report.scope.repositoryRoot, '.');
 assert.equal(report.scope.trackedFilesOnly, true);
