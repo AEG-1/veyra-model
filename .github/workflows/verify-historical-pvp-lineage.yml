@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
-      - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
   pull_request:
     branches:
       - main
@@ -20,10 +19,7 @@ on:
       - tests/test_historical_pvp_privacy.py
       - tests/test_historical_pvp_source_review.py
       - tests/test_historical_pvp_formula_path_crosswalk.py
-      - tests/test_historical_pvp_target_result_crosswalk.py tests/test_historical_pvp_viewer_permissions.py scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
- tests/test_historical_pvp_viewer_permissions.py scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
-      - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
-      - tests/test_historical_pvp_viewer_permissions.py
+      - tests/test_historical_pvp_target_result_crosswalk.py
       - scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py
       - docs/PLAN07_TARGET_RESULT_CROSSWALK.md
       - docs/ENGINE_AND_SOURCE_CONTRACT.md
@@ -112,50 +108,3 @@ jobs:
         run: python -m unittest discover -s tests -p "test_historical_pvp_formula_path_crosswalk.py" -v
       - name: Run synthetic target/result crosswalk tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_target_result_crosswalk.py" -v
-      - name: Run synthetic viewer-permission cross-tab tests
-        run: python -m unittest tests/test_historical_pvp_viewer_permissions.py -v
-
-  aggregate-viewer-permission-cross-tab:
-    if: (github.event_name == 'pull_request' && github.head_ref == 'research/raw-viewer-permission-cross-tab-werewuif') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    name: Aggregate pinned viewer permission co-occurrence (no raw output)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      SOURCE_DIR: ${{ runner.temp }}/veyra-source
-      COVERAGE_DIR: ${{ runner.temp }}/veyra-coverage
-      REPORT_DIR: ${{ runner.temp }}/veyra-report
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Download the pinned private Parquet artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: veyra-historical-pvp-v1
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: "47816824681"
-          path: ${{ runner.temp }}/veyra-source
-      - name: Download the pinned sanitized coverage manifest
-        uses: actions/download-artifact@v4
-        with:
-          name: veyra-historical-pvp-coverage-review
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: "47816824681"
-          path: ${{ runner.temp }}/veyra-coverage
-      - name: Install pinned Parquet reader
-        run: python -m pip install --disable-pip-version-check pyarrow==18.1.0
-      - name: Validate identities and compute same-row viewer cross-tab
-        run: python scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py --source-dir "$SOURCE_DIR" --coverage-dir "$COVERAGE_DIR" --output "$REPORT_DIR/viewer-permission-cross-tab.json"
-      - name: Upload only the minimized aggregate report
-        uses: actions/upload-artifact@v4
-        with:
-          name: sanitized-viewer-permission-cross-tab
-          path: ${{ runner.temp }}/veyra-report/viewer-permission-cross-tab.json
-          if-no-files-found: error
-          retention-days: 3
-      - name: Remove private source inputs
-        if: always()
-        run: rm -rf "$SOURCE_DIR" "$COVERAGE_DIR"
