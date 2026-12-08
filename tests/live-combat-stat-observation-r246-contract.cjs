@@ -265,6 +265,62 @@ assert.deepEqual(combatMath.armorChannels({
   used: { core: 75, equipment: 45, pet: 30 },
   ignored: { core: 25, equipment: 15, pet: 10 }
 });
+
+const HISTORICAL_ARMOR_PENETRATION_FIELDS = [
+  'armor_penetration_pct',
+  'back_stab_armor_penetration_pct',
+  'true_critical_penetration_pct',
+  'armor_penetration_core_ignored',
+  'armor_penetration_eq_ignored',
+  'armor_penetration_pet_ignored'
+];
+const armorFormula = Object.fromEntries(
+  HISTORICAL_ARMOR_PENETRATION_FIELDS.map((field, index) => [field, index + 1])
+);
+const armorPayload = makePayload(armorFormula);
+const armorObservationBatch = extractLiveCombatStatObservationsResearch246(armorPayload);
+assert.equal(armorObservationBatch.attackObservations.length, 1);
+const [armorObservation] = armorObservationBatch.attackObservations;
+assert.deepEqual(armorObservation.rawFormula, armorFormula,
+  'R246 retains all six historical armor-penetration fields in the raw formula snapshot');
+assert.deepEqual(armorObservation.formulaFieldsPresent, HISTORICAL_ARMOR_PENETRATION_FIELDS,
+  'R246 records source-field presence without inventing an armor-penetration projection');
+assert.deepEqual(armorObservation.exchange, {},
+  'historical armor-penetration names are not silently added to the 11-field exchange projection');
+
+const backStabPenetration = combatMath.effectivePenetration({
+  skillName: 'Back Stab',
+  backStabBase: 0.2,
+  poisoned: true,
+  armorPenBuff: 0.1
+});
+assert.equal(backStabPenetration, 0.5,
+  'the current Back Stab candidate doubles its declared base under poison before adding external buffs');
+const ignoredChannels = combatMath.armorChannels({
+  core: 100,
+  equipment: 60,
+  pet: 40
+}, backStabPenetration);
+assert.deepEqual(ignoredChannels.ignored, { core: 50, equipment: 30, pet: 20 },
+  'the three historical ignored-channel names have direct diagnostic output analogues');
+assert.deepEqual(ignoredChannels.used, { core: 50, equipment: 30, pet: 20 });
+
+const damageWithoutPenetration = combatMath.deterministicDamage({
+  targetBase: 100,
+  retalBase: 100,
+  armorPenetration: 0
+});
+const damageWithPenetration = combatMath.deterministicDamage({
+  targetBase: 100,
+  retalBase: 100,
+  armorPenetration: 0.25
+});
+assert.equal(damageWithPenetration.target.damageBeforeShield,
+  damageWithoutPenetration.target.damageBeforeShield,
+  'the current deterministicDamage armorPenetration input does not alter target-side damage stages');
+assert.equal(damageWithoutPenetration.retaliation.damageBeforeShield, 50);
+assert.equal(damageWithPenetration.retaliation.damageBeforeShield, 38,
+  'the current scalar armorPenetration input reduces the retaliation branch');
 assert.equal(combatMath.clashScore(100, 40), 120);
 assert.deepEqual(combatMath.exchangeBase({
   family: 'std',
