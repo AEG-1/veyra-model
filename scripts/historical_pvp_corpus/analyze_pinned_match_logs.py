@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import hashlib
+import hmac
 import json
 import math
+import secrets
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Iterable
@@ -115,6 +117,23 @@ def event_kind_category(value: Any) -> str:
         return "other_redacted"
     normalized = value.strip().casefold().replace("-", "_").replace(" ", "_")
     return EVENT_KIND_MAP.get(normalized, "other_redacted")
+
+
+def kind_field_state(mapping: dict[str, Any], key: str) -> str:
+    """Preserve missing, null, empty, malformed and nonempty event-kind states."""
+    if key not in mapping:
+        return "missing"
+    value = mapping[key]
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return "empty_string" if not value.strip() else "nonempty_string"
+    return "non_string_or_malformed"
+
+
+def opaque_source_token_fingerprint(value: str, key: bytes) -> bytes:
+    """Return a process-keyed fingerprint for in-memory distinct counting only."""
+    return hmac.new(key, value.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
 
 
 def field_state(mapping: Any, dotted_path: str) -> str:
@@ -257,8 +276,12 @@ def aggregate_match_log_records(
     top_level_kind_counts: Counter = Counter()
     detail_kind_counts: Counter = Counter()
     formula_effect_types: Counter = Counter()
-    missing_top_level_kind = 0
-    missing_detail_kind = 0
+    top_level_kind_states: Counter = Counter()
+    details_field_shapes: Counter = Counter()
+    detail_kind_states: Counter = Counter()
+    top_level_kind_tokens: dict[str, set[bytes]] = defaultdict(set)
+    detail_kind_tokens: dict[str, set[bytes]] = defaultdict(set)
+    source_token_fingerprint_key = secrets.token_bytes(32)
     logs_without_match_id = 0
     total_log_records = 0
 
@@ -287,28 +310,42 @@ def aggregate_match_log_records(
                 if match_stats["max_turn"] is None or turn_no > match_stats["max_turn"]:
                     match_stats["max_turn"] = turn_no
 
-        raw_kind = data.get("kind")
-        if isinstance(raw_kind, str) and raw_kind.strip():
-            top_level_kind_counts[event_kind_category(raw_kind)] += 1
+        top_kind_state = kind_field_state(data, "kind")
+        top_level_kind_states[top_kind_state] += 1
+        if top_kind_state == "nonempty_string":
+            raw_kind = data["kind"]
+            category = event_kind_category(raw_kind)
+            top_level_kind_counts[category] += 1
+            top_level_kind_tokens[category].add(
+                opaque_source_token_fingerprint(raw_kind, source_token_fingerprint_key)
+            )
+
+        if "details" not in data:
+            details_shape = "missing"
+        elif data["details"] is None:
+            details_shape = "null"
+        elif isinstance(data["details"], dict):
+            details_shape = "object"
         else:
-            missing_top_level_kind += 1
+            details_shape = "other"
+        details_field_shapes[details_shape] += 1
 
         details = data.get("details")
         if isinstance(details, dict):
-            raw_detail_kind = details.get("kind")
-            if isinstance(raw_detail_kind, str) and raw_detail_kind.strip():
+            detail_kind_state = kind_field_state(details, "kind")
+            detail_kind_states[detail_kind_state] += 1
+            if detail_kind_state == "nonempty_string":
+                raw_detail_kind = details["kind"]
                 detail_category = event_kind_category(raw_detail_kind)
                 detail_kind_counts[detail_category] += 1
-                if match_stats is not None:
-                    if detail_category in LIFECYCLE_CATEGORIES:
-                        match_stats["lifecycle_categories"].add(detail_category)
-            else:
-                missing_detail_kind += 1
+                detail_kind_tokens[detail_category].add(
+                    opaque_source_token_fingerprint(raw_detail_kind, source_token_fingerprint_key)
+                )
+                if match_stats is not None and detail_category in LIFECYCLE_CATEGORIES:
+                    match_stats["lifecycle_categories"].add(detail_category)
             formula = details.get("formula")
             if isinstance(formula, dict) and "effect" in formula:
                 formula_effect_types[value_state(formula["effect"])] += 1
-        else:
-            missing_detail_kind += 1
 
         for metric_name, (before_path, after_path) in DELTA_FIELDS.items():
             before_present, before = path_value(data, before_path)
@@ -380,6 +417,49 @@ def aggregate_match_log_records(
         f"{version}|{mode}": serialize_counter(counts)
         for (version, mode), counts in sorted(summary_cohorts.items())
     }
+    event_categories = sorted(set(EVENT_KIND_MAP.values()) | {"other_redacted"})
+    top_level_distinct_tokens = {
+        category: len(top_level_kind_tokens.get(category, set()))
+        for category in event_categories
+    }
+    detail_distinct_tokens = {
+        category: len(detail_kind_tokens.get(category, set()))
+        for category in event_categories
+    }
+    top_level_nonempty = top_level_kind_states.get("nonempty_string", 0)
+    detail_nonempty = detail_kind_states.get("nonempty_string", 0)
+    details_object_rows = details_field_shapes.get("object", 0)
+    event_kind_signature_coverage = {
+        "top_level_d_kind": {
+            "denominator": total_log_records,
+            "state_counts": serialize_counter(top_level_kind_states),
+            "category_occurrence_counts": serialize_counter(top_level_kind_counts),
+            "distinct_source_tokens_by_category": top_level_distinct_tokens,
+            "distinct_nonempty_source_tokens": sum(top_level_distinct_tokens.values()),
+            "distinct_unknown_source_tokens": top_level_distinct_tokens["other_redacted"],
+            "state_counts_reconcile_to_denominator": sum(top_level_kind_states.values()) == total_log_records,
+            "category_occurrences_reconcile_to_nonempty_strings": sum(top_level_kind_counts.values()) == top_level_nonempty,
+            "distinct_token_counts_reconcile": sum(top_level_distinct_tokens.values()) == sum(top_level_distinct_tokens.values()),
+        },
+        "details_field_shape": {
+            "denominator": total_log_records,
+            "shape_counts": serialize_counter(details_field_shapes),
+            "shape_counts_reconcile_to_denominator": sum(details_field_shapes.values()) == total_log_records,
+        },
+        "details_kind": {
+            "denominator": details_object_rows,
+            "state_counts": serialize_counter(detail_kind_states),
+            "category_occurrence_counts": serialize_counter(detail_kind_counts),
+            "distinct_source_tokens_by_category": detail_distinct_tokens,
+            "distinct_nonempty_source_tokens": sum(detail_distinct_tokens.values()),
+            "distinct_unknown_source_tokens": detail_distinct_tokens["other_redacted"],
+            "state_counts_reconcile_to_denominator": sum(detail_kind_states.values()) == details_object_rows,
+            "category_occurrences_reconcile_to_nonempty_strings": sum(detail_kind_counts.values()) == detail_nonempty,
+            "distinct_token_counts_reconcile": sum(detail_distinct_tokens.values()) == sum(detail_distinct_tokens.values()),
+        },
+        "raw_source_tokens_emitted": False,
+        "stable_unsalted_token_hashes_emitted": False,
+    }
     return {
         "schema": ANALYSIS_SCHEMA,
         "source": {
@@ -426,10 +506,11 @@ def aggregate_match_log_records(
         "event_kind_categories": {
             "top_level_d_kind": serialize_counter(top_level_kind_counts),
             "details_kind": serialize_counter(detail_kind_counts),
-            "top_level_kind_missing_or_non_string": missing_top_level_kind,
-            "details_kind_missing_or_non_string": missing_detail_kind,
+            "top_level_kind_missing_or_non_string": total_log_records - top_level_nonempty,
+            "details_kind_missing_or_non_string": total_log_records - detail_nonempty,
             "values_not_in_fixed_allowlist_are_redacted": True,
         },
+        "event_kind_signature_coverage": event_kind_signature_coverage,
         "effect_lifecycle_cooccurrence": {
             "detail_kind_rows_by_category": {
                 category: int(detail_kind_counts.get(category, 0))
@@ -582,6 +663,34 @@ def render_markdown(result: dict[str, Any]) -> str:
         else:
             lines.append(f"- {values}")
         lines.append("")
+    signature_coverage = result.get("event_kind_signature_coverage", {})
+    lines.extend(["## Event-kind state and distinct-signature coverage", ""])
+    for scope in ("top_level_d_kind", "details_kind"):
+        values = signature_coverage.get(scope, {})
+        lines.append(f"### {scope.replace('_', ' ').title()} (denominator: {values.get('denominator', 0):,})")
+        lines.append("")
+        lines.append("**Field states**")
+        state_counts = values.get("state_counts", {})
+        lines.extend(f"- {state}: {count:,}" for state, count in sorted(state_counts.items()))
+        lines.append("")
+        lines.append("**Safe category occurrences**")
+        category_counts = values.get("category_occurrence_counts", {})
+        lines.extend(f"- {category}: {count:,}" for category, count in sorted(category_counts.items()))
+        lines.append("")
+        lines.append("**Distinct source-token counts (raw tokens withheld)**")
+        distinct_counts = values.get("distinct_source_tokens_by_category", {})
+        lines.extend(f"- {category}: {count:,}" for category, count in sorted(distinct_counts.items()))
+        lines.append(f"- Distinct unknown tokens redacted: {values.get('distinct_unknown_source_tokens', 0):,}")
+        lines.append(f"- State denominator reconciled: {values.get('state_counts_reconcile_to_denominator', False)}")
+        lines.append(f"- Category occurrences reconciled: {values.get('category_occurrences_reconcile_to_nonempty_strings', False)}")
+        lines.append("")
+    shape = signature_coverage.get("details_field_shape", {})
+    lines.append(f"### Details field shape (denominator: {shape.get('denominator', 0):,})")
+    lines.append("")
+    for state, count in sorted(shape.get("shape_counts", {}).items()):
+        lines.append(f"- {state}: {count:,}")
+    lines.append(f"- Shape denominator reconciled: {shape.get('shape_counts_reconcile_to_denominator', False)}")
+    lines.append("")
     lines.extend(["## Numeric transition buckets", ""])
     for metric, values in result["numeric_state_transitions"].items():
         lines.append(f"### {metric}")
