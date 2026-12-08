@@ -167,8 +167,8 @@ def _row_observation(record: dict[str, Any]) -> dict[str, Any]:
             side_match = "side_unknown"
 
         unit_slot_p, unit_slot_v = _own(matched_unit, "slot")
-        if _finite(slot_v) if slot_p else False:
-            if _finite(unit_slot_v) if unit_slot_p else False:
+        if slot_p and _finite(slot_v):
+            if unit_slot_p and _finite(unit_slot_v):
                 slot_match = "same_slot" if slot_v == unit_slot_v else "slot_mismatch"
             else:
                 slot_match = "slot_unknown"
