@@ -25,7 +25,7 @@ SOURCE_RUN_ID = 47816824681
 SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
 SOURCE_REPORT_SHA256 = "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1"
 EXPECTED_ROWS = {"logs": 7_016_751, "matches": 29_756}
-ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v1"
+ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v2"
 SAFE_VERSIONS = {"0.5.2.0", "0.5.3.0"}
 SAFE_MODES = {"solo", "team"}
 
@@ -429,6 +429,18 @@ def aggregate_match_log_records(
     top_level_nonempty = top_level_kind_states.get("nonempty_string", 0)
     detail_nonempty = detail_kind_states.get("nonempty_string", 0)
     details_object_rows = details_field_shapes.get("object", 0)
+    top_level_distinct_total = sum(len(values) for values in top_level_kind_tokens.values())
+    detail_distinct_total = sum(len(values) for values in detail_kind_tokens.values())
+    if sum(top_level_kind_states.values()) != total_log_records:
+        raise AnalysisError("Top-level event-kind state counts do not reconcile to log rows")
+    if sum(top_level_kind_counts.values()) != top_level_nonempty:
+        raise AnalysisError("Top-level event-kind categories do not reconcile to nonempty strings")
+    if sum(details_field_shapes.values()) != total_log_records:
+        raise AnalysisError("Details field-shape counts do not reconcile to log rows")
+    if sum(detail_kind_states.values()) != details_object_rows:
+        raise AnalysisError("Detail-kind state counts do not reconcile to object-valued details")
+    if sum(detail_kind_counts.values()) != detail_nonempty:
+        raise AnalysisError("Detail-kind categories do not reconcile to nonempty strings")
     event_kind_signature_coverage = {
         "top_level_d_kind": {
             "denominator": total_log_records,
@@ -439,7 +451,7 @@ def aggregate_match_log_records(
             "distinct_unknown_source_tokens": top_level_distinct_tokens["other_redacted"],
             "state_counts_reconcile_to_denominator": sum(top_level_kind_states.values()) == total_log_records,
             "category_occurrences_reconcile_to_nonempty_strings": sum(top_level_kind_counts.values()) == top_level_nonempty,
-            "distinct_token_counts_reconcile": sum(top_level_distinct_tokens.values()) == sum(top_level_distinct_tokens.values()),
+            "distinct_token_counts_reconcile": sum(top_level_distinct_tokens.values()) == top_level_distinct_total,
         },
         "details_field_shape": {
             "denominator": total_log_records,
@@ -455,7 +467,7 @@ def aggregate_match_log_records(
             "distinct_unknown_source_tokens": detail_distinct_tokens["other_redacted"],
             "state_counts_reconcile_to_denominator": sum(detail_kind_states.values()) == details_object_rows,
             "category_occurrences_reconcile_to_nonempty_strings": sum(detail_kind_counts.values()) == detail_nonempty,
-            "distinct_token_counts_reconcile": sum(detail_distinct_tokens.values()) == sum(detail_distinct_tokens.values()),
+            "distinct_token_counts_reconcile": sum(detail_distinct_tokens.values()) == detail_distinct_total,
         },
         "raw_source_tokens_emitted": False,
         "stable_unsalted_token_hashes_emitted": False,
@@ -506,8 +518,6 @@ def aggregate_match_log_records(
         "event_kind_categories": {
             "top_level_d_kind": serialize_counter(top_level_kind_counts),
             "details_kind": serialize_counter(detail_kind_counts),
-            "top_level_kind_missing_or_non_string": total_log_records - top_level_nonempty,
-            "details_kind_missing_or_non_string": total_log_records - detail_nonempty,
             "values_not_in_fixed_allowlist_are_redacted": True,
         },
         "event_kind_signature_coverage": event_kind_signature_coverage,
