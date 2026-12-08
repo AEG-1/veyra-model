@@ -77,6 +77,20 @@ function finiteInteger(value, path, min = 0) {
   return number;
 }
 
+function explicitRequestLogCursorResearch245(value) {
+  const valid = typeof value === 'number'
+    ? Number.isSafeInteger(value) && value >= 0
+    : typeof value === 'string' && value.length > 0
+      && value.trim() === value
+      && [...value].every(character => character >= '0' && character <= '9')
+      && Number.isSafeInteger(Number(value));
+  if (!valid) {
+    fail('GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED',
+      'the exact nonnegative safe-integer since_log_id used for this state response is required');
+  }
+  return Number(value);
+}
+
 function strictObservedNonNegativeInteger(value, path) {
   const number = typeof value === 'number'
     ? value
@@ -142,10 +156,8 @@ function observedSkillCostEvidenceResearch245(skill, field, integer) {
 }
 
 function requireContiguousResponseLogCursorResearch245(payload, { matchId, sinceLogId } = {}) {
-  if (sinceLogId === null || sinceLogId === undefined) {
-    fail('GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED', 'decision path requires the exact since_log_id used for this state response');
-  }
-  const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+  const requestSinceLogId = explicitRequestLogCursorResearch245(sinceLogId);
+  const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId: requestSinceLogId });
   if (batch.matchId != null && matchId != null && String(batch.matchId) !== String(matchId)) {
     fail('GAME_CLIENT_ACTION_LOG_MATCH_ID_MISMATCH', 'R246 log observation belongs to a different match', {
       expectedMatchId: String(matchId), actualMatchId: String(batch.matchId)
@@ -155,7 +167,7 @@ function requireContiguousResponseLogCursorResearch245(payload, { matchId, since
     fail('GAME_CLIENT_ACTION_LOG_CURSOR_GAP', 'decision is blocked because this response does not prove contiguous logs from the exact requested cursor', {
       matchId: batch.matchId == null ? null : String(batch.matchId),
       cursor: batch.cursor,
-      requestedSinceLogId: sinceLogId,
+      requestedSinceLogId: requestSinceLogId,
       reportedLastLogId: batch.lastLogId
     });
   }
@@ -741,9 +753,13 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
  * cursor) must not replace the original cursor used to assess this response.
  */
 function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, lastLogId = null } = {}) {
-  const requestLastLogId = lastLogId ?? payload?.last_log_id ?? 0;
+  // The response's last_log_id is an end/POST cursor, not evidence of the
+  // since_log_id used to fetch this response. Require the original GET cursor
+  // explicitly; never synthesize request provenance from the response body.
+  const requestSinceLogId = explicitRequestLogCursorResearch245(sinceLogId);
+  const requestLastLogId = finiteInteger(lastLogId ?? payload?.last_log_id ?? 0, 'lastLogId', 0);
   return Object.freeze({
-    sinceLogId: sinceLogId ?? requestLastLogId,
+    sinceLogId: requestSinceLogId,
     lastLogId: requestLastLogId
   });
 }

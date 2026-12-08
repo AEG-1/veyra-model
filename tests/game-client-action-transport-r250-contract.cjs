@@ -118,10 +118,29 @@ async function main() {
   );
   assert.equal(responseBatchEvidence.cursor.sinceLogId, 12);
   assert.equal(responseBatchEvidence.cursor.status, 'contiguous_response_batch_only');
-  assert.equal(R245.resolveSubmissionCursorPairResearch245({
-    payload: responseWithNewLogs
-  }).sinceLogId, 14,
-  'legacy/direct callers without a distinct GET cursor retain the last-log fallback');
+  // A response-end cursor cannot stand in for the original GET request
+  // cursor. Missing, blank, malformed, negative and fractional cursors fail
+  // closed; zero is a valid explicit first-page cursor.
+  for (const missingCursor of [undefined, null, '', ' ', '12x', -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => R245.resolveSubmissionCursorPairResearch245({
+      payload: responseWithNewLogs,
+      sinceLogId: missingCursor
+    }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
+  }
+  for (const invalidCursor of [undefined, null, '', ' ', '12x', -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
+      responseWithNewLogs, { matchId: 7001, sinceLogId: invalidCursor }
+    ), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
+  }
+  assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
+    payload: responseWithNewLogs,
+    sinceLogId: 0
+  }), { sinceLogId: 0, lastLogId: 14 });
+  assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
+    payload: responseWithNewLogs,
+    sinceLogId: '12',
+    lastLogId: 15
+  }), { sinceLogId: 12, lastLogId: 15 });
 
   // Verify that the runner itself uses the cursor-pair helper and forwards both
   // values to submit. The production lock intentionally prevents executing
@@ -139,6 +158,24 @@ async function main() {
     runnerSource.indexOf('if (!PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled)')
       < runnerSource.indexOf('transport.submit({'),
     'the hard release lock must remain ahead of any transport submission');
+
+  // Inspect the public direct-submit closure without opening the production
+  // release lock or executing an action request. The request cursor must be
+  // passed explicitly into the shared validator before the first POST.
+  const directTransport = R245.createGameClientActionTransportResearch245({
+    fetchImpl: async () => { throw new Error('unexpected network request in contract test'); }
+  });
+  const directSubmitSource = directTransport.submit.toString();
+  assert.ok(directSubmitSource.includes('sinceLogId = null'),
+    'direct submit must expose the original GET cursor as an explicit argument');
+  const directCursorResolverOffset = directSubmitSource.indexOf(
+    'resolveSubmissionCursorPairResearch245({ payload, sinceLogId, lastLogId })'
+  );
+  const directActionRequestOffset = directSubmitSource.indexOf('fetchImpl(api.action,');
+  assert.ok(directCursorResolverOffset >= 0,
+    'direct submit must pass its sinceLogId argument to the shared cursor-pair validator');
+  assert.ok(directActionRequestOffset > directCursorResolverOffset,
+    'direct submit must validate request-cursor provenance before any action POST');
 
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
