@@ -1,0 +1,110 @@
+from __future__ import annotations
+import json
+import unittest
+from scripts.historical_pvp_corpus.audit_wpr_snapshot_readiness import audit_records, render_markdown
+
+
+def team(name, hp):
+    return {"players_by_num": {name: {"username": name, "hp": hp, "hp_max": 100, "alive": hp > 0,
+                                      "shield": 5, "advanced_resource": 25, "advanced_resource_max": 100}}}
+
+
+def raw(mid, *, ended, winner="", season_winner="", turn=1):
+    return {"d": {"matchId": mid, "state": {"viewer": {"is_spectator": True},
+        "match": {"ended": ended, "winner_side": winner, "turn_no": turn},
+        "season_match": {"winner_side": season_winner},
+        "teams": {"ally": team("PRIVATE_ALLY_NAME", 80), "enemy": team("PRIVATE_ENEMY_NAME", 60)}}}}
+
+
+def turn(mid, actor, turn_no=1, side="ally"):
+    return {"d": {"matchId": mid, "turnNo": turn_no, "turn": {"userId": actor, "side": side}}}
+
+
+def summary(mid, mode="solo"):
+    return {"d": {"matchId": mid, "mode": mode}}
+
+
+class WprSnapshotReadinessTests(unittest.TestCase):
+    def test_joins_only_preterminal_spectator_state_to_agreeing_terminal_label(self):
+        result = audit_records([summary("private-a")], [turn("private-a", 11), turn("private-a", 22, side="enemy")],
+                               [raw("private-a", ended=False, turn=3), raw("private-a", ended=True, winner="ally", season_winner="ally", turn=4)])
+        self.assertEqual(result["counts"]["preterminal_feature_rows_with_same_match_terminal_label"], 1)
+        self.assertEqual(result["labelled_match_side_counts"], {"ally": 1, "enemy": 0})
+        self.assertFalse(result["source_scope"]["terminal_snapshots_used_as_features"])
+
+    def test_player_perspective_and_terminal_rows_are_excluded_from_features(self):
+        player = raw("private-player", ended=False)
+        player["d"]["state"]["viewer"]["is_spectator"] = False
+        result = audit_records([], [turn("private-player", 11)],
+                               [player, raw("private-terminal", ended=True, winner="enemy", season_winner="enemy")])
+        self.assertEqual(result["counts"]["raw_player_perspective_rows"], 1)
+        self.assertEqual(result["counts"].get("preterminal_feature_rows_with_same_match_terminal_label", 0), 0)
+
+    def test_conflicting_terminal_sides_fail_closed(self):
+        result = audit_records([], [turn("private-conflict", 11)], [
+            raw("private-conflict", ended=False),
+            raw("private-conflict", ended=True, winner="ally", season_winner="ally"),
+            raw("private-conflict", ended=True, winner="enemy", season_winner="enemy")])
+        self.assertEqual(result["counts"]["matches_with_conflicting_terminal_winner_sides"], 1)
+        self.assertEqual(result["counts"].get("preterminal_feature_rows_with_same_match_terminal_label", 0), 0)
+
+    def test_winner_field_disagreement_fails_closed(self):
+        result = audit_records([], [turn("private-disagree", 11)], [
+            raw("private-disagree", ended=False),
+            raw("private-disagree", ended=True, winner="ally", season_winner="enemy")])
+        self.assertEqual(result["counts"]["terminal_winner_field_conflict_rows"], 1)
+
+    def test_unknown_winner_value_is_not_promoted_to_binary_label(self):
+        result = audit_records([], [turn("private-unknown", 11)], [
+            raw("private-unknown", ended=False),
+            raw("private-unknown", ended=True, winner="secret-side", season_winner="secret-side")])
+        self.assertEqual(result["counts"]["terminal_missing_or_unknown_winner_side_rows"], 1)
+
+    def test_in_progress_nonempty_winner_is_excluded(self):
+        result = audit_records([], [turn("private-progress", 11)], [
+            raw("private-progress", ended=False, winner="ally", season_winner="ally"),
+            raw("private-progress", ended=True, winner="ally", season_winner="ally")])
+        self.assertEqual(result["counts"]["in_progress_rows_with_nonempty_winner_side"], 1)
+
+    def test_actor_overlap_unites_matches_before_partition_assignment(self):
+        mids = [f"private-match-{i}" for i in range(6)]
+        raws, matches = [], []
+        for mid in mids:
+            raws += [raw(mid, ended=False), raw(mid, ended=True, winner="ally", season_winner="ally")]
+            matches.append(summary(mid))
+        turns = [turn(mids[0], 100), turn(mids[1], 100), turn(mids[2], 200), turn(mids[3], 200),
+                 turn(mids[4], 300), turn(mids[5], 400)]
+        split = audit_records(matches, turns, raws)["actor_component_split"]
+        self.assertEqual(split["eligible_matches"], 6)
+        self.assertEqual(split["component_count"], 4)
+        self.assertEqual(sum(x["matches"] for x in split["parts"].values()), 6)
+        self.assertEqual(sum(x["components"] for x in split["parts"].values()), 4)
+
+    def test_actorless_match_is_not_in_actor_disjoint_partition(self):
+        result = audit_records([], [turn("private-actorless", 0)],
+                               [raw("private-actorless", ended=False),
+                                raw("private-actorless", ended=True, winner="enemy", season_winner="enemy")])
+        self.assertEqual(result["counts"]["distinct_preterminal_labelled_matches_without_actor_identity"], 1)
+        self.assertEqual(result["actor_component_split"]["eligible_matches"], 0)
+
+    def test_duplicate_raw_and_turn_keys_are_counted(self):
+        result = audit_records([], [turn("private-dup", 10), turn("private-dup", 10)], [
+            raw("private-dup", ended=False, turn=2), raw("private-dup", ended=False, turn=2),
+            raw("private-dup", ended=True, winner="ally", season_winner="ally", turn=3)])
+        self.assertEqual(result["counts"]["raw_snapshot_duplicate_match_turn_keys"], 1)
+        self.assertEqual(result["counts"]["turn_duplicate_match_turn_actor_keys"], 1)
+
+    def test_identifiers_names_and_row_values_are_never_emitted(self):
+        mid = "private-match-secret-987"
+        result = audit_records([summary(mid)], [turn(mid, 123456789)],
+                               [raw(mid, ended=False), raw(mid, ended=True, winner="ally", season_winner="ally")])
+        encoded, markdown = json.dumps(result, sort_keys=True), render_markdown(result)
+        for secret in (mid, "PRIVATE_ALLY_NAME", "PRIVATE_ENEMY_NAME", "123456789"):
+            self.assertNotIn(secret, encoded)
+            self.assertNotIn(secret, markdown)
+        self.assertFalse(result["source_scope"]["raw_ids_names_or_row_values_emitted"])
+        self.assertEqual(result["shared_root_disjointness"]["status"], "not_established")
+
+
+if __name__ == "__main__":
+    unittest.main()
