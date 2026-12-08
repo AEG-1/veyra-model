@@ -1,0 +1,228 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { URL, URLSearchParams } = require('node:url');
+const { TextEncoder } = require('node:util');
+const { execFileSync } = require('node:child_process');
+
+const root = path.resolve(__dirname, '..');
+const builder = path.join(root, 'scripts/build-userscript.js');
+const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
+execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
+const bundle = fs.readFileSync(outputPath, 'utf8');
+
+for (const marker of [
+  '// ==UserScript==',
+  '// @match        https://demonicscans.org/pvp_battle.php*',
+  '// @grant        none',
+  'VEYRA_DECISION_KERNEL_R508',
+  'createVeyraBrowserShadowHost',
+  'mountVeyraStatusPanel',
+  '__VEYRA_SHADOW_CONTROLLER_R508__'
+]) {
+  assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
+}
+assert.match(bundle, /productionSubmissionEnabled:\s*false/);
+assert.match(bundle, /activationAuthorized:\s*false/);
+assert.ok(!bundle.includes('GM_xmlhttpRequest'));
+assert.ok(!bundle.includes('unsafeWindow'));
+assert.ok(!bundle.includes('https://outside.example'));
+assert.equal(fs.existsSync(path.join(root, 'dist/veyra-player-userscript-r508.js')), false,
+  'the shadow build is not the production userscript release artifact');
+
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.listeners = {};
+    this.attrs = {};
+    this.disabled = false;
+    this.textContent = '';
+    this.removed = false;
+  }
+  setAttribute(key, value) { this.attrs[key] = String(value); }
+  append(...items) {
+    for (const item of items) this.appendChild(item);
+  }
+  appendChild(item) {
+    this.children.push(item);
+    item.parentElement = this;
+    return item;
+  }
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+  attachShadow() { return this; }
+  remove() {
+    this.removed = true;
+    if (this.parentElement) {
+      this.parentElement.children = this.parentElement.children.filter(item => item !== this);
+    }
+  }
+  click() { if (!this.disabled) this.listeners.click?.(); }
+}
+
+function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId, turnSide = 'ally' } = {}) {
+  return {
+    ok: true,
+    season_match: { id: 7001 },
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: meUserId,
+      in_match: true,
+      alive: true,
+      tokens: 10,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
+    },
+    turn: { user_id: turnUserId, side: turnSide, key: turnSide + ':1' },
+    teams: {
+      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
+      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
+    },
+    last_log_id: 0,
+    new_logs: []
+  };
+}
+
+async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
+  const body = new Element('body');
+  const doc = { body, createElement: tag => new Element(tag) };
+  const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
+  const fetchCalls = [];
+  const prompts = [];
+  const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide });
+  let timerSequence = 0;
+  const timers = new Map();
+  const intervals = new Map();
+  const context = vm.createContext({
+    document: doc,
+    location,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    structuredClone,
+    performance: { now: () => 1000 },
+    fetch: async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options: { ...options } });
+      return {
+        ok: true,
+        status: 200,
+        redirected: false,
+        type: 'basic',
+        url: String(url),
+        json: async () => responsePayload
+      };
+    },
+    prompt: message => {
+      prompts.push(String(message));
+      return promptValues.shift() ?? null;
+    },
+    setTimeout: callback => {
+      const id = ++timerSequence;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimeout: id => timers.delete(id),
+    setInterval: callback => {
+      const id = ++timerSequence;
+      intervals.set(id, callback);
+      return id;
+    },
+    clearInterval: id => intervals.delete(id)
+  });
+
+  vm.runInContext(bundle, context, { timeout: 20000 });
+  assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed, 'the bootstrap installs a teardown/status handle');
+  assert.equal(installed.getStatus().shadowAvailable, true);
+  assert.equal(installed.getStatus().productionSubmissionEnabled, false);
+  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(fetchCalls.length, 0, 'no network request occurs before the explicit Start shadow action');
+  assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
+
+  // A second execution must not mount a duplicate panel or start another host.
+  vm.runInContext(bundle, context, { timeout: 20000 });
+  assert.equal(body.children.length, 1, 'duplicate injection cannot mount a second panel');
+  assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
+
+  const panelHost = body.children[0].children[0];
+  const controls = panelHost.children[3];
+  const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
+  const productionStart = controls.children.find(button => button.textContent === 'Start');
+  assert.ok(startShadow && productionStart);
+  assert.equal(productionStart.disabled, true, 'production Start remains disabled');
+  assert.equal(startShadow.disabled, false, 'only the shadow start is available');
+
+  startShadow.click();
+  assert.equal(prompts.length, 2, 'both account and side are explicitly pinned at Start');
+  let observedStatus = installed.getStatus();
+  for (let attempt = 0; attempt < 20
+      && !observedStatus.lastResult && !observedStatus.lastError; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+    observedStatus = installed.getStatus();
+  }
+  assert.equal(fetchCalls.length, 1, 'one initial state read follows explicit start');
+  assert.ok(observedStatus.lastResult || observedStatus.lastError,
+    'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
+  assert.equal(observedStatus.lastError, null,
+    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify(observedStatus));
+  assert.ok(observedStatus.lastResult,
+    'the poller completes its fresh-state eligibility assessment before the smoke assertion');
+  assert.equal(fetchCalls[0].options.method, 'GET');
+  assert.equal(fetchCalls[0].options.credentials, 'same-origin');
+  assert.equal(fetchCalls[0].options.cache, 'no-store');
+  assert.equal(fetchCalls[0].options.redirect, 'manual');
+  const stateUrl = new URL(fetchCalls[0].url);
+  assert.equal(stateUrl.origin, 'https://demonicscans.org');
+  assert.equal(stateUrl.pathname, '/pvp_battle_state.php');
+  assert.deepEqual([...stateUrl.searchParams.keys()].sort(), ['fresh', 'match_id', 'since_log_id']);
+  assert.equal(stateUrl.searchParams.get('match_id'), '7001');
+  assert.equal(fetchCalls.some(call => String(call.options.method || 'GET').toUpperCase() !== 'GET'), false,
+    'the installed host issues no non-GET requests');
+  assert.equal(installed.getStatus().productionSubmissionEnabled, false);
+  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
+    'an account or side mismatch is reported as not ready before Engine evaluation');
+  assert.equal(installed.getStatus().lastResult?.actorTurnStatus, 'not_eligible',
+    'the host exposes the sanitized actor eligibility diagnostic');
+  assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
+    'mismatched account/side never reaches candidate generation');
+
+  installed.destroy();
+  assert.equal(body.children.length, 0, 'teardown removes the panel mount');
+  assert.equal(timers.size, 0, 'teardown cancels the poller timer');
+  assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'teardown releases the duplicate-install guard');
+  return { fetchCalls, prompts };
+}
+
+async function main() {
+  const accountMismatch = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    promptValues: ['different-user', 'ally']
+  });
+  assert.equal(accountMismatch.prompts.length, 2);
+
+  const sideMismatch = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'enemy',
+    promptValues: ['authenticated-user', 'ally']
+  });
+  assert.equal(sideMismatch.prompts.length, 2);
+
+  console.log('Shadow userscript build smoke passed: explicit account/side pinning, same-origin GET-only start, locked controls, duplicate guard and teardown');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
