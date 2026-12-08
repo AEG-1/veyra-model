@@ -376,6 +376,7 @@ const wprEvaluationRollouts = makeWprRollouts('wpr-eval', 4, 40);
 const splitRootHashRollouts = makeWprRollouts('wpr-crossfold-duplicate', 10, 30);
 splitRootHashRollouts[1] = {
   ...splitRootHashRollouts[1],
+  initialStateCluster: 'wpr-crossfold-duplicate:cluster:1',
   initialStateSha256: splitRootHashRollouts[0].initialStateSha256
 };
 assert.throws(
