@@ -233,11 +233,6 @@ export function createVeyraBrowserShadowHost({
       ? value : fallback;
   }
 
-  function safeSkillName(value) {
-    return typeof value === 'string' && value.length > 0 && value.length <= 64
-      && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
-  }
-
   const TURN_REASON_CODES = new Set([
     'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
@@ -270,8 +265,8 @@ export function createVeyraBrowserShadowHost({
   let lastReconciliation = null;
 
   function summarizeResult(result) {
-    const skill = safeSkillName(typeof result?.chosenAction?.skill === 'string'
-      ? result.chosenAction.skill : result?.chosenAction?.skill?.name);
+    const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
+    const selectedSkill = result?.chosenAction?.skill != null;
     const legalActionCount = Number.isSafeInteger(result?.legalActionCount)
       && result.legalActionCount >= 0 ? result.legalActionCount : null;
     const targetCount = Array.isArray(result?.chosenAction?.targetIds)
@@ -297,8 +292,9 @@ export function createVeyraBrowserShadowHost({
       legalActionCount,
       candidateSetStatus: legalActionCount == null ? 'not_observed' : 'verified_complete',
       selectedAction: Object.freeze({
-        status: skill ? 'selected' : 'not_selected',
-        skill,
+        status: chosenAction ? 'selected' : 'not_selected',
+        actionType: chosenAction
+          ? selectedSkill ? 'skill' : 'other' : 'not_observed',
         targetCount
       }),
       requestOutcome: Object.freeze({

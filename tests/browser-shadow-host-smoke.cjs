@@ -183,6 +183,7 @@ async function main() {
       };
     }
   };
+  let reportedDiagnostics=null;
   const diagnosticHost=createVeyraBrowserShadowHost({
     engineApi:diagnosticEngineApi,
     locationRef:{href:pageHref},
@@ -199,7 +200,8 @@ async function main() {
     }),
     nowImpl:()=>diagnosticClock,
     setTimeoutImpl:timerFn,
-    clearTimeoutImpl:clearTimer
+    clearTimeoutImpl:clearTimer,
+    onResult:result=>{reportedDiagnostics=result;}
   });
   assert.equal(diagnosticHost.startShadow(),true);
   await new Promise(resolve=>setTimeout(resolve,0));
@@ -215,16 +217,24 @@ async function main() {
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'verified_complete');
   assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
   assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
-    {status:'selected',skill:'Taunt',targetCount:2});
+    {status:'selected',actionType:'skill',targetCount:2});
   assert.deepEqual({...diagnosticStatus.lastResult.requestOutcome},
     {status:'disabled',requestSent:false});
   assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
   assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
   assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
   const serializedDiagnostics=JSON.stringify(diagnosticStatus);
+  const serializedCallback=JSON.stringify(reportedDiagnostics);
+  assert.equal(serializedDiagnostics.includes('Taunt'),false,
+    'selected skill names from private me.skills must not appear in host status');
+  assert.equal(serializedCallback.includes('Taunt'),false,
+    'caller-supplied observers receive the same inventory-safe summary');
+  assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
+    {status:'selected',actionType:'skill',targetCount:2});
   for (const secret of ['private-match-id','private-request-id','private-actor-id',
     'private-battle-key','private-target-id','private-target-a','private-target-b']) {
     assert.equal(serializedDiagnostics.includes(secret),false,'diagnostics must omit private IDs');
+    assert.equal(serializedCallback.includes(secret),false,'callbacks must omit private IDs');
   }
   diagnosticHost.stop();
 

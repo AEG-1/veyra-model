@@ -64,7 +64,7 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     turnNo:4,
     candidateAvailability:'available',
     legalActionCount:2,
-    selectedAction:{status:'selected',skill:'Slash',targetCount:1},
+    selectedAction:{status:'selected',actionType:'skill',targetCount:1},
     requestOutcome:{status:'disabled',requestSent:false}
   }};
 panel.refresh();
@@ -76,6 +76,10 @@ assert.equal(host.children[2].textContent.includes('"candidateAvailability": "av
   'the panel shows candidate availability');
 assert.equal(host.children[2].textContent.includes('"requestOutcome"'),true,
   'the panel shows request outcome');
+assert.equal(host.children[2].textContent.includes('"actionType": "skill"'),true,
+  'the panel shows only the fixed action category');
+assert.equal(host.children[2].textContent.includes('"Slash"'),false,
+  'the panel does not display a private skill identity');
 assert.equal(host.children[2].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
 assert.equal(buttons['Start shadow'].disabled,true,'a running shadow session cannot start twice');
