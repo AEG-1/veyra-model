@@ -471,8 +471,25 @@ def validate_artifact(artifact_dir: Path) -> dict[str, Path]:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AnalysisError("Pinned Parquet manifest is invalid") from error
-    if manifest.get("archive", {}).get("sha256") != EXPECTED_ARCHIVE_SHA256:
-        raise AnalysisError("Pinned source archive identity mismatch")
+    archive_metadata = manifest.get("archive")
+    if not isinstance(archive_metadata, dict):
+        raise AnalysisError("Pinned source archive metadata is invalid")
+    observed_archive_sha256 = archive_metadata.get("sha256")
+    if observed_archive_sha256 != EXPECTED_ARCHIVE_SHA256:
+        # The source archive digest is public provenance metadata, not a row value.
+        # Include a bounded diagnostic so an artifact/schema mismatch is actionable.
+        safe_observed_sha256 = (
+            observed_archive_sha256
+            if isinstance(observed_archive_sha256, str)
+            and len(observed_archive_sha256) == 64
+            and all(character in "0123456789abcdef" for character in observed_archive_sha256)
+            else f"<{type(observed_archive_sha256).__name__}>"
+        )
+        raise AnalysisError(
+            "Pinned source archive identity mismatch "
+            f"(observed_sha256={safe_observed_sha256}; "
+            f"expected_sha256={EXPECTED_ARCHIVE_SHA256})"
+        )
 
     paths: dict[str, Path] = {}
     parquet_meta = manifest.get("parquet")
