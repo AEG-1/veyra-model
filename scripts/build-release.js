@@ -11,6 +11,145 @@ const USER_SCRIPT_BOOTSTRAP = 'src/userscript/entry.js';
 const USER_SCRIPT_ASSEMBLER = 'scripts/build-userscript.js';
 const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
 
+const CURRENT_CLIENT_CAPTURE_WORKFLOW = '.github/workflows/phase1-readonly-client-capture.yml';
+const CURRENT_CLIENT_CAPTURE_COLLECTOR = 'scripts/phase1/readonly-game-client-capture.mjs';
+const CURRENT_CLIENT_CAPTURE_REPORT_SCHEMA = 'veyra.phase1.readonly_capture.v3';
+const CURRENT_CLIENT_CAPTURE_ORIGIN = 'https://demonicscans.org';
+const CURRENT_CLIENT_CAPTURE_SCOPE = 'plan07_read_only_authenticated_capture_single_signin_post';
+const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
+const OWNER_APPROVAL_REFERENCE_PATTERN =
+  /^https:\/\/github\.com\/AEG-1\/veyra-model\/(?:issues|pull)\/[1-9][0-9]*(?:#(?:issuecomment|pullrequestreview)-[1-9][0-9]*)?$/;
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isCanonicalIsoTimestamp(value) {
+  if (typeof value !== 'string') return false;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
+}
+
+function isHttpsUrlWithoutCredentials(value) {
+  if (!isNonEmptyString(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A free-text status is never evidence. A successful capture must be tied to
+ * the reviewed main-branch workflow/collector and a hash-pinned sanitized
+ * receipt that proves both required pages, external script fingerprints,
+ * state response shapes, and the capture's read-only/privacy controls.
+ */
+function hasVerifiedCurrentClientCaptureReceipt(capture) {
+  if (!capture || typeof capture !== 'object' || Array.isArray(capture)
+      || capture.status !== 'verified'
+      || capture.workflow !== CURRENT_CLIENT_CAPTURE_WORKFLOW
+      || capture.collector !== CURRENT_CLIENT_CAPTURE_COLLECTOR) {
+    return false;
+  }
+
+  const receipt = capture.receipt;
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
+  const expectedWorkflowRunUrl =
+    'https://github.com/AEG-1/veyra-model/actions/runs/' + receipt.workflowRunId;
+  if (receipt.schema !== CURRENT_CLIENT_CAPTURE_REPORT_SCHEMA
+      || !isCanonicalIsoTimestamp(receipt.generatedAt)
+      || !COMMIT_SHA_PATTERN.test(receipt.repositoryCommit || '')
+      || receipt.ref !== 'refs/heads/main'
+      || receipt.origin !== CURRENT_CLIENT_CAPTURE_ORIGIN
+      || receipt.authorizationScope !== CURRENT_CLIENT_CAPTURE_SCOPE
+      || receipt.workflowRunConclusion !== 'success'
+      || receipt.authenticationSucceeded !== true
+      || !Number.isSafeInteger(receipt.workflowRunId) || receipt.workflowRunId < 1
+      || receipt.workflowRunUrl !== expectedWorkflowRunUrl
+      || receipt.workflowPath !== CURRENT_CLIENT_CAPTURE_WORKFLOW
+      || receipt.collectorPath !== CURRENT_CLIENT_CAPTURE_COLLECTOR
+      || receipt.artifactName !== 'veyra-phase1-readonly-capture'
+      || !Number.isSafeInteger(receipt.artifactId) || receipt.artifactId < 1
+      || !SHA256_PATTERN.test(receipt.reportSha256 || '')) {
+    return false;
+  }
+
+  const pages = Array.isArray(receipt.pages) ? receipt.pages : [];
+  for (const kind of ['pvp_lobby', 'battle_page']) {
+    const page = pages.find(candidate => candidate && candidate.kind === kind);
+    if (!page || page.reached !== true || page.httpSuccess !== true
+        || page.finalPageKind !== kind || page.redirectedToSignIn !== false) {
+      return false;
+    }
+  }
+
+  if (!Number.isSafeInteger(receipt.scriptFingerprintCount) || receipt.scriptFingerprintCount < 1
+      || !Number.isSafeInteger(receipt.stateResponseShapeCount) || receipt.stateResponseShapeCount < 1) {
+    return false;
+  }
+
+  const security = receipt.securitySummary;
+  if (!security || typeof security !== 'object' || Array.isArray(security)
+      || security.signInPostsAllowed !== 1
+      || security.signInPostAllowedAtMostOnce !== true
+      || security.signInPostConsumed !== true
+      || security.otherWriteMethodsAllowed !== 0
+      || security.allOtherWritesBlocked !== true
+      || security.pageNonHttpTransportApisDisabled !== true) {
+    return false;
+  }
+
+  const retainedData = receipt.retainedData;
+  const fieldsThatMustNotBeRetained = [
+    'pageHtml', 'inlineScriptBodies', 'responseBodies', 'cookies',
+    'authorizationHeaders', 'csrfValues', 'requestBodies', 'rawHar',
+    'screenshots', 'sourceExcerpts', 'externalAssetPaths', 'accountOrMatchIdentifiers'
+  ];
+  return Boolean(retainedData && typeof retainedData === 'object' && !Array.isArray(retainedData)
+    && fieldsThatMustNotBeRetained.every(key => retainedData[key] === false));
+}
+
+/**
+ * An alternate source is equivalent only when the owner approval is traceable
+ * and the immutable source identity/version and all current-client coverage
+ * dimensions are documented. approved:true alone is deliberately insufficient.
+ */
+function hasApprovedAlternativeSourceProvenance(alternativeSource) {
+  if (!alternativeSource || typeof alternativeSource !== 'object' || Array.isArray(alternativeSource)
+      || alternativeSource.approved !== true
+      || !isNonEmptyString(alternativeSource.description)) {
+    return false;
+  }
+  const approval = alternativeSource.approval;
+  const source = alternativeSource.source;
+  const coverage = source?.coverage;
+  if (!approval || typeof approval !== 'object' || Array.isArray(approval)
+      || approval.approvedBy !== 'AEG-1'
+      || !OWNER_APPROVAL_REFERENCE_PATTERN.test(approval.reference || '')
+      || !isCanonicalIsoTimestamp(approval.approvedAt)) {
+    return false;
+  }
+  if (!source || typeof source !== 'object' || Array.isArray(source)
+      || !isNonEmptyString(source.kind)
+      || !isNonEmptyString(source.name)
+      || !isNonEmptyString(source.version)
+      || !isHttpsUrlWithoutCredentials(source.url)
+      || !SHA256_PATTERN.test(source.sha256 || '')
+      || !isCanonicalIsoTimestamp(source.capturedAt)
+      || !coverage || typeof coverage !== 'object' || Array.isArray(coverage)
+      || coverage.lobbyPage !== true
+      || coverage.battlePage !== true
+      || coverage.externalScripts !== true
+      || coverage.stateApiShapes !== true) {
+    return false;
+  }
+  return true;
+}
+
+
 function readCurrentEngineManifest(root = ROOT) {
   const filename = path.join(root, CURRENT_ENGINE_MANIFEST);
   return JSON.parse(fs.readFileSync(filename, 'utf8'));
@@ -51,12 +190,16 @@ function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.e
     add('productionSubmissionDisabled', 'production action submission remains disabled');
   }
 
-  const captureStatus = String(manifest.currentClientCapture?.status ?? '');
-  const alternativeSourceApproved = manifest.currentClientCapture?.alternativeSource?.approved === true;
-  if (/403/.test(captureStatus) && !alternativeSourceApproved) {
-    add('currentClientSourceBlocked', 'the reviewed same-origin sign-in GET returned HTTP 403; no current page scripts or state responses were captured');
-  } else if (!captureStatus && !alternativeSourceApproved) {
-    add('currentClientSourceUnverified', 'no verified current-client capture or equivalent approved source is recorded');
+  const capture = manifest.currentClientCapture;
+  const captureStatus = typeof capture?.status === 'string' ? capture.status.trim() : '';
+  const captureVerified = hasVerifiedCurrentClientCaptureReceipt(capture);
+  const alternativeSourceApproved = hasApprovedAlternativeSourceProvenance(capture?.alternativeSource);
+  if (!captureVerified && !alternativeSourceApproved) {
+    if (/\b403\b/.test(captureStatus)) {
+      add('currentClientSourceBlocked', 'the reviewed same-origin sign-in GET returned HTTP 403; no current page scripts or state responses were captured');
+    } else {
+      add('currentClientSourceUnverified', 'the current-client status is not backed by a verified receipt tied to the reviewed workflow, collector source and read-only evidence');
+    }
   }
 
   if (!exists(USER_SCRIPT_BOOTSTRAP)) {
@@ -108,6 +251,8 @@ module.exports = Object.freeze({
   USER_SCRIPT_BOOTSTRAP,
   USER_SCRIPT_ASSEMBLER,
   readCurrentEngineManifest,
+  hasVerifiedCurrentClientCaptureReceipt,
+  hasApprovedAlternativeSourceProvenance,
   collectPlan07ReleaseBlockers,
   main
 });
