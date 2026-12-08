@@ -7,6 +7,12 @@ const { URL, URLSearchParams } = require('node:url');
 const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
 
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 function battlePayload(overrides = {}) {
   const payload = {
     ok: true,
@@ -321,6 +327,83 @@ async function main() {
   }
   diagnosticHost.stop();
 
+  // Stop must invalidate an async provider result from its exact start
+  // generation. A quick restart must not make the old result current again.
+  let stopContextCalls = 0;
+  let stopStateReads = 0;
+  let stopTimerSchedules = 0;
+  let stopLegalActionEvaluations = 0;
+  const stopProviderRuns = [];
+  const stoppedProviderErrors = [];
+  const stopLifecycleEngineApi = Object.assign({}, engineApi, {
+    createCurrentViewerNativeLegalActionProvider() {
+      const provider = engineApi.createCurrentViewerNativeLegalActionProvider();
+      return (...args) => {
+        stopLegalActionEvaluations += 1;
+        return provider(...args);
+      };
+    }
+  });
+  const stopLifecycleHost = createVeyraBrowserShadowHost({
+    engineApi: stopLifecycleEngineApi,
+    locationRef: { href: pageHref },
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async (url, options) => {
+      stopStateReads += 1;
+      return { ok: true, status: 200, redirected: false, type: 'basic', url,
+        json: async () => battlePayload() };
+    },
+    getStartContext: () => {
+      stopContextCalls += 1;
+      const started = deferred();
+      const result = deferred();
+      stopProviderRuns.push({ started, result });
+      return {
+        matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally',
+        isSoloBattle: true, initialSinceLogId: 12,
+        engineInputProvider: () => {
+          started.resolve();
+          return result.promise;
+        }
+      };
+    },
+    setTimeoutImpl: () => ++stopTimerSchedules,
+    clearTimeoutImpl: () => {},
+    onError: error => stoppedProviderErrors.push(error)
+  });
+
+  assert.equal(stopLifecycleHost.startShadow(), true);
+  await stopProviderRuns[0].started.promise;
+  assert.equal(stopLifecycleHost.stop(), true,
+    'Stop invalidates a provider that is currently awaiting page data');
+  assert.equal(stopLifecycleHost.startShadow(), true,
+    'a new explicit session can start while the previous provider is still pending');
+  await stopProviderRuns[1].started.promise;
+
+  stopProviderRuns[0].result.resolve({ roster: [] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(stopLegalActionEvaluations, 0,
+    'a stale provider result cannot advance into native legal-action evaluation after restart');
+  assert.equal(stopLifecycleHost.getStatus().shadowRunning, true,
+    'the old provider completion does not stop or overwrite the newer session');
+  assert.equal(stoppedProviderErrors.length, 0,
+    'a stale completion from a user-stopped session is not reported as a runtime fault');
+  assert.equal(stopTimerSchedules, 0,
+    'a stopped session does not schedule another poll');
+
+  assert.equal(stopLifecycleHost.stop(), true);
+  stopProviderRuns[1].result.resolve({ roster: [] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(stopLegalActionEvaluations, 0,
+    'the latest provider result is also discarded when its own session is stopped');
+  assert.equal(stopContextCalls, 2);
+  assert.equal(stopStateReads, 2);
+  assert.equal(stopTimerSchedules, 0);
+  assert.equal(stoppedProviderErrors.length, 0);
+  assert.equal(stopLifecycleHost.getStatus().status, 'shadow_stopped');
+  assert.equal(stopLifecycleHost.getStatus().lastError, null);
+
   const badHost = createVeyraBrowserShadowHost({
     engineApi,locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async()=>{throw new Error('must not run');},
@@ -344,7 +427,7 @@ async function main() {
     'page adapters cannot replace the canonical seven-gate legal-action provider');
 
   assert.equal(pageUrl.origin,'https://game.example');
-  console.log('browser shadow host smoke passed; explicit start, same-origin GET-only and submission lock verified');
+  console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation and submission lock verified');
 }
 
 main().catch(error=>{console.error(error);process.exitCode=1;});
