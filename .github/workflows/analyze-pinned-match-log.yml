@@ -52,7 +52,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_historical_pvp_wpr_readiness.py" -v
 
   analyze-pinned-artifact:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && contains(fromJSON('["ready_for_review","synchronize"]'), github.event.action))
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review')
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
     timeout-minutes: 15
