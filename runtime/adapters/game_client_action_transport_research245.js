@@ -520,7 +520,7 @@ function createGameClientActionTransportResearch245({
       nativeIdToBattleKey, matchId, lastLogId
     });
     const matchKey = request.matchId;
-    const blockedStatus = submissionLedger.blockStatus(matchKey, turn.turnNo);
+    const blockedStatus = submissionLedger.blockStatus(matchKey, turn.turnNo, cursorEvidence);
     if (blockedStatus) return { status: blockedStatus, matchId: matchKey, turnNo: turn.turnNo };
     submissionLedger.begin(matchKey);
     let sent = false;
@@ -1052,7 +1052,8 @@ function createGameClientAutoPlayerResearch245({
       lastError = null;
       if (result.status === 'rejected' || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
-          || result.status === 'shadow_only') {
+          || result.status === 'reconciliation_blocked' || result.status === 'already_pending'
+          || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only') {
         // A shadow decision is intentionally one observation per viewer turn;
         // do not recompute it every poll unless retryCurrentTurn() is explicit.
         blockedTurnNo = turnNo;
