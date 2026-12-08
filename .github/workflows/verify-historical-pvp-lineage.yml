@@ -14,9 +14,11 @@ on:
       - scripts/historical_pvp_corpus/verify_lineage.py
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
       - scripts/historical_pvp_corpus/review_pinned_source_content.py
+      - scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py
       - tests/test_historical_pvp_lineage.py
       - tests/test_historical_pvp_privacy.py
       - tests/test_historical_pvp_source_review.py
+      - tests/test_historical_pvp_formula_path_crosswalk.py
 
 permissions:
   actions: read
@@ -89,10 +91,12 @@ jobs:
       - name: Install pinned Parquet reader
         run: python -m pip install pyarrow==18.1.0
       - name: Compile verifiers and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py scripts/historical_pvp_corpus/review_pinned_source_content.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py tests/test_historical_pvp_source_review.py
+        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py scripts/historical_pvp_corpus/review_pinned_source_content.py scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py tests/test_historical_pvp_source_review.py tests/test_historical_pvp_formula_path_crosswalk.py
       - name: Run synthetic lineage tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_lineage.py" -v
       - name: Run synthetic raw-field privacy tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_privacy.py" -v
       - name: Run synthetic source-review aggregation tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_source_review.py" -v
+      - name: Run synthetic formula-path crosswalk tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_formula_path_crosswalk.py" -v
