@@ -175,10 +175,30 @@ async function main() {
   const normalizeState = payload => R244.normalizeGameClientBattleState(payload, actorOptions);
   const normalizedActor = normalizeState(battlePayload());
   assert.equal(normalizedActor.decision.canSubmitServerRequest, true);
+  assert.equal(normalizedActor.decision.isViewerTurn, true);
+  assert.equal(normalizedActor.decision.meUserIdMatchesPageUserId, true);
   assert.equal(normalizedActor.me.inMatch, true);
   assert.equal(normalizedActor.me.alive, true);
   assert.equal(normalizedActor.match.ended, false);
   assert.equal(normalizedActor.viewer.isPartyLeader, null);
+
+  // The page turn-owner identity alone is insufficient: R244 must also bind
+  // the same response's `me.user_id` to the page-injected USER_ID, matching
+  // the downstream R245 currentManualTurn guard.
+  const mismatchedMeIdentity = battlePayload();
+  mismatchedMeIdentity.me.user_id = 'other-account';
+  const mismatchedMeAssessment = assessActor(mismatchedMeIdentity);
+  assert.equal(mismatchedMeAssessment.eligible, false);
+  assert.ok(mismatchedMeAssessment.reasons.includes('account_identity_mismatch'));
+  const normalizedMismatchedMe = normalizeState(mismatchedMeIdentity);
+  assert.equal(normalizedMismatchedMe.decision.userIdStrictlyMatches, true,
+    'turn.user_id still preserves the page’s strict JS identity comparison');
+  assert.equal(normalizedMismatchedMe.decision.meUserIdMatchesPageUserId, false);
+  assert.equal(normalizedMismatchedMe.decision.isViewerTurn, false);
+  assert.equal(normalizedMismatchedMe.decision.canUseTurn, false);
+  assert.equal(normalizedMismatchedMe.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedMismatchedMe.decision.requestBlockReason, 'account_identity_mismatch');
+  assert.match(normalizedMismatchedMe.decision.requestBlockMessage, /does not match the page account/);
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {

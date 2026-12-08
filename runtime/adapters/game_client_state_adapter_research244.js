@@ -375,7 +375,12 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const partyLeaderEligible = !isPartyMatch || isPartyLeader === true;
   // The source page uses `turn.user_id === USER_ID`, not a string-normalized
   // comparison. Preserve the page-injected USER_ID type exactly.
+  // R245 also requires the same response's `me.user_id` to identify the
+  // page-injected account. Do not let a matching turn owner promote a
+  // contradictory `me` identity into a submit-eligible normalized decision.
+  const meUserIdMatchesPageUserId = meUserId === String(pageUserId);
   const isViewerTurn = me.in_match === true
+    && meUserIdMatchesPageUserId
     && turn.user_id === pageUserId
     && turnSide === myBattleSide
     && matchEnded === false;
@@ -544,6 +549,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       pageUserIdType: typeof pageUserId,
       turnUserIdType: typeof turn.user_id,
       userIdStrictlyMatches: turn.user_id === pageUserId,
+      meUserIdMatchesPageUserId,
       canUseTurn,
       isPartyMatch,
       isPartyLeader,
@@ -552,10 +558,15 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       canSubmitServerRequest,
       requestBlockReason: matchEnded === true ? 'match_ended'
         : me.in_match === false ? 'viewer_not_in_match'
-          : me.alive === false ? 'viewer_not_alive'
-            : isPartyMatch && isPartyLeader === false ? 'not_match_leader'
-              : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable' : null,
-      requestBlockMessage: isPartyMatch && isPartyLeader === false
+          : !meUserIdMatchesPageUserId ? 'account_identity_mismatch'
+            : me.alive === false ? 'viewer_not_alive'
+              : isPartyMatch && isPartyLeader === false ? 'not_match_leader'
+                : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable'
+                  : turn.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
+                    : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
+      requestBlockMessage: !meUserIdMatchesPageUserId
+        ? 'The account identity in this state response does not match the page account. No action will be submitted.'
+        : isPartyMatch && isPartyLeader === false
         ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
         : isPartyMatch && isPartyLeader !== true
           ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
