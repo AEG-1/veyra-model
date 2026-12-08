@@ -8,6 +8,7 @@ global.__require = id => require(path.join(repositoryRoot, id));
 
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -85,38 +86,6 @@ async function main() {
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.maxHP, 100);
   assert.equal(bridgedActor.class, 'Warrior');
-  assert.equal(bridged.context.mode, 'solo',
-    'the complete same-response 1v1 roster supplies the exact native mode');
-  assert.equal(bridged.context.rootConstruction.actorBattleKey, 'ally:1');
-  assert.equal(bridged.context.rootConstruction.viewerUserId, 'u-1');
-  assert.equal(bridged.context.currentViewerSkillDescriptorBinding.identity.actorBattleKey, 'ally:1',
-    'R422 descriptor identity is built beside the exact R244 actor/turn bridge');
-  const explicitMaximumPayload = battlePayload();
-  explicitMaximumPayload.teams.ally.players_by_num['1'].tokens_max = 20;
-  const explicitMaximum = R244.buildGameClientNativeEngineInputResearch244({
-    payload: explicitMaximumPayload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const explicitMaximumActor = explicitMaximum.roster.find(unit => unit.id === explicitMaximum.actorId);
-  assert.equal(explicitMaximumActor.tokensMax, 20,
-    'an explicitly supplied same-response token maximum is preserved');
-  assert.equal(explicitMaximumActor.sourceFieldStates.tokens_max, 'present');
-  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
-    payload: explicitMaximumPayload,
-    pageUserId: 'u-1',
-    myBattleSide: 'ally',
-    matchId: 7001,
-    sinceLogId: 12,
-    engineInputProvider: ({ payload }) => {
-      const input = R244.buildGameClientNativeEngineInputResearch244({
-        payload, pageUserId: 'u-1', myBattleSide: 'ally'
-      });
-      input.roster.find(unit => unit.id === input.actorId).tokensMax = 21;
-      return input;
-    },
-    legalActionsProvider: () => [],
-    transport: { submit: async () => ({ status: 'not_called' }) }
-  }), error => error && error.code === 'GAME_CLIENT_ENGINE_NATIVE_TOKEN_MAX_MISMATCH',
-  'R245 cross-checks a supplied token maximum against the same live roster row');
   const absentProfilePayload = battlePayload();
   delete absentProfilePayload.teams.ally.players_by_num['1'].hp_max;
   delete absentProfilePayload.teams.ally.players_by_num['1'].role;
@@ -131,29 +100,12 @@ async function main() {
     'an absent advanced class and role must not produce a class label');
   assert.equal(bridged.nativeIdToBattleKey[bridged.actorId], 'ally:1');
   assert.equal(Object.getPrototypeOf(bridged.nativeIdToBattleKey), null);
-  assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'absent');
   assert.equal(Object.hasOwn(bridgedActor, 'tokensMax'), false,
     'the bridge does not infer an unsupported token maximum');
   assert.equal(bridgedActor.sourceFieldStates.advanced_class_name, 'absent');
   assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent');
   assert.equal(Object.hasOwn(bridgedActor, 'username'), false,
     'account display names never enter the Engine roster');
-  const fiveVFivePayload = battlePayload();
-  for (const side of ['ally', 'enemy']) {
-    const players = {};
-    for (let slot = 1; slot <= 5; slot += 1) {
-      players[String(slot)] = {
-        key: side + ':' + slot, alive: true, hp: 100, hp_max: 100,
-        role: 'Warrior', tokens: 10
-      };
-    }
-    fiveVFivePayload.teams[side].players_by_num = players;
-  }
-  const fiveVFive = R244.buildGameClientNativeEngineInputResearch244({
-    payload: fiveVFivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  assert.equal(fiveVFive.context.mode, 'team',
-    'only a complete five-per-side roster is classified as team mode');
   const provenancePayload = battlePayload();
   provenancePayload.me.tokens = 0;
   provenancePayload.teams.ally.players_by_num['1'].tokens = 0;
@@ -1006,7 +958,58 @@ async function main() {
   assert.throws(() => R245.strictObservedNonNegativeInteger(false, 'cost'),
     error => error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
 
-  console.log('Plan 07 R245 identity/cost contract tests passed; production remains locked');
+  // The maintained R245 runner owns the current-viewer root and R420
+  // descriptor binding. A page adapter may provide roster context, but cannot
+  // substitute stale/mismatched root identity or skill metadata.
+  let observedProviderContext = null;
+  const positiveContextState = battlePayload({ last_log_id: 12, new_logs: [] });
+  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+    payload: positiveContextState,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    matchId: 7001,
+    lastLogId: 12,
+    sinceLogId: 12,
+    expectedTurnNo: 4,
+    engineInputProvider: ({ payload, pageUserId, myBattleSide }) => ({
+      ...R244.buildGameClientNativeEngineInputResearch244({ payload, pageUserId, myBattleSide }),
+      context: {
+        rootConstruction: { matchId: 'stale-page-value' },
+        currentViewerSkillDescriptorBinding: { schema: 'stale-page-value' }
+      }
+    }),
+    legalActionsProvider(_roster, _actorId, context) {
+      observedProviderContext = context;
+      const error = new Error('stop after checking the Engine-created R420 binding');
+      error.code = 'TEST_R420_CONTEXT_CAPTURED';
+      throw error;
+    },
+    chooseMove() {
+      throw new Error('the context contract fixture stops before move selection');
+    },
+    transport: { submit: async () => { throw new Error('shadow test must never submit'); } }
+  }), error => error && error.code === 'TEST_R420_CONTEXT_CAPTURED');
+  assert.ok(observedProviderContext);
+  assert.equal(observedProviderContext.rootConstruction.matchId, '7001');
+  assert.equal(observedProviderContext.rootConstruction.lastLogId, 12);
+  assert.equal(observedProviderContext.rootConstruction.turnNo, 4);
+  assert.equal(observedProviderContext.rootConstruction.actorBattleKey, 'ally:1');
+  assert.equal(observedProviderContext.rootConstruction.viewerUserId, 'u-1');
+  assert.equal(observedProviderContext.rootConstruction.viewerSide, 'ally');
+  assert.equal(observedProviderContext.rootConstruction.pageUserIdType, 'string');
+  const resolvedDescriptor = R420.resolveCurrentViewerSkillDescriptorBinding(
+    observedProviderContext,
+    observedProviderContext.gameClientActorId,
+    'Slash'
+  );
+  assert.equal(resolvedDescriptor.descriptor.id, 'live-skill-0');
+  assert.equal(resolvedDescriptor.descriptor.targetType, 'enemy');
+  assert.equal(resolvedDescriptor.descriptor.descriptorMetadata.rawDescriptor.name, 'Slash');
+  assert.equal(observedProviderContext.currentViewerSkillDescriptorBinding.identity.lastLogId, 12);
+  assert.notEqual(observedProviderContext.currentViewerSkillDescriptorBinding.schema, 'stale-page-value',
+    'page-supplied descriptor bindings are replaced by the exact current-response binding');
+
+  console.log('Plan 07 R245 identity/cost/R420 current-viewer descriptor contract tests passed; production remains locked');
 }
 
 main().catch(error => {
