@@ -5,12 +5,131 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  APPROVED_CAPTURE_WORKFLOW,
+  VERIFIED_CAPTURE_SCHEMA,
+  VERIFIED_CAPTURE_SCOPE,
   collectPlan07ReleaseBlockers,
+  isVerifiedCurrentClientCapture,
+  isApprovedAlternativeCaptureSource,
   readCurrentEngineManifest,
   main
 } = require('../scripts/build-release.js');
 
 const repositoryRoot = path.resolve(__dirname, '..');
+
+const retainedDataFalse = Object.freeze({
+  pageHtml: false,
+  inlineScriptBodies: false,
+  responseBodies: false,
+  cookies: false,
+  authorizationHeaders: false,
+  csrfValues: false,
+  requestBodies: false,
+  rawHar: false,
+  screenshots: false,
+  sourceExcerpts: false,
+  externalAssetPaths: false,
+  accountOrMatchIdentifiers: false
+});
+
+function captureEvidence() {
+  return {
+    authorizationScope: VERIFIED_CAPTURE_SCOPE,
+    origin: 'https://demonicscans.org',
+    battlePageRequested: true,
+    authentication: { attempted: true, succeeded: true },
+    pages: [
+      { kind: 'pvp_lobby', reached: true, httpSuccess: true, finalPageKind: 'pvp_lobby', redirectedToSignIn: false },
+      { kind: 'battle_page', reached: true, httpSuccess: true, finalPageKind: 'battle_page', redirectedToSignIn: false }
+    ],
+    scripts: [{
+      index: 1,
+      contentType: 'javascript',
+      bytes: 1024,
+      sha256: 'b'.repeat(64),
+      signals: { stateEndpoint: true, actionEndpoint: true, logCursor: false }
+    }],
+    stateResponses: [{
+      method: 'GET',
+      status: 200,
+      contentType: 'json',
+      parseableJson: true,
+      shape: ['$:object', 'match:object', 'me:object', 'turn:object', 'teams:object', 'new_logs:array']
+    }],
+    securitySummary: {
+      signInPostsAllowed: 1,
+      signInPostAllowedAtMostOnce: true,
+      signInPostConsumed: true,
+      otherWriteMethodsAllowed: 0,
+      allOtherWritesBlocked: true,
+      crossOriginRequestsDenied: 0,
+      crossOriginRedirectsDenied: 0,
+      pageNonHttpTransportApisDisabled: true,
+      battlePageRequested: true
+    },
+    retainedData: { ...retainedDataFalse }
+  };
+}
+
+function verifiedCurrentClientCapture(overrides = {}) {
+  const repositoryCommit = 'a'.repeat(40);
+  const workflowRunId = '48000000001';
+  const receipt = {
+    schema: VERIFIED_CAPTURE_SCHEMA,
+    generatedAt: '2026-12-08T15:00:00.000Z',
+    repositoryCommit,
+    workflowRunId,
+    ...captureEvidence()
+  };
+  return {
+    status: 'verified',
+    workflow: APPROVED_CAPTURE_WORKFLOW,
+    workflowRef: 'refs/heads/main',
+    workflowEvent: 'workflow_dispatch',
+    workflowConclusion: 'success',
+    workflowRunId,
+    sourceCommit: repositoryCommit,
+    authorizationScope: VERIFIED_CAPTURE_SCOPE,
+    origin: 'https://demonicscans.org',
+    receiptArtifactId: 16190000001,
+    receipt,
+    ...overrides
+  };
+}
+
+function verifiedAlternativeCapture(overrides = {}) {
+  const sourceIdentity = {
+    reference: 'https://github.com/AEG-1/veyra-model/releases/download/source-2.9.28/owner-source.zip',
+    version: '2.9.28',
+    sha256: 'c'.repeat(64)
+  };
+  const evidence = {
+    schema: 'veyra.phase1.readonly_capture.equivalent.v1',
+    ...captureEvidence(),
+    sourceReference: sourceIdentity.reference,
+    sourceVersion: sourceIdentity.version,
+    sourceSha256: sourceIdentity.sha256
+  };
+  return {
+    status: 'verified_alternative',
+    alternativeSource: {
+      ownerApproval: {
+        approved: true,
+        approverLogin: 'AEG-1',
+        approvalReference: 'https://github.com/AEG-1/veyra-model/issues/347#issuecomment-7521063211',
+        approvedAt: '2026-12-08T15:00:00.000Z'
+      },
+      sourceIdentity,
+      evidence
+    },
+    ...overrides
+  };
+}
+
+function expectCaptureBlocked(manifest, code = 'currentClientSourceUnverified') {
+  const codes = collectPlan07ReleaseBlockers(manifest, { root: tempRoot }).map(row => row.code);
+  assert.ok(codes.includes(code), 'capture provenance should retain ' + code);
+}
 const currentManifest = readCurrentEngineManifest(repositoryRoot);
 const actualBlockers = collectPlan07ReleaseBlockers(currentManifest, { root: repositoryRoot });
 const actualCodes = actualBlockers.map(row => row.code);
@@ -90,7 +209,7 @@ try {
     plan: { id: 'VEYRA-OPERATING-PLAN-07', state: 'locked_execution_baseline' },
     product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: true },
     completion: { state: 'complete' },
-    currentClientCapture: { status: 'approved current client capture completed' },
+    currentClientCapture: verifiedCurrentClientCapture(),
     release: {
       productionSubmissionEnabled: true,
       productionActivationEnabled: true,
@@ -98,7 +217,150 @@ try {
       ownerReleaseAuthorizationRequired: true
     }
   };
-  assert.deepEqual(collectPlan07ReleaseBlockers(readyShape, { root: tempRoot }), []);
+  assert.equal(isVerifiedCurrentClientCapture(readyShape.currentClientCapture), true);
+  assert.deepEqual(collectPlan07ReleaseBlockers(readyShape, { root: tempRoot }), [],
+    'only complete receipt evidence from the approved main workflow clears the current-client blocker');
+
+  // The real failed 403/no-form collector receipt still has a v3 schema, run
+  // identity, artifact and privacy-safe defaults; no positive source evidence
+  // means it must remain blocked.
+  const failed403Receipt = {
+    ...captureEvidence(),
+    schema: VERIFIED_CAPTURE_SCHEMA,
+    generatedAt: '2026-12-08T15:00:00.000Z',
+    repositoryCommit: 'a'.repeat(40),
+    workflowRunId: '48000000002',
+    authentication: { attempted: false, succeeded: false },
+    pages: [],
+    scripts: [],
+    stateResponses: [],
+    securitySummary: {
+      signInPostsAllowed: 0,
+      signInPostAllowedAtMostOnce: true,
+      signInPostConsumed: false,
+      otherWriteMethodsAllowed: 0,
+      allOtherWritesBlocked: true,
+      crossOriginRequestsDenied: 0,
+      crossOriginRedirectsDenied: 0,
+      pageNonHttpTransportApisDisabled: true,
+      battlePageRequested: true
+    }
+  };
+  const failed403 = verifiedCurrentClientCapture({
+    workflowRunId: failed403Receipt.workflowRunId,
+    receipt: failed403Receipt
+  });
+  assert.equal(isVerifiedCurrentClientCapture(failed403), false);
+  expectCaptureBlocked({ ...readyShape, currentClientCapture: { ...failed403, status: 'sign-in HTTP 403' } },
+    'currentClientSourceBlocked');
+
+  // Free-text status is never source proof, even when it sounds positive.
+  for (const status of [
+    'CAPTCHA challenge required',
+    'redirected to sign-in',
+    'capture incomplete',
+    'approved current client capture completed',
+    'verified',
+    'some upstream response observed',
+    ''
+  ]) {
+    const expected = /403|blocked|captcha|redirect|denied|forbidden|incomplete/i.test(status)
+      ? 'currentClientSourceBlocked' : 'currentClientSourceUnverified';
+    expectCaptureBlocked({ ...readyShape, currentClientCapture: { status } }, expected);
+  }
+
+  // Workflow, source commit, scope, event, ref and artifact identities are all
+  // part of the verified-current-client assertion.
+  const malformedCurrentCaptures = [
+    { workflow: '.github/workflows/unreviewed.yml' },
+    { workflowRef: 'refs/heads/feature' },
+    { workflowEvent: 'pull_request' },
+    { workflowConclusion: 'failure' },
+    { sourceCommit: 'not-a-commit' },
+    { authorizationScope: 'unknown-scope' },
+    { origin: 'https://other.example' },
+    { receiptArtifactId: 0 },
+    { workflowRunId: '48000000099' }
+  ];
+  for (const overrides of malformedCurrentCaptures) {
+    const capture = verifiedCurrentClientCapture(overrides);
+    assert.equal(isVerifiedCurrentClientCapture(capture), false);
+    expectCaptureBlocked({ ...readyShape, currentClientCapture: capture });
+  }
+
+  // Positive source structure must be complete: authenticated pages, real
+  // script fingerprint, parseable state shape, restrictive transport and
+  // every retained-data prohibition.
+  const invalidEvidenceMutations = [
+    evidence => ({ ...evidence, authentication: { attempted: true, succeeded: false } }),
+    evidence => ({ ...evidence, pages: evidence.pages.slice(0, 1) }),
+    evidence => ({ ...evidence, pages: evidence.pages.map(page => page.kind === 'battle_page'
+      ? { ...page, reached: false } : page) }),
+    evidence => ({ ...evidence, scripts: [] }),
+    evidence => ({ ...evidence, scripts: [{ ...evidence.scripts[0], sha256: 'bad' }] }),
+    evidence => ({ ...evidence, stateResponses: [] }),
+    evidence => ({ ...evidence, stateResponses: [{ ...evidence.stateResponses[0], parseableJson: false }] }),
+    evidence => ({ ...evidence, stateResponses: [{ ...evidence.stateResponses[0], shape: [] }] }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, allOtherWritesBlocked: false } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, otherWriteMethodsAllowed: 1 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, signInPostsAllowed: 2 } }),
+    evidence => ({ ...evidence, securitySummary: { ...evidence.securitySummary, pageNonHttpTransportApisDisabled: false } }),
+    evidence => ({ ...evidence, retainedData: { ...evidence.retainedData, cookies: true } }),
+    evidence => ({ ...evidence, retainedData: { pageHtml: false } })
+  ];
+  for (const mutateEvidence of invalidEvidenceMutations) {
+    const originalReceipt = verifiedCurrentClientCapture().receipt;
+    const capture = verifiedCurrentClientCapture({
+      receipt: {
+        ...originalReceipt,
+        ...mutateEvidence(captureEvidence())
+      }
+    });
+    assert.equal(isVerifiedCurrentClientCapture(capture), false);
+    expectCaptureBlocked({ ...readyShape, currentClientCapture: capture });
+  }
+
+  // An alternative source must have explicit owner-approval provenance and an
+  // immutable source identity, plus equivalent privacy-safe source evidence.
+  const approvedAlternative = verifiedAlternativeCapture();
+  assert.equal(isApprovedAlternativeCaptureSource(approvedAlternative), true);
+  assert.deepEqual(collectPlan07ReleaseBlockers({
+    ...readyShape, currentClientCapture: approvedAlternative
+  }, { root: tempRoot }), []);
+
+  const invalidAlternativeMutations = [
+    source => ({ ...source, ownerApproval: { ...source.ownerApproval, approved: false } }),
+    source => ({ ...source, ownerApproval: { ...source.ownerApproval, approverLogin: 'someone-else' } }),
+    source => ({ ...source, ownerApproval: { ...source.ownerApproval, approvalReference: 'https://example.com/approval' } }),
+    source => ({ ...source, ownerApproval: { ...source.ownerApproval, approvalReference: 'https://github.com/AEG-1/veyra-model/issues/347' } }),
+    source => ({ ...source, ownerApproval: { ...source.ownerApproval, approvedAt: 'not-a-date' } }),
+    source => ({ ...source, sourceIdentity: { ...source.sourceIdentity, reference: 'http://example.com/source' } }),
+    source => ({ ...source, sourceIdentity: { ...source.sourceIdentity, version: '' } }),
+    source => ({ ...source, sourceIdentity: { ...source.sourceIdentity, sha256: 'bad' } }),
+    source => ({ ...source, evidence: { ...source.evidence, sourceSha256: 'd'.repeat(64) } }),
+    source => ({ ...source, evidence: { ...source.evidence, scripts: [] } }),
+    source => ({ ...source, evidence: { ...source.evidence, stateResponses: [] } }),
+    source => ({ ...source, evidence: { ...source.evidence, retainedData: { ...source.evidence.retainedData, csrfValues: true } } })
+  ];
+  for (const mutateSource of invalidAlternativeMutations) {
+    const source = verifiedAlternativeCapture().alternativeSource;
+    const capture = {
+      status: 'verified_alternative',
+      alternativeSource: mutateSource(source)
+    };
+    assert.equal(isApprovedAlternativeCaptureSource(capture), false);
+    expectCaptureBlocked({ ...readyShape, currentClientCapture: capture });
+  }
+
+  // An approval flag and free-text claims cannot substitute for an owner
+  // approval reference or immutable source evidence.
+  expectCaptureBlocked({
+    ...readyShape,
+    currentClientCapture: {
+      status: 'verified_alternative',
+      alternativeSource: { approved: true, source: 'owner-approved', provenance: 'receipt exists' }
+    }
+  });
 } finally {
   fs.rmSync(tempRoot, { recursive: true, force: true });
 }
