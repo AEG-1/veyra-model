@@ -185,6 +185,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
           // These are explicit synthetic combat-profile inputs for the
           // controlled positive fixture, not source claims from R244.
           chaosMarks: 0,
+          resource: 0,
+          tokensMax: 20,
           attackCore: 50,
           attackEquipment: 0,
           petAttackContribution: 0,
