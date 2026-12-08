@@ -6,6 +6,7 @@ const targetProvider = __require('src/actions/current_viewer_target_provider_r42
 const actionEnvelope = __require('src/actions/current_viewer_action_envelope_provider_r445.js');
 const policyRuntime = __require('src/strategy/r455_policy_runtime.js');
 const gameClientTransport = __require('runtime/adapters/game_client_action_transport_research245.js');
+const currentViewerNativeLegalActionProviderR553 = __require('src/actions/current_viewer_native_legal_action_provider_r553.js');
 const modelInfo = policyRuntime.getCompactPolicyInfo();
 const createGameClientAutoPlayer = options =>
   gameClientTransport.createGameClientAutoPlayerResearch245(policyRuntime.withR455Selector(options));
@@ -21,6 +22,7 @@ module.exports = Object.freeze({
   modelInference: __require('src/strategy/model_inference.js'),
   createGameClientActionTransport: gameClientTransport.createGameClientActionTransportResearch245,
   createGameClientAutoPlayer,
+  createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProviderR553.createCurrentViewerNativeLegalActionProviderR553,
   runGameClientEngineTurnResearch245,
   productionSubmissionStatus: gameClientTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK,
   production: Object.freeze({ submissionEnabled: false, activationAuthorized: false,
