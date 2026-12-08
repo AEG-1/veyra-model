@@ -28,7 +28,7 @@ The three equal marginal counts do **not** prove that these leaves co-occur on t
 
 `manaShieldAmount(coreAttackUsed, rate, flatBonus = 1)`
 
-It validates nonnegative inputs and returns:
+It requires actual finite nonnegative numeric values for `coreAttackUsed`, `rate`, and the optional `flatBonus` (default remains `1`). Booleans, numeric strings, `null`, omitted/undefined required operands, negatives, NaN, infinities, and non-finite computed results are rejected with `STRATEGY_MANA_SHIELD_INPUT_INVALID` before `activateManaShield()` can mutate the aggregate shield or owned layer. Omitting `flatBonus` or passing `undefined` retains its explicit default of `1`. Valid zero inputs remain supported. It returns:
 
 `coreAttackUsed × rate + flatBonus`
 
@@ -42,7 +42,7 @@ The existing Mana Collapse R532 synthetic scenario exercises its own skill cost,
 
 `tests/mana-shield-input-formula-support.cjs`, registered in `npm run test:smoke`, verifies:
 
-- the current standalone helper's arithmetic, default flat bonus, zero input, and rejection of negative values;
+- the current standalone helper's arithmetic/default flat bonus and zero input; strict finite-number validation across all three arguments (including booleans, numeric strings, NaN and infinities); non-finite result rejection on multiplication/addition overflow; and `activateManaShield()` fail-before-mutation checks against the owner aggregate shield, Mana Shield layer, and duration counter;
 - all three historical leaves remain in R246 `rawFormula` and `formulaFieldsPresent`;
 - none is silently promoted into the typed actor/target combat-stat, exchange, or resolution projections;
 - explicit numeric zeroes remain present numeric values;
