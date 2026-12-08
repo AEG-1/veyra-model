@@ -105,8 +105,6 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
   const fetchCalls = [];
   const prompts = [];
-  const promptAnswers = [];
-  const capturedErrors = [];
   const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide });
   let timerSequence = 0;
   const timers = new Map();
@@ -133,7 +131,6 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     prompt: message => {
       prompts.push(String(message));
       const answer = promptValues.shift() ?? null;
-      promptAnswers.push(answer);
       return answer;
     },
     setTimeout: callback => {
@@ -165,15 +162,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     };
   `, context);
 
-  // Observe raw error metadata only at this deterministic synthetic-test
-  // boundary. Production userscript output and browser diagnostics stay
-  // unchanged and continue to expose only the fixed safe code allowlist.
-  context.__veyraSyntheticErrors = capturedErrors;
-  const errorHook = 'const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });';
-  const observedBundle = bundle.replace(errorHook,
-    "globalThis.__veyraSyntheticErrors?.push({ name: typeof error?.name === 'string' ? error.name : 'Error', code: typeof error?.code === 'string' ? error.code : null, message: String(error?.message || '').slice(0, 180) });\n    " + errorHook);
-  assert.notEqual(observedBundle, bundle, 'test-only synthetic error observer found the host diagnostic boundary');
-  vm.runInContext(observedBundle, context, { timeout: 20000 });
+  // Exercise the generated userscript without modifying the production bundle.
+  vm.runInContext(bundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
@@ -184,7 +174,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
 
   // A second execution must not mount a duplicate panel or start another host.
-  vm.runInContext(observedBundle, context, { timeout: 20000 });
+  vm.runInContext(bundle, context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'duplicate injection cannot mount a second panel');
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
@@ -208,7 +198,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   assert.equal(observedStatus.lastError, null,
-    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify({ observedStatus, capturedErrors }));
+    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify(observedStatus));
   assert.ok(observedStatus.lastResult,
     'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   assert.equal(fetchCalls[0].options.method, 'GET');
@@ -261,7 +251,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts, promptAnswers, capturedErrors };
+  return { fetchCalls, prompts };
 }
 
 async function main() {
