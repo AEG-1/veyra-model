@@ -194,7 +194,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   const errorCodeHook = 'const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });';
   const diagnosticBundle = bundle.slice(wrappersStart).replace(
     errorCodeHook,
-    "globalThis.__veyraDiagnosticErrorCodes?.push(typeof error?.code === 'string' ? error.code : 'UNCODED_RUNTIME_ERROR');\n    " + errorCodeHook
+    "globalThis.__veyraDiagnosticErrorCodes?.push({ code: typeof error?.code === 'string' ? error.code : 'UNCODED_RUNTIME_ERROR', missingFields: Array.isArray(error?.missingFields) ? error.missingFields.filter(field => ['alive','attackCore','attackEquipment','petAttackContribution','defenseCore','defenseEquipment','petDefenseContribution','petDefenseRaw','critChance','critMultiplier'].includes(field)).slice(0, 12) : [] });\n    " + errorCodeHook
   );
   assert.notEqual(diagnosticBundle, bundle.slice(wrappersStart),
     'test-only error-code observer is attached at the host boundary');
