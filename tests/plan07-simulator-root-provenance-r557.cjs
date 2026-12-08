@@ -1,0 +1,335 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+global.nativeRequire = require;
+global.__nativeRequire = require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+
+const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+const R419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
+const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
+const SelfPlay = require('../training/pipeline/engine_selfplay_runner_research273.js');
+
+const POPULATIONS = [
+  'engine_vs_defense_ai',
+  'engine_plus_game_ai_teammates_vs_defense_ai',
+  'engine_vs_engine'
+];
+const MODES = ['1v1', '5v5'];
+const digest = value => Learning.digest(value);
+
+function contractFor(populationId, matchMode) {
+  const slots = matchMode === '1v1' ? 1 : 5;
+  const policyId = 'r557-' + populationId + '-' + matchMode + '-candidate';
+  const opponentPolicyId = 'r557-' + populationId + '-' + matchMode + '-opponent';
+  let controllerCounts;
+  if (populationId === 'engine_vs_defense_ai') {
+    controllerCounts = {
+      ally: { engine: slots, gameAi: 0, player: 0 },
+      enemy: { engine: 0, gameAi: slots, player: 0 }
+    };
+  } else if (populationId === 'engine_plus_game_ai_teammates_vs_defense_ai') {
+    controllerCounts = {
+      ally: { engine: 1, gameAi: slots - 1, player: 0 },
+      enemy: { engine: 0, gameAi: slots, player: 0 }
+    };
+  } else {
+    controllerCounts = {
+      ally: { engine: slots, gameAi: 0, player: 0 },
+      enemy: { engine: slots, gameAi: 0, player: 0 }
+    };
+  }
+  const contract = {
+    schema: R419.SCHEMA,
+    populationId,
+    matchMode,
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId,
+    policyVersion: 'r557-fixture-v1',
+    policyConfigSha256: digest({ policyId }),
+    simulatorVersion: Counterfactual.SIMULATION_VERSION,
+    opponentPolicyId,
+    opponentPolicyVersion: 'r557-opponent-v1',
+    opponentPolicyConfigSha256: digest({ opponentPolicyId }),
+    ...(populationId === 'engine_plus_game_ai_teammates_vs_defense_ai' ? {
+      teammatePolicyId: 'r557-' + populationId + '-' + matchMode + '-teammates',
+      teammatePolicyVersion: 'r557-teammates-v1',
+      teammatePolicyConfigSha256: digest({ populationId, matchMode, teammate: true })
+    } : {}),
+    controllerCounts,
+    startingAliveCounts: { ally: slots, enemy: slots }
+  };
+  return R419.validatePopulationDomain(contract);
+}
+
+function sealLegacyStructuralManifest(manifest) {
+  const legacyCells = manifest.cells.map(cell => ({
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    populationContractSha256: cell.populationContractSha256,
+    roots: cell.roots.map(root => ({
+      sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+      clusterId: root.clusterId,
+      initialStateSha256: root.initialStateSha256
+    }))
+  }));
+  const sourceRootRegistry = legacyCells[0].roots.map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    clusterId: root.clusterId
+  })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  const source = {
+    simulatorVersion: manifest.source.simulatorVersion,
+    rootGeneratorId: manifest.source.rootGeneratorId,
+    rootGeneratorVersion: manifest.source.rootGeneratorVersion,
+    seedManifestSha256: manifest.source.seedManifestSha256,
+    sourceRootRegistrySha256: digest(sourceRootRegistry)
+  };
+  const core = {
+    schema: manifest.schema,
+    source,
+    populationMatrixSha256: manifest.populationMatrixSha256,
+    cells: legacyCells,
+    splitManifest: manifest.splitManifest
+  };
+  return { ...core, sha256: digest(core) };
+}
+
+function expectCode(fn, code) {
+  assert.throws(fn, error => error && error.code === code, 'expected failure code ' + code);
+}
+
+function makeWprRollout(scenario, contract) {
+  const initialState = structuredClone(scenario.initialState);
+  const initialStateSha256 = digest(initialState);
+  const initialActor = initialState.find(unit => String(unit.id) === String(scenario.initialActorId));
+  const policy = {
+    id: contract.policyId,
+    version: contract.policyVersion,
+    configSha256: contract.policyConfigSha256
+  };
+  const match = {
+    row: {
+      complete: true,
+      terminal: true,
+      initialStateHash: initialStateSha256,
+      finalStateHash: digest({ scenarioId: scenario.scenarioId, final: true }),
+      winnerSide: initialActor.side,
+      simulatorVersion: Counterfactual.SIMULATION_VERSION
+    },
+    trace: { decisionObservations: [] }
+  };
+  const rows = SelfPlay.buildRollouts({
+    policy,
+    policySeat: initialActor.side,
+    match,
+    initialState,
+    scenario,
+    pairId: 'r557-source-receipt-fixture',
+    rolloutFeatureProvider: () => ({ rootFixture: 1 })
+  });
+  assert.equal(rows.length, 1);
+  const row = rows[0];
+  return {
+    ...row,
+    initialStateSha256: row.initialStateSha256,
+    simulatorVersion: row.simulatorVersion,
+    cluster: row.initialStateCluster,
+    classId: initialState[0].class,
+    rawP: 0.5,
+    y: 1
+  };
+}
+
+function main() {
+  const contracts = POPULATIONS.flatMap(populationId => MODES.map(matchMode =>
+    contractFor(populationId, matchMode)));
+  assert.equal(contracts.length, 6);
+
+  const bundle = RootSource.buildRootClusterManifest({ populationContracts: contracts });
+  assert.equal(bundle.summary.sourceRootCount, 32);
+  assert.equal(bundle.summary.populationCellCount, 6);
+  assert.equal(bundle.summary.populationScenarioCount, 192);
+  assert.deepEqual(bundle.summary.rootsPerSplit, {
+    training: 8, modelSelection: 8, calibration: 8, finalTest: 8
+  });
+  assert.equal(bundle.summary.sourceDomain, 'engine_simulator');
+  assert.equal(bundle.summary.sourceDomainAuthenticated, false);
+  assert.equal(bundle.summary.qualificationEligible, false);
+  assert.equal(bundle.summary.productionSubmissionQualified, false);
+  assert.equal(bundle.rootClusterManifest.cells.length, 6);
+
+  const seedIds = new Set(bundle.sourceRootReceipts.map(receipt => receipt.identity.seedId));
+  assert.equal(seedIds.size, 32);
+  const seedSha = RootSource.getSeedManifestSha256();
+  assert.equal(bundle.seedManifestSha256, seedSha);
+  assert.equal(bundle.rootClusterManifest.source.seedManifestSha256, seedSha);
+
+  const oneSeedId = RootSource.getSeedManifest().seeds[0].seedId;
+  const firstRoot = RootSource.generateSourceRoot(oneSeedId);
+  const repeatedRoot = RootSource.generateSourceRoot(oneSeedId);
+  assert.equal(digest(firstRoot.initialState), digest(repeatedRoot.initialState));
+  assert.deepEqual(firstRoot.sourceRootReceipt, repeatedRoot.sourceRootReceipt);
+  assert.equal(firstRoot.initialState.length, 10);
+  assert.equal(firstRoot.sourceRootReceipt.identity.simulatorVersion, Counterfactual.SIMULATION_VERSION);
+
+  const sharedByRoot = new Map();
+  const populationStateHashes = new Set();
+  for (const populationId of POPULATIONS) {
+    for (const matchMode of MODES) {
+      const cellKey = populationId + '::' + matchMode;
+      const scenarios = bundle.cellScenarios[cellKey];
+      assert.equal(scenarios.length, 32);
+      const contract = contracts.find(row =>
+        row.contract.populationId === populationId && row.contract.matchMode === matchMode);
+      for (const scenario of scenarios) {
+        assert.equal(scenario.rootProvenanceStatus, 'source_generated_r557');
+        assert.equal(scenario.qualificationEligible, false);
+        assert.equal(scenario.rootClusterManifestSha256, bundle.rootClusterManifest.sha256);
+        const verified = RootSource.verifyPopulationScenario(scenario);
+        assert.equal(verified.populationId, populationId);
+        assert.equal(verified.matchMode, matchMode);
+        assert.equal(verified.populationContractSha256, contract.sha256);
+        assert.equal(verified.seedManifestSha256, seedSha);
+        assert.equal(verified.initialStateSha256, scenario.initialStateSha256);
+        assert.equal(digest(scenario.initialState), scenario.initialStateSha256);
+        const previous = sharedByRoot.get(verified.sourceRootIdentitySha256);
+        if (previous) {
+          assert.equal(previous.clusterId, verified.clusterId);
+          assert.equal(previous.sourceRootReceiptSha256, verified.sourceRootReceiptSha256);
+          assert.deepEqual(previous.sourceRootReceipt, scenario.sourceRootReceipt);
+        } else {
+          sharedByRoot.set(verified.sourceRootIdentitySha256, {
+            clusterId: verified.clusterId,
+            sourceRootReceiptSha256: verified.sourceRootReceiptSha256,
+            sourceRootReceipt: scenario.sourceRootReceipt
+          });
+        }
+        assert.equal(populationStateHashes.has(scenario.initialStateSha256), false,
+          'each population/mode descendant state digest must be unique');
+        populationStateHashes.add(scenario.initialStateSha256);
+      }
+    }
+  }
+  assert.equal(sharedByRoot.size, 32);
+  assert.equal(populationStateHashes.size, 192);
+
+  const validatedManifest = R419.validateCrossPopulationRootClusterManifestV2(bundle.rootClusterManifest);
+  assert.equal(validatedManifest.sourceRootReceiptMode, true);
+  assert.equal(validatedManifest.sourceRootCount, 32);
+  assert.equal(validatedManifest.cells.length, 6);
+  assert.equal(validatedManifest.sourceRootReceiptRegistrySha256, bundle.sourceRootReceiptRegistrySha256);
+  assert.equal(validatedManifest.populationRootReceiptRegistrySha256, bundle.populationRootReceiptRegistrySha256);
+
+  for (const contract of contracts) {
+    const cellKey = contract.contract.populationId + '::' + contract.contract.matchMode;
+    const finalScenarios = bundle.cellScenarios[cellKey].filter(row => row.splitPartition === 'final_test');
+    assert.equal(finalScenarios.length, 8);
+    const rows = finalScenarios.map(scenario => makeWprRollout(scenario, contract));
+    const binding = R419.validateWprCellRootBindingsV2({
+      rootClusterManifest: bundle.rootClusterManifest,
+      populationId: contract.contract.populationId,
+      matchMode: contract.contract.matchMode,
+      rows,
+      splitManifest: bundle.rootClusterManifest.splitManifest,
+      populationContractSha256: contract.sha256,
+      requireSourceRootReceipts: true
+    });
+    assert.equal(binding.finalTestRootCount, 8);
+    assert.equal(binding.rowCount, 8);
+    assert.ok(/^[a-f0-9]{64}$/.test(binding.sha256));
+    assert.equal(binding.sourceRootReceiptRegistrySha256, bundle.sourceRootReceiptRegistrySha256);
+    assert.equal(binding.populationRootReceiptRegistrySha256, bundle.populationRootReceiptRegistrySha256);
+
+    const runReceipt = RootSource.createWprCellRunReceipt({ cellBinding: binding, rows });
+    assert.equal(runReceipt.populationId, contract.contract.populationId);
+    assert.equal(runReceipt.matchMode, contract.contract.matchMode);
+    assert.equal(runReceipt.rowCount, 8);
+    assert.equal(RootSource.validateWprCellRunReceipt(runReceipt, { cellBinding: binding, rows }), true);
+    expectCode(() => RootSource.validateWprCellRunReceipt({ ...runReceipt, rowCount: 9 },
+      { cellBinding: binding, rows }), 'R557_CELL_RUN_RECEIPT_MISMATCH');
+
+    const noReceiptRows = rows.map(row => {
+      const stripped = { ...row };
+      delete stripped.sourceRootReceipt;
+      delete stripped.sourceRootReceiptSha256;
+      delete stripped.populationRootReceipt;
+      delete stripped.populationRootReceiptSha256;
+      return stripped;
+    });
+    expectCode(() => R419.validateWprCellRootBindingsV2({
+      rootClusterManifest: bundle.rootClusterManifest,
+      populationId: contract.contract.populationId,
+      matchMode: contract.contract.matchMode,
+      rows: noReceiptRows,
+      splitManifest: bundle.rootClusterManifest.splitManifest,
+      populationContractSha256: contract.sha256,
+      requireSourceRootReceipts: true
+    }), 'WPR_V2_ROOT_ROW_RECEIPT_MISMATCH');
+  }
+
+  const alteredState = structuredClone(bundle.cellScenarios['engine_vs_defense_ai::5v5'][0]);
+  alteredState.initialState[0].hp = Math.max(0, alteredState.initialState[0].hp - 1);
+  expectCode(() => RootSource.verifyPopulationScenario(alteredState), 'R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+
+  const alteredSourceReceipt = structuredClone(bundle.cellScenarios['engine_vs_defense_ai::5v5'][0]);
+  alteredSourceReceipt.sourceRootReceipt.identity.seed += 1;
+  expectCode(() => RootSource.verifyPopulationScenario(alteredSourceReceipt), 'R557_SOURCE_ROOT_RECEIPT_MISMATCH');
+
+  const alteredPopulationReceipt = structuredClone(bundle.cellScenarios['engine_vs_defense_ai::5v5'][0]);
+  alteredPopulationReceipt.populationRootReceipt.initialStateSha256 = digest('tampered-state');
+  expectCode(() => RootSource.verifyPopulationScenario(alteredPopulationReceipt), 'R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+
+  const alteredManifest = structuredClone(bundle.rootClusterManifest);
+  alteredManifest.cells[0].roots[0].sourceRootReceipt.identity.seed += 1;
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(alteredManifest),
+    'WPR_V2_SOURCE_ROOT_RECEIPT_DIGEST_MISMATCH');
+
+  const partialManifest = structuredClone(bundle.rootClusterManifest);
+  delete partialManifest.cells[0].roots[0].populationRootReceipt;
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(partialManifest),
+    'WPR_V2_ROOT_RECEIPT_SET_INCOMPLETE');
+
+  const changedSeedManifest = structuredClone(RootSource.getSeedManifest());
+  changedSeedManifest.seeds[0].seed += 100;
+  expectCode(() => RootSource.validatePinnedSeedManifest(changedSeedManifest),
+    'R557_SEED_MANIFEST_REPLACEMENT_FORBIDDEN');
+
+  const structuralManifest = sealLegacyStructuralManifest(bundle.rootClusterManifest);
+  const validatedStructural = R419.validateCrossPopulationRootClusterManifestV2(structuralManifest);
+  assert.notEqual(validatedStructural.sourceRootReceiptMode, true);
+  expectCode(() => R419.validateWprCellRootBindingsV2({
+    rootClusterManifest: structuralManifest,
+    populationId: POPULATIONS[0],
+    matchMode: '5v5',
+    rows: [],
+    splitManifest: structuralManifest.splitManifest,
+    populationContractSha256: structuralManifest.cells.find(cell =>
+      cell.populationId === POPULATIONS[0] && cell.matchMode === '5v5').populationContractSha256,
+    requireSourceRootReceipts: true
+  }), 'WPR_V2_ROOT_RECEIPTS_REQUIRED');
+
+  const legacyScenario = {
+    scenarioId: 'legacy-caller-root-fixture',
+    initialState: firstRoot.initialState,
+    initialActorId: firstRoot.initialActorId,
+    initiativeOrder: firstRoot.initiativeOrder,
+    randomSeed: firstRoot.seedEntry.seed,
+    syntheticOnly: true,
+    initialStateCluster: 'caller-asserted-cluster'
+  };
+  assert.equal(RootSource.getWprRootReceiptBindings(legacyScenario), null);
+
+  process.stdout.write('R557 deterministic simulator-root receipts and R419 producer-backed WPR binding checks passed\n');
+}
+
+try {
+  main();
+} catch (error) {
+  process.stderr.write((error.stack || String(error)) + '\n');
+  process.exitCode = 1;
+}
