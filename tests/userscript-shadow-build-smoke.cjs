@@ -162,8 +162,49 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
     };
   `, context);
 
-  // Exercise the generated userscript without modifying the production bundle.
-  vm.runInContext(bundle, context, { timeout: 20000 });
+  // The R244 bridge must not invent Engine-only model state from the page.
+  // For this synthetic match-start decision fixture only, supply the explicit
+  // model counter seed (zero) at the test Engine API boundary. Real current
+  // client runs remain blocked until that state can be source-backed/rebuilt.
+  const hostApiStart = bundle.indexOf('var hostApi = ');
+  const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
+  assert.ok(hostApiStart > 0 && wrappersStart > 0,
+    'the generated userscript keeps the decision kernel separate from its host wrapper');
+  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+  const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
+  const syntheticEngineApi = Object.create(canonicalEngineApi);
+  Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
+    value: options => {
+      const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
+      return {
+        ...input,
+        roster: input.roster.map(unit => ({
+          ...unit,
+          // These are explicit synthetic combat-profile inputs for the
+          // controlled positive fixture, not source claims from R244.
+          chaosMarks: 0,
+          resource: 0,
+          tokensMax: 20,
+          attackCore: 50,
+          attackEquipment: 0,
+          petAttackContribution: 0,
+          defenseCore: 10,
+          defenseEquipment: 0,
+          petDefenseContribution: 0,
+          petDefenseRaw: 0,
+          critMultiplier: 1.5
+        }))
+      };
+    }
+  });
+  Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
+    value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
+  });
+
+  // Execute only the generated host wrapper and userscript entry after seeding
+  // the synthetic Engine-only state. No production source or built file changes.
+  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'the userscript mounts one isolated panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
   assert.ok(installed, 'the bootstrap installs a teardown/status handle');
@@ -174,7 +215,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.equal(prompts.length, 0, 'account identity and side are not read before explicit start');
 
   // A second execution must not mount a duplicate panel or start another host.
-  vm.runInContext(bundle, context, { timeout: 20000 });
+  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
   assert.equal(body.children.length, 1, 'duplicate injection cannot mount a second panel');
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
@@ -198,7 +239,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   assert.equal(observedStatus.lastError, null,
-    'the deliberately mismatched account/side is a normal not-ready assessment, not an internal runtime error; status=' + JSON.stringify(observedStatus));
+    'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
   assert.ok(observedStatus.lastResult,
     'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   assert.equal(fetchCalls[0].options.method, 'GET');
@@ -269,6 +310,10 @@ async function main() {
   const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
   assert.equal(bridgedActor.tokensMax, 20,
     'explicit synthetic tokens_max is carried into R455 feature-known actor state');
+  assert.equal(Object.hasOwn(bridgedActor, 'chaosMarks'), false,
+    'R244 does not invent the Engine-only Chaos Eruption counter from a current page snapshot');
+  assert.equal(Object.hasOwn(bridgedActor, 'attackCore'), false,
+    'R244 does not invent the synthetic combat-profile values required by deterministic forecasting');
   assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'present');
 
   const absentMaximumPayload = structuredClone(matchedPayload);
