@@ -28,11 +28,40 @@ These are separate marginal distributions. The equal/different marginals do not 
 
 ## Same-row cross-tab
 
-The real-artifact result from the exact PR analysis head is recorded below after the pinned run completes. The generated aggregate table includes:
-- perspective, allow-listed viewer side, is_party_leader, can_act, and can_toggle_auto;
-- same-row auto_play, party_auto_play, fast_enemy_turns, and fully_player_controlled;
-- solo_control_mode as the fixed shape category string:nonempty_string, never the source value;
-- caravan_auto_play as an explicit boolean state when present, or the separate category missing.
+Exact-head run [#48073420652](https://github.com/AEG-1/veyra-model/actions/runs/48073420652) completed successfully on PR head `1cabcb27d633a99b635dc203c4f7a48d619a601d`. It downloaded the existing pinned full-corpus artifact once, ran the synthetic tests, match/log + raw automation cross-tab analysis, and separate WPR readiness analysis, then uploaded aggregate-only receipts.
+
+- Combined match/log/raw automation report: artifact **16173518556**, 6,949-byte ZIP, SHA-256 **5ba71b0621cb1fa6b517ac81edc9d27c7f126cc374d56ed7939e45dc8704fa07**. It contains only a 26,978-byte JSON and an 8,895-byte Markdown report.
+- WPR readiness report: artifact **16173568490**.
+- Raw Parquet: 25,628,590 bytes / SHA-256 **766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c**.
+- Coverage manifest SHA-256: **4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72**.
+
+The generated cross-tab has **19 cells** and conserves all 42,296 rows. Its dimensions are perspective, allow-listed viewer side, is_party_leader, can_act, can_toggle_auto, auto_play, party_auto_play, fast_enemy_turns, solo_control_mode shape, caravan_auto_play state and fully_player_controlled.
+
+| Perspective | Side | Leader | Auto play | Party auto | Fast enemy | Caravan auto state | Rows |
+|---|---|---:|---:|---:|---:|---|---:|
+| Player | Ally | false | true | false | false | missing | 1 |
+| Player | Enemy | false | false | false | false | false | 5 |
+| Player | Enemy | false | false | false | false | missing | 1 |
+| Player | Enemy | false | false | false | true | false | 9 |
+| Player | Enemy | false | false | false | true | missing | 12 |
+| Player | Enemy | false | true | false | false | false | 4 |
+| Player | Enemy | false | true | false | false | missing | 5 |
+| Player | Enemy | true | true | true | false | false | 6 |
+| Player | Enemy | true | true | true | false | missing | 13 |
+| Spectator | Spectator | false | false | false | false | false | 3,638 |
+| Spectator | Spectator | false | false | false | false | missing | 3,815 |
+| Spectator | Spectator | false | false | false | true | false | 8,847 |
+| Spectator | Spectator | false | false | false | true | missing | 12,111 |
+| Spectator | Spectator | false | true | false | false | false | 4,003 |
+| Spectator | Spectator | false | true | false | false | missing | 7,088 |
+| Spectator | Spectator | true | false | false | false | false | 247 |
+| Spectator | Spectator | true | false | false | false | missing | 228 |
+| Spectator | Spectator | true | true | true | false | false | 804 |
+| Spectator | Spectator | true | true | true | false | missing | 1,459 |
+
+Every row has solo_control_mode as a nonempty string (the content is withheld) and fully_player_controlled=false. Only one raw row (player/ally) has can_act=true and can_toggle_auto=true; those two flags are false in the other 42,295 rows. The 2,282 rows with party_auto_play=true (19 player-perspective, 2,263 spectator-perspective) all have is_party_leader=true in that snapshot, but also have can_toggle_auto=false. Thus a true party-autoplay setting is not evidence that the current viewer can toggle it. Match auto_play is true in 29 player-perspective and 13,354 spectator-perspective snapshots; it is a match-state observation, not evidence of who set it. Fast-enemy-turns is true in 21 player and 20,958 spectator snapshots.
+
+caravan_auto_play is present only on 17,563 rows and is false on every present row. It is missing on 24,733 rows (32 player and 24,701 spectator); absence is not false. The solo_control_mode string values are never emitted or classified beyond their nonempty-string shape.
 
 The synthetic tests prove that identical marginals can conceal different joint combinations, that absent caravan state differs from false, that malformed booleans fail closed, and that side/mode source strings are not emitted. The real pinned cross-tab reconciles every field-state marginal and the player/spectator denominators with the independently pinned coverage manifest.
 
