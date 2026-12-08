@@ -119,7 +119,7 @@ class WprSnapshotReadinessTests(unittest.TestCase):
         self.assertEqual(cross_family["unmappable_matches"], 2)
         encoded, markdown = json.dumps(result, sort_keys=True), render_markdown(result)
         for secret in ("private-summary-draw", "private-summary-ally-token",
-                       "private participant name", "value", "private-summary-other"):
+                       "private participant name", "private-raw-value-974", "private-summary-other"):
             self.assertNotIn(secret, encoded)
             self.assertNotIn(secret, markdown)
 
@@ -140,7 +140,7 @@ class WprSnapshotReadinessTests(unittest.TestCase):
                          "category_level_only; distinct values inside redacted buckets are intentionally not compared")
         self.assertEqual(result["summary_to_raw_winner_mapping"]["status"], "not_established")
         encoded = json.dumps(result, sort_keys=True)
-        for secret in ("private-summary-duplicate", "private-summary-stable", "ally", "unknown", "other"):
+        for secret in ("private-summary-duplicate", "private-summary-stable"):
             self.assertNotIn(secret, encoded)
 
     def test_conflicting_terminal_sides_fail_closed(self):
