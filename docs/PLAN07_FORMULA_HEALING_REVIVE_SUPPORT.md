@@ -46,7 +46,7 @@ The 13 field-presence totals vary substantially. For example, `revive_rate` is p
 ### Heal and passive healing
 
 - `src/core/effects.js:applyHeal()` accepts an amount and applies current recipient Poison and Miracle Thread reductions before the HP cap. It returns the input and measured amount healed.
-- `src/core/effects.js:applyLoggedHeal()` distinguishes a generic input from a supplied already-applied `healed` amount. The latter is not reduced a second time, and carries `observedAppliedAmount: true`.
+- `src/core/effects.js:applyLoggedHeal()` accepts exactly one own representation: a finite nonnegative numeric `input` that passes through current Poison/Miracle Thread reductions, or a finite nonnegative numeric `healed` amount that is already applied and must not be reduced again. Missing, own null/undefined, malformed and mixed representations fail with typed errors before target mutation; explicit zero remains valid.
 - `src/core/effects.js:applySkillHeal()` uses the canonical 5% Heal base, a required complete state-derived `pre_poison` multiplier, explicit recipient Poison and Miracle Thread state, rounded stage transitions, and measured HP result. It refuses a missing/incomplete multiplier rather than assuming 1.0.
 - `src/core/effects.js:clericPassive()` applies a 1.5% max-HP heal in its restricted damage-triggered class/attacker/mirror conditions. The historical `actor_cleric_passive_heal` path is zero across its observed rows; no activation or class-specific event join is established.
 - `src/core/native_transition.js:capturedHealResolver()` is the current native Heal action boundary. It validates the canonical skill definition, class kit, ally target, five-token cost, explicit null resource transition, canonical 0.05 base rate and caller-supplied complete pre-Poison multiplier.
@@ -66,7 +66,7 @@ These maintained implementation paths establish a current model contract. They d
 The same synthetic contract separately exercises:
 - Native Heal using the current canonical 0.05 base and explicit complete pre-Poison multiplier, including a Poisoned recipient.
 - Fail-closed behavior when the state-derived Heal multiplier is missing.
-- The distinction between generic `applyHeal()` reductions and `applyLoggedHeal()` already-applied event amounts.
+- `applyLoggedHeal()` positive raw-input and already-applied forms retain their distinct reduction behavior; explicit zero is valid for both; missing/null/undefined, booleans, numeric strings, negatives, NaN, infinities and mixed representations fail before mutation of the full combatant state.
 - Native Revive's current 10% HP/10% shield/one-recipient-owner-turn contract and rejection of pre-existing shield overlap.
 
 This is regression coverage for current maintained helper/transition semantics and raw observation preservation. It is not a historical event replay, field-to-argument binding, source-value parity, or proof that the synthetic inputs represent observed current-client state.
