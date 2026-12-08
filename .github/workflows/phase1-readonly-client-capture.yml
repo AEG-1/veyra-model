@@ -6,6 +6,11 @@ on:
     paths:
       - .github/workflows/phase1-readonly-client-capture.yml
       - scripts/phase1/readonly-game-client-capture.mjs
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/phase1-readonly-client-capture.yml
+      - scripts/phase1/readonly-game-client-capture.mjs
   workflow_dispatch:
 
 permissions:
