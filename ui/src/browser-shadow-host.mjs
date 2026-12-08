@@ -1,6 +1,7 @@
 'use strict';
 
 const STATE_ENDPOINT = 'pvp_battle_state.php';
+const BROWSER_RUN_STOPPED = Symbol('veyra.browser.runStopped');
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -34,6 +35,14 @@ function responseFailure(code, message) {
   const error = new Error(message);
   error.code = code;
   error.requestSent = false;
+  return error;
+}
+
+function browserRunStoppedError() {
+  const error = new Error('browser shadow session stopped before Engine input was ready');
+  error.code = 'VEYRA_BROWSER_RUN_STOPPED';
+  error.requestSent = false;
+  error[BROWSER_RUN_STOPPED] = true;
   return error;
 }
 
@@ -313,6 +322,9 @@ export function createVeyraBrowserShadowHost({
   let agent = null;
   let pinned = null;
   let running = false;
+  // A new session gets a distinct token so an older async provider cannot
+  // resume work after Stop or become active again after a quick restart.
+  let sessionGeneration = 0;
   let lastResult = null;
   let lastError = null;
   let pollCount = 0;
@@ -371,6 +383,9 @@ export function createVeyraBrowserShadowHost({
   }
 
   function reportError(error) {
+    // A caller-requested Stop is not a runtime failure and must not surface as
+    // an error after the stopped session's pending provider promise settles.
+    if (error?.[BROWSER_RUN_STOPPED] === true) return;
     const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
@@ -378,6 +393,8 @@ export function createVeyraBrowserShadowHost({
 
   function startShadow() {
     if (running) return false;
+    const currentSessionGeneration = ++sessionGeneration;
+    const isCurrentSession = () => running && sessionGeneration === currentSessionGeneration;
     let context;
     try {
       context = normalizeStartContext(getStartContext());
@@ -421,7 +438,7 @@ export function createVeyraBrowserShadowHost({
         },
         submit: (...args) => baseTransport.submit(...args)
       };
-      const engineInputProvider = context.engineInputProvider || (
+      const pageEngineInputProvider = context.engineInputProvider || (
         typeof engineApi.buildGameClientNativeEngineInputResearch244 === 'function'
           ? ({ payload, pageUserId, myBattleSide }) => engineApi.buildGameClientNativeEngineInputResearch244({
             payload, pageUserId, myBattleSide,
@@ -431,10 +448,34 @@ export function createVeyraBrowserShadowHost({
           })
           : null
       );
-      if (typeof engineInputProvider !== 'function') {
+      if (typeof pageEngineInputProvider !== 'function') {
         fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_REQUIRED',
           'supply a supported page engineInputProvider or use a browser kernel with the canonical R244 roster bridge');
       }
+      // The poller's Stop clears future timers but cannot cancel an already
+      // awaiting page adapter. Bind the provider to this exact host session and
+      // reject its result if Stop/restart happened while it was pending.
+      const engineInputProvider = providerContext => {
+        if (!isCurrentSession()) throw browserRunStoppedError();
+        let provided;
+        try {
+          provided = pageEngineInputProvider(providerContext);
+        } catch (error) {
+          if (!isCurrentSession()) throw browserRunStoppedError();
+          throw error;
+        }
+        if (provided && typeof provided.then === 'function') {
+          return Promise.resolve(provided).then(value => {
+            if (!isCurrentSession()) throw browserRunStoppedError();
+            return value;
+          }, error => {
+            if (!isCurrentSession()) throw browserRunStoppedError();
+            throw error;
+          });
+        }
+        if (!isCurrentSession()) throw browserRunStoppedError();
+        return provided;
+      };
       agent = engineApi.createGameClientAutoPlayer({
         matchId: context.matchId,
         pageUserId: context.pageUserId,
@@ -464,13 +505,19 @@ export function createVeyraBrowserShadowHost({
       lastStateReadAtMs = null;
       lastStateReadTurnNo = null;
       lastReconciliation = null;
-      running = agent.start() === true;
+      // Set host state before start(): test adapters and already-resolved
+      // provider paths may invoke the input provider synchronously.
+      running = true;
+      const started = agent.start() === true;
+      running = started;
+      if (!started) sessionGeneration += 1;
       return running;
     } catch (error) {
+      running = false;
+      sessionGeneration += 1;
       reportError(error);
       agent = null;
       pinned = null;
-      running = false;
       return false;
     }
   }
@@ -478,6 +525,7 @@ export function createVeyraBrowserShadowHost({
   function stop() {
     const wasRunning = running;
     running = false;
+    sessionGeneration += 1;
     if (agent) {
       try { agent.stop(); } catch (error) { reportError(error); }
     }
