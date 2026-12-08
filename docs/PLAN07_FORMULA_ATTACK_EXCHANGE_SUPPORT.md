@@ -87,6 +87,42 @@ The new tests exercise the projection and the current Engine arithmetic contract
 
 Six additional names in the R246 source maps — `attacker_defense_core_effective`, `attacker_equipment_defense`, `attacker_pet_defense_raw_total`, `defender_attack_core_effective`, `defender_equipment_attack`, and `defender_pet_attack_raw_total` — are not among the 192 historical named leaves in this pinned manifest. Their presence in a current adapter mapping must not be backfilled into historical coverage.
 
+## Ten post-multiplier stage snapshot fields
+
+The same pinned 192-leaf formula inventory contains ten additional target/self post-multiplier stage snapshots. These fields are not members of the 43 direct R246 attack/defense/exchange maps or the 31 RESOLUTION_FIELDS map. R246 nevertheless preserves them in the attack observation's rawFormula and formulaFieldsPresent; there is no dedicated named resolution projection for these stage paths.
+
+All ten have the same sanitized family accounting:
+
+| Measure | Count |
+|---|---:|
+| Standalone combat-log parent rows with each path | 932,573 / 7,016,751 |
+| Standalone scalar occurrences per path | 932,573 |
+| Raw player-context parent snapshots | 11 / 56 |
+| Raw spectator-context parent snapshots | 9,371 / 42,240 |
+| Raw snapshot parents containing the nested path | 9,382 / 42,296 |
+| Nested raw event occurrences per path | 96,028 |
+
+These are per-field marginals, not proof that all ten co-occur in the same record or that a raw embedded event joins a standalone log row. Values remain withheld. The five target-side fields each have nonzero 932,454 / zero 119; the five self-side fields each have nonzero 878,787 / zero 53,786.
+
+| Historical formula path | Current deterministicDamage stage analogue | Sanitized log value states | Classification |
+|---|---|---|---|
+| after_outgoing_target_damage | stages.afterOutgoing | nonzero 932,454; zero 119 | Named target-side stage output |
+| after_outgoing_self_damage | none | nonzero 878,787; zero 53,786 | No direct named self/retaliation stage |
+| after_power_slash_target_damage | stages.afterPowerSlash | nonzero 932,454; zero 119 | Named target-side stage output |
+| after_power_slash_self_damage | none | nonzero 878,787; zero 53,786 | No direct named self/retaliation stage |
+| after_turn_bonus_target_damage | stages.afterTurnBonus | nonzero 932,454; zero 119 | Named target-side stage output |
+| after_turn_bonus_self_damage | stages.retaliationAfterTurnBonus | nonzero 878,787; zero 53,786 | Retaliation stage analogue; source naming is not a proven semantic join |
+| after_global_multiplier_target_damage | stages.afterGlobal | nonzero 932,454; zero 119 | Named target-side stage output |
+| after_global_multiplier_self_damage | stages.retaliationAfterGlobal | nonzero 878,787; zero 53,786 | Retaliation stage analogue; source naming is not a proven semantic join |
+| after_exchange_buff_target_damage | stages.afterExchangeBuff | nonzero 932,454; zero 119 | Named target-side stage output |
+| after_exchange_buff_self_damage | none | nonzero 878,787; zero 53,786 | No direct named self/retaliation stage |
+
+The five target-side names have an explicit one-for-one current output property in deterministicDamage. Two self-side names have the nearest retaliation-stage outputs at turn bonus and global multiplier. The outgoing, Power Slash and exchange-buff self-side fields have no separate named retaliation stage in deterministicDamage; do not synthesize them from target-side stages or assume they are equal. Even for the seven named analogues, this is a maintained model-stage correspondence, not historical value equality or proof that the source fields share the same event boundary/rounding.
+
+### Regression evidence
+
+Extended tests/live-combat-stat-observation-r246-contract.cjs to retain all ten stage paths through R246 rawFormula/formulaFieldsPresent and to assert the seven named deterministicDamage stage properties in the existing synthetic stage fixture. The three unsupported self-side stage names are asserted not to exist as direct output properties. The existing arithmetic assertions remain separate from historical observations: no source values are compared and no historical formula is replayed.
+
 ## Disposition and remaining work
 
 | Layer | Disposition for these 43 paths |
