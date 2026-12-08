@@ -53,9 +53,10 @@ The observed raw `me.skills[]` path family appears only on 56 rows, matching the
 
 1. Reconcile the 196 formula-path family against the canonical mechanics contracts one field at a time. Mark each path as source-observed, contract-mapped, implemented, tested, or still unknown; do not infer a formula from a field name.
 2. The bounded historical roster effect-member comparison is documented in [the raw effect-member shape crosswalk](PLAN07_RAW_EFFECT_MEMBER_SHAPE_CROSSWALK.md): `key/kind/label/turns` correspond to R244's diagnostic allowlist at the field/type-shape level, while the dynamic extra member remains unmapped. Canonical effect identity, ownership, lifecycle and clock mappings remain unresolved.
-3. Reconcile skill descriptor cost/target/resource fields against R385 and the native skill catalog. The 448 nested descriptors are historical observations, not current authenticated inventory.
-4. Keep actor/target/log joins disabled until source-key identity, cursor continuity, timestamp units and event ordering are independently established.
-5. Use allowlisted enums or shape/count categories for any next distinct-signature aggregate. Unknown/dynamic labels and formula keys remain collapsed; no raw strings, account/player IDs or per-row event sequences are emitted.
+3. Reconcile the non-effect roster leaf family (key, life/HP, shield, tokens, advanced resource/class, presentation and unclassified members) against R244/R246/R385/R423 in [the raw roster-member crosswalk](PLAN07_RAW_ROSTER_MEMBER_CROSSWALK.md). The explicit raw slot field is not compared to the redacted players_by_num map key; damage_dealt, effect_badge, npc_id and the dynamic member remain observational/unmapped.
+4. Reconcile skill descriptor cost/target/resource fields against R385 and the native skill catalog. The 448 nested descriptors are historical observations, not current authenticated inventory.
+5. Keep actor/target/log joins disabled until source-key identity, cursor continuity, timestamp units and event ordering are independently established.
+6. Use allowlisted enums or shape/count categories for any next distinct-signature aggregate. Unknown/dynamic labels and formula keys remain collapsed; no raw strings, account/player IDs or per-row event sequences are emitted.
 
 ## Evidence limits
 
