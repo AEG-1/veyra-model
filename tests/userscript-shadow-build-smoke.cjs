@@ -9,6 +9,8 @@ const { TextEncoder } = require('node:util');
 const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
+global.__require = id => require(path.join(root, id));
+const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
 execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
@@ -76,19 +78,28 @@ function makeBattlePayload({ meUserId = 'another-account', turnUserId = meUserId
       tokens: 10,
       advanced_resource: 0,
       advanced_resource_max: 100,
-      skills: [{ id: 'live-skill-0', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0 }]
+      skills: [{
+        id: 'live-skill-0', name: 'Judgment Bash', target: 'enemy', cost: 5,
+        resource_cost: 0, requires_full_resource: 0
+      }]
     },
     turn: { user_id: turnUserId, side: turnSide, key: turnSide + ':1' },
     teams: {
-      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
-      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
+      ally: { players_by_num: { '1': {
+        key: 'ally:1', alive: true, hp: 100, hp_max: 100, shield: 0,
+        role: 'Paladin', advanced_class_name: 'Paladin', tokens: 10, tokens_max: 20,
+        advanced_resource: 0, advanced_resource_max: 100, advanced_resource_name: 'Oath'
+      } } },
+      enemy: { players_by_num: { '1': {
+        key: 'enemy:1', alive: true, hp: 100, hp_max: 100, shield: 0, role: 'Warrior'
+      } } }
     },
     last_log_id: 0,
     new_logs: []
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
+async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expectedStatus = 'not_ready' }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
@@ -186,14 +197,36 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
     'the installed host issues no non-GET requests');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().activationAuthorized, false);
-  assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
-    'an account or side mismatch is reported as not ready before Engine evaluation');
-  assert.equal(installed.getStatus().lastResult?.actorTurnStatus, 'not_eligible',
-    'the host exposes the sanitized actor eligibility diagnostic');
-  assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
-    'mismatched account/side never reaches candidate generation');
-  assert.equal(installed.getStatus().lastResult?.submission, undefined,
-    'a rejected account/side pin returns before an action submission result exists');
+  if (expectedStatus === 'shadow_only') {
+    const result = installed.getStatus().lastResult;
+    assert.equal(result?.status, 'shadow_only',
+      'the matched account/turn/side fixture reaches the maintained R245 Engine and returns a shadow-only decision');
+    assert.equal(result?.actorTurnStatus, 'current_viewer_actor_verified');
+    assert.equal(result?.candidateAvailability, 'available',
+      'the canonical R385/R423/R447 provider generated a legal candidate');
+    assert.equal(result?.candidateSetStatus, 'verified_complete');
+    assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
+    assert.equal(result?.selectedAction.status, 'selected',
+      'the maintained R455 decision policy selected a generated candidate');
+    assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
+      'production submission remains disabled after the successful shadow decision');
+  } else {
+    assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
+      'an account or side mismatch is reported as not ready before Engine evaluation');
+    assert.equal(installed.getStatus().lastResult?.actorTurnStatus, 'not_eligible',
+      'the host exposes the sanitized actor eligibility diagnostic');
+    assert.equal(installed.getStatus().lastResult?.candidateAvailability, 'not_observed',
+      'mismatched account/side never reaches candidate generation');
+    assert.equal(installed.getStatus().lastResult?.submission, undefined,
+      'a rejected account/side pin returns before an action submission result exists');
+  }
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(fetchCalls.some(call => {
+    const url = new URL(call.url);
+    return url.origin !== 'https://demonicscans.org'
+      || url.pathname === '/pvp_battle_action.php'
+      || /matchmaking/i.test(url.pathname);
+  }), false, 'the positive and negative browser paths never leave the same-origin state-read route');
 
   installed.destroy();
   assert.equal(body.children.length, 0, 'teardown removes the panel mount');
@@ -205,6 +238,57 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues }) {
 }
 
 async function main() {
+  // R244 preserves an explicitly present native token maximum and derives
+  // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
+  const matchedPayload = makeBattlePayload({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally'
+  });
+  const bridged = R244.buildGameClientNativeEngineInputResearch244({
+    payload: matchedPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
+  });
+  assert.equal(bridged.context.mode, 'solo');
+  const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
+  assert.equal(bridgedActor.tokensMax, 20,
+    'explicit synthetic tokens_max is carried into R455 feature-known actor state');
+  assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'present');
+
+  const absentMaximumPayload = structuredClone(matchedPayload);
+  delete absentMaximumPayload.teams.ally.players_by_num['1'].tokens_max;
+  const absentMaximumBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: absentMaximumPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
+  });
+  const absentMaximumActor = absentMaximumBridge.roster.find(unit => unit.id === absentMaximumBridge.actorId);
+  assert.equal(absentMaximumActor.sourceFieldStates.tokens_max, 'absent');
+  assert.equal(Object.hasOwn(absentMaximumActor, 'tokensMax'), false,
+    'R244 never invents a token maximum when the source omits it');
+
+  const teamPayload = structuredClone(matchedPayload);
+  for (const side of ['ally', 'enemy']) {
+    const players = {};
+    for (let slot = 1; slot <= 5; slot += 1) {
+      players[String(slot)] = {
+        key: side + ':' + slot, alive: true, hp: 100, hp_max: 100,
+        shield: 0, role: 'Warrior', tokens: 10
+      };
+    }
+    players['1'].role = side === 'ally' ? 'Paladin' : 'Warrior';
+    players['1'].advanced_class_name = side === 'ally' ? 'Paladin' : undefined;
+    if (side === 'ally') {
+      players['1'].tokens_max = 20;
+      players['1'].advanced_resource = 0;
+      players['1'].advanced_resource_max = 100;
+      players['1'].advanced_resource_name = 'Oath';
+    }
+    teamPayload.teams[side].players_by_num = players;
+  }
+  const teamBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: teamPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
+  });
+  assert.equal(teamBridge.context.mode, 'team',
+    'only an exact 5-per-side roster is classified as team mode');
+
   const accountMismatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
@@ -221,7 +305,16 @@ async function main() {
   });
   assert.equal(sideMismatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: explicit account/side pinning, same-origin GET-only start, locked controls, duplicate guard and teardown');
+  const positiveMatch = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    promptValues: ['authenticated-user', 'ally'],
+    expectedStatus: 'shadow_only'
+  });
+  assert.equal(positiveMatch.prompts.length, 2);
+
+  console.log('Shadow userscript build smoke passed: positive matched-account R455 shadow decision, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
