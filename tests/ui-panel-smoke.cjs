@@ -20,16 +20,35 @@ class Element {
 const doc = { createElement(tag) { return new Element(tag); } };
 const root = new Element('root');
 let calls = { start:0, startShadow:0, stop:0, tickNow:0 };
+let statusReads = 0;
+let scheduledRefresh = null;
+let scheduledDelay = null;
+let clearIntervalCalls = 0;
+const refreshHandle = { id: 1 };
+const setIntervalImpl = (callback, delay) => {
+  scheduledRefresh = callback;
+  scheduledDelay = delay;
+  return refreshHandle;
+};
+const clearIntervalImpl = handle => {
+  assert.equal(handle, refreshHandle);
+  clearIntervalCalls++;
+};
 let status = { status:'locked', productionSubmissionEnabled:false, activationAuthorized:false, shadowAvailable:true };
 const client = {
-  getStatus:()=>status,
+  getStatus:()=>{ statusReads++; return status; },
   getCompactPolicyInfo:()=>({id:'R455'}),
   start:()=>calls.start++,
   startShadow:()=>calls.startShadow++,
   stop:()=>calls.stop++,
   tickNow:()=>calls.tickNow++
 };
-const panel = context.mountVeyraStatusPanel({root,client,documentRef:doc});
+const panel = context.mountVeyraStatusPanel({
+  root, client, documentRef:doc, setIntervalImpl, clearIntervalImpl
+});
+assert.equal(scheduledDelay, 1000, 'live status refresh uses a bounded one-second interval');
+assert.equal(typeof scheduledRefresh, 'function');
+
 const host=root.children[0];
 const injectedStyle=host.children[0];
 assert.equal(injectedStyle.tag,'style','panel styles remain inside the Shadow DOM');
@@ -67,7 +86,12 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     selectedAction:{status:'selected',actionType:'skill',targetCount:1},
     requestOutcome:{status:'disabled',requestSent:false}
   }};
-panel.refresh();
+const readsBeforePeriodicRefresh = statusReads;
+scheduledRefresh();
+assert.ok(statusReads > readsBeforePeriodicRefresh,
+  'the scheduled refresh reads asynchronous host status without a button click');
+assert.equal(host.children[2].textContent.includes('"status": "shadow_running"'),true,
+  'the scheduled refresh updates the displayed shadow state');
 assert.equal(host.children[2].textContent.includes('"localStateReadAgeMs": 175'),true,
   'the panel exposes local state-read age');
 assert.equal(host.children[2].textContent.includes('"serverTimestampUsed": false'),true,
@@ -91,5 +115,13 @@ assert.equal(buttons.Start.disabled,false);
 assert.equal(buttons['Run one decision'].disabled,false);
 buttons.Start.click(); buttons['Run one decision'].click();
 assert.deepEqual(calls,{start:1,startShadow:1,stop:1,tickNow:1});
-panel.destroy();
-console.log('UI panel smoke passed; explicit shadow control is separate from production controls');
+assert.equal(panel.destroy(), true);
+assert.equal(clearIntervalCalls, 1, 'destroy cancels the status refresh timer');
+const readsAtDestroy = statusReads;
+assert.equal(panel.destroy(), false, 'destroy is idempotent');
+assert.equal(panel.refresh(), false, 'manual refresh after destroy is a no-op');
+scheduledRefresh();
+assert.equal(statusReads, readsAtDestroy,
+  'a queued timer callback after destroy cannot read client state or rerender');
+assert.equal(clearIntervalCalls, 1, 'the timer is cancelled exactly once');
+console.log('UI panel smoke passed; live status refresh cleans up on destroy; production remains locked');
