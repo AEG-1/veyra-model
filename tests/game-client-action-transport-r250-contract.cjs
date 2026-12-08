@@ -199,6 +199,12 @@ async function main() {
   const opposingSideActorPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
   });
+  const opposingSideTurnAssessment = R245.currentManualTurn(opposingSideActorPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(opposingSideTurnAssessment.eligible, false);
+  assert.ok(opposingSideTurnAssessment.reasons.includes('turn_key_side_mismatch'),
+    'shared R245 eligibility must reject a turn key mapped to the opposing side');
   identityError(() => R245.buildGameClientUseSkillRequestResearch245({
     payload: opposingSideActorPayload,
     action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-enemy' },
@@ -209,7 +215,16 @@ async function main() {
     nativeIdToBattleKey: { 'native-ally': 'enemy:1', 'native-enemy': 'ally:1' },
     matchId: 7001,
     lastLogId: 12
-  }), 'GAME_CLIENT_ACTION_ACTOR_SIDE_MISMATCH');
+  }), 'GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN');
+  const missingTurnKeyPayload = battlePayload({
+    turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
+  });
+  const missingTurnKeyAssessment = R245.currentManualTurn(missingTurnKeyPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(missingTurnKeyAssessment.eligible, false);
+  assert.ok(missingTurnKeyAssessment.reasons.includes('turn_key_roster_membership_missing_or_ambiguous'),
+    'a turn key absent from the full response roster is not an eligible actor');
 
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
