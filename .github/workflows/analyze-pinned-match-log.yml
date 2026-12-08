@@ -44,10 +44,14 @@ jobs:
           python -m py_compile \
             scripts/historical_pvp_corpus/analyze_pinned_match_logs.py \
             tests/test_historical_pvp_match_log_analysis.py \
+            scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py \
+            tests/test_historical_pvp_viewer_permissions.py \
             scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py \
             tests/test_historical_pvp_wpr_readiness.py
       - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
+      - name: Run synthetic same-row viewer permission tests
+        run: python -m unittest tests/test_historical_pvp_viewer_permissions.py -v
       - name: Run sanitized WPR readiness tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_wpr_readiness.py" -v
 
