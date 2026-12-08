@@ -188,4 +188,110 @@ assert.equal(nonAttackBatch.logRows[0].hasFormula, true);
 assert.equal(nonAttackBatch.effectObservations[0].formula.attack_core_base, formula.attack_core_base,
   'non-attack formula data remains an event observation without attack/exchange interpretation');
 
-console.log('R246 attack/defense/exchange projection contract passed; 43 named fields, explicit absence/null/zero, raw preservation, and non-attack scope verified');
+// Keep the Engine arithmetic contract separate from R246 observation:
+// these tests exercise the canonical model functions, not historical parity.
+const combatMath = require('../src/core/combat_math.js');
+const profile = combatMath.makeUnitProfile({
+  attackCore: 120,
+  attackEquipment: 40,
+  petAttackContribution: 10,
+  defenseCore: 80,
+  defenseEquipment: 20,
+  petDefenseContribution: 5,
+  critChance: 0.2,
+  maxHP: 100
+});
+assert.equal(Object.isFrozen(profile), true);
+assert.equal(profile.attackCore, 120);
+assert.throws(() => combatMath.makeUnitProfile({ attackCore: -1 }), /Invalid non-negative unit stat/);
+assert.throws(() => combatMath.makeUnitProfile({ critChance: 1.01 }), /must be a probability/);
+
+assert.equal(combatMath.effectivePenetration({
+  skillName: 'Back Stab',
+  backStabBase: 0.2,
+  poisoned: true,
+  armorPenBuff: 0.1
+}), 0.5);
+assert.equal(combatMath.effectivePenetration({
+  skillName: 'Ordinary Strike',
+  backStabBase: 0.2,
+  poisoned: true,
+  armorPenBuff: 0.1
+}), 0.1);
+assert.equal(combatMath.effectivePenetration({
+  skillName: 'Back Stab',
+  backStabBase: 0.8,
+  poisoned: true,
+  armorPenBuff: 0.2
+}), 0.95, 'armor penetration is capped');
+
+assert.deepEqual(combatMath.armorChannels({
+  core: 100, equipment: 60, pet: 40
+}, 0.25), {
+  raw: { core: 100, equipment: 60, pet: 40 },
+  used: { core: 75, equipment: 45, pet: 30 },
+  ignored: { core: 25, equipment: 15, pet: 10 }
+});
+assert.equal(combatMath.clashScore(100, 40), 120);
+assert.deepEqual(combatMath.exchangeBase({
+  family: 'std',
+  attacker: profile,
+  defender: profile,
+  attackerWins: true,
+  defenseWins: false
+}), { targetBase: 170, retalBase: 39 });
+assert.deepEqual(combatMath.exchangeBase({
+  family: 'std',
+  attacker: profile,
+  defender: profile,
+  attackerWins: false,
+  defenseWins: false
+}), { targetBase: 90, retalBase: 73 });
+assert.deepEqual(combatMath.exchangeBase({
+  family: 'def',
+  attacker: profile,
+  defender: profile,
+  attackerWins: true,
+  defenseWins: true
+}), { targetBase: 73, retalBase: 39 });
+
+const staged = combatMath.deterministicDamage({
+  targetBase: 100,
+  retalBase: 40,
+  skillMultiplier: 1.2,
+  skillExtraDamage: 10,
+  barMultiplier: 2,
+  outgoingMultiplier: 1.1,
+  combatOutgoingMultiplier: 1,
+  powerSlashMultiplier: 1.5,
+  turnBonusMultiplier: 1.1,
+  globalDamageMultiplier: 0.5,
+  actorExchangeMultiplier: 1.1,
+  targetExchangeMultiplier: 0.9,
+  targetShield: 20,
+  attackerShield: 5,
+  retaliationTokenMultiplier: 1.5,
+  armorPenetration: 0.25,
+  attackerTakenMultiplier: 1,
+  retaliationPostGlobalMultiplier: 1.2
+});
+assert.deepEqual(staged.stages, {
+  afterSkill: 130,
+  afterBar: 260,
+  afterOutgoing: 286,
+  afterPowerSlash: 429,
+  afterTurnBonus: 472,
+  afterGlobal: 236,
+  afterExchangeBuff: 234,
+  preCritTarget: 234,
+  retaliationAfterTurnBonus: 50,
+  retaliationAfterGlobal: 25,
+  preCritRetaliation: 30
+});
+assert.deepEqual(staged.target, { damageBeforeShield: 234, blocked: 20, dealt: 214 });
+assert.deepEqual(staged.retaliation, { damageBeforeShield: 30, blocked: 5, dealt: 25 });
+assert.equal(combatMath.resolveCrit(100, false, 1.5), 100);
+assert.equal(combatMath.resolveCrit(100, true, 1.5), 150);
+assert.throws(() => combatMath.resolveCrit(Number.NaN, true, 1.5), /Invalid crit inputs/);
+
+console.log('R246 projection and canonical combat-math contracts passed; historical field observation remains distinct from model arithmetic');
