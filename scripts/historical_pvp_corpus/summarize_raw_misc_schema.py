@@ -150,7 +150,9 @@ def summarize_family_records(
                 for child in value:
                     visit(child, child_path)
 
-        visit(record, "$")
+        for raw_key, child in record.items():
+            component = safe_component(raw_key)
+            visit(child, component)
         for path in row_paths:
             rows_with_path[path] += 1
 
