@@ -194,8 +194,9 @@ function createCurrentViewerR244TargetProviderR423({
       if (eligible.has(id)) return null;
       const reason = unit.slotVacant === true ? 'vacant_slot'
         : String(unit.side) !== targetSide ? 'wrong_side'
-          : skill.kind === 'atk' || skill.kind === 'heal' ? 'not_living'
-            : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
+          : selfHeal ? 'not_self_target'
+            : skill.kind === 'atk' || skill.kind === 'heal' ? 'not_living'
+              : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
       return { unitId: id, reason, evidence };
     }).filter(Boolean);
     return {
