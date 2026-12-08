@@ -1407,10 +1407,15 @@ export async function runLocalTransportIntegrationTest() {
     const badPostCandidates = await collectVisibleSignInFormCandidates(badPostSignIn.page);
     const badPostGate = validateSignInFormCandidates(badPostCandidates);
     assert.equal(badPostGate.allow, true, 'the POST fixture must expose one valid visible sign-in form');
-    const badPostForm = badPostSignIn.page.locator('form').nth(badPostCandidates[0].formIndex);
-    await badPostForm.locator('input[name="username"]').fill('fixture-user');
-    await badPostForm.locator('input[name="password"]').fill('fixture-password');
-    await badPostForm.locator('button[type="submit"]').click();
+    const badPostIdentity = await visibleLocatorMatches(badPostSignIn.page.locator('input[name="username"]'));
+    const badPostPassword = await visibleLocatorMatches(badPostSignIn.page.locator('input[type="password"]'));
+    const badPostSubmit = await visibleLocatorMatches(badPostSignIn.page.locator('button[type="submit"]'));
+    assert.equal(badPostIdentity.length, 1, 'POST fixture must have one perceptibly visible identity control');
+    assert.equal(badPostPassword.length, 1, 'POST fixture must have one perceptibly visible password control');
+    assert.equal(badPostSubmit.length, 1, 'POST fixture must have one perceptibly visible submit control');
+    await badPostIdentity[0].fill('fixture-user');
+    await badPostPassword[0].fill('fixture-password');
+    await badPostSubmit[0].click();
     await badPostSignIn.page.waitForLoadState('domcontentloaded').catch(() => {});
     await badPostSignIn.page.waitForTimeout(100);
     assert.deepEqual(badPostSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
