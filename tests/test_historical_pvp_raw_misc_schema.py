@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import json
+import sys
 import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "historical_pvp_corpus"))
 
 from summarize_raw_misc_schema import (
     EXPECTED_BOOLEAN_PATHS,
