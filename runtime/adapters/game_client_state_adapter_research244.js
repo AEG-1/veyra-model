@@ -10,6 +10,7 @@
 
 const SIDES = new Set(['ally', 'enemy']);
 const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -44,6 +45,31 @@ function requireBoolean(value, path) {
 
 function booleanOrNull(value) {
   return typeof value === 'boolean' ? value : null;
+}
+
+function sourceFieldState(source, field) {
+  if (!Object.prototype.hasOwnProperty.call(source, field)) return 'absent';
+  const value = source[field];
+  if (value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  if (typeof value === 'string') return value.length === 0 ? 'empty_string' : 'nonempty_string';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'non_finite_number';
+    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+  }
+  if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
+  if (Array.isArray(value)) return value.length === 0 ? 'empty_array' : 'nonempty_array';
+  if (typeof value === 'object') return 'object';
+  return 'malformed_type';
+}
+
+function observeEffectMemberFields(effect) {
+  const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
+    field, sourceFieldState(effect, field)
+  ]));
+  const known = new Set(EFFECT_SOURCE_FIELDS);
+  const unmodeledMemberCount = Object.keys(effect).filter(field => !known.has(field)).length;
+  return { sourceFieldStates, unmodeledMemberCount };
 }
 
 function finiteNumber(value, path, { integer = false, min = -Infinity } = {}) {
@@ -253,6 +279,10 @@ function normalizeClientUnitMap(rawMap, side) {
           };
         })
         : null;
+    const effectMemberFieldObservations = effectsFieldState === 'empty_array' ? []
+      : effectsFieldState === 'nonempty_array'
+        ? raw.effects.map(effect => observeEffectMemberFields(effect))
+        : null;
     return {
       key,
       slot: String(slot),
@@ -284,6 +314,8 @@ function normalizeClientUnitMap(rawMap, side) {
       // value separate from that provenance; none of these states is promoted
       // into a native status clock or Engine-owned effect layer.
       effects,
+      // Per-member source shape stays diagnostic-only; it is not copied to the native Engine roster.
+      effectMemberFieldObservations,
       effectsFieldPresent,
       effectsFieldState
     };
