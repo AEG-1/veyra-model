@@ -9,6 +9,8 @@ const { TextEncoder } = require('node:util');
 const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
+global.__require = id => require(path.join(root, id));
+const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
 execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
@@ -236,6 +238,57 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, expec
 }
 
 async function main() {
+  // R244 preserves an explicitly present native token maximum and derives
+  // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
+  const matchedPayload = makeBattlePayload({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally'
+  });
+  const bridged = R244.buildGameClientNativeEngineInputResearch244({
+    payload: matchedPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
+  });
+  assert.equal(bridged.context.mode, 'solo');
+  const bridgedActor = bridged.roster.find(unit => unit.id === bridged.actorId);
+  assert.equal(bridgedActor.tokensMax, 20,
+    'explicit synthetic tokens_max is carried into R455 feature-known actor state');
+  assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'present');
+
+  const absentMaximumPayload = structuredClone(matchedPayload);
+  delete absentMaximumPayload.teams.ally.players_by_num['1'].tokens_max;
+  const absentMaximumBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: absentMaximumPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
+  });
+  const absentMaximumActor = absentMaximumBridge.roster.find(unit => unit.id === absentMaximumBridge.actorId);
+  assert.equal(absentMaximumActor.sourceFieldStates.tokens_max, 'absent');
+  assert.equal(Object.hasOwn(absentMaximumActor, 'tokensMax'), false,
+    'R244 never invents a token maximum when the source omits it');
+
+  const teamPayload = structuredClone(matchedPayload);
+  for (const side of ['ally', 'enemy']) {
+    const players = {};
+    for (let slot = 1; slot <= 5; slot += 1) {
+      players[String(slot)] = {
+        key: side + ':' + slot, alive: true, hp: 100, hp_max: 100,
+        shield: 0, role: 'Warrior', tokens: 10
+      };
+    }
+    players['1'].role = side === 'ally' ? 'Paladin' : 'Warrior';
+    players['1'].advanced_class_name = side === 'ally' ? 'Paladin' : undefined;
+    if (side === 'ally') {
+      players['1'].tokens_max = 20;
+      players['1'].advanced_resource = 0;
+      players['1'].advanced_resource_max = 100;
+      players['1'].advanced_resource_name = 'Oath';
+    }
+    teamPayload.teams[side].players_by_num = players;
+  }
+  const teamBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: teamPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
+  });
+  assert.equal(teamBridge.context.mode, 'team',
+    'only an exact 5-per-side roster is classified as team mode');
+
   const accountMismatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
@@ -261,7 +314,7 @@ async function main() {
   });
   assert.equal(positiveMatch.prompts.length, 2);
 
-  console.log('Shadow userscript build smoke passed: positive matched-account R455 shadow decision, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: positive matched-account R455 shadow decision, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
 }
 
 main().catch(error => {
