@@ -212,6 +212,6 @@ const trackedGameAiDescriptor = {
 }
 assert.deepEqual(Pipeline.evaluateDecisionBaselines([], []), []);
 assert.throws(() => Pipeline.evaluateDecisionBaselines([
-  { candidateSetComplete: true, globalOptimalActionLabelEligible: true, actions: [], decisionBaselineSelections: [] }
+  { candidateSetComplete: true, globalOptimalActionLabelEligible: true, actions: [], decisionBaselineSelections: [selection('selected', 'not-in-actions')] }
 ], [gameAiDescriptor]), error => error && error.code === 'SELFPLAY_BASELINE_CANDIDATE_SET_INVALID');
 console.log('Plan 07 named action baselines passed: R376/R377 matched-root selection, identity isolation, out-of-set/async/failure handling, complete-set denominators, illegal-selection accounting, regret and flat-root disposition');
