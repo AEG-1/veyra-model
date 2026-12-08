@@ -174,6 +174,10 @@ function main() {
   const repeatedRoot = RootSource.generateSourceRoot(oneSeedId);
   assert.equal(digest(firstRoot.initialState), digest(repeatedRoot.initialState));
   assert.deepEqual(firstRoot.sourceRootReceipt, repeatedRoot.sourceRootReceipt);
+  const distinctRoot = RootSource.generateSourceRoot(RootSource.getSeedManifest().seeds[1].seedId);
+  assert.notEqual(digest(firstRoot.initialState), digest(distinctRoot.initialState),
+    'distinct frozen seed entries must change the generated source-root inputs');
+  assert.notEqual(firstRoot.sourceRootIdentitySha256, distinctRoot.sourceRootIdentitySha256);
   assert.equal(firstRoot.initialState.length, 10);
   assert.equal(firstRoot.sourceRootReceipt.identity.simulatorVersion, Counterfactual.SIMULATION_VERSION);
 
@@ -290,6 +294,14 @@ function main() {
   alteredManifest.cells[0].roots[0].sourceRootReceipt.identity.seed += 1;
   expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(alteredManifest),
     'WPR_V2_SOURCE_ROOT_RECEIPT_DIGEST_MISMATCH');
+  const alteredPopulationCell = structuredClone(bundle.rootClusterManifest);
+  const wrongCellRoot = alteredPopulationCell.cells.find(cell =>
+    cell.populationId === POPULATIONS[0] && cell.matchMode === '5v5').roots[0];
+  wrongCellRoot.populationRootReceipt.matchMode = '1v1';
+  const { sha256: ignoredPopulationSha, ...alteredPopulationCore } = wrongCellRoot.populationRootReceipt;
+  wrongCellRoot.populationRootReceipt.sha256 = digest(alteredPopulationCore);
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(alteredPopulationCell),
+    'WPR_V2_POPULATION_ROOT_RECEIPT_BINDING_MISMATCH');
 
   const partialManifest = structuredClone(bundle.rootClusterManifest);
   delete partialManifest.cells[0].roots[0].populationRootReceipt;
@@ -300,6 +312,12 @@ function main() {
   changedSeedManifest.seeds[0].seed += 100;
   expectCode(() => RootSource.validatePinnedSeedManifest(changedSeedManifest),
     'R557_SEED_MANIFEST_REPLACEMENT_FORBIDDEN');
+  const duplicateSeedManifest = structuredClone(RootSource.getSeedManifest());
+  duplicateSeedManifest.seeds[1].seed = duplicateSeedManifest.seeds[0].seed;
+  expectCode(() => RootSource.validatePinnedSeedManifest(duplicateSeedManifest), 'R557_SEED_DUPLICATE');
+  const invalidSplitManifest = structuredClone(RootSource.getSeedManifest());
+  invalidSplitManifest.seeds[0].splitPartition = 'unknown';
+  expectCode(() => RootSource.validatePinnedSeedManifest(invalidSplitManifest), 'R557_SEED_ENTRY_INVALID');
 
   const structuralManifest = sealLegacyStructuralManifest(bundle.rootClusterManifest);
   const validatedStructural = R419.validateCrossPopulationRootClusterManifestV2(structuralManifest);
@@ -315,6 +333,11 @@ function main() {
     requireSourceRootReceipts: true
   }), 'WPR_V2_ROOT_RECEIPTS_REQUIRED');
 
+  const alteredClusterScenario = structuredClone(bundle.cellScenarios['engine_vs_defense_ai::5v5'][0]);
+  alteredClusterScenario.initialStateCluster = digest('caller-relabelled-cluster');
+  expectCode(() => RootSource.verifyPopulationScenario(alteredClusterScenario),
+    'R557_SOURCE_ROOT_RECEIPT_MISMATCH');
+
   const legacyScenario = {
     scenarioId: 'legacy-caller-root-fixture',
     initialState: firstRoot.initialState,
@@ -325,6 +348,14 @@ function main() {
     initialStateCluster: 'caller-asserted-cluster'
   };
   assert.equal(RootSource.getWprRootReceiptBindings(legacyScenario), null);
+  expectCode(() => RootSource.getWprRootReceiptBindings({
+    ...legacyScenario, rootProvenanceStatus: 'source_generated_r557'
+  }), 'R557_ROOT_RECEIPT_MISSING');
+  expectCode(() => RootSource.getWprRootReceiptBindings({
+    ...legacyScenario, sourceRootReceipt: null
+  }), 'R557_ROOT_RECEIPT_MISSING');
+  expectCode(() => R419.validateWprCellEvidenceV2({ requireSourceRootReceipts: false }),
+    'WPR_V2_ROOT_RECEIPTS_REQUIRED');
 
   process.stdout.write('R557 deterministic simulator-root receipts and R419 producer-backed WPR binding checks passed\n');
 }

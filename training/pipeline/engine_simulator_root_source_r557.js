@@ -4,6 +4,7 @@ const Random = __require("src/core/random_triggers.js");
 const SkillRules = __require("src/core/skill_rules.js");
 const Counterfactual = __require("src/strategy/strategic_counterfactual_runner_research173.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
+const R419 = __require("training/wpr/engine_selfplay_wpr_population_r419.js");
 const SeedManifest = __require("data/plan07_simulator_root_seed_manifest_r557.json");
 
 const SOURCE_ROOT_RECEIPT_SCHEMA = 'veyra.plan07.simulator_source_root_receipt.r557.v1';
@@ -13,19 +14,24 @@ const CELL_RUN_RECEIPT_SCHEMA = 'veyra.plan07.wpr_cell_run_receipt.r557.v1';
 const POPULATIONS = Object.freeze(['engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine']);
 const MATCH_MODES = Object.freeze(['1v1','5v5']);
 const SPLITS = Object.freeze(['training','model_selection','calibration','final_test']);
+const CLASS_NAMES = Object.freeze(Object.keys(SkillRules.skillBook().kits).sort());
+const RESOURCE_NAMES = Object.freeze(['Oath','Grace','Focus','Arcane Charge','Rage','Runic Energy','Zeal','Speed Energy']);
 const ROOT_GENERATOR_CONFIG = Object.freeze({
   schema:'veyra.plan07.engine_root_generator_config.r557.v1',
   rootGeneratorId:SeedManifest.rootGeneratorId,
   rootGeneratorVersion:SeedManifest.rootGeneratorVersion,
   simulatorVersion:SeedManifest.simulatorVersion,
   rootRoster:Object.freeze({sides:2,slotsPerSide:5,maxHP:1000,resourceMax:100}),
+  combatantFactory:'src/core/effects.js::Effects.makeCombatant',
+  classCatalog:'src/core/skill_rules.js::skillBook().kits',
+  classNames:CLASS_NAMES,
+  resourceNames:RESOURCE_NAMES,
   projection:'population-contract-coded-slot-identities_v1',
   rng:'src/core/random_triggers.js::RandomStream',
+  randomIntegerMapping:'min+floor(next()*(max-min+1))',
   seedProtocol:'deterministic_no_luck'
 });
 const ROOT_GENERATOR_CONFIG_SHA256 = Learning.digest(ROOT_GENERATOR_CONFIG);
-const CLASS_NAMES = Object.freeze(Object.keys(SkillRules.skillBook().kits).sort());
-const RESOURCE_NAMES = Object.freeze(['Oath','Grace','Focus','Arcane Charge','Rage','Runic Energy','Zeal','Speed Energy']);
 
 function fail(message, code='R557_SOURCE_ROOT_INVALID') { const error=new Error(message); error.code=code; throw error; }
 function digest(value) { return Learning.digest(value); }
@@ -140,8 +146,12 @@ function generateSourceRoot(seedId) {
 }
 function validatePopulationContract(descriptor) {
   if (!descriptor || typeof descriptor!=='object' || !descriptor.contract) fail('R557 requires a validated R419 population contract');
-  const contract=descriptor.contract, contractSha256=sha(descriptor.sha256,'population contract digest');
-  if (digest(contract)!==contractSha256) fail('R557 population contract digest mismatch','R557_POPULATION_CONTRACT_MISMATCH');
+  const contractSha256=sha(descriptor.sha256,'population contract digest');
+  const verifiedContract=R419.validatePopulationDomain(descriptor.contract);
+  if (verifiedContract.sha256!==contractSha256 || digest(verifiedContract.contract)!==contractSha256) {
+    fail('R557 population contract does not match the canonical R419 validation result','R557_POPULATION_CONTRACT_MISMATCH');
+  }
+  const contract=verifiedContract.contract;
   if (!POPULATIONS.includes(contract.populationId) || !MATCH_MODES.includes(contract.matchMode)
       || contract.sourceKind!=='engine_simulator' || contract.labelSource!=='engine_terminal_outcome'
       || contract.seedProtocol!=='deterministic_no_luck' || contract.simulatorVersion!==Counterfactual.SIMULATION_VERSION
@@ -254,9 +264,16 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
   });
 }
 function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState) {
-  const hasAny=!!(scenario && (scenario.sourceRootReceipt || scenario.populationRootReceipt
-    || scenario.sourceRootReceiptSha256 || scenario.populationRootReceiptSha256));
-  if (!hasAny) return null;
+  if (!scenario || typeof scenario!=='object') return null;
+  const producerFields=[
+    'sourceRootReceipt','sourceRootReceiptSha256','sourceRootIdentitySha256',
+    'populationRootReceipt','populationRootReceiptSha256','rootGeneratorId',
+    'rootGeneratorVersion','rootGeneratorConfigSha256','seedManifestSha256',
+    'populationId','matchMode','populationContractSha256','rootClusterManifestSha256'
+  ];
+  const declaresProducer=producerFields.some(key=>Object.prototype.hasOwnProperty.call(scenario,key))
+    || scenario.rootProvenanceStatus==='source_generated_r557';
+  if (!declaresProducer) return null;
   return verifyPopulationScenario(scenario,{initialState});
 }
 function buildRootClusterManifest({populationContracts}={}) {
