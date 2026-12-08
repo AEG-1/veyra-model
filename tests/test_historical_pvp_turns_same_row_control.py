@@ -37,7 +37,7 @@ def record(
             "myTurn": my_turn,
             "me": {"alive": alive, "skills": skills},
             "turn": {
-                "key": actor,
+                "key": turn_key,
                 "side": side,
                 "slot": slot,
                 "secondsLeft": seconds,
