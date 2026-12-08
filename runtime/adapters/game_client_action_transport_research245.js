@@ -879,6 +879,7 @@ async function runGameClientEngineTurnResearch245({
         maxHP: row.hp_max == null ? null : Number(row.hp_max),
         shield: row.shield == null ? null : Number(row.shield),
         tokens: row.tokens == null ? null : Number(row.tokens),
+        tokensMax: row.tokens_max == null ? null : Number(row.tokens_max),
         resource: row.advanced_resource == null ? null : Number(row.advanced_resource),
         resourceMax: row.advanced_resource_max == null ? null : Number(row.advanced_resource_max),
         resourceName: row.advanced_resource_name == null ? null : String(row.advanced_resource_name),
@@ -935,6 +936,13 @@ async function runGameClientEngineTurnResearch245({
           nativeId, mappedKey, nativeTokens: unit.tokens, liveTokens: live.tokens
         });
       }
+    }
+    if (live.tokensMax != null && (!Number.isSafeInteger(Number(unit.tokensMax))
+        || Number(unit.tokensMax) !== live.tokensMax)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_TOKEN_MAX_MISMATCH',
+        `native combatant ${nativeId} token maximum differs from the current live page snapshot`, {
+          nativeId, mappedKey, nativeTokensMax: unit.tokensMax ?? null, liveTokensMax: live.tokensMax
+        });
     }
     if (live.resource != null && (!Number.isFinite(Number(unit.resource)) || Number(unit.resource) !== live.resource)) {
       fail('GAME_CLIENT_ENGINE_NATIVE_RESOURCE_MISMATCH', `native combatant ${nativeId} resource differs from the current live page snapshot`, {
