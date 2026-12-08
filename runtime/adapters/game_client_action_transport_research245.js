@@ -1112,6 +1112,13 @@ function createGameClientAutoPlayerResearch245({
               ? 'server_rejected_this_turn'
               : reconciliation.reconciliationBlocked === true ? 'reconciliation_blocked' : null;
       if (reconciliationStatus) {
+        // Reconciliation is bound to the original GET cursor recorded with the
+        // uncertain POST. Keep polling from that exact cursor until the ledger
+        // can prove advancement; advancing to this response's end cursor here
+        // would make the required reconciliation evidence impossible to match.
+        const reconciliationCursor = reconciliation?.expectedSinceLogId;
+        lastLogId = Number.isSafeInteger(reconciliationCursor) && reconciliationCursor >= 0
+          ? reconciliationCursor : requestedSinceLogId;
         const result = {
           status: reconciliationStatus,
           matchId: String(resolvedMatchId),
@@ -1142,6 +1149,12 @@ function createGameClientAutoPlayerResearch245({
         // A shadow decision is intentionally one observation per viewer turn;
         // do not recompute it every poll unless retryCurrentTurn() is explicit.
         blockedTurnNo = turnNo;
+        if (result.status !== 'shadow_only') {
+          // R459 records outcomes against the request's original since_log_id.
+          // Repeat that same read cursor so a later turn can reconcile the
+          // accepted/rejected/ambiguous outcome using exact-bound evidence.
+          lastLogId = requestedSinceLogId;
+        }
       }
       if (result.submission?.state?.last_log_id != null) {
         lastLogId = Math.max(lastLogId, finiteInteger(result.submission.state.last_log_id, 'response.last_log_id', 0));
