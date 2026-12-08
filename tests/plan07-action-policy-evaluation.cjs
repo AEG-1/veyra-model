@@ -60,7 +60,7 @@ function makeRow(cluster, {
 function trainModel(candidateSetMode = 'known_subset_diagnostic') {
   const rows = Array.from({ length: 5 }, (_, index) =>
     makeRow(`training-root-${index}`, {
-      complete: index !== 4
+      complete: candidateSetMode === 'complete_catalog_only' || index !== 4
     })
   );
   return Learning.trainActionValueModel({
