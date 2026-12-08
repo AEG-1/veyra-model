@@ -14,7 +14,7 @@ def record(
     *,
     match_id="private-match-A",
     turn_no=3,
-    turn_key="private-turn-key-A",
+    turn_key="private-actor-A",
     my_turn=True,
     alive=True,
     side="ally",
