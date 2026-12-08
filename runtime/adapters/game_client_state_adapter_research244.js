@@ -235,6 +235,24 @@ function normalizeClientUnitMap(rawMap, side) {
     if (!Object.prototype.hasOwnProperty.call(raw, 'alive')) {
       fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING', `unit ${key} requires an alive field consumed by the client`, { side, slot });
     }
+    const effectsFieldPresent = Object.prototype.hasOwnProperty.call(raw, 'effects');
+    const effectsFieldState = !effectsFieldPresent ? 'missing'
+      : raw.effects === null ? 'null'
+        : !Array.isArray(raw.effects) ? 'malformed_type'
+          : raw.effects.length === 0 ? 'empty_array' : 'nonempty_array';
+    const effects = effectsFieldState === 'empty_array' ? []
+      : effectsFieldState === 'nonempty_array'
+        ? raw.effects.map((effect, i) => {
+          objectAt(effect, `${side}.${slot}.effects[${i}]`);
+          return {
+            key: effect.key == null ? null : String(effect.key),
+            kind: effect.kind == null ? null : String(effect.kind),
+            label: effect.label == null ? null : String(effect.label),
+            turns: effect.turns == null ? null : finiteNumber(effect.turns, `${side}.${slot}.effects[${i}].turns`, { min: 0 }),
+            value: effect.value == null ? null : String(effect.value)
+          };
+        })
+        : null;
     return {
       key,
       slot: String(slot),
@@ -258,16 +276,13 @@ function normalizeClientUnitMap(rawMap, side) {
       advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
       advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
       advancedResourceMax: raw.advanced_resource_max == null ? null : finiteNumber(raw.advanced_resource_max, `${side}.${slot}.advanced_resource_max`, { min: 0 }),
-      effects: Array.isArray(raw.effects) ? raw.effects.map((effect, i) => {
-        objectAt(effect, `${side}.${slot}.effects[${i}]`);
-        return {
-          key: effect.key == null ? null : String(effect.key),
-          kind: effect.kind == null ? null : String(effect.kind),
-          label: effect.label == null ? null : String(effect.label),
-          turns: effect.turns == null ? null : finiteNumber(effect.turns, `${side}.${slot}.effects[${i}].turns`, { min: 0 }),
-          value: effect.value == null ? null : String(effect.value)
-        };
-      }) : null
+      // A missing field, explicit null, empty array and malformed wire type
+      // are materially different observations. Keep the normalized display
+      // value separate from that provenance; none of these states is promoted
+      // into a native status clock or Engine-owned effect layer.
+      effects,
+      effectsFieldPresent,
+      effectsFieldState
     };
   });
 }
