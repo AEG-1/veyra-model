@@ -1501,22 +1501,23 @@ async function runSelfTest() {
     eventName: 'schedule'
   }), false, 'scheduled credentialed capture must remain disabled');
 
+  const newline = String.fromCharCode(10);
   const scheduledCapture = workflowText.replace(
     '  workflow_dispatch:',
-    '  schedule:\\n    - cron: "0 * * * *"\\n  workflow_dispatch:'
+    '  schedule:' + newline + '    - cron: "0 * * * *"' + newline + '  workflow_dispatch:'
   );
   assert.equal(validateWorkflowGate(scheduledCapture).allow, false,
     'scheduled credentialed capture must remain disabled');
   const broadPushTrigger = workflowText.replace(
-    '      - .github/workflows/phase1-readonly-client-capture.yml\\n      - scripts/phase1/readonly-game-client-capture.mjs\\n',
-    '      - "**"\\n'
+    '      - .github/workflows/phase1-readonly-client-capture.yml',
+    '      - "**"'
   );
   assert.equal(validateWorkflowGate(broadPushTrigger).allow, false,
     'automatic capture must be limited to reviewed collector and workflow paths');
   for (const extraEvent of ['repository_dispatch', 'workflow_call']) {
     const addedTrigger = workflowText.replace(
       '  workflow_dispatch:',
-      '  ' + extraEvent + ':\\n  workflow_dispatch:'
+      '  ' + extraEvent + ':' + newline + '  workflow_dispatch:'
     );
     assert.equal(validateWorkflowGate(addedTrigger).allow, false,
       'unapproved ' + extraEvent + ' triggers must remain disabled');
@@ -1536,7 +1537,8 @@ async function runSelfTest() {
     'workflow must not add a first-attempt-only handoff restriction');
   const optionalBattleInput = workflowText.replace(
     '  workflow_dispatch:',
-    '  workflow_dispatch:\\n    inputs:\\n      capture_battle_page:\\n        type: boolean'
+    '  workflow_dispatch:' + newline + '    inputs:' + newline +
+      '      capture_battle_page:' + newline + '        type: boolean'
   );
   assert.equal(validateWorkflowGate(optionalBattleInput).allow, false,
     'battle-page capture is standard scope, not a separate opt-in');
