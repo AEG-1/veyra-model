@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `924eecaba1fbde0bfbd71cfcadc03ae20ebd8105`  
+**Snapshot base:** `main` at `22651639ed55e6bb5fc02db16c5af04e5dde0d09`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -30,6 +30,9 @@
 - [PR #277](https://github.com/AEG-1/veyra-model/pull/277) integrated the seven-path skill descriptor/inventory crosswalk. [PR #284](https://github.com/AEG-1/veyra-model/pull/284) integrated the bounded 25-candidate census as `924eecaba1fbde0bfbd71cfcadc03ae20ebd8105`: eight paths have nonzero observations (seven mapped skill-related paths and one unclassified misc object); 17 are unobserved across all five reviewed families. Exact-head repository preflight passed and independent review is recorded. This enumerated census is not proof that no other skill-bearing paths exist.
 - [PR #281](https://github.com/AEG-1/veyra-model/pull/281) integrated the Engine guard against conflicting resource maximum aliases as `d70156fde1c00b0d6b916be61ebc5991bf1b933e`. It adds fail-closed alias consistency coverage; it does not expand resource gain/consumption formulas or establish new historical mechanics.
 - [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
+- [PR #286](https://github.com/AEG-1/veyra-model/pull/286) integrated the R244 roster-effects field-state correction as `22651639ed55e6bb5fc02db16c5af04e5dde0d09`: missing, explicit null, empty array, nonempty array and malformed top-level wire types are now distinct additive observations. The existing display projection and Engine effect semantics are unchanged.
+- [PR #287](https://github.com/AEG-1/veyra-model/pull/287) integrated the historical turn-FX, raw roster-effect/badge, match-badge and nested event-context crosswalk as `436a57a57c7a1ba8f4602847322d7d0400b3458c`. Its row/occurrence denominators remain separate; no historical effect identity, actor join, expiry clock or Engine parity is inferred.
+- Exact-head Engine validation [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation for the R244 field-state increment. The maintained source and generated-output pins now match the checked-in artifacts.
 
 ### Current-client capture boundary
 
