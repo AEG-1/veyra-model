@@ -746,7 +746,9 @@ function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, la
   // explicitly; never synthesize request provenance from the response body.
   const validSinceLogId = typeof sinceLogId === 'number'
     ? Number.isSafeInteger(sinceLogId) && sinceLogId >= 0
-    : typeof sinceLogId === 'string' && /^\\d+$/.test(sinceLogId)
+    : typeof sinceLogId === 'string' && sinceLogId.length > 0
+      && sinceLogId.trim() === sinceLogId
+      && [...sinceLogId].every(character => character >= '0' && character <= '9')
       && Number.isSafeInteger(Number(sinceLogId));
   if (!validSinceLogId) {
     fail('GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED',
