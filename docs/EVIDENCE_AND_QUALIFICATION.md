@@ -1,55 +1,49 @@
 # Evidence, provenance and evaluation
 
-**Current governing authority:** [Operating Plan 07](../PLAN.md), active on `main` since PR #151. [Plan 06](../history/PLAN_06_LOCKED.md) is preserved as historical context; its old tiers, gates and Annex A thresholds are not automatically the current evaluation protocol.
+**Execution authority:** [Locked Operating Plan 07](../PLAN.md). Evidence meanings are stable; old Plan 06 tiers and thresholds remain historical and are not silently reused.
 
 ## Evidence classes
 
 | Class | Positive use | Limits |
 |---|---|---|
-| Current controlled-actor state | Decision-time fields and private inventory returned for the authenticated actor | Does not describe private teammate/opponent inventory; must be bound to exact account/side/turn/time |
-| Server action outcome | Acceptance/rejection of one exact request; correlated events/state show observed transition | Does not alone enumerate every legal action or define all mechanics |
-| Current spectator observation | Public roster/display/log observations with perspective/cursor/time | Does not expose participant private inventory or spectator action permissions |
-| Historical observational corpus | Observed historical skills/events/edge cases, schema coverage and version discrepancies | Not current canonical rules, complete kit inventory, legal-action proof or future probability |
-| Engine/model-derived reconstruction | Reproducible behavior of pinned R508/model/code | Proves that implementation's behavior, not current game truth |
-| Synthetic assumptions/hypotheses | Explicit stress, sensitivity and plumbing experiments | Never silently promoted to observed facts or current rules |
-| Current authoritative source/rule evidence | The exact rule or field actually defined by a versioned attributable source | Scope limited to what that source establishes; cannot substitute for request acceptance |
+| Current controlled-actor state | Decision-time fields and private inventory returned for that authenticated actor | Does not describe other players' private inventories; bind account, side, turn and time |
+| Server action outcome | Acceptance/rejection of one exact request; correlated state/logs show transition | Does not enumerate every legal action or define all mechanics |
+| Current spectator observation | Public roster, visible events/logs and match state | Does not expose participant private inventory or spectator action authority |
+| Historical observational corpus | Historical events, edge cases, schema coverage and version differences | Not automatically current rules, complete kit inventory, action legality or future probability |
+| Engine/model reconstruction | Reproducible behavior of a pinned implementation | Proves that implementation's behavior, not current game truth |
+| Synthetic assumptions | Stress tests, sensitivity and plumbing experiments | Never silently promoted to observed facts |
+| Attributable current source/rule | Exact behavior/rule defined by a versioned source | Limited to what that source establishes; does not prove server acceptance |
 
-These are source classes, not an ordinal ranking where any one source answers every question. For example, a server acceptance response establishes that request's acceptance, while a current controlled-actor payload establishes that actor's returned inventory; neither alone supplies the whole game ruleset.
+## Required provenance
 
-## Required provenance fields
+Bind, where available: source/archive hash; shard/file/line or response identity; build/version and capture time; match/turn/actor/side/viewer perspective; cursor/sequence and interval completeness; parser/schema/transformation versions; raw vs structured vs derived provenance; and absent/null/empty/zero/false/malformed/stale/not-emitted disposition.
 
-Where available, bind observations to:
-- archive/source hash and shard/file/line or response identity;
-- game/build version and capture time;
-- match, turn, actor, side, viewer role and spectator/player perspective;
-- event cursor/sequence and whether the interval is complete;
-- parser, schema and transformation version;
-- raw vs structured vs derived/model provenance;
-- unknown/absent/null/empty/zero/false/malformed/stale/not-emitted disposition.
+A field named `derived` is not an independent observation of the underlying mechanic. Frequency is not legality or probability. Not observed is not the same as absent or impossible.
 
-A log field named `derived` or a reconstructed model value is not an independent observation of the underlying mechanic. Frequency is not a legality rule or a probability distribution. Not observed is not the same as absent or impossible.
+## Existing Parquet corpus
 
-## Historical PvP corpus
+The immutable source archive `ezyZip.zip` is pinned at SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`. Corrected conversion [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681) verified 20/20 CRCs and parsed 7,581,330 valid rows with zero blank/malformed lines. Family totals: logs 7,016,751; matches 29,756; turns 492,520; raw 42,296; misc 7. Every Parquet row passed source-lineage verification in [#47826188036](https://github.com/AEG-1/veyra-model/actions/runs/47826188036).
 
-The ~502 MB compressed / ~10 GB expanded historical development archive is available from the public [dataset release asset](https://github.com/AEG-1/veyra-model/releases/download/dataset/ezyZip.zip), pinned at SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`. Workflow [#47737119808](https://github.com/AEG-1/veyra-model/actions/runs/47737119808) verified source identity, CRC-checked all 20 members and parsed 7,581,330 nonblank lines. Family/schema acceptance failed because all rows were classified as `misc`. The 1,280-row outer-envelope sample is diagnostic, not population-wide acceptance. Phase 2 remains deferred; do not publish or rely on the diagnostic Parquet output.
+The existing Parquet bundle is Actions artifact `16062205690` and is the input to current family analysis. Match/log analysis continues in [PR #248](https://github.com/AEG-1/veyra-model/pull/248); turns/raw/misc analysis continues in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252). These are shared work threads, not exclusive ownership. Current primary accountability and availability are in [the live dispatch queue](https://github.com/AEG-1/veyra-model/issues/148); any contributor may help, review or take over. Do not reconvert unchanged data.
 
-The sample is predominantly spectator view. The 7,588 empty spectator `me.skills` arrays are expected private-inventory hiding, not a missing controlled-player read. The attacking-side team leader can set autoplay through the client; a spectator cannot. The 2,478 sampled true autoplay values do not demonstrate spectator capability. Current client AI-defense/timeout-cycle handling already exists and should be preserved/baselined rather than made dependent on autoplay.
+The older run #47737119808 remains historical diagnostic only; its earlier converter incorrectly classified rows as `misc`. It is superseded by v1.0.3 conversion #47816824681.
+
+Privacy scan [#47885025626](https://github.com/AEG-1/veyra-model/actions/runs/47885025626) completed and produced sanitized receipt `16092340933`. It reports personal-data-like and participant/identifier-field patterns and does not authorize raw Parquet publication. This restricts publication, not aggregate-only internal research. No privacy clearance is claimed.
 
 ## Evaluation rules
 
-1. Start with compatibility and runtime baselines. State the exact scope and denominator.
-2. Separate compatibility, field observability, request acceptance, decision quality, tactical outcomes, match outcomes and operational readiness.
-3. Historical human actions/winners are behavior observations, not optimal-action labels.
+1. State exact scope, denominator and baseline.
+2. Separate compatibility, observability, server acceptance, decision quality, tactical outcomes and operational readiness.
+3. Historical human choices/winners are behavior observations, not optimal-action labels.
 4. Keep synthetic simulator results separate from observed-game results.
-5. Establish pilot variance and intended decision risk before setting confirmatory sample sizes, subgroup floors, metrics and confidence bounds.
-6. Preregister confirmatory protocols before inspecting confirmatory outcomes. Do not relax thresholds after observing results.
-7. Use independent splits/holdouts only where they correspond to a defined product question and protect against actor/match/root ancestry leakage.
-8. A narrow pass is scoped to that action family/mode/runtime; it does not qualify the entire Engine.
+5. Establish pilot variance and intended risk before confirmatory metrics/sample sizes.
+6. Preregister confirmatory protocols before inspecting confirmatory outcomes.
+7. Prevent actor/match/root ancestry leakage in independent splits.
+8. A narrow result applies only to the demonstrated family/mode/runtime; it does not qualify the entire Engine.
 
 ## Current status
 
-- No successor evaluation thresholds have been approved.
-- No WPR fitting/calibration or final model qualification is authorized in the current rebaseline.
-- Old Plan 06 receipts keep their original historical definitions and cannot be relabeled as Plan 07 passes.
-- The current client source/build is not available in the repository; modeled adapter contracts are not live-client verification.
-- Production action submission and activation remain disabled.
+- Data dissection, current-client capture and parallel Actions orchestration run independently.
+- No successor evaluation thresholds, WPR fitting/calibration or model qualification are claimed.
+- Old Plan 06 receipts keep their historical definitions.
+- Live gameplay action submission and production activation remain separate runtime/release decisions.

@@ -1,6 +1,6 @@
 # Modular Engine and client-build architecture
 
-This document inventories the existing repository build outputs. It does not decide the final product surface; that decision belongs to the Plan 07 product charter and observability audit.
+This document inventories the existing repository build outputs. The approved product is an installable browser userscript backed by the maintained modular Engine; the headless runtime remains a research/evaluation tool.
 
 ## Layout
 
@@ -29,7 +29,7 @@ Sizes are tied to the recorded build manifest and can change when the source cha
 - R508 is a historical cumulative Engine/model baseline, not verified current game rules.
 - The supplied client has role-aware autoplay control and AI-defense/timeout-cycle handling per owner confirmation; this existing capability should be baselined, not reimplemented by default.
 - A same-response player-side state describes that current controlled actor. It cannot reveal hidden participant inventories to a spectator or to another actor.
-- Browser decision library, headless research runtime and the complete user-facing client are different artifacts. The final product composition remains to be chosen.
+- Browser decision library, headless research runtime and the complete user-facing client are different artifacts. The approved product is the installable browser userscript; headless remains a development/evaluation tool.
 - Research/evaluation code and deployable decision code should remain separable where it improves safety and maintainability.
 - Build outputs in `dist/` are generated and must never be edited by hand.
 

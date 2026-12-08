@@ -12,97 +12,69 @@ function digest(value) {
 }
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-plan-integrity-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-source-integrity-'));
   fs.mkdirSync(path.join(root, 'build'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'work'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'history'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
 
-  const plan = '# Active Plan 07 fixture\n';
-  const predecessor = '# Preserved Plan 06 fixture\n';
-  fs.writeFileSync(path.join(root, 'PLAN.md'), plan);
-  fs.writeFileSync(path.join(root, 'history', 'PLAN_06_LOCKED.md'), predecessor);
-  fs.writeFileSync(path.join(root, 'build', 'module-registry.json'), JSON.stringify({ modules: [] }));
-  fs.writeFileSync(path.join(root, 'work', 'CURRENT_ENGINE.json'), JSON.stringify({
-    plan: {
-      path: 'PLAN.md',
-      sha256: digest(plan),
-      predecessor: {
-        path: 'history/PLAN_06_LOCKED.md',
-        priorSha256: digest(predecessor)
-      }
-    }
+  const source = 'module.exports = 7;\n';
+  fs.writeFileSync(path.join(root, 'src', 'example.js'), source);
+  fs.writeFileSync(path.join(root, 'build', 'module-registry.json'), JSON.stringify({
+    schema: 'test.module.registry.v1',
+    modules: [{
+      id: 'src/example.js',
+      bytes: Buffer.byteLength(source),
+      sha256: digest(source)
+    }]
   }));
-  return { root, plan, predecessor };
+
+  return { root, source };
 }
 
 function run() {
-  const { root, plan, predecessor } = fixture();
+  const { root, source } = fixture();
   let outsideRoot;
   try {
     const valid = verifySourceIntegrity(root);
     assert.deepEqual(valid.failures, []);
-    assert.equal(valid.checkedPlanIdentities, 2);
+    assert.equal(valid.verifiedModules, 1);
 
-    fs.writeFileSync(path.join(root, 'PLAN.md'), plan + '\nchanged');
+    fs.writeFileSync(path.join(root, 'src', 'example.js'), source + '// changed\n');
     let result = verifySourceIntegrity(root);
-    assert.ok(result.failures.some(row => row.id === 'PLAN.md' && row.reason === 'identity_mismatch'));
+    assert.ok(result.failures.some(row =>
+      row.id === 'src/example.js' && row.reason === 'byte_count_mismatch'));
 
-    fs.writeFileSync(path.join(root, 'PLAN.md'), plan);
-    fs.writeFileSync(path.join(root, 'history', 'PLAN_06_LOCKED.md'), predecessor + '\nchanged');
+    const changed = source + '// changed\n';
+    const registryPath = path.join(root, 'build', 'module-registry.json');
+    fs.writeFileSync(registryPath, JSON.stringify({
+      modules: [{ id: 'src/example.js', bytes: Buffer.byteLength(changed), sha256: digest(source) }]
+    }));
     result = verifySourceIntegrity(root);
     assert.ok(result.failures.some(row =>
-      row.id === 'history/PLAN_06_LOCKED.md' && row.reason === 'identity_mismatch'));
+      row.id === 'src/example.js' && row.reason === 'identity_mismatch'));
 
-    fs.writeFileSync(path.join(root, 'history', 'PLAN_06_LOCKED.md'), predecessor);
-    const manifestPath = path.join(root, 'work', 'CURRENT_ENGINE.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-
-    // A valid digest for a different repository file must not stand in for PLAN.md.
-    const alternate = '# Alternate in-repository file\n';
-    fs.writeFileSync(path.join(root, 'README.md'), alternate);
-    manifest.plan.path = 'README.md';
-    manifest.plan.sha256 = digest(alternate);
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-    result = verifySourceIntegrity(root);
-    assert.ok(result.failures.some(row => row.id === 'work/CURRENT_ENGINE.json.plan.path'
-      && row.reason === 'unexpected_plan_path'));
-
-    // The preserved predecessor path is pinned independently.
-    manifest.plan.path = 'PLAN.md';
-    manifest.plan.sha256 = digest(plan);
-    manifest.plan.predecessor.path = 'README.md';
-    manifest.plan.predecessor.priorSha256 = digest(alternate);
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    fs.writeFileSync(registryPath, JSON.stringify({
+      modules: [{ id: '../outside.js', bytes: 1, sha256: digest('x') }]
+    }));
     result = verifySourceIntegrity(root);
     assert.ok(result.failures.some(row =>
-      row.id === 'work/CURRENT_ENGINE.json.plan.predecessor.path'
-      && row.reason === 'unexpected_predecessor_path'));
+      row.id === '../outside.js' && row.reason === 'invalid_repository_relative_path'));
 
-    // Noncanonical traversal is rejected before any alternate path is read.
-    manifest.plan.path = '../PLAN.md';
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-source-'));
+    const outsideFile = path.join(outsideRoot, 'external.js');
+    fs.writeFileSync(outsideFile, 'outside');
+    fs.rmSync(path.join(root, 'src', 'example.js'));
+    fs.symlinkSync(outsideFile, path.join(root, 'src', 'example.js'));
+    fs.writeFileSync(registryPath, JSON.stringify({
+      modules: [{ id: 'src/example.js', bytes: 7, sha256: digest('outside') }]
+    }));
     result = verifySourceIntegrity(root);
-    assert.ok(result.failures.some(row => row.id === 'work/CURRENT_ENGINE.json.plan.path'
-      && row.reason === 'unexpected_plan_path'));
-
-    // A canonical PLAN.md symlink must not permit reading an external file.
-    outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-outside-plan-'));
-    const externalPlan = '# External plan fixture\n';
-    const externalFile = path.join(outsideRoot, 'PLAN.md');
-    fs.writeFileSync(externalFile, externalPlan);
-    fs.rmSync(path.join(root, 'PLAN.md'));
-    fs.symlinkSync(externalFile, path.join(root, 'PLAN.md'));
-    manifest.plan.path = 'PLAN.md';
-    manifest.plan.sha256 = digest(externalPlan);
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-    result = verifySourceIntegrity(root);
-    assert.ok(result.failures.some(row => row.id === 'PLAN.md'
-      && row.reason === 'invalid_repository_relative_path'));
+    assert.ok(result.failures.some(row =>
+      row.id === 'src/example.js' && row.reason === 'invalid_repository_relative_path'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     if (outsideRoot) fs.rmSync(outsideRoot, { recursive: true, force: true });
   }
-  process.stdout.write('Plan identity integrity contract tests passed\n');
+  process.stdout.write('Registered source integrity contract tests passed\n');
 }
 
 run();

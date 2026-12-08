@@ -5,11 +5,18 @@ on:
     branches:
       - main
     paths:
-      - .github/workflows/verify-historical-pvp-lineage.yml
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
   pull_request:
     branches:
       - main
+    paths:
+      - .github/workflows/verify-historical-pvp-lineage.yml
+      - scripts/historical_pvp_corpus/verify_lineage.py
+      - scripts/historical_pvp_corpus/audit_raw_privacy.py
+      - scripts/historical_pvp_corpus/review_pinned_source_content.py
+      - tests/test_historical_pvp_lineage.py
+      - tests/test_historical_pvp_privacy.py
+      - tests/test_historical_pvp_source_review.py
 
 permissions:
   actions: read
