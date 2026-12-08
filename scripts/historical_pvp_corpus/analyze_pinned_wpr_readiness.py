@@ -77,6 +77,29 @@ def outcome_value_category(row: dict[str, Any], key: str) -> str:
     return "other_or_malformed"
 
 
+def summary_outcome_category(row: dict[str, Any], key: str) -> str:
+    """Sanitize summary values without claiming a meaning-to-side mapping."""
+    category = outcome_value_category(row, key)
+    if category == "ally":
+        return "ally_token_unmapped"
+    if category == "enemy":
+        return "enemy_token_unmapped"
+    if category == "draw":
+        return "draw_token_unmapped"
+    if category == "other_string":
+        normalized = str(row.get(key, "")).strip().casefold()
+        if normalized in {"unknown", "unavailable", "unspecified", "n/a", "na"}:
+            return "unknown_token"
+        if normalized in {"win", "won", "victory", "victorious"}:
+            return "generic_win_word_unmapped"
+        if normalized in {"loss", "lose", "lost", "defeat", "defeated"}:
+            return "generic_loss_word_unmapped"
+        return "other_string_redacted"
+    if category == "other_or_malformed":
+        return "malformed_or_unhandled_type"
+    return category
+
+
 def field_state(row: dict[str, Any], key: str) -> str:
     if key not in row:
         return "missing"
@@ -189,6 +212,11 @@ def audit_records(match_records: Iterable[dict[str, Any]],
     summary_rows: Counter[str] = Counter()
     summary_states: Counter[str] = Counter()
     summary_modes: dict[str, set[str]] = defaultdict(set)
+    summary_result_categories: Counter[str] = Counter()
+    summary_winner_categories: Counter[str] = Counter()
+    summary_outcome_categories_by_match: dict[str, dict[str, set[str]]] = defaultdict(
+        lambda: {"result": set(), "winner": set()}
+    )
 
     for record in match_records:
         c["match_summary_rows"] += 1
@@ -196,6 +224,12 @@ def audit_records(match_records: Iterable[dict[str, Any]],
         if d is None:
             c["match_summary_invalid_data_rows"] += 1
             continue
+        result_category = summary_outcome_category(d, "result")
+        winner_category = summary_outcome_category(d, "winner")
+        summary_result_categories[result_category] += 1
+        summary_winner_categories[winner_category] += 1
+        for field in ("result", "winner", "ended", "lastTurnNo"):
+            summary_states[field + "_" + field_state(d, field)] += 1
         mid = key_of(d.get("matchId"))
         if mid is None:
             c["match_summary_missing_match_key_rows"] += 1
@@ -204,9 +238,19 @@ def audit_records(match_records: Iterable[dict[str, Any]],
         mode = d.get("mode")
         modes[mid].add(mode if isinstance(mode, str) and mode in MODES else "other_or_missing")
         summary_modes[mid].add(mode if isinstance(mode, str) and mode in MODES else "other_or_missing")
-        for field in ("result", "winner", "ended", "lastTurnNo"):
-            summary_states[field + "_" + field_state(d, field)] += 1
+        summary_outcome_categories_by_match[mid]["result"].add(result_category)
+        summary_outcome_categories_by_match[mid]["winner"].add(winner_category)
     c["match_summary_duplicate_match_key_rows"] = sum(n - 1 for n in summary_rows.values() if n > 1)
+    summary_result_conflict_keys = sum(
+        len(values["result"]) > 1 for values in summary_outcome_categories_by_match.values()
+    )
+    summary_winner_conflict_keys = sum(
+        len(values["winner"]) > 1 for values in summary_outcome_categories_by_match.values()
+    )
+    summary_any_outcome_conflict_keys = sum(
+        len(values["result"]) > 1 or len(values["winner"]) > 1
+        for values in summary_outcome_categories_by_match.values()
+    )
 
     terminal: dict[str, set[str]] = defaultdict(set)
     invalid_terminal: set[str] = set()
@@ -474,6 +518,30 @@ def audit_records(match_records: Iterable[dict[str, Any]],
         "label_side_candidate_rows": {"ally": row_labels["ally"], "enemy": row_labels["enemy"]},
         "feature_complete_match_mode_counts": dict(sorted(mode_counts.items())),
         "match_summary_outcome_field_states": dict(sorted(summary_states.items())),
+        "match_summary_outcome_categories": {
+            "result": dict(sorted(summary_result_categories.items())),
+            "winner": dict(sorted(summary_winner_categories.items())),
+        },
+        "match_summary_duplicate_outcome_conflicts": {
+            "duplicate_match_keys": sum(n > 1 for n in summary_rows.values()),
+            "keys_with_conflicting_result_categories": summary_result_conflict_keys,
+            "keys_with_conflicting_winner_categories": summary_winner_conflict_keys,
+            "keys_with_any_outcome_category_conflict": summary_any_outcome_conflict_keys,
+            "scope": "category_level_only; distinct values inside redacted buckets are intentionally not compared",
+        },
+        "summary_to_raw_winner_mapping": {
+            "status": "not_established",
+            "reason": "No source-verified semantic mapping links match-summary result/winner to raw terminal winner_side; nonempty strings and field names do not establish side meaning.",
+        },
+        "cross_family_consistency": {
+            "status": "not_established",
+            "summary_and_valid_terminal_raw_matches_available": len(summary_ids & set(valid_labels)),
+            "compared_matches": 0,
+            "agree": None,
+            "disagree": None,
+            "unmappable_matches": len(summary_ids & set(valid_labels)),
+            "reason": "No source-verified match-summary result/winner mapping is available for comparison with raw terminal winner_side.",
+        },
         "match_summary_mode_categories": {
             "unique_match_ids_by_mode_state": {
                 key: sum(key in states for states in summary_modes.values())
@@ -581,6 +649,16 @@ def render_markdown(result: dict[str, Any]) -> str:
               f"- Labelled matches by terminal side: ally {result['labelled_match_side_counts']['ally']:,}, enemy {result['labelled_match_side_counts']['enemy']:,}.",
               f"- All terminal-label prevalence: ally {result['labelled_match_natural_prevalence']['ally']}, enemy {result['labelled_match_natural_prevalence']['enemy']} (denominator {result['labelled_match_natural_prevalence']['labelled_match_denominator']:,}).",
               f"- Preterminal feature-cohort prevalence: ally {result['preterminal_feature_labelled_match_natural_prevalence']['ally']}, enemy {result['preterminal_feature_labelled_match_natural_prevalence']['enemy']} (denominator {result['preterminal_feature_labelled_match_natural_prevalence']['labelled_feature_match_denominator']:,})."]
+    lines += ["", "## Match-summary result/winner categories and cross-family semantics", ""]
+    lines.append("- Result categories: " + json.dumps(result["match_summary_outcome_categories"]["result"], sort_keys=True))
+    lines.append("- Winner categories: " + json.dumps(result["match_summary_outcome_categories"]["winner"], sort_keys=True))
+    for key, value in result["match_summary_duplicate_outcome_conflicts"].items():
+        lines.append("- Summary duplicate " + key.replace("_", " ") + ": " + str(value))
+    lines.append("- Summary-to-raw winner mapping: " + result["summary_to_raw_winner_mapping"]["status"])
+    lines.append("- Summary-to-raw mapping reason: " + result["summary_to_raw_winner_mapping"]["reason"])
+    lines.append("- Cross-family consistency: " + result["cross_family_consistency"]["status"])
+    lines.append("- Cross-family matches available but not compared: " + str(result["cross_family_consistency"]["unmappable_matches"]))
+    lines.append("- Cross-family reason: " + result["cross_family_consistency"]["reason"])
     for key in (
         "terminal_missing_or_unknown_winner_side_rows", "terminal_missing_or_unknown_season_winner_side_rows",
         "terminal_winner_field_conflict_rows", "matches_with_conflicting_terminal_winner_sides",
