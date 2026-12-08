@@ -518,6 +518,35 @@ async function main() {
   assert.equal(unknownClear.reconciliationBlocked, false);
   assert.equal(ledger.blockStatus('7001', 5), null);
 
+  // The exported transport can be called without the polling shell. Its
+  // duplicate gate must therefore reconcile earlier outcomes itself rather
+  // than treating a different turn number as sufficient evidence.
+  const directSubmissionLedger = R459.createSubmissionLedgerR459();
+  directSubmissionLedger.markUnknown('7001', 4, 12);
+  assert.equal(directSubmissionLedger.blockStatus('7001', 5), 'reconciliation_blocked',
+    'turn advancement without exact reconciliation evidence must not permit a direct submit');
+  assert.equal(directSubmissionLedger.blockStatus('7001', 5, {
+    ...completeReconciliationEvidence, matchId: '7002'
+  }), 'reconciliation_blocked', 'cross-match state cannot clear a previous outcome');
+  assert.equal(directSubmissionLedger.blockStatus('7001', 5, {
+    ...completeReconciliationEvidence, cursor: { ...completeReconciliationEvidence.cursor, sinceLogId: 11 }
+  }), 'reconciliation_blocked', 'a different response cursor cannot clear a previous outcome');
+  assert.equal(directSubmissionLedger.blockStatus('7001', 5, {
+    ...completeReconciliationEvidence, cursor: { ...completeReconciliationEvidence.cursor, status: 'response_batch_has_cursor_gaps' }
+  }), 'reconciliation_blocked', 'gapped response logs cannot clear a previous outcome');
+  assert.equal(directSubmissionLedger.blockStatus('7001', 5, completeReconciliationEvidence), null,
+    'the exact same-match contiguous response cursor is required to unlock a later turn');
+
+  const staleTurnLedger = R459.createSubmissionLedgerR459();
+  staleTurnLedger.markUnknown('7001', 5, 12);
+  assert.equal(staleTurnLedger.blockStatus('7001', 4, completeReconciliationEvidence), 'reconciliation_blocked',
+    'an older turn snapshot cannot be mistaken for a turn advance');
+
+  const unknownCursorLedger = R459.createSubmissionLedgerR459();
+  unknownCursorLedger.markUnknown('7001', 4);
+  assert.equal(unknownCursorLedger.blockStatus('7001', 5, completeReconciliationEvidence), 'reconciliation_blocked',
+    'a missing original cursor cannot be replaced by a later arbitrary cursor');
+
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
   const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
