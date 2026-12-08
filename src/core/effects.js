@@ -465,11 +465,21 @@ function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierCom
     poisonReduced: poisoned, miracleThreadReduced };
 }
 
-function addPoison(target, turns = 3) { assertRealCombatantTarget(target, 'Poison'); target.poisonTurns = Math.max(Number(target.poisonTurns) || 0, turns); }
+function addPoison(target, turns = 3) {
+  assertRealCombatantTarget(target, 'Poison');
+  if (!Number.isInteger(turns) || turns < 1) {
+    throw new TypeError('Poison duration must be a positive integer number of owner turns');
+  }
+  target.poisonTurns = Math.max(Number(target.poisonTurns) || 0, turns);
+}
 function addBleed(target, stacks = 1, turns = 2) {
   assertRealCombatantTarget(target, 'Bleed');
   if (!Number.isInteger(stacks) || stacks < 1) throw new TypeError('Bleed stacks must be a positive integer');
-  target.bleedStacks = clamp(target.bleedStacks + stacks, 0, 3); target.bleedTurns = Math.max(target.bleedTurns, turns);
+  if (!Number.isInteger(turns) || turns < 1) {
+    throw new TypeError('Bleed duration must be a positive integer number of owner turns');
+  }
+  target.bleedStacks = clamp(target.bleedStacks + stacks, 0, 3);
+  target.bleedTurns = Math.max(target.bleedTurns, turns);
 }
 function addBurn(target, turns) {
   assertRealCombatantTarget(target, 'Burn');
