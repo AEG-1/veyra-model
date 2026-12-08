@@ -673,7 +673,6 @@ async function main() {
   }), 14,
   'a shadow-only result without a submitted outcome can advance to the observed response cursor');
 
-  const autoPlayerSource = R245.createGameClientAutoPlayerResearch245.toString();
   assert.ok(autoPlayerSource.includes('resolveGameClientAutoPlayerCursorResearch245'),
     'the polling shell must use the cursor policy helper for submitted outcomes and ledger reconciliation');
 
