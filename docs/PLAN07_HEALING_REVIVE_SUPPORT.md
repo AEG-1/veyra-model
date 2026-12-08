@@ -4,6 +4,8 @@
 
 ## Pinned source accounting
 
+The sanitized JSON receipt can be regenerated from the existing coverage ZIP with `python scripts/historical_pvp_corpus/summarize_healing_revive_crosswalk.py --coverage-archive PATH_TO_COVERAGE_ZIP --output healing-revive-crosswalk.json`. The builder verifies the pinned source archive, manifest, parser, coverage report and ZIP digests before emitting only field/path counts and value-state classes.
+
 This slice reuses sanitized coverage artifact 16062205698 from source run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681), parser v1.0.3. The source archive SHA-256 is 0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053; coverage manifest SHA-256 is 4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72. No Parquet row was re-read or reconverted. No raw formula values, participant names, identifiers or source text are published.
 
 Parent-row presence, scalar occurrences and nested raw-event occurrences are different denominators. Standalone combat logs have 7,016,751 rows; raw snapshots have 42,296 parent rows, partitioned into 56 player-context and 42,240 spectator-context snapshots. Standalone log values below are sanitized numeric zero/nonzero categories only; nonzero does not imply positive or expose a magnitude. Raw parent rows and nested event occurrence counts are not added together, and raw value-state marginals are not substituted for the nested event denominator.
