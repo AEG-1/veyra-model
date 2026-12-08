@@ -16,8 +16,6 @@ from typing import Any, Iterable, Iterator
 SOURCE_RUN_ID = 47816824681
 COVERAGE_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
 SOURCE_ARCHIVE_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053"
-RAW_PARQUET_SHA256 = "766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c"
-RAW_PARQUET_BYTES = 25_628_590
 RAW_ROWS = 42_296
 EXPECTED_CONTEXT_ROWS = {"player": 56, "spectator": 42_240}
 SIDE_LABELS = {"ally", "enemy", "spectator"}
@@ -37,7 +35,6 @@ EXPECTED_STATES = {
         "side": {"string:nonempty_string": 42_240},
     },
 }
-EXPECTED_OVERALL_SIDE_COUNTS = {"ally": 1, "enemy": 55, "spectator": 42_240}
 
 
 def _required_mapping(value: Any, label: str) -> dict[str, Any]:
@@ -137,11 +134,14 @@ def validate_summary_against_coverage(
             if context.get("field_path_row_presence", {}).get(path) != expected_rows:
                 raise ValueError(f"coverage presence mismatch for {perspective}.{field}")
 
-    observed_sides: Counter[str] = Counter()
+    # The pinned coverage receipt establishes that side is a nonempty string,
+    # not its value distribution. Reconcile only per-perspective row totals;
+    # never assert an unsupported side histogram.
+    side_rows_by_context: Counter[str] = Counter()
     for row in summary["byPerspectiveAndSide"]:
-        observed_sides[row["viewerSide"]] += row["snapshots"]
-    if dict(observed_sides) != EXPECTED_OVERALL_SIDE_COUNTS:
-        raise ValueError("viewer side totals mismatch pinned perspective receipt")
+        side_rows_by_context[row["perspective"]] += row["snapshots"]
+    if dict(side_rows_by_context) != EXPECTED_CONTEXT_ROWS:
+        raise ValueError("viewer-side perspective totals mismatch raw denominators")
 
     # Recompute the three permission marginals from the joint table. This is the
     # critical integrity check: the tuples must reconstruct the published
@@ -192,14 +192,20 @@ def _load_pinned_manifest(coverage_dir: Path) -> tuple[dict[str, Any], Path]:
         raise ValueError("unexpected pinned parser version")
     if manifest.get("archive", {}).get("sha256") != SOURCE_ARCHIVE_SHA256:
         raise ValueError("source archive identity mismatch")
-    raw_meta = manifest.get("parquet", {}).get("raw", {})
+    parquet = _required_mapping(manifest.get("parquet"), "Parquet inventory")
+    raw_meta = _required_mapping(parquet.get("raw"), "raw Parquet descriptor")
+    digest = raw_meta.get("sha256")
+    byte_count = raw_meta.get("bytes")
     if (
         raw_meta.get("path") != "raw.parquet"
         or raw_meta.get("rows") != RAW_ROWS
-        or raw_meta.get("bytes") != RAW_PARQUET_BYTES
-        or raw_meta.get("sha256") != RAW_PARQUET_SHA256
+        or type(byte_count) is not int
+        or byte_count <= 0
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
     ):
-        raise ValueError("pinned raw Parquet identity mismatch")
+        raise ValueError("pinned raw Parquet identity metadata is invalid")
     return manifest, manifest_path
 
 
@@ -232,10 +238,11 @@ def _iter_raw_records(raw_path: Path) -> Iterator[dict[str, Any]]:
 
 def build_report(source_dir: Path, coverage_dir: Path) -> dict[str, Any]:
     manifest, _ = _load_pinned_manifest(coverage_dir)
+    raw_meta = manifest["parquet"]["raw"]
     raw_path = _find_single(source_dir, "raw.parquet")
-    if raw_path.stat().st_size != RAW_PARQUET_BYTES:
+    if raw_path.stat().st_size != raw_meta["bytes"]:
         raise ValueError("raw Parquet byte size mismatch")
-    if _sha256_file(raw_path) != RAW_PARQUET_SHA256:
+    if _sha256_file(raw_path) != raw_meta["sha256"]:
         raise ValueError("raw Parquet digest mismatch")
 
     summary = summarize_records(_iter_raw_records(raw_path))
@@ -246,8 +253,8 @@ def build_report(source_dir: Path, coverage_dir: Path) -> dict[str, Any]:
             "workflowRunId": SOURCE_RUN_ID,
             "coverageManifestSha256": COVERAGE_MANIFEST_SHA256,
             "sourceArchiveSha256": SOURCE_ARCHIVE_SHA256,
-            "rawParquetSha256": RAW_PARQUET_SHA256,
-            "rawParquetBytes": RAW_PARQUET_BYTES,
+            "rawParquetSha256": raw_meta["sha256"],
+            "rawParquetBytes": raw_meta["bytes"],
             "rawSnapshotRows": RAW_ROWS,
         },
         "denominators": {
