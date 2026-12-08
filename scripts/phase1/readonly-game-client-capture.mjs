@@ -638,6 +638,8 @@ export function validateWorkflowGate(workflowText) {
   const lines = text.split('\n');
   const pushIndex = lines.indexOf('  push:');
   const dispatchIndex = lines.indexOf('  workflow_dispatch:');
+  const pullRequestIndex = lines.indexOf('  pull_request:');
+  const pushBlockEndIndex = pullRequestIndex >= 0 ? pullRequestIndex : dispatchIndex;
   const expectedPushBlock = [
     '  push:',
     '    branches: [main]',
@@ -645,8 +647,8 @@ export function validateWorkflowGate(workflowText) {
     '      - .github/workflows/phase1-readonly-client-capture.yml',
     '      - scripts/phase1/readonly-game-client-capture.mjs'
   ];
-  const actualPushBlock = pushIndex >= 0 && dispatchIndex > pushIndex
-    ? lines.slice(pushIndex, dispatchIndex)
+  const actualPushBlock = pushIndex >= 0 && pushBlockEndIndex > pushIndex
+    ? lines.slice(pushIndex, pushBlockEndIndex)
     : [];
   const automaticPushRestricted = actualPushBlock.length === expectedPushBlock.length &&
     actualPushBlock.every((line, index) => line === expectedPushBlock[index]);
@@ -672,7 +674,6 @@ export function validateWorkflowGate(workflowText) {
   const expectedAuthorizedMainGate =
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
   const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
-  const pullRequestIndex = lines.indexOf('  pull_request:');
   const pullRequestBlock = pullRequestIndex >= 0 && dispatchIndex > pullRequestIndex
     ? lines.slice(pullRequestIndex, dispatchIndex)
     : [];
