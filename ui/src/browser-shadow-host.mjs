@@ -152,7 +152,7 @@ function normalizeStartContext(value) {
   // read-only transport and its one-route allowlist.
   for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider']) {
     if (Object.prototype.hasOwnProperty.call(context, forbidden)) {
-      fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED', forbidden + ' cannot override the host transport boundary', { field: forbidden });
+      fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED', forbidden + ' cannot override the host-owned transport or legality boundary', { field: forbidden });
     }
   }
   return Object.freeze({
