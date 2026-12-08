@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `22651639ed55e6bb5fc02db16c5af04e5dde0d09`  
+**Snapshot base:** `main` at `d706327540cc02f25b46baa281de0b78c5110e48`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -32,7 +32,9 @@
 - [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
 - [PR #286](https://github.com/AEG-1/veyra-model/pull/286) integrated the R244 roster-effects field-state correction as `22651639ed55e6bb5fc02db16c5af04e5dde0d09`: missing, explicit null, empty array, nonempty array and malformed top-level wire types are now distinct additive observations. The existing display projection and Engine effect semantics are unchanged.
 - [PR #287](https://github.com/AEG-1/veyra-model/pull/287) integrated the historical turn-FX, raw roster-effect/badge, match-badge and nested event-context crosswalk as `436a57a57c7a1ba8f4602847322d7d0400b3458c`. Its row/occurrence denominators remain separate; no historical effect identity, actor join, expiry clock or Engine parity is inferred.
-- Exact-head Engine validation [#47996736340](https://github.com/AEG-1/veyra-model/actions/runs/47996736340) passed source integrity, deterministic builds, generated-output checksum/syntax, full smoke/equivalence and fail-closed release validation for the R244 field-state increment. The maintained source and generated-output pins now match the checked-in artifacts.
+- [PR #296](https://github.com/AEG-1/veyra-model/pull/296) integrated the submission-ledger reconciliation guard as `53e4beb49c9e8c7c61ad9c2af74c965678a5037f`: the ledger itself requires a strictly later same-match state and exact contiguous cursor evidence before any direct submit can advance past an accepted/rejected/unknown outcome. Exact Engine validation passed the applicable checks; no live POST was used.
+- [PR #297](https://github.com/AEG-1/veyra-model/pull/297) integrated the 31-path damage-resolution/critical/shield support crosswalk as `4b4f0abf550333271b74faf387a08cbe76a8260b`. It distinguishes calculator inputs, stage observations, critical probability vs trigger outcomes, and post-calculator effects; no source parity or event linkage is inferred.
+- [PR #300](https://github.com/AEG-1/veyra-model/pull/300) integrated ten post-multiplier target/self stage paths in current R246 observations. Five target-side paths and two retaliation-side paths have named model-stage analogues; three self-side fields remain unsupported. All ten stay separately present in raw observations, with no historical numeric parity claim.
 
 ### Current-client capture boundary
 
