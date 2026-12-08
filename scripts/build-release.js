@@ -87,19 +87,52 @@ function hasSanitizedStateShapes(evidence) {
     && response.shape.some(path => /(?:^|[.$])(?:match|me|turn|teams|new_logs|last_log_id)(?:[.:[\]]|$)/i.test(path)));
 }
 
-function hasApprovedReadOnlySecuritySummary(summary) {
+const READ_ONLY_SECURITY_COUNTERS = Object.freeze([
+  'requestsObserved',
+  'preAuthLobbyGets',
+  'preAuthSignInRequestsBlocked',
+  'preAuthSignInRedirectsBlocked',
+  'preAuthNonLobbyNavigationsBlocked',
+  'otherWriteMethodsAllowed',
+  'policyDeniedRequests',
+  'crossOriginRequestsDenied',
+  'crossOriginRedirectsDenied',
+  'webSocketConnectionsBlocked',
+  'mutationOrUnknownEndpointRequestsDenied',
+  'redirectsInspected',
+  'redirectsDenied',
+  'blockedRequestCount'
+]);
+
+function hasSanitizedBlockedRequestSummary(evidence, summary) {
+  if (!Array.isArray(evidence?.blockedNonReadRequests)) return false;
+  let summarizedCount = 0;
+  for (const row of evidence.blockedNonReadRequests) {
+    if (!isRecord(row)
+        || typeof row.request !== 'string'
+        || !/^[A-Z]+ [a-z0-9_]+$/.test(row.request)
+        || !Number.isSafeInteger(row.count)
+        || row.count <= 0) return false;
+    summarizedCount += row.count;
+    if (!Number.isSafeInteger(summarizedCount)) return false;
+  }
+  return summarizedCount === summary?.blockedRequestCount;
+}
+
+function hasApprovedReadOnlySecuritySummary(summary, evidence) {
   return isRecord(summary)
+    && READ_ONLY_SECURITY_COUNTERS.every(field =>
+      Number.isSafeInteger(summary[field]) && summary[field] >= 0)
+    && summary.requestsObserved > 0
+    && summary.preAuthLobbyGets > 0
     && summary.signInPostsAllowed === 1
     && summary.signInPostAllowedAtMostOnce === true
     && summary.signInPostConsumed === true
     && summary.otherWriteMethodsAllowed === 0
     && summary.allOtherWritesBlocked === true
-    && Number.isSafeInteger(summary.crossOriginRequestsDenied)
-    && summary.crossOriginRequestsDenied >= 0
-    && Number.isSafeInteger(summary.crossOriginRedirectsDenied)
-    && summary.crossOriginRedirectsDenied >= 0
     && summary.pageNonHttpTransportApisDisabled === true
-    && summary.battlePageRequested === true;
+    && summary.battlePageRequested === true
+    && hasSanitizedBlockedRequestSummary(evidence, summary);
 }
 
 function hasEquivalentReadOnlyCaptureEvidence(evidence) {
@@ -113,7 +146,7 @@ function hasEquivalentReadOnlyCaptureEvidence(evidence) {
     && hasSuccessfulCapturePages(evidence)
     && hasExternalScriptFingerprints(evidence)
     && hasSanitizedStateShapes(evidence)
-    && hasApprovedReadOnlySecuritySummary(evidence.securitySummary)
+    && hasApprovedReadOnlySecuritySummary(evidence.securitySummary, evidence)
     && hasSafeRetainedDataFlags(evidence.retainedData);
 }
 
