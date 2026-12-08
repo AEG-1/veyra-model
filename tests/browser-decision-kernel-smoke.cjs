@@ -77,6 +77,43 @@ const featureObservation = {
     }
   }]
 };
+const livingFeatureObservation = {
+  perspective: { actorRef: 'self:1' },
+  units: [
+    { ref: 'self:1', side: 'self', public: { ...featureObservation.units[0].public, alive: true } },
+    { ref: 'self:2', side: 'self', public: { alive: false } },
+    { ref: 'opponent:1', side: 'opponent', public: { alive: true } },
+    { ref: 'opponent:2', side: 'opponent', public: { alive: false } }
+  ]
+};
+const livingFeatures = api.policy.buildFeatures(livingFeatureObservation, {
+  kind: 'attack', skill: 'Slash', target: 'opponent:1'
+});
+assert.equal(livingFeatures.ownLivingFraction, 0.5,
+  'explicit false is a known defeated unit, not an unknown life state');
+assert.equal(livingFeatures.opponentLivingFraction, 0.5,
+  'opponent living fraction counts only explicit true life states');
+
+for (const invalidAliveCase of [
+  { side: 'self', value: undefined, state: 'missing' },
+  { side: 'opponent', value: null, state: 'explicit_null' },
+  { side: 'opponent', value: 'false', state: 'malformed' },
+  { side: 'self', value: 0, state: 'malformed' }
+]) {
+  const invalidObservation = {
+    ...livingFeatureObservation,
+    units: livingFeatureObservation.units.map(unit => ({ ...unit, public: { ...unit.public } }))
+  };
+  const invalidUnit = invalidObservation.units.find(unit => unit.side === invalidAliveCase.side && unit.ref !== 'self:1');
+  if (invalidAliveCase.state === 'missing') delete invalidUnit.public.alive;
+  else invalidUnit.public.alive = invalidAliveCase.value;
+  assert.throws(() => api.policy.buildFeatures(invalidObservation, {
+    kind: 'attack', skill: 'Slash', target: 'opponent:1'
+  }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+    && error.unknownInputs.some(row => row.field === 'alive' && row.state === invalidAliveCase.state),
+    `unknown ${invalidAliveCase.state} life state must stop learned scoring`);
+}
+
 const oneTargetFeatures = api.policy.buildFeatures(featureObservation, {
   kind: 'attack', skill: 'Slash', target: 'opponent:1'
 });
