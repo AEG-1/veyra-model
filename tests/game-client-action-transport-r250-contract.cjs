@@ -235,7 +235,8 @@ async function main() {
     assert.equal(malformedUnit.effectsFieldPresent, true);
     assert.equal(malformedUnit.effectsSourceType, sourceType);
     assert.equal(malformedUnit.effectsShapeValid, false);
-    assert.equal(malformedUnit.decision, undefined);
+    assert.equal(normalizeState(malformedEffects).decision.canSubmitServerRequest, true,
+      'display-only effect shape diagnostics must not authorize or block action eligibility');
   }
 
   const emptyEffects = battlePayload();
