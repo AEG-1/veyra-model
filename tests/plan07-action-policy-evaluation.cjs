@@ -111,7 +111,7 @@ assert.equal(report.top1OptimalActionSampleCount, 3);
 assert.equal(report.pairwiseActionRankingAccuracy, 0.5);
 assert.equal(report.normalizedRegret.sampleCount, 2);
 assert.equal(report.normalizedRegret.eligibleDenominator, 2);
-assert.equal(report.normalizedRegret.excludedZeroUtilityRangeStateCount, 1);
+assert.equal(report.zeroUtilityRangeStateCount, 1);
 assert.equal(report.normalizedRegret.mean, 0.5);
 assert.equal(report.normalizedRegret.p95, 0.95);
 assert.equal(report.normalizedRegret.p99, 0.99);
@@ -146,7 +146,7 @@ assert.equal(flatReport.normalizedRegret.p99, null);
 assert.equal(flatReport.normalizedRegret.worst, null);
 assert.equal(flatReport.normalizedRegret.sampleCount, 0);
 assert.equal(flatReport.normalizedRegret.eligibleDenominator, 0);
-assert.equal(flatReport.normalizedRegret.excludedZeroUtilityRangeStateCount, 2);
+assert.equal(flatReport.zeroUtilityRangeStateCount, 2);
 assert.equal(flatReport.normalizedRegret.disposition, 'non_discriminating_all_eligible_roots_have_zero_utility_range');
 
 assert.equal(flatReport.normalizedRegret.excludedZeroUtilityRangeStateCount, 2);
