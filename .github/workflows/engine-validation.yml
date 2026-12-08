@@ -88,7 +88,7 @@ jobs:
 
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
 
-          if printf '%s\n' "$changed" | grep -Eq '^(src/|data/|build/|tests/|package\.json$|package-lock\.json$|scripts/(build-[^/]+|verify-source-integrity\.js)$|Veyra_Headless_Automator_R508\.cjs$|work/CURRENT_ENGINE\.json$|\.github/workflows/engine-validation\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(src/|ui/|data/|build/|tests/|package\.json$|package-lock\.json$|scripts/(build-[^/]+|verify-source-integrity\.js)$|Veyra_Headless_Automator_R508\.cjs$|work/CURRENT_ENGINE\.json$|\.github/workflows/engine-validation\.yml$)'; then
             echo "modular_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "modular_changed=false" >> "$GITHUB_OUTPUT"
