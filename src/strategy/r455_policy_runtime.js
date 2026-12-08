@@ -73,8 +73,23 @@ function r455RuntimeActionFeatures(observation, candidate) {
   if (actorMatches.length !== 1) {
     unknownInputs.push({ field: 'actorRef', state: actorMatches.length ? 'ambiguous_actor_reference' : 'missing_actor_reference' });
   }
-  const opponents = units.filter(unit => unit.side === 'opponent' && unit.public?.alive);
-  const own = units.filter(unit => unit.side === 'self' && unit.public?.alive);
+  // Living fractions are model inputs, not optional display hints. Every
+  // observed roster row must carry an explicit boolean life state; otherwise
+  // an omitted/null/malformed value would be silently counted as defeated.
+  units.forEach((unit, index) => {
+    const publicState = unit && typeof unit === 'object' && !Array.isArray(unit)
+      ? unit.public : null;
+    const hasAlive = publicState && typeof publicState === 'object'
+      && !Array.isArray(publicState) && Object.prototype.hasOwnProperty.call(publicState, 'alive');
+    if (!hasAlive || typeof publicState.alive !== 'boolean') {
+      const state = !hasAlive
+        ? 'missing'
+        : publicState.alive === null ? 'explicit_null' : 'malformed';
+      unknownInputs.push({ field: 'unitAlive', index, state });
+    }
+  });
+  const opponents = units.filter(unit => unit?.side === 'opponent' && unit.public?.alive === true);
+  const own = units.filter(unit => unit?.side === 'self' && unit.public?.alive === true);
   const skill = typeof candidate?.skill === 'string' ? candidate.skill : (candidate?.skill?.name || candidate?.skillName || '');
   const skillFeature = 'skill_' + slug(skill);
   if (typeof skill !== 'string' || !skill.trim()) {
