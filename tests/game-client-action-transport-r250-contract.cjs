@@ -127,6 +127,11 @@ async function main() {
       sinceLogId: missingCursor
     }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
   }
+  for (const invalidCursor of [undefined, null, '', ' ', '12x', -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
+      responseWithNewLogs, { matchId: 7001, sinceLogId: invalidCursor }
+    ), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
+  }
   assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
     payload: responseWithNewLogs,
     sinceLogId: 0
