@@ -242,6 +242,24 @@ async function main() {
     'raw input applies both current Poison and Miracle Thread reductions');
   assert.equal(loggedRawInputTarget.hp, 210);
 
+  // Both status reductions are applied once before the ordinary HP cap.
+  // Starting 5 HP below max leaves a 5-HP measured heal from a 40-point input
+  // (40 x 0.5 Poison x 0.5 Miracle Thread = 10, then capped to 5).
+  const loggedRawInputNearCapTarget = makeCombatant(
+    'logged-heal-raw-input-near-cap', 'ally', { hp: 195, maxHP: 200 }
+  );
+  loggedRawInputNearCapTarget.poisonTurns = 1;
+  loggedRawInputNearCapTarget.miracleThreadHealCut = 1;
+  const loggedRawInputNearCap = api.effects.applyLoggedHeal(loggedRawInputNearCapTarget, {
+    input: 40,
+    source: 'synthetic-raw-logged-input-near-cap'
+  });
+  assert.equal(loggedRawInputNearCap.input, 40);
+  assert.equal(loggedRawInputNearCap.healed, 5);
+  assert.equal(loggedRawInputNearCap.hpBefore, 195);
+  assert.equal(loggedRawInputNearCap.hpAfter, 200);
+  assert.equal(loggedRawInputNearCapTarget.hp, 200);
+
   // With little remaining HP, the same raw-input reductions occur once before
   // the HP cap; the result reports only the amount actually applied.
   const cappedLoggedRawInputTarget = makeCombatant('logged-heal-raw-input-capped', 'ally', {
@@ -282,6 +300,11 @@ async function main() {
     [{ healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
     [{ healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_INVALID'],
     [{ input: 20, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 0, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: null, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: undefined, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 20, healed: null }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
+    [{ input: 20, healed: undefined }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
     [{ input: 0, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
     [{ input: null, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
     [{ input: undefined, healed: 10 }, 'STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS'],
