@@ -24,7 +24,7 @@ A field named `derived` is not an independent observation of the underlying mech
 
 The immutable source archive `ezyZip.zip` is pinned at SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`. Corrected conversion [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681) verified 20/20 CRCs and parsed 7,581,330 valid rows with zero blank/malformed lines. Family totals: logs 7,016,751; matches 29,756; turns 492,520; raw 42,296; misc 7. Every Parquet row passed source-lineage verification in [#47826188036](https://github.com/AEG-1/veyra-model/actions/runs/47826188036).
 
-The existing Parquet bundle is Actions artifact `16062205690` and is the input to current family analysis. WerewuIf owns match/log analysis in [PR #248](https://github.com/AEG-1/veyra-model/pull/248); replithater owns turns/raw/misc in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252). Do not reconvert.
+The existing Parquet bundle is Actions artifact `16062205690` and is the input to current family analysis. Match/log analysis continues in [PR #248](https://github.com/AEG-1/veyra-model/pull/248); turns/raw/misc analysis continues in [Issue #252](https://github.com/AEG-1/veyra-model/issues/252). These are shared work threads, not exclusive ownership. Current primary accountability and availability are in [the live dispatch queue](https://github.com/AEG-1/veyra-model/issues/148); any contributor may help, review or take over. Do not reconvert unchanged data.
 
 The older run #47737119808 remains historical diagnostic only; its earlier converter incorrectly classified rows as `misc`. It is superseded by v1.0.3 conversion #47816824681.
 
