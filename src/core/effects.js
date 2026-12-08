@@ -88,7 +88,32 @@ function makeCombatant({ id, side, maxHP, hp = maxHP, shield = 0, resource, reso
 // cap, matching capture-ledger components. `dealt` is HP removed before a
 // resurrection, while `hpDelta` reports the final net state change. This keeps
 // overkill and Miracle Thread visible instead of collapsing them into one value.
-function applyDamage(target, amount, { ignoreShield = false, source = 'unknown', tag = 'damage' } = {}) {
+function readIgnoreShieldOption(options, fail) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
+      'Damage options must be an object with an optional own boolean ignoreShield flag');
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(options, 'ignoreShield');
+  if (!descriptor && 'ignoreShield' in options) {
+    fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
+      'ignoreShield must be an own boolean option; inherited bypass flags are not accepted');
+  }
+  if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || typeof descriptor.value !== 'boolean')) {
+    fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
+      'ignoreShield must be an own boolean option when supplied');
+  }
+  return descriptor ? descriptor.value : false;
+}
+
+function applyDamage(target, amount, options = {}) {
+  const failDamageOptions = (code, message) => {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+  };
+  const ignoreShield = readIgnoreShieldOption(options, failDamageOptions);
+  const { source = 'unknown', tag = 'damage' } = options;
   assertRealCombatantTarget(target, 'damage');
   if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Damage must be finite and non-negative');
   if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
@@ -185,13 +210,30 @@ function applyDamage(target, amount, { ignoreShield = false, source = 'unknown',
  * currently active, who it protects, or whether a cast refreshes an existing
  * protection effect; those lifecycle/selection inputs remain caller-owned.
  */
-function applyAegisInterventionRedirect(recipient, protector, incomingDamage, { source = 'Aegis Intervention', ignoreRecipientShield = false } = {}) {
+function applyAegisInterventionRedirect(recipient, protector, incomingDamage, options = {}) {
   const reject = (code, message, details = {}) => {
     const error = new Error(message);
     error.code = code;
     Object.assign(error, details);
     throw error;
   };
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'Aegis Intervention options must be an object with an optional own boolean ignoreRecipientShield flag');
+  }
+  const recipientShieldFlag = Object.getOwnPropertyDescriptor(options, 'ignoreRecipientShield');
+  if (!recipientShieldFlag && 'ignoreRecipientShield' in options) {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'ignoreRecipientShield must be an own boolean option; inherited bypass flags are not accepted');
+  }
+  if (recipientShieldFlag && (!Object.prototype.hasOwnProperty.call(recipientShieldFlag, 'value')
+      || typeof recipientShieldFlag.value !== 'boolean')) {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'ignoreRecipientShield must be an own boolean option when supplied');
+  }
+  const ignoreRecipientShield = recipientShieldFlag ? recipientShieldFlag.value : false;
+  const { source = 'Aegis Intervention' } = options;
+
   for (const [label, unit] of [['recipient', recipient], ['protector', protector]]) {
     assertRealCombatantTarget(unit, `Aegis Intervention ${label}`);
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
@@ -235,9 +277,6 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, { 
   // Preflight both independent shield ledgers before mutating either unit. If
   // either participant has overlapping source layers, the whole transaction
   // fails atomically rather than damaging one side and then throwing on the other.
-  if (typeof ignoreRecipientShield !== 'boolean') {
-    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID', 'Aegis recipient shield-bypass flag must be boolean');
-  }
   const recipientLedger = recipientShare > 0 && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
   const protectorLedger = protectorShare > 0 ? assertShieldDamageResolvable(protector) : null;
   const recipientShieldBlock = ignoreRecipientShield ? 0 : Math.min(recipient.shield, recipientShare);
@@ -390,6 +429,12 @@ function applyLoggedDamage(target, options = {}) {
       'Logged damage requires an explicit damageInput or complete blocked/dealt pair');
   }
 
+  const failDamageOptions = (code, message) => {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+  };
+  const ignoreShield = readIgnoreShieldOption(options, failDamageOptions);
   const owns = key => Object.prototype.hasOwnProperty.call(options, key);
   const hasDamageInput = owns('damageInput');
   const hasBlocked = owns('blocked');
@@ -404,7 +449,6 @@ function applyLoggedDamage(target, options = {}) {
     damageInput,
     blocked,
     dealt,
-    ignoreShield = false,
     source = 'logged-effect',
     tag = 'logged'
   } = options;
@@ -417,6 +461,10 @@ function applyLoggedDamage(target, options = {}) {
     return applyDamage(target, damageInput, { ignoreShield, source, tag });
   }
 
+  if (hasPairInput && ignoreShield) {
+    failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS',
+      'ignoreShield cannot be combined with a blocked/dealt pair representation');
+  }
   if (!hasBlocked || !hasDealt) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
       'Logged damage requires both explicit blocked and dealt amounts');
