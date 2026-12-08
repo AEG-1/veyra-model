@@ -100,6 +100,23 @@ async function main() {
   assert.equal(explicitMaximumActor.tokensMax, 20,
     'an explicitly supplied same-response token maximum is preserved');
   assert.equal(explicitMaximumActor.sourceFieldStates.tokens_max, 'present');
+  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+    payload: explicitMaximumPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    matchId: 7001,
+    sinceLogId: 12,
+    engineInputProvider: ({ payload }) => {
+      const input = R244.buildGameClientNativeEngineInputResearch244({
+        payload, pageUserId: 'u-1', myBattleSide: 'ally'
+      });
+      input.roster.find(unit => unit.id === input.actorId).tokensMax = 21;
+      return input;
+    },
+    legalActionsProvider: () => [],
+    transport: { submit: async () => ({ status: 'not_called' }) }
+  }), error => error && error.code === 'GAME_CLIENT_ENGINE_NATIVE_TOKEN_MAX_MISMATCH',
+  'R245 cross-checks a supplied token maximum against the same live roster row');
   const absentProfilePayload = battlePayload();
   delete absentProfilePayload.teams.ally.players_by_num['1'].hp_max;
   delete absentProfilePayload.teams.ally.players_by_num['1'].role;
