@@ -796,8 +796,11 @@ function clusterBootstrapIntervalsWpr(rows, requestedReplicates = 200) {
 
 function buildPlan07WprCalibrationAssessment(metrics) {
   if (!metrics || !Number.isInteger(metrics.count) || metrics.count < 0
-      || !Number.isInteger(metrics.initialStateClusterCount) || metrics.initialStateClusterCount < 0) {
-    fail('Plan 07 WPR assessment requires descriptive evaluation metrics',
+      || !Number.isInteger(metrics.initialStateClusterCount) || metrics.initialStateClusterCount < 0
+      || !Number.isInteger(metrics.outcomeEligibleInitialStateClusterCount)
+      || metrics.outcomeEligibleInitialStateClusterCount < 0
+      || metrics.outcomeEligibleInitialStateClusterCount > metrics.initialStateClusterCount) {
+    fail('Plan 07 WPR assessment requires consistent descriptive outcome and cluster metrics',
       'PLAN07_WPR_ASSESSMENT_INPUT_INVALID');
   }
   return Object.freeze({
@@ -808,7 +811,9 @@ function buildPlan07WprCalibrationAssessment(metrics) {
     thresholdSource: 'pilot_evidence_required',
     metricBasis: 'engine_self_play_terminal_outcomes',
     outcomeCount: metrics.count,
-    independentRootClusterCount: metrics.initialStateClusterCount,
+    independentRootClusterCount: metrics.outcomeEligibleInitialStateClusterCount,
+    outcomeEligibleInitialStateClusterCount: metrics.outcomeEligibleInitialStateClusterCount,
+    allRolloutInitialStateClusterCount: metrics.initialStateClusterCount,
     reason: 'plan07_pilot_thresholds_not_frozen'
   });
 }
@@ -850,6 +855,7 @@ function evaluateCalibratedWpr({ model, calibration, rollouts }) {
     ...summarizeWprPredictionRows(calibratedMetricRows),
     uncertainty: clusterBootstrapIntervalsWpr(calibratedMetricRows)
   });
+  const outcomeEligibleInitialStateClusterCount = new Set(rows.map(row => row.cluster)).size;
   const bins = Array.from({ length: 10 }, (_, index) => {
     const lo = index / 10, hi = (index + 1) / 10;
     const part = rows.filter(row => row.p >= lo && (index === 9 ? row.p <= hi : row.p < hi));
@@ -859,7 +865,10 @@ function evaluateCalibratedWpr({ model, calibration, rollouts }) {
   return Object.freeze({
     ...raw,
     metricBasis: `engine_self_play_terminal_outcomes_with_${calibration.kind}_calibration`,
+    // Compatibility: this remains the all-rollout cluster count, including draws.
     initialStateClusterCount: evaluationClusters.size,
+    // Binary-outcome metrics and their cluster bootstrap exclude draw-only clusters.
+    outcomeEligibleInitialStateClusterCount,
     calibration: Object.freeze({
       kind: calibration.kind, version: calibration.version, foldCount: calibration.foldCount,
       trainingClusterCount: calibration.trainingClusters.length,
@@ -1856,6 +1865,7 @@ function runEngineLearningPipeline({
         status: 'heldout_evaluated', trainingRolloutCount: trainingRollouts.length,
         trainingOutcomeCounts: outcomes, evaluationRolloutCount: evaluationRollouts.length,
         evaluationClusterCount: wprEvaluation.initialStateClusterCount,
+        evaluationOutcomeEligibleClusterCount: wprEvaluation.outcomeEligibleInitialStateClusterCount,
         opponentPolicy: { id: gameManaged.id, version: gameManaged.version, configSha256: gameManaged.configSha256 },
         matchupMode: trainMeta.modes[0] === '5v5' ? '5v5_hybrid_vs_game_managed' : '1v1_engine_vs_configured_policy',
         calibrationMethod: wprCalibration.kind === 'cluster_cross_fitted_identity_fallback'
@@ -2507,6 +2517,7 @@ function modeSummary(mode, result) {
       wpr: wpr ? Object.freeze({
         count: wpr.count,
         clusters: wpr.initialStateClusterCount,
+        outcomeEligibleClusters: wpr.outcomeEligibleInitialStateClusterCount,
         raw: wpr.raw,
         rawMetrics: wpr.rawMetrics,
         calibrated: Object.freeze({
