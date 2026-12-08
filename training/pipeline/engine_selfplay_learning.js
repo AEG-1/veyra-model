@@ -380,6 +380,7 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
     metricBasis:'engine_paired_terminal_counterfactual_oracle',
     stateCount:comparisons,
     rowsEvaluated,
+    incompleteCandidateSetStateCount,
     evaluationInitialStateClusterCount:evaluationClusters.size,
     globalOptimalEvaluationInitialStateClusterCount:globalOptimalEvaluationClusters.size,
     trainingInitialStateClusterCount:trainingClusters.size,
