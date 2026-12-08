@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
+      - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
   pull_request:
     branches:
       - main
@@ -115,7 +116,7 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_viewer_permissions.py -v
 
   aggregate-viewer-permission-cross-tab:
-    if: github.event_name == 'pull_request' && github.head_ref == 'research/raw-viewer-permission-cross-tab-werewuif'
+    if: (github.event_name == 'pull_request' && github.head_ref == 'research/raw-viewer-permission-cross-tab-werewuif') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     name: Aggregate pinned viewer permission co-occurrence (no raw output)
     runs-on: ubuntu-latest
     timeout-minutes: 60
