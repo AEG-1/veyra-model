@@ -798,7 +798,9 @@ function buildGameClientNativeEngineInputResearch244({
   // cannot silently operate without whole-descriptor identity and freshness.
   const context = {};
   if (mode) context.mode = mode;
-  if (normalized.me.skills.length > 0) {
+  if (normalized.me.skills.length > 0
+      && Number.isSafeInteger(normalized.stream.lastLogId)
+      && Number.isSafeInteger(normalized.match.turnNo)) {
     const DescriptorR422 = __require('src/actions/current_viewer_skill_descriptor_metadata_r422.js');
     const rootConstruction = {
       matchId: normalized.match.matchId,
