@@ -1404,7 +1404,10 @@ export async function runLocalTransportIntegrationTest() {
     signInPostStatusOverride = 503;
     const badPostSignIn = await createFixtureContext();
     await badPostSignIn.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
-    const badPostForm = badPostSignIn.page.locator('form').nth(2);
+    const badPostCandidates = await collectVisibleSignInFormCandidates(badPostSignIn.page);
+    const badPostGate = validateSignInFormCandidates(badPostCandidates);
+    assert.equal(badPostGate.allow, true, 'the POST fixture must expose one valid visible sign-in form');
+    const badPostForm = badPostSignIn.page.locator('form').nth(badPostCandidates[0].formIndex);
     await badPostForm.locator('input[name="username"]').fill('fixture-user');
     await badPostForm.locator('input[name="password"]').fill('fixture-password');
     await badPostForm.locator('button[type="submit"]').click();
