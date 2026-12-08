@@ -205,6 +205,18 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
     return Object.keys(players).length;
   });
+  // The turn key is part of the same actor identity as turn.user_id and
+  // turn.side. Validate it against the complete same-response roster here,
+  // before eligibility can become true for a custom Engine input provider.
+  const turnKeySides = [];
+  for (const side of ['ally', 'enemy']) {
+    const sideState = objectAt(teams[side], `teams.${side}`);
+    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
+    for (const [slot, unit] of Object.entries(players)) {
+      objectAt(unit, `teams.${side}.players_by_num.${slot}`);
+      if (unit.key === turnKey) turnKeySides.push(side);
+    }
+  }
   const isPartyMatch = teamCounts.some(count => count > 1);
   const partyLeaderValue = viewer.is_party_leader;
   // Retain exact party-leadership evidence for team-wide controls and
@@ -221,6 +233,10 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   if (me.user_id == null || String(me.user_id) !== String(pageUserId)) reasons.push('account_identity_mismatch');
   if (turn.user_id !== pageUserId) reasons.push('not_viewer_user_turn_strict_identity');
   if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
+  if (turnKeySides.length !== 1) reasons.push('turn_key_roster_membership_missing_or_ambiguous');
+  else if (turnKeySides[0] !== turn.side || turn.side !== myBattleSide) {
+    reasons.push('turn_key_side_mismatch');
+  }
   if (me.alive === false) reasons.push('viewer_not_alive');
   else if (me.alive !== true) reasons.push('viewer_alive_state_unavailable');
   // Party leadership and the specific server permission are required by
