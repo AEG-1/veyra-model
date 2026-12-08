@@ -499,7 +499,7 @@ function createGameClientActionTransportResearch245({
   }
 
   async function submit({ payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
-    nativeIdToBattleKey, matchId, lastLogId = null, expectedTurnNo = null } = {}) {
+    nativeIdToBattleKey, matchId, lastLogId = null, sinceLogId = null, expectedTurnNo = null } = {}) {
     if (!killSwitch || killSwitch.allowsSubmission() !== true) {
       const error = productionSubmissionDisabledError();
       error.interlockCode = 'R459_KILL_SWITCH_ENGAGED';
@@ -511,17 +511,36 @@ function createGameClientActionTransportResearch245({
     if (!turn.eligible) {
       return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
     }
+    // `sinceLogId` is the exact GET cursor used to obtain this payload. The
+    // POST's `lastLogId` may be newer (the response may contain new logs), so
+    // keep the reconciliation cursor distinct from the request cursor.
+    const reconciliationSinceLogId = sinceLogId ?? lastLogId;
     const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
       matchId: turn.matchIdentity.matchId,
-      sinceLogId: lastLogId
+      sinceLogId: reconciliationSinceLogId
     });
+    const matchKey = String(turn.matchIdentity.matchId);
+    const submissionEligibility = submissionLedger.submissionEligibility(
+      matchKey,
+      turn.turnNo,
+      cursorEvidence
+    );
+    if (!submissionEligibility.allowed) {
+      return {
+        status: submissionEligibility.status,
+        matchId: matchKey,
+        turnNo: turn.turnNo,
+        reconciliation: {
+          reconciliationBlocked: submissionEligibility.reconciliationBlocked,
+          reconciliationBlockReason: submissionEligibility.reconciliationBlockReason,
+          expectedSinceLogId: submissionEligibility.expectedSinceLogId
+        }
+      };
+    }
     const request = buildGameClientUseSkillRequestResearch245({
       payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
       nativeIdToBattleKey, matchId, lastLogId
     });
-    const matchKey = request.matchId;
-    const blockedStatus = submissionLedger.blockStatus(matchKey, turn.turnNo);
-    if (blockedStatus) return { status: blockedStatus, matchId: matchKey, turnNo: turn.turnNo };
     submissionLedger.begin(matchKey);
     let sent = false;
     try {
@@ -958,6 +977,7 @@ async function runGameClientEngineTurnResearch245({
     nativeIdToBattleKey,
     matchId: matchIdentity.matchId,
     lastLogId: lastLogId ?? payload.last_log_id ?? 0,
+    sinceLogId,
     expectedTurnNo: turn.turnNo
   });
   return {
@@ -1052,6 +1072,7 @@ function createGameClientAutoPlayerResearch245({
       lastError = null;
       if (result.status === 'rejected' || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
+          || result.status === 'fresh_contiguous_match_bound_cursor_evidence_required'
           || result.status === 'shadow_only') {
         // A shadow decision is intentionally one observation per viewer turn;
         // do not recompute it every poll unless retryCurrentTurn() is explicit.
