@@ -108,7 +108,7 @@ Zero means not observed at these enumerated candidate paths in the inspected fam
 ### Census disposition
 
 - **25** enumerated candidate paths: **8** with a nonzero observation, **17** with no observed path rows.
-- Of the eight nonzero candidates, **7** are typed paths already mapped above and **1** is the unclassified misc `d.skill` object.
+- Of the eight nonzero candidates, **7** are skill-related paths already mapped above and **1** is the unclassified misc `d.skill` object.
 - The row denominator is family-specific; array parent rows, nested descriptor occurrences and scalar string occurrences are separate measures and must not be summed together.
 - The source review's 43- and 8-name comparisons are reference-name observations only. Numeric event descriptor IDs, string inventory IDs, costs and the historical `full` flag remain different evidence domains.
 - No source semantics, actor linkage, action legality, formula equivalence, class-kit completeness or server acceptance is inferred from these counts. Existing R244/R245 exact current-response gates and the production submission lock remain unchanged.
