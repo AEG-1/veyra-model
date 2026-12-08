@@ -385,12 +385,78 @@ async function main() {
     error => error.code === 'STRATEGY_LOGGED_DAMAGE_INPUT_AMBIGUOUS'
   );
 
+  // Aegis's recipient-only shield bypass follows the same strict own-boolean
+  // boundary. Invalid flags reject before either participant's state changes.
+  const makeAegisPair = prefix => ({
+    recipient: makeCombatant(prefix + '-recipient', { hp: 100, maxHP: 100, shield: 10 }),
+    protector: makeCombatant(prefix + '-protector', { hp: 100, maxHP: 100, shield: 10 })
+  });
+
+  const aegisDefaultPair = makeAegisPair('aegis-default-bypass');
+  const aegisDefaultResult = api.effects.applyAegisInterventionRedirect(
+    aegisDefaultPair.recipient, aegisDefaultPair.protector, 10
+  );
+  assert.equal(aegisDefaultResult.recipientResult.blocked, 5);
+  assert.equal(aegisDefaultResult.protectorResult.blocked, 5);
+  assert.equal(aegisDefaultPair.recipient.shield, 5);
+  assert.equal(aegisDefaultPair.protector.shield, 5);
+
+  const aegisFalsePair = makeAegisPair('aegis-explicit-false-bypass');
+  const aegisFalseResult = api.effects.applyAegisInterventionRedirect(
+    aegisFalsePair.recipient, aegisFalsePair.protector, 10, { ignoreRecipientShield: false }
+  );
+  assert.equal(aegisFalseResult.recipientResult.blocked, 5);
+  assert.equal(aegisFalseResult.protectorResult.blocked, 5);
+  assert.equal(aegisFalsePair.recipient.shield, 5);
+  assert.equal(aegisFalsePair.protector.shield, 5);
+
+  const aegisTruePair = makeAegisPair('aegis-explicit-true-bypass');
+  const aegisTrueResult = api.effects.applyAegisInterventionRedirect(
+    aegisTruePair.recipient, aegisTruePair.protector, 10, { ignoreRecipientShield: true }
+  );
+  assert.equal(aegisTrueResult.recipientResult.blocked, 0);
+  assert.equal(aegisTrueResult.recipientResult.dealt, 5);
+  assert.equal(aegisTruePair.recipient.hp, 95);
+  assert.equal(aegisTruePair.recipient.shield, 10,
+    'Aegis recipient bypass must preserve the recipient shield');
+  assert.equal(aegisTrueResult.protectorResult.blocked, 5);
+  assert.equal(aegisTrueResult.protectorResult.dealt, 0);
+  assert.equal(aegisTruePair.protector.hp, 100);
+  assert.equal(aegisTruePair.protector.shield, 5,
+    'Aegis recipient bypass must not bypass the protector shield');
+
+  const aegisAccessorOptions = {};
+  Object.defineProperty(aegisAccessorOptions, 'ignoreRecipientShield', { get: () => true });
+  const invalidAegisBypassOptions = [
+    ['own undefined', { ignoreRecipientShield: undefined }],
+    ['own null', { ignoreRecipientShield: null }],
+    ['wrong string type', { ignoreRecipientShield: 'true' }],
+    ['wrong numeric type', { ignoreRecipientShield: 1 }],
+    ['inherited flag', Object.create({ ignoreRecipientShield: true })],
+    ['accessor flag', aegisAccessorOptions],
+    ['null options object', null]
+  ];
+  for (const [label, options] of invalidAegisBypassOptions) {
+    const pair = makeAegisPair('invalid-aegis-bypass-' + label.replace(/[^a-z0-9]+/gi, '-'));
+    const recipientBefore = structuredClone(pair.recipient);
+    const protectorBefore = structuredClone(pair.protector);
+    assert.throws(
+      () => api.effects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 10, options),
+      error => error.code === 'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      label + ' must reject with the typed Aegis bypass error'
+    );
+    assert.deepEqual(pair.recipient, recipientBefore,
+      label + ' must leave the recipient byte-for-byte unchanged');
+    assert.deepEqual(pair.protector, protectorBefore,
+      label + ' must leave the protector byte-for-byte unchanged');
+  }
+
   assert.throws(
     () => api.effects.applyDamage(makeCombatant('bad-damage'), -1),
     /finite and non-negative/
   );
 
-  console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed and explicit shield bypass verified');
+  console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
 main().catch(error => {

@@ -210,13 +210,30 @@ function applyDamage(target, amount, options = {}) {
  * currently active, who it protects, or whether a cast refreshes an existing
  * protection effect; those lifecycle/selection inputs remain caller-owned.
  */
-function applyAegisInterventionRedirect(recipient, protector, incomingDamage, { source = 'Aegis Intervention', ignoreRecipientShield = false } = {}) {
+function applyAegisInterventionRedirect(recipient, protector, incomingDamage, options = {}) {
   const reject = (code, message, details = {}) => {
     const error = new Error(message);
     error.code = code;
     Object.assign(error, details);
     throw error;
   };
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'Aegis Intervention options must be an object with an optional own boolean ignoreRecipientShield flag');
+  }
+  const recipientShieldFlag = Object.getOwnPropertyDescriptor(options, 'ignoreRecipientShield');
+  if (!recipientShieldFlag && 'ignoreRecipientShield' in options) {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'ignoreRecipientShield must be an own boolean option; inherited bypass flags are not accepted');
+  }
+  if (recipientShieldFlag && (!Object.prototype.hasOwnProperty.call(recipientShieldFlag, 'value')
+      || typeof recipientShieldFlag.value !== 'boolean')) {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'ignoreRecipientShield must be an own boolean option when supplied');
+  }
+  const ignoreRecipientShield = recipientShieldFlag ? recipientShieldFlag.value : false;
+  const { source = 'Aegis Intervention' } = options;
+
   for (const [label, unit] of [['recipient', recipient], ['protector', protector]]) {
     assertRealCombatantTarget(unit, `Aegis Intervention ${label}`);
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
@@ -260,9 +277,6 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, { 
   // Preflight both independent shield ledgers before mutating either unit. If
   // either participant has overlapping source layers, the whole transaction
   // fails atomically rather than damaging one side and then throwing on the other.
-  if (typeof ignoreRecipientShield !== 'boolean') {
-    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID', 'Aegis recipient shield-bypass flag must be boolean');
-  }
   const recipientLedger = recipientShare > 0 && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
   const protectorLedger = protectorShare > 0 ? assertShieldDamageResolvable(protector) : null;
   const recipientShieldBlock = ignoreRecipientShield ? 0 : Math.min(recipient.shield, recipientShare);
