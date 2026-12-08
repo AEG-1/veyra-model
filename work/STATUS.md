@@ -2,7 +2,7 @@
 
 **Authority:** [PLAN.md](../PLAN.md)  
 **Team dispatch:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Snapshot base:** `main` at `fd0374d4f45a022634f5997cc650a0da4914435b`  
+**Snapshot base:** `main` at `924eecaba1fbde0bfbd71cfcadc03ae20ebd8105`  
 **State:** project in progress; no production activation is claimed.
 
 ## Current evidence
@@ -27,7 +27,7 @@
 
 - [PR #283](https://github.com/AEG-1/veyra-model/pull/283) integrated the turn/actor/roster/cursor evidence crosswalk as `fd0374d4f45a022634f5997cc650a0da4914435b`. It preserves the unknown perspective of the 492,520-row turns family and separates historical timestamp/cursor candidates from the current R244/R245/R246 contracts.
 - [PR #276](https://github.com/AEG-1/veyra-model/pull/276) integrated the reproducible 192-path historical scalar-formula inventory as `3ed7bf9eb14a66d1ed8fb0135a78d4b14de76be6`. It preserves separate log/raw row denominators and nested occurrences; it is a path/value-state census, not formula parity or verified current mechanics.
-- [PR #277](https://github.com/AEG-1/veyra-model/pull/277) integrated the seven-path skill descriptor/inventory crosswalk. [PR #284](https://github.com/AEG-1/veyra-model/pull/284) adds the bounded 25-candidate census: eight paths have nonzero observations (seven mapped skill-related paths and one unclassified misc object); 17 are unobserved across all five reviewed families. PR #284 is a documentation-only increment; its exact-head repository preflight passed and independent review is recorded. This enumerated census is not proof that no other skill-bearing paths exist.
+- [PR #277](https://github.com/AEG-1/veyra-model/pull/277) integrated the seven-path skill descriptor/inventory crosswalk. [PR #284](https://github.com/AEG-1/veyra-model/pull/284) integrated the bounded 25-candidate census as `924eecaba1fbde0bfbd71cfcadc03ae20ebd8105`: eight paths have nonzero observations (seven mapped skill-related paths and one unclassified misc object); 17 are unobserved across all five reviewed families. Exact-head repository preflight passed and independent review is recorded. This enumerated census is not proof that no other skill-bearing paths exist.
 - [PR #281](https://github.com/AEG-1/veyra-model/pull/281) integrated the Engine guard against conflicting resource maximum aliases as `d70156fde1c00b0d6b916be61ebc5991bf1b933e`. It adds fail-closed alias consistency coverage; it does not expand resource gain/consumption formulas or establish new historical mechanics.
 - [PR #278](https://github.com/AEG-1/veyra-model/pull/278) integrated privacy-safe Stage E shadow diagnostics as `c707248474d4d16d994e6cf5256d0788acd7b2cd`. Diagnostics remain observational; this does not complete the browser host adapter or release production submission.
 
