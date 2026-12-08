@@ -385,9 +385,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     && turnSide === myBattleSide
     && matchEnded === false;
   const autoPlayEnabled = booleanOrNull(match.auto_play);
-  // Request eligibility is current account/turn/life plus exact leadership in
-  // team modes. Malformed state is never promoted by JavaScript truthiness.
-  const canSubmitServerRequest = isViewerTurn && me.alive === true && partyLeaderEligible;
+  // Personal character actions are limited to this account's fresh living turn.
+  // Party leadership and can_toggle_auto belong to separate team-wide controls;
+  // neither authorizes acting for another player nor gates the owner's own turn.
+  const canSubmitServerRequest = isViewerTurn && me.alive === true;
   // Kept only as a diagnostic of the page's visible-control flag.
   const canUseTurn = viewer.can_act === true && isViewerTurn && me.alive === true;
   const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
@@ -560,20 +561,15 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
         : me.in_match === false ? 'viewer_not_in_match'
           : !meUserIdMatchesPageUserId ? 'account_identity_mismatch'
             : me.alive === false ? 'viewer_not_alive'
-              : isPartyMatch && isPartyLeader === false ? 'not_match_leader'
-                : isPartyMatch && isPartyLeader !== true ? 'match_leader_status_unavailable'
-                  : turn.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
-                    : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
+              : turn.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
+                : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
       requestBlockMessage: !meUserIdMatchesPageUserId
         ? 'The account identity in this state response does not match the page account. No action will be submitted.'
-        : isPartyMatch && isPartyLeader === false
-        ? 'This account is not the match leader for this team match. Veyra will not control the shared team actor.'
-        : isPartyMatch && isPartyLeader !== true
-          ? 'Veyra cannot verify that this account is the match leader for this team match. No action will be submitted.'
-          : !canSubmitServerRequest
-            ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null,
-      // Diagnostic only; page-control and autoplay flags never gate requests.
-      canSubmitManualAction: canUseTurn && autoPlayEnabled === false && partyLeaderEligible,
+        : !canSubmitServerRequest
+          ? 'VEYRA cannot verify the current actor eligibility state. No action will be submitted.' : null,
+      // Page-control and autoplay flags are diagnostics; leadership is not
+      // required to act on the owner's own fresh turn.
+      canSubmitManualAction: canUseTurn && autoPlayEnabled === false,
       // Match the page's own optimistic checks; these do not replace server validation.
       clientActionChecks: {
         turnPermission: canUseTurn,
@@ -668,7 +664,8 @@ function createGameClientRuntimeSkillInventoryProvider({
  * Native IDs are Engine-local structural IDs derived from the source roster's
  * side and slot, not page account IDs. Their page battle-key mapping is exact,
  * one-to-one, and the actor is selected only by the same-response turn.key
- * after R244's current-account/side/life/party-leader guards pass.
+ * after R244's current-account/side/life guards pass. Party leadership remains
+ * a separate team-control diagnostic, not an own-turn action prerequisite.
  *
  * Only R244-normalized observations are copied. Missing values stay absent
  * (or null when the raw source explicitly supplied null); the class field uses
