@@ -505,5 +505,50 @@ assert.equal(assessment.thresholdsFrozen, false);
 assert.equal(assessment.thresholdSource, 'pilot_evidence_required');
 assert.equal(assessment.outcomeCount, 40);
 assert.equal(assessment.independentRootClusterCount, 4);
+assert.equal(assessment.outcomeEligibleInitialStateClusterCount, 4);
+assert.equal(assessment.allRolloutInitialStateClusterCount, 4);
 
-console.log('Plan 07 WPR regressions passed: calibration-root leakage blocked; raw/calibrated proper scores, skills, discrimination, fixed/adaptive reliability and calibration fit reported descriptively; pilot thresholds remain unfrozen');
+// A separate fifth root contains only a draw. It belongs in the all-rollout
+// denominator but cannot inflate the independent cluster count for binary
+// outcome metrics or their cluster bootstrap.
+const drawOnlyInitialStateSnapshot = {
+  ...wprEvaluationRollouts[0].initialStateSnapshot,
+  prefix: 'wpr-eval-draw-only',
+  index: 0,
+  seed: 99173
+};
+const drawOnlyEvaluationRollout = {
+  ...wprEvaluationRollouts[0],
+  outcome: 'draw',
+  initialStateCluster: 'wpr-eval:draw-only-cluster',
+  initialStateSha256: WprLearning.digest(drawOnlyInitialStateSnapshot),
+  initialStateSnapshot: drawOnlyInitialStateSnapshot
+};
+const drawOnlyClusterReport = WprPipeline.evaluateCalibratedWpr({
+  model: wprModel,
+  calibration: disjointCalibration,
+  rollouts: [...wprEvaluationRollouts, drawOnlyEvaluationRollout]
+});
+assert.equal(drawOnlyClusterReport.count, 40);
+assert.equal(drawOnlyClusterReport.initialStateClusterCount, 5);
+assert.equal(drawOnlyClusterReport.outcomeEligibleInitialStateClusterCount, 4);
+assert.equal(drawOnlyClusterReport.rawMetrics.count, 40);
+assert.equal(drawOnlyClusterReport.calibratedMetrics.count, 40);
+assert.equal(drawOnlyClusterReport.rawMetrics.uncertainty.independentRootClusterCount, 4);
+assert.equal(drawOnlyClusterReport.calibratedMetrics.uncertainty.independentRootClusterCount, 4);
+const drawOnlyAssessment = WprPipeline.buildPlan07WprCalibrationAssessment(drawOnlyClusterReport);
+assert.equal(drawOnlyAssessment.outcomeCount, 40);
+assert.equal(drawOnlyAssessment.independentRootClusterCount, 4);
+assert.equal(drawOnlyAssessment.outcomeEligibleInitialStateClusterCount, 4);
+assert.equal(drawOnlyAssessment.allRolloutInitialStateClusterCount, 5);
+
+// The assessment rejects a missing or contradictory outcome-cluster denominator.
+assert.throws(
+  () => WprPipeline.buildPlan07WprCalibrationAssessment({
+    ...drawOnlyClusterReport,
+    outcomeEligibleInitialStateClusterCount: 6
+  }),
+  error => error.code === 'PLAN07_WPR_ASSESSMENT_INPUT_INVALID'
+);
+
+console.log('Plan 07 WPR regressions passed: calibration-root leakage blocked; raw/calibrated proper scores, skills, discrimination, fixed/adaptive reliability and calibration fit reported descriptively; draw-only roots remain excluded from outcome-eligible cluster denominators; pilot thresholds remain unfrozen');
