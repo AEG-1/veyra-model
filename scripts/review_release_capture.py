@@ -38,9 +38,28 @@ INPUT_TYPES = {
     "week",
 }
 
+# Only endpoint names already present in the maintained, sanitized state/action
+# contract may survive in a report. All other path segments are untrusted values.
+SAFE_ROUTE_SEGMENTS = frozenset({
+    "pvp_battle_state.php",
+    "pvp_battle_action.php",
+})
+# Keep ordinary structural HTML tags useful; collapse custom/unknown tag names
+# so a source-derived identifier cannot become a JSON object key in the report.
+SAFE_HTML_TAGS = frozenset({
+    "a", "article", "aside", "b", "body", "br", "button", "caption",
+    "code", "dd", "div", "dl", "dt", "em", "fieldset", "figcaption",
+    "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+    "head", "header", "hr", "html", "i", "iframe", "img", "input",
+    "label", "legend", "li", "link", "main", "meta", "nav", "noscript",
+    "ol", "option", "p", "script", "section", "select", "small", "source",
+    "span", "strong", "style", "summary", "table", "tbody", "td", "textarea",
+    "tfoot", "th", "thead", "title", "tr", "ul",
+})
+
 
 def safe_route(raw: str | None) -> str:
-    """Return a path template only; discard host, query, fragment and ID-like segments."""
+    """Keep only allowlisted API endpoints; redact every other path segment."""
     if not raw:
         return "(implicit)"
     try:
@@ -51,14 +70,10 @@ def safe_route(raw: str | None) -> str:
     for segment in path.split("/"):
         if not segment:
             result.append(segment)
-        elif segment.isdigit():
-            result.append("{id}")
-        elif re.fullmatch(r"[0-9a-fA-F-]{16,}", segment):
-            result.append("{token}")
-        elif len(segment) >= 6 and re.fullmatch(r"[A-Za-z0-9_-]+", segment) and re.search(r"[0-9]", segment) and re.search(r"[A-Za-z]", segment):
-            result.append("{id}")
-        else:
+        elif segment in SAFE_ROUTE_SEGMENTS:
             result.append(segment)
+        else:
+            result.append("{segment}")
     template = "/".join(result)
     return template[:160]
 
@@ -81,7 +96,7 @@ class StructuralParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
         values = {str(k).lower(): v for k, v in attrs if k}
-        self.tags[tag] += 1
+        self.tags[tag if tag in SAFE_HTML_TAGS else "other"] += 1
         if tag == "form":
             method = (values.get("method") or "get").strip().lower()
             if method not in {"get", "post"}:

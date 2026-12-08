@@ -11,14 +11,22 @@ from review_release_capture import inspect_bytes, safe_route, inspect_directory 
 
 
 class ReleaseCaptureReviewTests(unittest.TestCase):
-    def test_route_template_drops_origin_query_and_identifier_segments(self):
-        route = safe_route("https://example.invalid/action/user12345/123?csrf=RAW_SECRET#fragment")
-        self.assertEqual(route, "/action/{id}/{id}")
+    def test_route_template_keeps_only_allowlisted_endpoints(self):
+        route = safe_route(
+            "https://example.invalid/pvp_battle_state.php/user12345/PlayerName/123"
+            "?csrf=RAW_SECRET#fragment"
+        )
+        self.assertEqual(
+            route,
+            "/pvp_battle_state.php/{segment}/{segment}/{segment}",
+        )
+        self.assertEqual(safe_route("/alice/opaqueToken"), "/{segment}/{segment}")
 
     def test_report_counts_structure_without_serializing_values(self):
         raw = b"""<!doctype html>
         <html><body>
-          <form method="post" action="https://example.invalid/action/123?csrf=RAW_SECRET">
+          <form method="post" action="https://example.invalid/pvp_battle_action.php/PlayerName?csrf=RAW_SECRET">
+            <account-private-identifier></account-private-identifier>
             <input type="hidden" name="userId" value="987654">
             <input type="password" name="password" value="PASSWORD_SECRET">
             <input type="checkbox" name="remember" checked>
@@ -41,7 +49,11 @@ class ReleaseCaptureReviewTests(unittest.TestCase):
         self.assertEqual(report["html"]["input_counts_by_type_only"], {
             "checkbox": 1, "hidden": 1, "password": 1
         })
-        self.assertEqual(report["html"]["form_route_templates"], {"/action/{id}": 1})
+        self.assertEqual(
+            report["html"]["form_route_templates"],
+            {"/pvp_battle_action.php/{segment}": 1},
+        )
+        self.assertEqual(report["html"]["tag_counts"]["other"], 1)
         self.assertEqual(report["html"]["scripts"]["external"], 1)
         self.assertEqual(report["html"]["scripts"]["inline"], 1)
         counts = report["static_network_reference_counts"]
@@ -59,7 +71,8 @@ class ReleaseCaptureReviewTests(unittest.TestCase):
         encoded = json.dumps(report, sort_keys=True)
         for secret in ("RAW_SECRET", "987654", "PASSWORD_SECRET", "CSRF_SECRET",
                        "csrf=", "document.cookie", "userId", "csrfToken",
-                       "https://cdn.example.invalid", "cdn.example.invalid"):
+                       "https://cdn.example.invalid", "cdn.example.invalid", "PlayerName",
+                       "account-private-identifier"):
             self.assertNotIn(secret, encoded)
 
     def test_pinned_identity_mismatch_fails_closed(self):
