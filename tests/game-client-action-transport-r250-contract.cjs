@@ -688,7 +688,7 @@ async function main() {
   const advancedTurnBlockedResults = [];
   let advancedTurnEngineCalls = 0;
   const advancedTurnBlockedPoller = R245.createGameClientAutoPlayerResearch245({
-    matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
+    matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
     engineInputProvider() { advancedTurnEngineCalls += 1; return {}; },
     legalActionsProvider() { return []; },
     transport: {
@@ -696,7 +696,7 @@ async function main() {
         return battlePayload({
           match: { match_id: 7001, turn_no: 5, ended: false },
           last_log_id: 12,
-          new_logs: []
+          new_logs: [{ id: 11 }, { id: 12 }]
         });
       },
       reconcileFreshState() {
@@ -706,7 +706,7 @@ async function main() {
           unknownOutcomeTurnNo: 4,
           acceptedTurnNo: null,
           rejectedTurnNo: null,
-          expectedSinceLogId: 11
+          expectedSinceLogId: 10
         };
       },
       async submit() { throw new Error('unreconciled prior outcome must not be submitted again'); }
@@ -721,6 +721,8 @@ async function main() {
     'turn advancement without the exact required cursor evidence must stop before Engine evaluation');
   assert.equal(advancedTurnBlockedResults[0]?.status, 'reconciliation_blocked');
   assert.equal(advancedTurnBlockedPoller.getStatus().blockedTurnNo, 5);
+  assert.equal(advancedTurnBlockedPoller.getStatus().lastLogId, 10,
+    'an unresolved reconciliation must preserve the original request cursor for the next fresh poll');
 
   const mismatchFetchCalls = [];
   const readTransport = R245.createGameClientActionTransportResearch245({
