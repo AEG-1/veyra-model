@@ -19,6 +19,44 @@ assert.equal(R182.skills[SKILL].uniqueMatches,16);
 assert.deepEqual(R182.scope.pairRequirements,{before:0,consumedBeforeGain:0,after:25,max:100,actionKind:'attack'});
 assert.deepEqual(riders.skills[SKILL],{poisonAllEnemiesTurns:3});
 
+// Direct DOT helper boundary: Poison and Bleed owner-turn durations must be
+// positive integers, matching the native turn-preparation counter contract.
+// Invalid calls must not partially mutate the recipient.
+const effectApi=api.effects;
+const poisonBoundary=effectApi.makeCombatant({id:'poison-duration-boundary',side:'enemy',maxHP:1000});
+for(const invalidTurns of [0,-1,1.5,NaN,Infinity,'3',null]){
+ assert.throws(
+  ()=>effectApi.addPoison(poisonBoundary,invalidTurns),
+  error=>error instanceof TypeError && /Poison duration/.test(error.message)
+ );
+ assert.equal(poisonBoundary.poisonTurns,0);
+}
+effectApi.addPoison(poisonBoundary);
+assert.equal(poisonBoundary.poisonTurns,3);
+effectApi.addPoison(poisonBoundary,1);
+assert.equal(poisonBoundary.poisonTurns,3);
+effectApi.addPoison(poisonBoundary,5);
+assert.equal(poisonBoundary.poisonTurns,5);
+
+const bleedBoundary=effectApi.makeCombatant({id:'bleed-duration-boundary',side:'enemy',maxHP:1000});
+for(const invalidTurns of [0,-1,1.5,NaN,Infinity,'2',null]){
+ assert.throws(
+  ()=>effectApi.addBleed(bleedBoundary,1,invalidTurns),
+  error=>error instanceof TypeError && /Bleed duration/.test(error.message)
+ );
+ assert.equal(bleedBoundary.bleedStacks,0);
+ assert.equal(bleedBoundary.bleedTurns,0);
+}
+effectApi.addBleed(bleedBoundary);
+assert.equal(bleedBoundary.bleedStacks,1);
+assert.equal(bleedBoundary.bleedTurns,2);
+effectApi.addBleed(bleedBoundary,2,1);
+assert.equal(bleedBoundary.bleedStacks,3);
+assert.equal(bleedBoundary.bleedTurns,2);
+effectApi.addBleed(bleedBoundary,2,4);
+assert.equal(bleedBoundary.bleedStacks,3);
+assert.equal(bleedBoundary.bleedTurns,4);
+
 const identity={scenarioId:'r537-poison-bloom-r182-focus',initialStateCluster:'r537-three-turn-all-living-enemy-poison'};
 const ids=[...Array.from({length:5},(_,i)=>'ally-'+(i+1)),...Array.from({length:5},(_,i)=>'enemy-'+(i+1))];
 const configs=[
