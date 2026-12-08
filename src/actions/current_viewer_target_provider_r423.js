@@ -33,8 +33,10 @@ function createCurrentViewerR244TargetProviderR423({
       isSoloBattle: context.gameClientIsSoloBattle
     });
     const actorId = String(actor.id);
+    const mappedActorBattleKey = String(context.gameClientActorBattleKey ?? '');
     if (normalized.decision.canSubmitServerRequest !== true
-        || normalized.me.alive !== true || String(normalized.turn.key) !== actorId
+        || normalized.me.alive !== true || !mappedActorBattleKey.trim()
+        || String(normalized.turn.key) !== mappedActorBattleKey
         || String(context.gameClientActorId ?? '') !== actorId
         || String(context.gameClientActorBattleKey ?? '') !== normalized.turn.key
         || String(actor.side) !== String(side)) {
