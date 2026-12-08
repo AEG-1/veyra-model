@@ -47,7 +47,7 @@ The three Oathshield-related candidates (`base_shield_rate`, `oathshield_remaini
 - `src/core/effects.js:assertShieldDamageResolvable()` permits absorption only when at most one positive shield source can be identified. Multiple positive sources without a capture-established priority throw `STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED` before damage mutation.
 - `src/core/effects.js:consumeShieldDamage()` consumes only the validated active source (including `generic`) and decrements the aggregate shield consistently.
 - `src/core/effects.js:applyDamage()` validates nonnegative finite damage, optionally honors explicit boolean `ignoreShield`, returns `input`, `blocked`, `postShieldDamage`, `dealt`, `hpDelta` and revive/death details. `dealt` is HP removed before a Saint's revive; `hpDelta` reports the final net HP change.
-- `src/core/effects.js:applyLoggedDamage()` accepts either an explicit `damageInput` or a `blocked`+`dealt` pair, then reconciles that amount through the current model transaction. This input form must not be mistaken for proof that a historical `blocked`/ `dealt` pair used the same HP cap, shield source or event ordering.
+- `src/core/effects.js:applyLoggedDamage()` accepts exactly one complete input representation: an own finite nonnegative numeric `damageInput`, or own finite nonnegative numeric `blocked` and `dealt` values. A missing, `null`, `undefined` or malformed pair member is not synthesized as zero; mixed `damageInput` plus pair fields are rejected as ambiguous before mutation. A valid pair is summed and reconciled through the current model transaction. This helper contract must not be mistaken for proof that historical `blocked`/`dealt` marginals co-occurred in one event or used the same HP cap, shield source or event ordering.
 - Shield grant helpers use different bases, rates, attribution and owner-turn clocks. A generic historical rate/capacity path cannot be assigned to one of them without a row-linked rule.
 
 ## Regression evidence added
@@ -58,7 +58,7 @@ The three Oathshield-related candidates (`base_shield_rate`, `oathshield_remaini
 - one identified Oathshield layer absorbs before HP damage and reports blocked, post-shield damage, HP removed and HP delta separately;
 - a generic residual plus an active Oathshield layer fails closed before mutation when no absorption priority is established;
 - explicit `ignoreShield: true` bypasses shield while preserving the aggregate shield value; numeric historical `ignore_shield` is not auto-cast to that option;
-- `applyLoggedDamage()` applies an explicit blocked/dealt pair through the current shield ledger.
+- `applyLoggedDamage()` accepts only an explicit finite `damageInput` or a complete explicit `blocked`/`dealt` pair; partial, null/undefined, malformed or mixed forms fail before target mutation, while `blocked: 0` remains valid.
 
 These synthetic tests exercise current helper contracts, not historical event replay, formula parity, server legality or a new absorption-priority rule.
 
