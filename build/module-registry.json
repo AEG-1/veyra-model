@@ -278,14 +278,14 @@
       "oldId": "src/engine.js",
       "type": "js",
       "bytes": 93887,
-      "sha256": "ef62d2cac0cdabad61befc0857753b007e2ee347551353c8129092ed99f11264"
+      "sha256": "93428d2ef2c35881af0b576abf5b48a57ecf940d34ba27ea39704e97ec4271ed"
     },
     {
       "id": "src/core/frostfire_profiles.js",
       "oldId": "src/frostfire_profiles.js",
       "type": "js",
       "bytes": 1942,
-      "sha256": "548ece78add86d4afad1e7241ea72c9a41af9c81a55fcfe7b48544aa9afcaee0"
+      "sha256": "354f48dd5031d014e9b025c49251b3d46b332aa42a1db2efa86fd3994576cf14"
     },
     {
       "id": "src/core/native_transition.js",
