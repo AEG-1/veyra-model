@@ -14,6 +14,8 @@ const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
+const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const { skillBook } = require('../src/core/skill_rules.js');
 
 function battlePayload(overrides = {}) {
   const payload = {
@@ -1132,6 +1134,168 @@ async function main() {
     }
   }), error => error && error.code === 'R423_TARGET_NATIVE_ROSTER_MISMATCH',
   'a wrong native-to-source mapping cannot be used to enumerate targets');
+
+
+  // Unknown source HP is neither a numeric zero nor an ordinary exclusion.
+  // R423 must keep the native/source roster mapping intact while quarantining
+  // only candidate domains whose full same-response life state is unresolved.
+  function makeTargetDomainFixture({ enemyHpState = 'present', allyExtraHpState = null } = {}) {
+    const sourceUnit = (id, side, key, hpState, hp) => {
+      const unit = { id, side, alive: true, sourceFieldStates: { hp: hpState } };
+      if (hpState !== 'absent') unit.hp = hpState === 'null' ? null : hp;
+      return { native: unit, live: { key, side, alive: true, hp: hpState === 'present' ? hp : null } };
+    };
+    const rows = [
+      sourceUnit('native-ally', 'ally', 'ally:1', 'present', 100)
+    ];
+    if (allyExtraHpState) rows.push(sourceUnit('native-ally-two', 'ally', 'ally:2', allyExtraHpState, 100));
+    rows.push(sourceUnit('native-enemy', 'enemy', 'enemy:1', enemyHpState, 100));
+    const roster = rows.map(row => row.native);
+    const teams = {
+      ally: rows.filter(row => row.live.side === 'ally').map(row => row.live),
+      enemy: rows.filter(row => row.live.side === 'enemy').map(row => row.live)
+    };
+    const nativeIdToBattleKey = Object.fromEntries(rows.map(row => [row.native.id, row.live.key]));
+    const context = {
+      gameClientState: { fixture: 'same-response-roster' },
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1',
+      gameClientActorId: 'native-ally',
+      gameClientActorBattleKey: 'ally:1',
+      gameClientNativeIdToBattleKey: nativeIdToBattleKey,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    };
+    const provider = R423.createCurrentViewerR244TargetProviderR423({
+      normalizeGameClientBattleState() {
+        return {
+          decision: { canSubmitServerRequest: true },
+          me: {
+            alive: true,
+            skills: [{ id: 'live-skill-0', name: 'Slash', targetType: 'enemy' }]
+          },
+          turn: { key: 'ally:1' },
+          teams
+        };
+      },
+      resolveCurrentViewerSkillDescriptorBinding() {
+        return { descriptor: { id: 'live-skill-0', targetType: 'enemy' } };
+      }
+    });
+    const result = provider({
+      roster,
+      actor: roster[0],
+      skill: { name: 'Slash', kind: 'atk' },
+      context
+    });
+    return { result, roster };
+  }
+
+  for (const unknownState of ['null', 'absent']) {
+    const unknownTarget = makeTargetDomainFixture({ enemyHpState: unknownState });
+    assert.equal(unknownTarget.result.status, 'unresolved',
+      unknownState + ' target HP must not be converted into a complete empty target set');
+    assert.deepEqual(unknownTarget.result.unresolvedInputs, ['targetSideLifeState']);
+  }
+  const irrelevantUnknownAlly = makeTargetDomainFixture({ allyExtraHpState: 'absent' });
+  assert.equal(irrelevantUnknownAlly.result.complete, true,
+    'unknown HP outside an attack target-side partition does not block the attack candidate set');
+  assert.deepEqual(irrelevantUnknownAlly.result.targets, [{ targetId: 'native-enemy' }]);
+
+  // Native Revive state uncertainty is a per-skill disposition, not a thrown
+  // provider error that discards independently validated attack siblings.
+  const syntheticCatalog = structuredClone(skillBook());
+  syntheticCatalog.kits.Synthetic = ['Revive', 'Slash'];
+  const availabilityGates = [
+    'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+    'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+  ];
+  const makeNativeProvider = () => NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: syntheticCatalog,
+    availabilityProvider({ skill }) {
+      return {
+        status: 'available',
+        evidence: 'synthetic R250 sibling-preservation availability fixture',
+        gates: Object.fromEntries(availabilityGates.map(name => [name, {
+          status: 'not_applicable',
+          evidence: 'synthetic fixture does not assert this independent eligibility gate'
+        }]))
+      };
+    },
+    targetProvider({ roster, skill }) {
+      assert.equal(skill.name, 'Slash', 'Revive with incomplete target state must not reach target enumeration');
+      const eligibleUnitIds = ['enemy-1'];
+      const evidence = 'synthetic complete opponent partition for the Slash sibling regression';
+      return {
+        complete: true,
+        evidence,
+        targets: [{ targetId: 'enemy-1' }],
+        coverage: {
+          evaluatedUnitIds: roster.map(unit => String(unit.id)),
+          eligibleUnitIds,
+          excludedUnits: roster.filter(unit => !eligibleUnitIds.includes(String(unit.id))).map(unit => ({
+            unitId: String(unit.id),
+            reason: 'not the explicit living opponent candidate',
+            evidence
+          }))
+        }
+      };
+    },
+    actionEnvelopeProvider({ actor, skill }) {
+      return {
+        turnBonus: 1,
+        resourceTransition: null,
+        tokenTransition: {
+          cost: skill.cost,
+          gain: 0,
+          max: actor.tokensMax,
+          costPhase: 'before_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        },
+        procConfig: [],
+        ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
+        evidence: {
+          turnBonus: 'synthetic owner-turn cadence fixture',
+          resourceTransition: 'synthetic no advanced-resource transition fixture',
+          tokenTransition: 'canonical skill-book cost with synthetic actor ledger fixture'
+        }
+      };
+    }
+  });
+  function reviveRoster(overrides = {}) {
+    return [
+      {
+        id: 'ally-1', side: 'ally', class: 'Synthetic', alive: true, hp: 100,
+        maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, stunTurns: 0
+      },
+      {
+        id: 'ally-2', side: 'ally', class: 'Paladin', alive: false, hp: 0,
+        maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, stunTurns: 0,
+        ...overrides
+      },
+      {
+        id: 'enemy-1', side: 'enemy', class: 'Warrior', alive: true, hp: 100,
+        maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, stunTurns: 0
+      }
+    ];
+  }
+  for (const [label, overrides, expectedInputs] of [
+    ['unknown HP', { hp: null }, ['sameSideRoster.alive', 'sameSideRoster.hp']],
+    ['missing maximum HP', { maxHP: undefined }, ['sameSideRoster.maxHP']],
+    ['missing shield', { shield: undefined }, ['sameSideRoster.shield']]
+  ]) {
+    const roster = reviveRoster(overrides);
+    if (Object.hasOwn(overrides, 'maxHP') && overrides.maxHP === undefined) delete roster[1].maxHP;
+    if (Object.hasOwn(overrides, 'shield') && overrides.shield === undefined) delete roster[1].shield;
+    const legal = makeNativeProvider()(roster, 'ally-1');
+    assert.deepEqual(legal.map(action => action.skill.name), ['Slash'],
+      label + ' must retain the independently validated Slash sibling');
+    const revive = legal._nativeDecisionMetadata.skillDispositionReport.find(row => row.skillName === 'Revive');
+    assert.equal(revive.status, 'unresolved', label + ' must be explicitly quarantined');
+    assert.equal(revive.reasonCode, label === 'unknown HP'
+      ? 'revive_target_life_state_unknown' : 'revive_target_state_unknown');
+    assert.deepEqual(revive.unresolvedInputs, expectedInputs);
+  }
 
   console.log('Plan 07 R245/R423 mapped-identity and R420 current-viewer descriptor contract tests passed; production remains locked');
 }
