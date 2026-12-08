@@ -1024,6 +1024,15 @@ async function runGameClientEngineTurnResearch245({
     gameClientActorId: actorId,
     gameClientActorUserId: String(payload.me.user_id),
     gameClientActorBattleKey: actorBattleKey,
+    // Preserve the validated Engine-local ID -> source battle-key bridge for
+    // downstream providers. Native IDs and page keys are separate namespaces.
+    // This Engine-owned value follows the page context spread above and cannot
+    // be replaced by adapter-supplied metadata.
+    gameClientNativeIdToBattleKey: Object.freeze(Object.fromEntries(
+      Object.entries(nativeIdToBattleKey).map(([nativeId, battleKey]) => [
+        String(nativeId), String(battleKey)
+      ])
+    )),
     gameClientBattleSide: myBattleSide,
     gameClientPageUserId: pageUserId,
     ...(Array.isArray(pageLayout?.ally) ? { gameClientAllyLayout: pageLayout.ally.slice() } : {}),

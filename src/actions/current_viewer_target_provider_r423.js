@@ -33,12 +33,23 @@ function createCurrentViewerR244TargetProviderR423({
       isSoloBattle: context.gameClientIsSoloBattle
     });
     const actorId = String(actor.id);
+    const nativeIdToBattleKey = context.gameClientNativeIdToBattleKey;
+    if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
+        || Array.isArray(nativeIdToBattleKey)) {
+      throw Object.assign(new Error('R423 requires the Engine-created native ID to source battle-key bridge'), {
+        code: 'R423_NATIVE_ID_BRIDGE_MISSING'
+      });
+    }
+    const mappedActorBattleKey = Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, actorId)
+      ? String(nativeIdToBattleKey[actorId] ?? '') : '';
     if (normalized.decision.canSubmitServerRequest !== true
-        || normalized.me.alive !== true || String(normalized.turn.key) !== actorId
+        || normalized.me.alive !== true
         || String(context.gameClientActorId ?? '') !== actorId
-        || String(context.gameClientActorBattleKey ?? '') !== normalized.turn.key
+        || !mappedActorBattleKey
+        || mappedActorBattleKey !== String(normalized.turn.key)
+        || String(context.gameClientActorBattleKey ?? '') !== mappedActorBattleKey
         || String(actor.side) !== String(side)) {
-      throw Object.assign(new Error('R423 target enumeration is bound to the exact living current account actor and server state'), {
+      throw Object.assign(new Error('R423 target enumeration is bound to the exact living current account actor and mapped source battle key'), {
         code: 'R423_TARGET_DECISION_BINDING_MISMATCH'
       });
     }
@@ -69,19 +80,31 @@ function createCurrentViewerR244TargetProviderR423({
       }
       liveByKey.set(String(unit.key), unit);
     }
+    const nativeIds = Object.keys(nativeIdToBattleKey);
+    if (nativeIds.length !== roster.length) {
+      throw Object.assign(new Error('R423 native ID bridge must cover the complete Engine roster exactly once'), {
+        code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
+      });
+    }
     const rosterById = new Map();
+    const mappedBattleKeys = new Set();
     for (const unit of roster) {
       const id = String(unit?.id ?? '');
-      const live = liveByKey.get(id);
-      if (!id || rosterById.has(id) || !live || String(unit.side) !== String(live.side)
+      const mappedKey = id && Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, id)
+        ? String(nativeIdToBattleKey[id] ?? '') : '';
+      const live = mappedKey ? liveByKey.get(mappedKey) : null;
+      if (!id || !mappedKey || rosterById.has(id) || mappedBattleKeys.has(mappedKey)
+          || !live || String(unit.side) !== String(live.side)
           || unit.alive !== live.alive || Number(unit.hp) !== Number(live.hp)) {
-        throw Object.assign(new Error(`R423 native roster is not the same-response R244 roster at ${id || '(blank)'}`), {
+        throw Object.assign(new Error(`R423 native roster mapping is not the same-response R244 roster at ${id || '(blank)'}`), {
           code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH', unitId: id
         });
       }
       rosterById.set(id, unit);
+      mappedBattleKeys.add(mappedKey);
     }
-    if (rosterById.size !== liveByKey.size || [...liveByKey.keys()].some(id => !rosterById.has(id))) {
+    if (rosterById.size !== liveByKey.size || mappedBattleKeys.size !== liveByKey.size
+        || [...liveByKey.keys()].some(key => !mappedBattleKeys.has(key))) {
       throw Object.assign(new Error('R423 native roster does not account for every R244 combatant exactly once'), {
         code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
       });
