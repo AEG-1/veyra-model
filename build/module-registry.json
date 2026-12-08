@@ -183,6 +183,13 @@
       "sha256": "785110b1670a240b356178dbe0448f95fe950c9686012427a018f4b6bb7849b3"
     },
     {
+      "id": "src/actions/current_viewer_native_legal_action_provider_r553.js",
+      "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
+      "type": "js",
+      "bytes": 3787,
+      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
+    },
+    {
       "id": "src/actions/current_viewer_profile_input_r444.js",
       "oldId": "src/current_viewer_profile_input_r444.js",
       "type": "js",
