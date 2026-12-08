@@ -18,6 +18,6 @@ npm run build:userscript:shadow
 
 The generated file is `dist/veyra-shadow-controller-r508.user.js`. Import that file into a browser userscript manager for a development session. It matches only `https://demonicscans.org/pvp_battle.php`.
 
-The panel does not read account context or make a request on installation. When **Start shadow** is explicitly clicked, it asks for the authenticated account ID and side. R245 compares those pins with the same-response account, turn, side and roster. The browser host permits only a fresh, same-origin battle-state GET; it does not send action requests or start/join matches. Stop cancels polling and pending work.
+The panel does not read account context or make a request on installation. When **Start shadow** is explicitly clicked, it asks for the authenticated account ID and side. R245 compares those pins with the same-response account, turn, side and roster. The browser host permits only a fresh, same-origin battle-state GET; it does not send action requests or start/join matches. Stop prevents future polls and discards stale in-flight results before reconciliation or diagnostics; an already-issued same-origin GET may finish, but its result is ignored.
 
 This is a shadow preview, not a verified current-client adapter or production release. A cursor gap, account/side mismatch, unknown input or unsupported action scope must remain not-ready/fail-closed. Production Start and Tick remain disabled; do not treat this development artifact as authorization to submit actions.
