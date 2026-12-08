@@ -31,6 +31,16 @@ The `turns` family has **492,520 rows**. The published classifier leaves perspec
 
 Other paths including `d.turn.{name,userId}`, `d.me.{res,resMax,tokens}` and `d.units[].side` are present in the published family coverage. Their presence does not establish a complete roster, an authenticated actor binding or the meanings of client fallbacks.
 
+## Same-row turn/roster cross-tab
+
+The detailed, aggregate-only result and exact source/analysis receipt are maintained in the [dedicated same-row turns crosswalk](PLAN07_TURNS_SAME_ROW_CONTROL_CROSSWALK.md), produced by [PR #378](https://github.com/AEG-1/veyra-model/pull/378). It reuses the existing pinned turns Parquet family; no reconversion or raw-value publication occurs.
+
+The bounded result covers all 492,520 turns rows (14 sanitized tuples). Of 486,416 nonempty `d.turn.key` values, every one resolves to exactly one `d.units[].key` in the same row; side and slot agree for all those rows. The other 6,104 rows have an empty turn key and are not assessed for side/slot agreement. No duplicate, unmatched, side-mismatched or slot-mismatched key was observed.
+
+All 127 `d.myTurn=true` rows also have `d.me.alive=true`, nonempty `d.me.skills`, a unique same-row roster match, and `d.turn.side=enemy`. Perspective is unknown, so this is not an owner-turn or permission signal. Transient grouping counted 12,028 match-key values, 2,750 distinct literal `d.turn.key` strings across the corpus, and 11,152 match groups with multiple such strings. The report found no duplicate `(matchId, turnNo, turn.key)` tuples and no `(matchId, turnNo)` group containing multiple distinct turn-key strings.
+
+The source perspective, identity, time/turn semantics, cursor behavior, server permissions and action legality remain unresolved. The full report records denominators, independent per-side unit-count marginals and interpretation limits; it does not promote historical co-occurrence into authentication, chronology or server-acceptance evidence.
+
 ## Raw-state snapshots and viewer perspective
 
 The `raw` family has **42,296 rows** and is stratified by the published viewer context:
