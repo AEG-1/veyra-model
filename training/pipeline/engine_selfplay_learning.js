@@ -248,6 +248,9 @@ function validateWprModel(model) {
       ||!Number.isSafeInteger(model.trainingDecisiveInitialStateClusterCount)
       ||model.trainingDecisiveInitialStateClusterCount<5
       ||model.trainingDecisiveInitialStateClusterCount>model.trainingInitialStateClusters.length
+      ||!Number.isSafeInteger(model.trainingDrawOnlyInitialStateClusterCount)
+      ||model.trainingDrawOnlyInitialStateClusterCount<0
+      ||model.trainingDecisiveInitialStateClusterCount+model.trainingDrawOnlyInitialStateClusterCount!==model.trainingInitialStateClusters.length
       ||!/^([a-f0-9]{64})$/i.test(model.trainingDecisiveInitialStateClustersSha256||'')
       ||model.trainingInitialStateClusters.some(value=>typeof value!=='string'||!value)
       ||new Set(model.trainingInitialStateClusters).size!==model.trainingInitialStateClusters.length
@@ -263,6 +266,7 @@ function validateWprModel(model) {
     outcomeTarget:model.outcomeTarget,drawTreatment:model.drawTreatment,trainingOutcomeCounts:model.trainingOutcomeCounts,
     trainingDecisiveInitialStateClusterCount:model.trainingDecisiveInitialStateClusterCount,
     trainingDecisiveInitialStateClustersSha256:model.trainingDecisiveInitialStateClustersSha256,
+    trainingDrawOnlyInitialStateClusterCount:model.trainingDrawOnlyInitialStateClusterCount,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('WPR model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
@@ -511,6 +515,7 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     fail('WPR training requires at least five independent initial-state clusters with decisive non-draw outcomes');
   }
   const trainingDecisiveInitialStateClusterCount = trainingDecisiveInitialStateClusters.length;
+  const trainingDrawOnlyInitialStateClusterCount = trainingInitialStateClusters.length - trainingDecisiveInitialStateClusterCount;
   const trainingDecisiveInitialStateClustersSha256 = digest(trainingDecisiveInitialStateClusters);
   const X=rows.map(r=>[1,...finiteVector(r.features,featureNames,'rollout.features')]);
   const y=rows.map(r=>r.outcome==='ally'?1:0), w=Array(X[0].length).fill(0);
@@ -522,11 +527,11 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const trainingRowsSha256=digest(rollouts);
   const modelCore={policyId,policyVersion,policyConfigSha256,simulatorVersion,featureNames,coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts,
-    trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,
+    trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
     trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes};
   return {kind:'engine_self_play_wpr',version:5,policyId,policyVersion,policyConfigSha256,simulatorVersion,featureNames:[...featureNames],coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts:Object.freeze({...trainingOutcomeCounts}),
-    trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,
+    trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
     trainingRolloutCount:rollouts.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,modelSha256:digest(modelCore)};
 }
 function predictWpr(model,features){validateWprModel(model);return sigmoid([1,...finiteVector(features,model.featureNames,'features')].reduce((s,v,i)=>s+v*model.coefficients[i],0));}
@@ -570,6 +575,7 @@ function evaluateWpr({model,rollouts}) {
     evaluationOutcomeCounts:Object.freeze({...evaluationOutcomeCounts}), initialStateClusterCount:evaluationClusters.size,
     decisiveInitialStateClusterCount:decisiveEvaluationClusters.length,
     decisiveInitialStateClustersSha256:digest(decisiveEvaluationClusters),
+    drawOnlyInitialStateClusterCount:evaluationClusters.size-decisiveEvaluationClusters.length,
     trainingInitialStateClusterCount:trainingClusters.size, simulatorVersion:model.simulatorVersion,
     selfPlayPairCount:new Set(rollouts.map(r=>r.pairId).filter(Boolean)).size,logLoss,brier,accuracy,auc,expectedCalibrationError:ece
   };

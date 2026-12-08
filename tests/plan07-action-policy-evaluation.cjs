@@ -302,7 +302,9 @@ assert.equal(syntheticWprModel.drawTreatment, 'excluded_from_binary_fit_and_bina
 assert.deepEqual(syntheticWprModel.trainingOutcomeCounts, {
   totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, policySideWins: 12, opponentSideWins: 12
 });
+assert.equal(syntheticWprModel.trainingInitialStateClusters.length, 8);
 assert.equal(syntheticWprModel.trainingDecisiveInitialStateClusterCount, 6);
+assert.equal(syntheticWprModel.trainingDrawOnlyInitialStateClusterCount, 2);
 assert.match(syntheticWprModel.trainingDecisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
 assert.equal(syntheticWprModel.trainingRolloutCount, 32);
 assert.equal(Learning.validateWprModel(syntheticWprModel), true);
@@ -330,7 +332,9 @@ assert.equal(syntheticWprEvaluation.drawCount, 4);
 assert.equal(syntheticWprEvaluation.policySideWinCount, 3);
 assert.equal(syntheticWprEvaluation.opponentSideWinCount, 3);
 assert.equal(syntheticWprEvaluation.policySideWinPrevalence, 0.5);
+assert.equal(syntheticWprEvaluation.initialStateClusterCount, 2);
 assert.equal(syntheticWprEvaluation.decisiveInitialStateClusterCount, 2);
+assert.equal(syntheticWprEvaluation.drawOnlyInitialStateClusterCount, 0);
 assert.match(syntheticWprEvaluation.decisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
 assert.equal(syntheticWprEvaluation.drawRate, 0.4);
 assert.deepEqual(syntheticWprEvaluation.evaluationOutcomeCounts, {
@@ -342,6 +346,18 @@ const wprEvaluator = Learning.createWprOutcomeEvaluator({
 assert.equal(wprEvaluator.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
 assert.equal(wprEvaluator.evaluate({ score: 1 }).outcomeTarget, 'policy_side_win_conditional_on_non_draw');
 
+
+
+const evaluationWithDrawOnlyRoot = Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-evaluation-with-draw-only-root', [
+    'ally','enemy','ally','enemy','draw'
+  ], 2)
+});
+assert.equal(evaluationWithDrawOnlyRoot.initialStateClusterCount, 3);
+assert.equal(evaluationWithDrawOnlyRoot.decisiveInitialStateClusterCount, 2);
+assert.equal(evaluationWithDrawOnlyRoot.drawOnlyInitialStateClusterCount, 1);
+assert.equal(evaluationWithDrawOnlyRoot.drawCount, 1);
 
 const oneDecisiveTrainingRoot = makeWprRollouts('wpr-one-decisive-training-root', [
   ...Array(10).fill('ally'), ...Array(10).fill('enemy')
