@@ -147,6 +147,263 @@ const trackedGameAiDescriptor = {
     policies: [mismatch], selectorInput: selectorInput(), actionIdByHandle
   }), error => error && error.code === 'SELFPLAY_BASELINE_POLICY_IDENTITY_MISMATCH');
 }
+
+// Exercise the R273 generator itself with a deterministic counterfactual
+// boundary double. This verifies argument propagation, handle-to-oracle-ID
+// mapping, and that the result is attached to the same generated root row.
+{
+  const EngineLearning = require('../training/pipeline/engine_selfplay_learning.js');
+  const fixtureState = [
+    { id: 'native-ally', side: 'ally', alive: true, hp: 100, maxHP: 100 },
+    { id: 'native-enemy', side: 'enemy', alive: true, hp: 100, maxHP: 100 }
+  ];
+  const fixtureLegalActions = [
+    { actionId: 'native-slash', skill: { name: 'Slash' } },
+    { actionId: 'native-judgment-bash', skill: { name: 'Judgment Bash' } }
+  ];
+  const fixtureCoverage = {
+    actionSetCompleteness: 'complete',
+    unresolvedAvailabilityGateCount: 0,
+    unresolvedSkills: [],
+    unresolvedNativeActions: [],
+    partiallyRestrictedSkills: []
+  };
+  const fixtureSelectorInput = selectorInput();
+  const fixtureCounterfactual = {
+    SIMULATION_VERSION: 'r273-named-baseline-fixture-simulator-v1',
+    hashJson: value => EngineLearning.digest(value),
+    buildActorObservableSelectorInput({ roster, actorId, legalActions }) {
+      assert.equal(String(roster[0].id), String(actorId));
+      assert.equal(legalActions.length, 2);
+      return structuredClone(fixtureSelectorInput);
+    },
+    runCounterfactualActionComparison({ scenarios, actorObservablePolicyId, actorObservablePolicyVersion,
+      actorObservablePolicyConfigHash }) {
+      return {
+        metadata: {
+          continuationPolicy: {
+            id: actorObservablePolicyId,
+            version: actorObservablePolicyVersion,
+            configSha256: actorObservablePolicyConfigHash
+          },
+          simulationVersion: 'r273-named-baseline-fixture-simulator-v1'
+        },
+        decisions: scenarios.map(scenario => ({
+          scenarioId: String(scenario.scenarioId),
+          actorId: 'native-ally',
+          initialStateHash: 'r273-prepared-decision-state',
+          rootDecisionState: structuredClone(fixtureState),
+          rootLegalActions: structuredClone(fixtureLegalActions),
+          rootActionSet: {
+            legalActionCount: fixtureLegalActions.length,
+            completeUnderProviderContract: true,
+            coverage: structuredClone(fixtureCoverage)
+          },
+          rankedActions: [
+            { actionKey: 'r273-oracle-slash', candidateIndex: 0, branchTraceComplete: true, terminalUtility: 10 },
+            { actionKey: 'r273-oracle-judgment-bash', candidateIndex: 1, branchTraceComplete: true, terminalUtility: 5 }
+          ]
+        }))
+      };
+    }
+  };
+  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+  const cachedRunner = require.cache[runnerPath];
+  const originalLoader = global.__require;
+  let fixtureRunner;
+  try {
+    delete require.cache[runnerPath];
+    global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+      ? fixtureCounterfactual : originalLoader(moduleId);
+    fixtureRunner = require(runnerPath);
+  } finally {
+    global.__require = originalLoader;
+    delete require.cache[runnerPath];
+    if (cachedRunner) require.cache[runnerPath] = cachedRunner;
+  }
+  const scenarios = [1, 2].map(seed => ({
+    scenarioId: 'r273-baseline-seed-' + seed,
+    sourceMatchId: 'r273-baseline-match',
+    initialState: structuredClone(fixtureState),
+    initialStateCluster: 'r273-baseline-root-cluster',
+    initialActorId: 'native-ally',
+    randomSeed: seed,
+    syntheticOnly: true
+  }));
+  const beforeFactoryCalls = gameAiFactoryCalls;
+  const generated = fixtureRunner.generateActionValueRows({
+    scenarios,
+    legalActionsProvider: () => [],
+    legalActionProviderId: 'r273-fixture-legal-provider',
+    legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
+    opponentPolicy: () => 'candidate:0',
+    opponentPolicyId: 'r273-fixture-opponent',
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: digest('r273-fixture-opponent'),
+    continuationPolicy: 'actor_observable_policy',
+    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicyId: 'r273-fixture-continuation',
+    actorObservablePolicyVersion: 'v1',
+    actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
+    actionFeatureProvider: (_observation, candidate) => ({
+      candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+    }),
+    decisionBaselinePolicies: [trackedGameAiDescriptor]
+  });
+  assert.deepEqual(generated.blocked, []);
+  assert.equal(generated.rows.length, 1);
+  const row = generated.rows[0];
+  assert.equal(row.candidateSetComplete, true);
+  assert.equal(row.globalOptimalActionLabelEligible, true);
+  assert.deepEqual(row.actions.map(action => action.actionId), [
+    'r273-oracle-slash', 'r273-oracle-judgment-bash'
+  ]);
+  assert.equal(row.decisionBaselineSelections.length, 1);
+  assert.equal(row.decisionBaselineSelections[0].status, 'selected');
+  assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'r273-oracle-judgment-bash');
+  assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
+    'the R273 generated root creates its own exact-identity baseline instance');
+}
+
+// Exercise the maintained R390 scheduled action-oracle validator and result
+// row. The deterministic callback supplies the same observation/candidates
+// for two branch seeds and records every exact native-provider root audit.
+{
+  const EngineLearning = require('../training/pipeline/engine_selfplay_learning.js');
+  const initialState = [
+    { id: 'native-ally', side: 'ally', alive: true, hp: 100, maxHP: 100, position: 1, slot: 1 },
+    { id: 'native-enemy', side: 'enemy', alive: true, hp: 100, maxHP: 100, position: 1, slot: 1 }
+  ];
+  const nativeActions = [
+    { actionId: 'native-slash', actorId: 'native-ally', skill: { name: 'Slash' } },
+    { actionId: 'native-judgment-bash', actorId: 'native-ally', skill: { name: 'Judgment Bash' } }
+  ];
+  const nativeCoverage = {
+    actionSetCompleteness: 'complete',
+    unresolvedAvailabilityGateCount: 0,
+    unresolvedSkills: [],
+    unresolvedNativeActions: [],
+    partiallyRestrictedSkills: [],
+    excludedSkills: []
+  };
+  const providerId = 'r390-fixture-native-provider';
+  const providerConfigSha256 = digest(providerId);
+  const nativeProvider = () => ({
+    complete: true,
+    actions: structuredClone(nativeActions),
+    coverage: structuredClone(nativeCoverage)
+  });
+  nativeProvider.describe = () => ({
+    source: 'native_catalog_provider_to_r351_scheduled_provider_adapter',
+    id: providerId,
+    configSha256: providerConfigSha256
+  });
+  const baselineContinuation = {
+    id: 'r390-fixture-continuation',
+    version: 'v1',
+    configSha256: digest('r390-fixture-continuation'),
+    selectAction: () => 'candidate:0'
+  };
+  const baselineOpponent = {
+    id: 'r390-fixture-opponent',
+    version: 'v1',
+    configSha256: digest('r390-fixture-opponent'),
+    selectAction: () => 'candidate:0'
+  };
+  const candidates = selectorInput().candidates;
+  const observation = {
+    ...selectorInput().observation,
+    turn: {
+      scheduler: {
+        schema: 'veyra_cycle_frozen_scheduler_observation_v1',
+        phase: 'action_decision',
+        cycle: 1
+      }
+    }
+  };
+  const scheduler = observation.turn.scheduler;
+  const observationSha256 = EngineLearning.digest(observation);
+  const candidateSetSha256 = EngineLearning.digest(candidates);
+  const scheduledCounterfactualRunner = ({ scenario, legalActionsProvider }) => {
+    for (let index = 0; index < candidates.length + 1; index++) {
+      legalActionsProvider(initialState, scenario.initialActorId, {
+        branchId: String(scenario.scenarioId) + ':root-audit-' + index
+      });
+    }
+    return {
+      metadata: {
+        schedulerMode: 'cycle_frozen',
+        deterministicNoLuck: true,
+        syntheticOnly: true,
+        preparedRootObservationSha256: observationSha256,
+        preparedRootCandidateSetSha256: candidateSetSha256,
+        schedulerContextSha256: EngineLearning.digest(scheduler)
+      },
+      root: {
+        observation: structuredClone(observation),
+        candidates: structuredClone(candidates),
+        observationSha256,
+        candidateSetSha256
+      },
+      outcomes: candidates.map((candidate, candidateIndex) => ({
+        candidateIndex,
+        candidateHandle: candidate.handle,
+        complete: true,
+        terminal: true,
+        forcedAtRoot: true,
+        terminalUtility: candidateIndex === 0 ? 10 : 5,
+        branchId: String(scenario.scenarioId) + ':forced:' + candidateIndex,
+        finalStateSha256: EngineLearning.digest({
+          scenarioId: scenario.scenarioId,
+          candidateIndex,
+          terminal: true
+        })
+      }))
+    };
+  };
+  const scenarios = [1001, 1002].map(randomSeed => ({
+    scenarioId: 'r390-baseline-seed-' + randomSeed,
+    sourceMatchId: 'r390-baseline-match',
+    initialState: structuredClone(initialState),
+    initialStateCluster: 'r390-baseline-root-cluster',
+    initialActorId: 'native-ally',
+    initiativeOrder: ['native-ally', 'native-enemy'],
+    randomSeed,
+    syntheticOnly: true
+  }));
+  const beforeFactoryCalls = gameAiFactoryCalls;
+  const generated = Pipeline.runScheduledActionOracleR390({
+    scenarios,
+    legalActionsProvider: nativeProvider,
+    legalActionProviderId: providerId,
+    legalActionProviderConfigHash: providerConfigSha256,
+    continuation: baselineContinuation,
+    gameManaged: baselineOpponent,
+    actionFeatureProvider: (_rootObservation, candidate) => ({
+      candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+    }),
+    options: {},
+    scheduledCounterfactualRunner,
+    decisionBaselinePolicies: [trackedGameAiDescriptor]
+  });
+  assert.deepEqual(generated.blocked, []);
+  assert.equal(generated.rows.length, 1);
+  const row = generated.rows[0];
+  assert.equal(row.candidateSetComplete, true);
+  assert.equal(row.globalOptimalActionLabelEligible, true);
+  assert.deepEqual(row.actions.map(action => action.actionId), ['candidate:0', 'candidate:1']);
+  assert.equal(row.decisionBaselineSelections.length, 1);
+  assert.equal(row.decisionBaselineSelections[0].status, 'selected');
+  assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'candidate:1');
+  const report = Pipeline.evaluateDecisionBaselines(generated.rows, [trackedGameAiDescriptor]);
+  assert.equal(report.length, 1);
+  assert.equal(report[0].rootCount, 1);
+  assert.equal(report[0].top1.rate, 0);
+  assert.equal(report[0].normalizedRegret.mean, 1);
+  assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
+    'the R390 generated root creates its own exact-identity baseline instance');
+}
+
 {
   const identity = {
     policyId: gameAiDescriptor.id, policyVersion: gameAiDescriptor.version,
