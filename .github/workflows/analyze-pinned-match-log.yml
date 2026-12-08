@@ -8,6 +8,8 @@ on:
       - .github/workflows/analyze-pinned-match-log.yml
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - tests/test_historical_pvp_match_log_analysis.py
+      - scripts/historical_pvp_corpus/audit_wpr_readiness.py
+      - tests/test_historical_pvp_wpr_readiness.py
   pull_request:
     branches:
       - main
@@ -36,15 +38,17 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile analysis and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/analyze_pinned_match_logs.py tests/test_historical_pvp_match_log_analysis.py
-      - name: Run sanitized analysis tests
+        run: python -m py_compile scripts/historical_pvp_corpus/analyze_pinned_match_logs.py scripts/historical_pvp_corpus/audit_wpr_readiness.py tests/test_historical_pvp_match_log_analysis.py tests/test_historical_pvp_wpr_readiness.py
+      - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
+      - name: Run WPR target and split-readiness tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_wpr_readiness.py" -v
 
   analyze-pinned-artifact:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review')
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -66,6 +70,13 @@ jobs:
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
             --output "${{ runner.temp }}/match-log-analysis.json" \
             --markdown "${{ runner.temp }}/match-log-analysis.md"
+      - name: Audit WPR target and split readiness from the same pinned artifact
+        run: |
+          python scripts/historical_pvp_corpus/audit_wpr_readiness.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --match-log-receipt "${{ runner.temp }}/match-log-analysis.json" \
+            --output "${{ runner.temp }}/wpr-readiness.json" \
+            --markdown "${{ runner.temp }}/wpr-readiness.md"
       - name: Upload aggregate-only analysis receipt
         uses: actions/upload-artifact@v4
         with:
@@ -73,6 +84,8 @@ jobs:
           path: |
             ${{ runner.temp }}/match-log-analysis.json
             ${{ runner.temp }}/match-log-analysis.md
+            ${{ runner.temp }}/wpr-readiness.json
+            ${{ runner.temp }}/wpr-readiness.md
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
