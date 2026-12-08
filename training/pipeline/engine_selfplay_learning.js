@@ -275,23 +275,23 @@ function normalizedDiscountedCumulativeGainAtK(ranked, k) {
   const utilities = ranked.map(row => row.truth);
   const minimum = Math.min(...utilities), maximum = Math.max(...utilities);
   const utilityRange = maximum - minimum;
-  // A zero-range root has no ranking preference; treat any ordering as perfect
-  // NDCG while recording the absence of ranking opportunity separately.
-  if (utilityRange <= 1e-12) return 1;
+  // A flat root has no ranking information. Return null so it cannot inflate
+  // an aggregate ranking metric; its count is reported by the caller.
+  if (utilityRange <= 1e-12) return null;
   const gain = utility => (2 ** Math.max(0, Math.min(1, (utility - minimum) / utilityRange))) - 1;
   const dcg = ordered => ordered.slice(0, k).reduce(
     (sum, row, index) => sum + gain(row.truth) / Math.log2(index + 2), 0
   );
   const ideal = ranked.slice().sort((left, right) => right.truth - left.truth || left.id.localeCompare(right.id));
   const idealDcg = dcg(ideal);
-  return idealDcg > 0 ? dcg(ranked) / idealDcg : 1;
+  return idealDcg > 0 ? dcg(ranked) / idealDcg : null;
 }
 function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
   validateActionValueModel(model);
   if(!Array.isArray(rows)||!rows.length) fail('independent action evaluation rows are required');
   if(!Number.isSafeInteger(ndcgK)||ndcgK<1||ndcgK>1000) fail('ndcgK must be a positive integer no greater than 1000');
   let top1=0, regret=0, comparisons=0, pairCorrect=0, pairTotal=0, ndcgTotal=0;
-  let illegalSelectionCount=0, legalSelectionCount=0, zeroUtilityRangeStateCount=0;
+  let ndcgEligibleStateCount=0, zeroUtilityRangeStateCount=0;
   const stateResults=[], regrets=[], normalizedRegrets=[], pairedScenarioRegrets=[];
   const trainingClusters=new Set(model.trainingInitialStateClusters), trainingRootHashes=new Set(model.trainingInitialStateHashes), evaluationClusters=new Set(), evaluationStateHashes=new Set();
   const candidateSetScopeCounts = {};
@@ -318,27 +318,27 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
     }
     globalOptimalEvaluationClusters.add(row.initialStateCluster);
     candidateCounts.push(row.actions.length);
-    const legalActionIds = new Set(row.actions.map(action => action.actionId));
     const ranked=row.actions.map(a=>({id:a.actionId,predicted:predictActionValue(model,a.features),truth:a.meanUtility,scenarioUtilities:a.scenarioUtilities}));
     ranked.sort((a,b)=>b.predicted-a.predicted || a.id.localeCompare(b.id));
     const best=Math.max(...ranked.map(x=>x.truth)), worst=Math.min(...ranked.map(x=>x.truth));
     const chosen=ranked[0];
-    if(!legalActionIds.has(chosen.id)) {
-      illegalSelectionCount++;
-      continue;
-    }
-    legalSelectionCount++;
     const optimal=ranked.filter(x=>Math.abs(x.truth-best)<=1e-12).some(x=>x.id===chosen.id);
     const stateRegret=best-chosen.truth;
     const utilityRange=best-worst;
-    const normalizedRegret=utilityRange>1e-12
-      ? Math.max(0,Math.min(1,stateRegret/utilityRange)) : 0;
-    if(utilityRange<=1e-12) zeroUtilityRangeStateCount++;
+    const discriminating=utilityRange>1e-12;
+    const normalizedRegret=discriminating
+      ? Math.max(0,Math.min(1,stateRegret/utilityRange)) : null;
+    const ndcgAtK=normalizedDiscountedCumulativeGainAtK(ranked,ndcgK);
+    if(discriminating) {
+      normalizedRegrets.push(normalizedRegret);
+      ndcgTotal+=ndcgAtK;
+      ndcgEligibleStateCount++;
+    } else {
+      zeroUtilityRangeStateCount++;
+    }
     top1+=optimal?1:0;
     regret+=stateRegret;
     regrets.push(stateRegret);
-    normalizedRegrets.push(normalizedRegret);
-    ndcgTotal+=normalizedDiscountedCumulativeGainAtK(ranked,ndcgK);
     comparisons++;
     const chosenByScenario=new Map(chosen.scenarioUtilities.map(x=>[x.scenarioId,x.utility]));
     const oracleByScenario=new Map();
@@ -356,13 +356,14 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
       pairTotal++;
     }
     stateResults.push({stateHash:row.stateHash,chosenActionId:chosen.id,oracleUtility:best,chosenUtility:chosen.truth,
-      regret:stateRegret,normalizedRegret,ndcgAtK:normalizedDiscountedCumulativeGainAtK(ranked,ndcgK),optimal,
-      legalCandidateCount:row.actions.length,pairedScenarioCount:oracleByScenario.size});
+      regret:stateRegret,normalizedRegret,ndcgAtK,rankingDisposition:discriminating?'discriminating':'non_discriminating_flat_utility',
+      optimal,legalCandidateCount:row.actions.length,pairedScenarioCount:oracleByScenario.size});
   }
   const meanRegret=comparisons?regret/comparisons:null;
   const variance=comparisons>1?regrets.reduce((s,x)=>s+(x-meanRegret)**2,0)/(comparisons-1):null;
   const se=variance==null?null:Math.sqrt(variance/comparisons);
-  const meanNormalizedRegret=comparisons?normalizedRegrets.reduce((sum,value)=>sum+value,0)/comparisons:null;
+  const normalizedSampleCount=normalizedRegrets.length;
+  const meanNormalizedRegret=normalizedSampleCount?normalizedRegrets.reduce((sum,value)=>sum+value,0)/normalizedSampleCount:null;
   const pairedCount=pairedScenarioRegrets.length;
   const pairedByRoot=new Map();
   for(const sample of pairedScenarioRegrets){if(!pairedByRoot.has(sample.stateHash))pairedByRoot.set(sample.stateHash,[]);pairedByRoot.get(sample.stateHash).push(sample.regret);}
@@ -386,19 +387,27 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
     trainingInitialStateClusterCount:trainingClusters.size,
     simulatorVersion:model.simulatorVersion,
     top1OptimalActionRate:p,
+    top1OptimalActionSampleCount:comparisons,
     top1OptimalActionRateWilson95:wilson,
     ndcgK,
-    ndcgAtK:comparisons?ndcgTotal/comparisons:null,
+    ndcgAtK:ndcgEligibleStateCount?ndcgTotal/ndcgEligibleStateCount:null,
+    ndcgEligibleStateCount,
+    ndcgExcludedFlatUtilityStateCount:zeroUtilityRangeStateCount,
+    ndcgDisposition:ndcgEligibleStateCount?'measured':'non_discriminating_all_eligible_roots_have_zero_utility_range',
     meanTerminalUtilityRegret:meanRegret,
+    absoluteRegretSampleCount:comparisons,
     meanTerminalUtilityRegretNormal95:se==null?null:{lower:meanRegret-1.96*se,upper:meanRegret+1.96*se},
     normalizedRegret:{
       mean:meanNormalizedRegret,
       p95:percentile(normalizedRegrets,0.95),
       p99:percentile(normalizedRegrets,0.99),
-      worst:normalizedRegrets.length?Math.max(...normalizedRegrets):null,
-      sampleCount:normalizedRegrets.length,
-      zeroUtilityRangeStateCount
+      worst:normalizedSampleCount?Math.max(...normalizedRegrets):null,
+      sampleCount:normalizedSampleCount,
+      eligibleDenominator:normalizedSampleCount,
+      excludedZeroUtilityRangeStateCount:zeroUtilityRangeStateCount,
+      disposition:normalizedSampleCount?'measured':'non_discriminating_all_eligible_roots_have_zero_utility_range'
     },
+    zeroUtilityRangeStateCount,
     meanPairedTerminalUtilityRegret:pairedMean,
     meanPairedTerminalUtilityRegretNormal95:pairedSe==null?null:{lower:pairedMean-1.96*pairedSe,upper:pairedMean+1.96*pairedSe},
     pairedScenarioCount:pairedCount,
@@ -416,12 +425,14 @@ function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
         maximum:candidateCounts.length?Math.max(...candidateCounts):null,
         mean:candidateCounts.length?candidateCounts.reduce((sum,value)=>sum+value,0)/candidateCounts.length:null}
     },
-    illegalCandidateSelectionCount:illegalSelectionCount,
-    legalCandidateSelectionCount:legalSelectionCount,
-    illegalCandidateSelectionRate:legalSelectionCount+illegalSelectionCount
-      ? illegalSelectionCount/(legalSelectionCount+illegalSelectionCount) : null,
+    selectionAudit:{
+      status:'not_measured',
+      illegalSelectionMeasured:false,
+      selectedActionSource:'ranked_top_choice_from_validated_row_actions',
+      reason:'This evaluator predicts a ranking over the supplied validated candidate array; it does not receive an independent runtime selector result.'
+    },
     globalOptimalActionLabelEligible:model.candidateSetQualificationEligible===true
-      && incompleteCandidateSetStateCount===0 && illegalSelectionCount===0,
+      && incompleteCandidateSetStateCount===0,
     stateResults
   };
 }
