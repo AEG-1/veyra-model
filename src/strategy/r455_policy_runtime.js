@@ -73,8 +73,29 @@ function r455RuntimeActionFeatures(observation, candidate) {
   if (actorMatches.length !== 1) {
     unknownInputs.push({ field: 'actorRef', state: actorMatches.length ? 'ambiguous_actor_reference' : 'missing_actor_reference' });
   }
-  const opponents = units.filter(unit => unit.side === 'opponent' && unit.public?.alive);
-  const own = units.filter(unit => unit.side === 'self' && unit.public?.alive);
+  // Living fractions are learned features, so unknown life state must not be
+  // collapsed into "dead". Every observed unit needs an explicit boolean;
+  // false is a known defeated state and true is a known living state.
+  for (const unit of units) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
+      continue;
+    }
+    const publicState = unit.public;
+    if (!publicState || typeof publicState !== 'object' || Array.isArray(publicState)) {
+      unknownInputs.push({ field: 'alive', state: 'missing' });
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(publicState, 'alive')) {
+      unknownInputs.push({ field: 'alive', state: 'missing' });
+    } else if (publicState.alive === null) {
+      unknownInputs.push({ field: 'alive', state: 'explicit_null' });
+    } else if (typeof publicState.alive !== 'boolean') {
+      unknownInputs.push({ field: 'alive', state: 'malformed' });
+    }
+  }
+  const opponents = units.filter(unit => unit?.side === 'opponent' && unit.public?.alive === true);
+  const own = units.filter(unit => unit?.side === 'self' && unit.public?.alive === true);
   const skill = typeof candidate?.skill === 'string' ? candidate.skill : (candidate?.skill?.name || candidate?.skillName || '');
   const skillFeature = 'skill_' + slug(skill);
   if (typeof skill !== 'string' || !skill.trim()) {
