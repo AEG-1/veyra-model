@@ -54,7 +54,7 @@ The current R245 transport model distinguishes:
 - explicit rejection (`ok: false`);
 - ambiguous response (timeout, malformed or incomplete response).
 
-An ambiguous outcome must trigger a fresh state read and reconciliation before retry. The exact request outcome is not enough to establish all resulting mechanics; correlate it with the returned match/state/log transition. Programmatic submission remains hard-locked.
+An ambiguous outcome must trigger a fresh state read and reconciliation before retry. The exact request outcome is not enough to establish all resulting mechanics; correlate it with the returned match/state/log transition. The R245 polling shell requires `readBattleState()`, `reconcileFreshState()` and `submit()`; it stops before Engine/provider evaluation while the R459 ledger reports an unresolved, accepted-on-this-turn, rejected-on-this-turn or reconciliation-blocked outcome. After an accepted, rejected or ambiguous submission, the poller retains the original GET `since_log_id` recorded with that outcome until a fresh same-match contiguous response from that exact cursor proves advancement. Production submission remains hard-locked.
 
 ## Limits
 

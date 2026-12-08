@@ -627,6 +627,49 @@ async function main() {
   }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_GAP');
   assert.equal(gapEngineProviderCalls, 0);
 
+  assert.throws(() => R245.createGameClientAutoPlayerResearch245({
+    matchId: 7001,
+    transport: {
+      async readBattleState() { return battlePayload(); },
+      async submit() { throw new Error('must not be reached'); }
+    }
+  }), /reconcileFreshState/,
+  'the polling shell must reject transports without a fresh-state reconciliation contract');
+
+  const autoPlayerSource = R245.createGameClientAutoPlayerResearch245.toString();
+
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    submissionLastLogId: 14,
+    status: 'accepted'
+  }), 10,
+  'an accepted response may carry a later last_log_id, but reconciliation must poll from the originating GET cursor');
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    submissionLastLogId: 14,
+    status: 'ambiguous'
+  }), 10,
+  'an ambiguous response retains the original GET cursor for reconciliation');
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    status: 'reconciliation_blocked',
+    reconciliation: { expectedSinceLogId: 9 }
+  }), 9,
+  'ledger-bound cursor evidence takes precedence while reconciliation is blocked');
+  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+    requestedSinceLogId: 10,
+    currentLastLogId: 12,
+    submissionLastLogId: 14,
+    status: 'shadow_only'
+  }), 14,
+  'a shadow-only result without a submitted outcome can advance to the observed response cursor');
+
+  assert.ok(autoPlayerSource.includes('resolveGameClientAutoPlayerCursorResearch245'),
+    'the polling shell must use the cursor policy helper for submitted outcomes and ledger reconciliation');
+
   const autoPlayerErrors = [];
   const autoPlayer = R245.createGameClientAutoPlayerResearch245({
     matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
@@ -634,6 +677,7 @@ async function main() {
     legalActionsProvider() { return []; },
     transport: {
       async readBattleState() { return battlePayload({ last_log_id: 13, new_logs: [{ id: 13 }] }); },
+      reconcileFreshState() { return { reconciliationBlocked: false }; },
       async submit() { throw new Error('must not be reached'); }
     },
     onError(error) { autoPlayerErrors.push(error); },
@@ -644,6 +688,75 @@ async function main() {
   autoPlayer.stop();
   assert.equal(autoPlayer.getStatus().lastLogId, 10);
   assert.equal(autoPlayerErrors[0]?.code, 'GAME_CLIENT_ACTION_LOG_CURSOR_GAP');
+
+  const reconciliationBlockedResults = [];
+  let reconciliationBlockedEngineCalls = 0;
+  const unresolvedSameTurnPoller = R245.createGameClientAutoPlayerResearch245({
+    matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
+    engineInputProvider() { reconciliationBlockedEngineCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: {
+      async readBattleState() { return battlePayload({ last_log_id: 12, new_logs: [] }); },
+      reconcileFreshState() {
+        return {
+          reconciliationBlocked: false,
+          unknownOutcomeTurnNo: 4,
+          acceptedTurnNo: null,
+          rejectedTurnNo: null,
+          expectedSinceLogId: 12
+        };
+      },
+      async submit() { throw new Error('unresolved same-turn outcome must not be submitted again'); }
+    },
+    onResult(result) { reconciliationBlockedResults.push(result); },
+    setTimeoutImpl() { return 2; }, clearTimeoutImpl() {}
+  });
+  unresolvedSameTurnPoller.start();
+  await new Promise(resolve => setImmediate(resolve));
+  unresolvedSameTurnPoller.stop();
+  assert.equal(reconciliationBlockedEngineCalls, 0,
+    'an unresolved same-turn outcome must stop before Engine input evaluation');
+  assert.equal(reconciliationBlockedResults[0]?.status, 'outcome_unknown_requires_fresh_state');
+  assert.equal(unresolvedSameTurnPoller.getStatus().blockedTurnNo, 4);
+
+  const advancedTurnBlockedResults = [];
+  let advancedTurnEngineCalls = 0;
+  const advancedTurnBlockedPoller = R245.createGameClientAutoPlayerResearch245({
+    matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
+    engineInputProvider() { advancedTurnEngineCalls += 1; return {}; },
+    legalActionsProvider() { return []; },
+    transport: {
+      async readBattleState() {
+        return battlePayload({
+          match: { match_id: 7001, turn_no: 5, ended: false },
+          last_log_id: 12,
+          new_logs: [{ id: 11 }, { id: 12 }]
+        });
+      },
+      reconcileFreshState() {
+        return {
+          reconciliationBlocked: true,
+          reconciliationBlockReason: 'fresh_contiguous_match_bound_cursor_evidence_required',
+          unknownOutcomeTurnNo: 4,
+          acceptedTurnNo: null,
+          rejectedTurnNo: null,
+          expectedSinceLogId: 10
+        };
+      },
+      async submit() { throw new Error('unreconciled prior outcome must not be submitted again'); }
+    },
+    onResult(result) { advancedTurnBlockedResults.push(result); },
+    setTimeoutImpl() { return 3; }, clearTimeoutImpl() {}
+  });
+  advancedTurnBlockedPoller.start();
+  await new Promise(resolve => setImmediate(resolve));
+  advancedTurnBlockedPoller.stop();
+  assert.equal(advancedTurnEngineCalls, 0,
+    'turn advancement without the exact required cursor evidence must stop before Engine evaluation');
+  assert.equal(advancedTurnBlockedResults[0]?.status, 'reconciliation_blocked');
+  assert.equal(advancedTurnBlockedPoller.getStatus().blockedTurnNo, 5);
+  assert.equal(advancedTurnBlockedPoller.getStatus().lastLogId, 10,
+    'an unresolved reconciliation must preserve the original request cursor for the next fresh poll');
 
   const mismatchFetchCalls = [];
   const readTransport = R245.createGameClientActionTransportResearch245({
