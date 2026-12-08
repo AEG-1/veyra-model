@@ -12,6 +12,7 @@ const {
   collectPlan07ReleaseBlockers,
   isVerifiedCurrentClientCapture,
   isApprovedAlternativeCaptureSource,
+  hasEquivalentReadOnlyCaptureEvidence,
   readCurrentEngineManifest,
   main
 } = require('../scripts/build-release.js');
@@ -158,6 +159,64 @@ function verifiedAlternativeCapture(overrides = {}) {
       evidence
     },
     ...overrides
+  };
+}
+
+// Sanitized fixture based only on AEG-1's manual, logged-in, GET-only shape
+// observation in issue #329. It contains no response values, identifiers,
+// page source or request/session material.
+function manualLoggedInDevToolsObservation() {
+  return {
+    schema: 'veyra.phase1.devtools_sanitized_capture.v1',
+    generatedAt: '2026-12-08T18:37:41.284Z',
+    origin: 'https://demonicscans.org',
+    authorizationScope: 'manual_logged_in_browser_devtools_get_only',
+    matchContextFoundInMemory: true,
+    pages: [
+      { kind: 'pvp_lobby', reached: true, httpStatus: 200, httpSuccess: true,
+        finalPageKind: 'pvp_lobby', redirectedToSignIn: false },
+      { kind: 'battle_page', reached: true, httpStatus: 200, httpSuccess: true,
+        finalPageKind: 'battle_page', redirectedToSignIn: false }
+    ],
+    inlineScriptSignals: {
+      pvp_lobby: {
+        stateEndpoint: false, actionEndpoint: false, logCursor: false,
+        turnUserIdentity: false, partyLeaderFlag: false, teamControlPermission: false,
+        currentActorSkills: false, costDescriptor: true, webSocketApi: false,
+        webTransportApi: false, webRtcApi: false, eventSourceApi: false, sendBeaconApi: false
+      },
+      battle_page: {
+        stateEndpoint: true, actionEndpoint: true, logCursor: true,
+        turnUserIdentity: true, partyLeaderFlag: false, teamControlPermission: true,
+        currentActorSkills: true, costDescriptor: true, webSocketApi: false,
+        webTransportApi: false, webRtcApi: false, eventSourceApi: false, sendBeaconApi: false
+      }
+    },
+    scripts: [{
+      index: 1, contentType: 'javascript', bytes: 2819,
+      sha256: '2549ee5fc8e3143025cd77fd042efc02b5e5ffd3f5d62007114dad175b5ab9d1',
+      signals: {
+        stateEndpoint: false, actionEndpoint: false, logCursor: false,
+        turnUserIdentity: false, partyLeaderFlag: false, teamControlPermission: false,
+        currentActorSkills: false, costDescriptor: false, webSocketApi: false,
+        webTransportApi: false, webRtcApi: false, eventSourceApi: false, sendBeaconApi: false
+      }
+    }],
+    stateResponses: [{
+      method: 'GET', status: 200, contentType: 'json', parseableJson: true,
+      shape: [
+        '$.me.user_id:number', '$.me.alive:boolean', '$.me.skills:array',
+        '$.me.skills[].id:string', '$.me.skills[].name:string',
+        '$.me.skills[].type:string', '$.me.skills[].cost:number',
+        '$.me.skills[].cost:class=explicit_zero', '$.me.skills[].cost:class=nonzero_number',
+        '$.me.skills[].target:string', '$.me.skills[].resource_cost:number',
+        '$.me.skills[].resource_cost:class=explicit_zero',
+        '$.me.skills[].resource_cost:class=nonzero_number',
+        '$.turn.user_id:number', '$.turn.side:string',
+        '$.teams.*.*.*.effects:array', '$.new_logs:array'
+      ]
+    }],
+    retainedData: { ...retainedDataFalse }
   };
 }
 
@@ -433,6 +492,25 @@ try {
   assert.deepEqual(collectPlan07ReleaseBlockers({
     ...readyShape, currentClientCapture: approvedAlternative
   }, { root: tempRoot }), []);
+
+  // The owner-supplied logged-in DevTools observation is supplemental
+  // current-page shape evidence only. It is deliberately GET-only and lacks
+  // the validated sign-in/pre-auth/security/approval/source-identity proof
+  // required for an equivalent capture source.
+  const manualDevToolsObservation = manualLoggedInDevToolsObservation();
+  assert.equal(hasEquivalentReadOnlyCaptureEvidence(manualDevToolsObservation), false,
+    'manual GET-only shape evidence is not equivalent to the approved authenticated capture');
+  assert.equal(Object.hasOwn(manualDevToolsObservation, 'authentication'), false);
+  assert.equal(Object.hasOwn(manualDevToolsObservation, 'preAuthLobbyProbe'), false);
+  assert.equal(Object.hasOwn(manualDevToolsObservation, 'securitySummary'), false);
+  const manualCaptureAlternative = {
+    status: 'verified_alternative',
+    alternativeSource: { evidence: manualDevToolsObservation }
+  };
+  assert.equal(isApprovedAlternativeCaptureSource(manualCaptureAlternative), false,
+    'a manual GET-only observation cannot become an approved alternative by status label');
+  expectCaptureBlocked({ ...readyShape, currentClientCapture: manualCaptureAlternative });
+
 
   const invalidAlternativeMutations = [
     source => ({ ...source, ownerApproval: { ...source.ownerApproval, approved: false } }),
