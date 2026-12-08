@@ -53,7 +53,7 @@ def count_(value, label):
     return value
 
 
-def contexts_for(family, contexts, expected_count):
+def contexts_for(family, expected_count):
     rows = object_(family, "family").get("field_path_coverage_by_context")
     if not isinstance(rows, list) or len(rows) != expected_count:
         raise ValueError("unexpected context partition")
@@ -144,7 +144,7 @@ def build(manifest, zip_sha):
 
     # Match-summary result/winner accounting is retained by version and mode.
     matches = object_(families["matches"], "matches")
-    mctx = contexts_for(matches, matches.get("field_path_coverage_by_context"), 4)
+    mctx = contexts_for(matches, 4)
     by_cohort = {context_key(row): row for row in mctx}
     if set(by_cohort) != set(MATCH_COHORTS):
         raise ValueError("match version/mode cohorts changed")
@@ -185,7 +185,7 @@ def build(manifest, zip_sha):
 
     # Raw snapshots keep player and spectator parent contexts separate.
     raw = object_(families["raw"], "raw")
-    rctx = contexts_for(raw, raw.get("field_path_coverage_by_context"), 2)
+    rctx = contexts_for(raw, 2)
     raw_by_perspective = {row.get("perspective"): row for row in rctx}
     if set(raw_by_perspective) != {"player", "spectator"}:
         raise ValueError("raw perspective partition changed")
