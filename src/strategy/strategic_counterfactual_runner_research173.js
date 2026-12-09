@@ -2403,10 +2403,14 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   };
   if (!terminal || terminal.terminal !== true || terminal.outcomeKnown !== true) return reject();
   if (terminal.draw === true) {
-    if (terminal.winnerSide != null) return reject();
-    return { winnerSide: 'draw', draw: true, outcomeKnown: true, reason: terminal.reason || null };
+    // A draw is known only when it comes from the terminal contract's
+    // explicit captured-match draw input; null/unknown winner is not enough.
+    if (terminal.winnerSide != null || terminal.reason !== 'captured_match_draw') return reject();
+    return { winnerSide: 'draw', draw: true, outcomeKnown: true, reason: terminal.reason };
   }
-  if (!['ally', 'enemy'].includes(terminal.winnerSide) || terminal.draw === null) return reject();
+  // Winner outcomes must carry the complete boolean terminal tuple. Missing,
+  // null or non-boolean draw flags are malformed, not implicit losses/wins.
+  if (!['ally', 'enemy'].includes(terminal.winnerSide) || terminal.draw !== false) return reject();
   return {
     winnerSide: terminal.winnerSide,
     draw: false,
