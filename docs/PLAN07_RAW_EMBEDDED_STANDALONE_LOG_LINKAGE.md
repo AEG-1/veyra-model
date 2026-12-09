@@ -26,6 +26,18 @@ For each unique standalone log row, the comparison uses only static categories:
 
 The aggregate groups on the paired categories, e.g. the embedded `nonempty_object` details shape with the standalone `nonempty_object` details shape. It records embedded event-occurrence counts and candidate-pair signature memberships separately. A candidate pair contributes once to a joined signature even if multiple distinct raw values (such as two unknown kind strings) collapse into that same bounded category; those raw occurrences still contribute individually to the occurrence count. A 512-distinct-joined-signature ceiling fails closed.
 
+## Pinned provenance
+
+- Protected-main analyzer workflow: [#48237786427](https://github.com/AEG-1/veyra-model/actions/runs/48237786427); aggregate artifact: [16252972439](https://github.com/AEG-1/veyra-model/actions/runs/48237786427/artifacts/16252972439), `veyra-pinned-raw-cursor-log-linkage`.
+- Source Parquet artifact/run: [16062205690 / #47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681).
+- Source archive SHA-256 (from the maintained `PINNED_ARCHIVE_SHA256`): `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`.
+- Artifact ZIP SHA-256 (matching GitHub artifact metadata): `a82c8cba983eaa6395fc36b62102ae6618c4d9dc9df56e51905bc465c2487828`.
+- Parser manifest SHA-256: `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`.
+- Raw Parquet: 42,296 rows, 25,628,590 bytes, SHA-256 `766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c`.
+- Standalone logs Parquet: 7,016,751 rows, 559,525,865 bytes, SHA-256 `a994910a2c5cfeabcabda7e4c6ba29025672a1786dea3693e8c7fa513869a90d`.
+
+These identities bind the aggregate to the accepted pinned source and protected-main analysis artifact. The receipt contains aggregate categories/counts only; no raw candidate keys or event rows are persisted here.
+
 ## Protected-main pinned-corpus result
 
 The extension completed on protected `main` in workflow [#48237786427](https://github.com/AEG-1/veyra-model/actions/runs/48237786427), using the already accepted Parquet artifact from source run `47816824681`. The analyzer reused the pinned raw family (42,296 rows; 25,628,590 bytes) and logs family (7,016,751 rows; 559,525,865 bytes). It did not reconvert, replace or redownload either family. The workflow uploaded aggregate receipt [16252972439](https://github.com/AEG-1/veyra-model/actions/runs/48237786427/artifacts/16252972439), `veyra-pinned-raw-cursor-log-linkage`.
