@@ -154,8 +154,8 @@ const trackedGameAiDescriptor = {
 }
 
 // Exercise the R273 generator itself with a deterministic counterfactual
-// boundary double. This verifies argument propagation, handle-to-oracle-ID
-// mapping, and that the result is attached to the same generated root row.
+// boundary double. This verifies the independent final-roster utility audit,
+// exact trace binding, and fail-closed handling of unknown/mismatched outcomes.
 {
   const EngineLearning = require('../training/pipeline/engine_selfplay_learning.js');
   const fixtureState = [
@@ -174,6 +174,24 @@ const trackedGameAiDescriptor = {
     partiallyRestrictedSkills: []
   };
   const fixtureSelectorInput = selectorInput();
+  let fixtureOutcomeMode = 'normal';
+  const finalRosterFor = winnerSide => {
+    if (fixtureOutcomeMode === 'simultaneous') {
+      return [
+        { id: 'native-ally', side: 'ally', alive: false, hp: 0, maxHP: 100 },
+        { id: 'native-enemy', side: 'enemy', alive: false, hp: 0, maxHP: 100 }
+      ];
+    }
+    return winnerSide === 'ally'
+      ? [
+        { id: 'native-ally', side: 'ally', alive: true, hp: 1, maxHP: 100 },
+        { id: 'native-enemy', side: 'enemy', alive: false, hp: 0, maxHP: 100 }
+      ]
+      : [
+        { id: 'native-ally', side: 'ally', alive: false, hp: 0, maxHP: 100 },
+        { id: 'native-enemy', side: 'enemy', alive: true, hp: 1, maxHP: 100 }
+      ];
+  };
   const fixtureCounterfactual = {
     SIMULATION_VERSION: 'r273-named-baseline-fixture-simulator-v1',
     hashJson: value => EngineLearning.digest(value),
@@ -184,16 +202,55 @@ const trackedGameAiDescriptor = {
     },
     runCounterfactualActionComparison({ scenarios, actorObservablePolicyId, actorObservablePolicyVersion,
       actorObservablePolicyConfigHash }) {
-      return {
-        metadata: {
-          continuationPolicy: {
-            id: actorObservablePolicyId,
-            version: actorObservablePolicyVersion,
-            configSha256: actorObservablePolicyConfigHash
-          },
-          simulationVersion: 'r273-named-baseline-fixture-simulator-v1'
-        },
-        decisions: scenarios.map(scenario => ({
+      const traces = [];
+      const decisions = scenarios.map(scenario => {
+        const rankedActions = [
+          { actionKey: 'r273-oracle-slash', candidateIndex: 0 },
+          { actionKey: 'r273-oracle-judgment-bash', candidateIndex: 1 }
+        ].map(candidate => {
+          const expectedWinner = candidate.candidateIndex === 0 ? 'ally' : 'enemy';
+          const finalState = finalRosterFor(expectedWinner);
+          const branchId = `fixture:${scenario.scenarioId}:${candidate.actionKey}`;
+          const finalStateHash = EngineLearning.digest(finalState);
+          const unresolved = fixtureOutcomeMode === 'simultaneous';
+          const primaryWinnerSide = unresolved ? null
+            : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
+          const primaryDraw = unresolved ? null : false;
+          const rowOutcomeKnown = fixtureOutcomeMode === 'row_missing_outcome_known' ? undefined : !unresolved;
+          const rowDraw = fixtureOutcomeMode === 'row_missing_draw' ? undefined
+            : fixtureOutcomeMode === 'row_non_boolean_draw' ? 0
+              : fixtureOutcomeMode === 'row_contradictory_draw' ? true : primaryDraw;
+          const eventOutcomeKnown = fixtureOutcomeMode === 'trace_missing_outcome_known' ? undefined : !unresolved;
+          const eventDraw = fixtureOutcomeMode === 'trace_non_boolean_draw' ? 0
+            : fixtureOutcomeMode === 'trace_draw_mismatch' ? true : primaryDraw;
+          const traceIndex = fixtureOutcomeMode === 'missing_trace' ? 999 : traces.length;
+          traces.push({
+            branchId,
+            finalState: structuredClone(finalState),
+            events: [{
+              type: 'terminal',
+              finalStateHash: fixtureOutcomeMode === 'trace_hash_mismatch' && candidate.candidateIndex === 0
+                ? 'f'.repeat(64) : finalStateHash,
+              winnerSide: primaryWinnerSide,
+              draw: eventDraw,
+              outcomeKnown: eventOutcomeKnown
+            }]
+          });
+          return {
+            ...candidate,
+            branchId,
+            traceIndex,
+            finalStateHash,
+            initialStateHash: 'r273-prepared-decision-state',
+            branchTraceComplete: true,
+            terminalReason: unresolved ? 'simultaneous_elimination' : 'elimination',
+            winnerSide: primaryWinnerSide,
+            draw: rowDraw,
+            outcomeKnown: rowOutcomeKnown,
+            terminalUtility: unresolved ? null : (primaryWinnerSide === 'ally' ? 1 : 0)
+          };
+        });
+        return {
           scenarioId: String(scenario.scenarioId),
           actorId: 'native-ally',
           initialStateHash: 'r273-prepared-decision-state',
@@ -204,11 +261,25 @@ const trackedGameAiDescriptor = {
             completeUnderProviderContract: true,
             coverage: structuredClone(fixtureCoverage)
           },
-          rankedActions: [
-            { actionKey: 'r273-oracle-slash', candidateIndex: 0, branchTraceComplete: true, terminalUtility: 10 },
-            { actionKey: 'r273-oracle-judgment-bash', candidateIndex: 1, branchTraceComplete: true, terminalUtility: 5 }
-          ]
-        }))
+          rankedActions
+        };
+      });
+      return {
+        metadata: {
+          continuationPolicy: {
+            id: actorObservablePolicyId,
+            version: actorObservablePolicyVersion,
+            configSha256: actorObservablePolicyConfigHash
+          },
+          simulationVersion: 'r273-named-baseline-fixture-simulator-v1',
+          terminalUtilityEvaluator: {
+            id: fixtureOutcomeMode === 'unbound_primary' ? 'unknown-evaluator' : 'r173-terminal-predicate-winner-map',
+            version: '1',
+            method: 'fixture terminal outcome mapping'
+          }
+        },
+        decisions,
+        traces
       };
     }
   };
@@ -226,51 +297,245 @@ const trackedGameAiDescriptor = {
     randomSeed: seed,
     syntheticOnly: true
   }));
+  const runFixture = () => fixtureRunner.generateActionValueRows({
+    scenarios,
+    legalActionsProvider: () => [],
+    legalActionProviderId: 'r273-fixture-legal-provider',
+    legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
+    opponentPolicy: () => 'candidate:0',
+    opponentPolicyId: 'r273-fixture-opponent',
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: digest('r273-fixture-opponent'),
+    continuationPolicy: 'actor_observable_policy',
+    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicyId: 'r273-fixture-continuation',
+    actorObservablePolicyVersion: 'v1',
+    actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
+    actionFeatureProvider: (_observation, candidate) => ({
+      candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+    }),
+    decisionBaselinePolicies: [trackedGameAiDescriptor]
+  });
   const beforeFactoryCalls = gameAiFactoryCalls;
   try {
     delete require.cache[runnerPath];
     global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
       ? fixtureCounterfactual : originalLoader(moduleId);
     fixtureRunner = require(runnerPath);
-    // R273 resolves the maintained simulator lazily; keep this fixture resolver
-    // installed until the call under test has actually consumed that dependency.
-    generated = fixtureRunner.generateActionValueRows({
-      scenarios,
-      legalActionsProvider: () => [],
-      legalActionProviderId: 'r273-fixture-legal-provider',
-      legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
-      opponentPolicy: () => 'candidate:0',
-      opponentPolicyId: 'r273-fixture-opponent',
-      opponentPolicyVersion: 'v1',
-      opponentPolicyConfigHash: digest('r273-fixture-opponent'),
-      continuationPolicy: 'actor_observable_policy',
-      actorObservablePolicy: () => 'candidate:0',
-      actorObservablePolicyId: 'r273-fixture-continuation',
-      actorObservablePolicyVersion: 'v1',
-      actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
-      actionFeatureProvider: (_observation, candidate) => ({
-        candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
-      }),
-      decisionBaselinePolicies: [trackedGameAiDescriptor]
+    generated = runFixture();
+    assert.deepEqual(generated.blocked, []);
+    assert.equal(generated.rows.length, 1);
+    const row = generated.rows[0];
+    assert.equal(row.candidateSetComplete, true);
+    assert.equal(row.globalOptimalActionLabelEligible, true);
+    assert.deepEqual(row.actions.map(action => action.actionId), [
+      'r273-oracle-slash', 'r273-oracle-judgment-bash'
+    ]);
+    assert.equal(row.decisionBaselineSelections.length, 1);
+    assert.equal(row.decisionBaselineSelections[0].status, 'selected');
+    assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'r273-oracle-judgment-bash');
+    const audit = row.terminalUtilityEvaluatorAgreement;
+    assert.equal(generated.metadata.schema, 'veyra.engine_selfplay_action_oracle_research274.v2');
+    assert.equal(audit.schema, 'veyra.action_terminal_utility_agreement.r390.v1');
+    assert.equal(audit.primaryEvaluator.id, 'r173-terminal-predicate-winner-map');
+    assert.equal(audit.independentEvaluator.id, 'r273-final-roster-survivor-recount');
+    assert.equal(audit.expectedComparisonCount, 4);
+    assert.equal(audit.comparisonsAttempted, 4);
+    assert.equal(audit.matchedCount, 4);
+    assert.equal(audit.rejectedCount, 0);
+    assert.equal(audit.unresolvedCount, 0);
+    assert.equal(audit.comparedBranchCount, 4);
+    assert.equal(audit.allBranchesAgree, true);
+    assert.equal(audit.disposition, 'all_candidate_seed_branches_matched');
+    assert.equal(audit.branchAudits.length, 4);
+    assert.deepEqual(generated.metadata.terminalUtilityAuditSummary, {
+      schema: 'veyra.action_terminal_utility_audit_summary.r390.v1',
+      comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+      expectedComparisonCount: 4,
+      comparisonsAttempted: 4,
+      matchedCount: 4,
+      rejectedCount: 0,
+      unresolvedCount: 0,
+      rootsAccepted: 1,
+      rootsRejected: 0,
+      disposition: 'all_roots_terminal_utility_verified'
     });
+    assert.ok(audit.branchAudits.every(branch => branch.agreement === true));
+    assert.ok(audit.branchAudits.every(branch => branch.primaryUtility === branch.independentUtility));
+    assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
+      'the R273 generated root creates its own exact-identity baseline instance');
+
+    fixtureOutcomeMode = 'simultaneous';
+    const simultaneous = runFixture();
+    assert.equal(simultaneous.rows.length, 0,
+      'simultaneous elimination is not silently accepted as a draw');
+    assert.equal(simultaneous.blocked.length, 1);
+    assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+    assert.deepEqual(simultaneous.blocked[0].terminalUtilityAudit, {
+      primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+      independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+      expectedComparisonCount: 4,
+      comparisonsAttempted: 1,
+      matchedCount: 0,
+      rejectedCount: 0,
+      unresolvedCount: 1,
+      disposition: 'root_quarantined_unresolved_outcome'
+    });
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 1);
+
+    fixtureOutcomeMode = 'mismatch';
+    const mismatch = runFixture();
+    assert.equal(mismatch.rows.length, 0,
+      'primary and independent utility evaluators must agree for every candidate/seed branch');
+    assert.equal(mismatch.blocked.length, 1);
+    assert.equal(mismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_UTILITY_DISAGREEMENT');
+    assert.deepEqual(mismatch.blocked[0].terminalUtilityAudit, {
+      primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+      independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+      comparisonsAttempted: 1,
+      matchedCount: 0,
+      rejectedCount: 1,
+      unresolvedCount: 0,
+      disposition: 'root_quarantined_rejected_comparison'
+    });
+    assert.equal(mismatch.metadata.terminalUtilityAuditSummary.rejectedCount, 1);
+
+    fixtureOutcomeMode = 'missing_trace';
+    const missingTrace = runFixture();
+    assert.equal(missingTrace.rows.length, 0);
+    assert.equal(missingTrace.blocked.length, 1);
+    assert.equal(missingTrace.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+    assert.equal(missingTrace.blocked[0].terminalUtilityAudit.expectedComparisonCount, 4);
+    assert.equal(missingTrace.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
+    assert.equal(missingTrace.blocked[0].terminalUtilityAudit.rejectedCount, 1);
+
+    fixtureOutcomeMode = 'trace_hash_mismatch';
+    const traceHashMismatch = runFixture();
+    assert.equal(traceHashMismatch.rows.length, 0);
+    assert.equal(traceHashMismatch.blocked.length, 1);
+    assert.equal(traceHashMismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+    assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.expectedComparisonCount, 4);
+    assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
+    assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.rejectedCount, 1);
+
+    // The primary ranked row and final trace must each carry a complete,
+    // strictly typed outcome tuple. These malformed receipts must quarantine
+    // the whole root rather than be normalized using the other copy.
+    for (const malformedMode of [
+      'row_missing_outcome_known',
+      'row_missing_draw',
+      'row_non_boolean_draw',
+      'row_contradictory_draw',
+      'trace_missing_outcome_known',
+      'trace_non_boolean_draw',
+      'trace_draw_mismatch'
+    ]) {
+      fixtureOutcomeMode = malformedMode;
+      const malformed = runFixture();
+      assert.equal(malformed.rows.length, 0, malformedMode);
+      assert.equal(malformed.blocked.length, 1, malformedMode);
+      assert.equal(malformed.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH', malformedMode);
+      assert.equal(malformed.blocked[0].terminalUtilityAudit.rejectedCount, 1, malformedMode);
+      assert.equal(malformed.blocked[0].terminalUtilityAudit.unresolvedCount, 0, malformedMode);
+    }
+
+    fixtureOutcomeMode = 'unbound_primary';
+    const unboundPrimary = runFixture();
+    assert.equal(unboundPrimary.rows.length, 0);
+    assert.equal(unboundPrimary.blocked.length, 1);
+    assert.equal(unboundPrimary.blocked[0].code, 'ACTION_ORACLE_PRIMARY_UTILITY_EVALUATOR_UNBOUND');
+    assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.expectedComparisonCount, 0);
+    assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.comparisonsAttempted, 0);
+    assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.rejectedCount, 0);
+    assert.equal(unboundPrimary.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
   } finally {
     global.__require = originalLoader;
     delete require.cache[runnerPath];
     if (cachedRunner) require.cache[runnerPath] = cachedRunner;
   }
-  assert.deepEqual(generated.blocked, []);
-  assert.equal(generated.rows.length, 1);
-  const row = generated.rows[0];
-  assert.equal(row.candidateSetComplete, true);
-  assert.equal(row.globalOptimalActionLabelEligible, true);
-  assert.deepEqual(row.actions.map(action => action.actionId), [
-    'r273-oracle-slash', 'r273-oracle-judgment-bash'
-  ]);
-  assert.equal(row.decisionBaselineSelections.length, 1);
-  assert.equal(row.decisionBaselineSelections[0].status, 'selected');
-  assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'r273-oracle-judgment-bash');
-  assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
-    'the R273 generated root creates its own exact-identity baseline instance');
+}
+
+// The primary terminal outcome mapper rejects unresolved/contradictory
+// terminal states. A confirmed draw is only accepted when explicitly marked.
+{
+  const PrimaryCounterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+  assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: false, reason: 'elimination'
+  }, { branchId: 'known-ally-win', actionCount: 3 }), {
+    winnerSide: 'ally', draw: false, outcomeKnown: true, reason: 'elimination'
+  });
+  assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'enemy', draw: false, reason: 'elimination'
+  }, { branchId: 'known-enemy-win', actionCount: 4 }), {
+    winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination'
+  });
+  assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: null, draw: true, reason: 'captured_match_draw'
+  }, { branchId: 'confirmed-draw', actionCount: 10 }), {
+    winnerSide: 'draw', draw: true, outcomeKnown: true, reason: 'captured_match_draw'
+  });
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: false, winnerSide: null, draw: null, reason: 'simultaneous_elimination'
+  }, { branchId: 'simultaneous-elimination', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: null, draw: false, reason: 'unknown'
+  }, { branchId: 'unknown-terminal', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: true, reason: 'contradictory'
+  }, { branchId: 'contradictory-terminal', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'draw', draw: true, reason: 'simultaneous_elimination'
+  }, { branchId: 'unsupported-draw-reason', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'ally', reason: 'elimination'
+  }, { branchId: 'winner-draw-flag-omitted', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  for (const draw of [undefined, null, 0, 'false']) {
+    assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+      terminal: true, outcomeKnown: true, winnerSide: 'ally', draw, reason: 'elimination'
+    }, { branchId: 'winner-draw-flag-malformed', actionCount: 7 }),
+    error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  }
+
+  const Effects = require('../src/core/effects.js');
+  const deadCombatant = (id, side) => Effects.makeCombatant({
+    id, side, class: 'Warrior', maxHP: 100, hp: 0, shield: 0, resource: 0, resourceMax: 100,
+    attackCore: 1, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+    critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+    retaliationCritMultiplier: 1, evadeChance: 0, armorPenBuff: 0
+  });
+  const simultaneousScenario = {
+    scenarioId: 'r173-simultaneous-elimination-match',
+    sourceMatchId: 'r173-simultaneous-elimination-source',
+    sourceMatchStartedAtMs: 1000,
+    sourceMatchFinalAtMs: 1000,
+    scenarioStartedAtMs: 1000,
+    randomSeed: 0,
+    syntheticOnly: true,
+    initialActorId: 'ally-dead',
+    initiativeOrder: ['ally-dead', 'enemy-dead'],
+    initialState: [
+      deadCombatant('ally-dead', 'ally'),
+      deadCombatant('enemy-dead', 'enemy')
+    ]
+  };
+  assert.throws(() => PrimaryCounterfactual.runEngineSelfPlayMatch({
+    scenario: simultaneousScenario,
+    policies: {
+      ally: { id: 'r173-simultaneous-ally', version: 'v1', configSha256: 'a'.repeat(64), selectAction: () => 'candidate:0' },
+      enemy: { id: 'r173-simultaneous-enemy', version: 'v1', configSha256: 'b'.repeat(64), selectAction: () => 'candidate:0' }
+    },
+    legalActionsProvider: () => [],
+    legalActionProviderId: 'r173-simultaneous-legal-provider',
+    legalActionProviderConfigHash: 'c'.repeat(64)
+  }), error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
 }
 
 // Exercise the maintained R390 scheduled action-oracle validator and result
