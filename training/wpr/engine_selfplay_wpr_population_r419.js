@@ -1357,7 +1357,8 @@
       const manifestSha256=canonicalSha(core);
       if (sha(input.sha256,'R557 manifest digest')!==manifestSha256) fail('R557 full manifest digest mismatch','WPR_V2_ROOT_MANIFEST_DIGEST_MISMATCH');
       const rootsByCell=Object.fromEntries(cells.map(cell=>[cell.populationId+'::'+cell.matchMode,cell.roots]));
-      return deepFreezeRootManifest({...base,source:normalizedSource,manifestSha256,sourceRootRegistrySha256,
+      return deepFreezeRootManifest({...base,source:normalizedSource,manifestSha256,
+        sourceRootRegistrySha256:base.sourceRootRegistrySha256,
         sourceRootReceiptMode:true,sourceRootReceiptRegistry:sourceRegistry,sourceRootReceiptRegistrySha256,
         populationRootReceiptRegistry,populationRootReceiptRegistrySha256,cells,rootsByCell});
     }
