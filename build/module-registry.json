@@ -518,8 +518,8 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 70600,
-      "sha256": "6ab67ba2abd8ed14562e3439cead2da137b434f50b007df0655f5a54fd8da2b5"
+      "bytes": 70303,
+      "sha256": "6bfa7f41b8a8d84d36b126b000a3e99353f1ac6d3a41f8d43e4496157df635bf"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
@@ -540,8 +540,8 @@
       "id": "training/wpr/policy_win_features.js",
       "oldId": "src/policy_win_features.js",
       "type": "js",
-      "bytes": 16873,
-      "sha256": "ef646810ce065990f25839b57bed46fd2ce9c0d5ce35f34f39da44528e16fe41"
+      "bytes": 16505,
+      "sha256": "edbf2db554782b105c478aa1bd3bbe9bf2942e4a374487d94f9899030a7ee333"
     },
     {
       "id": "training/wpr/team5v5_value_feature_gate_research263.js",
