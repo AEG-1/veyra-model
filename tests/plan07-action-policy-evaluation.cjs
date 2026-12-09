@@ -856,7 +856,11 @@ try {
   }), /veyra_public_state_value_observation_v3 public state/);
   assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
     ...observation,
-    units: [observation.units[0], { ...observation.units[1], ref: observation.units[0].ref }]
+    units: [
+      observation.units[0],
+      { ...observation.units[0], hp: observation.units[0].hp / 2 },
+      observation.units[1]
+    ]
   }), /duplicate structural unit references/);
 
   const providerRegistry = require('../build/module-registry.json');
