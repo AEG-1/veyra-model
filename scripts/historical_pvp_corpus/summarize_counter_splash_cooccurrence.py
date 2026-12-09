@@ -187,60 +187,68 @@ def _formula_observation(formula_present: bool, formula: Any) -> tuple[str, int,
     return formula_state, mask, states
 
 
+class _FormulaObservationAccumulator:
+    def __init__(self) -> None:
+        self.total = 0
+        self.formula_states: Counter[str] = Counter()
+        self.field_states: dict[str, Counter[str]] = {field: Counter() for field in FORMULA_FIELDS}
+        self.signatures: Counter[int] = Counter()
+        self.objects_with_any_field = 0
+
+    def add(self, formula_present: bool, formula: Any) -> None:
+        state, mask, values = _formula_observation(formula_present, formula)
+        self.formula_states[state] += 1
+        self.signatures[mask] += 1
+        if mask:
+            self.objects_with_any_field += 1
+        for field, value_state in values.items():
+            self.field_states[field][value_state] += 1
+        self.total += 1
+
+    def finish(self, *, expected: int | None = None) -> dict[str, Any]:
+        total = self.total
+        if expected is not None and total != expected:
+            raise CounterSplashCooccurrenceError("formula observation count differs from its pinned denominator")
+        if sum(self.formula_states.values()) != total or sum(self.signatures.values()) != total:
+            raise CounterSplashCooccurrenceError("formula-object state or presence-mask counts do not reconcile")
+        field_output = {}
+        for field in FORMULA_FIELDS:
+            counts = self.field_states[field]
+            if sum(counts.values()) != total:
+                raise CounterSplashCooccurrenceError(f"{field}: value states do not reconcile to the observation denominator")
+            field_output[field] = {
+                "denominator": total,
+                "state_counts": _counter_values(counts, VALUE_STATES),
+            }
+        return {
+            "observation_denominator": total,
+            "formula_object_state_counts": _counter_values(self.formula_states, FORMULA_OBJECT_STATES),
+            "objects_with_at_least_one_named_field": self.objects_with_any_field,
+            "presence_signature_counts": _signature_rows(self.signatures),
+            "presence_signature_count": len(self.signatures),
+            "field_state_counts": field_output,
+        }
+
+
 def _summarize_formula_observations(observations: Iterable[tuple[bool, Any]], *, expected: int) -> dict[str, Any]:
     if not isinstance(expected, int) or isinstance(expected, bool) or expected < 0:
         raise CounterSplashCooccurrenceError("formula observation denominator is invalid")
-    total = 0
-    formula_states: Counter[str] = Counter()
-    field_states: dict[str, Counter[str]] = {field: Counter() for field in FORMULA_FIELDS}
-    signatures: Counter[int] = Counter()
-    objects_with_any_field = 0
+    accumulator = _FormulaObservationAccumulator()
     for formula_present, formula in observations:
-        state, mask, values = _formula_observation(formula_present, formula)
-        formula_states[state] += 1
-        signatures[mask] += 1
-        if mask:
-            objects_with_any_field += 1
-        for field, value_state in values.items():
-            field_states[field][value_state] += 1
-        total += 1
-    if total != expected:
-        raise CounterSplashCooccurrenceError("formula observation count differs from its pinned denominator")
-    if sum(formula_states.values()) != total or sum(signatures.values()) != total:
-        raise CounterSplashCooccurrenceError("formula-object state or presence-mask counts do not reconcile")
-    field_output = {}
-    for field in FORMULA_FIELDS:
-        counts = field_states[field]
-        if sum(counts.values()) != total:
-            raise CounterSplashCooccurrenceError(f"{field}: value states do not reconcile to the observation denominator")
-        field_output[field] = {
-            "denominator": total,
-            "state_counts": _counter_values(counts, VALUE_STATES),
-        }
-    return {
-        "observation_denominator": total,
-        "formula_object_state_counts": _counter_values(formula_states, FORMULA_OBJECT_STATES),
-        "objects_with_at_least_one_named_field": objects_with_any_field,
-        "presence_signature_counts": _signature_rows(signatures),
-        "presence_signature_count": len(signatures),
-        "field_state_counts": field_output,
-    }
+        accumulator.add(formula_present, formula)
+    return accumulator.finish(expected=expected)
 
 
 def summarize_standalone_logs(
     records: Iterable[dict[str, Any]], *, expected_rows: int = LOG_ROWS
 ) -> dict[str, Any]:
-    observations = []
-    rows = 0
-    for record in records:
-        if not isinstance(record, dict):
-            raise CounterSplashCooccurrenceError("logs family row is not an object")
-        present, formula = _path_value(record, "d.details.formula")
-        observations.append((present, formula))
-        rows += 1
-    if rows != expected_rows:
-        raise CounterSplashCooccurrenceError("logs family row count differs from its pinned denominator")
-    result = _summarize_formula_observations(observations, expected=expected_rows)
+    def observations():
+        for record in records:
+            if not isinstance(record, dict):
+                raise CounterSplashCooccurrenceError("logs family row is not an object")
+            yield _path_value(record, "d.details.formula")
+
+    result = _summarize_formula_observations(observations(), expected=expected_rows)
     result["family"] = "standalone_logs"
     result["parent_row_denominator"] = expected_rows
     result["row_unit"] = "one standalone logs Parquet row; formula presence is same-row only"
@@ -275,7 +283,7 @@ def summarize_raw_snapshots(
     parent_rows = 0
     container_states: Counter[str] = Counter()
     event_parent_buckets: Counter[str] = Counter()
-    event_observations: list[tuple[bool, Any]] = []
+    event_accumulator = _FormulaObservationAccumulator()
     parent_signature_counts: Counter[int] = Counter()
     parents_with_formula_objects = 0
     parents_with_any_named_field = 0
@@ -300,7 +308,7 @@ def summarize_raw_snapshots(
         parent_fields: set[str] = set()
         for event in nested_events:
             formula_present, formula = _path_value(event, "details.formula")
-            event_observations.append((formula_present, formula))
+            event_accumulator.add(formula_present, formula)
             formula_state, mask, _states = _formula_observation(formula_present, formula)
             masks_for_parent.add(mask)
             if formula_state == "object":
@@ -320,8 +328,8 @@ def summarize_raw_snapshots(
 
     if parent_rows != expected_rows:
         raise CounterSplashCooccurrenceError("raw parent row count differs from its pinned denominator")
-    event_denominator = len(event_observations)
-    events = _summarize_formula_observations(event_observations, expected=event_denominator)
+    event_denominator = event_accumulator.total
+    events = event_accumulator.finish(expected=event_denominator)
     if sum(container_states.values()) != parent_rows or sum(event_parent_buckets.values()) != parent_rows:
         raise CounterSplashCooccurrenceError("raw parent container/event buckets do not reconcile")
     if sum(parent_signature_counts.values()) < snapshots_with_nested_events:
