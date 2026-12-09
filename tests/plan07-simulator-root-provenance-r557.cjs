@@ -8,20 +8,23 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
-const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
 const SeedManifest = require('../data/plan07_simulator_root_seed_manifest_r557.json');
-console.log('R557 test loader values:', JSON.stringify({
-  simulatorVersion: SeedManifest.simulatorVersion,
-  counterfactualSimulatorVersion: Counterfactual.SIMULATION_VERSION,
-  rootGeneratorId: SeedManifest.rootGeneratorId,
-  rootGeneratorVersion: SeedManifest.rootGeneratorVersion,
-  seedProtocol: SeedManifest.seedProtocol,
-  splitProtocol: SeedManifest.splitProtocol,
-  seedCount: SeedManifest.seeds?.length
-}));
+
+// Exercise the actual R419 -> learning pipeline -> R273 -> RootSource load
+// order before requiring the maintained counterfactual module directly.
+// RootSource must not validate/capture a partially initialized simulator export
+// during require(); its first producer API call resolves the completed module.
 const R419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
 const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
 const SelfPlay = require('../training/pipeline/engine_selfplay_runner_research273.js');
+const loadedSeedManifest = RootSource.getSeedManifest();
+const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+assert.equal(loadedSeedManifest.simulatorVersion, Counterfactual.SIMULATION_VERSION,
+  'the lazily resolved maintained simulator version must exactly match the pinned seed manifest');
+assert.deepEqual(loadedSeedManifest, SeedManifest,
+  'the lazy producer gate must return the frozen checked-in seed manifest');
+const importOrderRoot = RootSource.generateSourceRoot(loadedSeedManifest.seeds[0].seedId);
+assert.equal(importOrderRoot.sourceRootReceipt.identity.simulatorVersion, Counterfactual.SIMULATION_VERSION);
 
 const POPULATIONS = [
   'engine_vs_defense_ai',
@@ -432,6 +435,11 @@ function main() {
   delete partialManifest.cells[0].roots[0].populationRootReceipt;
   expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(partialManifest),
     'WPR_V2_ROOT_RECEIPT_SET_INCOMPLETE');
+
+  const changedSimulatorManifest = structuredClone(RootSource.getSeedManifest());
+  changedSimulatorManifest.simulatorVersion = 'caller-supplied-simulator-version';
+  expectCode(() => RootSource.validatePinnedSeedManifest(changedSimulatorManifest),
+    'R557_SIMULATOR_VERSION_MISMATCH');
 
   const changedSeedManifest = structuredClone(RootSource.getSeedManifest());
   changedSeedManifest.seeds[0].seed += 100;
