@@ -1537,8 +1537,10 @@
         populationRootReceiptSha256: sha(row.populationRootReceiptSha256, 'R557 row populationRootReceiptSha256'),
         initialStateSha256: sha(row.initialStateSha256, 'R557 row initialStateSha256')
       })).sort((a,b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+      const rootGeneratorVersion = nonempty(rootManifest.source.rootGeneratorVersion, 'R557 rootGeneratorVersion');
       const cellRunReceiptCore = {
-        schema: 'veyra.plan07.wpr_cell_run_receipt.r557.v1',
+        schema: RootSource.getReceiptSchemas(rootGeneratorVersion).cellRunReceipt,
+        ...(rootGeneratorVersion !== 'r557.1' ? { rootGeneratorVersion } : {}),
         populationId,
         matchMode,
         populationContractSha256: cell.populationContractSha256,
