@@ -363,13 +363,16 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         if sum(log_signatures.values()) != 1 or len(log_signatures) != 1:
             raise CursorLogLinkError("unique logId hit does not have exactly one standalone log signature")
         standalone_signature = next(iter(log_signatures))
+        pair_joined_signatures: set[tuple[str, ...]] = set()
         for raw_signature, occurrence_count in raw_signatures.items():
             joined_signature = _joined_event_log_signature(raw_signature, standalone_signature)
             joined_signature_occurrences[joined_signature] += occurrence_count
-            joined_signature_pair_memberships[joined_signature] += 1
+            pair_joined_signatures.add(joined_signature)
             linked_event_occurrences += occurrence_count
             if len(joined_signature_occurrences) > MAX_JOINED_EVENT_SIGNATURES:
                 raise CursorLogLinkError("distinct embedded/standalone joined signatures exceed the safety limit")
+        for joined_signature in pair_joined_signatures:
+            joined_signature_pair_memberships[joined_signature] += 1
 
     if raw_event_candidate_occurrences != sum(event_occurrences_by_join_outcome.values()):
         raise CursorLogLinkError("embedded event join-outcome denominator does not reconcile")
