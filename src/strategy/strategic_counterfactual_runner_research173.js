@@ -2489,6 +2489,20 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     error.actionCount = actionCount;
     throw error;
   }
+  // A terminal predicate can report simultaneous elimination with no known
+  // winner. That is unresolved, not a confirmed draw. Never turn a null
+  // winner into utility 0.5 unless the terminal predicate explicitly confirms
+  // a draw.
+  if (terminal.outcomeKnown !== true
+      || (terminal.winnerSide == null && terminal.draw !== true)
+      || (terminal.draw === true && terminal.winnerSide != null)) {
+    const error = new Error(`branch ${branchId} reached a terminal state with an unknown or contradictory outcome`);
+    error.code = 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN';
+    error.actionCount = actionCount;
+    error.terminalReason = terminal.reason || null;
+    error.aliveBySide = terminal.aliveBySide || null;
+    throw error;
+  }
   const terminalEventId = `${branchId}:terminal`;
   traceEvents.push({
     eventId: terminalEventId,
