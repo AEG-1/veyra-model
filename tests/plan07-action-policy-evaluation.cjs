@@ -1037,6 +1037,82 @@ try {
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
   });
+  // Verify the maintained R369 orchestration binding selects the exact
+  // R273-registered provider export and propagates its module-file SHA into
+  // both the training and held-out evaluation callback slots.
+  const EngineLearningPipeline = require('../training/pipeline/engine_learning_pipeline.js');
+  const r369ProviderBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: providerIdentity.configSha256
+  });
+  assert.equal(r369ProviderBinding.sourceAttested, true);
+  assert.strictEqual(r369ProviderBinding.provider, PublicStateWinFeatures.buildPublicStateWinFeatures);
+  assert.equal(r369ProviderBinding.identity.sourceSha256, providerEntry.sha256);
+  assert.equal(r369ProviderBinding.binding.implementationSha256, providerEntry.sha256);
+  assert.deepEqual(r369ProviderBinding.identity, providerIdentity);
+  assert.deepEqual(r369ProviderBinding.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES);
+
+  const r369TrainingCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(r369ProviderBinding);
+  const r369EvaluationCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+      r369ProviderBinding, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES
+    );
+  assert.strictEqual(r369TrainingCallback, PublicStateWinFeatures.buildPublicStateWinFeatures,
+    'R369 training must pass the exact registered export to R273, not an anonymous wrapper');
+  assert.strictEqual(r369EvaluationCallback, PublicStateWinFeatures.buildPublicStateWinFeatures,
+    'R369 held-out evaluation must pass the same exact registered export to R273');
+  assert.deepEqual(r369TrainingCallback(observation), publicFeatures);
+  assert.deepEqual(r369EvaluationCallback(observation), publicFeatures);
+
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: observationInput => PublicStateWinFeatures.buildPublicStateWinFeatures(observationInput),
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: providerIdentity.configSha256
+  }), /exact registered export, version and configuration/);
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: 'forged-version',
+    providerConfigSha256: providerIdentity.configSha256
+  }), /exact registered export, version and configuration/);
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: 'e'.repeat(64)
+  }), /exact registered export, version and configuration/);
+
+  // Unregistered research callbacks keep a separate checked wrapper and
+  // caller-declared identity; they do not inherit the built-in source attestation.
+  const genericResearchProvider = observationInput => ({ public_hp_fraction: observationInput.units[0].hp_fraction });
+  const genericResearchBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: genericResearchProvider,
+    providerId: 'synthetic-generic-research-provider',
+    providerVersion: '0.1.0',
+    providerConfigSha256: 'd'.repeat(64)
+  });
+  assert.equal(genericResearchBinding.sourceAttested, false);
+  assert.notEqual(genericResearchBinding.identity.sourceSha256, providerEntry.sha256);
+  const genericTrainingCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(genericResearchBinding);
+  const genericEvaluationCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+      genericResearchBinding, ['public_hp_fraction']
+    );
+  assert.notStrictEqual(genericTrainingCallback, genericResearchProvider);
+  assert.notStrictEqual(genericEvaluationCallback, genericResearchProvider);
+  assert.deepEqual(genericTrainingCallback(observation), { public_hp_fraction: observation.units[0].hp_fraction });
+  assert.deepEqual(genericEvaluationCallback(observation), { public_hp_fraction: observation.units[0].hp_fraction });
+  assert.throws(() => genericEvaluationCallback({ ...observation, units: [{ ...observation.units[0], hp_fraction: 'invalid' }] }),
+    /non-finite value/);
+  assert.throws(() => EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+    genericResearchBinding, ['different_feature']
+  )(observation), /model-bound feature schema/);
+
   assert.equal(rolloutRows.length, 1);
   assert.deepEqual(rolloutRows[0].features, publicFeatures);
   assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.id, providerIdentity.id);
