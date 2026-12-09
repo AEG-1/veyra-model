@@ -1588,6 +1588,24 @@ async function main() {
     'a successful request must not be aborted');
   assert.equal(successfulTimeouts.scheduled[0].cleared, true,
     'a successful request must also clear its deadline timer');
+
+  let operationStartedWithoutTimer = false;
+  await assert.rejects(
+    R245.runWithRequestDeadlineResearch245('action_post', () => {
+      operationStartedWithoutTimer = true;
+      return Promise.resolve('must-not-run');
+    }, {
+      timeoutMs: 500,
+      setTimeoutImpl() { throw new Error('timer facility unavailable'); },
+      clearTimeoutImpl() {},
+      AbortControllerImpl: FakeAbortController
+    }),
+    error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMER_FAILED',
+    'failure to install the timer must fail closed before a transport operation starts'
+  );
+  assert.equal(operationStartedWithoutTimer, false,
+    'a missing request deadline must never allow the action operation to start');
+
   await assert.rejects(
     R245.runWithRequestDeadlineResearch245('battle_state_get', () => Promise.resolve(null), {
       timeoutMs: 0,

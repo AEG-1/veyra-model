@@ -87,7 +87,14 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
 
   let timerId;
   let timerCreated = false;
+  let rejectTimeout;
   const timeoutPromise = new Promise((resolve, reject) => {
+    rejectTimeout = reject;
+  });
+  // Do not schedule the operation until the deadline itself is installed. A
+  // throwing/incompatible timer implementation must never let a POST proceed
+  // without the request bound that the caller configured.
+  try {
     timerId = setTimeoutImpl(() => {
       const error = new Error(requestKind + ' exceeded its ' + timeoutMs + ' ms transport request deadline');
       error.name = 'TimeoutError';
@@ -102,10 +109,15 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
       }
       REQUEST_DEADLINE_ERRORS_BY_SIGNAL.set(controller.signal, error);
       try { controller.abort(error); } catch (_) { /* promise race still enforces the deadline */ }
-      reject(error);
+      rejectTimeout(error);
     }, timeoutMs);
     timerCreated = true;
-  });
+  } catch (cause) {
+    fail('GAME_CLIENT_ACTION_REQUEST_TIMER_FAILED',
+      'request deadline timer could not be installed; transport operation was not started', {
+        cause: cause && cause.message ? cause.message : String(cause)
+      });
+  }
 
   const operationPromise = Promise.resolve().then(() => {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
