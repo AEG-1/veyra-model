@@ -932,7 +932,13 @@ try {
     randomSeed: 1234567,
     syntheticOnly: true
   };
+  const syntheticEnemyPolicy = {
+    id: 'public-state-feature-contract-enemy-policy',
+    version: '1.0.0',
+    configSha256: 'c'.repeat(64)
+  };
   const syntheticDecisionStateSha256 = Learning.digest(observation);
+  const syntheticEnemyDecisionStateSha256 = Learning.digest(enemyPerspectiveObservation);
   const syntheticMatch = {
     row: {
       complete: true,
@@ -943,13 +949,22 @@ try {
       simulatorVersion: 'synthetic-public-state-feature-simulator-v1'
     },
     trace: {
-      decisionObservations: [{
-        ply: 7,
-        side: 'ally',
-        policyId: syntheticPolicy.id,
-        stateSha256: syntheticDecisionStateSha256,
-        observation
-      }]
+      decisionObservations: [
+        {
+          ply: 7,
+          side: 'ally',
+          policyId: syntheticPolicy.id,
+          stateSha256: syntheticDecisionStateSha256,
+          observation
+        },
+        {
+          ply: 8,
+          side: 'enemy',
+          policyId: syntheticEnemyPolicy.id,
+          stateSha256: syntheticEnemyDecisionStateSha256,
+          observation: enemyPerspectiveObservation
+        }
+      ]
     }
   };
   const rolloutRows = R273.buildRollouts({
@@ -977,6 +992,42 @@ try {
     'the synthetic adapter fixture must not acquire R557 source-root provenance');
   assert.equal(rolloutRows[0].provenance.humanActionLabels, false);
   assert.equal(rolloutRows[0].provenance.historicalWinnerLabel, false);
+  assert.equal(rolloutRows[0].outcome, 'ally',
+    'the explicit winner side maps to a policy-side win for the ally-seat policy');
+
+  const enemyRolloutRows = R273.buildRollouts({
+    policy: syntheticEnemyPolicy,
+    policySeat: 'enemy',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-pair'
+  });
+  assert.equal(enemyRolloutRows.length, 1);
+  assert.equal(enemyRolloutRows[0].outcome, 'enemy',
+    'the same terminal winner maps to an opponent-side loss for the enemy-seat policy');
+
+  const drawMatch = {
+    ...syntheticMatch,
+    row: { ...syntheticMatch.row, winnerSide: 'draw' }
+  };
+  const drawRolloutRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: drawMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-draw-pair'
+  });
+  assert.equal(drawRolloutRows.length, 1);
+  assert.equal(drawRolloutRows[0].outcome, 'draw',
+    'draw is retained as a distinct non-binary outcome, never coerced to a loss');
 
   assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: 'not-a-sha256'
