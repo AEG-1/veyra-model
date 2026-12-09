@@ -254,7 +254,12 @@ const trackedGameAiDescriptor = {
             version: actorObservablePolicyVersion,
             configSha256: actorObservablePolicyConfigHash
           },
-          simulationVersion: 'r273-named-baseline-fixture-simulator-v1'
+          simulationVersion: 'r273-named-baseline-fixture-simulator-v1',
+          terminalUtilityEvaluator: {
+            id: fixtureOutcomeMode === 'unbound_primary' ? 'unknown-evaluator' : 'r173-terminal-predicate-winner-map',
+            version: '1',
+            method: 'fixture terminal outcome mapping'
+          }
         },
         decisions,
         traces
@@ -337,6 +342,12 @@ const trackedGameAiDescriptor = {
       'primary and independent utility evaluators must agree for every candidate/seed branch');
     assert.equal(mismatch.blocked.length, 1);
     assert.equal(mismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_UTILITY_DISAGREEMENT');
+
+    fixtureOutcomeMode = 'unbound_primary';
+    const unboundPrimary = runFixture();
+    assert.equal(unboundPrimary.rows.length, 0);
+    assert.equal(unboundPrimary.blocked.length, 1);
+    assert.equal(unboundPrimary.blocked[0].code, 'ACTION_ORACLE_PRIMARY_UTILITY_EVALUATOR_UNBOUND');
   } finally {
     global.__require = originalLoader;
     delete require.cache[runnerPath];
