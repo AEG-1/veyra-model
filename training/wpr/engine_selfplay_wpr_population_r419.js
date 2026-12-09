@@ -22,7 +22,11 @@
       'engine_vs_engine'
     ]);
     const CONTROLLERS = Object.freeze(['engine', 'gameAi', 'player']);
-    const METRICS = Object.freeze(['logLoss', 'brier', 'brierSkillScore', 'auc', 'averagePrecision', 'ece', 'adaptiveEce', 'balancedAccuracy', 'accuracy', 'prevalence', 'majorityClassBaselineAccuracy', 'calibrationIntercept', 'calibrationSlope']);
+    const METRICS = Object.freeze([
+      'logLoss', 'logLossBaseline', 'logLossSkillScore', 'brier', 'brierSkillScore',
+      'auc', 'averagePrecision', 'ece', 'adaptiveEce', 'balancedAccuracy', 'accuracy',
+      'prevalence', 'majorityClassBaselineAccuracy', 'calibrationIntercept', 'calibrationSlope'
+    ]);
   
     function fail(message, code = 'WPR_POPULATION_CONTRACT_INVALID') {
       const error = new Error(message);
@@ -372,6 +376,12 @@
       const brier = mean(rows.map(row => (row.y - row.p) ** 2));
       const baselineBrier = prevalence * (1 - prevalence);
       const logLoss = mean(rows.map(row => -(row.y * Math.log(row.p) + (1 - row.y) * Math.log(1 - row.p))));
+      // Match the V2 prevalence baseline definition. A single-class sample has
+      // zero baseline entropy, so log-loss skill is undefined rather than 0.
+      const logLossBaseline = prevalence > 0 && prevalence < 1
+        ? -(prevalence * Math.log(prevalence) + (1 - prevalence) * Math.log(1 - prevalence))
+        : null;
+      const logLossSkillScore = logLossBaseline > 0 ? 1 - logLoss / logLossBaseline : null;
       const predicted = rows.map(row => row.p >= 0.5 ? 1 : 0);
       const accuracy = rows.reduce((sum, row, i) => sum + (predicted[i] === row.y ? 1 : 0), 0) / n;
       const truePositive = rows.reduce((sum, row, i) => sum + (row.y === 1 && predicted[i] === 1 ? 1 : 0), 0);
@@ -412,6 +422,8 @@
         prevalence,
         majorityClassBaselineAccuracy: Math.max(prevalence, 1 - prevalence),
         logLoss,
+        logLossBaseline,
+        logLossSkillScore,
         brier,
         prevalenceBaselineBrier: baselineBrier,
         brierSkillScore: baselineBrier > 0 ? 1 - brier / baselineBrier : null,
