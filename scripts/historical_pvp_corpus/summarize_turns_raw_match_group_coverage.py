@@ -39,7 +39,7 @@ except ImportError:
         _MALFORMED_JSON_VALUE as RAW_MALFORMED_JSON_VALUE, _iter_family_records,
     )
 
-SCHEMA = "veyra.historical_pvp_turns_raw_match_group_coverage.v1"
+SCHEMA = "veyra.historical_pvp_turns_raw_match_group_coverage.v2"
 EXPECTED_RAW_ROWS = 42_296
 RAW_ROW_CONTEXTS = ("player_context", "spectator_context", "unclassified_context")
 RAW_GROUP_CONTEXTS = (
@@ -103,18 +103,19 @@ def _boolean_state(present: bool, value: Any) -> str:
     return "malformed_type"
 
 
-def _raw_row_context(record: dict[str, Any]) -> tuple[str, str, str]:
-    sp, sv = _path(record, "d.viewer.is_spectator")
-    mp, mv = _path(record, "d.me.in_match")
-    spectator = _boolean_state(sp, sv)
-    in_match = _boolean_state(mp, mv)
-    if spectator == "boolean_false" and in_match == "boolean_true":
+def _raw_row_context(record: dict[str, Any]) -> tuple[str, str]:
+    # Reuse the accepted same-row raw viewer contract. The raw family stores
+    # this flag under d.state.viewer; d.viewer and d.me.in_match are not the
+    # established paths for this classification.
+    present, value = _path(record, "d.state.viewer.is_spectator")
+    spectator = _boolean_state(present, value)
+    if spectator == "boolean_false":
         context = "player_context"
-    elif spectator == "boolean_true" and in_match == "boolean_false":
+    elif spectator == "boolean_true":
         context = "spectator_context"
     else:
         context = "unclassified_context"
-    return context, spectator, in_match
+    return context, spectator
 
 
 def _raw_group_context(counts: Counter[str]) -> str:
@@ -163,7 +164,7 @@ def summarize_match_group_coverage(
     raw_group_rows: dict[tuple[str, Any], Counter[str]] = defaultdict(Counter)
     raw_match_states: Counter[str] = Counter()
     raw_context_counts: Counter[str] = Counter()
-    raw_flag_tuples: Counter[tuple[str, str]] = Counter()
+    raw_spectator_states: Counter[str] = Counter()
     raw_rows = 0
     for record in raw_records:
         if not isinstance(record, dict) or not isinstance(record.get("d"), dict):
@@ -171,9 +172,9 @@ def summarize_match_group_coverage(
         present, value = _path(record, "d.matchId")
         state = _match_id_state(present, value)
         raw_match_states[state] += 1
-        context, spectator_state, in_match_state = _raw_row_context(record)
+        context, spectator_state = _raw_row_context(record)
         raw_context_counts[context] += 1
-        raw_flag_tuples[(spectator_state, in_match_state)] += 1
+        raw_spectator_states[spectator_state] += 1
         token = _match_token(state, value)
         if token is not None:
             raw_group_rows[token][context] += 1
@@ -259,9 +260,9 @@ def summarize_match_group_coverage(
                 )},
                 "distinct_valid_match_groups": len(raw_groups),
                 "row_context_counts": {key: int(raw_context_counts[key]) for key in RAW_ROW_CONTEXTS},
-                "row_context_flag_tuple_counts": [
-                    {"viewer_is_spectator_state": spectator, "me_in_match_state": in_match, "rows": int(count)}
-                    for (spectator, in_match), count in sorted(raw_flag_tuples.items())
+                "viewer_is_spectator_state_counts": [
+                    {"viewer_is_spectator_state": state, "rows": int(count)}
+                    for state, count in sorted(raw_spectator_states.items())
                 ],
             },
         },
@@ -288,9 +289,9 @@ def summarize_match_group_coverage(
             "turn_rows_joined_to_raw_snapshot_rows": False,
             "timestamp_turn_number_or_row_order_joined": False,
             "raw_viewer_context": {
-                "player_context": "viewer.is_spectator=false and me.in_match=true on same raw row",
-                "spectator_context": "viewer.is_spectator=true and me.in_match=false on same raw row",
-                "unclassified_context": "all other missing/null/malformed/contradictory flag combinations",
+                "player_context": "d.state.viewer.is_spectator=false on the same raw row",
+                "spectator_context": "d.state.viewer.is_spectator=true on the same raw row",
+                "unclassified_context": "missing, null, or malformed d.state.viewer.is_spectator values",
             },
             "raw_values_emitted": False,
             "identifiers_or_names_emitted": False,
