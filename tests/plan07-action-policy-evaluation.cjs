@@ -896,6 +896,36 @@ try {
   assert.deepEqual(features5v5,
     PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5),
     'the 5v5 numeric feature vector must be deterministic');
+
+  const mixedMaxHp = [100, 200, 100, 200, 100];
+  const mixedDamage = [50, 20, 10, 100, 0];
+  const mixedHpFractions = [0.8, 0.7, 0.6, 0.5, 0.4];
+  const mixedMaxHpRoster = [
+    ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-ally-' + index, 'ally', {
+      maxHP,
+      hp: maxHP * mixedHpFractions[index],
+      alive: true,
+      damageDealt: mixedDamage[index]
+    })),
+    ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-enemy-' + index, 'enemy', {
+      maxHP,
+      hp: maxHP * 0.5,
+      alive: true,
+      damageDealt: 0
+    }))
+  ];
+  const mixedMaxHpObservation =
+    PublicValueObservation.buildPublicStateValueObservation(mixedMaxHpRoster, 'ally');
+  const mixedMaxHpFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(mixedMaxHpObservation);
+  const arithmeticMeanDamageRatio = [0.5, 0.1, 0.1, 0.5, 0].reduce((sum, value) => sum + value, 0) / 5;
+  const maxHpWeightedDamageRatio = mixedDamage.reduce((sum, value) => sum + value, 0)
+    / mixedMaxHp.reduce((sum, value) => sum + value, 0);
+  assert.equal(mixedMaxHpFeatures.self_damage_dealt_per_max_hp_mean, arithmeticMeanDamageRatio);
+  assert.notEqual(arithmeticMeanDamageRatio, maxHpWeightedDamageRatio,
+    'mixed maxHP values must distinguish arithmetic from maxHP-weighted damage normalization');
+  assert.equal(mixedMaxHpFeatures.self_damage_dealt_per_max_hp_mean_known_fraction, 1);
+
   const unbalanced5v5Observation =
     PublicValueObservation.buildPublicStateValueObservation(roster5v5.slice(1), 'ally');
   assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(unbalanced5v5Observation),
