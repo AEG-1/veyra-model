@@ -1952,7 +1952,7 @@ function runEngineLearningPipeline({
     id: resolvedWprProviderId,
     version: text(resolvedWprProviderVersion, 'wprFeatureProviderVersion'),
     configSha256: digest(resolvedWprProviderConfig, 'wprFeatureProviderConfigSha256'),
-    sourceSha256: Learning.digest(Function.prototype.toString.call(wprFeatureProvider))
+    sourceSha256: wprFeatureBinding.implementationSha256
   });
   const rolloutFeatureProviderIdentitySha256 = Learning.digest(rolloutFeatureProviderIdentity);
   const legalActionBinding = callbackBinding(legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash, 'legalActionsProvider');
@@ -2330,7 +2330,12 @@ function createResearchCandidateRuntime(result, { includeWpr = result?.wprStatus
     fail('candidate runtime calibration provider does not match the trained model identity',
       'SELFPLAY_FEATURE_PROVIDER_IDENTITY_MISMATCH');
   }
-  const runtimeProviderSourceSha256 = Learning.digest(Function.prototype.toString.call(runtime.wprFeatureProvider));
+  const runtimeProviderSourceSha256 = callbackBinding(
+    runtime.wprFeatureProvider,
+    model.rolloutFeatureProviderIdentity.id,
+    model.rolloutFeatureProviderIdentity.configSha256,
+    'wprFeatureProvider'
+  ).implementationSha256;
   if (!runtime.rolloutFeatureProviderIdentity
       || runtime.rolloutFeatureProviderIdentitySha256 !== model.rolloutFeatureProviderIdentitySha256
       || Learning.digest(runtime.rolloutFeatureProviderIdentity) !== Learning.digest(model.rolloutFeatureProviderIdentity)
