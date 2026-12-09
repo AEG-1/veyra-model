@@ -74,6 +74,15 @@ An ambiguous outcome must trigger a fresh state read and reconciliation before r
 - A synthetic canary proves only its tested behavior and exact assumptions.
 
 
+## Current-client roster effects versus the Engine modifier ledger
+
+The R244 normalized observation projection may retain the page roster's `teams.{side}.players_by_num.*.effects` array (the bounded `key`, `kind`, `label`, `turns` and `value` display fields) for UI/diagnostic use. This does **not** establish the semantics needed by the Engine's internal `unit.effects` contract. The native R244-to-Engine bridge therefore preserves only `effectsFieldPresent` / `effectsFieldState` metadata and initializes the Engine-owned `effects` ledger to an empty array; it does not copy page effect records into that ledger.
+
+The Engine uses `unit.effects` as mutable simulator-owned status state: modifier helpers expect internal numeric `multiplier` records for keys such as `damage_taken` and `outgoing_damage`, combat branches inspect explicit `buff` / `debuff` flags, and owner/action-turn transitions advance internal `turns` clocks. A page observation with the same key or label is not a validated internal modifier, and its display `value` is not an established multiplier, owner, applier or expiry clock. Keeping the two arrays separate prevents an unverified source record from changing candidate calculations or being decremented as if it were an Engine-created effect.
+
+The normalized page observation remains available outside the native Engine input. This is a conservative boundary, not a claim that the game has no active effects. Any future promotion requires a versioned source-backed mapping for the exact effect kind, value, ownership and clock, with independent positive/negative/boundary tests. Until then, unsupported or ambiguous client effects do not enter Engine mechanics.
+
+
 ## Historical turn, actor and cursor evidence
 
 The pinned historical turns family has 492,520 rows but its perspective remains unknown. In particular, historical `d.myTurn`, `d.turn.key`, `d.turn.side` and numeric `d.t` are not interchangeable with current page-account turn ownership, a verified actor binding or a UTC clock. The 42,296 raw snapshots do stratify into 56 player-perspective and 42,240 spectator-perspective rows; the corresponding `me.skills`, alive and permission observations are context-specific and must not be pooled across viewers. Historical `d.logId` and `d.state.last_log_id` are cursor candidates only: their values are not correlated in the sanitized aggregate and neither is proved identical to the current response's `new_logs[].id` protocol. See [the turn/actor/roster/cursor evidence crosswalk](PLAN07_TURN_ACTOR_ROSTER_CROSSWALK.md) for denominators, exact code/test references and unresolved limits. The modeled R244/R245/R246 gates remain authoritative only as repository contract behavior pending current-client verification; do not relax them using historical marginals.
