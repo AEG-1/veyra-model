@@ -995,6 +995,9 @@ function generateActionValueRows({
           const terminalEvent = trace.events[trace.events.length - 1];
           const finalStateSha256 = getCounterfactual().hashJson(trace.finalState);
           if (terminalEvent?.type !== 'terminal'
+              || terminalEvent.outcomeKnown !== true
+              || terminalEvent.winnerSide !== row.winnerSide
+              || terminalEvent.draw !== (row.winnerSide === 'draw')
               || terminalEvent.finalStateHash !== row.finalStateHash
               || finalStateSha256 !== row.finalStateHash) {
             const error = new Error(`terminal trace does not bind to the primary final-state receipt for action ${ranked.actionKey}`);
