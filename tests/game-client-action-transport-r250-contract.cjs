@@ -120,6 +120,31 @@ async function main() {
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.maxHP, 100);
   assert.equal(bridgedActor.class, 'Warrior');
+
+  // The historical raw inventory contains a numeric roster-object .slot leaf
+  // separately from the parent players_by_num map key. R244 deliberately uses
+  // the map key for native position/actor binding; neither a conflicting value
+  // nor a malformed .slot member may be promoted into that identity boundary.
+  for (const [label, rawSlot] of [
+    ['conflicting numeric raw slot', 5],
+    ['malformed object raw slot', { position: 5 }]
+  ]) {
+    const rawSlotPayload = battlePayload();
+    rawSlotPayload.teams.ally.players_by_num['1'].slot = rawSlot;
+    const rawSlotBridge = R244.buildGameClientNativeEngineInputResearch244({
+      payload: rawSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const rawSlotActor = rawSlotBridge.roster.find(unit => unit.id === rawSlotBridge.actorId);
+    assert.equal(rawSlotBridge.actorBattleKey, 'ally:1',
+      label + ' must not change turn-key actor resolution');
+    assert.equal(rawSlotActor.position, 1,
+      label + ' must not override native position from the parent map key');
+    assert.equal(rawSlotBridge.nativeIdToBattleKey[rawSlotBridge.actorId], 'ally:1',
+      label + ' must not change the native-ID-to-battle-key bridge');
+    assert.equal(Object.hasOwn(rawSlotActor, 'slot'), false,
+      label + ' must not be copied into native Engine identity');
+  }
+
   const absentProfilePayload = battlePayload();
   delete absentProfilePayload.teams.ally.players_by_num['1'].hp_max;
   delete absentProfilePayload.teams.ally.players_by_num['1'].role;
