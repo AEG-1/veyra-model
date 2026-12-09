@@ -21,6 +21,84 @@ Only exact nonempty, non-whitespace string `d.matchId` values form transient gro
 
 The output records source archive, parser-manifest and turns-file identities plus the analyzer source digest. Field-state, pair-transition and per-match denominators are checked for reconciliation. The same synthetic test job runs on pull requests; the pinned-Parquet report is generated only by the existing main-push / explicit-dispatch analysis job.
 
+## First pinned-data result — source-row adjacency only
+
+Protected-main run [#48427536476](https://github.com/AEG-1/veyra-model/actions/runs/48427536476) executed the analyzer against the existing pinned artifact, without reconversion. The aggregate receipt is [artifact #16345772393](https://github.com/AEG-1/veyra-model/actions/runs/48427536476/artifacts/16345772393), schema `veyra.historical_pvp_turn_source_row_progression.v1`. The 4,512-byte ZIP SHA-256 is `8f7b345fcd338de1363cde868829d91b90d0d0b15a945a2d52d3672569e4dcbc`, matching the GitHub artifact metadata digest. The receipt source binds to source run `47816824681`, archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`, manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`, and the `turns` Parquet file (492,520 rows, 41,821,980 bytes).
+
+### Field states
+
+| Field | State | Rows | Denominator |
+|---|---|---:|---:|
+| `d.matchId` | nonempty non-whitespace string | 492,520 | 492,520 |
+| `d.turnNo` | positive integer | 492,520 | 492,520 |
+| `d.turn.secondsLeft` | zero | 7,942 | 492,520 |
+| `d.turn.secondsLeft` | positive integer | 484,578 | 492,520 |
+| `d.turn.key` | exact empty string | 6,104 | 492,520 |
+| `d.turn.key` | nonempty string | 486,416 | 492,520 |
+| `d.myTurn` | boolean true | 127 | 492,520 |
+| `d.myTurn` | boolean false | 492,393 | 492,520 |
+
+All 492,520 rows have a valid exact-typed match grouping key. There are 12,028 distinct match groups, producing 480,492 adjacent same-match source-row pairs. The grouping rule excludes empty and whitespace-only keys; identifiers remain transient and are not emitted.
+
+### Adjacent source-row transitions
+
+| `turnNo` category | Adjacent pairs |
+|---|---:|
+| increase by one | 145,686 |
+| increase by more than one | 300,826 |
+| decrease by one | 8 |
+| decrease by more than one | 33,972 |
+| **Total** | **480,492** |
+
+| `secondsLeft` category | Adjacent pairs |
+|---|---:|
+| decrease | 95,788 |
+| unchanged | 278,978 |
+| increase | 105,726 |
+| **Total** | **480,492** |
+
+| `turn.key` category | Adjacent pairs |
+|---|---:|
+| not both nonempty strings | 10,279 |
+| same exact key | 220,213 |
+| changed exact key | 250,000 |
+| **Total** | **480,492** |
+
+| `myTurn` category | Adjacent pairs |
+|---|---:|
+| same false | 480,289 |
+| same true | 44 |
+| false to true | 79 |
+| true to false | 80 |
+| **Total** | **480,492** |
+
+The complete joint finite `turnNo` × `secondsLeft` transition table also reconciles to all 480,492 pairs. Notable cells: `turnNo` increase-by-one with `secondsLeft` decrease/increase/unchanged = 49,039 / 50,303 / 46,344; increase-by-more-than-one with decrease/increase/unchanged = 39,673 / 45,653 / 215,500; decrease-by-more-than-one with decrease/increase/unchanged = 7,076 / 9,762 / 17,134; decrease-by-one with seconds increase = 8. For pairs where both key and boolean transitions are assessable (470,213 pairs), changed-key transitions include false→true = 78, same-false = 249,843, true→false = 79; same-key includes same-false = 220,169 and same-true = 44.
+
+### Per-match aggregates
+
+| Measure | Match groups |
+|---|---:|
+| groups with more than one distinct numeric `turnNo` | 11,958 |
+| groups with repeated `turnNo` values | 0 |
+| groups with any `turnNo` decrease | 9,200 |
+| groups with any `turnNo` forward gap over one | 11,722 |
+| groups where every adjacent pair increases by exactly one | 102 |
+| groups with multiple distinct nonempty `turn.key` values | 11,152 |
+| groups with any `turn.key` change in source order | 11,101 |
+| groups with any `myTurn=true` row | 13 |
+| groups with any boolean `myTurn` transition | 13 |
+| groups with any `secondsLeft` decrease | 10,578 |
+| groups with any `secondsLeft` increase | 9,646 |
+| groups with any unchanged adjacent `secondsLeft` | 11,138 |
+
+Per-match measures can overlap; they are not independent partitions.
+
+### Interpretation
+
+These real-data results make the limitations more concrete, not weaker. In particular, the source row order often has increasing `turnNo`, but also contains decreases and gaps within a match group; `secondsLeft` can decrease, remain unchanged or increase in that same stored-row adjacency. This does **not** establish that the Parquet iterator order is chronological, that `turnNo` is a turn counter, or that `secondsLeft` is a countdown/reset clock. The `turn.key` and `myTurn` observations do not establish actor/account identity, controlled perspective, active-turn ownership or action permission. The analyzer does not read or order by `d.t`, and its receipt emits no values, IDs, keys, row sequences or per-match records.
+
+This is a reproducible structural census only. It does not establish mechanics support, event identity, server acceptance, current-client behavior or WPR suitability/qualification.
+
 ## Interpretation limits
 
 **Parquet row order is not asserted to be chronology.** The report does not sort by `turnNo` or `d.t`, and does not infer a timestamp unit, epoch, timezone or event order. A numeric increase, repeat, decrease, gap, or `secondsLeft` change is only a property of adjacent stored rows within a transient match group.
