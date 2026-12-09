@@ -398,13 +398,15 @@ def render_markdown(report: dict[str, Any]) -> str:
         "**Denominator warning:** per-path rows-present counts raw snapshot rows containing that path. Value-occurrence counts measure nested occurrences and can be larger; sums across paths are not event counts, and path co-occurrence is not asserted.",
         "", "## Complete sanitized member/path inventory", "",
         "All formula subtree paths in the non-truncated accepted receipt are listed below. Values are not included.",
-        "", f"| Member path | Rows present / {summary['rows']:,} | Rows absent | Nested value occurrences | JSON type | Value-shape counts |",
-        "|---|---:|---:|---:|---|---|",
+        "", f"| Member path | Canonical crosswalk document | Rows present / {summary['rows']:,} | Rows absent | Nested value occurrences | JSON type | Value-shape counts |",
+        "|---|---|---:|---:|---:|---|---|",
     ]
     for item in report["field_paths"]:
         types = ", ".join(f"{k}={v:,}" for k, v in item["value_type_counts"].items())
         shapes = ", ".join(f"{k}={v:,}" for k, v in item["value_shape_counts"].items())
-        lines.append(f"| {tick}{item['member'].replace('|', chr(92) + '|')}{tick} | {item['rows_present']:,} | {item['rows_absent']:,} | {item['value_occurrences']:,} | {types} | {shapes} |")
+        document = item.get("canonical_crosswalk_document")
+        document_label = f"{tick}{document}{tick}" if document else "not a named scalar leaf"
+        lines.append(f"| {tick}{item['member'].replace('|', chr(92) + '|')}{tick} | {document_label} | {item['rows_present']:,} | {item['rows_absent']:,} | {item['value_occurrences']:,} | {types} | {shapes} |")
     crosswalk = report.get("canonical_crosswalk_reconciliation")
     if crosswalk:
         lines += [
