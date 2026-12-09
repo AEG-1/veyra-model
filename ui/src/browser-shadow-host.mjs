@@ -113,6 +113,9 @@ export function createSameOriginStateFetch({
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'manual',
+        // Forward only cancellation from the caller. Method, credentials,
+        // cache, redirect policy, endpoint and query identity remain host-owned.
+        signal: init.signal,
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
       });
     } catch (cause) {
