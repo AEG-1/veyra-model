@@ -328,9 +328,26 @@ const trackedGameAiDescriptor = {
     assert.equal(audit.schema, 'veyra.action_terminal_utility_agreement.r390.v1');
     assert.equal(audit.primaryEvaluator.id, 'r173-terminal-predicate-winner-map');
     assert.equal(audit.independentEvaluator.id, 'r273-final-roster-survivor-recount');
+    assert.equal(audit.expectedComparisonCount, 4);
+    assert.equal(audit.comparisonsAttempted, 4);
+    assert.equal(audit.matchedCount, 4);
+    assert.equal(audit.rejectedCount, 0);
+    assert.equal(audit.unresolvedCount, 0);
     assert.equal(audit.comparedBranchCount, 4);
     assert.equal(audit.allBranchesAgree, true);
+    assert.equal(audit.disposition, 'all_candidate_seed_branches_matched');
     assert.equal(audit.branchAudits.length, 4);
+    assert.deepEqual(generated.metadata.terminalUtilityAuditSummary, {
+      schema: 'veyra.action_terminal_utility_audit_summary.r390.v1',
+      comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+      comparisonsAttempted: 4,
+      matchedCount: 4,
+      rejectedCount: 0,
+      unresolvedCount: 0,
+      rootsAccepted: 1,
+      rootsRejected: 0,
+      disposition: 'all_roots_terminal_utility_verified'
+    });
     assert.ok(audit.branchAudits.every(branch => branch.agreement === true));
     assert.ok(audit.branchAudits.every(branch => branch.primaryUtility === branch.independentUtility));
     assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
@@ -342,6 +359,18 @@ const trackedGameAiDescriptor = {
       'simultaneous elimination is not silently accepted as a draw');
     assert.equal(simultaneous.blocked.length, 1);
     assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+    assert.deepEqual(simultaneous.blocked[0].terminalUtilityAudit, {
+      primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+      independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+      comparisonsAttempted: 1,
+      matchedCount: 0,
+      rejectedCount: 0,
+      unresolvedCount: 1,
+      disposition: 'root_quarantined_unresolved_outcome'
+    });
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsAccepted, 0);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
+    assert.equal(simultaneous.metadata.terminalUtilityAuditSummary.unresolvedCount, 1);
 
     fixtureOutcomeMode = 'mismatch';
     const mismatch = runFixture();
@@ -349,12 +378,25 @@ const trackedGameAiDescriptor = {
       'primary and independent utility evaluators must agree for every candidate/seed branch');
     assert.equal(mismatch.blocked.length, 1);
     assert.equal(mismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_UTILITY_DISAGREEMENT');
+    assert.deepEqual(mismatch.blocked[0].terminalUtilityAudit, {
+      primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
+      independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+      comparisonsAttempted: 1,
+      matchedCount: 0,
+      rejectedCount: 1,
+      unresolvedCount: 0,
+      disposition: 'root_quarantined_utility_disagreement_or_invalid_trace'
+    });
+    assert.equal(mismatch.metadata.terminalUtilityAuditSummary.rejectedCount, 1);
 
     fixtureOutcomeMode = 'unbound_primary';
     const unboundPrimary = runFixture();
     assert.equal(unboundPrimary.rows.length, 0);
     assert.equal(unboundPrimary.blocked.length, 1);
     assert.equal(unboundPrimary.blocked[0].code, 'ACTION_ORACLE_PRIMARY_UTILITY_EVALUATOR_UNBOUND');
+    assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.comparisonsAttempted, 0);
+    assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.rejectedCount, 0);
+    assert.equal(unboundPrimary.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
   } finally {
     global.__require = originalLoader;
     delete require.cache[runnerPath];
