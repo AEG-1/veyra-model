@@ -211,7 +211,20 @@ function makeWprRollout(scenario, contract) {
     initialState,
     scenario,
     pairId: 'r557-source-receipt-fixture',
-    rolloutFeatureProvider: () => ({ rootFixture: 1 })
+    rolloutFeatureProvider: () => ({ rootFixture: 1 }),
+    rolloutFeatureProviderIdentity: {
+      id: 'r557-root-fixture-features',
+      version: 'fixture-v1',
+      configSha256: 'a'.repeat(64),
+      sourceSha256: 'b'.repeat(64)
+    },
+    rolloutFeatureProviderIdentitySha256: SelfPlay.sha256({
+      schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+      id: 'r557-root-fixture-features',
+      version: 'fixture-v1',
+      configSha256: 'a'.repeat(64),
+      sourceSha256: 'b'.repeat(64)
+    })
   });
   assert.equal(rows.length, 1);
   const row = rows[0];
