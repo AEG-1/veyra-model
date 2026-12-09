@@ -1028,6 +1028,17 @@ function generateActionValueRows({
               error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
               throw error;
             }
+            // The primary result row must carry a complete, strictly typed
+            // terminal tuple. Missing flags or non-boolean draw values are
+            // malformed receipts, not values to normalize from the trace.
+            if (row.outcomeKnown !== true
+                || !['ally', 'enemy', 'draw'].includes(row.winnerSide)
+                || typeof row.draw !== 'boolean'
+                || row.draw !== (row.winnerSide === 'draw')) {
+              const error = new Error(`primary terminal outcome tuple is incomplete or contradictory for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
             if (!Number.isFinite(row.terminalUtility)) {
               const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
               error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
@@ -1036,8 +1047,11 @@ function generateActionValueRows({
             const finalStateSha256 = getCounterfactual().hashJson(trace.finalState);
             if (terminalEvent?.type !== 'terminal'
                 || terminalEvent.outcomeKnown !== true
+                || !['ally', 'enemy', 'draw'].includes(terminalEvent.winnerSide)
+                || typeof terminalEvent.draw !== 'boolean'
+                || terminalEvent.draw !== (terminalEvent.winnerSide === 'draw')
                 || terminalEvent.winnerSide !== row.winnerSide
-                || terminalEvent.draw !== (row.winnerSide === 'draw')
+                || terminalEvent.draw !== row.draw
                 || terminalEvent.finalStateHash !== row.finalStateHash
                 || finalStateSha256 !== row.finalStateHash) {
               const error = new Error(`terminal trace does not bind to the primary final-state receipt for action ${ranked.actionKey}`);
