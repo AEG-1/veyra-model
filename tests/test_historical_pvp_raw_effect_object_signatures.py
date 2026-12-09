@@ -173,7 +173,7 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         ]
         report = summarize_effect_member_signatures(records, expected_rows=4)
         counts = report["sides"]["ally"]["team_parent_shape_counts"]
-        self.assertEqual(counts["empty_object"], 1)
+        self.assertEqual(counts["nonempty_object"], 1)
         self.assertEqual(counts["null"], 1)
         self.assertEqual(counts["malformed_type"], 1)
         self.assertEqual(counts["parent_missing"], 1)
