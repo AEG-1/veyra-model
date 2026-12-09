@@ -2308,11 +2308,40 @@ const OATHSHIELD_BALANCE_PROFILES = Object.freeze({
   current: Object.freeze({ maxLevelRate: 0.10, durationOwnerTurns: 1, rateAdjustment: -0.05 })
 });
 
-function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, { balanceProfile = 'capture_era', maxLevel = false } = {}) {
+function readOwnOathshieldOption(options, key, fallback, validate) {
+  const descriptor = Object.getOwnPropertyDescriptor(options, key);
+  if (!descriptor) {
+    if (key in options) {
+      const error = new TypeError(`Oathshield ${key} must be an own data-property option`);
+      error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
+      throw error;
+    }
+    return fallback;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || !validate(descriptor.value)) {
+    const error = new TypeError(`Oathshield ${key} option is invalid`);
+    error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
+    throw error;
+  }
+  return descriptor.value;
+}
+
+function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    const error = new TypeError('Oathshield options must be an object');
+    error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
+    throw error;
+  }
   if (!owner || !recipient || !recipient.id || !(recipient.maxHP > 0))
     return { activated: false, reason: 'recipient_required' };
   if (owner.side !== recipient.side) return { activated: false, reason: 'recipient_must_be_ally' };
   if (owner.oathShieldCooldown > 0) return { activated: false, reason: 'cooldown' };
+  // Absence preserves the historical defaults; explicit, inherited or accessor
+  // options cannot silently select a different profile or max-level grant.
+  const balanceProfile = readOwnOathshieldOption(options, 'balanceProfile', 'capture_era',
+    value => typeof value === 'string' && Object.prototype.hasOwnProperty.call(OATHSHIELD_BALANCE_PROFILES, value));
+  const maxLevel = readOwnOathshieldOption(options, 'maxLevel', false,
+    value => typeof value === 'boolean');
   const profile = OATHSHIELD_BALANCE_PROFILES[balanceProfile];
   if (!profile) throw new TypeError(`Unknown Oathshield balance profile: ${balanceProfile}`);
   if (!(rate >= 0.10 && rate <= 0.15) || !Number.isFinite(rate)) throw new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');

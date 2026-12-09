@@ -43,6 +43,14 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
       "id": "data/skill_book.json",
       "oldId": "data/skill_book.json",
       "type": "json",
@@ -183,6 +191,13 @@
       "sha256": "785110b1670a240b356178dbe0448f95fe950c9686012427a018f4b6bb7849b3"
     },
     {
+      "id": "src/actions/current_viewer_native_legal_action_provider_r553.js",
+      "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
+      "type": "js",
+      "bytes": 3787,
+      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
+    },
+    {
       "id": "src/actions/current_viewer_profile_input_r444.js",
       "oldId": "src/current_viewer_profile_input_r444.js",
       "type": "js",
@@ -270,8 +285,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 162273,
-      "sha256": "9876b6e3e36798560fd177d6f9a04c790c16998658b95d3f52aa93de646648bd"
+      "bytes": 163592,
+      "sha256": "cab0a2e6863963b492fa1b1ce14eb169d45a21e9b77af45199e2298789dadcfc"
     },
     {
       "id": "src/core/engine.js",
@@ -507,6 +522,14 @@
       "sha256": "324e910fe977f78a044e9eb373555a2fe1e2238f8a14c44fab6b1d2666727ecd"
     },
     {
+      "id": "training/pipeline/engine_simulator_root_source_r557.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 28221,
+      "sha256": "f11c3e43a54cc47d98d22ee77d06633e7a62a30c98edbd13e22a5fa5fd699952",
+      "added": true
+    },
+    {
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "oldId": "src/engine_selfplay_wpr_population_r419.js",
       "type": "js",
@@ -526,29 +549,6 @@
       "type": "js",
       "bytes": 4150,
       "sha256": "cb7f926b52fbe60e28fa74355aad95f873ed95e20430169db432c5b22a1c4464"
-    },
-    {
-      "id": "src/actions/current_viewer_native_legal_action_provider_r553.js",
-      "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
-      "type": "js",
-      "bytes": 3787,
-      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
-    },
-    {
-      "id": "training/pipeline/engine_simulator_root_source_r557.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 28221,
-      "sha256": "f11c3e43a54cc47d98d22ee77d06633e7a62a30c98edbd13e22a5fa5fd699952",
-      "added": true
-    },
-    {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
-      "added": true
     }
   ],
   "modularization": {

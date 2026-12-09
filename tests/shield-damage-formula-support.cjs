@@ -495,6 +495,137 @@ async function main() {
     /finite and non-negative/
   );
 
+  // Oathshield's exported profile and max-level options control the actual
+  // shield grant. They must be own data properties, not truthy/coercible or
+  // inherited configuration.
+  const makeOathshieldPair = prefix => ({
+    owner: makeCombatant(prefix + '-owner', {
+      hp: 100, maxHP: 100, shield: 0, class: 'Warrior'
+    }),
+    recipient: makeCombatant(prefix + '-recipient', {
+      hp: 100, maxHP: 100, shield: 0, class: 'Warrior'
+    })
+  });
+
+  const oathDefaultPair = makeOathshieldPair('oath-default-options');
+  const oathDefault = api.effects.oathshieldOnStun(
+    oathDefaultPair.owner, oathDefaultPair.recipient, 0.10
+  );
+  assert.equal(oathDefault.activated, true);
+  assert.equal(oathDefault.balanceProfile, 'capture_era');
+  assert.equal(oathDefault.effectiveRate, 0.10);
+  assert.equal(oathDefault.duration, 2);
+  assert.equal(oathDefaultPair.recipient.oathShieldLayer.capacity, 10);
+  assert.equal(oathDefaultPair.owner.oathShieldCooldown, 3);
+
+  const oathExplicitCapturePair = makeOathshieldPair('oath-explicit-capture-era');
+  const oathExplicitCapture = api.effects.oathshieldOnStun(
+    oathExplicitCapturePair.owner, oathExplicitCapturePair.recipient, 0.10, 3,
+    { balanceProfile: 'capture_era', maxLevel: false }
+  );
+  assert.equal(oathExplicitCapture.activated, true);
+  assert.equal(oathExplicitCapture.balanceProfile, 'capture_era');
+  assert.equal(oathExplicitCapture.effectiveRate, 0.10);
+  assert.equal(oathExplicitCapturePair.recipient.oathShieldLayer.capacity, 10);
+
+  const oathExplicitCurrentFalsePair = makeOathshieldPair('oath-explicit-current-false');
+  const oathExplicitCurrentFalse = api.effects.oathshieldOnStun(
+    oathExplicitCurrentFalsePair.owner, oathExplicitCurrentFalsePair.recipient, 0.10, 4,
+    { balanceProfile: 'current', maxLevel: false }
+  );
+  assert.equal(oathExplicitCurrentFalse.activated, true);
+  assert.equal(oathExplicitCurrentFalse.balanceProfile, 'current');
+  assert.equal(oathExplicitCurrentFalse.effectiveRate, 0.05);
+  assert.equal(oathExplicitCurrentFalsePair.recipient.oathShieldLayer.capacity, 5);
+
+  const oathCurrentDefaultPair = makeOathshieldPair('oath-current-default-max-level');
+  const oathCurrentDefault = api.effects.oathshieldOnStun(
+    oathCurrentDefaultPair.owner, oathCurrentDefaultPair.recipient, 0.10, 4,
+    { balanceProfile: 'current' }
+  );
+  assert.equal(oathCurrentDefault.activated, true);
+  assert.equal(oathCurrentDefault.effectiveRate, 0.05,
+    'current profile without max-level retains its rate adjustment');
+  assert.equal(oathCurrentDefault.duration, 1);
+  assert.equal(oathCurrentDefaultPair.recipient.oathShieldLayer.capacity, 5);
+
+  const oathCurrentMaxPair = makeOathshieldPair('oath-current-max-level');
+  const oathCurrentMax = api.effects.oathshieldOnStun(
+    oathCurrentMaxPair.owner, oathCurrentMaxPair.recipient, 0.10, 4,
+    { balanceProfile: 'current', maxLevel: true }
+  );
+  assert.equal(oathCurrentMax.activated, true);
+  assert.equal(oathCurrentMax.effectiveRate, 0.10);
+  assert.equal(oathCurrentMaxPair.recipient.oathShieldLayer.capacity, 10);
+
+  const invalidOathshieldOptions = [
+    ['own undefined profile', { balanceProfile: undefined }],
+    ['own null profile', { balanceProfile: null }],
+    ['wrong profile type', { balanceProfile: false }],
+    ['unknown profile', { balanceProfile: 'unknown' }],
+    ['own undefined maxLevel', { maxLevel: undefined }],
+    ['own null maxLevel', { maxLevel: null }],
+    ['string false maxLevel', { balanceProfile: 'current', maxLevel: 'false' }],
+    ['numeric maxLevel', { maxLevel: 1 }],
+    ['object maxLevel', { maxLevel: { enabled: true } }],
+    ['null options', null]
+  ];
+  for (const [label, options] of invalidOathshieldOptions) {
+    const pair = makeOathshieldPair('invalid-oath-' + label.replace(/[^a-z0-9]+/gi, '-'));
+    const ownerBefore = structuredClone(pair.owner);
+    const recipientBefore = structuredClone(pair.recipient);
+    assert.throws(
+      () => api.effects.oathshieldOnStun(pair.owner, pair.recipient, 0.10, 3, options),
+      error => error.code === 'STRATEGY_OATHSHIELD_OPTIONS_INVALID',
+      label + ' must reject with the typed Oathshield options error'
+    );
+    assert.deepEqual(pair.owner, ownerBefore,
+      label + ' must not change the owner cooldown or state');
+    assert.deepEqual(pair.recipient, recipientBefore,
+      label + ' must not change recipient shield or layer state');
+  }
+
+  const inheritedOathProfile = Object.assign(
+    Object.create({ balanceProfile: 'current' }), { maxLevel: false }
+  );
+  const inheritedOathMaxLevel = Object.assign(
+    Object.create({ maxLevel: true }), { balanceProfile: 'current' }
+  );
+  for (const [label, options] of [
+    ['inherited profile', inheritedOathProfile],
+    ['inherited maxLevel', inheritedOathMaxLevel]
+  ]) {
+    const pair = makeOathshieldPair('invalid-oath-' + label.replace(/[^a-z0-9]+/gi, '-'));
+    const ownerBefore = structuredClone(pair.owner);
+    const recipientBefore = structuredClone(pair.recipient);
+    assert.throws(
+      () => api.effects.oathshieldOnStun(pair.owner, pair.recipient, 0.10, 3, options),
+      error => error.code === 'STRATEGY_OATHSHIELD_OPTIONS_INVALID'
+    );
+    assert.deepEqual(pair.owner, ownerBefore);
+    assert.deepEqual(pair.recipient, recipientBefore);
+  }
+
+  for (const key of ['balanceProfile', 'maxLevel']) {
+    let getterCalls = 0;
+    const options = { balanceProfile: 'current', maxLevel: false };
+    Object.defineProperty(options, key, {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return key === 'balanceProfile' ? 'current' : true; }
+    });
+    const pair = makeOathshieldPair('invalid-oath-accessor-' + key);
+    const ownerBefore = structuredClone(pair.owner);
+    const recipientBefore = structuredClone(pair.recipient);
+    assert.throws(
+      () => api.effects.oathshieldOnStun(pair.owner, pair.recipient, 0.10, 3, options),
+      error => error.code === 'STRATEGY_OATHSHIELD_OPTIONS_INVALID'
+    );
+    assert.equal(getterCalls, 0, key + ' accessor must not execute');
+    assert.deepEqual(pair.owner, ownerBefore);
+    assert.deepEqual(pair.recipient, recipientBefore);
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
