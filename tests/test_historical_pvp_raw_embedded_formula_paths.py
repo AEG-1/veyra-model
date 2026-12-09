@@ -8,7 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "historical_pvp_corpus"))
 
 from summarize_raw_embedded_formula_paths import (
-    FORMULA_PREFIX, FormulaPathCensusError, build_report, render_markdown,
+    FORMULA_PREFIX, FORMULA_ROOT_MEMBER, NON_SCALAR_FORMULA_MEMBERS,
+    FormulaPathCensusError, build_report, read_canonical_crosswalk_members,
+    reconcile_canonical_crosswalk_documents, render_markdown,
 )
 
 
@@ -137,6 +139,68 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         payload["scope"]["raw_values_emitted"] = True
         with self.assertRaisesRegex(FormulaPathCensusError, "not explicitly aggregate-only"):
             build_report(payload, verify_pinned=False)
+
+
+    def test_all_192_named_formula_leaves_map_to_one_canonical_crosswalk_document(self):
+        member_to_document, documents = read_canonical_crosswalk_members(ROOT / "docs")
+        members = [FORMULA_ROOT_MEMBER, *sorted(member_to_document), *sorted(NON_SCALAR_FORMULA_MEMBERS)]
+        report = {"field_paths": [{"member": member} for member in members]}
+
+        result = reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
+
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["named_scalar_path_count"], 192)
+        self.assertEqual(result["named_scalar_paths_crosswalked"], 192)
+        self.assertEqual(result["document_count"], 15)
+        self.assertEqual(sum(doc["named_scalar_path_count"] for doc in documents), 192)
+        self.assertEqual(result["missing_named_scalar_paths"], 0)
+        self.assertEqual(result["unexpected_document_paths"], 0)
+        self.assertEqual(result["duplicate_document_memberships"], 0)
+        self.assertFalse(result["membership_is_semantic_or_formula_parity_evidence"])
+
+        by_member = {item["member"]: item for item in report["field_paths"]}
+        for member, document in member_to_document.items():
+            self.assertEqual(by_member[member]["canonical_crosswalk_document"], document)
+        for member in (FORMULA_ROOT_MEMBER, *NON_SCALAR_FORMULA_MEMBERS):
+            self.assertIsNone(by_member[member]["canonical_crosswalk_document"])
+
+        markdown = render_markdown({
+            "summary": {"rows": 42_296, "field_path_count_including_root": 196,
+                        "leaf_member_path_count": 195, "formula_object_rows_present": 9_393,
+                        "formula_object_rows_absent": 32_903, "formula_object_nested_occurrences": 297_522,
+                        "path_counts_by_json_type": {"array": 2}, "distinct_type_shape_signature_count": 11,
+                        "paths_with_redacted_dynamic_member": 1, "redacted_member_value_occurrences": 1_152_336},
+            "input_receipt": {"artifact_id": 1, "workflow_run_id": 2, "input_json_sha256": "x",
+                              "source_workflow_run_id": 3, "raw_file_rows": 42_296, "raw_file_bytes": 1,
+                              "raw_file_sha256": "x", "source_archive_sha256": "x",
+                              "parser_manifest_sha256": "x", "schema_analyzer_sha256": "x"},
+            "field_paths": report["field_paths"],
+            "canonical_crosswalk_reconciliation": result,
+            "limitations": [],
+        })
+        self.assertIn("Canonical per-path documentation reconciliation", markdown)
+        self.assertIn("192 leaves exactly once", markdown)
+
+    def test_document_reconciliation_fails_when_a_named_raw_leaf_is_missing(self):
+        member_to_document, _documents = read_canonical_crosswalk_members(ROOT / "docs")
+        missing_member = sorted(member_to_document)[0]
+        members = [FORMULA_ROOT_MEMBER, *sorted(set(member_to_document) - {missing_member}),
+                   *sorted(NON_SCALAR_FORMULA_MEMBERS)]
+        report = {"field_paths": [{"member": member} for member in members]}
+
+        with self.assertRaisesRegex(
+            FormulaPathCensusError, "does not contain exactly 192 named scalar leaves"
+        ):
+            reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
+
+    def test_document_reconciliation_fails_on_duplicate_raw_member(self):
+        member_to_document, _documents = read_canonical_crosswalk_members(ROOT / "docs")
+        members = [FORMULA_ROOT_MEMBER, *sorted(member_to_document), *sorted(NON_SCALAR_FORMULA_MEMBERS)]
+        members.append(members[1])
+        report = {"field_paths": [{"member": member} for member in members]}
+
+        with self.assertRaisesRegex(FormulaPathCensusError, "contains duplicates"):
+            reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
 
 if __name__ == "__main__":
