@@ -44,9 +44,7 @@ function callbackBinding(provider, providerId, configSha256, label) {
     implementationSha256: Learning.digest({
       schema: 'veyra.callback_implementation_binding_r370.v1',
       id, configSha256: configHash, implementationSource: Function.prototype.toString.call(provider)
-    }),
-    sourceAttested: false,
-    sourceBinding: 'caller_declared_function_implementation'
+    })
   });
 }
 
@@ -128,7 +126,11 @@ function resolveWprRolloutFeatureProviderBinding({
     provider,
     identity,
     identitySha256: Learning.digest(identity),
-    binding,
+    binding: Object.freeze({
+      ...binding,
+      sourceAttested: false,
+      sourceBinding: 'caller_declared_function_implementation'
+    }),
     sourceAttested: false,
     featureNames: null
   });
