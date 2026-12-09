@@ -668,12 +668,13 @@ export function isSuccessfulNavigationOutcome(outcome, expectedPath) {
   return canonicalPath(outcome.finalUrl) === expectedPath;
 }
 
-export function isAuthorizedCaptureContext({ eventName, ref } = {}) {
-  // GitHub itself enforces write access for workflow_dispatch. Keep the
-  // capture source pinned to reviewed main without a second, stale user list,
-  // actor-equality test, or one-run handoff restriction.
+export function isAuthorizedCaptureContext({ eventName, ref, routeAuthorizationUpdated } = {}) {
+  // GitHub itself enforces write access for workflow_dispatch. Keep every
+  // credentialed capture on reviewed main and require explicit confirmation
+  // that the approved route/authorization evidence materially changed.
   return ref === 'refs/heads/main' &&
-    (eventName === 'push' || eventName === 'workflow_dispatch');
+    eventName === 'workflow_dispatch' &&
+    routeAuthorizationUpdated === true;
 }
 
 export function validateWorkflowGate(workflowText) {
@@ -710,12 +711,19 @@ export function validateWorkflowGate(workflowText) {
   const dispatchBlock = dispatchIndex >= 0 && permissionsIndex > dispatchIndex
     ? lines.slice(dispatchIndex, permissionsIndex).join('\n')
     : '';
-  const dispatchHasNoInputs = dispatchIndex >= 0 && !dispatchBlock.includes('inputs:');
+  const dispatchHasRequiredRouteConfirmation = [
+    '    inputs:',
+    '      route_authorization_updated:',
+    '        description: "Confirm the approved route or authorization evidence materially changed since the last sign-in 403; code-only changes do not qualify."',
+    '        type: boolean',
+    '        required: true',
+    '        default: false'
+  ].every(line => dispatchBlock.split('\n').includes(line));
   const captureJobGate = lines.find((line) => line.startsWith('    if: '))
     ?.slice('    if: '.length)
     .trim() || '';
   const expectedAuthorizedMainGate =
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.route_authorization_updated == true";
   const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
   const pullRequestBlock = pullRequestIndex >= 0 && dispatchIndex > pullRequestIndex
     ? lines.slice(pullRequestIndex, dispatchIndex)
@@ -764,7 +772,7 @@ export function validateWorkflowGate(workflowText) {
     lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
   return {
     allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      dispatchHasNoInputs && authorizedMainGate && pullRequestSafetyOnly && noActorGate &&
+      dispatchHasRequiredRouteConfirmation && authorizedMainGate && pullRequestSafetyOnly && noActorGate &&
       noRunAttemptGate && noBattlePageOptIn && battlePageAlwaysEnabled &&
       noActionsHistoryLedger && secretsBoundWithoutEscapes &&
       exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
@@ -772,7 +780,7 @@ export function validateWorkflowGate(workflowText) {
     automaticPushRestricted,
     manualFallback,
     noOtherTriggers,
-    dispatchHasNoInputs,
+    dispatchHasRequiredRouteConfirmation,
     authorizedMainGate,
     pullRequestSafetyOnly,
     noActorGate,
@@ -1872,7 +1880,26 @@ async function runSelfTest() {
   assert.equal(validateWorkflowGate(broadPullRequestTrigger).allow, false,
     'PR safety checks must remain scoped to the collector and its workflow');
 
-  assert.equal(workflowGate.dispatchHasNoInputs, true);
+  const dispatchWithoutRouteConfirmation = workflowText.replace(
+    /    inputs:\n      route_authorization_updated:[\s\S]*?        default: false\n/,
+    ''
+  );
+  assert.equal(validateWorkflowGate(dispatchWithoutRouteConfirmation).allow, false,
+    'manual capture must require an explicit route-change confirmation input');
+  const permissiveRouteConfirmationDefault = workflowText.replace(
+    '        default: false',
+    '        default: true'
+  );
+  assert.equal(validateWorkflowGate(permissiveRouteConfirmationDefault).allow, false,
+    'route-change confirmation must default to false');
+  const automaticPushCaptureGate = workflowText.replace(
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.route_authorization_updated == true",
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'"
+  );
+  assert.equal(validateWorkflowGate(automaticPushCaptureGate).allow, false,
+    'ordinary main pushes must not start the credentialed capture job');
+
+  assert.equal(workflowGate.dispatchHasRequiredRouteConfirmation, true);
   assert.equal(workflowGate.noActorGate, true);
   assert.equal(workflowGate.noRunAttemptGate, true);
   assert.equal(workflowGate.noBattlePageOptIn, true);
@@ -1880,20 +1907,29 @@ async function runSelfTest() {
 
   const mainDispatch = {
     eventName: 'workflow_dispatch',
-    ref: 'refs/heads/main'
+    ref: 'refs/heads/main',
+    routeAuthorizationUpdated: true
   };
   assert.equal(isAuthorizedCaptureContext(mainDispatch), true,
-    'any contributor permitted by GitHub repository write access may dispatch from reviewed main');
+    'any contributor permitted by GitHub repository write access may dispatch from reviewed main after the route evidence changes');
   assert.equal(isAuthorizedCaptureContext({
     ...mainDispatch,
     actor: 'unlisted-contributor',
     triggeringActor: 'different-authorized-contributor',
     runAttempt: 3
   }), true, 'capture authorization must not depend on actor lists, actor equality or run-attempt count');
+  assert.equal(isAuthorizedCaptureContext({
+    ...mainDispatch,
+    routeAuthorizationUpdated: false
+  }), false, 'unchanged route evidence must not authorize credentialed capture');
+  assert.equal(isAuthorizedCaptureContext({
+    eventName: 'workflow_dispatch',
+    ref: 'refs/heads/main'
+  }), false, 'omitted route confirmation must not authorize credentialed capture');
 
   const mainPush = { ...mainDispatch, eventName: 'push' };
-  assert.equal(isAuthorizedCaptureContext(mainPush), true,
-    'a reviewed capture-source change merged to main may run the standard capture');
+  assert.equal(isAuthorizedCaptureContext(mainPush), false,
+    'ordinary pushes may run only credential-free safety checks, never credentialed capture');
   assert.equal(isAuthorizedCaptureContext({
     ...mainDispatch,
     ref: 'refs/heads/work/unreviewed'

@@ -12,6 +12,12 @@ on:
       - .github/workflows/phase1-readonly-client-capture.yml
       - scripts/phase1/readonly-game-client-capture.mjs
   workflow_dispatch:
+    inputs:
+      route_authorization_updated:
+        description: "Confirm the approved route or authorization evidence materially changed since the last sign-in 403; code-only changes do not qualify."
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -49,7 +55,7 @@ jobs:
 
   readonly-capture:
     needs: capture-safety
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.route_authorization_updated == true
     name: Read-only current-client evidence capture
     runs-on: ubuntu-latest
     timeout-minutes: 15
