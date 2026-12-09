@@ -2275,7 +2275,10 @@ function runEngineLearningPipeline({
     simulatorPolicyEloStatus: Object.freeze(simulatorPolicyEloStatus),
     strategicMoveEloStatus: Object.freeze(strategicMoveEloStatus),
     qualification: artifacts.qualification,
-    providerBindings: Object.freeze({ legalActions: legalActionBinding, actionFeatures: actionFeatureBinding, wprFeatures: wprFeatureBinding }),
+    providerBindings: Object.freeze({
+      legalActions: legalActionBinding, actionFeatures: actionFeatureBinding, wprFeatures: wprFeatureBinding,
+      wprFeatureProviderIdentity, wprFeatureProviderIdentitySha256
+    }),
     releaseGates: Object.freeze({
       engineGeneratedSyntheticActionValueTraining: true,
       engineGeneratedSyntheticWprTraining: Boolean(wprModel),
@@ -2319,6 +2322,14 @@ function createResearchCandidateRuntime(result, { includeWpr = result?.wprStatus
   if (!model || !calibration) fail('a cross-fitted, held-out-evaluated WPR model and calibrator are required', 'SELFPLAY_WPR_NOT_QUALIFIED');
   Learning.validateWprModel(model);
   validateWprCalibrationArtifact(calibration);
+  const calibrationProviderIdentity = Learning.validateRolloutFeatureProviderIdentity(
+    calibration.rolloutFeatureProviderIdentity, calibration.rolloutFeatureProviderIdentitySha256, 'WPR runtime calibration'
+  );
+  if (calibrationProviderIdentity.identitySha256 !== model.rolloutFeatureProviderIdentitySha256
+      || Learning.digest(calibrationProviderIdentity.identity) !== Learning.digest(model.rolloutFeatureProviderIdentity)) {
+    fail('candidate runtime calibration provider does not match the trained model identity',
+      'SELFPLAY_FEATURE_PROVIDER_IDENTITY_MISMATCH');
+  }
   const runtimeProviderSourceSha256 = Learning.digest(Function.prototype.toString.call(runtime.wprFeatureProvider));
   if (!runtime.rolloutFeatureProviderIdentity
       || runtime.rolloutFeatureProviderIdentitySha256 !== model.rolloutFeatureProviderIdentitySha256
