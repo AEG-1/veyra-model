@@ -356,7 +356,6 @@ function seededRandom32(seedText) {
   };
 }
 function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
-  const count = (roots, field) => roots.reduce((sum, root) => sum + root[field], 0);
   const sum = (roots, field) => roots.reduce((total, root) => total + root[field], 0);
   const pool = roots => roots.flatMap(root => root.normalizedRegretValues);
   const metricReport = (name, pointEstimate, eligibleRoots, calculate) => {
