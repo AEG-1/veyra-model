@@ -602,6 +602,172 @@ async function main() {
   assert.equal(providerOverrideHost.getStatus().lastError.code,'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
     'page adapters cannot replace the canonical seven-gate legal-action provider');
 
+  // A route change while the same-origin state GET is in flight invalidates
+  // the response before it reaches actor mapping or candidate evaluation.
+  const navigationReadStarted = deferred();
+  const navigationReadResult = deferred();
+  const navigationReadLocation = { href: pageHref };
+  const navigationReadErrors = [];
+  let navigationReadCount = 0;
+  let navigationReadInputProviderCalls = 0;
+  let navigationReadLegalEvaluations = 0;
+  const navigationReadEngineApi = Object.assign({}, engineApi, {
+    createCurrentViewerNativeLegalActionProvider() {
+      return () => {
+        navigationReadLegalEvaluations += 1;
+        return [];
+      };
+    }
+  });
+  const navigationReadHost = createVeyraBrowserShadowHost({
+    engineApi: navigationReadEngineApi,
+    locationRef: navigationReadLocation,
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async () => {
+      navigationReadCount += 1;
+      navigationReadStarted.resolve();
+      return navigationReadResult.promise;
+    },
+    getStartContext: () => ({
+      matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
+      engineInputProvider: () => {
+        navigationReadInputProviderCalls += 1;
+        return { roster: [] };
+      }
+    }),
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onError: error => navigationReadErrors.push(error)
+  });
+  assert.equal(navigationReadHost.startShadow(), true);
+  await navigationReadStarted.promise;
+  navigationReadLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+  navigationReadResult.resolve({
+    ok: true, status: 200, redirected: false, type: 'basic', url: stateUrl.href,
+    json: async () => battlePayload()
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(navigationReadCount, 1, 'navigation never starts a second state GET');
+  assert.equal(navigationReadInputProviderCalls, 0,
+    'a state response received after navigation is discarded before Engine input');
+  assert.equal(navigationReadLegalEvaluations, 0,
+    'a stale response cannot reach the canonical legal-action provider');
+  assert.equal(navigationReadHost.getStatus().shadowRunning, false,
+    'navigation stops the pinned shadow session');
+  assert.equal(navigationReadHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(navigationReadErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(navigationReadHost.getStatus().requestSent, false);
+  assert.equal(navigationReadHost.stop(), false, 'the navigated session is already stopped');
+
+  // Navigation must also stop the retry path when the state request itself
+  // rejects; otherwise a failed GET could keep polling the previously pinned
+  // match after the browser moved to another page.
+  const rejectedNavigationStarted = deferred();
+  let rejectNavigationRead;
+  const rejectedNavigationResult = new Promise((resolve, reject) => {
+    rejectNavigationRead = reject;
+  });
+  // Keep the intentionally rejected fixture promise observed even if the
+  // test schedules rejection before the transport's await continuation runs.
+  rejectedNavigationResult.catch(() => {});
+  const rejectedNavigationLocation = { href: pageHref };
+  const rejectedNavigationErrors = [];
+  let rejectedNavigationReads = 0;
+  let rejectedNavigationInputCalls = 0;
+  const rejectedNavigationHost = createVeyraBrowserShadowHost({
+    engineApi,
+    locationRef: rejectedNavigationLocation,
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async () => {
+      rejectedNavigationReads += 1;
+      rejectedNavigationStarted.resolve();
+      return rejectedNavigationResult.promise;
+    },
+    getStartContext: () => ({
+      matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
+      engineInputProvider: () => {
+        rejectedNavigationInputCalls += 1;
+        return { roster: [] };
+      }
+    }),
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onError: error => rejectedNavigationErrors.push(error)
+  });
+  assert.equal(rejectedNavigationHost.startShadow(), true);
+  await rejectedNavigationStarted.promise;
+  rejectedNavigationLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+  rejectNavigationRead(new Error('synthetic network failure'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rejectedNavigationReads, 1,
+    'a rejected state read after navigation cannot trigger another poll');
+  assert.equal(rejectedNavigationInputCalls, 0,
+    'a rejected state read cannot reach Engine input');
+  assert.equal(rejectedNavigationHost.getStatus().shadowRunning, false,
+    'navigation stops the host even when the in-flight state read rejects');
+  assert.equal(rejectedNavigationHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(rejectedNavigationErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(rejectedNavigationHost.getStatus().requestSent, false);
+  assert.equal(rejectedNavigationHost.stop(), false);
+
+  // The same page binding is checked after an asynchronous page adapter as
+  // well; an adapter result cannot be applied to the newly displayed match.
+  const navigationProviderStarted = deferred();
+  const navigationProviderResult = deferred();
+  const navigationProviderLocation = { href: pageHref };
+  const navigationProviderErrors = [];
+  let navigationProviderReads = 0;
+  let navigationInputProviderCalls = 0;
+  let navigationProviderLegalEvaluations = 0;
+  const navigationProviderEngineApi = Object.assign({}, engineApi, {
+    createCurrentViewerNativeLegalActionProvider() {
+      return () => {
+        navigationProviderLegalEvaluations += 1;
+        return [];
+      };
+    }
+  });
+  const navigationProviderHost = createVeyraBrowserShadowHost({
+    engineApi: navigationProviderEngineApi,
+    locationRef: navigationProviderLocation,
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async (url, options) => {
+      navigationProviderReads += 1;
+      return {
+        ok: true, status: 200, redirected: false, type: 'basic', url,
+        json: async () => battlePayload()
+      };
+    },
+    getStartContext: () => ({
+      matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
+      engineInputProvider: () => {
+        navigationInputProviderCalls += 1;
+        navigationProviderStarted.resolve();
+        return navigationProviderResult.promise;
+      }
+    }),
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onError: error => navigationProviderErrors.push(error)
+  });
+  assert.equal(navigationProviderHost.startShadow(), true);
+  await navigationProviderStarted.promise;
+  navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+  navigationProviderResult.resolve({ roster: [] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(navigationProviderReads, 1, 'no further polling survives page navigation');
+  assert.equal(navigationInputProviderCalls, 1);
+  assert.equal(navigationProviderLegalEvaluations, 0,
+    'the resolved stale adapter result cannot advance to legal-action evaluation');
+  assert.equal(navigationProviderHost.getStatus().shadowRunning, false);
+  assert.equal(navigationProviderHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(navigationProviderErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(navigationProviderHost.getStatus().requestSent, false);
+  assert.equal(navigationProviderHost.stop(), false);
+
   assert.equal(pageUrl.origin,'https://game.example');
   console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation and submission lock verified');
 }
