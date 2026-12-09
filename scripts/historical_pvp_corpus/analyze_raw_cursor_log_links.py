@@ -243,7 +243,7 @@ def build_report(directory: Path) -> dict[str, Any]:
         "raw_parquet_sha256": PARQUET["raw"][2], "logs_parquet_sha256": PARQUET["logs"][2],
         "raw_parquet_bytes": paths["raw"].stat().st_size, "logs_parquet_bytes": paths["logs"].stat().st_size,
         "analysis_code_sha256": sha256_file(Path(__file__)),
-        "raw_rows": ROWS["raw"], "logs_rows": ROWS["logs"]
+        "raw_rows": ROWS["raw"], "logs_rows": ROWS["logs"]}
     return report
 
 def render_markdown(report: dict[str, Any]) -> str:
