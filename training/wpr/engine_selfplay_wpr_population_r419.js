@@ -1080,6 +1080,14 @@
     function validateR557SourceRootReceipt(raw, source, populationId, matchMode, populationContractSha256, populationContract) {
       const exactKeys = (value, keys) => isRecord(value)
         && Object.keys(value).sort().join('|') === keys.slice().sort().join('|');
+      const rootGeneratorVersion = nonempty(source.rootGeneratorVersion, 'R557 rootGeneratorVersion');
+      if (!RootSource || typeof RootSource.getReceiptSchemas !== 'function'
+          || typeof RootSource.getRootGeneratorConfig !== 'function'
+          || typeof RootSource.getRootGeneratorConfigSha256 !== 'function') {
+        fail('R419 cannot verify R557 receipts without the versioned pinned source-root producer',
+          'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
+      }
+      const receiptSchemas = RootSource.getReceiptSchemas(rootGeneratorVersion);
       const sourceReceiptKeys = ['schema','identity','sourceRootIdentitySha256','clusterId','sha256'];
       const identityKeys = [
         'schema','rootGeneratorId','rootGeneratorVersion','rootGeneratorConfigSha256',
@@ -1092,8 +1100,8 @@
       const receipt = raw.sourceRootReceipt;
       const identity = receipt.identity;
       if (!exactKeys(identity, identityKeys)
-          || receipt.schema !== 'veyra.plan07.simulator_source_root_receipt.r557.v1'
-          || identity.schema !== 'veyra.plan07.simulator_source_root_identity.r557.v1') {
+          || receipt.schema !== receiptSchemas.sourceReceipt
+          || identity.schema !== receiptSchemas.sourceIdentity) {
         fail('R557 source-root identity shape or schema is invalid', 'WPR_V2_SOURCE_ROOT_RECEIPT_INVALID');
       }
       nonempty(identity.seedId, 'R557 seedId');
@@ -1123,7 +1131,7 @@
           'WPR_V2_SOURCE_ROOT_RECEIPT_DIGEST_MISMATCH');
       }
       const clusterId = canonicalSha({
-        schema: 'veyra.plan07.simulator_root_cluster.r557.v1',
+        schema: receiptSchemas.clusterIdentity,
         sourceRootIdentitySha256
       });
       if (receipt.clusterId !== clusterId || raw.clusterId !== clusterId) {
@@ -1138,25 +1146,25 @@
           'WPR_V2_SOURCE_ROOT_RECEIPT_DIGEST_MISMATCH');
       }
 
-      if (!RootSource || typeof RootSource.getSeedManifestSha256 !== 'function'
+      if (typeof RootSource.getSeedManifestSha256 !== 'function'
           || typeof RootSource.generateSourceRoot !== 'function'
-          || typeof RootSource.generatePopulationRoot !== 'function'
-          || !isRecord(RootSource.ROOT_GENERATOR_CONFIG)) {
+          || typeof RootSource.generatePopulationRoot !== 'function') {
         fail('R419 cannot verify R557 receipts without the pinned source-root producer',
           'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
       }
-      const pinnedGenerator = RootSource.ROOT_GENERATOR_CONFIG;
+      const pinnedGenerator = RootSource.getRootGeneratorConfig(rootGeneratorVersion);
+      const pinnedGeneratorConfigSha256 = RootSource.getRootGeneratorConfigSha256(rootGeneratorVersion);
       if (source.rootGeneratorId !== pinnedGenerator.rootGeneratorId
           || source.rootGeneratorVersion !== pinnedGenerator.rootGeneratorVersion
-          || source.rootGeneratorConfigSha256 !== RootSource.ROOT_GENERATOR_CONFIG_SHA256
-          || source.seedManifestSha256 !== RootSource.getSeedManifestSha256()
+          || source.rootGeneratorConfigSha256 !== pinnedGeneratorConfigSha256
+          || source.seedManifestSha256 !== RootSource.getSeedManifestSha256(rootGeneratorVersion)
           || source.simulatorVersion !== pinnedGenerator.simulatorVersion) {
-        fail('R557 manifest source declaration differs from the pinned generator, seed manifest, or simulator',
+        fail('R557 manifest source declaration differs from the versioned pinned generator, seed manifest, or simulator',
           'WPR_V2_ROOT_SOURCE_PINNED_IDENTITY_MISMATCH');
       }
       let regeneratedSourceRoot;
       try {
-        regeneratedSourceRoot = RootSource.generateSourceRoot(identity.seedId);
+        regeneratedSourceRoot = RootSource.generateSourceRoot(identity.seedId,{rootGeneratorVersion});
       } catch (_) {
         fail('R557 source seed is not a member of the pinned seed manifest',
           'WPR_V2_SOURCE_ROOT_PROVENANCE_MISMATCH');
@@ -1179,7 +1187,7 @@
       ];
       const populationReceipt = raw.populationRootReceipt;
       if (!exactKeys(populationReceipt, populationReceiptKeys)
-          || populationReceipt.schema !== 'veyra.plan07.simulator_population_root_receipt.r557.v1') {
+          || populationReceipt.schema !== receiptSchemas.populationReceipt) {
         fail('R557 population-root receipt shape or schema is invalid',
           'WPR_V2_POPULATION_ROOT_RECEIPT_INVALID');
       }
@@ -1247,7 +1255,8 @@
       try {
         regeneratedPopulation = RootSource.generatePopulationRoot({
           seedId: identity.seedId,
-          populationContract: { contract: exactContract, sha256: validatedPopulationContract.sha256 }
+          populationContract: { contract: exactContract, sha256: validatedPopulationContract.sha256 },
+          rootGeneratorVersion
         });
       } catch (_) {
         fail('R557 population root cannot be regenerated from the pinned source and validated cell contract',
@@ -1289,13 +1298,20 @@
         sourceRootRegistrySha256:sha(source.sourceRootRegistrySha256,'R557 source registry digest'),
         rootGeneratorConfigSha256:sha(source.rootGeneratorConfigSha256,'R557 generator config digest')
       };
-      if (!RootSource || !isRecord(RootSource.ROOT_GENERATOR_CONFIG)
-          || normalizedSource.rootGeneratorId !== RootSource.ROOT_GENERATOR_CONFIG.rootGeneratorId
-          || normalizedSource.rootGeneratorVersion !== RootSource.ROOT_GENERATOR_CONFIG.rootGeneratorVersion
-          || normalizedSource.rootGeneratorConfigSha256 !== RootSource.ROOT_GENERATOR_CONFIG_SHA256
-          || normalizedSource.seedManifestSha256 !== RootSource.getSeedManifestSha256()
-          || normalizedSource.simulatorVersion !== RootSource.ROOT_GENERATOR_CONFIG.simulatorVersion) {
-        fail('R557 manifest is not bound to the injected pinned source-root producer',
+      if (!RootSource || typeof RootSource.getRootGeneratorConfig !== 'function'
+          || typeof RootSource.getRootGeneratorConfigSha256 !== 'function'
+          || typeof RootSource.getSeedManifestSha256 !== 'function') {
+        fail('R557 manifest cannot resolve the injected versioned source-root producer',
+          'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
+      }
+      const pinnedGenerator = RootSource.getRootGeneratorConfig(normalizedSource.rootGeneratorVersion);
+      const pinnedGeneratorConfigSha256 = RootSource.getRootGeneratorConfigSha256(normalizedSource.rootGeneratorVersion);
+      if (normalizedSource.rootGeneratorId !== pinnedGenerator.rootGeneratorId
+          || normalizedSource.rootGeneratorVersion !== pinnedGenerator.rootGeneratorVersion
+          || normalizedSource.rootGeneratorConfigSha256 !== pinnedGeneratorConfigSha256
+          || normalizedSource.seedManifestSha256 !== RootSource.getSeedManifestSha256(normalizedSource.rootGeneratorVersion)
+          || normalizedSource.simulatorVersion !== pinnedGenerator.simulatorVersion) {
+        fail('R557 manifest is not bound to the injected versioned pinned source-root producer',
           'WPR_V2_ROOT_SOURCE_PINNED_IDENTITY_MISMATCH');
       }
       const legacyInput=structuredClone(input), rawCells=new Map();
@@ -1375,11 +1391,11 @@
         populationRootReceiptRegistry,populationRootReceiptRegistrySha256,cells,rootsByCell});
     }
 
-    function generateSourceBackedRootMatrixR557({ populationContracts } = {}) {
+    function generateSourceBackedRootMatrixR557({ populationContracts, rootGeneratorVersion = 'r557.1' } = {}) {
       if (!RootSource || typeof RootSource.buildRootClusterManifest !== 'function') {
         fail('R419 requires the maintained R557 simulator-root source generator', 'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
       }
-      const bundle = RootSource.buildRootClusterManifest({ populationContracts });
+      const bundle = RootSource.buildRootClusterManifest({ populationContracts, rootGeneratorVersion });
       const contractsByCell = new Map();
       for (const descriptor of populationContracts || []) {
         const validated = validatePopulationDomain(descriptor?.contract);
@@ -1506,7 +1522,9 @@
         rowCount: rows.length,
         ...(rootManifest.sourceRootReceiptMode === true ? {
           sourceRootReceiptRegistrySha256: rootManifest.sourceRootReceiptRegistrySha256,
-          populationRootReceiptRegistrySha256: rootManifest.populationRootReceiptRegistrySha256
+          populationRootReceiptRegistrySha256: rootManifest.populationRootReceiptRegistrySha256,
+          ...(rootManifest.source.rootGeneratorVersion !== 'r557.1'
+            ? { rootGeneratorVersion: rootManifest.source.rootGeneratorVersion } : {})
         } : {})
       };
       if (rootManifest.sourceRootReceiptMode !== true) {
