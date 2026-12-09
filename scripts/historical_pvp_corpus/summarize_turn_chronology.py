@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Aggregate-only turnNo / secondsLeft adjacency census in pinned Parquet row order.
+"""Aggregate-only turn-state adjacency census in pinned Parquet row order.
 
-Match IDs are transient grouping keys. No raw values, identifiers, hashes or row
-sequences are emitted. This report characterizes storage order, not chronology.
+Match IDs and turn keys are transient grouping/equality keys. No raw values,
+identifiers, hashes or row sequences are emitted. This characterizes storage
+order, not chronology or authenticated actor ownership.
 """
 from __future__ import annotations
 
@@ -644,7 +645,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     grouping = turns["grouping"]
     adjacency = turns["source_row_order_adjacency"]
     lines = [
-        "# Pinned turn-number / seconds-left source-row progression census",
+        "# Pinned turn/actor-state source-row progression census",
         "",
         "Aggregate-only analysis of original Parquet iteration order within transient match groups. This is not a chronology or clock interpretation.",
         "",
@@ -681,7 +682,21 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append(f"| {transition} | {count:,} |")
     lines.extend([
         "",
-        "## Joint finite transition counts",
+        "| turn.key transition | Adjacent same-match row pairs |",
+        "|---|---:|",
+    ])
+    for transition, count in adjacency["turn_key_transition_counts"].items():
+        lines.append(f"| {transition} | {count:,} |")
+    lines.extend([
+        "",
+        "| myTurn transition | Adjacent same-match row pairs |",
+        "|---|---:|",
+    ])
+    for transition, count in adjacency["my_turn_transition_counts"].items():
+        lines.append(f"| {transition} | {count:,} |")
+    lines.extend([
+        "",
+        "## Joint transition counts",
         "",
         "| turnNo transition | secondsLeft transition | Adjacent row pairs |",
         "|---|---|---:|",
@@ -689,6 +704,15 @@ def render_markdown(report: dict[str, Any]) -> str:
     for row in adjacency["joint_finite_turn_no_seconds_left_transition_counts"]:
         lines.append(
             f"| {row['turn_no_transition']} | {row['seconds_left_transition']} | {row['adjacent_row_pairs']:,} |"
+        )
+    lines.extend([
+        "",
+        "| turn.key transition | myTurn transition | Adjacent row pairs |",
+        "|---|---|---:|",
+    ])
+    for row in adjacency["joint_nonempty_turn_key_boolean_my_turn_transition_counts"]:
+        lines.append(
+            f"| {row['turn_key_transition']} | {row['my_turn_transition']} | {row['adjacent_row_pairs']:,} |"
         )
     lines.extend([
         "",
