@@ -51,6 +51,33 @@ function requireDigest(value, label) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) throw new TypeError(`${label} must be a SHA-256 digest`);
   return value.toLowerCase();
 }
+function resolveRegisteredRolloutFeatureProvider(providerId) {
+  const id = requireText(providerId, 'rolloutFeatureProviderId');
+  const registered = REGISTERED_ROLLOUT_FEATURE_PROVIDERS[id];
+  if (!registered) return null;
+  const providerModule = __require(registered.moduleId);
+  const provider = providerModule[registered.exportName];
+  const configSha256 = Learning.digest(providerModule.PUBLIC_STATE_WIN_FEATURE_CONFIG);
+  const version = providerModule.PUBLIC_STATE_WIN_FEATURE_PROVIDER_VERSION;
+  if (typeof provider !== 'function'
+      || version !== registered.version
+      || configSha256 !== registered.configSha256
+      || !Array.isArray(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES)
+      || !providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.length) {
+    throw new TypeError('registered public-state rollout feature provider module/export/config differs from its static registry');
+  }
+  return Object.freeze({
+    id,
+    moduleId: registered.moduleId,
+    exportName: registered.exportName,
+    provider,
+    version,
+    configSha256,
+    sourceSha256: registered.sourceSha256,
+    featureNames: Object.freeze(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.slice())
+  });
+}
+
 function normalizeRolloutFeatureProviderIdentity(provider, identity) {
   if (provider == null) {
     if (identity != null) throw new TypeError('rolloutFeatureProviderIdentity requires a rolloutFeatureProvider callback');
@@ -69,20 +96,15 @@ function normalizeRolloutFeatureProviderIdentity(provider, identity) {
   };
 
   // The maintained public-state provider is anchored to a registered module
-  // and export, rather than trusting a caller-supplied digest. Other injected
-  // research callbacks retain the generic declared-identity contract but are
-  // not thereby source-attested or qualification-eligible.
-  const registered = REGISTERED_ROLLOUT_FEATURE_PROVIDERS[normalized.id];
-  if (registered) {
-    const providerModule = __require(registered.moduleId);
-    const configSha256 = Learning.digest(providerModule.PUBLIC_STATE_WIN_FEATURE_CONFIG);
-    if (provider !== providerModule[registered.exportName]
-        || normalized.version !== registered.version
-        || normalized.version !== providerModule.PUBLIC_STATE_WIN_FEATURE_PROVIDER_VERSION
-        || normalized.configSha256 !== configSha256
-        || normalized.sourceSha256 !== registered.sourceSha256) {
-      throw new TypeError('public-state rollout feature provider callback/version/config/source differs from its registered module');
-    }
+  // and exact export, rather than trusting a caller-supplied digest. Other
+  // injected research callbacks retain the generic declared-identity contract
+  // and are not thereby source-attested or qualification-eligible.
+  const registered = resolveRegisteredRolloutFeatureProvider(normalized.id);
+  if (registered && (provider !== registered.provider
+      || normalized.version !== registered.version
+      || normalized.configSha256 !== registered.configSha256
+      || normalized.sourceSha256 !== registered.sourceSha256)) {
+    throw new TypeError('public-state rollout feature provider callback/version/config/source differs from its registered module');
   }
   return Object.freeze(normalized);
 }
@@ -1370,6 +1392,7 @@ module.exports = {
   generateActionValueRows,
   scenarioIdentitySha256,
   buildRollouts,
+  resolveRegisteredRolloutFeatureProvider,
   createTrainedPolicyRuntime
 };
 
