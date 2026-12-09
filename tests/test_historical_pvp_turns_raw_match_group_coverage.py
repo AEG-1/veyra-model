@@ -44,7 +44,9 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         self.assertEqual(families["turns"]["match_id_state_counts"]["null"], 1)
         self.assertEqual(families["turns"]["match_id_state_counts"]["missing"], 1)
         self.assertEqual(families["turns"]["match_id_state_counts"]["malformed_type"], 1)
-        self.assertEqual(families["raw"]["rows_with_valid_match_id"], 6)
+        self.assertEqual(families["raw"]["rows_with_valid_match_id"], 7)
+        self.assertEqual(families["raw"]["match_id_state_counts"]["nonempty_string"], 6)
+        self.assertEqual(families["raw"]["match_id_state_counts"]["empty_string"], 1)
         self.assertEqual(families["raw"]["row_context_counts"], {
             "player_context": 2, "spectator_context": 2, "unclassified_context": 4,
         })
@@ -60,10 +62,10 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
             ],
         )
         self.assertEqual(groups["distinct_turns_match_groups"], 4)
-        self.assertEqual(groups["distinct_raw_match_groups"], 5)
+        self.assertEqual(groups["distinct_raw_match_groups"], 6)
         self.assertEqual(groups["distinct_match_groups_in_both_families"], 3)
         self.assertEqual(groups["distinct_turns_match_groups_without_raw"], 1)
-        self.assertEqual(groups["distinct_raw_match_groups_without_turns"], 2)
+        self.assertEqual(groups["distinct_raw_match_groups_without_turns"], 3)
         self.assertEqual(groups["overlap_raw_group_context_counts"], {
             "player_only": 0, "spectator_only": 1, "both_player_and_spectator": 1,
             "player_and_unclassified": 0, "spectator_and_unclassified": 0,
@@ -77,12 +79,12 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
             "all_three_contexts": 0, "unclassified_only": 1,
         })
         self.assertEqual(groups["raw_snapshot_rows_in_overlap_match_groups"], 4)
-        self.assertEqual(groups["raw_snapshot_rows_in_raw_only_match_groups"], 2)
+        self.assertEqual(groups["raw_snapshot_rows_in_raw_only_match_groups"], 3)
         self.assertEqual(groups["raw_snapshot_rows_in_overlap_by_row_context"], {
             "player_context": 1, "spectator_context": 2, "unclassified_context": 1,
         })
         self.assertEqual(groups["raw_snapshot_rows_in_raw_only_by_row_context"], {
-            "player_context": 1, "spectator_context": 0, "unclassified_context": 1,
+            "player_context": 1, "spectator_context": 0, "unclassified_context": 2,
         })
         self.assertEqual(sum(groups["overlap_raw_group_context_counts"].values()), 3)
         self.assertEqual(sum(groups["turns_rows_in_overlap_by_raw_group_context"].values()), 4)
