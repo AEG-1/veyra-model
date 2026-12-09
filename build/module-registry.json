@@ -43,6 +43,14 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 5981,
+      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465",
+      "added": true
+    },
+    {
       "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json",
@@ -525,16 +533,16 @@
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
       "oldId": null,
       "type": "js",
-      "bytes": 32622,
-      "sha256": "18fcad4a38855eff539bf5c1b2901496c4b76c702cfa89b6bea85bf7bfe221af",
+      "bytes": 38065,
+      "sha256": "2b69b2ee97d93c02b7145acdc2ef6286a5708ce4c56eaa04d489447df1700847",
       "added": true
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "oldId": "src/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 118144,
-      "sha256": "a920fda5468b85576de215d92202145951876491d943f9da311d74fbb8adc636"
+      "bytes": 119693,
+      "sha256": "11f54f40c08a79a2e6e992d4e0e639a97b6b71572ec2da2c5b6ca47f07408030"
     },
     {
       "id": "training/wpr/policy_win_features.js",
