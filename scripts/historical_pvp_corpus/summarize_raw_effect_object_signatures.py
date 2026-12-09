@@ -24,7 +24,7 @@ SCHEMA = "veyra.historical_pvp_raw_effect_object_signatures.v1"
 EFFECT_SOURCE_FIELDS = ("key", "kind", "label", "turns", "value")
 SIDES = ("ally", "enemy")
 MAX_SIGNATURES = 2048
-PARENT_STATES = ("parent_not_object", "missing", "null", "empty_object", "nonempty_object", "malformed_type")
+PARENT_STATES = ("parent_not_object", "parent_missing", "parent_null", "parent_malformed_type", "missing", "null", "empty_object", "nonempty_object", "malformed_type")
 ARRAY_STATES = ("missing", "null", "empty_array", "nonempty_array", "malformed_type")
 
 
@@ -120,10 +120,15 @@ def summarize_effect_member_signatures(
         rows_seen += 1
         _d_state, d = _member_object_state(record, "d")
         _state_state, state = _member_object_state(d, "state") if d is not None else ("parent_not_object", None)
-        _teams_state, teams = _member_object_state(state, "teams") if state is not None else ("parent_not_object", None)
+        teams_state, teams = _member_object_state(state, "teams") if state is not None else ("parent_not_object", None)
 
         for side in SIDES:
-            team_state, team = _member_object_state(teams, side) if teams is not None else ("parent_not_object", None)
+            if teams is not None:
+                team_state, team = _member_object_state(teams, side)
+            elif teams_state in ("missing", "null", "malformed_type"):
+                team_state, team = "parent_" + teams_state, None
+            else:
+                team_state, team = "parent_not_object", None
             team_states[side][team_state] += 1
             map_state, players = _member_object_state(team, "players_by_num") if team is not None else ("parent_not_object", None)
             map_states[side][map_state] += 1
