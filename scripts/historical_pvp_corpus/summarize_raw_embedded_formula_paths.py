@@ -57,11 +57,15 @@ CANONICAL_CROSSWALK_DOCUMENTS = (
     ("PLAN07_FORMULA_TRUE_CRITICAL_SUPPORT.md", "## Field-level presence and value shape", 3),
     ("PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md", "## Path-by-path inventory", 17),
 )
-EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS = 192
+EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS = 190
+EXPECTED_NAMED_ARRAY_PARENT_FIELDS = 2
+EXPECTED_NAMED_DOCUMENTED_PATH_FIELDS = 192
+NAMED_ARRAY_FORMULA_MEMBERS = frozenset(("attack_notes", "defense_notes"))
 NON_SCALAR_FORMULA_MEMBERS = frozenset((
     "attack_notes[]", "defense_notes[]", "{redacted_key}",
 ))
 FORMULA_ROOT_MEMBER = "<formula-root>"
+SCALAR_FORMULA_JSON_TYPES = frozenset(("boolean", "number", "string"))
 
 
 class FormulaPathCensusError(ValueError):
@@ -191,13 +195,13 @@ def read_canonical_crosswalk_members(
             member_to_document[member] = document_path
         documents.append({
             "path": document_path,
-            "named_scalar_path_count": len(field_members),
+            "named_documented_path_count": len(field_members),
         })
 
-    if sum(item["named_scalar_path_count"] for item in documents) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
-        raise FormulaPathCensusError("canonical formula crosswalk document counts do not total 192")
-    if len(member_to_document) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
-        raise FormulaPathCensusError("canonical formula crosswalk union does not contain 192 unique named paths")
+    if sum(item["named_documented_path_count"] for item in documents) != EXPECTED_NAMED_DOCUMENTED_PATH_FIELDS:
+        raise FormulaPathCensusError("canonical formula crosswalk document counts do not total 192 named documented paths")
+    if len(member_to_document) != EXPECTED_NAMED_DOCUMENTED_PATH_FIELDS:
+        raise FormulaPathCensusError("canonical formula crosswalk union does not contain 192 unique named documented paths")
     return member_to_document, documents
 
 
@@ -221,17 +225,40 @@ def reconcile_canonical_crosswalk_documents(
     marker_counts = {marker: members.count(marker) for marker in NON_SCALAR_FORMULA_MEMBERS}
     if any(count != 1 for count in marker_counts.values()):
         raise FormulaPathCensusError(
-            "raw formula path inventory must contain both array markers and one redacted dynamic marker exactly once"
+            "raw formula path inventory must contain both array-item markers and one redacted dynamic marker exactly once"
         )
 
-    named_members = set(members) - NON_SCALAR_FORMULA_MEMBERS - {FORMULA_ROOT_MEMBER}
-    if len(named_members) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
-        raise FormulaPathCensusError("raw formula path inventory does not contain exactly 192 named scalar leaves")
+    fields_by_member = {item["member"]: item for item in field_paths}
+    root_types = fields_by_member[FORMULA_ROOT_MEMBER].get("value_type_counts")
+    if not isinstance(root_types, dict) or set(root_types) != {"object"}:
+        raise FormulaPathCensusError("formula object root must retain object JSON type")
+
+    named_array_members = set(members) & NAMED_ARRAY_FORMULA_MEMBERS
+    if named_array_members != NAMED_ARRAY_FORMULA_MEMBERS:
+        raise FormulaPathCensusError("raw formula inventory must contain both named array-valued parents")
+    for member in NAMED_ARRAY_FORMULA_MEMBERS:
+        type_counts = fields_by_member[member].get("value_type_counts")
+        if not isinstance(type_counts, dict) or set(type_counts) != {"array"}:
+            raise FormulaPathCensusError(f"{member}: named array parent must have JSON type array")
+
+    scalar_members = (
+        set(members) - NON_SCALAR_FORMULA_MEMBERS - {FORMULA_ROOT_MEMBER} - NAMED_ARRAY_FORMULA_MEMBERS
+    )
+    if len(scalar_members) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
+        raise FormulaPathCensusError("raw formula path inventory must contain exactly 190 named scalar leaves")
+    for member in scalar_members:
+        type_counts = fields_by_member[member].get("value_type_counts")
+        if not isinstance(type_counts, dict) or len(type_counts) != 1 or not set(type_counts) <= SCALAR_FORMULA_JSON_TYPES:
+            raise FormulaPathCensusError(f"{member}: named scalar leaf must have a scalar JSON type")
+
+    named_documented_members = scalar_members | NAMED_ARRAY_FORMULA_MEMBERS
+    if len(named_documented_members) != EXPECTED_NAMED_DOCUMENTED_PATH_FIELDS:
+        raise FormulaPathCensusError("named documented path denominator must be 192")
 
     member_to_document, documents = read_canonical_crosswalk_members(docs_root)
-    if set(member_to_document) != named_members:
+    if set(member_to_document) != named_documented_members:
         raise FormulaPathCensusError(
-            "raw named formula leaves do not match the canonical document crosswalk union"
+            "raw named documented paths do not match the canonical document crosswalk union"
         )
 
     for item in field_paths:
@@ -239,9 +266,13 @@ def reconcile_canonical_crosswalk_documents(
 
     reconciliation = {
         "status": "verified",
-        "named_scalar_path_count": len(named_members),
-        "named_scalar_paths_crosswalked": len(member_to_document),
-        "missing_named_scalar_paths": 0,
+        "named_scalar_path_count": len(scalar_members),
+        "named_scalar_paths_crosswalked": len(scalar_members),
+        "named_array_parent_path_count": len(named_array_members),
+        "named_array_parent_paths_crosswalked": len(named_array_members),
+        "named_documented_path_count": len(named_documented_members),
+        "named_documented_paths_crosswalked": len(member_to_document),
+        "missing_named_documented_paths": 0,
         "unexpected_document_paths": 0,
         "duplicate_document_memberships": 0,
         "document_count": len(documents),
@@ -405,7 +436,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         types = ", ".join(f"{k}={v:,}" for k, v in item["value_type_counts"].items())
         shapes = ", ".join(f"{k}={v:,}" for k, v in item["value_shape_counts"].items())
         document = item.get("canonical_crosswalk_document")
-        document_label = f"{tick}{document}{tick}" if document else "not a named scalar leaf"
+        document_label = f"{tick}{document}{tick}" if document else "not a named documented path"
         lines.append(f"| {tick}{item['member'].replace('|', chr(92) + '|')}{tick} | {document_label} | {item['rows_present']:,} | {item['rows_absent']:,} | {item['value_occurrences']:,} | {types} | {shapes} |")
     crosswalk = report.get("canonical_crosswalk_reconciliation")
     if crosswalk:
@@ -413,16 +444,16 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             "## Canonical per-path documentation reconciliation",
             "",
-            f"The raw receipt contains **{crosswalk['named_scalar_path_count']} named scalar formula leaves**. The existing **{crosswalk['document_count']}** path-level documents cover all {crosswalk['named_scalar_paths_crosswalked']} leaves exactly once; missing, unexpected and duplicate memberships are all zero.",
+            f"The raw receipt contains **{crosswalk['named_scalar_path_count']} named scalar leaves** and **{crosswalk['named_array_parent_path_count']} named array-valued parents**, for **{crosswalk['named_documented_path_count']} named documented paths**. The existing **{crosswalk['document_count']}** path-level documents cover all named documented paths exactly once; missing, unexpected and duplicate memberships are all zero.",
             "",
-            "| Existing canonical crosswalk document | Named scalar paths |",
+            "| Existing canonical crosswalk document | Named documented paths |",
             "|---|---:|",
         ]
         for document in crosswalk["documents"]:
-            lines.append(f"| {tick}{document['path']}{tick} | {document['named_scalar_path_count']} |")
+            lines.append(f"| {tick}{document['path']}{tick} | {document['named_documented_path_count']} |")
         lines += [
             "",
-            "The formula object root, two array-item markers, and one redacted dynamic-member marker are excluded from the 192-leaf scalar denominator.",
+            "The two array-valued parents are attack_notes and defense_notes; they are documented paths but not scalar leaves. The two array-item markers, one redacted dynamic-member marker and the formula object root are kept separate from the 192 named documented-path denominator.",
             "",
             "This is documentation-membership verification only. It does not infer field meaning, event co-occurrence, actor ownership, formula parity, current support, or server behavior.",
         ]
