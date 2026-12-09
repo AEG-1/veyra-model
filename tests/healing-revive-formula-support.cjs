@@ -349,6 +349,94 @@ async function main() {
   assert.equal(revivedTarget.reviveShieldTurns, 1);
   assert.equal(revived.uncertainty.length, 0);
 
+  // Direct public-helper rate contract: the 10% defaults apply only when
+  // properties are absent. Own finite numeric rates are accepted, while
+  // booleans, coercible strings, null/undefined, range errors and inherited
+  // or accessor options fail before any HP/shield/revive-clock mutation.
+  const directDefaultReviveTarget = makeCombatant('direct-default-revive-target', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const directDefaultRevive = api.effects.reviveUnit(directDefaultReviveTarget);
+  assert.equal(directDefaultRevive.revived, true);
+  assert.equal(directDefaultRevive.hpRate, 0.10);
+  assert.equal(directDefaultRevive.shieldRate, 0.10);
+  assert.equal(directDefaultReviveTarget.hp, 100);
+  assert.equal(directDefaultReviveTarget.shield, 100);
+  assert.equal(directDefaultReviveTarget.reviveShieldTurns, 1);
+
+  const directCustomReviveTarget = makeCombatant('direct-custom-revive-target', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const directCustomRevive = api.effects.reviveUnit(directCustomReviveTarget, {
+    hpRate: 0.25, shieldRate: 0.20
+  });
+  assert.equal(directCustomRevive.revived, true);
+  assert.equal(directCustomReviveTarget.hp, 250);
+  assert.equal(directCustomReviveTarget.shield, 200);
+
+  const directZeroShieldReviveTarget = makeCombatant('direct-zero-shield-revive-target', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const directZeroShieldRevive = api.effects.reviveUnit(directZeroShieldReviveTarget, {
+    hpRate: 0.10, shieldRate: 0
+  });
+  assert.equal(directZeroShieldRevive.revived, true);
+  assert.equal(directZeroShieldReviveTarget.hp, 100);
+  assert.equal(directZeroShieldReviveTarget.shield, 0);
+  assert.equal(directZeroShieldReviveTarget.reviveShieldAmount, 0);
+  assert.equal(directZeroShieldReviveTarget.reviveShieldTurns, 1,
+    'explicit zero shield rate remains valid and preserves the established recipient clock');
+
+  const invalidReviveRateValues = [
+    true, false, '0.10', '0', null, undefined, -1, NaN, Infinity, -Infinity
+  ];
+  for (const field of ['hpRate', 'shieldRate']) {
+    const invalidValues = field === 'hpRate'
+      ? [...invalidReviveRateValues, 0, 1.01]
+      : [...invalidReviveRateValues, 1.01];
+    for (const [index, value] of invalidValues.entries()) {
+      const target = makeCombatant('invalid-revive-' + field + '-' + index, 'ally', {
+        hp: 0, maxHP: 1000, className: 'Paladin'
+      });
+      const before = structuredClone(target);
+      const result = api.effects.reviveUnit(target, { [field]: value });
+      assert.equal(result.revived, false,
+        field + ' malformed/range value must not produce a revive');
+      assert.equal(result.reason, 'target_not_dead_or_invalid_rates');
+      assert.deepEqual(target, before,
+        field + ' malformed/range value must leave the complete target unchanged');
+    }
+  }
+
+  const inheritedReviveTarget = makeCombatant('inherited-revive-rate', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const inheritedReviveBefore = structuredClone(inheritedReviveTarget);
+  const inheritedReviveOptions = Object.create({ hpRate: 0.25 });
+  const inheritedRevive = api.effects.reviveUnit(inheritedReviveTarget, inheritedReviveOptions);
+  assert.equal(inheritedRevive.revived, false,
+    'an inherited-only rate must not override the absent-option default');
+  assert.deepEqual(inheritedReviveTarget, inheritedReviveBefore);
+
+  let reviveRateGetterCalls = 0;
+  const accessorReviveOptions = {};
+  Object.defineProperty(accessorReviveOptions, 'shieldRate', {
+    enumerable: true,
+    get() {
+      reviveRateGetterCalls += 1;
+      return 0.20;
+    }
+  });
+  const accessorReviveTarget = makeCombatant('accessor-revive-rate', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const accessorReviveBefore = structuredClone(accessorReviveTarget);
+  const accessorRevive = api.effects.reviveUnit(accessorReviveTarget, accessorReviveOptions);
+  assert.equal(accessorRevive.revived, false,
+    'an accessor rate must not be evaluated or used for a revive');
+  assert.equal(reviveRateGetterCalls, 0);
+  assert.deepEqual(accessorReviveTarget, accessorReviveBefore);
+
   const shieldedActor = makeCombatant('shielded-revive-actor', 'ally', { className: 'Cleric' });
   const shieldedTarget = makeCombatant('shielded-revive-target', 'ally', { hp: 0, shield: 10 });
   const shieldedRoster = [shieldedActor, shieldedTarget];

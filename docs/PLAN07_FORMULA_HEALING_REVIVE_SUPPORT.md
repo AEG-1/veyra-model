@@ -53,7 +53,7 @@ The 13 field-presence totals vary substantially. For example, `revive_rate` is p
 
 ### Revive
 
-- `src/core/effects.js:reviveUnit()` requires a validated defeated target, rejects vacant slots and unresolved pre-existing shield overlap, sets HP and shield from explicit rates (default 0.10), and starts a one-full-recipient-owner-turn Revive shield clock.
+- `src/core/effects.js:reviveUnit()` requires a validated defeated target, rejects vacant slots and unresolved pre-existing shield overlap, and accepts only own data properties containing actual finite numeric rates (`0 < hpRate <= 1`, `0 <= shieldRate <= 1`). The 0.10 defaults apply only when each rate is absent; inherited/accessor/own-undefined/coercible values fail closed without target mutation. Explicit zero shield rate remains valid. The helper then sets HP and shield and starts a one-full-recipient-owner-turn Revive shield clock.
 - `src/core/native_transition.js:capturedReviveResolver()` validates same-side defeated target, actor class kit, explicit null resource transition, recipient-owner-turn expiry contract, 10% HP/shield rates, one full turn and the canonical ten-token cost before calling `reviveUnit()`.
 - The existing `tests/independent-sibling-audit-revive-r517.cjs` covers the legal defeated same-side target domain, missing-sibling and pre-existing-shield rejection at Tier 1 synthetic level. It is separate from historical path equivalence.
 

@@ -2636,7 +2636,32 @@ function advanceApplierAction(units, applierId) {
   return expired;
 }
 
-function reviveUnit(target, { hpRate = 0.10, shieldRate = 0.10, source = 'Revive' } = {}) {
+function readReviveRateOption(options, key, defaultValue, minimumExclusive) {
+  const descriptor = Object.getOwnPropertyDescriptor(options, key);
+  if (!descriptor) {
+    // Defaults apply only when the option is truly absent, not when a value
+    // is inherited from the caller's prototype.
+    if (key in options) return null;
+    return defaultValue;
+  }
+  // Only own data properties with actual finite numeric values are accepted.
+  // Inspect the descriptor so accessors cannot coerce or side-effect the call.
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || typeof descriptor.value !== 'number' || !Number.isFinite(descriptor.value)) {
+    return null;
+  }
+  const value = descriptor.value;
+  if ((minimumExclusive ? value <= 0 : value < 0) || value > 1) return null;
+  return value;
+}
+
+function reviveUnit(target, options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Revive options must be an object');
+  }
+  const { source = 'Revive' } = options;
+  const hpRate = readReviveRateOption(options, 'hpRate', 0.10, true);
+  const shieldRate = readReviveRateOption(options, 'shieldRate', 0.10, false);
   if (target && typeof target === 'object' && target.slotVacant === true) {
     const error = new Error('a vacant initiative slot is not a defeated combatant and cannot be Revived');
     error.code = 'STRATEGY_REVIVE_VACANT_SLOT';
@@ -2676,7 +2701,7 @@ function reviveUnit(target, { hpRate = 0.10, shieldRate = 0.10, source = 'Revive
   validateRadiantGuardShieldLayerState(target);
   validateSacredOathShieldLayerState(target);
   validateRadiantGuardSacredOathBundleState(target);
-  if (target.alive === true || !(hpRate > 0) || !(shieldRate >= 0) || hpRate > 1 || shieldRate > 1) {
+  if (target.alive === true || hpRate === null || shieldRate === null) {
     return { revived: false, reason: 'target_not_dead_or_invalid_rates' };
   }
   // A depleted Revive shield still owns its one-turn clock. Reapplying Revive
