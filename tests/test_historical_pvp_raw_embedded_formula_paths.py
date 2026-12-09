@@ -211,8 +211,8 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         array_members = {item["member"] for item in fixture["named_array_parents"]}
         expected_documented = scalar_members | array_members
         self.assertEqual(result["status"], "verified")
-        self.assertEqual(result["named_scalar_path_count"], 190)
-        self.assertEqual(result["named_scalar_paths_crosswalked"], 190)
+        self.assertEqual(result["named_scalar_leaf_count"], 190)
+        self.assertEqual(result["named_scalar_leaves_crosswalked"], 190)
         self.assertEqual(result["named_array_parent_path_count"], 2)
         self.assertEqual(result["named_array_parent_paths_crosswalked"], 2)
         self.assertEqual(result["named_documented_path_count"], 192)
