@@ -71,6 +71,21 @@ class RawCursorLogLinkTests(unittest.TestCase):
         for alias in ("id", "logId"):
             self.assertEqual(report["candidate_linkage"][alias]["last_log_id"]["join_outcomes"], {"no_log_row": 1})
 
+    def test_numeric_match_ids_join_without_coercing_string_match_ids(self):
+        raw = [
+            {"d": {"matchId": 12, "state": {"last_log_id": 7}}},
+            {"d": {"matchId": "12", "state": {"last_log_id": 7}}},
+        ]
+        logs = [{"d": {"matchId": 12.0, "id": 7, "logId": 7}}]
+        report = summarize_cursor_log_links(raw, logs, expected_raw_rows=2, expected_log_rows=1)
+        self.assertEqual(report["candidate_linkage"]["logId"]["last_log_id"]["join_outcomes"], {
+            "no_log_row": 1, "one_log_row": 1})
+        self.assertEqual(report["candidate_linkage"]["id"]["last_log_id"]["join_outcomes"], {
+            "no_log_row": 1, "one_log_row": 1})
+        self.assertEqual(report["raw"]["distinct_raw_match_ids"], 2)
+        self.assertEqual(report["raw"]["raw_rows_with_valid_match_id"], 2)
+        self.assertNotIn('"12"', json.dumps(report, sort_keys=True))
+
     def test_row_denominators_fail_closed(self):
         with self.assertRaises(CursorLogLinkError):
             summarize_cursor_log_links([], [], expected_raw_rows=1, expected_log_rows=0)

@@ -59,7 +59,8 @@ def _state(present: bool, value: Any) -> str:
     return "malformed_other_type"
 
 def _match(value: Any) -> tuple[str, str] | None:
-    return ("s", value) if isinstance(value, str) and value.strip() else None
+    # Match identifiers use the same typed, non-coercing key contract as log IDs.
+    return _ident(value)
 
 def _ident(value: Any) -> tuple[str, str] | None:
     if value is None or isinstance(value, bool) or value is BAD_NUMBER: return None
