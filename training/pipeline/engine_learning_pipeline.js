@@ -44,8 +44,114 @@ function callbackBinding(provider, providerId, configSha256, label) {
     implementationSha256: Learning.digest({
       schema: 'veyra.callback_implementation_binding_r370.v1',
       id, configSha256: configHash, implementationSource: Function.prototype.toString.call(provider)
-    })
+    }),
+    sourceAttested: false,
+    sourceBinding: 'caller_declared_function_implementation'
   });
+}
+
+function checkedRolloutFeatures(provider, observation, context = {}, expectedFeatureNames = null) {
+  if (typeof provider !== 'function') fail('checked rollout feature provider must be a function');
+  const features = provider(observation, context);
+  if (!features || typeof features !== 'object' || Array.isArray(features)) {
+    fail('WPR feature provider must return a feature object', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+  }
+  const keys = Object.keys(features).sort();
+  if (!keys.length || keys.some(key => !key)) {
+    fail('WPR feature provider must return at least one named feature', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+  }
+  if (expectedFeatureNames != null) {
+    if (!Array.isArray(expectedFeatureNames) || !expectedFeatureNames.length
+        || new Set(expectedFeatureNames).size !== expectedFeatureNames.length
+        || expectedFeatureNames.some(key => typeof key !== 'string' || !key.trim())) {
+      fail('expected WPR feature names must be a unique nonempty string array', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+    }
+    if (JSON.stringify(keys) !== JSON.stringify(expectedFeatureNames.slice().sort())) {
+      fail('WPR feature provider output differs from the model-bound feature schema',
+        'SELFPLAY_FEATURE_SCHEMA_MISMATCH', { expected: expectedFeatureNames.slice().sort(), actual: keys });
+    }
+  }
+  const ordered = {};
+  for (const key of keys) {
+    if (!Number.isFinite(features[key])) {
+      fail(`WPR feature provider returned a non-finite value for ${key}`, 'SELFPLAY_FEATURE_VALUE_INVALID');
+    }
+    ordered[key] = features[key];
+  }
+  return ordered;
+}
+
+function resolveWprRolloutFeatureProviderBinding({
+  provider, providerId, providerVersion, providerConfigSha256
+} = {}) {
+  if (typeof provider !== 'function') fail('wprFeatureProvider must be a function');
+  const id = text(providerId, 'wprFeatureProviderId');
+  const version = text(providerVersion, 'wprFeatureProviderVersion');
+  const configSha256 = digest(providerConfigSha256, 'wprFeatureProviderConfigSha256');
+  const registered = SelfPlay.resolveRegisteredRolloutFeatureProvider(id);
+  if (registered) {
+    if (provider !== registered.provider
+        || version !== registered.version
+        || configSha256 !== registered.configSha256) {
+      fail('registered WPR feature provider requires the exact registered export, version and configuration',
+        'SELFPLAY_FEATURE_PROVIDER_IDENTITY_MISMATCH');
+    }
+    const identity = Object.freeze({
+      schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+      id,
+      version,
+      configSha256,
+      sourceSha256: registered.sourceSha256
+    });
+    return Object.freeze({
+      provider,
+      identity,
+      identitySha256: Learning.digest(identity),
+      binding: Object.freeze({
+        id, configSha256, implementationSha256: registered.sourceSha256,
+        sourceAttested: true, sourceBinding: 'registered_module_file_sha256'
+      }),
+      sourceAttested: true,
+      featureNames: registered.featureNames
+    });
+  }
+
+  const binding = callbackBinding(provider, id, configSha256, 'wprFeatureProvider');
+  const identity = Object.freeze({
+    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+    id,
+    version,
+    configSha256,
+    sourceSha256: binding.implementationSha256
+  });
+  return Object.freeze({
+    provider,
+    identity,
+    identitySha256: Learning.digest(identity),
+    binding,
+    sourceAttested: false,
+    featureNames: null
+  });
+}
+
+function createWprRolloutFeatureProviderCallback(binding, expectedFeatureNames = null) {
+  if (!binding || typeof binding.provider !== 'function'
+      || typeof binding.sourceAttested !== 'boolean') {
+    fail('WPR rollout feature provider binding is invalid', 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_INVALID');
+  }
+  if (binding.sourceAttested === true) {
+    if (expectedFeatureNames != null
+        && JSON.stringify(binding.featureNames.slice().sort()) !== JSON.stringify(expectedFeatureNames.slice().sort())) {
+      fail('registered WPR feature schema differs from the requested feature names',
+        'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+    }
+    // Do not wrap the registered export: R273 compares the callback reference
+    // to this exact module export before it emits a rollout row.
+    return binding.provider;
+  }
+  return (observation, context) => checkedRolloutFeatures(
+    binding.provider, observation, context, expectedFeatureNames
+  );
 }
 
 function descriptor(policy, label) {
@@ -1939,22 +2045,21 @@ function runEngineLearningPipeline({
   const resolvedWprProviderId = wprFeatureProviderId || (wprFeatureProvider === defaultPublicWprFeatures ? DEFAULT_PUBLIC_WPR_PROVIDER_ID : null);
   const resolvedWprProviderConfig = wprFeatureProviderConfigSha256
     || (wprFeatureProvider === defaultPublicWprFeatures ? DEFAULT_PUBLIC_WPR_PROVIDER_CONFIG_SHA256 : null);
-  const wprFeatureBinding = resolvedWprProviderId && resolvedWprProviderConfig
-    ? callbackBinding(wprFeatureProvider, resolvedWprProviderId, resolvedWprProviderConfig, 'wprFeatureProvider') : null;
   const resolvedWprProviderVersion = wprFeatureProviderVersion
     || (wprFeatureProvider === defaultPublicWprFeatures ? 'r458-v1' : null);
-  if (!wprFeatureBinding || !resolvedWprProviderVersion) {
+  if (!resolvedWprProviderId || !resolvedWprProviderConfig || !resolvedWprProviderVersion) {
     fail('WPR feature provider requires immutable id, version, config digest and source binding',
       'SELFPLAY_FEATURE_PROVIDER_IDENTITY_REQUIRED');
   }
-  const rolloutFeatureProviderIdentity = Object.freeze({
-    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
-    id: resolvedWprProviderId,
-    version: text(resolvedWprProviderVersion, 'wprFeatureProviderVersion'),
-    configSha256: digest(resolvedWprProviderConfig, 'wprFeatureProviderConfigSha256'),
-    sourceSha256: wprFeatureBinding.implementationSha256
+  const wprProviderBinding = resolveWprRolloutFeatureProviderBinding({
+    provider: wprFeatureProvider,
+    providerId: resolvedWprProviderId,
+    providerVersion: resolvedWprProviderVersion,
+    providerConfigSha256: resolvedWprProviderConfig
   });
-  const rolloutFeatureProviderIdentitySha256 = Learning.digest(rolloutFeatureProviderIdentity);
+  const wprFeatureBinding = wprProviderBinding.binding;
+  const rolloutFeatureProviderIdentity = wprProviderBinding.identity;
+  const rolloutFeatureProviderIdentitySha256 = wprProviderBinding.identitySha256;
   const legalActionBinding = callbackBinding(legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash, 'legalActionsProvider');
   if (!Number.isFinite(actionValueLambda) || actionValueLambda < 0) fail('actionValueLambda must be a nonnegative finite number');
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(candidateSetMode)) fail('candidateSetMode must be complete_catalog_only or known_subset_diagnostic');
@@ -2048,7 +2153,14 @@ function runEngineLearningPipeline({
   let evaluationTournament = null;
   let trainingRollouts = [];
   let evaluationRollouts = [];
-  let inferredWprFeatureNames = wprFeatureNames == null ? null : wprFeatureNames.slice();
+  if (wprFeatureNames != null && (!Array.isArray(wprFeatureNames)
+      || !wprFeatureNames.length || new Set(wprFeatureNames).size !== wprFeatureNames.length
+      || wprFeatureNames.some(name => typeof name !== 'string' || !name.trim()))) {
+    fail('wprFeatureNames must be a unique nonempty string array', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+  }
+  let inferredWprFeatureNames = wprFeatureNames == null
+    ? (wprProviderBinding.featureNames ? wprProviderBinding.featureNames.slice() : null)
+    : wprFeatureNames.slice();
   let wprModel = null;
   let wprCalibration = null;
   let wprEvaluation = null;
@@ -2084,7 +2196,7 @@ function runEngineLearningPipeline({
       });
     }
 
-    const trainingRolloutProvider = (observation, context) => checkedRolloutFeatures(wprFeatureProvider, observation, context);
+    const trainingRolloutProvider = createWprRolloutFeatureProviderCallback(wprProviderBinding);
     trainingTournament = runPairedWprMatches({
       scenarios: trainingScenarios, candidatePolicy: wprCandidatePolicy, opponentPolicy: gameManaged,
       legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
@@ -2118,9 +2230,7 @@ function runEngineLearningPipeline({
         policy: { id: wprCandidatePolicy.id, version: wprCandidatePolicy.version, configSha256: wprCandidatePolicy.configSha256 },
         trainingOptions: wprTrainingOptions, method: resolvedWprCalibrationMethod
       });
-      const evaluationRolloutProvider = (observation, context) => checkedRolloutFeatures(
-        wprFeatureProvider, observation, context, inferredWprFeatureNames
-      );
+      const evaluationRolloutProvider = createWprRolloutFeatureProviderCallback(wprProviderBinding, inferredWprFeatureNames);
       evaluationTournament = runPairedWprMatches({
         scenarios: evaluationScenarios, candidatePolicy: wprCandidatePolicy, opponentPolicy: gameManaged,
         legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
@@ -2330,12 +2440,13 @@ function createResearchCandidateRuntime(result, { includeWpr = result?.wprStatus
     fail('candidate runtime calibration provider does not match the trained model identity',
       'SELFPLAY_FEATURE_PROVIDER_IDENTITY_MISMATCH');
   }
-  const runtimeProviderSourceSha256 = callbackBinding(
-    runtime.wprFeatureProvider,
-    model.rolloutFeatureProviderIdentity.id,
-    model.rolloutFeatureProviderIdentity.configSha256,
-    'wprFeatureProvider'
-  ).implementationSha256;
+  const runtimeProviderBinding = resolveWprRolloutFeatureProviderBinding({
+    provider: runtime.wprFeatureProvider,
+    providerId: model.rolloutFeatureProviderIdentity.id,
+    providerVersion: model.rolloutFeatureProviderIdentity.version,
+    providerConfigSha256: model.rolloutFeatureProviderIdentity.configSha256
+  });
+  const runtimeProviderSourceSha256 = runtimeProviderBinding.identity.sourceSha256;
   if (!runtime.rolloutFeatureProviderIdentity
       || runtime.rolloutFeatureProviderIdentitySha256 !== model.rolloutFeatureProviderIdentitySha256
       || Learning.digest(runtime.rolloutFeatureProviderIdentity) !== Learning.digest(model.rolloutFeatureProviderIdentity)
@@ -2778,6 +2889,9 @@ module.exports = Object.freeze({
   summarizeWprActionSetCoverageAudit,
   validateWprActionSetCoverageAudit,
   runPairedWprMatches,
+  checkedRolloutFeatures,
+  resolveWprRolloutFeatureProviderBinding,
+  createWprRolloutFeatureProviderCallback,
   runEngineLearningPipeline,
   createResearchCandidateRuntime,
   assembleEngineLearningPortfolio,
