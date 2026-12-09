@@ -660,6 +660,52 @@ async function main() {
   assert.equal(navigationReadHost.getStatus().requestSent, false);
   assert.equal(navigationReadHost.stop(), false, 'the navigated session is already stopped');
 
+  // Navigation must also stop the retry path when the state request itself
+  // rejects; otherwise a failed GET could keep polling the previously pinned
+  // match after the browser moved to another page.
+  const rejectedNavigationStarted = deferred();
+  const rejectedNavigationResult = deferred();
+  const rejectedNavigationLocation = { href: pageHref };
+  const rejectedNavigationErrors = [];
+  let rejectedNavigationReads = 0;
+  let rejectedNavigationInputCalls = 0;
+  const rejectedNavigationHost = createVeyraBrowserShadowHost({
+    engineApi,
+    locationRef: rejectedNavigationLocation,
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async () => {
+      rejectedNavigationReads += 1;
+      rejectedNavigationStarted.resolve();
+      return rejectedNavigationResult.promise;
+    },
+    getStartContext: () => ({
+      matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
+      engineInputProvider: () => {
+        rejectedNavigationInputCalls += 1;
+        return { roster: [] };
+      }
+    }),
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onError: error => rejectedNavigationErrors.push(error)
+  });
+  assert.equal(rejectedNavigationHost.startShadow(), true);
+  await rejectedNavigationStarted.promise;
+  rejectedNavigationLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+  rejectedNavigationResult.reject(new Error('synthetic network failure'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rejectedNavigationReads, 1,
+    'a rejected state read after navigation cannot trigger another poll');
+  assert.equal(rejectedNavigationInputCalls, 0,
+    'a rejected state read cannot reach Engine input');
+  assert.equal(rejectedNavigationHost.getStatus().shadowRunning, false,
+    'navigation stops the host even when the in-flight state read rejects');
+  assert.equal(rejectedNavigationHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(rejectedNavigationErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+  assert.equal(rejectedNavigationHost.getStatus().requestSent, false);
+  assert.equal(rejectedNavigationHost.stop(), false);
+
   // The same page binding is checked after an asynchronous page adapter as
   // well; an adapter result cannot be applied to the newly displayed match.
   const navigationProviderStarted = deferred();
