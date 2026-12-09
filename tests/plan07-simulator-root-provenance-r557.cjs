@@ -9,6 +9,7 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const SeedManifest = require('../data/plan07_simulator_root_seed_manifest_r557.json');
+const SeedManifestV2 = require('../data/plan07_simulator_root_seed_manifest_r557_v2.json');
 
 // Exercise the actual R419 -> learning pipeline -> R273 -> RootSource load
 // order before requiring the maintained counterfactual module directly.
@@ -866,6 +867,12 @@ function main() {
     const runReceipt = RootSource.createWprCellRunReceipt({ cellBinding: binding, rows });
     assert.deepEqual(binding.cellRunReceipt, runReceipt,
       'R419 validation must return the exact per-cell run receipt for the same bound rows');
+    // Golden legacy assertions must not derive from the shared version table:
+    // producer and consumer could otherwise drift together without detection.
+    assert.equal(runReceipt.schema, 'veyra.plan07.wpr_cell_run_receipt.r557.v1');
+    assert.equal(Object.prototype.hasOwnProperty.call(runReceipt, 'rootGeneratorVersion'), false);
+    assert.equal(binding.cellRunReceipt.schema, 'veyra.plan07.wpr_cell_run_receipt.r557.v1');
+    assert.equal(Object.prototype.hasOwnProperty.call(binding.cellRunReceipt, 'rootGeneratorVersion'), false);
     assert.equal(runReceipt.populationId, contract.contract.populationId);
     assert.equal(runReceipt.matchMode, contract.contract.matchMode);
     assert.equal(runReceipt.rowCount, 8);
@@ -1019,8 +1026,225 @@ function main() {
   process.stdout.write('R557 deterministic simulator-root receipts and R419 producer-backed WPR binding checks passed\n');
 }
 
+
+function verifyVersionedRootSourceV2() {
+  const versionV1 = 'r557.1';
+  const versionV2 = 'r557.2';
+
+  // Preserve the no-argument v1 API while resolving v2 only by explicit,
+  // allow-listed version selection.
+  assert.deepEqual(RootSource.getSeedManifest(), SeedManifest);
+  assert.deepEqual(RootSource.getSeedManifest(versionV1), SeedManifest);
+  assert.deepEqual(RootSource.getSeedManifest(versionV2), SeedManifestV2);
+  assert.deepEqual(RootSource.validatePinnedSeedManifest(SeedManifestV2), SeedManifestV2);
+  assert.throws(() => RootSource.getSeedManifest('r557.999'),
+    error => error && error.code === 'R557_GENERATOR_VERSION_UNSUPPORTED');
+
+  assert.equal(SeedManifestV2.rootGeneratorVersion, versionV2);
+  assert.equal(SeedManifestV2.seeds.length, 48);
+  const splitCounts = Object.fromEntries(['training', 'model_selection', 'calibration', 'final_test']
+    .map(partition => [partition, 0]));
+  assert.equal(new Set(SeedManifestV2.seeds.map(row => row.seedId)).size, 48);
+  assert.equal(new Set(SeedManifestV2.seeds.map(row => row.seed)).size, 48);
+  for (const row of SeedManifestV2.seeds) {
+    assert.ok(Object.prototype.hasOwnProperty.call(splitCounts, row.splitPartition));
+    splitCounts[row.splitPartition]++;
+  }
+  assert.deepEqual(splitCounts, {
+    training: 12, model_selection: 12, calibration: 12, final_test: 12
+  });
+
+  const v1Root = RootSource.generateSourceRoot(SeedManifest.seeds[0].seedId);
+  assert.equal(v1Root.sourceRootReceipt.identity.rootGeneratorVersion, versionV1);
+  assert.equal(v1Root.sourceRootReceipt.identity.seedManifestSha256, RootSource.getSeedManifestSha256());
+  const firstV2Root = RootSource.generateSourceRoot(SeedManifestV2.seeds[0].seedId, {
+    rootGeneratorVersion: versionV2
+  });
+  assert.equal(firstV2Root.sourceRootReceipt.identity.rootGeneratorVersion, versionV2);
+  assert.equal(firstV2Root.sourceRootReceipt.identity.seedManifestSha256,
+    RootSource.getSeedManifestSha256(versionV2));
+  assert.throws(() => RootSource.generateSourceRoot(SeedManifestV2.seeds[0].seedId),
+    error => error && error.code === 'R557_SEED_NOT_IN_MANIFEST');
+
+  const replacementManifest = structuredClone(SeedManifestV2);
+  replacementManifest.seeds[0].seed += 100000;
+  expectCode(() => RootSource.validatePinnedSeedManifest(replacementManifest, versionV2),
+    'R557_SEED_MANIFEST_REPLACEMENT_FORBIDDEN');
+
+  const contractsV2 = POPULATIONS.flatMap(populationId =>
+    MODES.map(matchMode => contractFor(populationId, matchMode)));
+  const bundleV2 = R419.generateSourceBackedRootMatrixR557({
+    populationContracts: contractsV2,
+    rootGeneratorVersion: versionV2
+  });
+  assert.equal(bundleV2.summary.rootGeneratorVersion, versionV2);
+  assert.equal(bundleV2.summary.sourceRootCount, 48);
+  assert.equal(bundleV2.summary.populationCellCount, 6);
+  assert.equal(bundleV2.summary.populationScenarioCount, 288);
+  // Seed-manifest partition labels are snake_case; the public root-matrix summary
+  // deliberately exposes the established camelCase summary keys.
+  assert.deepEqual(bundleV2.summary.rootsPerSplit, {
+    training: 12, modelSelection: 12, calibration: 12, finalTest: 12
+  });
+  assert.equal(bundleV2.summary.sourceDomainAuthenticated, false);
+  assert.equal(bundleV2.summary.qualificationEligible, false);
+  assert.equal(bundleV2.summary.productionSubmissionQualified, false);
+  assert.equal(bundleV2.rootClusterManifest.source.rootGeneratorVersion, versionV2);
+  assert.equal(bundleV2.rootClusterManifest.source.rootGeneratorConfigSha256,
+    RootSource.getRootGeneratorConfigSha256(versionV2));
+  assert.equal(bundleV2.validatedRootClusterManifest.sourceRootCount, 48);
+  assert.equal(bundleV2.validatedRootClusterManifest.cells.length, 6);
+  assert.equal(bundleV2.validatedRootClusterManifest.sourceRootReceiptMode, true);
+
+  const rootsByIdentity = new Map();
+  const cellKeys = Object.keys(bundleV2.cellScenarios).sort();
+  assert.equal(cellKeys.length, 6);
+  for (const cellKey of cellKeys) {
+    const scenarios = bundleV2.cellScenarios[cellKey];
+    assert.equal(scenarios.length, 48, cellKey + ' must reuse all 48 v2 roots');
+    const identitiesInCell = new Set();
+    for (const scenario of scenarios) {
+      assert.equal(scenario.rootGeneratorVersion, versionV2);
+      assert.equal(scenario.rootGeneratorConfigSha256, RootSource.getRootGeneratorConfigSha256(versionV2));
+      assert.equal(scenario.seedManifestSha256, bundleV2.seedManifestSha256);
+      assert.equal(scenario.sourceRootReceipt.identity.rootGeneratorVersion, versionV2);
+      assert.equal(scenario.populationRootReceipt.rootGeneratorVersion, versionV2);
+      const verified = RootSource.verifyPopulationScenario(scenario);
+      assert.equal(verified.rootGeneratorVersion, versionV2);
+      assert.equal(verified.sourceRootIdentitySha256, scenario.sourceRootIdentitySha256);
+      assert.equal(verified.clusterId, scenario.initialStateCluster);
+      assert.equal(identitiesInCell.has(scenario.sourceRootIdentitySha256), false,
+        'a cell must not repeat a source-root identity');
+      identitiesInCell.add(scenario.sourceRootIdentitySha256);
+
+      const identity = scenario.sourceRootIdentitySha256;
+      const previous = rootsByIdentity.get(identity);
+      if (previous) {
+        assert.equal(previous.clusterId, scenario.initialStateCluster);
+        assert.equal(previous.sourceRootReceiptSha256, scenario.sourceRootReceiptSha256);
+        assert.deepEqual(previous.sourceRootReceipt, scenario.sourceRootReceipt);
+        assert.equal(previous.seedId, scenario.sourceRootReceipt.identity.seedId);
+      } else {
+        rootsByIdentity.set(identity, {
+          clusterId: scenario.initialStateCluster,
+          sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+          sourceRootReceipt: scenario.sourceRootReceipt,
+          seedId: scenario.sourceRootReceipt.identity.seedId,
+          cells: new Set()
+        });
+      }
+      rootsByIdentity.get(identity).cells.add(cellKey);
+    }
+    assert.equal(identitiesInCell.size, 48, cellKey + ' must have 48 distinct root identities');
+  }
+  assert.equal(rootsByIdentity.size, 48);
+  for (const root of rootsByIdentity.values()) {
+    assert.equal(root.cells.size, 6, 'each source root must be reused by all six population/mode cells');
+  }
+  assert.deepEqual(RootSource.getSeedManifest(), SeedManifest,
+    'explicit v2 generation must not mutate the default v1 manifest selection');
+  const firstV2Scenario = bundleV2.cellScenarios[cellKeys[0]][0];
+  const firstV2Bindings = RootSource.getWprRootReceiptBindings(firstV2Scenario);
+  assert.equal(firstV2Bindings.rootGeneratorVersion, versionV2,
+    'WPR receipt bindings must retain the source-root manifest version');
+
+  const downgradedScenario = structuredClone(bundleV2.cellScenarios[cellKeys[0]][0]);
+  downgradedScenario.rootGeneratorVersion = versionV1;
+  expectCode(() => RootSource.verifyPopulationScenario(downgradedScenario),
+    'R557_SEED_NOT_IN_MANIFEST');
+
+  const downgradedReceipt = structuredClone(bundleV2.cellScenarios[cellKeys[0]][0]);
+  downgradedReceipt.sourceRootReceipt.identity.rootGeneratorVersion = versionV1;
+  expectCode(() => RootSource.verifyPopulationScenario(downgradedReceipt),
+    'R557_SOURCE_ROOT_RECEIPT_MISMATCH');
+
+  const downgradedManifest = structuredClone(bundleV2.rootClusterManifest);
+  downgradedManifest.source.rootGeneratorVersion = versionV1;
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(downgradedManifest),
+    'WPR_V2_ROOT_SOURCE_PINNED_IDENTITY_MISMATCH');
+
+  // Cell-run receipt provenance is versioned without creating rollouts,
+  // simulator matches, fits, calibration data or final-test outcome rows.
+  const cellKey = 'engine_vs_defense_ai::5v5';
+  const cellScenarios = bundleV2.cellScenarios[cellKey].slice(0, 2);
+  const rowReceipts = cellScenarios.map(scenario => ({
+    sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+    sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+    populationRootReceiptSha256: scenario.populationRootReceiptSha256,
+    initialStateSha256: scenario.initialStateSha256
+  }));
+  const cellBinding = {
+    rootGeneratorVersion: versionV2,
+    populationId: 'engine_vs_defense_ai',
+    matchMode: '5v5',
+    populationContractSha256: contractsV2.find(row =>
+      row.contract.populationId === 'engine_vs_defense_ai' && row.contract.matchMode === '5v5').sha256,
+    rootClusterManifestSha256: bundleV2.rootClusterManifest.sha256,
+    sha256: digest({ fixture: 'r557-v2-cell-binding' }),
+    sourceRootReceiptRegistrySha256: bundleV2.sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistrySha256: bundleV2.populationRootReceiptRegistrySha256
+  };
+  const cellRunReceipt = RootSource.createWprCellRunReceipt({ cellBinding, rows: rowReceipts });
+  assert.equal(cellRunReceipt.schema, 'veyra.plan07.wpr_cell_run_receipt.r557.v2');
+  assert.equal(cellRunReceipt.rootGeneratorVersion, versionV2);
+  assert.equal(RootSource.validateWprCellRunReceipt(cellRunReceipt, {
+    cellBinding, rows: rowReceipts
+  }), true);
+  const downgradedCellBinding = { ...cellBinding, rootGeneratorVersion: versionV1 };
+  expectCode(() => RootSource.validateWprCellRunReceipt(cellRunReceipt, {
+    cellBinding: downgradedCellBinding, rows: rowReceipts
+  }), 'R557_CELL_RUN_RECEIPT_MISMATCH');
+
+  // Exercise R419's real cell-binding output with root-receipt metadata only.
+  // This catches a v1 nested receipt schema escaping from a v2 cell binding.
+  const integrationCellKey = 'engine_vs_defense_ai::5v5';
+  const integrationContract = contractsV2.find(row =>
+    row.contract.populationId === 'engine_vs_defense_ai' && row.contract.matchMode === '5v5');
+  const integrationRows = bundleV2.cellScenarios[integrationCellKey]
+    .filter(scenario => scenario.splitPartition === 'final_test')
+    .map(scenario => ({
+      simulatorVersion: scenario.simulatorVersion,
+      sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+      initialStateSha256: scenario.initialStateSha256,
+      cluster: scenario.initialStateCluster,
+      sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+      populationRootReceiptSha256: scenario.populationRootReceiptSha256,
+      sourceRootReceipt: scenario.sourceRootReceipt,
+      populationRootReceipt: scenario.populationRootReceipt,
+      seedManifestSha256: scenario.seedManifestSha256,
+      rootGeneratorId: scenario.rootGeneratorId,
+      rootGeneratorVersion: scenario.rootGeneratorVersion,
+      rootGeneratorConfigSha256: scenario.rootGeneratorConfigSha256,
+      populationId: scenario.populationId,
+      matchMode: scenario.matchMode,
+      populationContractSha256: scenario.populationContractSha256,
+      rootClusterManifestSha256: scenario.rootClusterManifestSha256,
+      rootProvenanceStatus: scenario.rootProvenanceStatus
+    }));
+  assert.equal(integrationRows.length, 12);
+  const integrationBinding = R419.validateWprCellRootBindingsV2({
+    rootClusterManifest: bundleV2.rootClusterManifest,
+    populationId: integrationContract.contract.populationId,
+    matchMode: integrationContract.contract.matchMode,
+    rows: integrationRows,
+    splitManifest: bundleV2.rootClusterManifest.splitManifest,
+    populationContractSha256: integrationContract.sha256,
+    requireSourceRootReceipts: true
+  });
+  assert.equal(integrationBinding.rootGeneratorVersion, versionV2);
+  assert.equal(integrationBinding.cellRunReceipt.schema,
+    RootSource.getReceiptSchemas(versionV2).cellRunReceipt);
+  assert.equal(integrationBinding.cellRunReceipt.rootGeneratorVersion, versionV2);
+  assert.deepEqual(integrationBinding.cellRunReceipt,
+    RootSource.createWprCellRunReceipt({ cellBinding: integrationBinding, rows: integrationRows }),
+    'R419 and R557 must produce the same versioned cell-run receipt for an exact v2 binding');
+
+  process.stdout.write('R557 v2 versioned seed, six-cell identity and receipt provenance checks passed\\n');
+}
+
 try {
   main();
+  verifyVersionedRootSourceV2();
 } catch (error) {
   process.stderr.write((error.stack || String(error)) + '\n');
   process.exitCode = 1;
