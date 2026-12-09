@@ -144,7 +144,7 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         }
         self.assertIn(("empty_string", "null", "boolean_false", "number_zero", "empty_array"), states)
         self.assertIn(("nonempty_string", "boolean_true", "empty_object", "number_negative", "nonempty_object"), states)
-        self.assertIn(("nonempty_array", "malformed_type", "nonempty_string", "nonempty_string", "nonempty_string"), states)
+        self.assertIn(("nonempty_array", "number_positive", "nonempty_string", "nonempty_string", "nonempty_string"), states)
         self.assertNotIn("visible-but-not-emitted", json.dumps(report))
         self.assertNotIn("private", json.dumps(report["signatures"]))
 
@@ -179,6 +179,23 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         self.assertEqual(counts["parent_missing"], 1)
         self.assertEqual(sum(counts.values()), 4)
         self.assertEqual(report["sides"]["ally"]["players_by_num_shape_counts"]["empty_object"], 1)
+
+    def test_unmodeled_member_names_are_only_bucketed(self):
+        effects = [
+            {"key": "a"},
+            {"key": "b", **{"opaque_extra_a": 1}},
+            {"key": "c", **{"opaque_extra_b": 1, "opaque_extra_c": 2}},
+            {"key": "d", **{f"opaque_extra_{index}": index for index in range(5)}},
+        ]
+        report = summarize_effect_member_signatures(
+            [raw_row(ally=side_team({"private-slot": unit(effects)}))],
+            expected_rows=1,
+        )
+        buckets = {item["unmodeled_member_count_bucket"] for item in report["signatures"]}
+        self.assertEqual(buckets, {"zero", "one", "two_to_four", "five_plus"})
+        serialized = json.dumps(report)
+        for name in ("opaque_extra_a", "opaque_extra_b", "private-slot"):
+            self.assertNotIn(name, serialized)
 
     def test_signature_limit_fails_closed(self):
         records = [
