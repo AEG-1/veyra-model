@@ -616,7 +616,7 @@ function evaluateActionPolicy({
       root.normalizedRegretStateCount++;
       root.normalizedRegretValues.push(state.normalizedRegret);
     }
-    if (state.ndcgAtK != null) {
+    if (state.normalizedRegret != null && state.ndcgAtK != null) {
       root.ndcgSum += state.ndcgAtK;
       root.ndcgEligibleStateCount++;
     }
