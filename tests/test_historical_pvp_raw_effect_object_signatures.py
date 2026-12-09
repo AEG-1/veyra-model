@@ -123,7 +123,8 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         for private in (
             "private-slot-key-a", "private-effect-key-a", "Poison-private-label",
             "private display string", "private numeric-looking value",
-            "unmodeled_member", "another_private_member", "private-enemy-slot",
+            '"unmodeled_member":', "another_private_member", "private-enemy-slot",
+            "private extra value",
         ):
             self.assertNotIn(private, serialized)
 
