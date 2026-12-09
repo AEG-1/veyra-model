@@ -12,6 +12,8 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
       - tests/test_historical_pvp_raw_event_signatures.py
       - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
+      - scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py
+      - tests/test_historical_pvp_turns_raw_match_group_coverage.py
       - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
@@ -29,6 +31,8 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
       - tests/test_historical_pvp_raw_event_signatures.py
       - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
+      - scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py
+      - tests/test_historical_pvp_turns_raw_match_group_coverage.py
       - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
@@ -88,6 +92,8 @@ jobs:
             tests/test_historical_pvp_raw_embedded_formula_paths.py \
             scripts/historical_pvp_corpus/summarize_turns_same_row_control.py \
             tests/test_historical_pvp_turns_same_row_control.py \
+            scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py \
+            tests/test_historical_pvp_turns_raw_match_group_coverage.py \
             scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py \
             tests/test_historical_pvp_raw_roster_member_paths.py \
             scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py \
@@ -110,6 +116,8 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_raw_embedded_formula_paths.py -v
       - name: Run same-row turns/roster control tests
         run: python -m unittest tests/test_historical_pvp_turns_same_row_control.py -v
+      - name: Run turns/raw same-match group coverage tests
+        run: python -m unittest tests/test_historical_pvp_turns_raw_match_group_coverage.py -v
       - name: Run raw roster member path tests
         run: python -m unittest tests/test_historical_pvp_raw_roster_member_paths.py -v
       - name: Run raw snapshot / log candidate-linkage tests
@@ -222,6 +230,22 @@ jobs:
           path: |
             ${{ runner.temp }}/turns-same-row-control.json
             ${{ runner.temp }}/turns-same-row-control.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+      - name: Analyze turns/raw match-group coverage
+        run: |
+          python scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output-json "${{ runner.temp }}/turns-raw-match-group-coverage.json" \
+            --markdown "${{ runner.temp }}/turns-raw-match-group-coverage.md"
+      - name: Upload aggregate-only turns/raw match-group coverage receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-turns-raw-match-group-coverage
+          path: |
+            ${{ runner.temp }}/turns-raw-match-group-coverage.json
+            ${{ runner.temp }}/turns-raw-match-group-coverage.md
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
