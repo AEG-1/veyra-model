@@ -363,6 +363,9 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
     pairwiseActionRankingAccuracy: [],
     ndcgAtK: [],
     normalizedRegretMean: [],
+    normalizedRegretP95: [],
+    normalizedRegretP99: [],
+    normalizedRegretWorst: [],
     meanTerminalUtilityRegret: [],
     meanPairedTerminalUtilityRegret: []
   };
@@ -371,7 +374,7 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
       top1Success: 0, states: 0,
       pairCorrect: 0, pairComparisons: 0,
       ndcgSum: 0, ndcgStates: 0,
-      normalizedRegretSum: 0, normalizedRegretStates: 0,
+      normalizedRegretSum: 0, normalizedRegretStates: 0, normalizedRegretValues: [],
       absoluteRegretSum: 0, absoluteRegretStates: 0,
       pairedRootRegretSum: 0, pairedRoots: 0
     };
@@ -385,6 +388,7 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
       totals.ndcgStates += root.ndcgEligibleStateCount;
       totals.normalizedRegretSum += root.normalizedRegretSum;
       totals.normalizedRegretStates += root.normalizedRegretStateCount;
+      totals.normalizedRegretValues.push(...root.normalizedRegretValues);
       totals.absoluteRegretSum += root.absoluteRegretSum;
       totals.absoluteRegretStates += root.stateCount;
       if (root.pairedScenarioCount > 0) {
@@ -399,6 +403,9 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
     if (totals.ndcgStates > 0) series.ndcgAtK.push(totals.ndcgSum / totals.ndcgStates);
     if (totals.normalizedRegretStates > 0) {
       series.normalizedRegretMean.push(totals.normalizedRegretSum / totals.normalizedRegretStates);
+      series.normalizedRegretP95.push(percentile(totals.normalizedRegretValues, 0.95));
+      series.normalizedRegretP99.push(percentile(totals.normalizedRegretValues, 0.99));
+      series.normalizedRegretWorst.push(Math.max(...totals.normalizedRegretValues));
     }
     if (totals.absoluteRegretStates > 0) {
       series.meanTerminalUtilityRegret = series.meanTerminalUtilityRegret || [];
@@ -438,6 +445,12 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
       ? rootSamples.reduce((sum, root) => sum + root.ndcgSum, 0) / ndcgStates : null,
     normalizedRegretMean: normalizedStates
       ? rootSamples.reduce((sum, root) => sum + root.normalizedRegretSum, 0) / normalizedStates : null,
+    normalizedRegretP95: normalizedStates
+      ? percentile(rootSamples.flatMap(root => root.normalizedRegretValues), 0.95) : null,
+    normalizedRegretP99: normalizedStates
+      ? percentile(rootSamples.flatMap(root => root.normalizedRegretValues), 0.99) : null,
+    normalizedRegretWorst: normalizedStates
+      ? Math.max(...rootSamples.flatMap(root => root.normalizedRegretValues)) : null,
     meanTerminalUtilityRegret: absoluteStates
       ? rootSamples.reduce((sum, root) => sum + root.absoluteRegretSum, 0) / absoluteStates : null,
     meanPairedTerminalUtilityRegret: pairedRoots.length
@@ -458,6 +471,9 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
       pairwiseActionRankingAccuracy: metricReport('pairwiseActionRankingAccuracy', point.pairwiseActionRankingAccuracy, countEligible('pairTotal')),
       ndcgAtK: metricReport('ndcgAtK', point.ndcgAtK, countEligible('ndcgEligibleStateCount')),
       normalizedRegretMean: metricReport('normalizedRegretMean', point.normalizedRegretMean, countEligible('normalizedRegretStateCount')),
+      normalizedRegretP95: metricReport('normalizedRegretP95', point.normalizedRegretP95, countEligible('normalizedRegretStateCount')),
+      normalizedRegretP99: metricReport('normalizedRegretP99', point.normalizedRegretP99, countEligible('normalizedRegretStateCount')),
+      normalizedRegretWorst: metricReport('normalizedRegretWorst', point.normalizedRegretWorst, countEligible('normalizedRegretStateCount')),
       meanTerminalUtilityRegret: metricReport('meanTerminalUtilityRegret', point.meanTerminalUtilityRegret, rootCount),
       meanPairedTerminalUtilityRegret: metricReport('meanPairedTerminalUtilityRegret', point.meanPairedTerminalUtilityRegret, pairedRoots.length)
     }
@@ -607,6 +623,7 @@ function evaluateActionPolicy({
         absoluteRegretSum: 0,
         normalizedRegretSum: 0,
         normalizedRegretStateCount: 0,
+        normalizedRegretValues: [],
         ndcgSum: 0,
         ndcgEligibleStateCount: 0,
         pairCorrect: 0,
@@ -623,6 +640,7 @@ function evaluateActionPolicy({
     if (state.normalizedRegret != null) {
       root.normalizedRegretSum += state.normalizedRegret;
       root.normalizedRegretStateCount++;
+      root.normalizedRegretValues.push(state.normalizedRegret);
     }
     if (state.ndcgAtK != null) {
       root.ndcgSum += state.ndcgAtK;
@@ -649,6 +667,7 @@ function evaluateActionPolicy({
         meanTerminalUtilityRegret: root.stateCount ? root.absoluteRegretSum / root.stateCount : null,
         normalizedRegretSum: root.normalizedRegretSum,
         normalizedRegretStateCount: root.normalizedRegretStateCount,
+        normalizedRegretValues: root.normalizedRegretValues.slice(),
         meanNormalizedRegret: root.normalizedRegretStateCount
           ? root.normalizedRegretSum / root.normalizedRegretStateCount : null,
         ndcgSum: root.ndcgSum,
