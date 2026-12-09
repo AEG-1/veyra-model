@@ -34,12 +34,18 @@ Treat this as a source-contract record to be rechecked against the supplied clie
 - Public roster observations, aggregate shield display and effect labels may be useful inputs, but they do not automatically supply owner/layer/scheduler/expiry state.
 - Preserve exact field presence and type. In particular, client fallbacks such as `value || 0` must retain a fallback-applied marker and must not be reclassified as an observed zero.
 
-## Turn, leadership and autoplay
+## Turn, leadership, autoplay and timeout behavior
 
-The owner confirms the current client supports role-aware controls:
+The owner reports that the current game client supports role-aware controls:
 - a spectator cannot enable autoplay;
 - the authorized attacking-side team leader can set autoplay through the client;
-- the existing client already handles AI-defense/timeout-cycle detection/handling.
+- the client may let its own AI act after a player turn times out, with a possible timeout/AI-defense cycle.
+
+These game-client behaviors remain **owner-reported and unverified against current client source/runtime**. The approved current-client capture in [#152](https://github.com/AEG-1/veyra-model/issues/152) has so far returned HTTP 403 without a sign-in form; no sign-in POST, authenticated client script, or positive state/action receipt establishes the exact trigger, owner/turn behavior, cycle logic, or reliability. Do not treat this report as evidence of a current-client implementation or guaranteed behavior.
+
+**What VEYRA currently observes:** R439 detects the exact log text `runs out of time and lets the battle AI act`, groups following observed actions beneath preceding `takes the turn` markers, and classifies timeout-associated action/no-action observations. Repeated skill or owner-order sequences are chronology hypotheses only. R439 explicitly does not establish a configured AI rotation, blank rotation slots, authoritative scheduler order, future opponent actions, backend availability, or server action legality; its owner-turn segmentation is not an authoritative scheduler turn.
+
+**Runtime integration status:** R249 can expose the R439 ledger from same-response cursor batches through an observation callback. Its output is explicitly observation-only and does not authorize strategic decisions or production. The installed userscript/browser shadow host (`src/userscript/entry.js`, `ui/src/browser-shadow-host.mjs`) does not instantiate or consume R249/R439 in its decision loop. Therefore VEYRA currently has no browser decision-path implementation that detects, predicts, or handles a configured timeout/AI-defense cycle. The R439/R249 observer must not be described as an AI-defense controller.
 
 Keep `match.auto_play`, any team autoplay setting, `viewer.can_toggle_auto`, `viewer.is_spectator`, `viewer.side`, `viewer.is_party_leader`, `turn.user_id` and `turn.side` distinct. Bind each setting to its viewer/role context. Autoplay is optional match/team flow control; it does not establish action legality, action acceptance or turn/scheduler truth and is not a prerequisite for the core decision path.
 
