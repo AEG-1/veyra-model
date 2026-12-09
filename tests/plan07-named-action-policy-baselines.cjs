@@ -477,6 +477,14 @@ const trackedGameAiDescriptor = {
   }, { branchId: 'confirmed-draw', actionCount: 10 }), {
     winnerSide: 'draw', draw: true, outcomeKnown: true, reason: 'captured_match_draw'
   });
+  const capturedDrawMissingWinner = {
+    terminal: true, outcomeKnown: true, winnerSide: null, draw: true, reason: 'captured_match_draw'
+  };
+  delete capturedDrawMissingWinner.winnerSide;
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome(
+    capturedDrawMissingWinner, { branchId: 'captured-draw-missing-winner', actionCount: 10 }
+  ), error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN',
+  'a captured draw without an explicitly present null winnerSide must remain unknown');
   assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
     terminal: true, outcomeKnown: false, winnerSide: null, draw: null, reason: 'simultaneous_elimination'
   }, { branchId: 'simultaneous-elimination', actionCount: 7 }),
