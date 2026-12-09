@@ -1,0 +1,170 @@
+{
+  "schema": "veyra.plan07.simulator_root_seed_manifest.r557.v1",
+  "rootGeneratorId": "veyra-plan07-deterministic-engine-root-generator",
+  "rootGeneratorVersion": "r557.1",
+  "simulatorVersion": "r421_rampage_howl_captured_modifier_variants_v1",
+  "seedProtocol": "deterministic_no_luck",
+  "splitProtocol": "frozen_root_cluster_partition_v1",
+  "seeds": [
+    {
+      "seedId": "plan07-r557-root-001",
+      "seed": 5570001,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-002",
+      "seed": 5570002,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-003",
+      "seed": 5570003,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-004",
+      "seed": 5570004,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-005",
+      "seed": 5570005,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-006",
+      "seed": 5570006,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-007",
+      "seed": 5570007,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-008",
+      "seed": 5570008,
+      "splitPartition": "training"
+    },
+    {
+      "seedId": "plan07-r557-root-009",
+      "seed": 5570009,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-010",
+      "seed": 5570010,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-011",
+      "seed": 5570011,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-012",
+      "seed": 5570012,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-013",
+      "seed": 5570013,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-014",
+      "seed": 5570014,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-015",
+      "seed": 5570015,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-016",
+      "seed": 5570016,
+      "splitPartition": "model_selection"
+    },
+    {
+      "seedId": "plan07-r557-root-017",
+      "seed": 5570017,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-018",
+      "seed": 5570018,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-019",
+      "seed": 5570019,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-020",
+      "seed": 5570020,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-021",
+      "seed": 5570021,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-022",
+      "seed": 5570022,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-023",
+      "seed": 5570023,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-024",
+      "seed": 5570024,
+      "splitPartition": "calibration"
+    },
+    {
+      "seedId": "plan07-r557-root-025",
+      "seed": 5570025,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-026",
+      "seed": 5570026,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-027",
+      "seed": 5570027,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-028",
+      "seed": 5570028,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-029",
+      "seed": 5570029,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-030",
+      "seed": 5570030,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-031",
+      "seed": 5570031,
+      "splitPartition": "final_test"
+    },
+    {
+      "seedId": "plan07-r557-root-032",
+      "seed": 5570032,
+      "splitPartition": "final_test"
+    }
+  ]
+}
