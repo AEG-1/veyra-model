@@ -759,4 +759,125 @@ assert.throws(() => Learning.evaluateWpr({
   rollouts: makeWprRollouts('wpr-all-draw-eval', Array(8).fill('draw'))
 }), /no decisive non-draw outcomes/);
 
+
+const previousGlobalRequireForPublicWpr = global.__require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+try {
+  const PublicValueObservation = require('../src/strategy/strategic_value_observation.js');
+  const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
+  const makePublicUnit = (id, side, overrides = {}) => {
+    const values = {
+      hp: 80, maxHP: 100, alive: true, shield: 20,
+      tokens: 25, tokensMax: 100, resource: 40, resourceMax: 100,
+      damageDealt: 50, poisonTurns: 1, bleedStacks: 0, bleedTurns: 0,
+      burnTurns: 0, stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1
+    };
+    return {
+      id, side, position: 1, class: 'Warrior', role: 'tank',
+      ...values, ...overrides,
+      effects: [{ kind: 'private-effect-label', stacks: 3, turns: 2 }],
+      attackCore: 9999, critChance: 1, username: 'private-participant'
+    };
+  };
+  const publicRoster = [
+    makePublicUnit('private-self-id', 'ally', { hp: 80, maxHP: 100, alive: true }),
+    makePublicUnit('private-opponent-id', 'enemy', {
+      hp: 100, maxHP: 200, alive: true, shield: 30,
+      tokens: 50, tokensMax: 200, resource: 100, resourceMax: 200,
+      damageDealt: 50, poisonTurns: 2
+    })
+  ];
+  const observation = PublicValueObservation.buildPublicStateValueObservation(publicRoster, 'ally');
+  assert.equal(observation.schema, 'veyra_public_state_value_observation_v3');
+  assert.ok(observation.units.every(unit => !Object.prototype.hasOwnProperty.call(unit, 'id')));
+  assert.ok(observation.units.every(unit => !Object.prototype.hasOwnProperty.call(unit, 'actorPrivate')));
+  const publicFeatures = PublicStateWinFeatures.buildPublicStateWinFeatures(observation);
+  assert.deepEqual(Object.keys(publicFeatures), [...PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES]);
+  assert.ok(Object.values(publicFeatures).every(Number.isFinite));
+  assert.equal(publicFeatures.self_hp_fraction_mean, 0.8);
+  assert.equal(publicFeatures.opponent_hp_fraction_mean, 0.5);
+  assert.ok(Math.abs(publicFeatures.hp_fraction_mean_diff - 0.3) < 1e-12);
+  assert.equal(publicFeatures.self_shield_fraction_of_max_hp, 0.2);
+  assert.equal(publicFeatures.opponent_shield_fraction_of_max_hp, 0.15);
+  assert.equal(publicFeatures.self_resource_fraction_mean, 0.4);
+  assert.equal(publicFeatures.opponent_resource_fraction_mean, 0.5);
+  assert.equal(publicFeatures.self_damage_dealt_per_max_hp_mean, 0.5);
+  assert.equal(publicFeatures.opponent_damage_dealt_per_max_hp_mean, 0.25);
+  assert.equal(publicFeatures.self_poison_turns_mean, 1);
+  assert.equal(publicFeatures.opponent_poison_turns_mean, 2);
+  const featureText = JSON.stringify(publicFeatures);
+  for (const forbidden of [
+    'private-self-id', 'private-opponent-id', 'private-participant',
+    'private-effect-label', 'attackCore', 'critChance', 'username'
+  ]) assert.equal(featureText.includes(forbidden), false, 'WPR features must not contain ' + forbidden);
+
+  const enemyPerspectiveObservation =
+    PublicValueObservation.buildPublicStateValueObservation(publicRoster, 'enemy');
+  const enemyPerspectiveFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(enemyPerspectiveObservation);
+  assert.equal(enemyPerspectiveFeatures.self_hp_fraction_mean, publicFeatures.opponent_hp_fraction_mean);
+  assert.equal(enemyPerspectiveFeatures.opponent_hp_fraction_mean, publicFeatures.self_hp_fraction_mean);
+  assert.equal(enemyPerspectiveFeatures.hp_fraction_mean_diff, -publicFeatures.hp_fraction_mean_diff,
+    'the numeric feature vector must be symmetric under a side swap');
+
+  const missingOptionalRoster = [
+    makePublicUnit('private-self-id', 'ally'),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  delete missingOptionalRoster[0].shield;
+  delete missingOptionalRoster[1].tokensMax;
+  delete missingOptionalRoster[1].tokens;
+  const missingOptionalObservation =
+    PublicValueObservation.buildPublicStateValueObservation(missingOptionalRoster, 'ally');
+  const missingOptionalFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(missingOptionalObservation);
+  assert.equal(missingOptionalFeatures.self_shield_fraction_of_max_hp, 0);
+  assert.equal(missingOptionalFeatures.self_shield_known_fraction, 0);
+  assert.equal(missingOptionalFeatures.shield_fraction_of_max_hp_diff_known, 0);
+  assert.equal(missingOptionalFeatures.opponent_tokens_fraction_mean, 0);
+  assert.equal(missingOptionalFeatures.opponent_tokens_known_fraction, 0);
+
+  const malformedPublicRoster = [
+    makePublicUnit('private-self-id', 'ally', { shield: '20' }),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(
+    PublicValueObservation.buildPublicStateValueObservation(malformedPublicRoster, 'ally')
+  ), /shield must be an explicit finite nonnegative number/);
+  const inconsistentAliveRoster = [
+    makePublicUnit('private-self-id', 'ally', { hp: 0, alive: true }),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(
+    PublicValueObservation.buildPublicStateValueObservation(inconsistentAliveRoster, 'ally')
+  ), /alive must agree with positive HP/);
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
+    ...observation, schema: 'untrusted_observation_schema'
+  }), /veyra_public_state_value_observation_v3 public state/);
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
+    ...observation,
+    units: [observation.units[0], { ...observation.units[1], ref: observation.units[0].ref }]
+  }), /duplicate structural unit references/);
+
+  const providerRegistry = require('../build/module-registry.json');
+  const providerEntry = providerRegistry.modules.find(row =>
+    row.id === 'training/wpr/policy_win_features.js');
+  assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
+    'the feature provider source digest must be pinned by the module registry');
+  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: providerEntry.sha256
+  });
+  assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
+  assert.equal(providerIdentity.version, '1.0.0');
+  assert.equal(providerIdentity.configSha256,
+    Learning.digest(PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_CONFIG));
+  assert.equal(providerIdentity.sourceSha256, providerEntry.sha256);
+  assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: 'not-a-sha256'
+  }), /exact registered public-state feature module digest/);
+} finally {
+  if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
+  else global.__require = previousGlobalRequireForPublicWpr;
+}
+
 console.log('Plan 07 Stage D evaluator tests passed: action ranking plus explicit WPR binary target, draw counts, denominators and fail-closed validation');
