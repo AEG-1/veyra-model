@@ -902,12 +902,14 @@ try {
   const mixedHpFractions = [0.8, 0.7, 0.6, 0.5, 0.4];
   const mixedMaxHpRoster = [
     ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-ally-' + index, 'ally', {
+      position: index + 1,
       maxHP,
       hp: maxHP * mixedHpFractions[index],
       alive: true,
       damageDealt: mixedDamage[index]
     })),
     ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-enemy-' + index, 'enemy', {
+      position: index + 1,
       maxHP,
       hp: maxHP * 0.5,
       alive: true,
