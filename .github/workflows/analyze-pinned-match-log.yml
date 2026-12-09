@@ -8,6 +8,7 @@ on:
       - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
       - scripts/historical_pvp_corpus/summarize_raw_misc_schema.py
       - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
+      - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
       - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
       - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
@@ -23,7 +24,6 @@ on:
     paths:
       - scripts/historical_pvp_corpus/summarize_viewer_permission_crosswalk.py
       - scripts/historical_pvp_corpus/summarize_raw_misc_schema.py
-      - scripts/historical_pvp_corpus/summarize_raw_event_signatures.py
       - scripts/historical_pvp_corpus/summarize_turns_same_row_control.py
       - scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py
       - scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py
