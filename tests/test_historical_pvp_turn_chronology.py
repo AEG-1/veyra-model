@@ -202,6 +202,34 @@ class TurnChronologyTests(unittest.TestCase):
         self.assertEqual(summary["source_row_order_adjacency"]["turn_key_transition_counts"], {})
         self.assertEqual(summary["source_row_order_adjacency"]["my_turn_transition_counts"], {})
 
+    def test_whitespace_only_match_ids_and_turn_keys_remain_distinct(self):
+        rows = [
+            record(match_id="   ", turn_key="  ", my_turn=True),
+            record(match_id="   ", turn_key="  ", my_turn=False),
+            record(match_id="match-A", turn_key=" ", my_turn=True),
+            record(match_id="match-A", turn_key="opaque-key", my_turn=False),
+        ]
+        summary = chronology.summarize_turn_chronology(rows, expected_rows=4)
+        fields = summary["field_state_counts"]
+        self.assertEqual(fields["matchId"]["states"], {
+            "whitespace_only_string": 2, "nonempty_string": 2
+        })
+        self.assertEqual(fields["turn.key"]["states"], {
+            "whitespace_only_string": 3, "nonempty_string": 1
+        })
+        self.assertEqual(summary["grouping"]["rows_with_valid_match_id"], 2)
+        self.assertEqual(summary["grouping"]["rows_without_valid_match_id"], 2)
+        self.assertEqual(summary["grouping"]["distinct_match_groups"], 1)
+        adjacency = summary["source_row_order_adjacency"]
+        self.assertEqual(adjacency["adjacent_same_match_row_pairs"], 1)
+        self.assertEqual(adjacency["turn_key_transition_counts"], {
+            "not_both_nonempty_strings": 1
+        })
+        self.assertEqual(adjacency["my_turn_transition_counts"], {
+            "true_to_false": 1
+        })
+        self.assertEqual(summary["per_match_aggregate_counts"]["match_group_denominator"], 1)
+
     def test_absent_null_zero_false_malformed_fractional_and_nonfinite_are_distinct(self):
         rows = [
             record(match_id="m0", turn_no=0, seconds=0),
