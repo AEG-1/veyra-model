@@ -664,7 +664,10 @@ async function main() {
   // rejects; otherwise a failed GET could keep polling the previously pinned
   // match after the browser moved to another page.
   const rejectedNavigationStarted = deferred();
-  const rejectedNavigationResult = deferred();
+  let rejectNavigationRead;
+  const rejectedNavigationResult = new Promise((resolve, reject) => {
+    rejectNavigationRead = reject;
+  });
   const rejectedNavigationLocation = { href: pageHref };
   const rejectedNavigationErrors = [];
   let rejectedNavigationReads = 0;
@@ -693,7 +696,7 @@ async function main() {
   assert.equal(rejectedNavigationHost.startShadow(), true);
   await rejectedNavigationStarted.promise;
   rejectedNavigationLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
-  rejectedNavigationResult.reject(new Error('synthetic network failure'));
+  rejectNavigationRead(new Error('synthetic network failure'));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(rejectedNavigationReads, 1,
     'a rejected state read after navigation cannot trigger another poll');
