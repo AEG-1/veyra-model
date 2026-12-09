@@ -4,7 +4,7 @@
    * This module deliberately sits beside the R408 WPR learner rather than
    * changing its model math or weakening its source/root validation.
    */
-  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline) {
+  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline, RootSource) {
     if (!Learning || typeof Learning.validateWprModel !== 'function'
         || typeof Learning.validateRollout !== 'function'
         || typeof Learning.evaluateWpr !== 'function'
@@ -885,7 +885,7 @@
       return value;
     }
 
-    function validateCrossPopulationRootClusterManifestV2(input) {
+    function validateCrossPopulationRootClusterManifestV2Legacy(input) {
       if (!isRecord(input) || input.schema !== V2_ROOT_CLUSTER_MANIFEST_SCHEMA) {
         fail('V2 cross-population root manifest schema is missing or unsupported', 'WPR_V2_ROOT_MANIFEST_INVALID');
       }
@@ -919,7 +919,7 @@
       const clusterIds = new Set();
       for (const rawCell of input.cells) {
         if (!isRecord(rawCell)
-            || Object.keys(rawCell).some(key => !['populationId', 'matchMode', 'populationContractSha256', 'roots'].includes(key))) {
+            || Object.keys(rawCell).some(key => !['populationId', 'matchMode', 'populationContractSha256', 'populationContract', 'roots'].includes(key))) {
           fail('V2 root manifest cell has an invalid shape', 'WPR_V2_ROOT_CELL_INVALID');
         }
         const populationId = nonempty(rawCell.populationId, 'root manifest populationId');
@@ -930,6 +930,17 @@
         const cellKey = populationId + '::' + matchMode;
         if (cellsByKey.has(cellKey)) fail('V2 root manifest contains a duplicate population/mode cell', 'WPR_V2_ROOT_CELL_DUPLICATE');
         const populationContractSha256 = sha(rawCell.populationContractSha256, 'root manifest populationContractSha256');
+        let populationContract;
+        if (Object.prototype.hasOwnProperty.call(rawCell, 'populationContract')) {
+          const validatedContract = validatePopulationDomain(rawCell.populationContract);
+          if (validatedContract.sha256 !== populationContractSha256
+              || validatedContract.contract.populationId !== populationId
+              || validatedContract.contract.matchMode !== matchMode) {
+            fail('V2 cell population-contract body does not match its immutable cell identity/digest',
+              'WPR_V2_POPULATION_CONTRACT_BODY_MISMATCH');
+          }
+          populationContract = validatedContract.contract;
+        }
         if (!Array.isArray(rawCell.roots) || rawCell.roots.length < 4) {
           fail('V2 root manifest cell must contain at least four source roots to cover the locked split partitions', 'WPR_V2_ROOTS_INCOMPLETE');
         }
@@ -981,7 +992,8 @@
         if (referenceRoots === roots) {
           for (const root of roots) snapshotHashesByRoot.set(root.sourceRootIdentitySha256, new Set([root.initialStateSha256]));
         }
-        const cell = { populationId, matchMode, populationContractSha256, roots };
+        const cell = { populationId, matchMode, populationContractSha256,
+          ...(populationContract ? { populationContract } : {}), roots };
         cellsByKey.set(cellKey, cell);
         normalizedCells.push(cell);
       }
@@ -1051,10 +1063,356 @@
       });
     }
 
+
+
+    function validateR557SourceRootReceipt(raw, source, populationId, matchMode, populationContractSha256, populationContract) {
+      const exactKeys = (value, keys) => isRecord(value)
+        && Object.keys(value).sort().join('|') === keys.slice().sort().join('|');
+      const sourceReceiptKeys = ['schema','identity','sourceRootIdentitySha256','clusterId','sha256'];
+      const identityKeys = [
+        'schema','rootGeneratorId','rootGeneratorVersion','rootGeneratorConfigSha256',
+        'seedManifestSha256','seedId','seed','splitPartition','simulatorVersion',
+        'initialStateSha256','initialActorId','initiativeOrderSha256'
+      ];
+      if (!exactKeys(raw.sourceRootReceipt, sourceReceiptKeys)) {
+        fail('R557 source-root receipt shape is invalid', 'WPR_V2_SOURCE_ROOT_RECEIPT_INVALID');
+      }
+      const receipt = raw.sourceRootReceipt;
+      const identity = receipt.identity;
+      if (!exactKeys(identity, identityKeys)
+          || receipt.schema !== 'veyra.plan07.simulator_source_root_receipt.r557.v1'
+          || identity.schema !== 'veyra.plan07.simulator_source_root_identity.r557.v1') {
+        fail('R557 source-root identity shape or schema is invalid', 'WPR_V2_SOURCE_ROOT_RECEIPT_INVALID');
+      }
+      nonempty(identity.seedId, 'R557 seedId');
+      if (!Number.isSafeInteger(identity.seed) || identity.seed < 1 || identity.seed > 0xffffffff
+          || !['training','model_selection','calibration','final_test'].includes(identity.splitPartition)) {
+        fail('R557 source-root seed entry is invalid', 'WPR_V2_SOURCE_ROOT_RECEIPT_INVALID');
+      }
+      for (const [label, value] of [
+        ['rootGeneratorConfigSha256', identity.rootGeneratorConfigSha256],
+        ['seedManifestSha256', identity.seedManifestSha256],
+        ['initialStateSha256', identity.initialStateSha256],
+        ['initiativeOrderSha256', identity.initiativeOrderSha256]
+      ]) sha(value, 'R557 source identity ' + label);
+      nonempty(identity.initialActorId, 'R557 source identity initialActorId');
+      if (identity.rootGeneratorId !== source.rootGeneratorId
+          || identity.rootGeneratorVersion !== source.rootGeneratorVersion
+          || identity.rootGeneratorConfigSha256 !== source.rootGeneratorConfigSha256
+          || identity.seedManifestSha256 !== source.seedManifestSha256
+          || identity.simulatorVersion !== source.simulatorVersion) {
+        fail('R557 source-root identity differs from the manifest source declaration',
+          'WPR_V2_SOURCE_ROOT_RECEIPT_BINDING_MISMATCH');
+      }
+      const sourceRootIdentitySha256 = canonicalSha(identity);
+      if (receipt.sourceRootIdentitySha256 !== sourceRootIdentitySha256
+          || raw.sourceRootIdentitySha256 !== sourceRootIdentitySha256) {
+        fail('R557 source-root identity digest does not match its identity payload',
+          'WPR_V2_SOURCE_ROOT_RECEIPT_DIGEST_MISMATCH');
+      }
+      const clusterId = canonicalSha({
+        schema: 'veyra.plan07.simulator_root_cluster.r557.v1',
+        sourceRootIdentitySha256
+      });
+      if (receipt.clusterId !== clusterId || raw.clusterId !== clusterId) {
+        fail('R557 source-root cluster does not derive from its source-root identity',
+          'WPR_V2_SOURCE_ROOT_RECEIPT_BINDING_MISMATCH');
+      }
+      const sourceCore = { schema: receipt.schema, identity, sourceRootIdentitySha256, clusterId };
+      const sourceRootReceiptSha256 = canonicalSha(sourceCore);
+      if (receipt.sha256 !== sourceRootReceiptSha256
+          || raw.sourceRootReceiptSha256 !== sourceRootReceiptSha256) {
+        fail('R557 source-root receipt SHA-256 does not match its immutable payload',
+          'WPR_V2_SOURCE_ROOT_RECEIPT_DIGEST_MISMATCH');
+      }
+
+      if (!RootSource || typeof RootSource.getSeedManifestSha256 !== 'function'
+          || typeof RootSource.generateSourceRoot !== 'function'
+          || typeof RootSource.generatePopulationRoot !== 'function'
+          || !isRecord(RootSource.ROOT_GENERATOR_CONFIG)) {
+        fail('R419 cannot verify R557 receipts without the pinned source-root producer',
+          'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
+      }
+      const pinnedGenerator = RootSource.ROOT_GENERATOR_CONFIG;
+      if (source.rootGeneratorId !== pinnedGenerator.rootGeneratorId
+          || source.rootGeneratorVersion !== pinnedGenerator.rootGeneratorVersion
+          || source.rootGeneratorConfigSha256 !== RootSource.ROOT_GENERATOR_CONFIG_SHA256
+          || source.seedManifestSha256 !== RootSource.getSeedManifestSha256()
+          || source.simulatorVersion !== pinnedGenerator.simulatorVersion) {
+        fail('R557 manifest source declaration differs from the pinned generator, seed manifest, or simulator',
+          'WPR_V2_ROOT_SOURCE_PINNED_IDENTITY_MISMATCH');
+      }
+      let regeneratedSourceRoot;
+      try {
+        regeneratedSourceRoot = RootSource.generateSourceRoot(identity.seedId);
+      } catch (_) {
+        fail('R557 source seed is not a member of the pinned seed manifest',
+          'WPR_V2_SOURCE_ROOT_PROVENANCE_MISMATCH');
+      }
+      if (regeneratedSourceRoot.seedEntry.seed !== identity.seed
+          || regeneratedSourceRoot.seedEntry.splitPartition !== identity.splitPartition
+          || regeneratedSourceRoot.sourceRootIdentitySha256 !== sourceRootIdentitySha256
+          || regeneratedSourceRoot.clusterId !== clusterId
+          || canonicalSha(regeneratedSourceRoot.sourceRootReceipt) !== canonicalSha(receipt)) {
+        fail('R557 source receipt does not reproduce from the pinned source-root generator',
+          'WPR_V2_SOURCE_ROOT_PROVENANCE_MISMATCH');
+      }
+
+      const populationReceiptKeys = [
+        'schema','sourceRootIdentitySha256','sourceRootReceiptSha256','clusterId',
+        'rootGeneratorId','rootGeneratorVersion','rootGeneratorConfigSha256',
+        'seedManifestSha256','seedId','seed','splitPartition','simulatorVersion',
+        'populationId','matchMode','populationContractSha256','controllerCounts',
+        'startingAliveCounts','initialStateSha256','initialActorId','sha256'
+      ];
+      const populationReceipt = raw.populationRootReceipt;
+      if (!exactKeys(populationReceipt, populationReceiptKeys)
+          || populationReceipt.schema !== 'veyra.plan07.simulator_population_root_receipt.r557.v1') {
+        fail('R557 population-root receipt shape or schema is invalid',
+          'WPR_V2_POPULATION_ROOT_RECEIPT_INVALID');
+      }
+      const populationCore = { ...populationReceipt };
+      delete populationCore.sha256;
+      const populationRootReceiptSha256 = canonicalSha(populationCore);
+      if (populationReceipt.sha256 !== populationRootReceiptSha256
+          || raw.populationRootReceiptSha256 !== populationRootReceiptSha256) {
+        fail('R557 population-root receipt SHA-256 does not match its immutable payload',
+          'WPR_V2_POPULATION_ROOT_RECEIPT_DIGEST_MISMATCH');
+      }
+
+      const expectedContractSha256 = sha(populationContractSha256, 'R557 population contract digest');
+      const rowInitialStateSha256 = sha(raw.initialStateSha256, 'R557 row initialStateSha256');
+      if (!isRecord(populationContract)) {
+        fail('R557 producer-backed cell must carry its validated population-contract body',
+          'WPR_V2_POPULATION_CONTRACT_BODY_MISSING');
+      }
+      const validatedPopulationContract = validatePopulationDomain(populationContract);
+      if (validatedPopulationContract.sha256 !== expectedContractSha256
+          || validatedPopulationContract.contract.populationId !== populationId
+          || validatedPopulationContract.contract.matchMode !== matchMode) {
+        fail('R557 population contract body differs from the exact validated cell contract',
+          'WPR_V2_POPULATION_CONTRACT_BODY_MISMATCH');
+      }
+      const exactContract = validatedPopulationContract.contract;
+      const slots = matchMode === '1v1' ? 1 : matchMode === '5v5' ? 5 : 0;
+      const counts = populationReceipt.controllerCounts;
+      const alive = populationReceipt.startingAliveCounts;
+      const validSideCounts = side => exactKeys(side, ['engine','gameAi','player'])
+        && ['engine','gameAi','player'].every(key => Number.isInteger(side[key]) && side[key] >= 0)
+        && side.engine + side.gameAi + side.player === slots;
+      const validAlive = value => Number.isInteger(value) && value >= 1 && value <= slots;
+      if (!slots || !exactKeys(counts, ['ally','enemy'])
+          || !validSideCounts(counts.ally) || !validSideCounts(counts.enemy)
+          || !exactKeys(alive, ['ally','enemy'])
+          || !validAlive(alive.ally) || !validAlive(alive.enemy)) {
+        fail('R557 population-root controller/alive counts do not fit its mode',
+          'WPR_V2_POPULATION_ROOT_RECEIPT_INVALID');
+      }
+      if (populationReceipt.sourceRootIdentitySha256 !== sourceRootIdentitySha256
+          || populationReceipt.sourceRootReceiptSha256 !== sourceRootReceiptSha256
+          || populationReceipt.clusterId !== clusterId
+          || populationReceipt.rootGeneratorId !== source.rootGeneratorId
+          || populationReceipt.rootGeneratorVersion !== source.rootGeneratorVersion
+          || populationReceipt.rootGeneratorConfigSha256 !== source.rootGeneratorConfigSha256
+          || populationReceipt.seedManifestSha256 !== source.seedManifestSha256
+          || populationReceipt.seedId !== identity.seedId
+          || populationReceipt.seed !== identity.seed
+          || populationReceipt.splitPartition !== identity.splitPartition
+          || populationReceipt.simulatorVersion !== source.simulatorVersion
+          || populationReceipt.populationId !== populationId
+          || populationReceipt.matchMode !== matchMode
+          || populationReceipt.populationContractSha256 !== expectedContractSha256
+          || populationReceipt.initialStateSha256 !== rowInitialStateSha256) {
+        fail('R557 population-root receipt is not bound to this source root, cell and row snapshot',
+          'WPR_V2_POPULATION_ROOT_RECEIPT_BINDING_MISMATCH');
+      }
+      if (canonicalSha(populationReceipt.controllerCounts) !== canonicalSha(exactContract.controllerCounts)
+          || canonicalSha(populationReceipt.startingAliveCounts) !== canonicalSha(exactContract.startingAliveCounts)) {
+        fail('R557 population controller/alive receipt values differ from the exact validated cell contract',
+          'WPR_V2_POPULATION_ROOT_PROVENANCE_MISMATCH');
+      }
+      let regeneratedPopulation;
+      try {
+        regeneratedPopulation = RootSource.generatePopulationRoot({
+          seedId: identity.seedId,
+          populationContract: { contract: exactContract, sha256: validatedPopulationContract.sha256 }
+        });
+      } catch (_) {
+        fail('R557 population root cannot be regenerated from the pinned source and validated cell contract',
+          'WPR_V2_POPULATION_ROOT_PROVENANCE_MISMATCH');
+      }
+      if (canonicalSha(regeneratedPopulation.populationRootReceipt) !== canonicalSha(populationReceipt)
+          || regeneratedPopulation.initialStateSha256 !== rowInitialStateSha256
+          || regeneratedPopulation.initialActorId !== populationReceipt.initialActorId) {
+        fail('R557 population receipt/descendant does not reproduce from its exact validated cell contract',
+          'WPR_V2_POPULATION_ROOT_PROVENANCE_MISMATCH');
+      }
+      nonempty(populationReceipt.initialActorId, 'R557 population initialActorId');
+      return {
+        sourceRootReceipt: receipt, populationRootReceipt: populationReceipt,
+        sourceRootReceiptSha256, populationRootReceiptSha256
+      };
+    }
+
+    function validateCrossPopulationRootClusterManifestV2(input) {
+      if (!isRecord(input) || input.schema !== V2_ROOT_CLUSTER_MANIFEST_SCHEMA) {
+        fail('V2 cross-population root manifest schema is missing or unsupported', 'WPR_V2_ROOT_MANIFEST_INVALID');
+      }
+      const hasReceipts = Array.isArray(input.cells) && input.cells.some(cell =>
+        Array.isArray(cell?.roots) && cell.roots.some(root =>
+          ['sourceRootReceiptSha256','populationRootReceiptSha256','sourceRootReceipt','populationRootReceipt']
+            .some(key => Object.prototype.hasOwnProperty.call(root || {}, key))));
+      if (!hasReceipts) return validateCrossPopulationRootClusterManifestV2Legacy(input);
+      const source=input.source;
+      const sourceKeys=['simulatorVersion','rootGeneratorId','rootGeneratorVersion','seedManifestSha256',
+        'sourceRootRegistrySha256','rootGeneratorConfigSha256'];
+      if (!isRecord(source) || Object.keys(source).sort().join('|')!==sourceKeys.slice().sort().join('|')) {
+        fail('R557 manifest source identity is incomplete','WPR_V2_ROOT_SOURCE_INVALID');
+      }
+      const normalizedSource={
+        simulatorVersion:nonempty(source.simulatorVersion,'R557 simulatorVersion'),
+        rootGeneratorId:nonempty(source.rootGeneratorId,'R557 rootGeneratorId'),
+        rootGeneratorVersion:nonempty(source.rootGeneratorVersion,'R557 rootGeneratorVersion'),
+        seedManifestSha256:sha(source.seedManifestSha256,'R557 seedManifestSha256'),
+        sourceRootRegistrySha256:sha(source.sourceRootRegistrySha256,'R557 source registry digest'),
+        rootGeneratorConfigSha256:sha(source.rootGeneratorConfigSha256,'R557 generator config digest')
+      };
+      if (!RootSource || !isRecord(RootSource.ROOT_GENERATOR_CONFIG)
+          || normalizedSource.rootGeneratorId !== RootSource.ROOT_GENERATOR_CONFIG.rootGeneratorId
+          || normalizedSource.rootGeneratorVersion !== RootSource.ROOT_GENERATOR_CONFIG.rootGeneratorVersion
+          || normalizedSource.rootGeneratorConfigSha256 !== RootSource.ROOT_GENERATOR_CONFIG_SHA256
+          || normalizedSource.seedManifestSha256 !== RootSource.getSeedManifestSha256()
+          || normalizedSource.simulatorVersion !== RootSource.ROOT_GENERATOR_CONFIG.simulatorVersion) {
+        fail('R557 manifest is not bound to the injected pinned source-root producer',
+          'WPR_V2_ROOT_SOURCE_PINNED_IDENTITY_MISMATCH');
+      }
+      const legacyInput=structuredClone(input), rawCells=new Map();
+      const receiptByRoot=new Map(), seedByRoot=new Map(), seedIds=new Set(), seedValues=new Set(), populationHashes=new Set();
+      for (const rawCell of input.cells || []) {
+        const key=rawCell.populationId+'::'+rawCell.matchMode;
+        if (rawCells.has(key)) fail('R557 matrix repeats a cell','WPR_V2_ROOT_CELL_DUPLICATE');
+        rawCells.set(key,rawCell);
+      }
+      legacyInput.source={...normalizedSource}; delete legacyInput.source.rootGeneratorConfigSha256;
+      for (const cell of legacyInput.cells || []) {
+        if (!isRecord(cell) || !Array.isArray(cell.roots)) fail('R557 matrix cell is malformed','WPR_V2_ROOT_CELL_INVALID');
+        cell.roots=cell.roots.map(raw=>{
+          const allowed=['sourceRootIdentitySha256','clusterId','initialStateSha256','sourceRootReceiptSha256',
+            'populationRootReceiptSha256','sourceRootReceipt','populationRootReceipt'];
+          if (!isRecord(raw) || Object.keys(raw).some(k=>!allowed.includes(k))) fail('R557 root entry shape invalid','WPR_V2_ROOT_ENTRY_INVALID');
+          const receiptKeys=allowed.slice(3),present=receiptKeys.filter(k=>Object.prototype.hasOwnProperty.call(raw,k));
+          if (present.length!==4) fail('R557 producer root requires both full receipts and digests','WPR_V2_ROOT_RECEIPT_SET_INCOMPLETE');
+          const checked=validateR557SourceRootReceipt(raw,normalizedSource,cell.populationId,cell.matchMode,cell.populationContractSha256,cell.populationContract);
+          const identity=sha(raw.sourceRootIdentitySha256,'R557 root identity');
+          const currentReceipt=canonicalSha(checked.sourceRootReceipt),priorReceipt=receiptByRoot.get(identity);
+          if (priorReceipt && priorReceipt!==currentReceipt) fail('R557 source receipt changed across cells','WPR_V2_SOURCE_ROOT_RECEIPT_CROSS_CELL_MISMATCH');
+          receiptByRoot.set(identity,currentReceipt);
+          const seed=checked.sourceRootReceipt.identity,priorSeed=seedByRoot.get(identity);
+          if (priorSeed && (priorSeed.seedId!==seed.seedId || priorSeed.seed!==seed.seed)) fail('R557 source root changed seed identity','WPR_V2_SOURCE_ROOT_SEED_MISMATCH');
+          if (!priorSeed) {
+            if (seedIds.has(seed.seedId) || seedValues.has(seed.seed)) fail('Different roots reuse a frozen seed','WPR_V2_SOURCE_ROOT_SEED_DUPLICATE');
+            seedIds.add(seed.seedId);seedValues.add(seed.seed);seedByRoot.set(identity,{seedId:seed.seedId,seed:seed.seed});
+          }
+          if (populationHashes.has(checked.populationRootReceiptSha256)) fail('R557 population receipt is duplicated','WPR_V2_POPULATION_ROOT_RECEIPT_DUPLICATE');
+          populationHashes.add(checked.populationRootReceiptSha256);
+          return {sourceRootIdentitySha256:raw.sourceRootIdentitySha256,clusterId:raw.clusterId,initialStateSha256:raw.initialStateSha256};
+        });
+      }
+      const firstRoots=legacyInput.cells?.[0]?.roots||[];
+      const oldRegistry=firstRoots.map(root=>({sourceRootIdentitySha256:root.sourceRootIdentitySha256,clusterId:root.clusterId}))
+        .sort((a,b)=>a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+      legacyInput.source.sourceRootRegistrySha256=canonicalSha(oldRegistry);
+      const legacyCore={schema:legacyInput.schema,source:legacyInput.source,populationMatrixSha256:legacyInput.populationMatrixSha256,
+        cells:legacyInput.cells,splitManifest:legacyInput.splitManifest};
+      legacyInput.sha256=canonicalSha(legacyCore);
+      const base=validateCrossPopulationRootClusterManifestV2Legacy(legacyInput);
+      const cells=base.cells.map(cell=>{
+        const rawCell=rawCells.get(cell.populationId+'::'+cell.matchMode);
+        const byId=new Map(rawCell.roots.map(root=>[root.sourceRootIdentitySha256,root]));
+        return {...cell,roots:cell.roots.map(root=>{
+          const raw=byId.get(root.sourceRootIdentitySha256);
+          if (!raw || !raw.sourceRootReceipt || !raw.populationRootReceipt) fail('R557 receipt missing after base validation','WPR_V2_ROOT_RECEIPT_SET_INCOMPLETE');
+          return {...root,sourceRootReceiptSha256:raw.sourceRootReceiptSha256,
+            populationRootReceiptSha256:raw.populationRootReceiptSha256,
+            sourceRootReceipt:raw.sourceRootReceipt,populationRootReceipt:raw.populationRootReceipt};
+        })};
+      });
+      if (receiptByRoot.size!==base.sourceRootCount || populationHashes.size!==cells.reduce((n,c)=>n+c.roots.length,0)) {
+        fail('R557 source/population receipt matrix is incomplete','WPR_V2_ROOT_RECEIPT_MATRIX_INCOMPLETE');
+      }
+      const sourceRegistry=cells[0].roots.map(r=>({sourceRootIdentitySha256:r.sourceRootIdentitySha256,
+        clusterId:r.clusterId,sourceRootReceiptSha256:r.sourceRootReceiptSha256}))
+        .sort((a,b)=>a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+      const sourceRootReceiptRegistrySha256=canonicalSha(sourceRegistry);
+      if (sourceRootReceiptRegistrySha256!==normalizedSource.sourceRootRegistrySha256) {
+        fail('R557 source receipt registry digest mismatch','WPR_V2_SOURCE_ROOT_RECEIPT_REGISTRY_MISMATCH');
+      }
+      const populationRootReceiptRegistry=cells.flatMap(cell=>cell.roots.map(r=>({
+        cellKey:cell.populationId+'::'+cell.matchMode,sourceRootIdentitySha256:r.sourceRootIdentitySha256,
+        populationRootReceiptSha256:r.populationRootReceiptSha256,initialStateSha256:r.initialStateSha256
+      }))).sort((a,b)=>(a.cellKey+'::'+a.sourceRootIdentitySha256).localeCompare(b.cellKey+'::'+b.sourceRootIdentitySha256));
+      const populationRootReceiptRegistrySha256=canonicalSha(populationRootReceiptRegistry);
+      const core={schema:V2_ROOT_CLUSTER_MANIFEST_SCHEMA,source:normalizedSource,
+        populationMatrixSha256:base.populationMatrixSha256,cells,splitManifest:base.splitManifest};
+      const manifestSha256=canonicalSha(core);
+      if (sha(input.sha256,'R557 manifest digest')!==manifestSha256) fail('R557 full manifest digest mismatch','WPR_V2_ROOT_MANIFEST_DIGEST_MISMATCH');
+      const rootsByCell=Object.fromEntries(cells.map(cell=>[cell.populationId+'::'+cell.matchMode,cell.roots]));
+      return deepFreezeRootManifest({...base,source:normalizedSource,manifestSha256,sourceRootRegistrySha256,
+        sourceRootReceiptMode:true,sourceRootReceiptRegistry:sourceRegistry,sourceRootReceiptRegistrySha256,
+        populationRootReceiptRegistry,populationRootReceiptRegistrySha256,cells,rootsByCell});
+    }
+
+    function generateSourceBackedRootMatrixR557({ populationContracts } = {}) {
+      if (!RootSource || typeof RootSource.buildRootClusterManifest !== 'function') {
+        fail('R419 requires the maintained R557 simulator-root source generator', 'WPR_V2_R557_SOURCE_GENERATOR_MISSING');
+      }
+      const bundle = RootSource.buildRootClusterManifest({ populationContracts });
+      const contractsByCell = new Map();
+      for (const descriptor of populationContracts || []) {
+        const validated = validatePopulationDomain(descriptor?.contract);
+        if (validated.sha256 !== descriptor?.sha256) {
+          fail('R557 input population contract differs from its canonical R419 validation result',
+            'WPR_V2_POPULATION_CONTRACT_BODY_MISMATCH');
+        }
+        const key = validated.contract.populationId + '::' + validated.contract.matchMode;
+        if (contractsByCell.has(key)) fail('R557 population-contract matrix repeats a cell', 'WPR_V2_ROOT_CELL_DUPLICATE');
+        contractsByCell.set(key, validated.contract);
+      }
+      const { sha256: ignoredSourceManifestSha, ...sourceManifestCore } = bundle.rootClusterManifest;
+      const cellsWithContracts = sourceManifestCore.cells.map(cell => {
+        const populationContract = contractsByCell.get(cell.populationId + '::' + cell.matchMode);
+        if (!populationContract) fail('R557 population-contract matrix omits a generated cell', 'WPR_V2_ROOT_MATRIX_INCOMPLETE');
+        return { ...cell, populationContract };
+      });
+      const manifestCore = { ...sourceManifestCore, cells: cellsWithContracts };
+      const rootClusterManifest = deepFreezeRootManifest({
+        ...manifestCore, sha256: canonicalSha(manifestCore)
+      });
+      const cellScenarios = Object.fromEntries(Object.entries(bundle.cellScenarios).map(([key, scenarios]) => [
+        key, scenarios.map(scenario => deepFreezeRootManifest({
+          ...scenario, rootClusterManifestSha256: rootClusterManifest.sha256
+        }))
+      ]));
+      const validatedRootClusterManifest = validateCrossPopulationRootClusterManifestV2(rootClusterManifest);
+      if (validatedRootClusterManifest.sourceRootReceiptMode !== true
+          || validatedRootClusterManifest.manifestSha256 !== rootClusterManifest.sha256
+          || validatedRootClusterManifest.sourceRootReceiptRegistrySha256 !== bundle.sourceRootReceiptRegistrySha256
+          || validatedRootClusterManifest.populationRootReceiptRegistrySha256 !== bundle.populationRootReceiptRegistrySha256) {
+        fail('R557 generated matrix does not match its validated six-cell receipt registries',
+          'WPR_V2_R557_GENERATED_MATRIX_VALIDATION_MISMATCH');
+      }
+      return deepFreezeRootManifest({ ...bundle, rootClusterManifest, cellScenarios, validatedRootClusterManifest });
+    }
+
     function validateWprCellRootBindingsV2({
-      rootClusterManifest, populationId, matchMode, rows, splitManifest, populationContractSha256
+      rootClusterManifest, populationId, matchMode, rows, splitManifest, populationContractSha256,
+      requireSourceRootReceipts = false
     } = {}) {
+      if (typeof requireSourceRootReceipts !== 'boolean') fail('requireSourceRootReceipts must be boolean');
       const rootManifest = validateCrossPopulationRootClusterManifestV2(rootClusterManifest);
+      if (requireSourceRootReceipts && rootManifest.sourceRootReceiptMode !== true) {
+        fail('producer-backed WPR cells require R557 receipts', 'WPR_V2_ROOT_RECEIPTS_REQUIRED');
+      }
       const cell = rootManifest.cells.find(item =>
         item.populationId === populationId && item.matchMode === matchMode);
       if (!cell) fail('V2 WPR cell is absent from the cross-population root manifest', 'WPR_V2_ROOT_CELL_MISSING');
@@ -1085,6 +1443,28 @@
         if (row.cluster !== expectedRoot.clusterId) {
           fail('V2 WPR row cluster differs from the stable cross-population source-root mapping', 'WPR_V2_ROOT_CLUSTER_MAPPING_MISMATCH');
         }
+        if (rootManifest.sourceRootReceiptMode === true) {
+          if (row.sourceRootReceiptSha256 !== expectedRoot.sourceRootReceiptSha256
+              || row.populationRootReceiptSha256 !== expectedRoot.populationRootReceiptSha256
+              || !isRecord(row.sourceRootReceipt) || !isRecord(row.populationRootReceipt)
+              || canonicalSha(row.sourceRootReceipt)!==canonicalSha(expectedRoot.sourceRootReceipt)
+              || canonicalSha(row.populationRootReceipt)!==canonicalSha(expectedRoot.populationRootReceipt)
+              || row.seedManifestSha256!==rootManifest.source.seedManifestSha256
+              || row.rootGeneratorId!==rootManifest.source.rootGeneratorId
+              || row.rootGeneratorVersion!==rootManifest.source.rootGeneratorVersion
+              || row.rootGeneratorConfigSha256!==rootManifest.source.rootGeneratorConfigSha256
+              || row.populationId!==populationId || row.matchMode!==matchMode
+              || row.populationContractSha256!==cell.populationContractSha256
+              || row.rootClusterManifestSha256!==rootManifest.manifestSha256
+              || row.rootProvenanceStatus!=='source_generated_r557') {
+            fail('R557 WPR row does not carry its exact source/population receipts','WPR_V2_ROOT_ROW_RECEIPT_MISMATCH');
+          }
+          if (expectedRoot.populationRootReceipt.initialStateSha256!==initialStateSha256
+              || expectedRoot.populationRootReceipt.populationContractSha256!==cell.populationContractSha256
+              || expectedRoot.populationRootReceipt.sourceRootReceiptSha256!==expectedRoot.sourceRootReceipt.sha256) {
+            fail('R557 row snapshot and population receipt differ from cell binding','WPR_V2_ROOT_ROW_RECEIPT_BINDING_MISMATCH');
+          }
+        }
         if (!finalClusters.has(expectedRoot.clusterId)) {
           fail('V2 WPR final-holdout row references a non-final split cluster', 'WPR_V2_ROOT_SPLIT_LEAKAGE');
         }
@@ -1099,7 +1479,7 @@
       if (split.sha256 !== rootManifest.splitManifest.sha256) {
         fail('V2 WPR cell split assignment differs from the shared cross-population split manifest', 'WPR_V2_CROSS_POPULATION_SPLIT_MISMATCH');
       }
-      return deepFreezeRootManifest({
+      const bindingCore = {
         schema: 'veyra.wpr.v2.cell_root_binding.v1',
         populationId,
         matchMode,
@@ -1110,12 +1490,44 @@
         sourceRootCount: rootManifest.sourceRootCount,
         finalTestRootCount: expectedFinalRoots.size,
         finalTestClusterCount: observedClusters.length,
-        rowCount: rows.length
-      });
+        rowCount: rows.length,
+        ...(rootManifest.sourceRootReceiptMode === true ? {
+          sourceRootReceiptRegistrySha256: rootManifest.sourceRootReceiptRegistrySha256,
+          populationRootReceiptRegistrySha256: rootManifest.populationRootReceiptRegistrySha256
+        } : {})
+      };
+      if (rootManifest.sourceRootReceiptMode !== true) {
+        return deepFreezeRootManifest(bindingCore);
+      }
+      const bindingSha256 = canonicalSha(bindingCore);
+      const rowReceipts = rows.map(row => ({
+        sourceRootIdentitySha256: sha(row.sourceRootIdentitySha256, 'R557 row sourceRootIdentitySha256'),
+        sourceRootReceiptSha256: sha(row.sourceRootReceiptSha256, 'R557 row sourceRootReceiptSha256'),
+        populationRootReceiptSha256: sha(row.populationRootReceiptSha256, 'R557 row populationRootReceiptSha256'),
+        initialStateSha256: sha(row.initialStateSha256, 'R557 row initialStateSha256')
+      })).sort((a,b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+      const cellRunReceiptCore = {
+        schema: 'veyra.plan07.wpr_cell_run_receipt.r557.v1',
+        populationId,
+        matchMode,
+        populationContractSha256: cell.populationContractSha256,
+        rootClusterManifestSha256: rootManifest.manifestSha256,
+        cellBindingSha256: bindingSha256,
+        sourceRootReceiptRegistrySha256: rootManifest.sourceRootReceiptRegistrySha256,
+        populationRootReceiptRegistrySha256: rootManifest.populationRootReceiptRegistrySha256,
+        rowReceiptSetSha256: canonicalSha(rowReceipts),
+        rowCount: rowReceipts.length
+      };
+      const cellRunReceipt = { ...cellRunReceiptCore, sha256: canonicalSha(cellRunReceiptCore) };
+      return deepFreezeRootManifest({ ...bindingCore, sha256: bindingSha256, cellRunReceipt });
     }
 
     function validateWprCellEvidenceV2({ populationId, matchMode, rows, splitManifest, rootClusterManifest,
-      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, evaluationManifest } = {}) {
+      supportedClassIds = V2_REQUIRED_CLASS_IDS, artifactHashes, evaluationManifest,
+      requireSourceRootReceipts = true } = {}) {
+      if (requireSourceRootReceipts !== true) {
+        fail('V2 WPR evidence evaluation requires simulator-produced R557 source-root receipts', 'WPR_V2_ROOT_RECEIPTS_REQUIRED');
+      }
       const requiredPopulationIds = new Set([
         'engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine'
       ]);
@@ -1137,6 +1549,17 @@
       const clusters = [...new Set(validatedRows.map(row => row.cluster))].sort();
       const positives = validatedRows.reduce((sum, row) => sum + row.y, 0);
       const negatives = validatedRows.length - positives;
+      // Verify producer provenance before statistical eligibility so an
+      // undersized sample cannot short-circuit the source/cell trust boundary.
+      const rootBinding = validateWprCellRootBindingsV2({
+        rootClusterManifest, populationId, matchMode, rows,
+        splitManifest, populationContractSha256: artifactHashes?.populationContract,
+        requireSourceRootReceipts
+      });
+      const split = validateFinalSplitManifestV2(splitManifest, clusters);
+      if (split.sha256 !== rootBinding.splitManifestSha256) {
+        fail('V2 WPR cell split digest differs from its source-root binding', 'WPR_V2_CROSS_POPULATION_SPLIT_MISMATCH');
+      }
       if (validatedRows.length < V2_WPR_THRESHOLDS.minOutcomes
           || clusters.length < V2_WPR_THRESHOLDS.minClusters
           || positives < V2_WPR_THRESHOLDS.minPositive || negatives < V2_WPR_THRESHOLDS.minNegative) {
@@ -1150,14 +1573,6 @@
             && classClusters.size >= V2_WPR_THRESHOLDS.minPerClassClusters };
       });
       if (classEvidence.some(row => !row.pass)) fail('V2 WPR cell misses at least one per-class outcome or root-cluster floor', 'WPR_V2_CLASS_SAMPLE_FLOOR_NOT_MET');
-      const rootBinding = validateWprCellRootBindingsV2({
-        rootClusterManifest, populationId, matchMode, rows,
-        splitManifest, populationContractSha256: artifactHashes?.populationContract
-      });
-      const split = validateFinalSplitManifestV2(splitManifest, clusters);
-      if (split.sha256 !== rootBinding.splitManifestSha256) {
-        fail('V2 WPR cell split digest differs from its source-root binding', 'WPR_V2_CROSS_POPULATION_SPLIT_MISMATCH');
-      }
       for (const key of V2_REQUIRED_ARTIFACT_HASHES) {
         if (!isRecord(artifactHashes) || !isV2Sha256(artifactHashes[key])) {
           fail(`V2 WPR artifact hash ${key} is missing or invalid`, 'WPR_V2_ARTIFACT_HASH_MISSING');
@@ -1462,6 +1877,7 @@
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       validateCrossPopulationRootClusterManifestV2,
+      generateSourceBackedRootMatrixR557,
       validateWprCellRootBindingsV2,
       validateWprCellEvidenceV2,
       subgroupManifestSha256V2,
@@ -1471,5 +1887,9 @@
       qualifyWprMatrixV2
     });
   };
-    module.exports = createWprPopulationGate(__require("training/pipeline/engine_selfplay_learning.js"), __require("training/pipeline/engine_learning_pipeline.js"));
+    module.exports = createWprPopulationGate(
+      __require("training/pipeline/engine_selfplay_learning.js"),
+      __require("training/pipeline/engine_learning_pipeline.js"),
+      __require("training/pipeline/engine_simulator_root_source_r557.js")
+    );
   

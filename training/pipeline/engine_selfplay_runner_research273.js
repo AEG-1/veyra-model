@@ -9,6 +9,7 @@ const crypto = __nativeRequire("crypto");
 const Counterfactual = __require("src/strategy/strategic_counterfactual_runner_research173.js");
 const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
+const RootSource = __require("training/pipeline/engine_simulator_root_source_r557.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 
 const clone = value => structuredClone(value);
@@ -182,6 +183,7 @@ function actionSetDisposition(rootActionSet) {
 function scenarioIdentitySha256(scenario) {
   if (!scenario || typeof scenario !== 'object' || Array.isArray(scenario)) throw new TypeError('scenario is required for scenario identity');
   if (!Array.isArray(scenario.initialState) || !Array.isArray(scenario.initiativeOrder)) throw new TypeError('scenario identity requires initialState and initiativeOrder');
+  const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
   return sha256({
     scenarioId: requireText(scenario.scenarioId, 'scenario.scenarioId'),
     initialState: scenario.initialState,
@@ -189,7 +191,13 @@ function scenarioIdentitySha256(scenario) {
     initiativeOrder: scenario.initiativeOrder.map(String),
     randomSeed: scenario.randomSeed,
     syntheticOnly: scenario.syntheticOnly,
-    sourceEvidenceSha256: scenario.syntheticOnly === true ? null : String(scenario.sourceEvidenceSha256 || '').toLowerCase()
+    sourceEvidenceSha256: scenario.syntheticOnly === true ? null : String(scenario.sourceEvidenceSha256 || '').toLowerCase(),
+    rootProvenance: rootReceiptBindings ? {
+      sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
+      sourceRootReceiptSha256: rootReceiptBindings.sourceRootReceiptSha256,
+      populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
+      rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256
+    } : { status: 'unverified_legacy_caller_scenario' }
   });
 }
 function swapScenarioSides(scenario) {
@@ -240,6 +248,7 @@ function terminalResult(match, policyASeat, policyBSeat, initialStateSha256, sce
   };
 }
 function buildRollouts({ policy, policySeat, match, initialState, scenario, rolloutFeatureProvider, pairId }) {
+  const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
     throw new Error('WPR rollout initial-state snapshot does not match the simulator match root');
@@ -285,7 +294,26 @@ function buildRollouts({ policy, policySeat, match, initialState, scenario, roll
       policyVersion: policy.version,
       policyId: policy.id,
       policyConfigSha256: policy.configSha256,
-      initialStateCluster: String(scenario.initialStateCluster || scenario.scenarioId),
+      initialStateCluster: rootReceiptBindings
+        ? rootReceiptBindings.clusterId : String(scenario.initialStateCluster || scenario.scenarioId),
+      cluster: rootReceiptBindings
+        ? rootReceiptBindings.clusterId : String(scenario.initialStateCluster || scenario.scenarioId),
+      ...(rootReceiptBindings ? {
+        sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
+        sourceRootReceipt: structuredClone(scenario.sourceRootReceipt),
+        sourceRootReceiptSha256: rootReceiptBindings.sourceRootReceiptSha256,
+        populationRootReceipt: structuredClone(scenario.populationRootReceipt),
+        populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
+        seedManifestSha256: rootReceiptBindings.seedManifestSha256,
+        rootGeneratorId: rootReceiptBindings.rootGeneratorId,
+        rootGeneratorVersion: rootReceiptBindings.rootGeneratorVersion,
+        rootGeneratorConfigSha256: rootReceiptBindings.rootGeneratorConfigSha256,
+        populationId: rootReceiptBindings.populationId,
+        matchMode: rootReceiptBindings.matchMode,
+        populationContractSha256: rootReceiptBindings.populationContractSha256,
+        rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256,
+        rootProvenanceStatus: 'source_generated_r557'
+      } : { rootProvenanceStatus: 'unverified_legacy_caller_scenario' }),
       stateFeaturesSha256: Learning.digest(features),
       decisionStateSha256: snapshot.stateSha256,
       decisionPly: snapshot.ply,
@@ -354,6 +382,7 @@ function runSeatSwappedSelfPlayPair({
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required');
   if (rolloutFeatureProvider != null && typeof rolloutFeatureProvider !== 'function') throw new TypeError('rolloutFeatureProvider must be a function');
   requireText(scenario.initialStateCluster, 'scenario.initialStateCluster');
+  const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
   const initialStateSha256 = Counterfactual.hashJson(scenario.initialState);
   const scenarioSha256 = scenarioIdentitySha256(scenario);
   const simulatorConfigSha256 = sha256({
@@ -379,6 +408,12 @@ function runSeatSwappedSelfPlayPair({
   // the policy-to-side assignment changes. Flipping unit.side as well would
   // double-swap the roster and preserve policy A's original initiative seat.
   const swappedScenario = clone(scenario);
+  const swappedReceiptBindings = RootSource.getWprRootReceiptBindings(swappedScenario, swappedScenario.initialState);
+  if ((rootReceiptBindings === null) !== (swappedReceiptBindings === null)
+      || (rootReceiptBindings && (rootReceiptBindings.sourceRootReceiptSha256 !== swappedReceiptBindings.sourceRootReceiptSha256
+        || rootReceiptBindings.populationRootReceiptSha256 !== swappedReceiptBindings.populationRootReceiptSha256))) {
+    throw new Error('seat-swapped R273 scenario changed its immutable source/population root receipts');
+  }
   let first;
   let second;
   try {
@@ -427,6 +462,12 @@ function runSeatSwappedSelfPlayPair({
     scenarioSha256,
     simulatorConfigSha256,
     seed: scenario.randomSeed,
+    ...(rootReceiptBindings ? {
+      sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
+      sourceRootReceiptSha256: rootReceiptBindings.sourceRootReceiptSha256,
+      populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
+      rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256
+    } : { rootProvenanceStatus: 'unverified_legacy_caller_scenario' }),
     pairId
   };
   const rollouts = [];
@@ -877,6 +918,7 @@ module.exports = {
   runRoundRobinSelfPlayTournament,
   generateActionValueRows,
   scenarioIdentitySha256,
+  buildRollouts,
   createTrainedPolicyRuntime
 };
 
