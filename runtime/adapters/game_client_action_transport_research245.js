@@ -24,6 +24,109 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
+const REQUEST_TIMEOUT_MIN_MS = 1;
+const REQUEST_TIMEOUT_MAX_MS = 120000;
+const REQUEST_TIMEOUT_DEFAULT_MS = 15000;
+const REQUEST_TIMEOUT_ERROR_CODE = 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT';
+const REQUEST_TIMEOUT_KINDS = new Set([
+  'battle_state_get',
+  'csrf_page_get',
+  'action_post'
+]);
+const REQUEST_DEADLINE_ERRORS_BY_SIGNAL = new WeakMap();
+
+function requestDeadlineTimeoutForSignalResearch245(signal) {
+  return signal && (typeof signal === 'object' || typeof signal === 'function')
+    ? REQUEST_DEADLINE_ERRORS_BY_SIGNAL.get(signal) || null
+    : null;
+}
+
+function throwIfRequestDeadlineExpiredResearch245(signal) {
+  const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+  if (timeoutError) throw timeoutError;
+}
+
+/**
+ * Bound one complete transport operation, including response-body consumption.
+ * Aborting is best-effort; the promise race also releases the poller when an
+ * injected fetch/body reader ignores AbortSignal. These are network deadlines,
+ * not game-turn timers or AI-defense detection.
+ */
+async function runWithRequestDeadlineResearch245(requestKind, operation, {
+  timeoutMs = REQUEST_TIMEOUT_DEFAULT_MS,
+  setTimeoutImpl = globalThis.setTimeout,
+  clearTimeoutImpl = globalThis.clearTimeout,
+  AbortControllerImpl = globalThis.AbortController,
+  requestSent = false
+} = {}) {
+  if (!REQUEST_TIMEOUT_KINDS.has(requestKind)) {
+    fail('GAME_CLIENT_ACTION_REQUEST_KIND_INVALID', 'requestKind must be one of the maintained R245 transport request kinds');
+  }
+  if (typeof operation !== 'function') {
+    fail('GAME_CLIENT_ACTION_REQUEST_OPERATION_REQUIRED', 'request operation must be a function');
+  }
+  if (!Number.isSafeInteger(timeoutMs)
+      || timeoutMs < REQUEST_TIMEOUT_MIN_MS
+      || timeoutMs > REQUEST_TIMEOUT_MAX_MS) {
+    fail('GAME_CLIENT_ACTION_REQUEST_TIMEOUT_INVALID',
+      'request timeout must be an integer from 1 through 120000 milliseconds', { timeoutMs });
+  }
+  if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
+    fail('GAME_CLIENT_ACTION_REQUEST_TIMER_REQUIRED', 'request deadline requires timeout and clear-timeout functions');
+  }
+  if (typeof AbortControllerImpl !== 'function') {
+    fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_REQUIRED', 'request deadline requires AbortController support');
+  }
+
+  const controller = new AbortControllerImpl();
+  if (!controller || !controller.signal
+      || (typeof controller.signal !== 'object' && typeof controller.signal !== 'function')
+      || typeof controller.abort !== 'function') {
+    fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_INVALID', 'AbortController must expose an object signal and abort()');
+  }
+
+  let timerId;
+  let timerCreated = false;
+  const timeoutPromise = new Promise((resolve, reject) => {
+    timerId = setTimeoutImpl(() => {
+      const error = new Error(requestKind + ' exceeded its ' + timeoutMs + ' ms transport request deadline');
+      error.name = 'TimeoutError';
+      error.code = REQUEST_TIMEOUT_ERROR_CODE;
+      error.requestKind = requestKind;
+      error.timeoutMs = timeoutMs;
+      try {
+        error.requestSent = typeof requestSent === 'function'
+          ? requestSent() === true : requestSent === true;
+      } catch (_) {
+        error.requestSent = false;
+      }
+      REQUEST_DEADLINE_ERRORS_BY_SIGNAL.set(controller.signal, error);
+      try { controller.abort(error); } catch (_) { /* promise race still enforces the deadline */ }
+      reject(error);
+    }, timeoutMs);
+    timerCreated = true;
+  });
+
+  const operationPromise = Promise.resolve().then(() => {
+    const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
+    if (timeoutError) throw timeoutError;
+    return operation(controller.signal);
+  }).catch(error => {
+    const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
+    if (timeoutError) throw timeoutError;
+    throw error;
+  });
+
+  try {
+    return await Promise.race([operationPromise, timeoutPromise]);
+  } finally {
+    if (timerCreated) {
+      timerCreated = false;
+      try { clearTimeoutImpl(timerId); } catch (_) { /* do not mask the request result */ }
+    }
+  }
+}
+
 // R408: transport-level production lock.  The source-admission registry is
 // intentionally empty and the current-viewer/legal-action/model/reconciliation
 // qualification chain is not complete.  This is enforced at the POST boundary,
@@ -496,69 +599,107 @@ function createGameClientActionTransportResearch245({
   cryptoImpl = globalThis.crypto,
   URLSearchParamsCtor = globalThis.URLSearchParams,
   endpoints = {},
-  csrfProvider = null
+  csrfProvider = null,
+  requestTimeoutMs = REQUEST_TIMEOUT_DEFAULT_MS,
+  requestTimeoutSetTimeoutImpl = globalThis.setTimeout,
+  requestTimeoutClearTimeoutImpl = globalThis.clearTimeout,
+  AbortControllerImpl = globalThis.AbortController
 } = {}) {
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
   if (typeof URLSearchParamsCtor !== 'function') throw new TypeError('URLSearchParamsCtor must be a constructor');
+  if (!Number.isSafeInteger(requestTimeoutMs)
+      || requestTimeoutMs < REQUEST_TIMEOUT_MIN_MS
+      || requestTimeoutMs > REQUEST_TIMEOUT_MAX_MS) {
+    fail('GAME_CLIENT_ACTION_REQUEST_TIMEOUT_INVALID',
+      'request timeout must be an integer from 1 through 120000 milliseconds', { timeoutMs: requestTimeoutMs });
+  }
+  if (typeof requestTimeoutSetTimeoutImpl !== 'function'
+      || typeof requestTimeoutClearTimeoutImpl !== 'function') {
+    fail('GAME_CLIENT_ACTION_REQUEST_TIMER_REQUIRED', 'request deadline requires timeout and clear-timeout functions');
+  }
+  if (typeof AbortControllerImpl !== 'function') {
+    fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_REQUIRED', 'request deadline requires AbortController support');
+  }
+  const requestDeadlineOptions = {
+    timeoutMs: requestTimeoutMs,
+    setTimeoutImpl: requestTimeoutSetTimeoutImpl,
+    clearTimeoutImpl: requestTimeoutClearTimeoutImpl,
+    AbortControllerImpl
+  };
   const api = { ...DEFAULT_ENDPOINTS, ...endpoints };
   const csrfByMatch = new Map();
   const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
   const killSwitch = ProductionControlsR459.createKillSwitchR459();
 
   async function readBattleState(matchId, sinceLogId = 0) {
-    const response = await fetchImpl(`${api.state}?match_id=${encodeURIComponent(matchId)}&since_log_id=${encodeURIComponent(sinceLogId)}&fresh=1`, {
-      method: 'GET', credentials: 'same-origin', cache: 'no-store',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    });
-    if (!response || !response.ok) {
-      fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
-        matchId: String(matchId), sinceLogId, status: response ? response.status : null
+    return runWithRequestDeadlineResearch245('battle_state_get', async signal => {
+      const response = await fetchImpl(api.state + '?match_id=' + encodeURIComponent(matchId)
+        + '&since_log_id=' + encodeURIComponent(sinceLogId) + '&fresh=1', {
+        method: 'GET', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        signal
       });
-    }
-    let data;
-    try { data = await response.json(); }
-    catch (cause) {
-      fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
-        matchId: String(matchId), sinceLogId, cause: cause?.message || String(cause)
-      });
-    }
-    if (!data || data.ok !== true || !data.match) {
-      fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle-state response did not contain ok:true and match', {
-        matchId: String(matchId), sinceLogId, error: data?.error ?? null
-      });
-    }
-    resolveGameClientResponseMatchIdentityResearch250(data, matchId);
-    return data;
+      throwIfRequestDeadlineExpiredResearch245(signal);
+      if (!response || !response.ok) {
+        fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
+          matchId: String(matchId), sinceLogId, status: response ? response.status : null
+        });
+      }
+      let data;
+      try {
+        data = await response.json();
+        throwIfRequestDeadlineExpiredResearch245(signal);
+      } catch (cause) {
+        const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+        if (timeoutError) throw timeoutError;
+        fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
+          matchId: String(matchId), sinceLogId, cause: cause?.message || String(cause)
+        });
+      }
+      if (!data || data.ok !== true || !data.match) {
+        fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle-state response did not contain ok:true and match', {
+          matchId: String(matchId), sinceLogId, error: data?.error ?? null
+        });
+      }
+      resolveGameClientResponseMatchIdentityResearch250(data, matchId);
+      return data;
+    }, requestDeadlineOptions);
   }
 
   async function readCsrf(matchId) {
-    const matchKey = String(matchId);
-    if (csrfByMatch.has(matchKey)) return csrfByMatch.get(matchKey);
-    if (typeof csrfProvider === 'function') {
-      const supplied = await csrfProvider({ matchId: matchKey });
-      if (supplied != null && String(supplied).trim()) {
-        const token = String(supplied).trim();
-        csrfByMatch.set(matchKey, token);
-        return token;
+    return runWithRequestDeadlineResearch245('csrf_page_get', async signal => {
+      const matchKey = String(matchId);
+      if (csrfByMatch.has(matchKey)) return csrfByMatch.get(matchKey);
+      if (typeof csrfProvider === 'function') {
+        const supplied = await csrfProvider({ matchId: matchKey, signal });
+        throwIfRequestDeadlineExpiredResearch245(signal);
+        if (supplied != null && String(supplied).trim()) {
+          const token = String(supplied).trim();
+          csrfByMatch.set(matchKey, token);
+          return token;
+        }
       }
-    }
-    // The legacy page exposes the same per-match token as a page-global.
-    // In a browser `globalThis` is the page window; tests inject csrfProvider.
-    if (typeof globalThis.PVP_ACTION_CSRF === 'string' && /^[0-9a-f]+$/i.test(globalThis.PVP_ACTION_CSRF)) {
-      csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
-      return globalThis.PVP_ACTION_CSRF;
-    }
-    const response = await fetchImpl(`${api.page}?match_id=${encodeURIComponent(matchId)}`, {
-      credentials: 'same-origin', cache: 'no-store'
-    });
-    if (!response || !response.ok) {
-      fail('GAME_CLIENT_ACTION_CSRF_PAGE_FETCH_FAILED', 'could not fetch battle page to read its per-match CSRF token', {
-        matchId: String(matchId), status: response ? response.status : null
+      // The legacy page exposes the same per-match token as a page-global.
+      // In a browser `globalThis` is the page window; tests inject csrfProvider.
+      if (typeof globalThis.PVP_ACTION_CSRF === 'string' && /^[0-9a-f]+$/i.test(globalThis.PVP_ACTION_CSRF)) {
+        csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
+        return globalThis.PVP_ACTION_CSRF;
+      }
+      const response = await fetchImpl(api.page + '?match_id=' + encodeURIComponent(matchId), {
+        credentials: 'same-origin', cache: 'no-store', signal
       });
-    }
-    const token = parseCsrfToken(await response.text());
-    csrfByMatch.set(matchKey, token);
-    return token;
+      throwIfRequestDeadlineExpiredResearch245(signal);
+      if (!response || !response.ok) {
+        fail('GAME_CLIENT_ACTION_CSRF_PAGE_FETCH_FAILED', 'could not fetch battle page to read its per-match CSRF token', {
+          matchId: String(matchId), status: response ? response.status : null
+        });
+      }
+      const html = await response.text();
+      throwIfRequestDeadlineExpiredResearch245(signal);
+      const token = parseCsrfToken(html);
+      csrfByMatch.set(matchKey, token);
+      return token;
+    }, requestDeadlineOptions);
   }
 
   async function submit({ payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
@@ -602,27 +743,38 @@ function createGameClientActionTransportResearch245({
         csrf_token: csrfToken,
         expected_turn: request.expectedTurn
       });
-      sent = true;
-      const response = await fetchImpl(api.action, {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          'X-Requested-With': 'XMLHttpRequest'
-        },
-        body
-      });
-      let data;
-      try {
-        data = await response.json();
-      } catch (cause) {
-        submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
-        fail('GAME_CLIENT_ACTION_RESPONSE_UNREADABLE', 'action response was not readable JSON; a fresh state is required before retrying', {
-          matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null,
-          cause: cause && cause.message ? cause.message : String(cause)
+      const actionResponse = await runWithRequestDeadlineResearch245('action_post', async signal => {
+        // From this point the request may have reached the server. A timeout is
+        // therefore an unknown outcome, never permission to replay the POST.
+        sent = true;
+        const response = await fetchImpl(api.action, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body,
+          signal
         });
-      }
+        throwIfRequestDeadlineExpiredResearch245(signal);
+        let data;
+        try {
+          data = await response.json();
+          throwIfRequestDeadlineExpiredResearch245(signal);
+        } catch (cause) {
+          const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+          if (timeoutError) throw timeoutError;
+          submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
+          fail('GAME_CLIENT_ACTION_RESPONSE_UNREADABLE', 'action response was not readable JSON; a fresh state is required before retrying', {
+            matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null,
+            cause: cause && cause.message ? cause.message : String(cause)
+          });
+        }
+        return { response, data };
+      }, { ...requestDeadlineOptions, requestSent: () => sent });
+      const { response, data } = actionResponse;
       const responseClassification = ProductionControlsR459.classifyActionResponseR459({
         httpOk: Boolean(response && response.ok), data
       });
@@ -1304,6 +1456,10 @@ function createGameClientAutoPlayerResearch245({
 
 module.exports = {
   DEFAULT_ENDPOINTS,
+  REQUEST_TIMEOUT_DEFAULT_MS,
+  REQUEST_TIMEOUT_MIN_MS,
+  REQUEST_TIMEOUT_MAX_MS,
+  runWithRequestDeadlineResearch245,
   PRODUCTION_SUBMISSION_RELEASE_LOCK,
   currentManualTurn,
   resolveGameClientResponseMatchIdentityResearch250,

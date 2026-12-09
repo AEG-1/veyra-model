@@ -113,7 +113,8 @@ export function createSameOriginStateFetch({
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'manual',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        signal: init.signal
       });
     } catch (cause) {
       const error = responseFailure('VEYRA_BROWSER_STATE_FETCH_FAILED', 'same-origin state read failed');

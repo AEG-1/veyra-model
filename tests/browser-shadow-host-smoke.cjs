@@ -60,6 +60,14 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
   assert.equal(fetchRequests.length,0,'blocked requests never reach the underlying fetch');
 
+  const cancellationSignal = { aborted: false };
+  await guardedFetch(stateUrl.href, { method: 'GET', signal: cancellationSignal });
+  assert.strictEqual(fetchRequests[0].options.signal, cancellationSignal,
+    'the same-origin GET wrapper must forward R245 cancellation to the underlying fetch');
+  assert.equal(fetchRequests[0].options.method, 'GET',
+    'forwarding cancellation must retain the strict GET-only boundary');
+  assert.equal(fetchRequests[0].options.credentials, 'same-origin');
+
   const redirectFetch = createSameOriginStateFetch({
     pageHref,matchId:7001,URLCtor:URL,
     fetchImpl:async url=>({ok:false,status:0,redirected:true,type:'opaqueredirect',url})
@@ -68,7 +76,10 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
-  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams,structuredClone});
+  const browserContext = vm.createContext({
+    TextEncoder, URL, URLSearchParams, structuredClone, AbortController,
+    setTimeout, clearTimeout
+  });
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
