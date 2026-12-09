@@ -72,8 +72,15 @@ function validatePinnedSeedManifest(input=SeedManifest) {
   if (!Array.isArray(input.seeds)) manifestMismatches.push('seeds-not-array');
   else if (input.seeds.length !== 32) manifestMismatches.push('seed-count:' + input.seeds.length);
   if (manifestMismatches.length) {
-    fail('R557 pinned seed manifest mismatch: ' + manifestMismatches.join(','),
-      'R557_SEED_MANIFEST_INVALID');
+    fail('R557 pinned seed manifest mismatch: ' + manifestMismatches.join(',') + '; loaded=' + JSON.stringify({
+      rootGeneratorId: input.rootGeneratorId,
+      rootGeneratorVersion: input.rootGeneratorVersion,
+      simulatorVersion: input.simulatorVersion,
+      counterfactualSimulatorVersion: Counterfactual?.SIMULATION_VERSION,
+      seedProtocol: input.seedProtocol,
+      splitProtocol: input.splitProtocol,
+      seedCount: Array.isArray(input.seeds) ? input.seeds.length : null
+    }), 'R557_SEED_MANIFEST_INVALID');
   }
   const ids=new Set(), values=new Set(), counts=Object.fromEntries(SPLITS.map(split=>[split,0]));
   for (const [index,row] of input.seeds.entries()) {
