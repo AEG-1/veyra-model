@@ -468,7 +468,16 @@ export function createVeyraBrowserShadowHost({
       const transport = {
         readBattleState: async (...args) => {
           enforceCurrentPageContext();
-          const payload = await baseTransport.readBattleState(...args);
+          let payload;
+          try {
+            payload = await baseTransport.readBattleState(...args);
+          } catch (error) {
+            // A failed/rejected state request can otherwise be retried by the
+            // poller. Recheck the page before propagating that failure so a
+            // route change also stops the retry loop.
+            enforceCurrentPageContext();
+            throw error;
+          }
           // Discard responses fetched during SPA navigation before they can be
           // reconciled or reach the Engine. Page identity is independent of the
           // response's own match identifier and must still match the explicit
