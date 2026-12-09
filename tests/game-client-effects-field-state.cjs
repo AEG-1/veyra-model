@@ -6,6 +6,10 @@ const {
   normalizeGameClientBattleState
 } = require('../runtime/adapters/game_client_state_adapter_research244.js');
 
+const {
+  applyCritCurse
+} = require('../src/core/effects.js');
+
 function battlePayload(effects, { present = true } = {}) {
   const ally = {
     key: 'ally:1',
@@ -233,5 +237,104 @@ assert.throws(
   () => normalize(battlePayload([null])),
   error => error && error.code === 'GAME_CLIENT_STATE_OBJECT_MISSING'
 );
+
+
+function makeCritCurseTarget() {
+  return {
+    id: 'curse-target',
+    hp: 73,
+    alive: true,
+    effects: [{ key: 'preexisting', multiplier: 0.9, turns: 2, source: 'fixture' }],
+    metadata: { nested: { unchanged: true }, tags: ['keep'] }
+  };
+}
+
+function assertInvalidCritCurseOptions(options, label) {
+  const target = makeCritCurseTarget();
+  const before = structuredClone(target);
+  assert.throws(() => applyCritCurse(target, options), TypeError, label);
+  assert.deepStrictEqual(target, before, label + ' must not mutate the target');
+}
+
+// Defaults apply only to absent penalty properties, preserving the original result contract.
+{
+  const target = makeCritCurseTarget();
+  const result = applyCritCurse(target);
+  assert.deepStrictEqual(result, {
+    applied: true, chancePenalty: 0.30, damagePenalty: 0.60, turns: 1, source: 'Varkhoryn'
+  });
+  assert.deepStrictEqual(target.effects.slice(-2), [
+    { key: 'crit_chance_add', multiplier: -0.30, turns: 1, source: 'Varkhoryn', applierId: null },
+    { key: 'crit_damage_add', multiplier: -0.60, turns: 1, source: 'Varkhoryn', applierId: null }
+  ]);
+}
+
+// Actual numeric zero and finite nonnegative numeric values remain valid.
+{
+  const target = makeCritCurseTarget();
+  const result = applyCritCurse(target, { chancePenalty: 0, damagePenalty: 0 });
+  assert.equal(result.chancePenalty, 0);
+  assert.equal(result.damagePenalty, 0);
+  assert.ok(Object.is(target.effects.at(-2).multiplier, -0));
+  assert.ok(Object.is(target.effects.at(-1).multiplier, -0));
+}
+{
+  const target = makeCritCurseTarget();
+  const result = applyCritCurse(target, {
+    chancePenalty: 1, damagePenalty: 1.75, turns: 3, source: 'synthetic-source'
+  });
+  assert.deepStrictEqual(result, {
+    applied: true, chancePenalty: 1, damagePenalty: 1.75, turns: 3, source: 'synthetic-source'
+  });
+}
+
+// Invalid, coercible and non-finite chance values are rejected before either effect is appended.
+for (const [label, value] of [
+  ['boolean true', true], ['boolean false', false], ['numeric string', '0.3'],
+  ['empty string', ''], ['null', null], ['own undefined', undefined],
+  ['NaN', NaN], ['positive infinity', Infinity], ['negative infinity', -Infinity],
+  ['negative', -0.01], ['above one', 1.01], ['object', { value: 0.3 }]
+]) {
+  assertInvalidCritCurseOptions({ chancePenalty: value }, 'chancePenalty ' + label);
+}
+
+// Damage penalty is finite/nonnegative but intentionally has no new upper bound.
+for (const [label, value] of [
+  ['boolean true', true], ['boolean false', false], ['numeric string', '0.6'],
+  ['empty string', ''], ['null', null], ['own undefined', undefined],
+  ['NaN', NaN], ['positive infinity', Infinity], ['negative infinity', -Infinity],
+  ['negative', -0.01], ['object', { value: 0.6 }]
+]) {
+  assertInvalidCritCurseOptions({ damagePenalty: value }, 'damagePenalty ' + label);
+}
+
+// An inherited penalty is not treated as an absent property/default.
+{
+  const options = Object.assign(Object.create({ chancePenalty: 0.25 }), { damagePenalty: 0.4 });
+  assertInvalidCritCurseOptions(options, 'inherited chancePenalty');
+}
+{
+  const options = Object.assign(Object.create({ damagePenalty: 0.4 }), { chancePenalty: 0.25 });
+  assertInvalidCritCurseOptions(options, 'inherited damagePenalty');
+}
+
+// Accessor properties are rejected by descriptor inspection; their getters never execute.
+for (const key of ['chancePenalty', 'damagePenalty']) {
+  let getterCalls = 0;
+  const options = { [key === 'chancePenalty' ? 'damagePenalty' : 'chancePenalty']: 0.2 };
+  Object.defineProperty(options, key, {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return 0.2; }
+  });
+  assertInvalidCritCurseOptions(options, 'accessor ' + key);
+  assert.equal(getterCalls, 0, key + ' getter must not execute');
+}
+
+// Invalid duration is also rejected before the first modifier changes the target.
+for (const turns of [0, -1, 1.5, NaN, Infinity, '2']) {
+  assertInvalidCritCurseOptions({ chancePenalty: 0.2, damagePenalty: 0.4, turns },
+    'invalid turns ' + String(turns));
+}
 
 console.log('R244 effects field-state preservation passed');
