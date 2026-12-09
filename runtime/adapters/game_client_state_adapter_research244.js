@@ -766,6 +766,10 @@ function buildGameClientNativeEngineInputResearch244({
         id: nativeId,
         side,
         alive: unit.alive,
+        // The Engine's effects array is its simulator-owned modifier/clock ledger.
+        // Client roster effects remain in the normalized observation projection;
+        // their ownership and expiry semantics are not mapped into this contract.
+        effects: [],
         sourceFieldStates,
         effectsFieldPresent: unit.effectsFieldPresent === true,
         effectsFieldState: unit.effectsFieldState || 'unknown'
@@ -784,7 +788,6 @@ function buildGameClientNativeEngineInputResearch244({
         else if (state === 'undefined') nativeUnit[nativeField] = undefined;
         else nativeUnit[nativeField] = unit[normalizedField];
       }
-      if (unit.effectsFieldPresent === true) nativeUnit.effects = unit.effects;
 
       // Match R245's established page-class comparison exactly. Do not use
       // any other page label or an inferred profile as class evidence.
