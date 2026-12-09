@@ -1067,6 +1067,35 @@ try {
   assert.deepEqual(r369TrainingCallback(observation), publicFeatures);
   assert.deepEqual(r369EvaluationCallback(observation), publicFeatures);
 
+  const r369TrainingRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: r369TrainingCallback,
+    rolloutFeatureProviderIdentity: r369ProviderBinding.identity,
+    rolloutFeatureProviderIdentitySha256: r369ProviderBinding.identitySha256,
+    pairId: 'synthetic-r369-training-provider-binding'
+  });
+  const r369EvaluationRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: r369EvaluationCallback,
+    rolloutFeatureProviderIdentity: r369ProviderBinding.identity,
+    rolloutFeatureProviderIdentitySha256: r369ProviderBinding.identitySha256,
+    pairId: 'synthetic-r369-heldout-provider-binding'
+  });
+  for (const rows of [r369TrainingRows, r369EvaluationRows]) {
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].features, publicFeatures);
+    assert.equal(rows[0].rolloutFeatureProviderIdentitySha256, r369ProviderBinding.identitySha256);
+    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  }
+
   assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
     provider: observationInput => PublicStateWinFeatures.buildPublicStateWinFeatures(observationInput),
     providerId: providerIdentity.id,
