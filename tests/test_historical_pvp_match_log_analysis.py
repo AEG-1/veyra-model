@@ -21,6 +21,7 @@ from scripts.historical_pvp_corpus.summarize_counter_splash_cooccurrence import 
     summarize_raw_snapshots,
     summarize_standalone_logs,
 )
+from scripts.historical_pvp_corpus.summarize_raw_misc_schema import _MALFORMED_JSON_VALUE
 
 
 class MatchLogAnalysisTests(unittest.TestCase):
@@ -406,6 +407,53 @@ class CounterSplashCooccurrenceTests(unittest.TestCase):
             "private-log-id", "private-log-id-2", "1000001", "1000002", "1000003"
         ):
             self.assertNotIn(sentinel, encoded)
+
+    def test_nonfinite_json_number_is_a_separate_malformed_value_state(self):
+        report = summarize_standalone_logs([
+            {"d": {"details": {"formula": {
+                "balanced_damage_base": _MALFORMED_JSON_VALUE,
+                "counter_multiplier": 0,
+            }}}},
+        ], expected_rows=1)
+        states = report["field_state_counts"]
+        self.assertEqual(states["balanced_damage_base"]["state_counts"], {
+            "malformed_nonfinite_number": 1
+        })
+        self.assertEqual(states["counter_multiplier"]["state_counts"], {
+            "number_zero": 1
+        })
+        self.assertEqual(report["presence_signature_counts"], [{
+            "present_fields": ["balanced_damage_base", "counter_multiplier"],
+            "observations": 1,
+        }])
+
+    def test_repeated_event_mask_counts_once_per_parent_but_each_event_once(self):
+        formula = {
+            "balanced_damage_base": 10,
+            "counter_multiplier": 2,
+            "splash_damage_base": 8,
+            "splash_damage_input": 3,
+            "splash_ratio": 0.1,
+        }
+        parent = {"d": {"state": {"new_logs": [
+            {"details": {"formula": formula}},
+            {"details": {"formula": formula}},
+            {"details": {"formula": {"splash_ratio": 0.1}}},
+        ]}}}
+        report = summarize_raw_snapshots([parent], expected_rows=1)
+        events = report["event_formula_observations"]
+        self.assertEqual(events["observation_denominator"], 3)
+        self.assertEqual(self._presence_map(events["presence_signature_counts"]), {
+            tuple(FORMULA_FIELDS): 2,
+            ("splash_ratio",): 1,
+        })
+        self.assertEqual(self._presence_map(report["parent_presence_signature_counts_nonexclusive"]), {
+            tuple(FORMULA_FIELDS): 1,
+            ("splash_ratio",): 1,
+        })
+        self.assertEqual(report["nested_event_count_per_parent_buckets"], {
+            "two_to_five": 1
+        })
 
     def test_formula_presence_is_not_confused_with_null_or_empty_field_values(self):
         report = summarize_standalone_logs([
