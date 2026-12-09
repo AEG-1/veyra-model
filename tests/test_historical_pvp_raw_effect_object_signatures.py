@@ -176,14 +176,14 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         self.assertEqual(counts["empty_object"], 1)
         self.assertEqual(counts["null"], 1)
         self.assertEqual(counts["malformed_type"], 1)
-        self.assertEqual(counts["missing"], 1)
+        self.assertEqual(counts["parent_missing"], 1)
         self.assertEqual(sum(counts.values()), 4)
         self.assertEqual(report["sides"]["ally"]["players_by_num_shape_counts"]["empty_object"], 1)
 
     def test_signature_limit_fails_closed(self):
         records = [
             raw_row(ally=side_team({"slot-a": unit([{"key": "a"}])})),
-            raw_row(ally=side_team({"slot-b": unit([{"key": "b"}])})),
+            raw_row(ally=side_team({"slot-b": unit([{"kind": ""}])})),
         ]
         with self.assertRaisesRegex(RawEffectObjectSignatureError, "exceeds the pinned safety limit"):
             summarize_effect_member_signatures(records, expected_rows=2, max_signatures=1)
