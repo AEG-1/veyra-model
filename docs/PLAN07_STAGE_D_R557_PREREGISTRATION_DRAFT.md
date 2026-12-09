@@ -123,6 +123,20 @@ Report, per cell and supported decision family:
 
 Use named reproducible baselines, including the maintained Game AI behavior policy R376 and Engine hybrid policy R377 where their contracts apply. Freeze each baseline's policy ID/version/config digest, simulator/runtime, information set and compute budget. A utility-based reference requires two independently implemented evaluators with matching declared utility contracts; freeze their identities and disagreement handling before confirmation.
 
+### Terminal outcome and utility integrity (mandatory go/no-go)
+
+Terminal labels used by WPR and action-policy utility must preserve the maintained terminal-state contract exactly:
+
+- A known single-side elimination is a win/loss only when the primary evaluator declares `outcomeKnown: true`, `winnerSide: ally|enemy`, and `draw: false`.
+- A draw is accepted only from an explicit confirmed-draw source. Under the current terminal contract, that means `matchEnded: true`, `explicitDraw: true`, `winnerSide: null`, `draw: true`, `outcomeKnown: true` (reason `captured_match_draw`). A null winner alone is never a draw.
+- Simultaneous elimination (`winnerSide: null`, `draw: null`, `outcomeKnown: false`), missing/non-boolean flags and contradictory tuples are unresolved/malformed. They must not be mapped to utility 0.5, enter WPR binary labels, or emit an action-value row. Fail closed before a completed outcome row is emitted.
+- The primary R173 terminal evaluator and the independent R273 final-roster survivor recount must agree for **every candidate × paired scenario**. The R273 evaluator validates the exact final roster (ally/enemy side, boolean `alive`, finite nonnegative HP and alive/HP consistency), independently counts survivors, and binds its result to the trace's exact `finalStateHash` and terminal event. It may classify a winner only when exactly one side has survivors; both sides absent is unresolved, while both sides present is nonterminal/invalid.
+- Missing/malformed/stale final trace, unknown outcome, malformed tuple or primary/independent disagreement quarantines the **entire affected source root**. Do not discard only the bad candidate or paired scenario and continue aggregation.
+- The receipt records the comparison unit (one terminal branch per candidate per paired scenario), expected/attempted/matched/rejected/unresolved counts and disposition, plus both evaluator IDs, versions, methods and source identities. The second evaluator is an independent final-roster **utility mapping**, not an independent simulator; both checks consume the same declared simulator trace.
+- The current R173 elimination-only branch runner emits known single-side wins/losses and has no confirmed-draw production path. Any future draw-producing source requires an explicit, separately verifiable draw receipt and an independently reviewed draw-utility contract before it can contribute 0.5.
+
+This is a label-integrity prerequisite, not a change to the W/L/D utility scale, a qualification threshold, or a sample-floor amendment. Keep it open until the exact maintained implementation, registered edge tests and exact-head Engine validation are integrated and independently reviewed.
+
 Do not treat historical human actions as optimal-action labels. The existing Research.186 decision benchmark describes its baseline as `observed_historical_action_not_optimal_label` and its publication status as internal diagnostic only / not ranking-eligible; that historical comparison is not an oracle for this qualification axis.
 
 **Open decision:** no numeric top-choice, NDCG, pairwise-ranking or normalized-regret acceptance limits are set here. Reviewers must freeze them against the named baselines on development/model-selection evidence before final-test. Legal-candidate coverage must be complete (100%) and illegal selections must be zero for any claimed qualifying scope.
@@ -151,7 +165,7 @@ Before any training, scoring or final-test generation, the preregistration recei
 - legal-action provider and complete-candidate-set contract;
 - WPR rollout feature-provider ID/version/config digest, feature schema/names, observation perspective and code/source hash;
 - model/training-data digest, cross-fit fold/assignment protocol and calibration artifact digest;
-- evaluator implementation/source digest, metric definitions, ECE bin definitions and bootstrap seed/protocol;
+- primary and independent terminal-utility evaluator IDs/versions/methods/source hashes, final-trace binding contract and attempted/matched/rejected/unresolved comparison receipt, alongside other evaluator implementation/source digests, metric definitions, ECE bin definitions and bootstrap seed/protocol;
 - action-reference evaluator identities, named policy baselines, compute/information parity contract;
 - thresholds, multiplicity rule, all sample floors, exclusions and analysis code digest.
 
@@ -171,7 +185,8 @@ All descendants of one root, including population projections, seat-swapped matc
 | Six-cell matrix | No pooling; each cell reported separately | Define family-wise/multiplicity handling and global-axis disposition |
 | Decision-policy thresholds | Coverage 100%, illegal selections 0; numeric ranking/regret limits unset | Set numeric limits and reference evaluator(s) |
 | Integrated outcomes | Matched root comparison; positive practical improvement and no material regression | Set minimum effect size, confidence rule and non-inferiority margins |
-| Feature provider binding | Add explicit immutable ID/version/config/source binding | Implement and test before pilot data generation |
+| Feature provider binding | Immutable ID/version/config/source binding through rollout, model, calibration and runtime; independently verify source/environment before preregistration | Implement, test and obtain source/environment attestation before pilot data generation |
+| Terminal outcome/utility integrity | Explicit confirmed draws only; primary R173 terminal tuple agrees with independent R273 final-roster recount for every candidate × paired scenario | Verify exact implementation/tests and exact-head Engine run; unresolved, malformed or mismatched branch quarantines the whole root; do not convert unknown to 0.5 |
 | Strategic Move Elo | No ratings until source admission registry has a reviewed entry | Confirm blocked/diagnostic-only status |
 
 Each decision must have an approving reviewer, timestamp and rationale. A decision with no explicit approval remains open.
@@ -181,10 +196,11 @@ Each decision must have an approving reviewer, timestamp and rationale. A decisi
 The final-test run is permitted only after all of the following are true:
 
 1. The versioned split/producer receipt is integrated and independently checked; R557 v1 remains unchanged.
-2. The feature-provider identity and all policy/simulator/evaluator/baseline identities are bound into the run/model receipts.
+2. The feature-provider identity and all policy/simulator/evaluator/baseline identities are bound into the run/model receipts; primary and independent terminal-utility evaluators agree on every candidate × paired scenario, with explicit confirmed-draw handling, exact final-trace binding and whole-root quarantine on unknown/malformed/mismatched outcomes.
 3. Every cell's population contract, target, prediction time, observation unit, denominator, draw handling and root ancestry are frozen.
 4. Sample floors, metrics, baselines, thresholds, interval and multiplicity rules for all three qualification axes are approved and encoded.
 5. Candidate policies/configurations are frozen after model selection; final-test root hashes have not been accessed by those choices.
 6. Independent reviewers approve the exact protocol digest and the final-test execution plan.
+7. The exact terminal outcome/utility implementation, malformed/unknown/draw edge tests and source/trace provenance checks are merged and pass exact-head Engine integrity/build/smoke/equivalence/release-fail-closed validation.
 
 Until then the disposition remains **`NOT_PREREGISTERED`** and final-test execution is **not authorized**. Missing identities, roots, classes, outcomes, reference coverage, uncertainty, thresholds or approvals produce `NOT_QUALIFIED` / `NOT_RUN`, never an assumed pass. No result in this document implies real-match qualification, production submission, or activation.
