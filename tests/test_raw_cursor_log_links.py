@@ -50,6 +50,9 @@ class RawCursorLogLinkTests(unittest.TestCase):
                     "skill": None, "formula": None,
                 }},
                 {"id": 900000002, "details": {"kind": "private-unlisted-kind"}},
+                # Distinct unknown kind strings on one typed pair collapse to one joined signature.
+                {"id": 900000006, "details": {"kind": "private-unknown-kind-a"}},
+                {"id": 900000006, "details": {"kind": "private-unknown-kind-b"}},
                 {"id": "900000001", "details": {"kind": "attack"}},
             ]}}},
             {"d": {"matchId": "private-match-A", "state": {"new_logs": [
@@ -85,6 +88,9 @@ class RawCursorLogLinkTests(unittest.TestCase):
                        "skill": "private-log-skill",
                        "formula": ["private-log-formula"],
                    }}},
+            {"d": {"matchId": "private-match-A", "logId": 900000006, "id": 910000007,
+                   "kind": "private-other-standalone-kind",
+                   "details": {"kind": "private-other-standalone-details-kind"}}},
             {"d": {"matchId": "private-match-B", "logId": 900000004, "id": 910000004,
                    "kind": "effect_apply", "details": {"kind": "effect_apply"}}},
             {"d": {"matchId": "private-match-B", "logId": 900000004, "id": 910000006,
@@ -95,20 +101,20 @@ class RawCursorLogLinkTests(unittest.TestCase):
         ]
 
         report = summarize_cursor_log_links(
-            raw, logs, expected_raw_rows=4, expected_log_rows=5
+            raw, logs, expected_raw_rows=4, expected_log_rows=6
         )
         linkage = report["embedded_standalone_event_shape_linkage"]
         # A numeric identifier and its string representation are separate typed candidate pairs.
-        self.assertEqual(linkage["raw_event_candidate_pairs"], 5)
-        self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 6)
+        self.assertEqual(linkage["raw_event_candidate_pairs"], 6)
+        self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 8)
         self.assertEqual(linkage["candidate_pairs_by_join_outcome"], {
-            "no_log_row": 2, "one_log_row": 2, "ambiguous_multiple_log_rows": 1,
+            "no_log_row": 2, "one_log_row": 5, "ambiguous_multiple_log_rows": 1,
         })
         self.assertEqual(linkage["event_occurrences_by_join_outcome"], {
             "no_log_row": 2, "one_log_row": 3, "ambiguous_multiple_log_rows": 1,
         })
-        self.assertEqual(linkage["uniquely_linked_event_occurrences"], 3)
-        self.assertEqual(linkage["joined_signature_count"], 3)
+        self.assertEqual(linkage["uniquely_linked_event_occurrences"], 5)
+        self.assertEqual(linkage["joined_signature_count"], 4)
         self.assertFalse(linkage["raw_identifiers_or_values_emitted"])
         self.assertFalse(linkage["signature_field_values_are_emitted"])
         self.assertFalse(linkage["same_match_candidate_link_is_event_identity_or_temporal_proof"])
@@ -117,16 +123,23 @@ class RawCursorLogLinkTests(unittest.TestCase):
         self.assertEqual({item["embedded_event_kind"] for item in joined}, {"attack", "heal", "other_kind"})
         self.assertEqual({item["standalone_log_top_level_kind"] for item in joined}, {"damage", "other_kind"})
         self.assertEqual({item["standalone_log_details_kind"] for item in joined}, {"attack", "other_kind"})
-        self.assertEqual(sum(item["embedded_event_occurrences"] for item in joined), 3)
+        self.assertEqual(sum(item["embedded_event_occurrences"] for item in joined), 5)
         # Two embedded occurrences share one candidate pair and one standalone row.
-        self.assertEqual(sum(item["candidate_pair_signature_memberships"] for item in joined), 3)
-        unknown = next(item for item in joined if item["embedded_event_kind"] == "other_kind")
+        self.assertEqual(sum(item["candidate_pair_signature_memberships"] for item in joined), 4)
+        unknown = next(item for item in joined if item["actor_side_pair"] == "other_string__other_string")
         self.assertEqual(unknown["standalone_log_top_level_kind"], "other_kind")
         self.assertEqual(unknown["standalone_log_details_kind"], "other_kind")
         self.assertEqual(unknown["actor_side_pair"], "other_string__other_string")
         self.assertEqual(unknown["target_shape_pair"], "null__null")
         self.assertEqual(unknown["skill_shape_pair"], "malformed_type__malformed_type")
         self.assertEqual(unknown["formula_shape_pair"], "malformed_type__malformed_type")
+        collapsed = next(item for item in joined if item["actor_shape_pair"] == "absent__absent")
+        self.assertEqual(collapsed["embedded_event_kind"], "other_kind")
+        self.assertEqual(collapsed["standalone_log_top_level_kind"], "other_kind")
+        self.assertEqual(collapsed["standalone_log_details_kind"], "other_kind")
+        self.assertEqual(collapsed["embedded_event_occurrences"], 2)
+        # Two raw values collapse to one signature for the same candidate pair.
+        self.assertEqual(collapsed["candidate_pair_signature_memberships"], 1)
         attack = next(item for item in joined if item["embedded_event_kind"] == "attack")
         self.assertEqual(attack["details_shape_pair"], "nonempty_object__nonempty_object")
         self.assertEqual(attack["actor_shape_pair"], "nonempty_object__nonempty_object")
@@ -143,8 +156,8 @@ class RawCursorLogLinkTests(unittest.TestCase):
             "private-raw-side", "private-log-side", "private-malformed-skill", "private-formula",
             "private-log-formula", "private-standalone-kind", "private-standalone-details-kind",
             "private-time-1", "123456", "654321", "999", "888",
-            "900000001", "900000002", "900000003", "900000004", "900000005",
-            "910000001", "910000003", "910000004", "910000005", "910000006",
+            "900000001", "900000002", "900000003", "900000004", "900000005", "900000006",
+            "910000001", "910000003", "910000004", "910000005", "910000006", "910000007",
         ):
             self.assertNotIn(secret, emitted)
 
