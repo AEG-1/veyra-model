@@ -451,6 +451,45 @@ async function main() {
       label + ' must leave the protector byte-for-byte unchanged');
   }
 
+  // Palladion is an exported current helper. Its reflected amount must
+  // remain an explicit finite nonnegative number; booleans, strings and null
+  // must not be multiplied into an unintended damage transaction.
+  const palladionAttacker = makeCombatant('palladion-reflect-valid', {
+    hp: 100, maxHP: 100, shield: 0
+  });
+  const palladionResult = api.effects.palladionReflect(20, palladionAttacker);
+  assert.equal(palladionResult.input, 10);
+  assert.equal(palladionResult.blocked, 0);
+  assert.equal(palladionResult.dealt, 10);
+  assert.equal(palladionAttacker.hp, 90);
+
+  const palladionZeroAttacker = makeCombatant('palladion-reflect-zero', {
+    hp: 100, maxHP: 100, shield: 0
+  });
+  const palladionZeroBefore = structuredClone(palladionZeroAttacker);
+  const palladionZeroResult = api.effects.palladionReflect(0, palladionZeroAttacker);
+  assert.equal(palladionZeroResult.input, 0);
+  assert.equal(palladionZeroResult.dealt, 0);
+  assert.deepEqual(palladionZeroAttacker, palladionZeroBefore,
+    'an explicit zero absorbed amount remains a valid no-op');
+
+  const invalidPalladionAmounts = [
+    true, false, '20', '0', null, undefined, -1, NaN, Infinity, -Infinity
+  ];
+  for (const [index, absorbed] of invalidPalladionAmounts.entries()) {
+    const attacker = makeCombatant('invalid-palladion-reflect-' + index, {
+      hp: 100, maxHP: 100, shield: 10,
+      oathShieldLayer: { remaining: 10, capacity: 20, turnsRemaining: 1 }
+    });
+    const before = structuredClone(attacker);
+    assert.throws(
+      () => api.effects.palladionReflect(absorbed, attacker),
+      error => error.code === 'STRATEGY_PALLADION_REFLECT_INPUT_INVALID'
+    );
+    assert.deepEqual(attacker, before,
+      'invalid Palladion reflect amounts must fail before attacker HP/shield/layer mutation');
+  }
+
   assert.throws(
     () => api.effects.applyDamage(makeCombatant('bad-damage'), -1),
     /finite and non-negative/
