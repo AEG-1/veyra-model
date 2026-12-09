@@ -56,6 +56,36 @@ function identityError(fn, code) {
   assert.throws(fn, error => error && error.code === code);
 }
 
+function createManualTimerHarness() {
+  const scheduled = [];
+  return {
+    scheduled,
+    setTimeout(callback, delay) {
+      const handle = { callback, delay, cleared: false, fired: false };
+      scheduled.push(handle);
+      return handle;
+    },
+    clearTimeout(handle) {
+      if (handle) handle.cleared = true;
+    },
+    fire(handle = scheduled[0]) {
+      assert.ok(handle, 'expected a scheduled deadline timer');
+      handle.fired = true;
+      handle.callback();
+    }
+  };
+}
+
+class FakeAbortController {
+  constructor() {
+    this.signal = { aborted: false, reason: undefined };
+  }
+  abort(reason) {
+    this.signal.aborted = true;
+    this.signal.reason = reason;
+  }
+}
+
 function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0) {
   return R245.buildGameClientUseSkillRequestResearch245({
     payload,
@@ -305,6 +335,21 @@ async function main() {
     'direct submit must pass its sinceLogId argument to the shared cursor-pair validator');
   assert.ok(directActionRequestOffset > directCursorResolverOffset,
     'direct submit must validate request-cursor provenance before any action POST');
+  const actionDeadlineOffset = directSubmitSource.indexOf(
+    "runWithRequestDeadlineResearch245('action_post'"
+  );
+  const actionSentOffset = directSubmitSource.indexOf('sent = true;', actionDeadlineOffset);
+  const actionFetchOffset = directSubmitSource.indexOf('fetchImpl(api.action,', actionDeadlineOffset);
+  assert.ok(actionDeadlineOffset > directCursorResolverOffset,
+    'the action POST must be wrapped by the request-deadline boundary');
+  assert.ok(actionSentOffset > actionDeadlineOffset && actionFetchOffset > actionSentOffset,
+    'the sent marker must be set inside the bounded POST operation immediately before fetch');
+  assert.ok(directSubmitSource.includes('requestSent: () => sent'),
+    'the deadline error must distinguish an action request that may have been sent');
+  assert.ok(directSubmitSource.includes('submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId)'),
+    'a transport timeout after send must preserve the unknown-outcome ledger boundary');
+  assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
+    'the existing unreadable-response and timeout paths must not double-mark the ledger');
 
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
@@ -1488,7 +1533,181 @@ async function main() {
       label + ' must fail closed with ' + expectedCode);
   }
 
-  console.log('Plan 07 R245/R423 mapped-identity and R420 current-viewer descriptor contract tests passed; production remains locked');
+  // Transport request deadlines are separate from game-turn timers. The
+  // request promise race must release the caller even when a fetch/body reader
+  // ignores AbortSignal, and must clear its timer on success and timeout.
+  const helperTimeouts = createManualTimerHarness();
+  let helperTimeoutSignal = null;
+  let helperRequestSent = false;
+  const timedOutActionPost = R245.runWithRequestDeadlineResearch245(
+    'action_post',
+    signal => {
+      helperTimeoutSignal = signal;
+      helperRequestSent = true;
+      return new Promise(() => {});
+    },
+    {
+      timeoutMs: 250,
+      setTimeoutImpl: helperTimeouts.setTimeout,
+      clearTimeoutImpl: helperTimeouts.clearTimeout,
+      AbortControllerImpl: FakeAbortController,
+      requestSent: () => helperRequestSent
+    }
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(helperTimeouts.scheduled[0].delay, 250);
+  helperTimeouts.fire();
+  await assert.rejects(timedOutActionPost, error =>
+    error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT'
+      && error.requestKind === 'action_post'
+      && error.requestSent === true,
+  'an action POST deadline must be classified as a possibly-sent unknown outcome');
+  assert.equal(helperTimeoutSignal.aborted, true,
+    'the deadline must abort the active request signal');
+  assert.equal(helperTimeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT');
+  assert.equal(helperTimeouts.scheduled[0].cleared, true,
+    'the request deadline timer must be cleaned up after timeout');
+
+  const successfulTimeouts = createManualTimerHarness();
+  let successfulSignal = null;
+  const successfulOperation = await R245.runWithRequestDeadlineResearch245(
+    'battle_state_get',
+    signal => {
+      successfulSignal = signal;
+      return Promise.resolve('bounded-result');
+    },
+    {
+      timeoutMs: 500,
+      setTimeoutImpl: successfulTimeouts.setTimeout,
+      clearTimeoutImpl: successfulTimeouts.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    }
+  );
+  assert.equal(successfulOperation, 'bounded-result');
+  assert.equal(successfulSignal.aborted, false,
+    'a successful request must not be aborted');
+  assert.equal(successfulTimeouts.scheduled[0].cleared, true,
+    'a successful request must also clear its deadline timer');
+  await assert.rejects(
+    R245.runWithRequestDeadlineResearch245('battle_state_get', () => Promise.resolve(null), {
+      timeoutMs: 0,
+      setTimeoutImpl: successfulTimeouts.setTimeout,
+      clearTimeoutImpl: successfulTimeouts.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    }),
+    error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT_INVALID',
+    'invalid request deadlines must fail before invoking the request'
+  );
+  assert.throws(() => R245.createGameClientActionTransportResearch245({
+    fetchImpl: async () => { throw new Error('invalid configuration must fail before fetch'); },
+    requestTimeoutMs: 120001
+  }), error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT_INVALID');
+
+  // A stalled state response body is inside the deadline. The poller must
+  // leave inFlight, report the timeout and schedule another bounded poll
+  // without evaluating native Engine input or a candidate action.
+  const stateDeadlineTimers = createManualTimerHarness();
+  const pollTimers = [];
+  const stateTimeoutErrors = [];
+  let stateTimeoutSignal = null;
+  let stateTimeoutEngineCalls = 0;
+  const stateTimeoutTransport = R245.createGameClientActionTransportResearch245({
+    fetchImpl: async (url, options) => {
+      assert.match(url, /pvp_battle_state\.php/);
+      assert.equal(options.method, 'GET');
+      stateTimeoutSignal = options.signal;
+      return {
+        ok: true,
+        status: 200,
+        json: () => new Promise(() => {})
+      };
+    },
+    requestTimeoutMs: 250,
+    requestTimeoutSetTimeoutImpl: stateDeadlineTimers.setTimeout,
+    requestTimeoutClearTimeoutImpl: stateDeadlineTimers.clearTimeout,
+    AbortControllerImpl: FakeAbortController
+  });
+  const stateTimeoutPoller = R245.createGameClientAutoPlayerResearch245({
+    matchId: 7001,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    engineInputProvider() {
+      stateTimeoutEngineCalls += 1;
+      return {};
+    },
+    legalActionsProvider() {
+      stateTimeoutEngineCalls += 1;
+      return [];
+    },
+    transport: stateTimeoutTransport,
+    onError(error) { stateTimeoutErrors.push(error); },
+    setTimeoutImpl(callback, delay) {
+      const handle = { callback, delay, cleared: false };
+      pollTimers.push(handle);
+      return handle;
+    },
+    clearTimeoutImpl(handle) { if (handle) handle.cleared = true; }
+  });
+  assert.equal(stateTimeoutPoller.start(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stateDeadlineTimers.scheduled.length, 1);
+  stateDeadlineTimers.fire();
+  await new Promise(resolve => setImmediate(resolve));
+  stateTimeoutPoller.stop();
+  assert.equal(stateTimeoutErrors[0]?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT');
+  assert.equal(stateTimeoutErrors[0]?.requestKind, 'battle_state_get');
+  assert.equal(stateTimeoutErrors[0]?.requestSent, false);
+  assert.equal(stateTimeoutSignal.aborted, true);
+  assert.equal(stateDeadlineTimers.scheduled[0].cleared, true);
+  assert.equal(stateTimeoutEngineCalls, 0,
+    'a timed-out state read must stop before native Engine or legal-action evaluation');
+  assert.equal(stateTimeoutPoller.getStatus().inFlight, false,
+    'a stalled state request must not hold the poller inFlight guard indefinitely');
+  assert.equal(pollTimers.length, 1,
+    'the poller must schedule its next tick after the bounded timeout');
+
+  // CSRF page-body reads are bounded too. Keep the test global token isolated
+  // and restore its original descriptor regardless of assertion outcome.
+  const csrfGlobalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'PVP_ACTION_CSRF');
+  Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', {
+    value: undefined, configurable: true, enumerable: false, writable: true
+  });
+  try {
+    const csrfDeadlineTimers = createManualTimerHarness();
+    let csrfTimeoutSignal = null;
+    const csrfTimeoutTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl: async (url, options) => {
+        assert.match(url, /pvp_battle\.php/);
+        assert.equal(options.credentials, 'same-origin');
+        csrfTimeoutSignal = options.signal;
+        return { ok: true, status: 200, text: () => new Promise(() => {}) };
+      },
+      csrfProvider: async () => null,
+      requestTimeoutMs: 250,
+      requestTimeoutSetTimeoutImpl: csrfDeadlineTimers.setTimeout,
+      requestTimeoutClearTimeoutImpl: csrfDeadlineTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    });
+    const csrfRead = csrfTimeoutTransport.readCsrf(7001);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(csrfDeadlineTimers.scheduled.length, 1);
+    csrfDeadlineTimers.fire();
+    await assert.rejects(csrfRead, error =>
+      error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT'
+        && error.requestKind === 'csrf_page_get'
+        && error.requestSent === false,
+    'a stalled CSRF page/body read must fail within its request deadline');
+    assert.equal(csrfTimeoutSignal.aborted, true);
+    assert.equal(csrfDeadlineTimers.scheduled[0].cleared, true);
+  } finally {
+    if (csrfGlobalDescriptor) {
+      Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', csrfGlobalDescriptor);
+    } else {
+      delete globalThis.PVP_ACTION_CSRF;
+    }
+  }
+
+  console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
 main().catch(error => {
