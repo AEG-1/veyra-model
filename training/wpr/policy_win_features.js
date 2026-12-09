@@ -295,16 +295,23 @@ function buildPublicStateWinFeatures(observation){
   }
   return Object.freeze(ordered);
 }
-function createPublicStateWinFeatureProviderIdentity({sourceSha256}={}){
-  if(typeof sourceSha256!=='string'||!/^[a-f0-9]{64}$/i.test(sourceSha256)){
-    throw new TypeError('sourceSha256 must be the exact registered public-state feature module digest');
+function createPublicStateWinFeatureProviderIdentity(){
+  if(arguments.length!==0){
+    throw new TypeError('public-state WPR provider identity resolves its source digest from the module registry');
+  }
+  const registry=__require('build/module-registry.json');
+  const matches=Array.isArray(registry?.modules)
+    ? registry.modules.filter(row=>row?.id==='training/wpr/policy_win_features.js') : [];
+  if(matches.length!==1||typeof matches[0].sha256!=='string'
+      ||!/^[a-f0-9]{64}$/i.test(matches[0].sha256)){
+    throw new TypeError('public-state WPR provider is not uniquely pinned in the module registry');
   }
   return Object.freeze({
     schema:PUBLIC_STATE_WIN_FEATURE_PROVIDER_IDENTITY_SCHEMA,
     id:PUBLIC_STATE_WIN_FEATURE_PROVIDER_ID,
     version:PUBLIC_STATE_WIN_FEATURE_PROVIDER_VERSION,
     configSha256:Learning.digest(PUBLIC_STATE_WIN_FEATURE_CONFIG),
-    sourceSha256:sourceSha256.toLowerCase()
+    sourceSha256:matches[0].sha256.toLowerCase()
   });
 }
 
