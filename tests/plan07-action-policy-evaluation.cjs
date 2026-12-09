@@ -236,24 +236,108 @@ function assertR273PolicyPerspectiveLabels() {
     const SelfPlay = require(runnerPath);
     const policyA = { id: 'seat-swap-policy-A', version: 'v1', configSha256: '1'.repeat(64), selectAction: () => 'unused' };
     const policyB = { id: 'seat-swap-policy-B', version: 'v1', configSha256: '2'.repeat(64), selectAction: () => 'unused' };
-    const result = SelfPlay.runSeatSwappedSelfPlayPair({
-      scenario: {
-        scenarioId: 'policy-perspective-seat-swap',
-        initialStateCluster: 'policy-perspective-root',
-        initialState: [{ id: 'ally-1', side: 'ally' }, { id: 'enemy-1', side: 'enemy' }],
-        initialActorId: 'ally-1',
-        initiativeOrder: ['ally-1', 'enemy-1'],
-        randomSeed: 17,
-        syntheticOnly: true
-      },
+    const scenario = {
+      scenarioId: 'policy-perspective-seat-swap',
+      initialStateCluster: 'policy-perspective-root',
+      initialState: [{ id: 'ally-1', side: 'ally' }, { id: 'enemy-1', side: 'enemy' }],
+      initialActorId: 'ally-1',
+      initiativeOrder: ['ally-1', 'enemy-1'],
+      randomSeed: 17,
+      syntheticOnly: true
+    };
+    const rolloutFeatureProvider = (_observation, context) => ({
+      policySeatPerspective: context.policy.id === policyB.id ? 2 : 1
+    });
+    const declaredIdentity = {
+      id: 'synthetic-r273-wpr-features',
+      version: 'fixture-v1',
+      configSha256: '4'.repeat(64),
+      sourceSha256: '5'.repeat(64)
+    };
+    const pairArgs = {
+      scenario,
       policyA,
       policyB,
       legalActionsProvider: () => [],
       legalActionProviderId: 'synthetic-r273-no-action-provider',
       legalActionProviderConfigHash: '3'.repeat(64),
       maxPlies: 1,
-      rolloutFeatureProvider: (_observation, context) => ({ policySeatPerspective: context.policy.id === policyB.id ? 2 : 1 })
+      rolloutFeatureProvider
+    };
+    assert.throws(() => SelfPlay.runSeatSwappedSelfPlayPair(pairArgs),
+      /rolloutFeatureProviderIdentity is required/,
+      'WPR feature callbacks without declared source/config identity fail closed');
+    assert.throws(() => SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProviderIdentity: { ...declaredIdentity, sourceSha256: 'not-a-digest' }
+    }), /rolloutFeatureProviderIdentity\.sourceSha256 must be a SHA-256 digest/);
+
+    const result = SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProviderIdentity: declaredIdentity
     });
+    const expectedIdentity = {
+      schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+      ...declaredIdentity
+    };
+    const expectedIdentitySha256 = SelfPlay.sha256(expectedIdentity);
+    assert.deepEqual(result.pair.rolloutFeatureProviderIdentity, expectedIdentity);
+    assert.equal(result.pair.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.match(result.pair.pairId, /^[a-f0-9]{64}$/);
+    for (const row of result.rollouts) {
+      assert.deepEqual(row.rolloutFeatureProviderIdentity, expectedIdentity);
+      assert.equal(row.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    }
+    const changedIdentity = { ...declaredIdentity, configSha256: '6'.repeat(64) };
+    const changedProviderResult = SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProviderIdentity: changedIdentity
+    });
+    assert.notEqual(result.pair.pairId, changedProviderResult.pair.pairId,
+      'changing the feature-provider identity changes the seat-swapped pair identity');
+    const simulatorOnlyResult = SelfPlay.runSeatSwappedSelfPlayPair({
+      ...pairArgs,
+      rolloutFeatureProvider: null
+    });
+    assert.equal(simulatorOnlyResult.rollouts.length, 0);
+    assert.equal(Object.prototype.hasOwnProperty.call(simulatorOnlyResult.pair, 'rolloutFeatureProviderIdentity'), false,
+      'simulation-only pairs do not acquire a fictitious WPR feature-provider identity');
+
+    const fakeEloBoard = { recordPair: () => null, leaderboard: () => [], history: [] };
+    const tournament = SelfPlay.runSelfPlayTournament({
+      scenarios: [scenario],
+      policies: { A: policyA, B: policyB },
+      legalActionsProvider: pairArgs.legalActionsProvider,
+      legalActionProviderId: pairArgs.legalActionProviderId,
+      legalActionProviderConfigHash: pairArgs.legalActionProviderConfigHash,
+      rolloutFeatureProvider,
+      rolloutFeatureProviderIdentity: declaredIdentity,
+      maxPlies: 1,
+      eloBoard: fakeEloBoard
+    });
+    assert.equal(tournament.metadata.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.equal(tournament.pairs[0].pair.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.ok(Object.values(tournament.rolloutsByPolicy).flat().every(
+      row => row.rolloutFeatureProviderIdentitySha256 === expectedIdentitySha256
+    ));
+
+    const roundRobin = SelfPlay.runRoundRobinSelfPlayTournament({
+      scenarios: [scenario],
+      policies: [policyA, policyB],
+      legalActionsProvider: pairArgs.legalActionsProvider,
+      legalActionProviderId: pairArgs.legalActionProviderId,
+      legalActionProviderConfigHash: pairArgs.legalActionProviderConfigHash,
+      rolloutFeatureProvider,
+      rolloutFeatureProviderIdentity: declaredIdentity,
+      maxPlies: 1,
+      eloBoard: fakeEloBoard
+    });
+    assert.equal(roundRobin.metadata.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.equal(roundRobin.pairs[0].pair.rolloutFeatureProviderIdentitySha256, expectedIdentitySha256);
+    assert.ok(Object.values(roundRobin.rolloutsByPolicy).flat().every(
+      row => row.rolloutFeatureProviderIdentitySha256 === expectedIdentitySha256
+    ));
+
     assert.deepEqual(result.rollouts.map(row => [row.policyId, row.outcome]), [
       [policyA.id, 'enemy'],
       [policyB.id, 'ally'],
@@ -271,7 +355,17 @@ function assertR273PolicyPerspectiveLabels() {
 }
 assertR273PolicyPerspectiveLabels();
 
-function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4) {
+const syntheticWprFeatureProviderIdentity = Object.freeze({
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'synthetic-wpr-feature-provider',
+  version: 'fixture-v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+});
+const syntheticWprFeatureProviderIdentitySha256 = Learning.digest(syntheticWprFeatureProviderIdentity);
+
+function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4, providerIdentity = syntheticWprFeatureProviderIdentity) {
+  const providerIdentitySha256 = Learning.digest(providerIdentity);
   return outcomes.map((outcome, index) => {
     const cluster = prefix + '-root-' + Math.floor(index / rowsPerRoot);
     const initialStateSnapshot = { syntheticRoot: cluster };
@@ -283,7 +377,9 @@ function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4) {
       policyConfigSha256: 'a'.repeat(64), simulatorVersion: 'synthetic-wpr-simulator-v1',
       deterministicNoLuck: true, initialStateCluster: cluster, initialStateSnapshot,
       initialStateSha256: Learning.digest(initialStateSnapshot), features,
-      stateFeaturesSha256: Learning.digest(features)
+      stateFeaturesSha256: Learning.digest(features),
+      rolloutFeatureProviderIdentity: providerIdentity,
+      rolloutFeatureProviderIdentitySha256: providerIdentitySha256
     };
   });
 }
@@ -296,8 +392,43 @@ const syntheticWprModel = Learning.trainWpr({
   policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
   policyConfigSha256: 'a'.repeat(64), epochs: 50
 });
-assert.equal(syntheticWprModel.version, 5);
+assert.equal(syntheticWprModel.version, 6);
+assert.deepEqual(syntheticWprModel.rolloutFeatureProviderIdentity, syntheticWprFeatureProviderIdentity);
+assert.equal(syntheticWprModel.rolloutFeatureProviderIdentitySha256, syntheticWprFeatureProviderIdentitySha256);
 assert.equal(syntheticWprModel.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+
+const missingProviderIdentityRows = syntheticTrainingRollouts.map(row => {
+  const copy = { ...row };
+  delete copy.rolloutFeatureProviderIdentity;
+  delete copy.rolloutFeatureProviderIdentitySha256;
+  return copy;
+});
+assert.throws(() => Learning.trainWpr({
+  rollouts: missingProviderIdentityRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /WPR rollout identity descriptor is missing or invalid/);
+const changedProviderIdentity = {
+  ...syntheticWprFeatureProviderIdentity,
+  configSha256: 'e'.repeat(64)
+};
+const mixedProviderIdentityRows = syntheticTrainingRollouts.map((row, index) => index === 0 ? {
+  ...row,
+  rolloutFeatureProviderIdentity: changedProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: Learning.digest(changedProviderIdentity)
+} : row);
+assert.throws(() => Learning.trainWpr({
+  rollouts: mixedProviderIdentityRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /one immutable feature provider identity/);
+const mutatedProviderDigestRows = syntheticTrainingRollouts.map((row, index) => index === 0
+  ? { ...row, rolloutFeatureProviderIdentitySha256: 'f'.repeat(64) } : row);
+assert.throws(() => Learning.trainWpr({
+  rollouts: mutatedProviderDigestRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /identity digest mismatch/);
 assert.equal(syntheticWprModel.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
 assert.deepEqual(syntheticWprModel.trainingOutcomeCounts, {
   totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, policySideWins: 12, opponentSideWins: 12
@@ -317,12 +448,19 @@ assert.throws(() => Learning.trainWpr({
   policyVersion: 'synthetic-wpr-policy-v1', policyConfigSha256: 'a'.repeat(64), epochs: 10
 }), /at least 20 decisive non-draw rollouts/);
 
+const syntheticWprEvaluationRows = makeWprRollouts('wpr-evaluation', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
 const syntheticWprEvaluation = Learning.evaluateWpr({
   model: syntheticWprModel,
-  rollouts: makeWprRollouts('wpr-evaluation', [
-    'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
-  ], 5)
+  rollouts: syntheticWprEvaluationRows
 });
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-evaluation-provider-mismatch', [
+    'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+  ], 5, changedProviderIdentity)
+}), /evaluation feature provider identity does not match/);
 assert.equal(syntheticWprEvaluation.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
 assert.equal(syntheticWprEvaluation.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
 assert.equal(syntheticWprEvaluation.rolloutStateCount, 10);

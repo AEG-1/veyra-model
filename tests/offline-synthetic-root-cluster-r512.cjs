@@ -327,6 +327,14 @@ const wprPolicy = {
   version: '1.0.0',
   configSha256: 'a'.repeat(64)
 };
+const wprFeatureProviderIdentity = Object.freeze({
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'plan07-wpr-calibration-feature-provider',
+  version: 'fixture-v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+});
+const wprFeatureProviderIdentitySha256 = WprLearning.digest(wprFeatureProviderIdentity);
 function makeWprRollouts(prefix, clusterCount, count) {
   return Array.from({ length: count }, (_, index) => {
     const features = { pressure: ((index * 7) % 19) / 18 };
@@ -345,7 +353,9 @@ function makeWprRollouts(prefix, clusterCount, count) {
       initialStateSha256: WprLearning.digest(initialStateSnapshot),
       initialStateSnapshot,
       features,
-      stateFeaturesSha256: WprLearning.digest(features)
+      stateFeaturesSha256: WprLearning.digest(features),
+      rolloutFeatureProviderIdentity: wprFeatureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: wprFeatureProviderIdentitySha256
     };
   });
 }
@@ -365,6 +375,8 @@ function makeCalibration(trainingClusters, trainingInitialStateHashes = ['b'.rep
     trainingRootIdentities: trainingClusters.map((cluster, index) => ({
       cluster, initialStateSha256: trainingInitialStateHashes[index]
     })),
+    rolloutFeatureProviderIdentity: wprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: wprFeatureProviderIdentitySha256,
     outOfFoldCount: 36,
     outOfFoldSha256: WprLearning.digest({ fixture: 'cross-fitted-out-of-fold' }),
     fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
