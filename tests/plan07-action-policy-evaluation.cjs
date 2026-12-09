@@ -865,6 +865,42 @@ try {
     ]
   }), /duplicate structural unit references/);
 
+  // Exercise the second declared population shape through the same
+  // public-state projection and feature provider.
+  const allyHp5v5 = [100, 80, 60, 40, 20];
+  const enemyHp5v5 = [100, 100, 0, 50, 0];
+  const roster5v5 = [
+    ...allyHp5v5.map((hp, index) => {
+      const unit = makePublicUnit('private-ally-' + (index + 1), 'ally', {
+        position: index + 1, hp, maxHP: 100, alive: hp > 0
+      });
+      if (index < 2) delete unit.shield;
+      return unit;
+    }),
+    ...enemyHp5v5.map((hp, index) => makePublicUnit('private-enemy-' + (index + 1), 'enemy', {
+      position: index + 1, hp, maxHP: 100, alive: hp > 0
+    }))
+  ];
+  const observation5v5 =
+    PublicValueObservation.buildPublicStateValueObservation(roster5v5, 'ally');
+  const features5v5 = PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5);
+  assert.equal(features5v5.self_unit_count, 5);
+  assert.equal(features5v5.opponent_unit_count, 5);
+  assert.equal(features5v5.self_hp_fraction_mean, 0.6);
+  assert.equal(features5v5.opponent_hp_fraction_mean, 0.5);
+  assert.equal(features5v5.self_alive_fraction, 1);
+  assert.equal(features5v5.opponent_alive_fraction, 0.6);
+  assert.equal(features5v5.self_shield_known_fraction, 0.6);
+  assert.equal(features5v5.self_shield_fraction_of_max_hp, 0.2);
+  assert.ok(Object.values(features5v5).every(Number.isFinite));
+  assert.deepEqual(features5v5,
+    PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5),
+    'the 5v5 numeric feature vector must be deterministic');
+  const unbalanced5v5Observation =
+    PublicValueObservation.buildPublicStateValueObservation(roster5v5.slice(1), 'ally');
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(unbalanced5v5Observation),
+    /supported balanced 1v1 or 5v5 roster/);
+
   const providerRegistry = require('../build/module-registry.json');
   const providerEntry = providerRegistry.modules.find(row =>
     row.id === 'training/wpr/policy_win_features.js');
