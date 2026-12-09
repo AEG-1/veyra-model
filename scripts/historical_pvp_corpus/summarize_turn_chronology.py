@@ -124,16 +124,15 @@ def _match_id_state(present: bool, value: Any) -> str:
 def _turn_transition(previous: int | float | None, current: int | float | None) -> str:
     if previous is None or current is None:
         return "not_both_finite_numbers"
-    delta = current - previous
-    if delta == 0:
+    if current == previous:
         return "same_finite_number"
     integral = _is_integral(previous) and _is_integral(current)
-    if delta > 0:
+    if current > previous:
         if integral:
-            return "increase_by_one" if delta == 1 else "increase_by_more_than_one"
+            return "increase_by_one" if current == previous + 1 else "increase_by_more_than_one"
         return "increase_fractional"
     if integral:
-        return "decrease_by_one" if delta == -1 else "decrease_by_more_than_one"
+        return "decrease_by_one" if current == previous - 1 else "decrease_by_more_than_one"
     return "decrease_fractional"
 
 
