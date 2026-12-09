@@ -51,6 +51,10 @@ SECONDS_TRANSITIONS = (
     "unchanged",
     "increase",
 )
+TURN_KEY_STATES = ("missing", "null", "empty_string", "nonempty_string", "malformed_type")
+MY_TURN_STATES = ("missing", "null", "boolean_false", "boolean_true", "malformed_type")
+TURN_KEY_TRANSITIONS = ("not_both_nonempty_strings", "same_key", "changed_key")
+MY_TURN_TRANSITIONS = ("not_both_booleans", "same_true", "same_false", "true_to_false", "false_to_true")
 MATCH_ID_STATES = (
     "missing", "null", "empty_string", "nonempty_string", "malformed_type",
 )
@@ -121,6 +125,36 @@ def _match_id_state(present: bool, value: Any) -> str:
     return "nonempty_string" if value.strip() else "empty_string"
 
 
+def _turn_key_state(present: bool, value: Any) -> str:
+    return _match_id_state(present, value)
+
+
+def _my_turn_state(present: bool, value: Any) -> str:
+    if not present:
+        return "missing"
+    if value is None:
+        return "null"
+    if type(value) is not bool:
+        return "malformed_type"
+    return "boolean_true" if value else "boolean_false"
+
+
+def _turn_key_transition(previous: str | None, current: str | None) -> str:
+    if previous is None or current is None:
+        return "not_both_nonempty_strings"
+    return "same_key" if previous == current else "changed_key"
+
+
+def _my_turn_transition(previous: bool | None, current: bool | None) -> str:
+    if previous is None or current is None:
+        return "not_both_booleans"
+    if previous and current:
+        return "same_true"
+    if not previous and not current:
+        return "same_false"
+    return "true_to_false" if previous else "false_to_true"
+
+
 def _turn_transition(previous: int | float | None, current: int | float | None) -> str:
     if previous is None or current is None:
         return "not_both_finite_numbers"
@@ -169,6 +203,8 @@ def summarize_turn_chronology(
     match_id_states: Counter[str] = Counter()
     turn_no_states: Counter[str] = Counter()
     seconds_left_states: Counter[str] = Counter()
+    turn_key_states: Counter[str] = Counter()
+    my_turn_states: Counter[str] = Counter()
     matches: dict[str, dict[str, Any]] = {}
 
     for record in records:
@@ -181,13 +217,19 @@ def summarize_turn_chronology(
         match_present, match_value = _path(record, "d.matchId")
         turn_present, turn_value = _path(record, "d.turnNo")
         seconds_present, seconds_value = _path(record, "d.turn.secondsLeft")
+        turn_key_present, turn_key_value = _path(record, "d.turn.key")
+        my_turn_present, my_turn_value = _path(record, "d.myTurn")
 
         match_state = _match_id_state(match_present, match_value)
         turn_state = _number_state(turn_present, turn_value)
         seconds_state = _number_state(seconds_present, seconds_value)
+        turn_key_state = _turn_key_state(turn_key_present, turn_key_value)
+        my_turn_state = _my_turn_state(my_turn_present, my_turn_value)
         match_id_states[match_state] += 1
         turn_no_states[turn_state] += 1
         seconds_left_states[seconds_state] += 1
+        turn_key_states[turn_key_state] += 1
+        my_turn_states[my_turn_state] += 1
         rows += 1
 
         match_token = _valid_match_token(match_present, match_value)
@@ -196,6 +238,8 @@ def summarize_turn_chronology(
 
         current_turn = turn_value if turn_present and _finite_number(turn_value) else None
         current_seconds = seconds_value if seconds_present and _finite_number(seconds_value) else None
+        current_turn_key = turn_key_value if turn_key_state == "nonempty_string" else None
+        current_my_turn = my_turn_value if my_turn_state in ("boolean_true", "boolean_false") else None
         state = matches.get(match_token)
         if state is None:
             state = {
@@ -204,11 +248,19 @@ def summarize_turn_chronology(
                 "turn_no_values": set(),
                 "turn_no_states": Counter(),
                 "seconds_left_states": Counter(),
+                "turn_key_states": Counter(),
+                "my_turn_states": Counter(),
                 "turn_transitions": Counter(),
                 "seconds_transitions": Counter(),
                 "joint_transitions": Counter(),
+                "turn_key_transitions": Counter(),
+                "my_turn_transitions": Counter(),
+                "joint_turn_key_my_turn_transitions": Counter(),
+                "turn_key_values": set(),
                 "previous_turn": None,
                 "previous_seconds": None,
+                "previous_turn_key": None,
+                "previous_my_turn": None,
                 "previous_row_seen": False,
             }
             matches[match_token] = state
@@ -216,6 +268,10 @@ def summarize_turn_chronology(
         state["rows"] += 1
         state["turn_no_states"][turn_state] += 1
         state["seconds_left_states"][seconds_state] += 1
+        state["turn_key_states"][turn_key_state] += 1
+        state["my_turn_states"][my_turn_state] += 1
+        if current_turn_key is not None:
+            state["turn_key_values"].add(current_turn_key)
         if current_turn is not None:
             state["turn_no_rows"] += 1
             state["turn_no_values"].add(current_turn)
@@ -228,20 +284,32 @@ def summarize_turn_chronology(
             if (turn_transition != "not_both_finite_numbers"
                     and seconds_transition != "not_both_finite_numbers"):
                 state["joint_transitions"][(turn_transition, seconds_transition)] += 1
+            key_transition = _turn_key_transition(state["previous_turn_key"], current_turn_key)
+            my_turn_transition = _my_turn_transition(state["previous_my_turn"], current_my_turn)
+            state["turn_key_transitions"][key_transition] += 1
+            state["my_turn_transitions"][my_turn_transition] += 1
+            if (key_transition != "not_both_nonempty_strings"
+                    and my_turn_transition != "not_both_booleans"):
+                state["joint_turn_key_my_turn_transitions"][(key_transition, my_turn_transition)] += 1
 
         state["previous_turn"] = current_turn
         state["previous_seconds"] = current_seconds
+        state["previous_turn_key"] = current_turn_key
+        state["previous_my_turn"] = current_my_turn
         state["previous_row_seen"] = True
 
     if rows != expected_rows:
         raise TurnChronologyError("turns family row count differs from pinned denominator")
-    for counter in (match_id_states, turn_no_states, seconds_left_states):
+    for counter in (match_id_states, turn_no_states, seconds_left_states, turn_key_states, my_turn_states):
         if sum(counter.values()) != rows:
             raise TurnChronologyError("field-state counts do not reconcile to turns row denominator")
 
     all_turn_transitions: Counter[str] = Counter()
     all_seconds_transitions: Counter[str] = Counter()
     all_joint_transitions: Counter[tuple[str, str]] = Counter()
+    all_turn_key_transitions: Counter[str] = Counter()
+    all_my_turn_transitions: Counter[str] = Counter()
+    all_joint_turn_key_my_turn_transitions: Counter[tuple[str, str]] = Counter()
     match_rows_buckets: Counter[str] = Counter()
     matches_with_numeric_turn_rows = 0
     matches_with_multiple_numeric_turn_rows = 0
@@ -260,6 +328,11 @@ def summarize_turn_chronology(
     matches_with_seconds_left_increase = 0
     matches_with_seconds_left_unchanged = 0
     matches_with_comparable_turn_and_seconds_pairs = 0
+    matches_with_multiple_distinct_turn_keys = 0
+    matches_with_any_turn_key_change = 0
+    matches_with_any_my_turn_true = 0
+    matches_with_any_my_turn_false = 0
+    matches_with_any_my_turn_boolean_change = 0
 
     for state in matches.values():
         match_rows_buckets[_row_bucket(state["rows"])] += 1
@@ -268,6 +341,22 @@ def summarize_turn_chronology(
         all_turn_transitions.update(turn_counts)
         all_seconds_transitions.update(seconds_counts)
         all_joint_transitions.update(state["joint_transitions"])
+        turn_key_counts = state["turn_key_transitions"]
+        my_turn_counts = state["my_turn_transitions"]
+        all_turn_key_transitions.update(turn_key_counts)
+        all_my_turn_transitions.update(my_turn_counts)
+        all_joint_turn_key_my_turn_transitions.update(state["joint_turn_key_my_turn_transitions"])
+
+        if len(state["turn_key_values"]) >= 2:
+            matches_with_multiple_distinct_turn_keys += 1
+        if turn_key_counts["changed_key"]:
+            matches_with_any_turn_key_change += 1
+        if state["my_turn_states"]["boolean_true"]:
+            matches_with_any_my_turn_true += 1
+        if state["my_turn_states"]["boolean_false"]:
+            matches_with_any_my_turn_false += 1
+        if my_turn_counts["true_to_false"] or my_turn_counts["false_to_true"]:
+            matches_with_any_my_turn_boolean_change += 1
 
         numeric_rows = state["turn_no_rows"]
         unique_numbers = len(state["turn_no_values"])
@@ -325,6 +414,14 @@ def summarize_turn_chronology(
         raise TurnChronologyError("adjacent source-row transition counts do not reconcile")
     if sum(all_joint_transitions.values()) > adjacent_pairs:
         raise TurnChronologyError("joint transition counts exceed adjacent source-row denominator")
+    for transitions, label in (
+        (all_turn_key_transitions, "turn-key"),
+        (all_my_turn_transitions, "myTurn"),
+    ):
+        if sum(transitions.values()) != adjacent_pairs:
+            raise TurnChronologyError(f"{label} adjacent source-row counts do not reconcile")
+    if sum(all_joint_turn_key_my_turn_transitions.values()) > adjacent_pairs:
+        raise TurnChronologyError("joint turn-key/myTurn counts exceed adjacent source-row denominator")
 
     joint_rows = [
         {
@@ -333,6 +430,15 @@ def summarize_turn_chronology(
             "adjacent_row_pairs": int(count),
         }
         for (turn_transition, seconds_transition), count in sorted(all_joint_transitions.items())
+    ]
+
+    joint_turn_key_my_turn_rows = [
+        {
+            "turn_key_transition": key_transition,
+            "my_turn_transition": my_turn_transition,
+            "adjacent_row_pairs": int(count),
+        }
+        for (key_transition, my_turn_transition), count in sorted(all_joint_turn_key_my_turn_transitions.items())
     ]
 
     return {
@@ -349,6 +455,14 @@ def summarize_turn_chronology(
             "turn.secondsLeft": {
                 "row_denominator": rows,
                 "states": _counter_dict(seconds_left_states, NUMBER_STATES),
+            },
+            "turn.key": {
+                "row_denominator": rows,
+                "states": _counter_dict(turn_key_states, TURN_KEY_STATES),
+            },
+            "myTurn": {
+                "row_denominator": rows,
+                "states": _counter_dict(my_turn_states, MY_TURN_STATES),
             },
         },
         "grouping": {
@@ -371,6 +485,12 @@ def summarize_turn_chronology(
             "seconds_left_transition_counts": _counter_dict(all_seconds_transitions, SECONDS_TRANSITIONS),
             "joint_finite_turn_no_seconds_left_pair_denominator": int(sum(all_joint_transitions.values())),
             "joint_finite_turn_no_seconds_left_transition_counts": joint_rows,
+            "turn_key_transition_denominator": adjacent_pairs,
+            "turn_key_transition_counts": _counter_dict(all_turn_key_transitions, TURN_KEY_TRANSITIONS),
+            "my_turn_transition_denominator": adjacent_pairs,
+            "my_turn_transition_counts": _counter_dict(all_my_turn_transitions, MY_TURN_TRANSITIONS),
+            "joint_nonempty_turn_key_boolean_my_turn_pair_denominator": int(sum(all_joint_turn_key_my_turn_transitions.values())),
+            "joint_nonempty_turn_key_boolean_my_turn_transition_counts": joint_turn_key_my_turn_rows,
         },
         "per_match_aggregate_counts": {
             "match_group_denominator": len(matches),
@@ -391,6 +511,11 @@ def summarize_turn_chronology(
             "matches_with_any_seconds_left_increase_in_source_order": matches_with_seconds_left_increase,
             "matches_with_any_unchanged_adjacent_seconds_left": matches_with_seconds_left_unchanged,
             "matches_with_comparable_finite_turn_no_and_seconds_left_pairs": matches_with_comparable_turn_and_seconds_pairs,
+            "matches_with_multiple_distinct_turn_keys": matches_with_multiple_distinct_turn_keys,
+            "matches_with_any_turn_key_change_in_source_order": matches_with_any_turn_key_change,
+            "matches_with_any_my_turn_true": matches_with_any_my_turn_true,
+            "matches_with_any_my_turn_false": matches_with_any_my_turn_false,
+            "matches_with_any_my_turn_boolean_change_in_source_order": matches_with_any_my_turn_boolean_change,
         },
         "scope": {
             "ordering": "Parquet_iteration_order_within_matchId_group_only",
@@ -398,6 +523,8 @@ def summarize_turn_chronology(
             "timestamp_unit_epoch_timezone_order": "unverified_not_read_or_used",
             "turnNo_semantics": "not_established",
             "secondsLeft_semantics": "not_established",
+            "turnKey_identity_or_ownership": "not_established",
+            "myTurn_perspective_or_permission": "not_established",
             "raw_values_emitted": False,
             "identifiers_or_hashes_emitted": False,
             "row_level_sequences_emitted": False,
@@ -406,6 +533,7 @@ def summarize_turn_chronology(
         "limitations": [
             "This report counts categorical changes between adjacent rows in original Parquet iteration order within each exact nonempty string matchId group; it does not assert that this order is chronological.",
             "The semantics of d.turnNo and d.turn.secondsLeft are unverified. Repeated, increasing, decreasing or fractional numeric observations are not interpreted as turn progression, countdown, reset or elapsed time.",
+            "d.turn.key is compared only for exact string equality between adjacent rows; a changed key is not identified with a person/account or a turn owner. d.myTurn is counted as a raw boolean state/transition in an unknown-perspective family, not as the controlled account's permission or active-turn signal.",
             "Numeric d.t is not read, sorted, converted or used; its unit, epoch, timezone and relationship to row order remain unknown.",
             "Match IDs are transient in-memory grouping keys only. No source values, identifiers, hashes, per-match results or row-level sequences are emitted.",
             "The turns-family perspective and authenticated actor/viewer/owner binding remain unknown. This report is not a join to raw snapshots, logs, matches, accounts or participants.",
