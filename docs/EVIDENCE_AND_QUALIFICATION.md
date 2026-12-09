@@ -30,6 +30,12 @@ The older run #47737119808 remains historical diagnostic only; its earlier conve
 
 Privacy scan [#47885025626](https://github.com/AEG-1/veyra-model/actions/runs/47885025626) completed and produced sanitized receipt `16092340933`. It reports personal-data-like and participant/identifier-field patterns and does not authorize raw Parquet publication. This restricts publication, not aggregate-only internal research. No privacy clearance is claimed.
 
+## Binary WPR label semantics
+
+The maintained Engine self-play learner predicts **the win probability for the policy's own side conditional on a decisive terminal result** (`policy_side_win_conditional_on_non_draw`). R273 labels outcomes relative to the current policy seat: `ally` means that policy's own side won and `enemy` means its own side lost, including when the policy is seated on the global enemy side after the seat swap. This is not a global ally-side result or an unconditional match win probability. Draw outcomes remain in the source rollout/training identity and are counted explicitly, but are excluded from binary fitting and binary scoring. Each model and evaluation receipt reports total rollouts, decisive outcomes, draws, policy-side wins and opponent-side wins; policy-side win prevalence and the draw rate use their respective explicit denominators. Brier, log loss, accuracy, AUC and ECE are calculated over decisive non-draw outcomes only. The learner requires at least five independent roots with decisive outcomes for training and at least two for evaluation. Model and evaluation receipts keep the all-root, decisive-root and draw-only-root counts distinct; draw-only roots remain visible in overall leakage accounting but do not satisfy these binary-metric floors.
+
+This documents the current learner contract, not a Plan 07 pilot protocol or qualification result. An unconditional win-probability target or three-class win/draw/loss model requires a separately specified prediction target, model and evaluation contract. Draw exclusion does not authorize treating draws as losses or silently dropping their denominator.
+
 ## Evaluation rules
 
 1. State exact scope, denominator and baseline.
@@ -44,6 +50,6 @@ Privacy scan [#47885025626](https://github.com/AEG-1/veyra-model/actions/runs/47
 ## Current status
 
 - Data dissection, current-client capture and parallel Actions orchestration run independently.
-- Plan 07 defines separate decision-policy, WPR and integrated-quality measures. Pilot-derived confirmatory thresholds are not yet preregistered; no WPR fitting/calibration or model qualification is claimed.
+- Plan 07 defines separate decision-policy, WPR and integrated-quality measures. The maintained binary WPR learner's target/draw handling and denominators are documented above; pilot-derived confirmatory thresholds are not yet preregistered, and no WPR fitting/calibration or model qualification is claimed.
 - Old Plan 06 receipts keep their historical definitions.
 - Live gameplay action submission and production activation remain separate runtime/release decisions.

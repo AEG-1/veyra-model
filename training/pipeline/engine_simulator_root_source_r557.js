@@ -301,7 +301,7 @@ function buildRootClusterManifest({populationContracts}={}) {
       populationRootReceipt:scenario.populationRootReceipt
     })).sort((a,b)=>a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
     cells.push({populationId:descriptor.contract.populationId,matchMode:descriptor.contract.matchMode,
-      populationContractSha256:descriptor.sha256,roots:rootEntries});
+      populationContractSha256:descriptor.sha256,populationContract:descriptor.contract,roots:rootEntries});
   }
   const splitCore={trainingClusters:[],modelSelectionClusters:[],calibrationClusters:[],finalTestClusters:[]};
   for (const root of roots) {

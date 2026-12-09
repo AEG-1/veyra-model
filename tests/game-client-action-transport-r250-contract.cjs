@@ -8,6 +8,7 @@ global.__require = id => require(path.join(repositoryRoot, id));
 
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const R385 = require('../src/actions/native_availability_evidence_adapter_r385.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
@@ -1324,6 +1325,167 @@ async function main() {
     assert.equal(revive.reasonCode, label === 'unknown HP'
       ? 'revive_target_life_state_unknown' : 'revive_target_state_unknown');
     assert.deepEqual(revive.unresolvedInputs, expectedInputs);
+  }
+
+
+  // R385 is the resource-readiness evidence adapter composed into the
+  // canonical R553 current-viewer seven-gate provider. Exercise its real
+  // same-response descriptor contract directly here so absent fields,
+  // malformed explicit values and valid paired observations cannot drift
+  // behind the broader R245 lifecycle smoke.
+  const r385DecisionBinding = {
+    decisionKey: 'r385-resource-readiness-contract',
+    decisionStateSha256: 'a'.repeat(64),
+    invocation: 1,
+    providerId: 'r385-test-provider',
+    providerConfigSha256: 'b'.repeat(64)
+  };
+  function assessR385Resource(descriptorFields = {}, actorFields = {}) {
+    const payload = battlePayload();
+    payload.me.skills = [{
+      id: 'r385-skill-0',
+      name: 'Slash',
+      target: 'enemy',
+      cost: 0,
+      ...descriptorFields
+    }];
+    payload.teams.ally.players_by_num['1'].advanced_class_name = 'Warrior';
+
+    // R244's native bridge derives Engine actor resource fields from the
+    // matching same-response teams.*.players_by_num row. Keep the viewer
+    // summary and roster row aligned, then consume only the bridge output.
+    const rawActor = payload.teams.ally.players_by_num['1'];
+    const resource = Object.prototype.hasOwnProperty.call(actorFields, 'resource')
+      ? actorFields.resource : 0;
+    payload.me.advanced_resource = resource;
+    rawActor.advanced_resource = resource;
+
+    const omitResourceMaximum = actorFields.omitResourceMaximum === true;
+    const resourceMax = Object.prototype.hasOwnProperty.call(actorFields, 'resourceMax')
+      ? actorFields.resourceMax : 100;
+    if (omitResourceMaximum) {
+      delete payload.me.advanced_resource_max;
+      delete rawActor.advanced_resource_max;
+    } else {
+      payload.me.advanced_resource_max = resourceMax;
+      rawActor.advanced_resource_max = resourceMax;
+    }
+
+    const bridged = R244.buildGameClientNativeEngineInputResearch244({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    const actor = bridged.roster.find(unit => unit.id === bridged.actorId);
+    const enemy = bridged.roster.find(unit => unit.side === 'enemy');
+    assert.ok(actor, 'R244 must produce the current-viewer native actor');
+    assert.ok(enemy, 'R244 must preserve the opposing roster member');
+    assert.equal(actor.resource, resource,
+      'native actor resource must originate from the same-response team row');
+    assert.equal(payload.me.advanced_resource, actor.resource,
+      'same-response viewer and roster resource values must agree');
+    if (omitResourceMaximum) {
+      assert.equal(Object.hasOwn(actor, 'resourceMax'), false,
+        'a genuinely absent team-row maximum must stay absent in the native actor');
+      assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+    } else {
+      assert.equal(actor.resourceMax, resourceMax,
+        'native actor maximum must originate from the same-response team row');
+      assert.equal(payload.me.advanced_resource_max, actor.resourceMax,
+        'same-response viewer and roster resource maximums must agree');
+    }
+
+    const context = {
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientActorId: bridged.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientIsSoloBattle: true,
+      mode: bridged.context.mode,
+      runtimeDecisionBinding: { ...r385DecisionBinding },
+      runtimeProviderCallbackBinding: {
+        ...r385DecisionBinding,
+        callbackKind: 'availabilityProvider',
+        callbackInvocation: 1,
+        requestSha256: 'c'.repeat(64)
+      }
+    };
+    return R385.assessSkillAvailabilityR385({
+      roster: bridged.roster,
+      actor,
+      skill: { ...skillBook().skills.Slash, name: 'Slash' },
+      context
+    });
+  }
+
+  const absentResourceFields = assessR385Resource();
+  assert.equal(absentResourceFields.gates.resourceReadiness.status, 'unknown',
+    'missing resource_cost and full-resource descriptor fields must remain unknown');
+  assert.equal(absentResourceFields.status, 'unknown');
+  for (const [label, fields] of [
+    ['cost-only descriptor', { resource_cost: 0 }],
+    ['full-only descriptor', { requires_full_resource: 0 }]
+  ]) {
+    const result = assessR385Resource(fields);
+    assert.equal(result.gates.resourceReadiness.status, 'unknown',
+      label + ' must not be promoted to not_applicable without its paired field');
+  }
+
+  const explicitNoResource = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0
+  });
+  assert.equal(explicitNoResource.gates.resourceReadiness.status, 'not_applicable',
+    'only the explicit zero-cost / false-full pair is not_applicable');
+
+  const insufficientCost = assessR385Resource({
+    resource_cost: 5,
+    requires_full_resource: 0
+  }, { resource: 0, resourceMax: 100 });
+  assert.equal(insufficientCost.gates.resourceReadiness.status, 'blocked');
+  const sufficientCost = assessR385Resource({
+    resource_cost: 5,
+    requires_full_resource: 0
+  }, { resource: 5, resourceMax: 100 });
+  assert.equal(sufficientCost.gates.resourceReadiness.status, 'satisfied');
+
+  const missingResourceMaximum = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 100, omitResourceMaximum: true });
+  assert.equal(missingResourceMaximum.gates.resourceReadiness.status, 'unknown',
+    'full-resource readiness requires an explicit same-decision resource maximum');
+  const partialFullResource = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 50, resourceMax: 100 });
+  assert.equal(partialFullResource.gates.resourceReadiness.status, 'blocked');
+  const completeFullResource = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 100, resourceMax: 100 });
+  assert.equal(completeFullResource.gates.resourceReadiness.status, 'satisfied');
+  assert.throws(() => assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 100, resourceMax: undefined }), error =>
+    error?.code === 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID',
+  'an own undefined actor maximum is malformed, not an absent maximum');
+
+  for (const [label, fields, expectedCode] of [
+    ['null cost', { resource_cost: null, requires_full_resource: 0 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
+    ['undefined cost', { resource_cost: undefined, requires_full_resource: 0 }, 'R385_AVAILABILITY_NUMERIC_FIELD_INVALID'],
+    ['malformed cost rejected by R244 normalization', { resource_cost: 'not-a-number', requires_full_resource: 0 }, 'GAME_CLIENT_SKILL_NUMBER_INVALID'],
+    ['null full flag', { resource_cost: 0, requires_full_resource: null }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
+    ['undefined full flag', { resource_cost: 0, requires_full_resource: undefined }, 'R385_AVAILABILITY_BOOLEAN_FIELD_INVALID'],
+    ['malformed full flag rejected by R420 normalization', { resource_cost: 0, requires_full_resource: 'false' }, 'R420_SKILL_DESCRIPTOR_BOOLEAN_INVALID'],
+    ['conflicting cost aliases', { resource_cost: 0, resCost: 5, requires_full_resource: 0 }, 'R385_AVAILABILITY_ALIAS_CONFLICT'],
+    ['conflicting full aliases', { resource_cost: 0, requires_full_resource: 0, full: 1 }, 'R385_AVAILABILITY_ALIAS_CONFLICT']
+  ]) {
+    assert.throws(() => assessR385Resource(fields), error => error?.code === expectedCode,
+      label + ' must fail closed with ' + expectedCode);
   }
 
   console.log('Plan 07 R245/R423 mapped-identity and R420 current-viewer descriptor contract tests passed; production remains locked');

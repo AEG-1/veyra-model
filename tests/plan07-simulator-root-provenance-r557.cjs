@@ -103,6 +103,50 @@ function expectCode(fn, code) {
   assert.throws(fn, error => error && error.code === code, 'expected failure code ' + code);
 }
 
+function resealProducerMatrix(manifest) {
+  const clusterRemap = new Map();
+  for (const cell of manifest.cells) {
+    for (const root of cell.roots) {
+      const previousClusterId = root.clusterId;
+      const sourceReceipt = root.sourceRootReceipt;
+      const identity = sourceReceipt.identity;
+      const sourceRootIdentitySha256 = digest(identity);
+      const clusterId = digest({ schema: 'veyra.plan07.simulator_root_cluster.r557.v1', sourceRootIdentitySha256 });
+      clusterRemap.set(previousClusterId, clusterId);
+      sourceReceipt.sourceRootIdentitySha256 = sourceRootIdentitySha256;
+      sourceReceipt.clusterId = clusterId;
+      sourceReceipt.sha256 = digest({ schema: sourceReceipt.schema, identity, sourceRootIdentitySha256, clusterId });
+      root.sourceRootIdentitySha256 = sourceRootIdentitySha256;
+      root.clusterId = clusterId;
+      root.sourceRootReceiptSha256 = sourceReceipt.sha256;
+      const populationReceipt = root.populationRootReceipt;
+      populationReceipt.sourceRootIdentitySha256 = sourceRootIdentitySha256;
+      populationReceipt.sourceRootReceiptSha256 = sourceReceipt.sha256;
+      populationReceipt.clusterId = clusterId;
+      populationReceipt.seedId = identity.seedId;
+      populationReceipt.seed = identity.seed;
+      populationReceipt.splitPartition = identity.splitPartition;
+      const { sha256: ignoredPopulationSha, ...populationCore } = populationReceipt;
+      populationReceipt.sha256 = digest(populationCore);
+      root.populationRootReceiptSha256 = populationReceipt.sha256;
+    }
+    cell.roots.sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  }
+  for (const name of ['trainingClusters', 'modelSelectionClusters', 'calibrationClusters', 'finalTestClusters']) {
+    manifest.splitManifest[name] = manifest.splitManifest[name].map(id => clusterRemap.get(id) || id).sort();
+  }
+  const { sha256: ignoredSplitSha, ...splitCore } = manifest.splitManifest;
+  manifest.splitManifest.sha256 = digest(splitCore);
+  const sourceRegistry = manifest.cells[0].roots.map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256, clusterId: root.clusterId,
+    sourceRootReceiptSha256: root.sourceRootReceiptSha256
+  })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  manifest.source.sourceRootRegistrySha256 = digest(sourceRegistry);
+  manifest.sha256 = digest({ schema: manifest.schema, source: manifest.source,
+    populationMatrixSha256: manifest.populationMatrixSha256, cells: manifest.cells, splitManifest: manifest.splitManifest });
+  return manifest;
+}
+
 function makeWprRollout(scenario, contract) {
   const initialState = structuredClone(scenario.initialState);
   const initialStateSha256 = digest(initialState);
@@ -162,6 +206,12 @@ function main() {
   assert.equal(bundle.summary.qualificationEligible, false);
   assert.equal(bundle.summary.productionSubmissionQualified, false);
   assert.equal(bundle.rootClusterManifest.cells.length, 6);
+  for (const contract of contracts) {
+    const cell = bundle.rootClusterManifest.cells.find(row =>
+      row.populationId === contract.contract.populationId && row.matchMode === contract.contract.matchMode);
+    assert.deepEqual(cell.populationContract, contract.contract,
+      'the cross-population manifest carries the complete validated R419 population contract');
+  }
 
   const seedIds = new Set(bundle.sourceRootReceipts.map(receipt => receipt.identity.seedId));
   assert.equal(seedIds.size, 32);
@@ -301,6 +351,38 @@ function main() {
   const { sha256: ignoredPopulationSha, ...alteredPopulationCore } = wrongCellRoot.populationRootReceipt;
   wrongCellRoot.populationRootReceipt.sha256 = digest(alteredPopulationCore);
   expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(alteredPopulationCell),
+    'WPR_V2_POPULATION_ROOT_RECEIPT_BINDING_MISMATCH');
+
+  const forgedSeedManifest = structuredClone(bundle.rootClusterManifest);
+  const forgedSeedIdentity = forgedSeedManifest.cells[0].roots[0].sourceRootIdentitySha256;
+  for (const cell of forgedSeedManifest.cells) {
+    const root = cell.roots.find(row => row.sourceRootIdentitySha256 === forgedSeedIdentity);
+    root.sourceRootReceipt.identity.seedId = 'plan07-r557-root-not-in-pinned-manifest';
+  }
+  resealProducerMatrix(forgedSeedManifest);
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(forgedSeedManifest),
+    'WPR_V2_SOURCE_ROOT_RECEIPT_BINDING_MISMATCH');
+  expectCode(() => R419.validateWprCellEvidenceV2({
+    populationId: POPULATIONS[0], matchMode: '5v5', rows: [],
+    splitManifest: forgedSeedManifest.splitManifest, rootClusterManifest: forgedSeedManifest,
+    requireSourceRootReceipts: true
+  }), 'WPR_V2_SOURCE_ROOT_RECEIPT_BINDING_MISMATCH');
+
+  const resealedControllerCounts = structuredClone(bundle.rootClusterManifest);
+  const controllerCell = resealedControllerCounts.cells.find(cell =>
+    cell.populationId === 'engine_vs_engine' && cell.matchMode === '5v5');
+  controllerCell.roots[0].populationRootReceipt.controllerCounts.ally.engine -= 1;
+  controllerCell.roots[0].populationRootReceipt.controllerCounts.ally.gameAi += 1;
+  resealProducerMatrix(resealedControllerCounts);
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(resealedControllerCounts),
+    'WPR_V2_POPULATION_ROOT_RECEIPT_BINDING_MISMATCH');
+
+  const resealedAliveCounts = structuredClone(bundle.rootClusterManifest);
+  const aliveCell = resealedAliveCounts.cells.find(cell =>
+    cell.populationId === 'engine_vs_defense_ai' && cell.matchMode === '5v5');
+  aliveCell.roots[0].populationRootReceipt.startingAliveCounts.ally = 4;
+  resealProducerMatrix(resealedAliveCounts);
+  expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(resealedAliveCounts),
     'WPR_V2_POPULATION_ROOT_RECEIPT_BINDING_MISMATCH');
 
   const partialManifest = structuredClone(bundle.rootClusterManifest);
