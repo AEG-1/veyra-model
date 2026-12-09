@@ -1131,6 +1131,12 @@ function verifyVersionedRootSourceV2() {
   for (const root of rootsByIdentity.values()) {
     assert.equal(root.cells.size, 6, 'each source root must be reused by all six population/mode cells');
   }
+  assert.deepEqual(RootSource.getSeedManifest(), SeedManifest,
+    'explicit v2 generation must not mutate the default v1 manifest selection');
+  const firstV2Scenario = bundleV2.cellScenarios[cellKeys[0]][0];
+  const firstV2Bindings = RootSource.getWprRootReceiptBindings(firstV2Scenario);
+  assert.equal(firstV2Bindings.rootGeneratorVersion, versionV2,
+    'WPR receipt bindings must retain the source-root manifest version');
 
   const downgradedScenario = structuredClone(bundleV2.cellScenarios[cellKeys[0]][0]);
   downgradedScenario.rootGeneratorVersion = versionV1;
