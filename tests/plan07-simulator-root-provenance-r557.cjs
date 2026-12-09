@@ -243,6 +243,375 @@ function main() {
   assert.equal(bundle.summary.sourceDomainAuthenticated, false);
   assert.equal(bundle.summary.qualificationEligible, false);
   assert.equal(bundle.summary.productionSubmissionQualified, false);
+  const rootScenarioForBranching = bundle.cellScenarios['engine_vs_defense_ai::5v5'][0];
+  const pairedBranches = RootSource.createDeterministicNoLuckBranchesR557(rootScenarioForBranching, 2);
+  assert.equal(pairedBranches.length, 2);
+  assert.notEqual(pairedBranches[0].scenarioId, pairedBranches[1].scenarioId);
+  assert.notEqual(pairedBranches[0].randomSeed, pairedBranches[1].randomSeed);
+  for (const [index, branchScenario] of pairedBranches.entries()) {
+    assert.deepEqual(branchScenario.initialState, rootScenarioForBranching.initialState,
+      'branch derivation must preserve the exact generated root state');
+    assert.equal(branchScenario.rootGenerationSeed, rootScenarioForBranching.rootGenerationSeed,
+      'branch ID must not replace the pinned root-generation seed');
+    assert.deepEqual(branchScenario.sourceRootReceipt, rootScenarioForBranching.sourceRootReceipt);
+    assert.deepEqual(branchScenario.populationRootReceipt, rootScenarioForBranching.populationRootReceipt);
+    assert.equal(branchScenario.initialStateCluster, rootScenarioForBranching.initialStateCluster);
+    assert.equal(branchScenario.splitPartition, rootScenarioForBranching.splitPartition);
+    assert.equal(branchScenario.scenarioBranch.branchIndex, index + 1);
+    assert.equal(branchScenario.scenarioBranch.branchId, branchScenario.randomSeed);
+    const branchVerification = RootSource.verifyPopulationScenario(branchScenario);
+    const rootVerification = RootSource.verifyPopulationScenario(rootScenarioForBranching);
+    assert.notDeepEqual(branchVerification.branchIdentity, rootVerification.branchIdentity,
+      'the verifier keeps deterministic branch identity separate from the immutable root receipt');
+    assert.deepEqual(RootSource.getWprRootReceiptBindings(branchScenario),
+      RootSource.getWprRootReceiptBindings(rootScenarioForBranching),
+      'receipt bindings exclude branch orchestration identity and preserve only immutable root/population provenance');
+    assert.equal(Object.hasOwn(RootSource.getWprRootReceiptBindings(branchScenario), 'branchIdentity'), false);
+    Counterfactual.validateScenario(branchScenario, index);
+  }
+  assert.throws(() => RootSource.createDeterministicNoLuckBranchesR557(rootScenarioForBranching, 1),
+    error => error.code === 'R557_SCENARIO_BRANCH_COUNT_INVALID');
+  assert.throws(() => RootSource.createDeterministicNoLuckBranchesR557(rootScenarioForBranching, 100),
+    error => error.code === 'R557_SCENARIO_BRANCH_COUNT_INVALID');
+  assert.throws(() => RootSource.createDeterministicNoLuckBranchesR557(pairedBranches[0], 2),
+    error => error.code === 'R557_SCENARIO_BRANCH_SOURCE_INVALID');
+
+  const forgedBranchIdentity = structuredClone(pairedBranches[0]);
+  forgedBranchIdentity.scenarioBranch.branchId += 1;
+  assert.throws(() => RootSource.verifyPopulationScenario(forgedBranchIdentity),
+    error => error.code === 'R557_SCENARIO_BRANCH_INVALID');
+  const forgedBranchSeed = structuredClone(pairedBranches[0]);
+  forgedBranchSeed.randomSeed += 1;
+  assert.throws(() => RootSource.getWprRootReceiptBindings(forgedBranchSeed),
+    error => error.code === 'R557_SCENARIO_BRANCH_INVALID');
+  const forgedRootGenerationSeed = structuredClone(pairedBranches[0]);
+  forgedRootGenerationSeed.rootGenerationSeed += 1;
+  assert.throws(() => RootSource.verifyPopulationScenario(forgedRootGenerationSeed),
+    error => error.code === 'R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+  const forgedBranchSplit = structuredClone(pairedBranches[0]);
+  forgedBranchSplit.splitPartition = 'final_test';
+  assert.throws(() => RootSource.verifyPopulationScenario(forgedBranchSplit),
+    error => error.code === 'R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+
+  // Exercise the maintained R273 action-oracle admission with the two R557
+  // branches on one immutable root. Only the simulator comparison boundary is
+  // doubled; R273 grouping, receipt validation, candidate projection and output
+  // construction remain the production implementation.
+  const pairedOracleFixture = (() => {
+    const fixtureActions = [
+      { actionId: 'r557-branch-oracle-slash', skill: { name: 'Slash' } },
+      { actionId: 'r557-branch-oracle-guard', skill: { name: 'Guard' } }
+    ];
+    const fixtureCandidates = [
+      { handle: 'candidate:0', skill: 'Slash', kind: 'skill' },
+      { handle: 'candidate:1', skill: 'Guard', kind: 'skill' }
+    ];
+    const fixtureCoverage = {
+      actionSetCompleteness: 'complete',
+      unresolvedAvailabilityGateCount: 0,
+      unresolvedSkills: [],
+      unresolvedNativeActions: [],
+      partiallyRestrictedSkills: []
+    };
+    const observedReceiptBindings = [];
+    const fixtureCounterfactual = {
+      SIMULATION_VERSION: Counterfactual.SIMULATION_VERSION,
+      hashJson: value => digest(value),
+      buildActorObservableSelectorInput({ roster, actorId, legalActions, perspectiveSide }) {
+        assert.ok(Array.isArray(roster) && roster.some(unit => String(unit.id) === String(actorId)));
+        assert.equal(perspectiveSide, 'ally');
+        assert.equal(legalActions.length, fixtureActions.length);
+        return {
+          schema: 'r266_actor_observable_selector_input_v1',
+          observation: {
+            schema: 'veyra_decision_observation_v1',
+            perspective: { actorRef: 'self:1' },
+            units: [{ ref: 'self:1', side: 'self', public: { alive: true, hp: 100, maxHP: 100, shield: 0 } }]
+          },
+          candidates: structuredClone(fixtureCandidates)
+        };
+      },
+      runCounterfactualActionComparison({ scenarios, actorObservablePolicyId,
+        actorObservablePolicyVersion, actorObservablePolicyConfigHash }) {
+        const bindings = scenarios.map(scenario =>
+          RootSource.getWprRootReceiptBindings(scenario, scenario.initialState));
+        assert.ok(bindings.every(Boolean), 'every R557 branch must pass real source/population receipt validation');
+        for (const binding of bindings.slice(1)) {
+          assert.deepEqual(binding, bindings[0], 'paired branches retain identical immutable receipt bindings');
+        }
+        observedReceiptBindings.push(...bindings);
+        const firstStateHash = digest(scenarios[0].initialState);
+        return {
+          metadata: {
+            continuationPolicy: {
+              id: actorObservablePolicyId,
+              version: actorObservablePolicyVersion,
+              configSha256: actorObservablePolicyConfigHash
+            },
+            simulationVersion: Counterfactual.SIMULATION_VERSION
+          },
+          decisions: scenarios.map((scenario, index) => ({
+            scenarioId: String(scenario.scenarioId),
+            actorId: String(scenario.initialActorId),
+            initialStateHash: firstStateHash,
+            rootDecisionState: structuredClone(scenario.initialState),
+            rootLegalActions: structuredClone(fixtureActions),
+            rootActionSet: {
+              legalActionCount: fixtureActions.length,
+              completeUnderProviderContract: true,
+              coverage: structuredClone(fixtureCoverage)
+            },
+            rankedActions: [
+              { actionKey: 'r557-branch-oracle-slash', candidateIndex: 0,
+                branchTraceComplete: true, terminalUtility: 10 + index },
+              { actionKey: 'r557-branch-oracle-guard', candidateIndex: 1,
+                branchTraceComplete: true, terminalUtility: 5 + index }
+            ]
+          }))
+        };
+      }
+    };
+    const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+    const cachedRunner = require.cache[runnerPath];
+    const originalLoader = global.__require;
+    let fixtureRunner;
+    const invoke = scenarios => fixtureRunner.generateActionValueRows({
+      scenarios,
+      legalActionsProvider: () => [],
+      legalActionProviderId: 'r557-paired-branch-legal-provider',
+      legalActionProviderConfigHash: digest('r557-paired-branch-legal-provider'),
+      opponentPolicy: () => 'candidate:0',
+      opponentPolicyId: 'r557-paired-branch-opponent',
+      opponentPolicyVersion: 'v1',
+      opponentPolicyConfigHash: digest('r557-paired-branch-opponent-v1'),
+      continuationPolicy: 'actor_observable_policy',
+      actorObservablePolicy: () => 'candidate:0',
+      actorObservablePolicyId: 'r557-paired-branch-continuation',
+      actorObservablePolicyVersion: 'v1',
+      actorObservablePolicyConfigHash: digest('r557-paired-branch-continuation-v1'),
+      actionFeatureProvider: (_observation, candidate) => ({
+        candidateOrdinal: candidate.handle === 'candidate:1' ? 1 : 0
+      })
+    });
+    try {
+      delete require.cache[runnerPath];
+      global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+        ? fixtureCounterfactual : originalLoader(moduleId);
+      fixtureRunner = require(runnerPath);
+      const accepted = invoke(pairedBranches);
+      assert.deepEqual(accepted.blocked, []);
+      assert.equal(accepted.rows.length, 1);
+      const row = accepted.rows[0];
+      assert.equal(row.candidateSetComplete, true);
+      assert.equal(row.globalOptimalActionLabelEligible, true);
+      assert.equal(row.initialStateCluster, rootScenarioForBranching.initialStateCluster);
+      assert.equal(row.sourceInitialStateSha256, digest(rootScenarioForBranching.initialState));
+      assert.deepEqual(row.sourceScenarioProvenance.map(item => item.scenarioId),
+        pairedBranches.map(scenario => scenario.scenarioId));
+      assert.deepEqual(row.actions.map(action => action.actionId), fixtureActions.map(action => action.actionId));
+      assert.ok(row.actions.every(action => action.pairedScenarioCount === 2
+        && action.scenarioUtilities.length === 2
+        && action.scenarioUtilities.map(value => value.scenarioId).sort()
+          .join('|') === pairedBranches.map(scenario => scenario.scenarioId).sort().join('|')),
+      'each complete legal action must carry both paired branch utilities');
+      assert.deepEqual(observedReceiptBindings[0], observedReceiptBindings[1]);
+      assert.equal(row.scenarioPairing.kind, 'deterministic_no_luck_branch_identity_only');
+      assert.equal(row.scenarioPairing.independentStochasticReplications, false);
+
+      // A caller cannot claim three complete branches while providing only two.
+      // R557's per-scenario identity remains valid, but R273 rejects the incomplete
+      // grouped branch set before asking the action oracle to evaluate it.
+      const forgedBranchCount = pairedBranches.map(scenario => ({
+        ...scenario,
+        scenarioBranch: { ...scenario.scenarioBranch, branchCount: 3 }
+      }));
+      const rejected = invoke(forgedBranchCount);
+      assert.equal(rejected.rows.length, 0);
+      assert.equal(rejected.blocked.length, 1);
+      assert.equal(rejected.blocked[0].code, 'SELFPLAY_R557_BRANCH_GROUP_INCOMPLETE');
+      assert.equal(observedReceiptBindings.length, 2,
+        'the incomplete count is rejected before any simulator action comparison runs');
+    } finally {
+      global.__require = originalLoader;
+      delete require.cache[runnerPath];
+      if (cachedRunner) require.cache[runnerPath] = cachedRunner;
+    }
+  })();
+
+  // These are branch identities only: R273's deterministic no-luck channels do
+  // not turn them into independent stochastic replications.
+  assert.equal(pairedBranches[0].scenarioBranch.protocol, 'deterministic_no_luck_branch_identity_only_v1');
+
+  // Exercise the real R273 action-oracle entry point using two R557-derived
+  // no-luck branch identities over one immutable generated root.
+  {
+    const actorId = String(rootScenarioForBranching.initialActorId);
+    const fixtureLegalActions = [
+      { actionId: 'r557-paired-action-a', actorId, skill: { name: 'Slash' } },
+      { actionId: 'r557-paired-action-b', actorId, skill: { name: 'Judgment Bash' } }
+    ];
+    const fixtureCoverage = {
+      actionSetCompleteness: 'complete',
+      unresolvedAvailabilityGateCount: 0,
+      unresolvedSkills: [],
+      unresolvedNativeActions: [],
+      partiallyRestrictedSkills: []
+    };
+    const fixtureSelectorInput = {
+      observation: { actor: { id: actorId }, perspective: 'self' },
+      candidates: [
+        { handle: 'candidate:0', actionId: fixtureLegalActions[0].actionId },
+        { handle: 'candidate:1', actionId: fixtureLegalActions[1].actionId }
+      ]
+    };
+    const fixtureCounterfactual = {
+      SIMULATION_VERSION: Counterfactual.SIMULATION_VERSION,
+      hashJson: value => Learning.digest(value),
+      buildActorObservableSelectorInput({ roster, actorId: suppliedActorId, legalActions }) {
+        assert.equal(String(suppliedActorId), actorId);
+        assert.equal(legalActions.length, fixtureLegalActions.length);
+        return structuredClone(fixtureSelectorInput);
+      },
+      runCounterfactualActionComparison({ scenarios, actorObservablePolicyId,
+        actorObservablePolicyVersion, actorObservablePolicyConfigHash }) {
+        assert.equal(scenarios.length, 2);
+        assert.equal(new Set(scenarios.map(scenario => scenario.scenarioId)).size, 2);
+        assert.equal(new Set(scenarios.map(scenario => scenario.randomSeed)).size, 2);
+        for (const scenario of scenarios) {
+          assert.deepEqual(scenario.initialState, rootScenarioForBranching.initialState);
+          assert.deepEqual(scenario.sourceRootReceipt, rootScenarioForBranching.sourceRootReceipt);
+          assert.deepEqual(scenario.populationRootReceipt, rootScenarioForBranching.populationRootReceipt);
+          assert.equal(scenario.rootGenerationSeed, rootScenarioForBranching.rootGenerationSeed);
+          assert.equal(scenario.initialStateCluster, rootScenarioForBranching.initialStateCluster);
+          assert.equal(scenario.splitPartition, rootScenarioForBranching.splitPartition);
+        }
+        return {
+          metadata: {
+            continuationPolicy: {
+              id: actorObservablePolicyId,
+              version: actorObservablePolicyVersion,
+              configSha256: actorObservablePolicyConfigHash
+            },
+            simulationVersion: Counterfactual.SIMULATION_VERSION
+          },
+          decisions: scenarios.map((scenario, index) => ({
+            scenarioId: String(scenario.scenarioId),
+            actorId,
+            initialStateHash: 'r557-paired-prepared-root',
+            rootDecisionState: structuredClone(rootScenarioForBranching.initialState),
+            rootLegalActions: structuredClone(fixtureLegalActions),
+            rootActionSet: {
+              legalActionCount: fixtureLegalActions.length,
+              completeUnderProviderContract: true,
+              coverage: structuredClone(fixtureCoverage)
+            },
+            rankedActions: [
+              { actionKey: fixtureLegalActions[0].actionId, candidateIndex: 0,
+                branchTraceComplete: true, terminalUtility: 10 + index },
+              { actionKey: fixtureLegalActions[1].actionId, candidateIndex: 1,
+                branchTraceComplete: true, terminalUtility: 5 + index }
+            ]
+          }))
+        };
+      }
+    };
+    const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+    const cachedRunner = require.cache[runnerPath];
+    const originalLoader = global.__require;
+    let fixtureRunner;
+    let generated;
+    try {
+      delete require.cache[runnerPath];
+      global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+        ? fixtureCounterfactual : originalLoader(moduleId);
+      fixtureRunner = require(runnerPath);
+      generated = fixtureRunner.generateActionValueRows({
+        scenarios: pairedBranches,
+        legalActionsProvider: () => [],
+        legalActionProviderId: 'r557-paired-fixture-legal-provider',
+        legalActionProviderConfigHash: digest('r557-paired-fixture-legal-provider'),
+        opponentPolicy: () => 'candidate:0',
+        opponentPolicyId: 'r557-paired-fixture-opponent',
+        opponentPolicyVersion: 'v1',
+        opponentPolicyConfigHash: digest('r557-paired-fixture-opponent'),
+        continuationPolicy: 'actor_observable_policy',
+        actorObservablePolicy: () => 'candidate:0',
+        actorObservablePolicyId: 'r557-paired-fixture-continuation',
+        actorObservablePolicyVersion: 'v1',
+        actorObservablePolicyConfigHash: digest('r557-paired-fixture-continuation'),
+        actionFeatureProvider: (_observation, candidate) => ({
+          candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+        })
+      });
+    } finally {
+      global.__require = originalLoader;
+      delete require.cache[runnerPath];
+      if (cachedRunner) require.cache[runnerPath] = cachedRunner;
+    }
+    assert.deepEqual(generated.blocked, []);
+    assert.equal(generated.rows.length, 1);
+    const row = generated.rows[0];
+    assert.equal(row.candidateSetComplete, true);
+    assert.equal(row.globalOptimalActionLabelEligible, true);
+    assert.deepEqual(row.scenarioPairing, {
+      kind: 'deterministic_no_luck_branch_identity_only',
+      protocol: 'deterministic_no_luck_branch_identity_only_v1',
+      branchCount: 2,
+      independentStochasticReplications: false,
+      rootSeed: rootScenarioForBranching.rootGenerationSeed
+    });
+    assert.deepEqual(row.actions.map(action => action.actionId),
+      fixtureLegalActions.map(action => action.actionId));
+    for (const action of row.actions) {
+      assert.equal(action.pairedScenarioCount, 2);
+      assert.equal(action.scenarioUtilities.length, 2);
+      assert.deepEqual(action.scenarioUtilities.map(item => item.scenarioId),
+        pairedBranches.map(scenario => scenario.scenarioId));
+    }
+    assert.equal(row.sourceScenarioProvenance.length, 2);
+    const expectedReceiptBindings = RootSource.getWprRootReceiptBindings(rootScenarioForBranching);
+    for (const provenance of row.sourceScenarioProvenance) {
+      assert.deepEqual(provenance.rootReceiptBindings, expectedReceiptBindings);
+      assert.equal(provenance.rootReceiptBindings.sourceRootReceiptSha256,
+        rootScenarioForBranching.sourceRootReceiptSha256);
+      assert.equal(provenance.rootReceiptBindings.populationRootReceiptSha256,
+        rootScenarioForBranching.populationRootReceiptSha256);
+    }
+    assert.equal(row.sourceScenarioProvenance[0].rootReceiptBindings.sourceRootReceiptSha256,
+      row.sourceScenarioProvenance[1].rootReceiptBindings.sourceRootReceiptSha256);
+    assert.equal(row.sourceScenarioProvenance[0].rootReceiptBindings.populationRootReceiptSha256,
+      row.sourceScenarioProvenance[1].rootReceiptBindings.populationRootReceiptSha256);
+
+    // Individual branch receipts do not prove that every sibling was supplied.
+    // R273's grouped admission gate must reject a resealed count that exceeds
+    // the actual branch set before invoking the counterfactual consumer.
+    const incompleteBranches = pairedBranches.map(scenario => ({
+      ...structuredClone(scenario),
+      scenarioBranch: { ...scenario.scenarioBranch, branchCount: 3 }
+    }));
+    const incomplete = fixtureRunner.generateActionValueRows({
+      scenarios: incompleteBranches,
+      legalActionsProvider: () => [],
+      legalActionProviderId: 'r557-paired-fixture-legal-provider',
+      legalActionProviderConfigHash: digest('r557-paired-fixture-legal-provider'),
+      opponentPolicy: () => 'candidate:0',
+      opponentPolicyId: 'r557-paired-fixture-opponent',
+      opponentPolicyVersion: 'v1',
+      opponentPolicyConfigHash: digest('r557-paired-fixture-opponent'),
+      continuationPolicy: 'actor_observable_policy',
+      actorObservablePolicy: () => 'candidate:0',
+      actorObservablePolicyId: 'r557-paired-fixture-continuation',
+      actorObservablePolicyVersion: 'v1',
+      actorObservablePolicyConfigHash: digest('r557-paired-fixture-continuation'),
+      actionFeatureProvider: (_observation, candidate) => ({
+        candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+      })
+    });
+    assert.deepEqual(incomplete.rows, []);
+    assert.equal(incomplete.blocked.length, 1);
+    assert.equal(incomplete.blocked[0].code, 'SELFPLAY_R557_BRANCH_GROUP_INCOMPLETE');
+  }
+
   assert.equal(bundle.rootClusterManifest.cells.length, 6);
   const expectedStableRootRegistry = bundle.rootClusterManifest.cells[0].roots.map(root => ({
     sourceRootIdentitySha256: root.sourceRootIdentitySha256,

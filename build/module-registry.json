@@ -518,15 +518,15 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 47840,
-      "sha256": "324e910fe977f78a044e9eb373555a2fe1e2238f8a14c44fab6b1d2666727ecd"
+      "bytes": 51218,
+      "sha256": "778191c0ff8fd577cf51ad2aa1de233f4d666579c1d0120120fcd23e5b16c3fe"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
       "oldId": null,
       "type": "js",
-      "bytes": 28221,
-      "sha256": "f11c3e43a54cc47d98d22ee77d06633e7a62a30c98edbd13e22a5fa5fd699952",
+      "bytes": 32622,
+      "sha256": "18fcad4a38855eff539bf5c1b2901496c4b76c702cfa89b6bea85bf7bfe221af",
       "added": true
     },
     {

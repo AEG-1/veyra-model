@@ -10,6 +10,9 @@ const SOURCE_ROOT_RECEIPT_SCHEMA = 'veyra.plan07.simulator_source_root_receipt.r
 const POPULATION_ROOT_RECEIPT_SCHEMA = 'veyra.plan07.simulator_population_root_receipt.r557.v1';
 const ROOT_CLUSTER_MANIFEST_SCHEMA = 'veyra.wpr.v2.cross_population_root_cluster_manifest.v1';
 const CELL_RUN_RECEIPT_SCHEMA = 'veyra.plan07.wpr_cell_run_receipt.r557.v1';
+const SCENARIO_BRANCH_SCHEMA = 'veyra.plan07.simulator_no_luck_scenario_branch.r557.v1';
+const SCENARIO_BRANCH_PROTOCOL = 'deterministic_no_luck_branch_identity_only_v1';
+const MAX_SCENARIO_BRANCHES = 99;
 const POPULATIONS = Object.freeze(['engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine']);
 const MATCH_MODES = Object.freeze(['1v1','5v5']);
 const SPLITS = Object.freeze(['training','model_selection','calibration','final_test']);
@@ -259,6 +262,36 @@ function generatePopulationRoot({seedId,populationContract}={}) {
   getCounterfactual().validateScenario(scenario,0);
   return freeze(scenario);
 }
+function validateScenarioBranch(scenario,expected) {
+  const branch=scenario.scenarioBranch;
+  if (branch==null) {
+    if (scenario.scenarioId!==expected.scenarioId || scenario.randomSeed!==expected.randomSeed) {
+      fail('R557 base scenario identity differs from its pinned generated population root','R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+    }
+    return freeze({kind:'source_root_seed_identity',branchIndex:0,branchCount:1,branchId:expected.randomSeed});
+  }
+  const branchKeys=['branchCount','branchId','branchIndex','protocol','rootSeed','schema','sourceScenarioId'];
+  if (!branch || typeof branch!=='object' || Array.isArray(branch)
+      || Object.keys(branch).sort().join('|')!==branchKeys.join('|')
+      || branch.schema!==SCENARIO_BRANCH_SCHEMA
+      || branch.protocol!==SCENARIO_BRANCH_PROTOCOL
+      || branch.sourceScenarioId!==expected.scenarioId
+      || !Number.isSafeInteger(branch.rootSeed) || branch.rootSeed!==expected.randomSeed
+      || !Number.isSafeInteger(branch.branchCount) || branch.branchCount<2 || branch.branchCount>MAX_SCENARIO_BRANCHES
+      || !Number.isSafeInteger(branch.branchIndex) || branch.branchIndex<1 || branch.branchIndex>branch.branchCount) {
+    fail('R557 derived scenario branch metadata is invalid','R557_SCENARIO_BRANCH_INVALID');
+  }
+  const expectedBranchId=expected.randomSeed*100+branch.branchIndex;
+  if (!Number.isSafeInteger(expectedBranchId) || branch.branchId!==expectedBranchId
+      || scenario.randomSeed!==expectedBranchId
+      || scenario.scenarioId!==expected.scenarioId+':branch-'+branch.branchIndex) {
+    fail('R557 derived scenario branch identity does not match its pinned root seed and branch index',
+      'R557_SCENARIO_BRANCH_INVALID');
+  }
+  return freeze({kind:'deterministic_no_luck_branch_identity',branchIndex:branch.branchIndex,
+    branchCount:branch.branchCount,branchId:branch.branchId,rootSeed:branch.rootSeed,protocol:branch.protocol});
+}
+
 function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}={}) {
   if (!scenario || typeof scenario!=='object' || !scenario.sourceRootReceipt
       || !scenario.populationRootReceipt || !scenario.populationContract) {
@@ -273,11 +306,12 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
   }
   const expected=generatePopulationRoot({seedId:root.seedEntry.seedId,
     populationContract:{contract:scenario.populationContract,sha256:scenario.populationContractSha256}});
+  const branchIdentity=validateScenarioBranch(scenario,expected);
   if (!same(initialState,expected.initialState) || !same(scenario.populationRootReceipt,expected.populationRootReceipt)
       || scenario.populationRootReceiptSha256!==expected.populationRootReceiptSha256
-      || scenario.scenarioId!==expected.scenarioId || scenario.sourceMatchId!==expected.sourceMatchId
+      || scenario.sourceMatchId!==expected.sourceMatchId
       || scenario.initialActorId!==expected.initialActorId || !same(scenario.initiativeOrder,expected.initiativeOrder)
-      || scenario.randomSeed!==expected.randomSeed || scenario.rootGenerationSeed!==expected.rootGenerationSeed
+      || scenario.rootGenerationSeed!==expected.rootGenerationSeed
       || scenario.simulatorVersion!==expected.simulatorVersion || scenario.initialStateSha256!==expected.initialStateSha256
       || scenario.seedManifestSha256!==getSeedManifestSha256() || scenario.rootGeneratorConfigSha256!==ROOT_GENERATOR_CONFIG_SHA256
       || scenario.populationId!==expected.populationId || scenario.matchMode!==expected.matchMode
@@ -293,8 +327,50 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
     rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,
     rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,simulatorVersion:getCounterfactual().SIMULATION_VERSION,
     populationId:expected.populationId,matchMode:expected.matchMode,populationContractSha256:expected.populationContractSha256,
-    splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256
+    splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256,
+    branchIdentity
   });
+}
+
+function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {
+  if (!Number.isSafeInteger(branchCount) || branchCount<2 || branchCount>MAX_SCENARIO_BRANCHES) {
+    fail('R557 branchCount must be an integer from 2 through '+MAX_SCENARIO_BRANCHES,
+      'R557_SCENARIO_BRANCH_COUNT_INVALID');
+  }
+  if (scenario?.scenarioBranch!=null) {
+    fail('R557 branch generation requires the canonical unbranched population root scenario',
+      'R557_SCENARIO_BRANCH_SOURCE_INVALID');
+  }
+  const sourceBinding=verifyPopulationScenario(scenario);
+  const rootSeed=scenario.rootGenerationSeed;
+  // branchCount records requested group cardinality, not evidence by itself.
+  // R273 validates the exact count/index set when the supplied group is consumed;
+  // standalone root-receipt verification cannot establish sibling completeness.
+  const branches=Array.from({length:branchCount},(_,offset)=>{
+    const branchIndex=offset+1;
+    const branchId=rootSeed*100+branchIndex;
+    if (!Number.isSafeInteger(branchId)) {
+      fail('R557 deterministic branch identity exceeds the safe integer range','R557_SCENARIO_BRANCH_COUNT_INVALID');
+    }
+    const branch=clone(scenario);
+    branch.scenarioId=scenario.scenarioId+':branch-'+branchIndex;
+    branch.randomSeed=branchId;
+    branch.scenarioBranch={
+      schema:SCENARIO_BRANCH_SCHEMA,protocol:SCENARIO_BRANCH_PROTOCOL,
+      sourceScenarioId:scenario.scenarioId,rootSeed,branchIndex,branchCount,branchId
+    };
+    const verified=verifyPopulationScenario(branch);
+    for (const key of ['sourceRootIdentitySha256','sourceRootReceiptSha256','populationRootReceiptSha256',
+      'clusterId','initialStateSha256','seedManifestSha256','rootGeneratorId','rootGeneratorVersion',
+      'rootGeneratorConfigSha256','simulatorVersion','populationId','matchMode','populationContractSha256',
+      'splitPartition','rootClusterManifestSha256']) {
+      if (verified[key]!==sourceBinding[key]) {
+        fail('R557 branch derivation changed its immutable '+key,'R557_SCENARIO_BRANCH_PROVENANCE_CHANGED');
+      }
+    }
+    return freeze(branch);
+  });
+  return freeze(branches);
 }
 function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState) {
   if (!scenario || typeof scenario!=='object') return null;
@@ -307,7 +383,9 @@ function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState)
   const declaresProducer=producerFields.some(key=>Object.prototype.hasOwnProperty.call(scenario,key))
     || scenario.rootProvenanceStatus==='source_generated_r557';
   if (!declaresProducer) return null;
-  return verifyPopulationScenario(scenario,{initialState});
+  const verified=verifyPopulationScenario(scenario,{initialState});
+  const { branchIdentity, ...receiptBindings }=verified;
+  return freeze(receiptBindings);
 }
 function buildRootClusterManifest({populationContracts}={}) {
   getPinnedSeedManifestState();
@@ -414,5 +492,6 @@ module.exports=Object.freeze({
   ROOT_GENERATOR_CONFIG,ROOT_GENERATOR_CONFIG_SHA256,
   getSeedManifest,getSeedManifestSha256,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
+  createDeterministicNoLuckBranchesR557,
   buildRootClusterManifest,createWprCellRunReceipt,validateWprCellRunReceipt
 });
