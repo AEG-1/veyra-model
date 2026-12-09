@@ -344,156 +344,428 @@ function normalizedDiscountedCumulativeGainAtK(ranked, k) {
   const idealDcg = dcg(ideal);
   return idealDcg > 0 ? dcg(ranked) / idealDcg : null;
 }
-function evaluateActionPolicy({model,rows,featureNames,ndcgK=5}) {
+function seededRandom32(seedText) {
+  const parsed = Number.parseInt(digest({ schema: 'veyra.action_policy_cluster_bootstrap_seed.v1', seedText }).slice(0, 8), 16);
+  let state = (parsed >>> 0) || 0x6d2b79f5;
+  return function nextRandom() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
+  const rootCount = rootSamples.length;
+  const random = seededRandom32(seed);
+  const series = {
+    top1OptimalActionRate: [],
+    pairwiseActionRankingAccuracy: [],
+    ndcgAtK: [],
+    normalizedRegretMean: [],
+    meanTerminalUtilityRegret: [],
+    meanPairedTerminalUtilityRegret: []
+  };
+  for (let replicate = 0; replicate < replicates; replicate++) {
+    const totals = {
+      top1Success: 0, states: 0,
+      pairCorrect: 0, pairComparisons: 0,
+      ndcgSum: 0, ndcgStates: 0,
+      normalizedRegretSum: 0, normalizedRegretStates: 0,
+      absoluteRegretSum: 0, absoluteRegretStates: 0,
+      pairedRootRegretSum: 0, pairedRoots: 0
+    };
+    for (let draw = 0; draw < rootCount; draw++) {
+      const root = rootSamples[Math.floor(random() * rootCount)];
+      totals.top1Success += root.top1OptimalActionCount;
+      totals.states += root.stateCount;
+      totals.pairCorrect += root.pairCorrect;
+      totals.pairComparisons += root.pairTotal;
+      totals.ndcgSum += root.ndcgSum;
+      totals.ndcgStates += root.ndcgEligibleStateCount;
+      totals.normalizedRegretSum += root.normalizedRegretSum;
+      totals.normalizedRegretStates += root.normalizedRegretStateCount;
+      totals.absoluteRegretSum += root.absoluteRegretSum;
+      totals.absoluteRegretStates += root.stateCount;
+      if (root.pairedScenarioCount > 0) {
+        totals.pairedRootRegretSum += root.pairedMeanRegret;
+        totals.pairedRoots++;
+      }
+    }
+    if (totals.states > 0) series.top1OptimalActionRate.push(totals.top1Success / totals.states);
+    if (totals.pairComparisons > 0) {
+      series.pairwiseActionRankingAccuracy.push(totals.pairCorrect / totals.pairComparisons);
+    }
+    if (totals.ndcgStates > 0) series.ndcgAtK.push(totals.ndcgSum / totals.ndcgStates);
+    if (totals.normalizedRegretStates > 0) {
+      series.normalizedRegretMean.push(totals.normalizedRegretSum / totals.normalizedRegretStates);
+    }
+    if (totals.absoluteRegretStates > 0) {
+      series.meanTerminalUtilityRegret = series.meanTerminalUtilityRegret || [];
+      series.meanTerminalUtilityRegret.push(totals.absoluteRegretSum / totals.absoluteRegretStates);
+    }
+    if (totals.pairedRoots > 0) {
+      series.meanPairedTerminalUtilityRegret.push(totals.pairedRootRegretSum / totals.pairedRoots);
+    }
+  }
+  const minimumValidReplicates = Math.ceil(replicates * 0.8);
+  const metricReport = (name, pointEstimate, eligibleRootCount) => {
+    const values = series[name];
+    const valid = values.filter(Number.isFinite);
+    const enough = valid.length >= minimumValidReplicates;
+    return {
+      pointEstimate,
+      lower95: enough ? percentile(valid, 0.025) : null,
+      upper95: enough ? percentile(valid, 0.975) : null,
+      validReplicateCount: valid.length,
+      eligibleRootClusterCount: eligibleRootCount,
+      disposition: enough ? 'measured_root_cluster_bootstrap' : 'insufficient_valid_root_cluster_replicates'
+    };
+  };
+  const countEligible = field => rootSamples.filter(root => root[field] > 0).length;
+  const top1States = rootSamples.reduce((sum, root) => sum + root.stateCount, 0);
+  const pairTotal = rootSamples.reduce((sum, root) => sum + root.pairTotal, 0);
+  const ndcgStates = rootSamples.reduce((sum, root) => sum + root.ndcgEligibleStateCount, 0);
+  const normalizedStates = rootSamples.reduce((sum, root) => sum + root.normalizedRegretStateCount, 0);
+  const absoluteStates = rootSamples.reduce((sum, root) => sum + root.stateCount, 0);
+  const pairedRoots = rootSamples.filter(root => root.pairedScenarioCount > 0);
+  const point = {
+    top1OptimalActionRate: top1States
+      ? rootSamples.reduce((sum, root) => sum + root.top1OptimalActionCount, 0) / top1States : null,
+    pairwiseActionRankingAccuracy: pairTotal
+      ? rootSamples.reduce((sum, root) => sum + root.pairCorrect, 0) / pairTotal : null,
+    ndcgAtK: ndcgStates
+      ? rootSamples.reduce((sum, root) => sum + root.ndcgSum, 0) / ndcgStates : null,
+    normalizedRegretMean: normalizedStates
+      ? rootSamples.reduce((sum, root) => sum + root.normalizedRegretSum, 0) / normalizedStates : null,
+    meanTerminalUtilityRegret: absoluteStates
+      ? rootSamples.reduce((sum, root) => sum + root.absoluteRegretSum, 0) / absoluteStates : null,
+    meanPairedTerminalUtilityRegret: pairedRoots.length
+      ? pairedRoots.reduce((sum, root) => sum + root.pairedMeanRegret, 0) / pairedRoots.length : null
+  };
+  return {
+    schemaVersion: 'veyra.action_policy_root_cluster_bootstrap.v1',
+    samplingUnit: 'initialStateCluster',
+    weighting: 'resample source-root clusters with all associated eligible decision states and paired scenarios intact; ratio metrics retain their decision-state/pair denominators within each resample',
+    intervalMethod: 'percentile',
+    confidenceLevel: 0.95,
+    requestedReplicates: replicates,
+    minimumValidReplicates: minimumValidReplicates,
+    seed: seed,
+    rootClusterCount: rootCount,
+    metrics: {
+      top1OptimalActionRate: metricReport('top1OptimalActionRate', point.top1OptimalActionRate, rootCount),
+      pairwiseActionRankingAccuracy: metricReport('pairwiseActionRankingAccuracy', point.pairwiseActionRankingAccuracy, countEligible('pairTotal')),
+      ndcgAtK: metricReport('ndcgAtK', point.ndcgAtK, countEligible('ndcgEligibleStateCount')),
+      normalizedRegretMean: metricReport('normalizedRegretMean', point.normalizedRegretMean, countEligible('normalizedRegretStateCount')),
+      meanTerminalUtilityRegret: metricReport('meanTerminalUtilityRegret', point.meanTerminalUtilityRegret, rootCount),
+      meanPairedTerminalUtilityRegret: metricReport('meanPairedTerminalUtilityRegret', point.meanPairedTerminalUtilityRegret, pairedRoots.length)
+    }
+  };
+}
+function evaluateActionPolicy({
+  model, rows, featureNames, ndcgK = 5,
+  bootstrapReplicates = 2000,
+  bootstrapSeed = 'plan07-action-policy-root-cluster-bootstrap-v1'
+}) {
   validateActionValueModel(model);
-  if(!Array.isArray(rows)||!rows.length) fail('independent action evaluation rows are required');
-  if(!Number.isSafeInteger(ndcgK)||ndcgK<1||ndcgK>1000) fail('ndcgK must be a positive integer no greater than 1000');
-  let top1=0, regret=0, comparisons=0, pairCorrect=0, pairTotal=0, ndcgTotal=0;
-  let ndcgEligibleStateCount=0, zeroUtilityRangeStateCount=0;
-  const stateResults=[], regrets=[], normalizedRegrets=[], pairedScenarioRegrets=[];
-  const trainingClusters=new Set(model.trainingInitialStateClusters), trainingRootHashes=new Set(model.trainingInitialStateHashes), evaluationClusters=new Set(), evaluationStateHashes=new Set();
-  const candidateSetScopeCounts = {};
-  const candidateCounts = [];
-  let incompleteCandidateSetStateCount=0;
-  const globalOptimalEvaluationClusters=new Set();
-  for(const row of rows){
-    validateActionState(row,featureNames,model.candidateSetMode);
-    if(trainingClusters.has(row.initialStateCluster)) fail(`evaluation cluster overlaps action-value training data: ${row.initialStateCluster}`,'SELFPLAY_EVALUATION_LEAKAGE');
-    if(trainingRootHashes.has(row.sourceInitialStateSha256.toLowerCase())) fail(`evaluation initial state overlaps action-value training data: ${row.sourceInitialStateSha256}`,'SELFPLAY_EVALUATION_LEAKAGE');
-    if(row.simulatorVersion!==model.simulatorVersion) fail('action evaluation simulator version differs from training');
-    if(row.continuationPolicyVersion!==model.policyVersion||row.continuationPolicyId!==model.continuationPolicyId
-        ||row.continuationPolicyConfigSha256!==model.continuationPolicyConfigSha256) fail('action evaluation continuation policy differs from training');
-    if(evaluationStateHashes.has(row.stateHash)) fail('duplicate evaluation decision state');
+  if (!Array.isArray(rows) || !rows.length) fail('independent action evaluation rows are required');
+  if (!Number.isSafeInteger(ndcgK) || ndcgK < 1 || ndcgK > 1000) fail('ndcgK must be a positive integer no greater than 1000');
+  if (!Number.isSafeInteger(bootstrapReplicates) || bootstrapReplicates < 200 || bootstrapReplicates > 20000) {
+    fail('bootstrapReplicates must be an integer from 200 through 20000');
+  }
+  if (typeof bootstrapSeed !== 'string' || !bootstrapSeed.trim()) fail('bootstrapSeed must be a nonempty string');
+
+  let top1 = 0, regret = 0, comparisons = 0, pairCorrect = 0, pairTotal = 0, ndcgTotal = 0;
+  let ndcgEligibleStateCount = 0, zeroUtilityRangeStateCount = 0;
+  const stateResults = [], regrets = [], normalizedRegrets = [], pairedScenarioRegrets = [];
+  const trainingClusters = new Set(model.trainingInitialStateClusters);
+  const trainingRootHashes = new Set(model.trainingInitialStateHashes);
+  const evaluationClusters = new Set(), evaluationStateHashes = new Set();
+  const candidateSetScopeCounts = {}, candidateCounts = [];
+  let incompleteCandidateSetStateCount = 0;
+  const globalOptimalEvaluationClusters = new Set();
+  for (const row of rows) {
+    validateActionState(row, featureNames, model.candidateSetMode);
+    if (trainingClusters.has(row.initialStateCluster)) {
+      fail('evaluation cluster overlaps action-value training data: ' + row.initialStateCluster, 'SELFPLAY_EVALUATION_LEAKAGE');
+    }
+    if (trainingRootHashes.has(row.sourceInitialStateSha256.toLowerCase())) {
+      fail('evaluation initial state overlaps action-value training data: ' + row.sourceInitialStateSha256, 'SELFPLAY_EVALUATION_LEAKAGE');
+    }
+    if (row.simulatorVersion !== model.simulatorVersion) fail('action evaluation simulator version differs from training');
+    if (row.continuationPolicyVersion !== model.policyVersion || row.continuationPolicyId !== model.continuationPolicyId
+        || row.continuationPolicyConfigSha256 !== model.continuationPolicyConfigSha256) {
+      fail('action evaluation continuation policy differs from training');
+    }
+    if (evaluationStateHashes.has(row.stateHash)) fail('duplicate evaluation decision state');
     evaluationStateHashes.add(row.stateHash);
     evaluationClusters.add(row.initialStateCluster);
     candidateSetScopeCounts[row.candidateSetScope] = (candidateSetScopeCounts[row.candidateSetScope] || 0) + 1;
 
-    // Known-subset rows remain visible as coverage diagnostics, but they cannot
-    // contribute to global-optimal labels, regret, top-choice, pairwise or NDCG.
-    if(row.candidateSetComplete !== true || row.globalOptimalActionLabelEligible !== true) {
+    if (row.candidateSetComplete !== true || row.globalOptimalActionLabelEligible !== true) {
       incompleteCandidateSetStateCount++;
       continue;
     }
     globalOptimalEvaluationClusters.add(row.initialStateCluster);
     candidateCounts.push(row.actions.length);
-    const ranked=row.actions.map(a=>({id:a.actionId,predicted:predictActionValue(model,a.features),truth:a.meanUtility,scenarioUtilities:a.scenarioUtilities}));
-    ranked.sort((a,b)=>b.predicted-a.predicted || a.id.localeCompare(b.id));
-    const best=Math.max(...ranked.map(x=>x.truth)), worst=Math.min(...ranked.map(x=>x.truth));
-    const chosen=ranked[0];
-    const optimal=ranked.filter(x=>Math.abs(x.truth-best)<=1e-12).some(x=>x.id===chosen.id);
-    const stateRegret=best-chosen.truth;
-    const utilityRange=best-worst;
-    const discriminating=utilityRange>1e-12;
-    const normalizedRegret=discriminating
-      ? Math.max(0,Math.min(1,stateRegret/utilityRange)) : null;
-    const ndcgAtK=normalizedDiscountedCumulativeGainAtK(ranked,ndcgK);
-    if(discriminating) {
+    const ranked = row.actions.map(action => ({
+      id: action.actionId,
+      predicted: predictActionValue(model, action.features),
+      truth: action.meanUtility,
+      scenarioUtilities: action.scenarioUtilities
+    }));
+    ranked.sort((left, right) => right.predicted - left.predicted || left.id.localeCompare(right.id));
+    const best = Math.max(...ranked.map(action => action.truth));
+    const worst = Math.min(...ranked.map(action => action.truth));
+    const chosen = ranked[0];
+    const optimal = ranked.filter(action => Math.abs(action.truth - best) <= 1e-12)
+      .some(action => action.id === chosen.id);
+    const stateRegret = best - chosen.truth;
+    const utilityRange = best - worst;
+    const discriminating = utilityRange > 1e-12;
+    const normalizedRegret = discriminating
+      ? Math.max(0, Math.min(1, stateRegret / utilityRange)) : null;
+    const ndcgAtK = normalizedDiscountedCumulativeGainAtK(ranked, ndcgK);
+    if (discriminating) {
       normalizedRegrets.push(normalizedRegret);
-      ndcgTotal+=ndcgAtK;
+      ndcgTotal += ndcgAtK;
       ndcgEligibleStateCount++;
     } else {
       zeroUtilityRangeStateCount++;
     }
-    top1+=optimal?1:0;
-    regret+=stateRegret;
+    top1 += optimal ? 1 : 0;
+    regret += stateRegret;
     regrets.push(stateRegret);
     comparisons++;
-    const chosenByScenario=new Map(chosen.scenarioUtilities.map(x=>[x.scenarioId,x.utility]));
-    const oracleByScenario=new Map();
-    for(const action of row.actions)for(const sample of action.scenarioUtilities){
-      oracleByScenario.set(sample.scenarioId,Math.max(oracleByScenario.get(sample.scenarioId)??-Infinity,sample.utility));
+
+    const chosenByScenario = new Map(chosen.scenarioUtilities.map(sample => [sample.scenarioId, sample.utility]));
+    const oracleByScenario = new Map();
+    for (const action of row.actions) {
+      for (const sample of action.scenarioUtilities) {
+        oracleByScenario.set(sample.scenarioId, Math.max(oracleByScenario.get(sample.scenarioId) ?? -Infinity, sample.utility));
+      }
     }
-    for(const [scenarioId,oracleUtility] of oracleByScenario){
-      const chosenUtility=chosenByScenario.get(scenarioId);
-      if(!Number.isFinite(chosenUtility))fail(`chosen action has no paired utility for scenario ${scenarioId}`);
-      pairedScenarioRegrets.push({stateHash:row.stateHash,scenarioId,regret:oracleUtility-chosenUtility});
+    for (const [scenarioId, oracleUtility] of oracleByScenario) {
+      const chosenUtility = chosenByScenario.get(scenarioId);
+      if (!Number.isFinite(chosenUtility)) fail('chosen action has no paired utility for scenario ' + scenarioId);
+      pairedScenarioRegrets.push({
+        initialStateCluster: row.initialStateCluster,
+        stateHash: row.stateHash,
+        scenarioId,
+        regret: oracleUtility - chosenUtility
+      });
     }
-    for(let i=0;i<ranked.length;i++)for(let j=i+1;j<ranked.length;j++){
-      const predicted=Math.sign(ranked[i].predicted-ranked[j].predicted), actual=Math.sign(ranked[i].truth-ranked[j].truth);
-      pairCorrect+=predicted===actual?1:predicted===0&&actual===0?1:predicted===0||actual===0?.5:0;
-      pairTotal++;
+
+    let statePairCorrect = 0, statePairTotal = 0;
+    for (let left = 0; left < ranked.length; left++) {
+      for (let right = left + 1; right < ranked.length; right++) {
+        const predicted = Math.sign(ranked[left].predicted - ranked[right].predicted);
+        const actual = Math.sign(ranked[left].truth - ranked[right].truth);
+        const correct = predicted === actual ? 1 : predicted === 0 && actual === 0 ? 1
+          : predicted === 0 || actual === 0 ? 0.5 : 0;
+        statePairCorrect += correct;
+        statePairTotal++;
+      }
     }
-    stateResults.push({stateHash:row.stateHash,chosenActionId:chosen.id,oracleUtility:best,chosenUtility:chosen.truth,
-      regret:stateRegret,normalizedRegret,ndcgAtK,rankingDisposition:discriminating?'discriminating':'non_discriminating_flat_utility',
-      optimal,legalCandidateCount:row.actions.length,pairedScenarioCount:oracleByScenario.size});
+    pairCorrect += statePairCorrect;
+    pairTotal += statePairTotal;
+    stateResults.push({
+      initialStateCluster: row.initialStateCluster,
+      stateHash: row.stateHash,
+      chosenActionId: chosen.id,
+      oracleUtility: best,
+      chosenUtility: chosen.truth,
+      regret: stateRegret,
+      normalizedRegret,
+      ndcgAtK,
+      pairwiseActionRankingAccuracy: statePairTotal ? statePairCorrect / statePairTotal : null,
+      pairwiseActionCorrectCount: statePairCorrect,
+      pairwiseActionComparisonCount: statePairTotal,
+      rankingDisposition: discriminating ? 'discriminating' : 'non_discriminating_flat_utility',
+      optimal,
+      legalCandidateCount: row.actions.length,
+      pairedScenarioCount: oracleByScenario.size
+    });
   }
-  const meanRegret=comparisons?regret/comparisons:null;
-  const variance=comparisons>1?regrets.reduce((s,x)=>s+(x-meanRegret)**2,0)/(comparisons-1):null;
-  const se=variance==null?null:Math.sqrt(variance/comparisons);
-  const normalizedSampleCount=normalizedRegrets.length;
-  const meanNormalizedRegret=normalizedSampleCount?normalizedRegrets.reduce((sum,value)=>sum+value,0)/normalizedSampleCount:null;
-  const pairedCount=pairedScenarioRegrets.length;
-  const pairedByRoot=new Map();
-  for(const sample of pairedScenarioRegrets){if(!pairedByRoot.has(sample.stateHash))pairedByRoot.set(sample.stateHash,[]);pairedByRoot.get(sample.stateHash).push(sample.regret);}
-  const pairedRootSamples=[...pairedByRoot.entries()].map(([stateHash,values])=>({stateHash,meanRegret:values.reduce((sum,value)=>sum+value,0)/values.length,scenarioCount:values.length}));
-  const pairedRootCount=pairedRootSamples.length;
-  const pairedMean=pairedRootCount?pairedRootSamples.reduce((sum,row)=>sum+row.meanRegret,0)/pairedRootCount:null;
-  const pairedVariance=pairedRootCount>1?pairedRootSamples.reduce((sum,row)=>sum+(row.meanRegret-pairedMean)**2,0)/(pairedRootCount-1):null;
-  const pairedSe=pairedVariance==null?null:Math.sqrt(pairedVariance/pairedRootCount);
-  if(globalOptimalEvaluationClusters.size<2) fail('action evaluation requires at least two independent initial-state clusters with complete legal candidate sets');
-  const p=comparisons?top1/comparisons:null,z=1.96,den=p==null?null:1+z*z/comparisons;
-  const wilson=p==null?null:{lower:(p+z*z/(2*comparisons)-z*Math.sqrt((p*(1-p)+z*z/(4*comparisons))/comparisons))/den,upper:(p+z*z/(2*comparisons)+z*Math.sqrt((p*(1-p)+z*z/(4*comparisons))/comparisons))/den};
-  const rowsEvaluated=rows.length;
-  const legalCandidateSetCoverageRate=rowsEvaluated?((rowsEvaluated-incompleteCandidateSetStateCount)/rowsEvaluated):null;
+
+  const meanRegret = comparisons ? regret / comparisons : null;
+  const variance = comparisons > 1
+    ? regrets.reduce((sum, value) => sum + ((value - meanRegret) ** 2), 0) / (comparisons - 1) : null;
+  const standardError = variance == null ? null : Math.sqrt(variance / comparisons);
+  const normalizedSampleCount = normalizedRegrets.length;
+  const meanNormalizedRegret = normalizedSampleCount
+    ? normalizedRegrets.reduce((sum, value) => sum + value, 0) / normalizedSampleCount : null;
+
+  const roots = new Map();
+  for (const state of stateResults) {
+    if (!roots.has(state.initialStateCluster)) {
+      roots.set(state.initialStateCluster, {
+        initialStateCluster: state.initialStateCluster,
+        stateCount: 0,
+        top1OptimalActionCount: 0,
+        absoluteRegretSum: 0,
+        normalizedRegretSum: 0,
+        normalizedRegretStateCount: 0,
+        ndcgSum: 0,
+        ndcgEligibleStateCount: 0,
+        pairCorrect: 0,
+        pairTotal: 0,
+        pairedRegretSum: 0,
+        pairedScenarioCount: 0,
+        pairedStateHashes: new Set()
+      });
+    }
+    const root = roots.get(state.initialStateCluster);
+    root.stateCount++;
+    root.top1OptimalActionCount += state.optimal ? 1 : 0;
+    root.absoluteRegretSum += state.regret;
+    if (state.normalizedRegret != null) {
+      root.normalizedRegretSum += state.normalizedRegret;
+      root.normalizedRegretStateCount++;
+    }
+    if (state.ndcgAtK != null) {
+      root.ndcgSum += state.ndcgAtK;
+      root.ndcgEligibleStateCount++;
+    }
+    root.pairCorrect += state.pairwiseActionCorrectCount;
+    root.pairTotal += state.pairwiseActionComparisonCount;
+  }
+  for (const sample of pairedScenarioRegrets) {
+    const root = roots.get(sample.initialStateCluster);
+    root.pairedRegretSum += sample.regret;
+    root.pairedScenarioCount++;
+    root.pairedStateHashes.add(sample.stateHash);
+  }
+  const rootClusterSamples = [...roots.values()].sort((left, right) => left.initialStateCluster.localeCompare(right.initialStateCluster))
+    .map(root => {
+      const pairedMeanRegret = root.pairedScenarioCount ? root.pairedRegretSum / root.pairedScenarioCount : null;
+      return {
+        initialStateCluster: root.initialStateCluster,
+        stateCount: root.stateCount,
+        top1OptimalActionCount: root.top1OptimalActionCount,
+        top1OptimalActionRate: root.stateCount ? root.top1OptimalActionCount / root.stateCount : null,
+        absoluteRegretSum: root.absoluteRegretSum,
+        meanTerminalUtilityRegret: root.stateCount ? root.absoluteRegretSum / root.stateCount : null,
+        normalizedRegretSum: root.normalizedRegretSum,
+        normalizedRegretStateCount: root.normalizedRegretStateCount,
+        meanNormalizedRegret: root.normalizedRegretStateCount
+          ? root.normalizedRegretSum / root.normalizedRegretStateCount : null,
+        ndcgSum: root.ndcgSum,
+        ndcgEligibleStateCount: root.ndcgEligibleStateCount,
+        meanNdcgAtK: root.ndcgEligibleStateCount ? root.ndcgSum / root.ndcgEligibleStateCount : null,
+        pairCorrect: root.pairCorrect,
+        pairTotal: root.pairTotal,
+        pairwiseActionRankingAccuracy: root.pairTotal ? root.pairCorrect / root.pairTotal : null,
+        pairedRegretSum: root.pairedRegretSum,
+        pairedScenarioCount: root.pairedScenarioCount,
+        pairedDecisionStateCount: root.pairedStateHashes.size,
+        pairedMeanRegret,
+      };
+    });
+  const pairedRootSamples = rootClusterSamples.filter(root => root.pairedScenarioCount > 0).map(root => ({
+    initialStateCluster: root.initialStateCluster,
+    meanRegret: root.pairedMeanRegret,
+    scenarioCount: root.pairedScenarioCount,
+    stateCount: root.pairedDecisionStateCount
+  }));
+  const pairedRootCount = pairedRootSamples.length;
+  const pairedMean = pairedRootCount
+    ? pairedRootSamples.reduce((sum, root) => sum + root.meanRegret, 0) / pairedRootCount : null;
+  const pairedVariance = pairedRootCount > 1
+    ? pairedRootSamples.reduce((sum, root) => sum + ((root.meanRegret - pairedMean) ** 2), 0) / (pairedRootCount - 1) : null;
+  const pairedStandardError = pairedVariance == null ? null : Math.sqrt(pairedVariance / pairedRootCount);
+
+  if (globalOptimalEvaluationClusters.size < 2) {
+    fail('action evaluation requires at least two independent initial-state clusters with complete legal candidate sets');
+  }
+  const p = comparisons ? top1 / comparisons : null;
+  const z = 1.96;
+  const wilsonDenominator = p == null ? null : 1 + (z * z) / comparisons;
+  const wilson = p == null ? null : {
+    lower: (p + (z * z) / (2 * comparisons) - z * Math.sqrt((p * (1 - p) + (z * z) / (4 * comparisons)) / comparisons)) / wilsonDenominator,
+    upper: (p + (z * z) / (2 * comparisons) + z * Math.sqrt((p * (1 - p) + (z * z) / (4 * comparisons)) / comparisons)) / wilsonDenominator
+  };
+  const rowsEvaluated = rows.length;
+  const legalCandidateSetCoverageRate = rowsEvaluated ? (rowsEvaluated - incompleteCandidateSetStateCount) / rowsEvaluated : null;
+  const rootBootstrap = actionPolicyRootClusterBootstrap(rootClusterSamples, {
+    replicates: bootstrapReplicates,
+    seed: bootstrapSeed
+  });
+
   return {
-    metricBasis:'engine_paired_terminal_counterfactual_oracle',
-    stateCount:comparisons,
+    metricBasis: 'engine_paired_terminal_counterfactual_oracle',
+    stateCount: comparisons,
     rowsEvaluated,
     incompleteCandidateSetStateCount,
-    evaluationInitialStateClusterCount:evaluationClusters.size,
-    globalOptimalEvaluationInitialStateClusterCount:globalOptimalEvaluationClusters.size,
-    trainingInitialStateClusterCount:trainingClusters.size,
-    simulatorVersion:model.simulatorVersion,
-    top1OptimalActionRate:p,
-    top1OptimalActionSampleCount:comparisons,
-    top1OptimalActionRateWilson95:wilson,
+    evaluationInitialStateClusterCount: evaluationClusters.size,
+    globalOptimalEvaluationInitialStateClusterCount: globalOptimalEvaluationClusters.size,
+    trainingInitialStateClusterCount: trainingClusters.size,
+    simulatorVersion: model.simulatorVersion,
+    top1OptimalActionRate: p,
+    top1OptimalActionSampleCount: comparisons,
+    top1OptimalActionRateWilson95: wilson,
+    top1OptimalActionRateWilson95Basis: 'decision_state_iid_approximation_not_root_cluster_valid',
     ndcgK,
-    ndcgAtK:ndcgEligibleStateCount?ndcgTotal/ndcgEligibleStateCount:null,
+    ndcgAtK: ndcgEligibleStateCount ? ndcgTotal / ndcgEligibleStateCount : null,
     ndcgEligibleStateCount,
-    ndcgExcludedFlatUtilityStateCount:zeroUtilityRangeStateCount,
-    ndcgDisposition:ndcgEligibleStateCount?'measured':'non_discriminating_all_eligible_roots_have_zero_utility_range',
-    meanTerminalUtilityRegret:meanRegret,
-    absoluteRegretSampleCount:comparisons,
-    meanTerminalUtilityRegretNormal95:se==null?null:{lower:meanRegret-1.96*se,upper:meanRegret+1.96*se},
-    normalizedRegret:{
-      mean:meanNormalizedRegret,
-      p95:percentile(normalizedRegrets,0.95),
-      p99:percentile(normalizedRegrets,0.99),
-      worst:normalizedSampleCount?Math.max(...normalizedRegrets):null,
-      sampleCount:normalizedSampleCount,
-      eligibleDenominator:normalizedSampleCount,
-      excludedZeroUtilityRangeStateCount:zeroUtilityRangeStateCount,
-      disposition:normalizedSampleCount?'measured':'non_discriminating_all_eligible_roots_have_zero_utility_range'
+    ndcgExcludedFlatUtilityStateCount: zeroUtilityRangeStateCount,
+    ndcgDisposition: ndcgEligibleStateCount ? 'measured' : 'non_discriminating_all_eligible_roots_have_zero_utility_range',
+    meanTerminalUtilityRegret: meanRegret,
+    absoluteRegretSampleCount: comparisons,
+    meanTerminalUtilityRegretNormal95: standardError == null ? null : {
+      lower: meanRegret - 1.96 * standardError,
+      upper: meanRegret + 1.96 * standardError
+    },
+    meanTerminalUtilityRegretNormal95Basis: 'decision_state_iid_approximation_not_root_cluster_valid',
+    normalizedRegret: {
+      mean: meanNormalizedRegret,
+      p95: percentile(normalizedRegrets, 0.95),
+      p99: percentile(normalizedRegrets, 0.99),
+      worst: normalizedSampleCount ? Math.max(...normalizedRegrets) : null,
+      sampleCount: normalizedSampleCount,
+      eligibleDenominator: normalizedSampleCount,
+      excludedZeroUtilityRangeStateCount: zeroUtilityRangeStateCount,
+      disposition: normalizedSampleCount ? 'measured' : 'non_discriminating_all_eligible_roots_have_zero_utility_range'
     },
     zeroUtilityRangeStateCount,
-    meanPairedTerminalUtilityRegret:pairedMean,
-    meanPairedTerminalUtilityRegretNormal95:pairedSe==null?null:{lower:pairedMean-1.96*pairedSe,upper:pairedMean+1.96*pairedSe},
-    pairedScenarioCount:pairedCount,
+    meanPairedTerminalUtilityRegret: pairedMean,
+    meanPairedTerminalUtilityRegretNormal95: pairedStandardError == null ? null : {
+      lower: pairedMean - 1.96 * pairedStandardError,
+      upper: pairedMean + 1.96 * pairedStandardError
+    },
+    meanPairedTerminalUtilityRegretNormal95Basis: 'independent_source_root_normal_approximation',
+    pairedScenarioCount: pairedCount,
     pairedRootCount,
-    pairedRootRegretSamples:pairedRootSamples,
-    pairedRegretSamples:pairedScenarioRegrets,
-    pairwiseActionRankingAccuracy:pairTotal?pairCorrect/pairTotal:null,
-    pairwiseActionComparisons:pairTotal,
-    legalCandidateSetCoverage:{
-      completeRows:rowsEvaluated-incompleteCandidateSetStateCount,
-      incompleteRows:incompleteCandidateSetStateCount,
-      rate:legalCandidateSetCoverageRate,
-      scopeCounts:Object.fromEntries(Object.entries(candidateSetScopeCounts).sort((left,right)=>left[0].localeCompare(right[0]))),
-      legalCandidateCount:{minimum:candidateCounts.length?Math.min(...candidateCounts):null,
-        maximum:candidateCounts.length?Math.max(...candidateCounts):null,
-        mean:candidateCounts.length?candidateCounts.reduce((sum,value)=>sum+value,0)/candidateCounts.length:null}
+    pairedRootRegretSamples: pairedRootSamples,
+    pairedRegretSamples: pairedScenarioRegrets,
+    pairwiseActionRankingAccuracy: pairTotal ? pairCorrect / pairTotal : null,
+    pairwiseActionComparisons: pairTotal,
+    rootClusterSamples: rootClusterSamples,
+    rootClusterBootstrap: rootBootstrap,
+    legalCandidateSetCoverage: {
+      completeRows: rowsEvaluated - incompleteCandidateSetStateCount,
+      incompleteRows: incompleteCandidateSetStateCount,
+      rate: legalCandidateSetCoverageRate,
+      scopeCounts: Object.fromEntries(Object.entries(candidateSetScopeCounts).sort((left, right) => left[0].localeCompare(right[0]))),
+      legalCandidateCount: {
+        minimum: candidateCounts.length ? Math.min(...candidateCounts) : null,
+        maximum: candidateCounts.length ? Math.max(...candidateCounts) : null,
+        mean: candidateCounts.length ? candidateCounts.reduce((sum, value) => sum + value, 0) / candidateCounts.length : null
+      }
     },
-    selectionAudit:{
-      status:'not_measured',
-      illegalSelectionMeasured:false,
-      selectedActionSource:'ranked_top_choice_from_validated_row_actions',
-      reason:'This evaluator predicts a ranking over the supplied validated candidate array; it does not receive an independent runtime selector result.'
+    selectionAudit: {
+      status: 'not_measured',
+      illegalSelectionMeasured: false,
+      selectedActionSource: 'ranked_top_choice_from_validated_row_actions',
+      reason: 'This evaluator predicts a ranking over the supplied validated candidate array; it does not receive an independent runtime selector result.'
     },
-    globalOptimalActionLabelEligible:model.candidateSetQualificationEligible===true
-      && incompleteCandidateSetStateCount===0,
+    globalOptimalActionLabelEligible: model.candidateSetQualificationEligible === true
+      && incompleteCandidateSetStateCount === 0,
     stateResults
   };
 }
+
 function validateRollout(r) {
   if(r?.provenance?.kind!=='engine_self_play') fail('WPR accepts engine self-play rollouts only','SELFPLAY_PROVENANCE_REJECTED');
   if(r.provenance.historicalWinnerLabel===true || r.provenance.humanActionLabels===true) fail('historical labels are forbidden','SELFPLAY_LABEL_LEAKAGE');
