@@ -343,6 +343,9 @@ function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {
   }
   const sourceBinding=verifyPopulationScenario(scenario);
   const rootSeed=scenario.rootGenerationSeed;
+  // branchCount records the requested output cardinality only. It is not a
+  // receipt-bound completeness or denominator claim: R273 pairs the scenarios
+  // actually supplied to generateActionValueRows(), not implied missing siblings.
   const branches=Array.from({length:branchCount},(_,offset)=>{
     const branchIndex=offset+1;
     const branchId=rootSeed*100+branchIndex;
