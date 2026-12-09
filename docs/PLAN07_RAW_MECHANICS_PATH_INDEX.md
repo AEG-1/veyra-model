@@ -69,6 +69,10 @@ The accepted [#394 raw roster-member crosswalk](PLAN07_RAW_ROSTER_MEMBER_CROSSWA
 5. Preserve the outstanding descriptor limits recorded in the [#383 crosswalk](PLAN07_SKILL_DESCRIPTOR_CROSSWALK.md): historical descriptor IDs are not joined to event-descriptor IDs or current authenticated inventory; name matches are not stable identity; historical cost values do not authorize requests; and metadata-only members remain observational. Do not equate historical `full` with `requires_full_resource` or promote metadata to formulas/readiness without new source-backed evidence.
 6. Use allowlisted enums or shape/count categories for any next distinct-signature aggregate. Unknown/dynamic labels and formula keys remain collapsed; no raw strings, account/player IDs or per-row event sequences are emitted.
 
+## Turns/raw match-group coverage
+
+The [turns/raw match-group coverage crosswalk](PLAN07_TURNS_RAW_MATCH_GROUP_COVERAGE.md) adds an aggregate exact-typed d.matchId grouping between the pinned turns and raw families. The protected-main scan is pending; no overlap counts are claimed here. Its categories describe which same-row player/spectator/unclassified raw context types occur within an overlapping group. This is group-level coverage only, not turn-to-snapshot row linkage, actor/viewer identity, chronology, cursor semantics or permission evidence.
+
 ## Evidence limits
 
 - This is historical schema/path evidence, not current-client contract proof.

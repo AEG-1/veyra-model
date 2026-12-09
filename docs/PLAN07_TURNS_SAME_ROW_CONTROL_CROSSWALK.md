@@ -69,7 +69,7 @@ Match identifiers and literal turn-key strings are discarded after aggregation. 
 - The turns family perspective is unknown. `myTurn` is not treated as the controlled account's turn, and `me` is not joined to a named account.
 - Turn-key/roster equality is a same-row structural relationship; it does not establish authenticated actor identity, owner binding, server permission, action eligibility or request acceptance.
 - `turnNo`, `slot`, `secondsLeft` and numeric `d.t` semantics remain unverified. The existing classifier found no supported cursor candidate paths; no cursor, timestamp unit, timezone or event order is inferred.
-- No joins to raw, match, log, account or participant families were made.
+- No row-level joins to raw snapshots, logs, match summaries, accounts or participants were made. The separate turns/raw match-group receipt reports exact-typed d.matchId group overlap only; it does not link turn rows to snapshots or actors.
 - This is not WPR fit evidence, does not create holdouts, and does not change `not_fit_shared_root_ancestry_unverified`.
 - Continue the broader #252 actor/roster chronology and mechanic-bearing path/signature census. This cross-tab closes only the bounded same-row turn/roster structural slice.
 - Production submission and activation remain disabled.
