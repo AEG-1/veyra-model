@@ -354,16 +354,45 @@ function main() {
         }
         observedReceiptBindings.push(...bindings);
         const firstStateHash = digest(scenarios[0].initialState);
-        return {
-          metadata: {
-            continuationPolicy: {
-              id: actorObservablePolicyId,
-              version: actorObservablePolicyVersion,
-              configSha256: actorObservablePolicyConfigHash
-            },
-            simulationVersion: Counterfactual.SIMULATION_VERSION
-          },
-          decisions: scenarios.map((scenario, index) => ({
+        const traces = [];
+        const decisions = scenarios.map(scenario => {
+          const rankedActions = [
+            { actionKey: 'r557-branch-oracle-slash', candidateIndex: 0 },
+            { actionKey: 'r557-branch-oracle-guard', candidateIndex: 1 }
+          ].map(candidate => {
+            const winnerSide = candidate.candidateIndex === 0 ? 'ally' : 'enemy';
+            const finalState = [
+              { id: 'fixture-ally', side: 'ally', alive: winnerSide === 'ally', hp: winnerSide === 'ally' ? 1 : 0 },
+              { id: 'fixture-enemy', side: 'enemy', alive: winnerSide === 'enemy', hp: winnerSide === 'enemy' ? 1 : 0 }
+            ];
+            const finalStateHash = digest(finalState);
+            const branchId = 'r557:' + scenario.scenarioId + ':' + candidate.actionKey;
+            const traceIndex = traces.length;
+            traces.push({
+              branchId,
+              finalState: structuredClone(finalState),
+              events: [{
+                type: 'terminal',
+                winnerSide,
+                draw: false,
+                outcomeKnown: true,
+                finalStateHash
+              }]
+            });
+            return {
+              ...candidate,
+              branchId,
+              traceIndex,
+              finalStateHash,
+              terminalReason: 'elimination',
+              winnerSide,
+              draw: false,
+              outcomeKnown: true,
+              branchTraceComplete: true,
+              terminalUtility: winnerSide === 'ally' ? 1 : 0
+            };
+          });
+          return {
             scenarioId: String(scenario.scenarioId),
             actorId: String(scenario.initialActorId),
             initialStateHash: firstStateHash,
@@ -374,13 +403,25 @@ function main() {
               completeUnderProviderContract: true,
               coverage: structuredClone(fixtureCoverage)
             },
-            rankedActions: [
-              { actionKey: 'r557-branch-oracle-slash', candidateIndex: 0,
-                branchTraceComplete: true, terminalUtility: 10 + index },
-              { actionKey: 'r557-branch-oracle-guard', candidateIndex: 1,
-                branchTraceComplete: true, terminalUtility: 5 + index }
-            ]
-          }))
+            rankedActions
+          };
+        });
+        return {
+          metadata: {
+            continuationPolicy: {
+              id: actorObservablePolicyId,
+              version: actorObservablePolicyVersion,
+              configSha256: actorObservablePolicyConfigHash
+            },
+            simulationVersion: Counterfactual.SIMULATION_VERSION,
+            terminalUtilityEvaluator: {
+              id: 'r173-terminal-predicate-winner-map',
+              version: '1',
+              method: 'synthetic primary terminal tuple fixture'
+            }
+          },
+          decisions,
+          traces
         };
       }
     };
@@ -498,16 +539,43 @@ function main() {
           assert.equal(scenario.initialStateCluster, rootScenarioForBranching.initialStateCluster);
           assert.equal(scenario.splitPartition, rootScenarioForBranching.splitPartition);
         }
-        return {
-          metadata: {
-            continuationPolicy: {
-              id: actorObservablePolicyId,
-              version: actorObservablePolicyVersion,
-              configSha256: actorObservablePolicyConfigHash
-            },
-            simulationVersion: Counterfactual.SIMULATION_VERSION
-          },
-          decisions: scenarios.map((scenario, index) => ({
+        const traces = [];
+        const decisions = scenarios.map(scenario => {
+          const rankedActions = fixtureLegalActions.map((action, candidateIndex) => {
+            const winnerSide = candidateIndex === 0 ? 'ally' : 'enemy';
+            const finalState = [
+              { id: 'fixture-ally', side: 'ally', alive: winnerSide === 'ally', hp: winnerSide === 'ally' ? 1 : 0 },
+              { id: 'fixture-enemy', side: 'enemy', alive: winnerSide === 'enemy', hp: winnerSide === 'enemy' ? 1 : 0 }
+            ];
+            const finalStateHash = Learning.digest(finalState);
+            const branchId = 'r557-real-oracle:' + scenario.scenarioId + ':' + action.actionId;
+            const traceIndex = traces.length;
+            traces.push({
+              branchId,
+              finalState: structuredClone(finalState),
+              events: [{
+                type: 'terminal',
+                winnerSide,
+                draw: false,
+                outcomeKnown: true,
+                finalStateHash
+              }]
+            });
+            return {
+              actionKey: action.actionId,
+              candidateIndex,
+              branchId,
+              traceIndex,
+              finalStateHash,
+              terminalReason: 'elimination',
+              winnerSide,
+              draw: false,
+              outcomeKnown: true,
+              branchTraceComplete: true,
+              terminalUtility: winnerSide === 'ally' ? 1 : 0
+            };
+          });
+          return {
             scenarioId: String(scenario.scenarioId),
             actorId,
             initialStateHash: 'r557-paired-prepared-root',
@@ -518,13 +586,25 @@ function main() {
               completeUnderProviderContract: true,
               coverage: structuredClone(fixtureCoverage)
             },
-            rankedActions: [
-              { actionKey: fixtureLegalActions[0].actionId, candidateIndex: 0,
-                branchTraceComplete: true, terminalUtility: 10 + index },
-              { actionKey: fixtureLegalActions[1].actionId, candidateIndex: 1,
-                branchTraceComplete: true, terminalUtility: 5 + index }
-            ]
-          }))
+            rankedActions
+          };
+        });
+        return {
+          metadata: {
+            continuationPolicy: {
+              id: actorObservablePolicyId,
+              version: actorObservablePolicyVersion,
+              configSha256: actorObservablePolicyConfigHash
+            },
+            simulationVersion: Counterfactual.SIMULATION_VERSION,
+            terminalUtilityEvaluator: {
+              id: 'r173-terminal-predicate-winner-map',
+              version: '1',
+              method: 'synthetic primary terminal tuple fixture'
+            }
+          },
+          decisions,
+          traces
         };
       }
     };
