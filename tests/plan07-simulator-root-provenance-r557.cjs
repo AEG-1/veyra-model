@@ -1075,7 +1075,11 @@ function verifyVersionedRootSourceV2() {
   assert.equal(bundleV2.summary.sourceRootCount, 48);
   assert.equal(bundleV2.summary.populationCellCount, 6);
   assert.equal(bundleV2.summary.populationScenarioCount, 288);
-  assert.deepEqual(bundleV2.summary.rootsPerSplit, splitCounts);
+  // Seed-manifest partition labels are snake_case; the public root-matrix summary
+  // deliberately exposes the established camelCase summary keys.
+  assert.deepEqual(bundleV2.summary.rootsPerSplit, {
+    training: 12, modelSelection: 12, calibration: 12, finalTest: 12
+  });
   assert.equal(bundleV2.summary.sourceDomainAuthenticated, false);
   assert.equal(bundleV2.summary.qualificationEligible, false);
   assert.equal(bundleV2.summary.productionSubmissionQualified, false);
