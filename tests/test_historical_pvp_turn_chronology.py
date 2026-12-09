@@ -21,12 +21,18 @@ def record(
     seconds=10,
     omit_turn_no=False,
     omit_seconds=False,
+    turn_key=MISSING,
+    my_turn=MISSING,
 ):
     d = {"matchId": match_id, "turn": {}}
     if not omit_turn_no:
         d["turnNo"] = turn_no
     if not omit_seconds:
         d["turn"]["secondsLeft"] = seconds
+    if turn_key is not MISSING:
+        d["turn"]["key"] = turn_key
+    if my_turn is not MISSING:
+        d["myTurn"] = my_turn
     return {"d": d}
 
 
@@ -121,6 +127,80 @@ class TurnChronologyTests(unittest.TestCase):
         self.assertEqual(adjacency["seconds_left_transition_counts"], {
             "decrease": 1
         })
+
+    def test_turn_key_and_my_turn_transitions_are_aggregated_without_identity(self):
+        rows = [
+            record(match_id="private-A", turn_key="private-key-A1", my_turn=True),
+            record(match_id="private-A", turn_key="private-key-A1", my_turn=True),
+            record(match_id="private-A", turn_key="private-key-A2", my_turn=False),
+            record(match_id="private-A", turn_key="", my_turn=False),
+            record(match_id="private-A", turn_key="private-key-A3", my_turn=True),
+            record(match_id="private-A", turn_key="private-key-A3", my_turn=False),
+            record(match_id="private-B", turn_key="private-key-B1", my_turn=False),
+            record(match_id="private-B", turn_key="private-key-B2", my_turn=True),
+        ]
+        summary = chronology.summarize_turn_chronology(rows, expected_rows=8)
+        fields = summary["field_state_counts"]
+        self.assertEqual(fields["turn.key"]["states"], {"empty_string": 1, "nonempty_string": 7})
+        self.assertEqual(fields["myTurn"]["states"], {"boolean_false": 4, "boolean_true": 4})
+        for field in fields.values():
+            self.assertEqual(sum(field["states"].values()), field["row_denominator"])
+
+        adjacency = summary["source_row_order_adjacency"]
+        self.assertEqual(adjacency["adjacent_same_match_row_pairs"], 6)
+        self.assertEqual(adjacency["turn_key_transition_denominator"], 6)
+        self.assertEqual(adjacency["turn_key_transition_counts"], {
+            "not_both_nonempty_strings": 2,
+            "same_key": 2,
+            "changed_key": 2,
+        })
+        self.assertEqual(adjacency["my_turn_transition_denominator"], 6)
+        self.assertEqual(adjacency["my_turn_transition_counts"], {
+            "same_true": 1,
+            "same_false": 1,
+            "true_to_false": 2,
+            "false_to_true": 2,
+        })
+        joint = {
+            (row["turn_key_transition"], row["my_turn_transition"]): row["adjacent_row_pairs"]
+            for row in adjacency["joint_nonempty_turn_key_boolean_my_turn_transition_counts"]
+        }
+        self.assertEqual(adjacency["joint_nonempty_turn_key_boolean_my_turn_pair_denominator"], 4)
+        self.assertEqual(joint, {
+            ("same_key", "same_true"): 1,
+            ("changed_key", "true_to_false"): 1,
+            ("same_key", "true_to_false"): 1,
+            ("changed_key", "false_to_true"): 1,
+        })
+
+        per_match = summary["per_match_aggregate_counts"]
+        self.assertEqual(per_match["matches_with_multiple_distinct_turn_keys"], 2)
+        self.assertEqual(per_match["matches_with_any_turn_key_change_in_source_order"], 2)
+        self.assertEqual(per_match["matches_with_any_my_turn_true"], 2)
+        self.assertEqual(per_match["matches_with_any_my_turn_false"], 2)
+        self.assertEqual(per_match["matches_with_any_my_turn_boolean_change_in_source_order"], 2)
+
+        encoded = json.dumps(summary, sort_keys=True)
+        for private in ("private-A", "private-B", "private-key-A1", "private-key-A2", "private-key-B2"):
+            self.assertNotIn(private, encoded)
+
+    def test_turn_key_and_my_turn_missing_null_and_malformed_states_are_distinct(self):
+        rows = [
+            record(match_id="k1"),
+            record(match_id="k2", turn_key=None, my_turn=None),
+            record(match_id="k3", turn_key="", my_turn=0),
+            record(match_id="k4", turn_key={"key": "nested"}, my_turn="false"),
+            record(match_id="k5", turn_key="known-string", my_turn=False),
+        ]
+        summary = chronology.summarize_turn_chronology(rows, expected_rows=5)
+        self.assertEqual(summary["field_state_counts"]["turn.key"]["states"], {
+            "missing": 1, "null": 1, "empty_string": 1, "nonempty_string": 1, "malformed_type": 1
+        })
+        self.assertEqual(summary["field_state_counts"]["myTurn"]["states"], {
+            "missing": 1, "null": 1, "malformed_type": 2, "boolean_false": 1
+        })
+        self.assertEqual(summary["source_row_order_adjacency"]["turn_key_transition_counts"], {})
+        self.assertEqual(summary["source_row_order_adjacency"]["my_turn_transition_counts"], {})
 
     def test_absent_null_zero_false_malformed_fractional_and_nonfinite_are_distinct(self):
         rows = [
