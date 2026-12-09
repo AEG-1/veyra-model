@@ -52,12 +52,12 @@ SECONDS_TRANSITIONS = (
     "unchanged",
     "increase",
 )
-TURN_KEY_STATES = ("missing", "null", "empty_string", "nonempty_string", "malformed_type")
+TURN_KEY_STATES = ("missing", "null", "empty_string", "whitespace_only_string", "nonempty_string", "malformed_type")
 MY_TURN_STATES = ("missing", "null", "boolean_false", "boolean_true", "malformed_type")
 TURN_KEY_TRANSITIONS = ("not_both_nonempty_strings", "same_key", "changed_key")
 MY_TURN_TRANSITIONS = ("not_both_booleans", "same_true", "same_false", "true_to_false", "false_to_true")
 MATCH_ID_STATES = (
-    "missing", "null", "empty_string", "nonempty_string", "malformed_type",
+    "missing", "null", "empty_string", "whitespace_only_string", "nonempty_string", "malformed_type",
 )
 NUMBER_STATES = (
     "missing", "null", "malformed_type", "malformed_number",
@@ -123,7 +123,9 @@ def _match_id_state(present: bool, value: Any) -> str:
         return "null"
     if not isinstance(value, str):
         return "malformed_type"
-    return "nonempty_string" if value.strip() else "empty_string"
+    if value == "":
+        return "empty_string"
+    return "whitespace_only_string" if not value.strip() else "nonempty_string"
 
 
 def _turn_key_state(present: bool, value: Any) -> str:
@@ -467,7 +469,7 @@ def summarize_turn_chronology(
             },
         },
         "grouping": {
-            "valid_match_id_rule": "exact_nonempty_string_d.matchId",
+            "valid_match_id_rule": "exact_nonempty_nonwhitespace_string_d.matchId",
             "rows_with_valid_match_id": int(match_id_states["nonempty_string"]),
             "rows_without_valid_match_id": rows - int(match_id_states["nonempty_string"]),
             "distinct_match_groups": len(matches),
