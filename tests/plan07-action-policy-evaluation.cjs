@@ -1136,9 +1136,9 @@ try {
     );
   assert.notStrictEqual(genericTrainingCallback, genericResearchProvider);
   assert.notStrictEqual(genericEvaluationCallback, genericResearchProvider);
-  assert.deepEqual(genericTrainingCallback(observation), { public_hp: observation.units[0].hp_fraction });
-  assert.deepEqual(genericEvaluationCallback(observation), { public_hp: observation.units[0].hp_fraction });
-  assert.throws(() => genericEvaluationCallback({ ...observation, units: [{ ...observation.units[0], hp_fraction: 'invalid' }] }),
+  assert.deepEqual(genericTrainingCallback(observation), { public_hp: observation.units[0].hp });
+  assert.deepEqual(genericEvaluationCallback(observation), { public_hp: observation.units[0].hp });
+  assert.throws(() => genericEvaluationCallback({ ...observation, units: [{ ...observation.units[0], hp: 'invalid' }] }),
     /non-finite value/);
   assert.throws(() => EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
     genericResearchBinding, ['different_feature']
