@@ -143,6 +143,51 @@ class RawCursorLogLinkTests(unittest.TestCase):
         ):
             self.assertNotIn(secret, emitted)
 
+    def test_joined_signature_cardinality_limit_fails_closed(self):
+        raw_events = []
+        log_rows = []
+        shapes = (
+            "absent", "null", "empty_object", "nonempty_object", "malformed_type",
+        )
+        for index in range(513):
+            value = index
+            details = {"kind": "attack"}
+            for key in ("actor", "target", "skill", "formula"):
+                shape = shapes[value % len(shapes)]
+                value //= len(shapes)
+                if shape == "absent":
+                    continue
+                if shape == "null":
+                    details[key] = None
+                elif shape == "empty_object":
+                    details[key] = {}
+                elif shape == "nonempty_object":
+                    details[key] = {"side": "ally"} if key in ("actor", "target") else {"opaque": "private"}
+                else:
+                    details[key] = "private-malformed-value"
+            log_id = index + 1
+            raw_events.append({"id": log_id, "details": details})
+            log_rows.append({
+                "d": {
+                    "matchId": "private-match",
+                    "logId": log_id,
+                    "kind": "damage",
+                    "details": {
+                        "kind": "attack",
+                        "actor": {"side": "ally"},
+                        "target": {"side": "enemy"},
+                        "skill": {},
+                        "formula": {},
+                    },
+                }
+            })
+
+        raw = [{"d": {"matchId": "private-match", "state": {"new_logs": raw_events}}}]
+        with self.assertRaisesRegex(CursorLogLinkError, "distinct embedded/standalone joined signatures exceed"):
+            summarize_cursor_log_links(
+                raw, log_rows, expected_raw_rows=1, expected_log_rows=len(log_rows)
+            )
+
     def test_null_missing_boolean_string_and_malformed_states_remain_distinct(self):
         raw = [
             {"d": {"matchId": "m1", "state": {"last_log_id": None, "new_logs": None}}},
