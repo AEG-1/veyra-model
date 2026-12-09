@@ -536,6 +536,8 @@ async function main() {
 
   const stopDuringRead = createDeferredReadHarness();
   assert.equal(stopDuringRead.host.startShadow(), true);
+  // R245 installs the deadline before invoking fetch on the next microtask.
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(stopDuringRead.pendingReads.length, 1,
     'the explicit start issues one state GET before Stop');
   assert.equal(stopDuringRead.host.stop(), true,
@@ -556,11 +558,13 @@ async function main() {
 
   const readAcrossRestart = createDeferredReadHarness();
   assert.equal(readAcrossRestart.host.startShadow(), true);
+  await new Promise(resolve => setImmediate(resolve));
   const oldRead = readAcrossRestart.pendingReads[0];
   assert.ok(oldRead);
   assert.equal(readAcrossRestart.host.stop(), true);
   assert.equal(readAcrossRestart.host.startShadow(), true,
     'a new explicit session can start while the old state GET is still pending');
+  await new Promise(resolve => setImmediate(resolve));
   const newRead = readAcrossRestart.pendingReads[1];
   assert.ok(newRead);
   resolveDeferredRead(newRead, 8);
