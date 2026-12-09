@@ -692,6 +692,7 @@ function evaluateActionPolicy({
     scenarioCount: root.pairedScenarioCount,
     stateCount: root.pairedDecisionStateCount
   }));
+  const pairedCount = pairedScenarioRegrets.length;
   const pairedRootCount = pairedRootSamples.length;
   const pairedMean = pairedRootCount
     ? pairedRootSamples.reduce((sum, root) => sum + root.meanRegret, 0) / pairedRootCount : null;
