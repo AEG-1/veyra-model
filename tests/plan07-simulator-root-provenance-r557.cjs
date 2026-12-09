@@ -267,16 +267,37 @@ function main() {
     assert.equal(typeof combatant.armorPenBuff, 'number');
     assert.equal(Number.isFinite(combatant.armorPenBuff), true);
     assert.ok(combatant.armorPenBuff >= 0);
+    for (const field of ['critChance','retaliationCritChance','evadeChance']) {
+      assert.equal(Object.prototype.hasOwnProperty.call(combatant, field), true,
+        'source combatant ' + index + ' must own ' + field);
+      assert.equal(typeof combatant[field], 'number');
+      assert.equal(Number.isFinite(combatant[field]), true);
+      assert.ok(combatant[field] >= 0 && combatant[field] <= 1);
+    }
+    for (const field of ['critMultiplier','retaliationCritMultiplier']) {
+      assert.equal(Object.prototype.hasOwnProperty.call(combatant, field), true,
+        'source combatant ' + index + ' must own ' + field);
+      assert.equal(typeof combatant[field], 'number');
+      assert.equal(Number.isFinite(combatant[field]), true);
+      assert.ok(combatant[field] >= 1);
+    }
   }
   assert.equal(firstRoot.sourceRootReceipt.identity.simulatorVersion, Counterfactual.SIMULATION_VERSION);
 
   const supportedPopulationScenario = bundle.cellScenarios['engine_vs_defense_ai::5v5'][0];
   for (const [index, combatant] of supportedPopulationScenario.initialState.entries()) {
-    assert.equal(Object.prototype.hasOwnProperty.call(combatant, 'armorPenBuff'), true,
-      'projected population combatant ' + index + ' must preserve armorPenBuff');
-    assert.equal(typeof combatant.armorPenBuff, 'number');
-    assert.equal(Number.isFinite(combatant.armorPenBuff), true);
+    for (const field of ['armorPenBuff','critChance','critMultiplier','retaliationCritChance',
+      'retaliationCritMultiplier','evadeChance']) {
+      assert.equal(Object.prototype.hasOwnProperty.call(combatant, field), true,
+        'projected population combatant ' + index + ' must preserve ' + field);
+      assert.equal(typeof combatant[field], 'number');
+      assert.equal(Number.isFinite(combatant[field]), true);
+    }
     assert.ok(combatant.armorPenBuff >= 0);
+    assert.ok(combatant.critChance >= 0 && combatant.critChance <= 1);
+    assert.ok(combatant.retaliationCritChance >= 0 && combatant.retaliationCritChance <= 1);
+    assert.ok(combatant.evadeChance >= 0 && combatant.evadeChance <= 1);
+    assert.ok(combatant.critMultiplier >= 1 && combatant.retaliationCritMultiplier >= 1);
   }
   const missingArmorPenBuff = structuredClone(supportedPopulationScenario);
   delete missingArmorPenBuff.initialState[0].armorPenBuff;
@@ -286,6 +307,14 @@ function main() {
   malformedArmorPenBuff.initialState[0].armorPenBuff = '0';
   assert.throws(() => Counterfactual.validateScenario(malformedArmorPenBuff, 0),
     /combatants\[0\]\.armorPenBuff must be an explicit nonnegative number/);
+  const missingCritChance = structuredClone(supportedPopulationScenario);
+  delete missingCritChance.initialState[0].critChance;
+  assert.throws(() => Counterfactual.validateScenario(missingCritChance, 0),
+    /combatants\[0\]\.critChance must be an explicit probability in \[0,1\]/);
+  const malformedCritChance = structuredClone(supportedPopulationScenario);
+  malformedCritChance.initialState[0].critChance = '0';
+  assert.throws(() => Counterfactual.validateScenario(malformedCritChance, 0),
+    /combatants\[0\]\.critChance must be an explicit probability in \[0,1\]/);
 
   const sharedByRoot = new Map();
   const populationStateHashes = new Set();
