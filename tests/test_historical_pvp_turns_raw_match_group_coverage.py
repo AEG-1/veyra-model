@@ -79,28 +79,28 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         )
         self.assertEqual(groups["distinct_turns_match_groups"], 4)
         self.assertEqual(groups["distinct_raw_match_groups"], 6)
-        self.assertEqual(groups["distinct_match_groups_in_both_families"], 3)
-        self.assertEqual(groups["distinct_turns_match_groups_without_raw"], 1)
-        self.assertEqual(groups["distinct_raw_match_groups_without_turns"], 3)
+        self.assertEqual(groups["distinct_match_groups_in_both_families"], 4)
+        self.assertEqual(groups["distinct_turns_match_groups_without_raw"], 0)
+        self.assertEqual(groups["distinct_raw_match_groups_without_turns"], 2)
         self.assertEqual(groups["overlap_raw_group_context_counts"], {
             "player_only": 0, "spectator_only": 1, "both_player_and_spectator": 1,
             "player_and_unclassified": 0, "spectator_and_unclassified": 0,
-            "all_three_contexts": 0, "unclassified_only": 1,
+            "all_three_contexts": 0, "unclassified_only": 2,
         })
-        self.assertEqual(groups["turns_rows_in_overlap_match_groups"], 4)
-        self.assertEqual(groups["turns_rows_in_turn_only_match_groups"], 1)
+        self.assertEqual(groups["turns_rows_in_overlap_match_groups"], 5)
+        self.assertEqual(groups["turns_rows_in_turn_only_match_groups"], 0)
         self.assertEqual(groups["turns_rows_in_overlap_by_raw_group_context"], {
             "player_only": 0, "spectator_only": 1, "both_player_and_spectator": 2,
             "player_and_unclassified": 0, "spectator_and_unclassified": 0,
-            "all_three_contexts": 0, "unclassified_only": 1,
+            "all_three_contexts": 0, "unclassified_only": 2,
         })
-        self.assertEqual(groups["raw_snapshot_rows_in_overlap_match_groups"], 4)
-        self.assertEqual(groups["raw_snapshot_rows_in_raw_only_match_groups"], 3)
+        self.assertEqual(groups["raw_snapshot_rows_in_overlap_match_groups"], 5)
+        self.assertEqual(groups["raw_snapshot_rows_in_raw_only_match_groups"], 2)
         self.assertEqual(groups["raw_snapshot_rows_in_overlap_by_row_context"], {
-            "player_context": 1, "spectator_context": 2, "unclassified_context": 1,
+            "player_context": 1, "spectator_context": 2, "unclassified_context": 2,
         })
         self.assertEqual(groups["raw_snapshot_rows_in_raw_only_by_row_context"], {
-            "player_context": 1, "spectator_context": 0, "unclassified_context": 2,
+            "player_context": 1, "spectator_context": 0, "unclassified_context": 1,
         })
 
     def test_all_seven_raw_group_context_categories_and_duplicate_raw_row(self):
@@ -247,13 +247,16 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         participant_name = "private-participant-display-name-945"
         account_name = "private-account-name-624"
         raw_value = "private-raw-field-value-732"
+        timestamp_value = "private-captured-timestamp-value-508"
         match_id_digest = hashlib.sha256(private_match.encode("utf-8")).hexdigest()
         turn_record = turn(private_match)
         turn_record["d"]["participant_name"] = participant_name
+        turn_record["d"]["timestamp"] = timestamp_value
         raw_record = raw(private_match)
         raw_record["d"]["participant_name"] = participant_name
         raw_record["d"]["account_name"] = account_name
         raw_record["d"]["source_value"] = raw_value
+        raw_record["d"]["captured_at"] = timestamp_value
         report = coverage.summarize_match_group_coverage(
             [turn_record],
             [raw_record],
@@ -262,11 +265,11 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         )
         encoded = json.dumps(report, sort_keys=True)
         for private_value in (
-            private_match, participant_name, account_name, raw_value, match_id_digest
+            private_match, participant_name, account_name, raw_value,
+            timestamp_value, match_id_digest
         ):
             self.assertNotIn(private_value, encoded)
         self.assertNotIn("turnNo", encoded)
-        self.assertNotIn("timestamp", encoded)
         self.assertNotIn("row_sequence", encoded)
         self.assertFalse(report["scope"]["match_id_values_or_hashes_emitted"])
         self.assertFalse(report["scope"]["turn_rows_joined_to_raw_snapshot_rows"])
