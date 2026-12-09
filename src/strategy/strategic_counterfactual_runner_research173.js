@@ -2392,6 +2392,33 @@ function selectPerspectiveAction({ arm, roster, actorId, legalActions, scenario,
   }).chosenAction;
 }
 
+function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
+  const reject = () => {
+    const error = new Error(`branch ${branchId || 'unknown'} reached a terminal state with an unknown or contradictory outcome`);
+    error.code = 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN';
+    error.actionCount = actionCount ?? null;
+    error.terminalReason = terminal?.reason || null;
+    error.aliveBySide = terminal?.aliveBySide || null;
+    throw error;
+  };
+  if (!terminal || terminal.terminal !== true || terminal.outcomeKnown !== true) return reject();
+  if (terminal.draw === true) {
+    // A draw is known only when it comes from the terminal contract's
+    // explicit captured-match draw input; null/unknown winner is not enough.
+    if (terminal.winnerSide != null || terminal.reason !== 'captured_match_draw') return reject();
+    return { winnerSide: 'draw', draw: true, outcomeKnown: true, reason: terminal.reason };
+  }
+  // Winner outcomes must carry the complete boolean terminal tuple. Missing,
+  // null or non-boolean draw flags are malformed, not implicit losses/wins.
+  if (!['ally', 'enemy'].includes(terminal.winnerSide) || terminal.draw !== false) return reject();
+  return {
+    winnerSide: terminal.winnerSide,
+    draw: false,
+    outcomeKnown: true,
+    reason: terminal.reason || null
+  };
+}
+
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
@@ -2489,12 +2516,17 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     error.actionCount = actionCount;
     throw error;
   }
+  // Simultaneous elimination is not a confirmed draw. The shared outcome
+  // resolver accepts only a known winner or an explicitly confirmed draw.
+  const terminalOutcome = resolveKnownTerminalOutcome(terminal, { branchId, actionCount });
   const terminalEventId = `${branchId}:terminal`;
   traceEvents.push({
     eventId: terminalEventId,
     type: 'terminal',
     reason: terminal.reason,
-    winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide,
+    winnerSide: terminalOutcome.winnerSide,
+    draw: terminalOutcome.draw,
+    outcomeKnown: terminalOutcome.outcomeKnown,
     actionCount,
     finalStateHash: hashJson(roster)
   });
@@ -2518,7 +2550,9 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     outcomeSource: 'counterfactual_simulation', simulationVersion: SIMULATION_VERSION,
     branchTraceComplete: true,
     branchCompletedAtMs: scenario.scenarioStartedAtMs + actionCount,
-    winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide
+    winnerSide: terminalOutcome.winnerSide,
+    draw: terminalOutcome.draw,
+    outcomeKnown: terminalOutcome.outcomeKnown
   };
   return { row, trace: { branchId, scenarioId: scenario.scenarioId, policyArm: arm,
     initialState: clone(scenario.initialState), initialShieldLedgers: shieldRosterSnapshot(scenario.initialState),
@@ -2698,9 +2732,12 @@ function runEngineSelfPlayMatch({
     error.lastActorId = lastActorId;
     throw error;
   }
+  const terminalOutcome = resolveKnownTerminalOutcome(terminal, { branchId: id, actionCount });
   events.push({
-    eventId: `${id}:terminal`, type: 'terminal', reason: terminal.reason,
-    winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide,
+    eventId: `${id}:terminal`, type: 'terminal', reason: terminalOutcome.reason,
+    winnerSide: terminalOutcome.winnerSide,
+    draw: terminalOutcome.draw,
+    outcomeKnown: terminalOutcome.outcomeKnown,
     actionCount, finalStateHash: hashJson(roster)
   });
   return {
@@ -2719,8 +2756,10 @@ function runEngineSelfPlayMatch({
       actionCount,
       complete: true,
       terminal: true,
-      winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide,
-      terminalReason: terminal.reason,
+      winnerSide: terminalOutcome.winnerSide,
+      draw: terminalOutcome.draw,
+      outcomeKnown: terminalOutcome.outcomeKnown,
+      terminalReason: terminalOutcome.reason,
       deterministicNoLuck: attackPreviewResolver === resolveDeterministicAttackPreview,
       actorObservableSelectorBoundaryEnforced: true
     },
@@ -3046,7 +3085,12 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
-      terminalUtility: 'win=1, draw=0.5, loss=0; this is a realized terminal outcome for each supplied scenario, not a calibrated probability',
+      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; realized outcome, not calibrated probability; this branch runner emits known single-side eliminations only; simultaneous elimination is outcomeKnown=false and rejected; no confirmed-draw path is emitted by this runner',
+      terminalUtilityEvaluator: {
+        id: 'r173-terminal-predicate-winner-map',
+        version: '1',
+        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping; confirmed draws are not emitted by the current elimination-only branch runner'
+      },
       scope: 'all root actions emitted by the caller-certified R173-compatible legal-action provider; each root action is forced once and all branches share the declared continuation and opponent policies',
       qualification: {
         rootActionSetValidatedUnderProviderContract: true,
@@ -3290,6 +3334,7 @@ module.exports = {
   validateRosterOwnerQueueOwnership,
   runEngineSelfPlayMatch,
   validateScenario,
+  resolveKnownTerminalOutcome,
   buildActorObservableSelectorInput
 };
 
