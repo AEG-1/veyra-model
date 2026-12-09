@@ -139,6 +139,11 @@ function createWprRolloutFeatureProviderCallback(binding, expectedFeatureNames =
       || typeof binding.sourceAttested !== 'boolean') {
     fail('WPR rollout feature provider binding is invalid', 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_INVALID');
   }
+  if (expectedFeatureNames != null && (!Array.isArray(expectedFeatureNames)
+      || !expectedFeatureNames.length || new Set(expectedFeatureNames).size !== expectedFeatureNames.length
+      || expectedFeatureNames.some(name => typeof name !== 'string' || !name.trim()))) {
+    fail('expected WPR feature names must be a unique nonempty string array', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+  }
   if (binding.sourceAttested === true) {
     if (expectedFeatureNames != null
         && JSON.stringify(binding.featureNames.slice().sort()) !== JSON.stringify(expectedFeatureNames.slice().sort())) {
@@ -2057,6 +2062,16 @@ function runEngineLearningPipeline({
     providerVersion: resolvedWprProviderVersion,
     providerConfigSha256: resolvedWprProviderConfig
   });
+  if (wprFeatureNames != null && (!Array.isArray(wprFeatureNames)
+      || !wprFeatureNames.length || new Set(wprFeatureNames).size !== wprFeatureNames.length
+      || wprFeatureNames.some(name => typeof name !== 'string' || !name.trim()))) {
+    fail('wprFeatureNames must be a unique nonempty string array', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+  }
+  if (wprProviderBinding.sourceAttested && wprFeatureNames != null
+      && JSON.stringify(wprProviderBinding.featureNames.slice().sort())
+        !== JSON.stringify(wprFeatureNames.slice().sort())) {
+    fail('wprFeatureNames differs from the registered provider feature schema', 'SELFPLAY_FEATURE_SCHEMA_MISMATCH');
+  }
   const wprFeatureBinding = wprProviderBinding.binding;
   const rolloutFeatureProviderIdentity = wprProviderBinding.identity;
   const rolloutFeatureProviderIdentitySha256 = wprProviderBinding.identitySha256;
