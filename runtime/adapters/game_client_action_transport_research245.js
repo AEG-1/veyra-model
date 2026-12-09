@@ -119,11 +119,21 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
       });
   }
 
-  const operationPromise = Promise.resolve().then(() => {
+  // Start the operation synchronously after the deadline is installed. This
+  // preserves the browser host's immediate Start semantics: Stop cannot run
+  // between Start and a deferred fetch invocation. Synchronous adapter throws
+  // are converted to a rejected promise so the same timeout race/cleanup path
+  // handles both sync and async failures.
+  let operationPromise;
+  try {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
-    if (timeoutError) throw timeoutError;
-    return operation(controller.signal);
-  }).catch(error => {
+    operationPromise = timeoutError
+      ? Promise.reject(timeoutError)
+      : Promise.resolve(operation(controller.signal));
+  } catch (error) {
+    operationPromise = Promise.reject(error);
+  }
+  operationPromise = operationPromise.catch(error => {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
     if (timeoutError) throw timeoutError;
     throw error;
