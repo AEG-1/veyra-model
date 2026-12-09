@@ -244,6 +244,16 @@ function main() {
   assert.equal(bundle.summary.qualificationEligible, false);
   assert.equal(bundle.summary.productionSubmissionQualified, false);
   assert.equal(bundle.rootClusterManifest.cells.length, 6);
+  const expectedStableRootRegistry = bundle.rootClusterManifest.cells[0].roots.map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    clusterId: root.clusterId
+  })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  assert.equal(bundle.validatedRootClusterManifest.sourceRootRegistrySha256,
+    digest(expectedStableRootRegistry),
+    'the validated stable root-to-cluster registry digest remains available');
+  assert.equal(bundle.validatedRootClusterManifest.sourceRootReceiptRegistrySha256,
+    bundle.sourceRootReceiptRegistrySha256,
+    'the separately validated complete-receipt registry digest is preserved');
 
   const seedIds = new Set(bundle.sourceRootReceipts.map(receipt => receipt.identity.seedId));
   assert.equal(seedIds.size, 32);
