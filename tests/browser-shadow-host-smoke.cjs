@@ -534,10 +534,28 @@ async function main() {
     });
   }
 
+  // Start must synchronously reach fetch after deadline installation. An
+  // immediate Stop must not leave a deferred microtask that starts a GET later.
+  const immediateStop = createDeferredReadHarness();
+  assert.equal(immediateStop.host.startShadow(), true);
+  assert.equal(immediateStop.pendingReads.length, 1,
+    'the explicit Start begins its deadline-bound GET before returning');
+  assert.equal(immediateStop.host.stop(), true,
+    'an immediate Stop invalidates the already-started request session');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(immediateStop.pendingReads.length, 1,
+    'Stop is never followed by a deferred late-started GET');
+  resolveDeferredRead(immediateStop.pendingReads[0], 5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(immediateStop.counts.reconciliationCalls, 0,
+    'the already-started GET cannot reconcile after an immediate Stop');
+  assert.equal(immediateStop.counts.providerCalls, 0,
+    'the already-started GET cannot enter the Engine provider after Stop');
+  assert.equal(immediateStop.counts.timerSchedules, 0,
+    'the stopped poller does not schedule another timer');
+
   const stopDuringRead = createDeferredReadHarness();
   assert.equal(stopDuringRead.host.startShadow(), true);
-  // R245 installs the deadline before invoking fetch on the next microtask.
-  await new Promise(resolve => setImmediate(resolve));
   assert.equal(stopDuringRead.pendingReads.length, 1,
     'the explicit start issues one state GET before Stop');
   assert.equal(stopDuringRead.host.stop(), true,
