@@ -345,10 +345,15 @@ function buildRollouts({
   policy, policySeat, match, initialState, scenario, rolloutFeatureProvider,
   rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256, pairId
 }) {
+  if (rolloutFeatureProvider == null) {
+    if (rolloutFeatureProviderIdentity != null || rolloutFeatureProviderIdentitySha256 != null) {
+      throw new TypeError('rolloutFeatureProviderIdentity requires a rolloutFeatureProvider callback');
+    }
+    return [];
+  }
   const featureProviderIdentity = normalizeRolloutFeatureProviderIdentity(
     rolloutFeatureProvider, rolloutFeatureProviderIdentity
   );
-  if (!featureProviderIdentity) throw new TypeError('buildRollouts requires a declared rollout feature provider identity');
   const featureProviderIdentitySha256 = sha256(featureProviderIdentity);
   if (rolloutFeatureProviderIdentitySha256 !== featureProviderIdentitySha256) {
     throw new TypeError('rolloutFeatureProviderIdentitySha256 does not match the declared provider identity');
