@@ -241,7 +241,9 @@ def build_report(directory: Path) -> dict[str, Any]:
     report["source"] = {"workflow_run_id": PINNED_SOURCE_RUN_ID, "source_head_sha": PINNED_SOURCE_HEAD_SHA,
         "source_archive_sha256": PINNED_ARCHIVE_SHA256, "manifest_sha256": manifest_digest,
         "raw_parquet_sha256": PARQUET["raw"][2], "logs_parquet_sha256": PARQUET["logs"][2],
-        "raw_rows": ROWS["raw"], "logs_rows": ROWS["logs"]}
+        "raw_parquet_bytes": paths["raw"].stat().st_size, "logs_parquet_bytes": paths["logs"].stat().st_size,
+        "analysis_code_sha256": sha256_file(Path(__file__)),
+        "raw_rows": ROWS["raw"], "logs_rows": ROWS["logs"]
     return report
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -249,7 +251,9 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines = ["# Pinned raw snapshot / log candidate-linkage census", "",
         "Aggregate-only structural analysis. Candidate IDs and match identifiers are transient join keys and are never emitted.",
         "", f"- Source run: {source['workflow_run_id']}", f"- Source archive SHA-256: {source['source_archive_sha256']}",
-        f"- Manifest SHA-256: {source['manifest_sha256']}", f"- Raw rows: {source['raw_rows']:,}", f"- Logs rows: {source['logs_rows']:,}",
+        f"- Manifest SHA-256: {source['manifest_sha256']}", f"- Analyzer code SHA-256: {source['analysis_code_sha256']}",
+        f"- Raw Parquet: {source['raw_rows']:,} rows / {source['raw_parquet_bytes']:,} bytes",
+        f"- Logs Parquet: {source['logs_rows']:,} rows / {source['logs_parquet_bytes']:,} bytes",
         "", "## Same-match candidate outcomes", "", "| Raw candidate | Logs field | Outcome | Occurrences |", "|---|---|---|---:|"]
     for kind, label in (("last_log_id", "raw last_log_id"), ("new_logs_id", "raw new_logs[].id")):
         for alias in ("logId", "id"):
