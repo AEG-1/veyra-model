@@ -98,7 +98,7 @@ class RawCursorLogLinkTests(unittest.TestCase):
             raw, logs, expected_raw_rows=4, expected_log_rows=5
         )
         linkage = report["embedded_standalone_event_shape_linkage"]
-        # Numeric 10 and string "10" are separate typed candidate pairs.
+        # A numeric identifier and its string representation are separate typed candidate pairs.
         self.assertEqual(linkage["raw_event_candidate_pairs"], 5)
         self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 6)
         self.assertEqual(linkage["candidate_pairs_by_join_outcome"], {
