@@ -1,8 +1,5 @@
 {
   "schema": "veyra.raw_embedded_formula_member_types_fixture.v1",
-  "source_artifact_id": 16198699041,
-  "source_workflow_run_id": 48128271294,
-  "path_prefix": "d.state.new_logs[].details.formula",
   "formula_root": {
     "member": "<formula-root>",
     "json_type": "object"
