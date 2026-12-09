@@ -1003,7 +1003,9 @@ function generateActionValueRows({
             if (!row || row.branchTraceComplete !== true || !Number.isFinite(row.terminalUtility)
                 || !Number.isSafeInteger(row.traceIndex) || row.traceIndex < 0
                 || row.traceIndex >= comparison.traces.length) {
-              throw new Error(`paired terminal branch missing, incomplete, or not bound to a trace for action ${ranked.actionKey}`);
+              const error = new Error(`paired terminal branch missing, incomplete, or not bound to a trace for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
             }
             trace = comparison.traces[row.traceIndex];
             if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
@@ -1159,8 +1161,9 @@ function generateActionValueRows({
           rejectedCount: rootTerminalAudit.rejectedCount,
           unresolvedCount: rootTerminalAudit.unresolvedCount,
           disposition: rootTerminalAudit.unresolvedCount > 0 ? 'root_quarantined_unresolved_outcome'
-            : rootTerminalAudit.rejectedCount > 0 ? 'root_quarantined_utility_disagreement_or_invalid_trace'
-              : 'root_quarantined_before_terminal_utility_comparison'
+            : rootTerminalAudit.rejectedCount > 0 ? 'root_quarantined_rejected_comparison'
+              : rootTerminalAudit.matchedCount > 0 ? 'root_quarantined_after_terminal_utility_checks'
+                : 'root_quarantined_before_terminal_utility_comparison'
         }
       });
     }
