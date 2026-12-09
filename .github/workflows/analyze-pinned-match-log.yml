@@ -242,7 +242,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
-      - name: Analyze turn-number / seconds-left source-row progression
+      - name: Analyze turn/actor-state source-row progression
         run: |
           python scripts/historical_pvp_corpus/summarize_turn_chronology.py \
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
