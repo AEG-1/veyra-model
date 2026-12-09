@@ -243,6 +243,55 @@ function main() {
   assert.equal(bundle.summary.sourceDomainAuthenticated, false);
   assert.equal(bundle.summary.qualificationEligible, false);
   assert.equal(bundle.summary.productionSubmissionQualified, false);
+  const rootScenarioForBranching = bundle.cellScenarios['engine_vs_defense_ai::5v5'][0];
+  const pairedBranches = RootSource.createDeterministicNoLuckBranchesR557(rootScenarioForBranching, 2);
+  assert.equal(pairedBranches.length, 2);
+  assert.notEqual(pairedBranches[0].scenarioId, pairedBranches[1].scenarioId);
+  assert.notEqual(pairedBranches[0].randomSeed, pairedBranches[1].randomSeed);
+  for (const [index, branchScenario] of pairedBranches.entries()) {
+    assert.deepEqual(branchScenario.initialState, rootScenarioForBranching.initialState,
+      'branch derivation must preserve the exact generated root state');
+    assert.equal(branchScenario.rootGenerationSeed, rootScenarioForBranching.rootGenerationSeed,
+      'branch ID must not replace the pinned root-generation seed');
+    assert.deepEqual(branchScenario.sourceRootReceipt, rootScenarioForBranching.sourceRootReceipt);
+    assert.deepEqual(branchScenario.populationRootReceipt, rootScenarioForBranching.populationRootReceipt);
+    assert.equal(branchScenario.initialStateCluster, rootScenarioForBranching.initialStateCluster);
+    assert.equal(branchScenario.splitPartition, rootScenarioForBranching.splitPartition);
+    assert.equal(branchScenario.scenarioBranch.branchIndex, index + 1);
+    assert.equal(branchScenario.scenarioBranch.branchId, branchScenario.randomSeed);
+    assert.deepEqual(RootSource.getWprRootReceiptBindings(branchScenario),
+      RootSource.getWprRootReceiptBindings(rootScenarioForBranching),
+      'R273 branch identity must preserve source/population receipt bindings');
+    Counterfactual.validateScenario(branchScenario, index);
+  }
+  assert.throws(() => RootSource.createDeterministicNoLuckBranchesR557(rootScenarioForBranching, 1),
+    error => error.code === 'R557_SCENARIO_BRANCH_COUNT_INVALID');
+  assert.throws(() => RootSource.createDeterministicNoLuckBranchesR557(rootScenarioForBranching, 100),
+    error => error.code === 'R557_SCENARIO_BRANCH_COUNT_INVALID');
+  assert.throws(() => RootSource.createDeterministicNoLuckBranchesR557(pairedBranches[0], 2),
+    error => error.code === 'R557_SCENARIO_BRANCH_SOURCE_INVALID');
+
+  const forgedBranchIdentity = structuredClone(pairedBranches[0]);
+  forgedBranchIdentity.scenarioBranch.branchId += 1;
+  assert.throws(() => RootSource.verifyPopulationScenario(forgedBranchIdentity),
+    error => error.code === 'R557_SCENARIO_BRANCH_INVALID');
+  const forgedBranchSeed = structuredClone(pairedBranches[0]);
+  forgedBranchSeed.randomSeed += 1;
+  assert.throws(() => RootSource.getWprRootReceiptBindings(forgedBranchSeed),
+    error => error.code === 'R557_SCENARIO_BRANCH_INVALID');
+  const forgedRootGenerationSeed = structuredClone(pairedBranches[0]);
+  forgedRootGenerationSeed.rootGenerationSeed += 1;
+  assert.throws(() => RootSource.verifyPopulationScenario(forgedRootGenerationSeed),
+    error => error.code === 'R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+  const forgedBranchSplit = structuredClone(pairedBranches[0]);
+  forgedBranchSplit.splitPartition = 'final_test';
+  assert.throws(() => RootSource.verifyPopulationScenario(forgedBranchSplit),
+    error => error.code === 'R557_POPULATION_ROOT_RECEIPT_MISMATCH');
+
+  // These are branch identities only: R273's deterministic no-luck channels do
+  // not turn them into independent stochastic replications.
+  assert.equal(pairedBranches[0].scenarioBranch.protocol, 'deterministic_no_luck_branch_identity_only_v1');
+
   assert.equal(bundle.rootClusterManifest.cells.length, 6);
   const expectedStableRootRegistry = bundle.rootClusterManifest.cells[0].roots.map(root => ({
     sourceRootIdentitySha256: root.sourceRootIdentitySha256,
