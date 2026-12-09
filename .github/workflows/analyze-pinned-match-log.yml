@@ -244,9 +244,9 @@ jobs:
           compression-level: 9
       - name: Analyze turn-number / seconds-left source-row progression
         run: |
-          python scripts/historical_pvp_corpus/summarize_turn_chronology.py \\
-            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \\
-            --output-json "${{ runner.temp }}/turn-source-row-progression.json" \\
+          python scripts/historical_pvp_corpus/summarize_turn_chronology.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output-json "${{ runner.temp }}/turn-source-row-progression.json" \
             --markdown "${{ runner.temp }}/turn-source-row-progression.md"
       - name: Upload aggregate-only turn source-row progression receipt
         uses: actions/upload-artifact@v4
