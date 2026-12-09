@@ -906,9 +906,7 @@ try {
     row.id === 'training/wpr/policy_win_features.js');
   assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
     'the feature provider source digest must be pinned by the module registry');
-  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
-    sourceSha256: providerEntry.sha256
-  });
+  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity();
   assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
   assert.equal(providerIdentity.version, '1.0.0');
   assert.equal(providerIdentity.configSha256,
@@ -967,6 +965,33 @@ try {
       ]
     }
   };
+  const mismatchedSourceIdentity = {
+    ...providerIdentity,
+    sourceSha256: 'a'.repeat(64)
+  };
+  assert.throws(() => R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: mismatchedSourceIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(mismatchedSourceIdentity),
+    pairId: 'synthetic-public-state-feature-bad-source'
+  }), /callback\/version\/config\/source differs from its registered module/);
+  assert.throws(() => R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: observation => PublicStateWinFeatures.buildPublicStateWinFeatures(observation),
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-wrapped-callback'
+  }), /callback\/version\/config\/source differs from its registered module/);
+
   const rolloutRows = R273.buildRollouts({
     policy: syntheticPolicy,
     policySeat: 'ally',
@@ -1031,7 +1056,7 @@ try {
 
   assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: 'not-a-sha256'
-  }), /exact registered public-state feature module digest/);
+  }), /resolves its source digest from the module registry/);
 } finally {
   if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
   else global.__require = previousGlobalRequireForPublicWpr;
