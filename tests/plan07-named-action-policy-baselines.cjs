@@ -212,14 +212,20 @@ const trackedGameAiDescriptor = {
           const finalState = finalRosterFor(expectedWinner);
           const branchId = `fixture:${scenario.scenarioId}:${candidate.actionKey}`;
           const finalStateHash = EngineLearning.digest(finalState);
+          const primaryWinnerSide = fixtureOutcomeMode === 'simultaneous' ? 'draw'
+            : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
           const traceIndex = traces.length;
           traces.push({
             branchId,
             finalState: structuredClone(finalState),
-            events: [{ type: 'terminal', finalStateHash }]
+            events: [{
+              type: 'terminal',
+              finalStateHash,
+              winnerSide: primaryWinnerSide,
+              draw: primaryWinnerSide === 'draw',
+              outcomeKnown: true
+            }]
           });
-          const primaryWinnerSide = fixtureOutcomeMode === 'simultaneous' ? 'draw'
-            : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
           return {
             ...candidate,
             branchId,
@@ -318,6 +324,7 @@ const trackedGameAiDescriptor = {
     assert.equal(row.decisionBaselineSelections[0].status, 'selected');
     assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'r273-oracle-judgment-bash');
     const audit = row.terminalUtilityEvaluatorAgreement;
+    assert.equal(generated.metadata.schema, 'veyra.engine_selfplay_action_oracle_research274.v2');
     assert.equal(audit.schema, 'veyra.action_terminal_utility_agreement.r390.v1');
     assert.equal(audit.primaryEvaluator.id, 'r173-terminal-predicate-winner-map');
     assert.equal(audit.independentEvaluator.id, 'r273-final-roster-survivor-recount');
@@ -353,6 +360,39 @@ const trackedGameAiDescriptor = {
     delete require.cache[runnerPath];
     if (cachedRunner) require.cache[runnerPath] = cachedRunner;
   }
+}
+
+// The primary terminal outcome mapper rejects unresolved/contradictory
+// terminal states. A confirmed draw is only accepted when explicitly marked.
+{
+  const PrimaryCounterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+  assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: false, reason: 'elimination'
+  }, { branchId: 'known-ally-win', actionCount: 3 }), {
+    winnerSide: 'ally', draw: false, outcomeKnown: true, reason: 'elimination'
+  });
+  assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'enemy', draw: false, reason: 'elimination'
+  }, { branchId: 'known-enemy-win', actionCount: 4 }), {
+    winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination'
+  });
+  assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: null, draw: true, reason: 'captured_match_draw'
+  }, { branchId: 'confirmed-draw', actionCount: 10 }), {
+    winnerSide: 'draw', draw: true, outcomeKnown: true, reason: 'captured_match_draw'
+  });
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: false, winnerSide: null, draw: null, reason: 'simultaneous_elimination'
+  }, { branchId: 'simultaneous-elimination', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: null, draw: false, reason: 'unknown'
+  }, { branchId: 'unknown-terminal', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: true, reason: 'contradictory'
+  }, { branchId: 'contradictory-terminal', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
 }
 
 // Exercise the maintained R390 scheduled action-oracle validator and result
