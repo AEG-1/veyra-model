@@ -46,6 +46,19 @@ The existing synthetic contract `tests/independent-sibling-audit-fireball-r182-r
 
 The historical `splash_ratio` is a **candidate rate input**; `splash_damage_base` and `splash_damage_input` are **candidate stage/input observations**. The current Fireball helper supplies a fixed 0.10 rate and derives each secondary input from primary post-critical damage, but there is no source-linked event join demonstrating that these historical fields belong to Fireball or identify those exact stages. Do not backfill the fixed 0.10 into historical rows, infer target count, or promote these paths to current Engine inputs.
 
+## Same-object co-occurrence evidence increment
+
+The bounded analyzer `scripts/historical_pvp_corpus/summarize_counter_splash_cooccurrence.py` now compares the exact five names above at their formula-object boundary, separately for:
+
+- one standalone `logs` Parquet row, reading `d.details.formula`; and
+- one nested `raw.d.state.new_logs[]` event object, reading `details.formula` inside that event.
+
+For each observation it emits one of at most 32 fixed presence masks across the five allowlisted fields. Each field also receives a value-state count that distinguishes missing, null, exact empty string, whitespace-only string, malformed type/non-finite number, zero, negative/positive integer/fractional number, boolean, array and object shapes. Field-state and signature counts reconcile to their own observation denominator. For embedded raw events, parent snapshots with each signature are reported separately and nonexclusively: one parent may contain multiple events with different masks. The script never stores the full observation stream; it updates counters as rows/events are read.
+
+The analyzer verifies the pinned manifest and the `logs` / `raw` Parquet sizes, row counts and file digests from the existing artifact. Synthetic coverage is appended to `tests/test_historical_pvp_match_log_analysis.py`, which is already executed by the sanitized analysis PR test workflow. The existing `analyze-pinned-match-log.yml` full-data step is intentionally not changed in this PR because #473 currently has an in-review additive edit to that same workflow file. A follow-on workflow-registration-only increment will attach the full scan to the already-downloaded artifact after #473's workflow change is integrated; no second download or Parquet conversion is needed.
+
+**No new real-data co-occurrence counts are claimed in this commit.** The pre-existing 5,363 / 3,313 marginal counts remain marginal. The next protected-main aggregate receipt will determine whether the five paths actually share a formula object and how often, without assigning semantic meaning to any mask. Event identity, action/actor/target roles, trigger probability, order, mechanics support, helper activation, numeric equivalence and server meaning remain unverified.
+
 ## Regression and disposition
 
 `tests/live-combat-stat-observation-r246-contract.cjs` now includes a synthetic R246 probe for all five paths. It verifies that:
