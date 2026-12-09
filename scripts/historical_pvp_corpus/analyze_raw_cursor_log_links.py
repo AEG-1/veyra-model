@@ -85,6 +85,155 @@ def _ident(value: Any) -> tuple[str, str] | None:
         return ("n", str(int(value))) if value.is_integer() else ("n", repr(value))
     return None
 
+R246_EMBEDDED_KIND_ALLOWLIST = frozenset((
+    "attack", "passive", "status", "advanced_resource", "support",
+    "npc_support", "heal", "revive", "splash", "npc_skill_damage",
+))
+MAX_JOINED_EVENT_SIGNATURES = 512
+
+# The standalone log taxonomy is the existing fixed R244/R246 match-log
+# projection. Unknown source strings are collapsed, never serialized.
+LOG_EVENT_KIND_MAP = {
+    "attack": "attack", "damage": "damage", "heal": "heal",
+    "effect": "effect",
+    "effect_apply": "effect_apply", "effect_applied": "effect_apply",
+    "apply_effect": "effect_apply",
+    "effect_tick": "effect_tick", "tick_effect": "effect_tick",
+    "effect_expire": "effect_expire", "expire_effect": "effect_expire",
+    "effect_clear": "effect_clear", "clear_effect": "effect_clear",
+    "revive": "revive", "death": "death", "shield": "shield",
+    "buff": "buff", "debuff": "debuff", "resource": "resource",
+    "turn": "turn", "status": "status", "skill": "skill",
+    "critical": "critical", "crit": "critical", "counter": "counter",
+    "retaliation": "retaliation", "passive": "passive",
+}
+
+
+def _member_shape(parent: Any, key: str) -> str:
+    if not isinstance(parent, dict):
+        return "not_applicable"
+    if key not in parent:
+        return "absent"
+    value = parent[key]
+    if value is None:
+        return "null"
+    if isinstance(value, dict):
+        return "empty_object" if not value else "nonempty_object"
+    return "malformed_type"
+
+
+def _side_bucket(parent: Any, key: str) -> str:
+    if not isinstance(parent, dict):
+        return "not_applicable"
+    if key not in parent:
+        return "missing"
+    value = parent[key]
+    if value is None:
+        return "null"
+    if value in ("ally", "enemy") if isinstance(value, str) else False:
+        return value
+    if isinstance(value, str):
+        return "other_string"
+    return "malformed_type"
+
+
+def _embedded_kind_bucket(details: Any) -> str:
+    if not isinstance(details, dict):
+        return "untyped"
+    if "kind" not in details:
+        return "missing"
+    value = details["kind"]
+    if value is None:
+        return "null"
+    if not isinstance(value, str):
+        return "malformed_type"
+    if not value.strip():
+        return "empty_string"
+    return value if value in R246_EMBEDDED_KIND_ALLOWLIST else "other_kind"
+
+
+def _standalone_kind_bucket(parent: Any, key: str) -> str:
+    if not isinstance(parent, dict):
+        return "parent_not_object"
+    if key not in parent:
+        return "missing"
+    value = parent[key]
+    if value is None:
+        return "null"
+    if not isinstance(value, str):
+        return "malformed_type"
+    normalized = value.strip().casefold().replace("-", "_").replace(" ", "_")
+    if not normalized:
+        return "empty_string"
+    return LOG_EVENT_KIND_MAP.get(normalized, "other_kind")
+
+
+def _raw_embedded_event_signature(item: dict[str, Any]) -> tuple[str, ...]:
+    details = item.get("details")
+    actor = details.get("actor") if isinstance(details, dict) else None
+    target = details.get("target") if isinstance(details, dict) else None
+    return (
+        _embedded_kind_bucket(details),
+        _member_shape(item, "details"),
+        _member_shape(details, "actor"),
+        _side_bucket(actor, "side"),
+        _member_shape(details, "target"),
+        _side_bucket(target, "side"),
+        _member_shape(details, "skill"),
+        _member_shape(details, "formula"),
+    )
+
+
+def _standalone_log_signature(data: dict[str, Any]) -> tuple[str, ...]:
+    details = data.get("details")
+    actor = details.get("actor") if isinstance(details, dict) else None
+    target = details.get("target") if isinstance(details, dict) else None
+    return (
+        _standalone_kind_bucket(data, "kind"),
+        _member_shape(data, "details"),
+        _standalone_kind_bucket(details, "kind"),
+        _member_shape(details, "actor"),
+        _side_bucket(actor, "side"),
+        _member_shape(details, "target"),
+        _side_bucket(target, "side"),
+        _member_shape(details, "skill"),
+        _member_shape(details, "formula"),
+    )
+
+
+def _joined_event_log_signature(
+    raw_signature: tuple[str, ...],
+    log_signature: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Pair bounded categories, not identifiers, raw values or semantic claims."""
+    return (
+        raw_signature[0],
+        log_signature[0],
+        log_signature[2],
+        f"{raw_signature[1]}__{log_signature[1]}",
+        f"{raw_signature[2]}__{log_signature[3]}",
+        f"{raw_signature[3]}__{log_signature[4]}",
+        f"{raw_signature[4]}__{log_signature[5]}",
+        f"{raw_signature[5]}__{log_signature[6]}",
+        f"{raw_signature[6]}__{log_signature[7]}",
+        f"{raw_signature[7]}__{log_signature[8]}",
+    )
+
+
+_JOINED_SIGNATURE_FIELDS = (
+    "embedded_event_kind",
+    "standalone_log_top_level_kind",
+    "standalone_log_details_kind",
+    "details_shape_pair",
+    "actor_shape_pair",
+    "actor_side_pair",
+    "target_shape_pair",
+    "target_side_pair",
+    "skill_shape_pair",
+    "formula_shape_pair",
+)
+
+
 def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_records: Iterable[dict[str, Any]],
                                *, expected_raw_rows: int = ROWS["raw"],
                                expected_log_rows: int = ROWS["logs"]) -> dict[str, Any]:
@@ -98,6 +247,7 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
     candidates: dict[tuple[tuple[str, str], tuple[str, str]], Counter[str]] = defaultdict(Counter)
     raw_match_rows: Counter[tuple[str, str]] = Counter()
     raw_matches: set[tuple[str, str]] = set()
+    raw_event_signatures_by_pair: dict[tuple[tuple[str, str], tuple[str, str]], Counter[tuple[str, ...]]] = defaultdict(Counter)
 
     for row in raw_records:
         if not isinstance(row, dict) or not isinstance(row.get("d"), dict):
@@ -126,8 +276,12 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
                 ik = _ident(iv) if ip else None
                 if ik is None: continue
                 valid_item_ids += 1; new_id_count += 1
-                if mk is None: new_id_no_match += 1
-                else: candidates[(mk, ik)]["new_logs_id"] += 1
+                if mk is None:
+                    new_id_no_match += 1
+                else:
+                    pair = (mk, ik)
+                    candidates[pair]["new_logs_id"] += 1
+                    raw_event_signatures_by_pair[pair][_raw_embedded_event_signature(item)] += 1
         tp, tv = _path(row, "d.state.match.turn_no"); raw_turn_states[_state(tp, tv)] += 1
         tp, tv = _path(row, "d.t"); raw_time_states[_state(tp, tv)] += 1
 
@@ -147,6 +301,7 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
     log_match_states, log_id_states, log_logid_states = Counter(), Counter(), Counter()
     log_turn_states, log_time_states, alias_states = Counter(), Counter(), Counter()
     raw_matches_in_logs: set[tuple[str, str]] = set()
+    log_signatures_by_pair: dict[tuple[tuple[str, str], tuple[str, str]], Counter[tuple[str, ...]]] = defaultdict(Counter)
     for row in log_records:
         if not isinstance(row, dict) or not isinstance(row.get("d"), dict):
             raise CursorLogLinkError("log row is not an object with object payload")
@@ -164,7 +319,10 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         tp, tv = _path(row, "d.dt"); log_time_states[_state(tp, tv)] += 1
         if mk is None: continue
         if idk is not None and (mk, idk) in candidate_pairs: hits["id"][(mk, idk)] += 1
-        if logk is not None and (mk, logk) in candidate_pairs: hits["logId"][(mk, logk)] += 1
+        if logk is not None and (mk, logk) in candidate_pairs:
+            pair = (mk, logk)
+            hits["logId"][pair] += 1
+            log_signatures_by_pair[pair][_standalone_log_signature(row["d"])] += 1
 
     if log_rows != expected_log_rows: raise CursorLogLinkError("logs row denominator does not reconcile")
     for counter in (log_match_states, log_id_states, log_logid_states, log_turn_states, log_time_states, alias_states):
@@ -181,6 +339,74 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         outcomes[alias] = {kind: {"candidate_occurrences": occurrences[kind],
                             "join_outcomes": dict(sorted(counts.items()))}
                            for kind, counts in sorted(per_kind.items())}
+    # A raw nested item is cross-compared only when its typed (matchId, id)
+    # candidate resolves to exactly one standalone logs.d.logId row.
+    event_occurrences_by_join_outcome: Counter[str] = Counter()
+    candidate_pairs_by_join_outcome: Counter[str] = Counter()
+    joined_signature_occurrences: Counter[tuple[str, ...]] = Counter()
+    joined_signature_pair_memberships: Counter[tuple[str, ...]] = Counter()
+    linked_event_occurrences = 0
+    raw_event_candidate_occurrences = 0
+    for pair, raw_signatures in raw_event_signatures_by_pair.items():
+        log_count = hits["logId"].get(pair, 0)
+        outcome = (
+            "no_log_row" if log_count == 0 else
+            "one_log_row" if log_count == 1 else
+            "ambiguous_multiple_log_rows"
+        )
+        candidate_pairs_by_join_outcome[outcome] += 1
+        occurrence_total = sum(raw_signatures.values())
+        raw_event_candidate_occurrences += occurrence_total
+        event_occurrences_by_join_outcome[outcome] += occurrence_total
+
+        if log_count != 1:
+            continue
+        log_signatures = log_signatures_by_pair.get(pair, Counter())
+        if sum(log_signatures.values()) != 1 or len(log_signatures) != 1:
+            raise CursorLogLinkError("unique logId hit does not have exactly one standalone log signature")
+        standalone_signature = next(iter(log_signatures))
+        for raw_signature, occurrence_count in raw_signatures.items():
+            joined_signature = _joined_event_log_signature(raw_signature, standalone_signature)
+            joined_signature_occurrences[joined_signature] += occurrence_count
+            joined_signature_pair_memberships[joined_signature] += 1
+            linked_event_occurrences += occurrence_count
+            if len(joined_signature_occurrences) > MAX_JOINED_EVENT_SIGNATURES:
+                raise CursorLogLinkError("distinct embedded/standalone joined signatures exceed the safety limit")
+
+    if raw_event_candidate_occurrences != sum(event_occurrences_by_join_outcome.values()):
+        raise CursorLogLinkError("embedded event join-outcome denominator does not reconcile")
+    if linked_event_occurrences != sum(joined_signature_occurrences.values()):
+        raise CursorLogLinkError("uniquely linked event signature occurrence count does not reconcile")
+    if sum(candidate_pairs_by_join_outcome.values()) != len(raw_event_signatures_by_pair):
+        raise CursorLogLinkError("distinct embedded event candidate pair denominator does not reconcile")
+
+    joined_signatures = []
+    for signature in sorted(joined_signature_occurrences):
+        item = dict(zip(_JOINED_SIGNATURE_FIELDS, signature))
+        item["embedded_event_occurrences"] = int(joined_signature_occurrences[signature])
+        item["candidate_pair_signature_memberships"] = int(joined_signature_pair_memberships[signature])
+        joined_signatures.append(item)
+    embedded_standalone_shape_linkage = {
+        "join_key": "typed_same_match_id_plus_new_logs_id_equals_logs_d_logId",
+        "raw_event_candidate_pairs": len(raw_event_signatures_by_pair),
+        "raw_event_occurrences_with_valid_match_scoped_candidate": raw_event_candidate_occurrences,
+        "candidate_pairs_by_join_outcome": {
+            key: int(candidate_pairs_by_join_outcome[key])
+            for key in ("no_log_row", "one_log_row", "ambiguous_multiple_log_rows")
+        },
+        "event_occurrences_by_join_outcome": {
+            key: int(event_occurrences_by_join_outcome[key])
+            for key in ("no_log_row", "one_log_row", "ambiguous_multiple_log_rows")
+        },
+        "uniquely_linked_event_occurrences": linked_event_occurrences,
+        "joined_signature_count": len(joined_signatures),
+        "joined_signatures": joined_signatures,
+        "maximum_distinct_joined_signatures": MAX_JOINED_EVENT_SIGNATURES,
+        "raw_identifiers_or_values_emitted": False,
+        "signature_field_values_are_emitted": False,
+        "same_match_candidate_link_is_event_identity_or_temporal_proof": False,
+    }
+
     raw_rows_valid_match = sum(raw_match_rows.values())
     raw_rows_match_found = sum(n for mk, n in raw_match_rows.items() if mk in raw_matches_in_logs)
     if raw_rows_match_found + (raw_rows_valid_match - raw_rows_match_found) != raw_rows_valid_match:
@@ -209,14 +435,18 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
             "logId_states": dict(sorted(log_logid_states.items())), "turn_no_shape_states": dict(sorted(log_turn_states.items())),
             "timestamp_shape_states": dict(sorted(log_time_states.items())), "id_vs_logId_same_row": dict(sorted(alias_states.items()))},
         "candidate_linkage": outcomes,
+        "embedded_standalone_event_shape_linkage": embedded_standalone_shape_linkage,
         "scope": {"join_scope": "same_match_id_transient_only", "raw_identifiers_emitted": False,
             "timestamps_emitted": False, "cursor_semantics_established": False, "time_order_inferred": False,
-            "actor_identity_or_permission_inferred": False},
+            "actor_identity_or_permission_inferred": False,
+            "standalone_event_identity_or_temporal_correspondence_inferred": False,
+            "event_semantic_or_formula_equivalence_inferred": False},
         "limitations": [
             "A same-match ID co-occurrence is a structural candidate link, not authentication or server-semantic evidence.",
             "Matching last_log_id or new_logs[].id to logs.d.logId or logs.d.id does not prove a durable cursor, sequence, completeness boundary or replay token.",
             "Timestamp fields are counted by type/shape only; units, timezone and ordering remain unverified.",
             "Raw snapshot perspective does not establish the authenticated or authorized actor.",
+            "Shape/category pairs between an embedded item and a unique same-match logId row are structural co-occurrence only; repeated raw identifiers can refer multiple embedded occurrences to one log row, and no event identity, order, time, formula equality or semantic equivalence is inferred.",
         ],
     }
 
@@ -292,6 +522,30 @@ def render_markdown(report: dict[str, Any]) -> str:
                           ("d.state.last_log_id", raw["last_log_id_states"]),
                           ("d.state.new_logs", raw["new_logs_array_states"])):
         for state, count in states.items(): lines.append(f"| {field} | {state} | {count:,} |")
+    linked = report["embedded_standalone_event_shape_linkage"]
+    lines.extend([
+        "",
+        "## Embedded event to standalone log-row shape linkage",
+        "",
+        f"- Raw nested event candidate pairs: {linked['raw_event_candidate_pairs']:,}",
+        f"- Raw event occurrences with a valid same-match candidate: {linked['raw_event_occurrences_with_valid_match_scoped_candidate']:,}",
+        f"- Unique standalone log-row links: {linked['candidate_pairs_by_join_outcome']['one_log_row']:,} candidate pairs / {linked['uniquely_linked_event_occurrences']:,} embedded event occurrences",
+        f"- Candidate pairs without a log row: {linked['candidate_pairs_by_join_outcome']['no_log_row']:,}",
+        f"- Candidate pairs with multiple log rows (ambiguous): {linked['candidate_pairs_by_join_outcome']['ambiguous_multiple_log_rows']:,}",
+        "",
+        "Paired signature counts are event-occurrence weighted; candidate-pair memberships are counted separately. A repeated embedded identifier may attach multiple event occurrences to one standalone row.",
+        "",
+        "| Embedded kind bucket | Standalone top-level kind | Standalone details kind | Details shape pair | Actor shape pair | Actor side pair | Target shape pair | Target side pair | Skill shape pair | Formula shape pair | Embedded occurrences | Candidate-pair signature memberships |",
+        "|---|---|---|---|---|---|---|---|---|---|---:|---:|",
+    ])
+    for item in linked["joined_signatures"]:
+        fields = (
+            "embedded_event_kind", "standalone_log_top_level_kind", "standalone_log_details_kind",
+            "details_shape_pair", "actor_shape_pair", "actor_side_pair", "target_shape_pair",
+            "target_side_pair", "skill_shape_pair", "formula_shape_pair",
+        )
+        lines.append("| " + " | ".join(item[key] for key in fields)
+            + f" | {item['embedded_event_occurrences']:,} | {item['candidate_pair_signature_memberships']:,} |")
     lines.extend(["", "## Interpretation limits", ""])
     lines.extend(f"- {item}" for item in report["limitations"])
     return "\n".join(lines) + "\n"
