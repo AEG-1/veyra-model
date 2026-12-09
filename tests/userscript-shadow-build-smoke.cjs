@@ -146,7 +146,9 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
     __veyraStateFixtureJson: JSON.stringify(responsePayload),
     URL,
     URLSearchParams,
+    AbortController,
     TextEncoder,
+    AbortController,
     performance: { now: () => 1000 },
     fetch: async (url, options = {}) => {
       fetchCalls.push({ url: String(url), options: { ...options } });

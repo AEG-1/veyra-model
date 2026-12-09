@@ -60,6 +60,14 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
   assert.equal(fetchRequests.length,0,'blocked requests never reach the underlying fetch');
 
+  const cancellationSignal = { aborted: false };
+  await guardedFetch(stateUrl.href, { method: 'GET', signal: cancellationSignal });
+  assert.strictEqual(fetchRequests[0].options.signal, cancellationSignal,
+    'the same-origin GET wrapper must forward R245 cancellation to the underlying fetch');
+  assert.equal(fetchRequests[0].options.method, 'GET',
+    'forwarding cancellation must retain the strict GET-only boundary');
+  assert.equal(fetchRequests[0].options.credentials, 'same-origin');
+
   const redirectFetch = createSameOriginStateFetch({
     pageHref,matchId:7001,URLCtor:URL,
     fetchImpl:async url=>({ok:false,status:0,redirected:true,type:'opaqueredirect',url})
@@ -68,7 +76,10 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
-  const browserContext = vm.createContext({TextEncoder,URL,URLSearchParams,structuredClone});
+  const browserContext = vm.createContext({
+    TextEncoder, URL, URLSearchParams, structuredClone, AbortController,
+    setTimeout, clearTimeout
+  });
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
@@ -523,6 +534,26 @@ async function main() {
     });
   }
 
+  // Start must synchronously reach fetch after deadline installation. An
+  // immediate Stop must not leave a deferred microtask that starts a GET later.
+  const immediateStop = createDeferredReadHarness();
+  assert.equal(immediateStop.host.startShadow(), true);
+  assert.equal(immediateStop.pendingReads.length, 1,
+    'the explicit Start begins its deadline-bound GET before returning');
+  assert.equal(immediateStop.host.stop(), true,
+    'an immediate Stop invalidates the already-started request session');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(immediateStop.pendingReads.length, 1,
+    'Stop is never followed by a deferred late-started GET');
+  resolveDeferredRead(immediateStop.pendingReads[0], 5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(immediateStop.counts.reconciliationCalls, 0,
+    'the already-started GET cannot reconcile after an immediate Stop');
+  assert.equal(immediateStop.counts.providerCalls, 0,
+    'the already-started GET cannot enter the Engine provider after Stop');
+  assert.equal(immediateStop.counts.timerSchedules, 0,
+    'the stopped poller does not schedule another timer');
+
   const stopDuringRead = createDeferredReadHarness();
   assert.equal(stopDuringRead.host.startShadow(), true);
   assert.equal(stopDuringRead.pendingReads.length, 1,
@@ -545,11 +576,13 @@ async function main() {
 
   const readAcrossRestart = createDeferredReadHarness();
   assert.equal(readAcrossRestart.host.startShadow(), true);
+  await new Promise(resolve => setImmediate(resolve));
   const oldRead = readAcrossRestart.pendingReads[0];
   assert.ok(oldRead);
   assert.equal(readAcrossRestart.host.stop(), true);
   assert.equal(readAcrossRestart.host.startShadow(), true,
     'a new explicit session can start while the old state GET is still pending');
+  await new Promise(resolve => setImmediate(resolve));
   const newRead = readAcrossRestart.pendingReads[1];
   assert.ok(newRead);
   resolveDeferredRead(newRead, 8);
