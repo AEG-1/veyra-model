@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -9,9 +10,46 @@ sys.path.insert(0, str(ROOT / "scripts" / "historical_pvp_corpus"))
 
 from summarize_raw_embedded_formula_paths import (
     FORMULA_PREFIX, FORMULA_ROOT_MEMBER, NON_SCALAR_FORMULA_MEMBERS,
-    FormulaPathCensusError, build_report, read_canonical_crosswalk_members,
-    reconcile_canonical_crosswalk_documents, render_markdown,
+    NAMED_ARRAY_FORMULA_MEMBERS, FormulaPathCensusError, build_report,
+    read_canonical_crosswalk_members, reconcile_canonical_crosswalk_documents,
+    render_markdown,
 )
+
+FIXTURE_PATH = ROOT / "tests" / "fixtures" / "raw_embedded_formula_member_types_v1.json"
+
+
+def pinned_formula_member_type_fixture():
+    fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    if fixture.get("schema") != "veyra.raw_embedded_formula_member_types_fixture.v1":
+        raise AssertionError("unexpected pinned sanitized member/type fixture schema")
+    return fixture
+
+
+def report_fields_from_fixture(fixture):
+    fields = []
+    typed_members = [(fixture["formula_root"]["member"], fixture["formula_root"]["json_type"])]
+    typed_members.extend((item["member"], item["json_type"]) for item in fixture["named_array_parents"])
+    for json_type, members in fixture["scalar_members_by_type"].items():
+        typed_members.extend((member, json_type) for member in members)
+    typed_members.extend((item["member"], item["json_type"]) for item in fixture["array_item_markers"])
+    typed_members.append((fixture["redacted_dynamic_member"]["member"], fixture["redacted_dynamic_member"]["json_type"]))
+    shape_for_type = {
+        "array": "nonempty_array",
+        "boolean": "boolean_false",
+        "number": "number_zero",
+        "object": "nonempty_object",
+        "string": "nonempty_string",
+    }
+    for member, json_type in typed_members:
+        fields.append({
+            "member": member,
+            "value_type_counts": {json_type: 1},
+            "value_shape_counts": {shape_for_type[json_type]: 1},
+            "rows_present": 1,
+            "rows_absent": 0,
+            "value_occurrences": 1,
+        })
+    return fields
 
 
 def field(path, types, shapes, *, rows=2, present=1):
@@ -141,19 +179,48 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
             build_report(payload, verify_pinned=False)
 
 
-    def test_all_192_named_formula_leaves_map_to_one_canonical_crosswalk_document(self):
-        member_to_document, documents = read_canonical_crosswalk_members(ROOT / "docs")
-        members = [FORMULA_ROOT_MEMBER, *sorted(member_to_document), *sorted(NON_SCALAR_FORMULA_MEMBERS)]
-        report = {"field_paths": [{"member": member, "value_type_counts": {"number": 1}, "value_shape_counts": {"number_zero": 1}, "rows_present": 1, "rows_absent": 0, "value_occurrences": 1} for member in members]}
+    def test_independent_receipt_fixture_pins_190_scalars_two_arrays_and_markers(self):
+        fixture = pinned_formula_member_type_fixture()
+        scalar_counts = {key: len(value) for key, value in fixture["scalar_members_by_type"].items()}
+        self.assertEqual(scalar_counts, {"number": 178, "boolean": 4, "string": 8})
+        self.assertEqual(sum(scalar_counts.values()), 190)
+        self.assertEqual(
+            {(item["member"], item["json_type"]) for item in fixture["named_array_parents"]},
+            {("attack_notes", "array"), ("defense_notes", "array")},
+        )
+        self.assertEqual(
+            {(item["member"], item["json_type"]) for item in fixture["array_item_markers"]},
+            {("attack_notes[]", "string"), ("defense_notes[]", "string")},
+        )
+        self.assertEqual(fixture["formula_root"], {"member": FORMULA_ROOT_MEMBER, "json_type": "object"})
+        self.assertEqual(
+            fixture["redacted_dynamic_member"],
+            {"member": "{redacted_key}", "json_type": "number"},
+        )
+        self.assertEqual(len(report_fields_from_fixture(fixture)), 196)
 
+    def test_all_192_named_documented_paths_map_to_one_document_with_types_preserved(self):
+        fixture = pinned_formula_member_type_fixture()
+        member_to_document, documents = read_canonical_crosswalk_members(ROOT / "docs")
+        report = {"field_paths": report_fields_from_fixture(fixture)}
         result = reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
+        scalar_members = {
+            member for members in fixture["scalar_members_by_type"].values() for member in members
+        }
+        array_members = {item["member"] for item in fixture["named_array_parents"]}
+        expected_documented = scalar_members | array_members
         self.assertEqual(result["status"], "verified")
-        self.assertEqual(result["named_scalar_path_count"], 192)
-        self.assertEqual(result["named_scalar_paths_crosswalked"], 192)
+        self.assertEqual(result["named_scalar_path_count"], 190)
+        self.assertEqual(result["named_scalar_paths_crosswalked"], 190)
+        self.assertEqual(result["named_array_parent_path_count"], 2)
+        self.assertEqual(result["named_array_parent_paths_crosswalked"], 2)
+        self.assertEqual(result["named_documented_path_count"], 192)
+        self.assertEqual(result["named_documented_paths_crosswalked"], 192)
         self.assertEqual(result["document_count"], 15)
-        self.assertEqual(sum(doc["named_scalar_path_count"] for doc in documents), 192)
-        self.assertEqual(result["missing_named_scalar_paths"], 0)
+        self.assertEqual(sum(doc["named_documented_path_count"] for doc in documents), 192)
+        self.assertEqual(set(member_to_document), expected_documented)
+        self.assertEqual(result["missing_named_documented_paths"], 0)
         self.assertEqual(result["unexpected_document_paths"], 0)
         self.assertEqual(result["duplicate_document_memberships"], 0)
         self.assertFalse(result["membership_is_semantic_or_formula_parity_evidence"])
@@ -161,7 +228,9 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         by_member = {item["member"]: item for item in report["field_paths"]}
         for member, document in member_to_document.items():
             self.assertEqual(by_member[member]["canonical_crosswalk_document"], document)
-        for member in (FORMULA_ROOT_MEMBER, *NON_SCALAR_FORMULA_MEMBERS):
+        for member in (
+            FORMULA_ROOT_MEMBER, *NON_SCALAR_FORMULA_MEMBERS
+        ):
             self.assertIsNone(by_member[member]["canonical_crosswalk_document"])
 
         markdown = render_markdown({
@@ -179,28 +248,42 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
             "limitations": [],
         })
         self.assertIn("Canonical per-path documentation reconciliation", markdown)
-        self.assertIn("192 leaves exactly once", markdown)
+        self.assertIn("190 named scalar leaves", markdown)
+        self.assertIn("2 named array-valued parents", markdown)
+        self.assertIn("192 named documented paths", markdown)
         self.assertIn("Canonical crosswalk document", markdown)
         self.assertIn(member_to_document[sorted(member_to_document)[0]], markdown)
 
-    def test_document_reconciliation_fails_when_a_named_raw_leaf_is_missing(self):
-        member_to_document, _documents = read_canonical_crosswalk_members(ROOT / "docs")
-        missing_member = sorted(member_to_document)[0]
-        members = [FORMULA_ROOT_MEMBER, *sorted(set(member_to_document) - {missing_member}),
-                   *sorted(NON_SCALAR_FORMULA_MEMBERS)]
-        report = {"field_paths": [{"member": member} for member in members]}
+    def test_array_valued_parent_cannot_be_counted_as_a_scalar_leaf(self):
+        fixture = pinned_formula_member_type_fixture()
+        report = {"field_paths": report_fields_from_fixture(fixture)}
+        attack = next(item for item in report["field_paths"] if item["member"] == "attack_notes")
+        attack["value_type_counts"] = {"number": 1}
+        with self.assertRaisesRegex(FormulaPathCensusError, "attack_notes: named array parent must have JSON type array"):
+            reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
-        with self.assertRaisesRegex(
-            FormulaPathCensusError, "does not contain exactly 192 named scalar leaves"
-        ):
+    def test_scalar_replacement_cannot_satisfy_required_array_parent_membership(self):
+        fixture = pinned_formula_member_type_fixture()
+        report = {"field_paths": report_fields_from_fixture(fixture)}
+        report["field_paths"] = [item for item in report["field_paths"] if item["member"] != "attack_notes"]
+        report["field_paths"].append({
+            "member": "replacement_scalar", "value_type_counts": {"number": 1},
+        })
+        with self.assertRaisesRegex(FormulaPathCensusError, "must contain both named array-valued parents"):
+            reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
+
+    def test_document_reconciliation_fails_when_a_named_scalar_leaf_is_missing(self):
+        fixture = pinned_formula_member_type_fixture()
+        report = {"field_paths": report_fields_from_fixture(fixture)}
+        missing_member = fixture["scalar_members_by_type"]["number"][0]
+        report["field_paths"] = [item for item in report["field_paths"] if item["member"] != missing_member]
+        with self.assertRaisesRegex(FormulaPathCensusError, "exactly 190 named scalar leaves"):
             reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
     def test_document_reconciliation_fails_on_duplicate_raw_member(self):
-        member_to_document, _documents = read_canonical_crosswalk_members(ROOT / "docs")
-        members = [FORMULA_ROOT_MEMBER, *sorted(member_to_document), *sorted(NON_SCALAR_FORMULA_MEMBERS)]
-        members.append(members[1])
-        report = {"field_paths": [{"member": member} for member in members]}
-
+        fixture = pinned_formula_member_type_fixture()
+        report = {"field_paths": report_fields_from_fixture(fixture)}
+        report["field_paths"].append(dict(report["field_paths"][1]))
         with self.assertRaisesRegex(FormulaPathCensusError, "contains duplicates"):
             reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
