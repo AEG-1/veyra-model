@@ -146,7 +146,7 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         self.assertIn(("nonempty_string", "boolean_true", "empty_object", "number_negative", "nonempty_object"), states)
         self.assertIn(("nonempty_array", "malformed_type", "nonempty_string", "nonempty_string", "nonempty_string"), states)
         self.assertNotIn("visible-but-not-emitted", json.dumps(report))
-        self.assertNotIn("value", json.dumps(report["signatures"]))
+        self.assertNotIn("private", json.dumps(report["signatures"]))
 
     def test_non_object_effect_items_and_roster_values_are_counted_without_echoing(self):
         records = [
