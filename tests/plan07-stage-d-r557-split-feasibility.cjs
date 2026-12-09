@@ -135,13 +135,12 @@ const v1MetricRegistry = capture(
   'R419 v1 cluster-bootstrap metric registry'
 )[1];
 const v1IncludesLogLossSkill = /\blogLossSkillScore\b/.test(v1MetricRegistry);
-const v1GateIncludesLogLossSkill =
-  /probabilitySkillPass\s*=\s*metrics\.brierSkillScore/.test(populationSource)
-  && /populationQualified\s*=\s*pointEstimateWprPass/.test(populationSource)
-  && /logLossSkillScore/.test(populationSource.slice(
-    populationSource.indexOf('function evaluateWprPopulation'),
-    populationSource.indexOf('function evaluateWprPopulation') + 14000
-  ));
+const v1FunctionStart = populationSource.indexOf('function evaluateWprPopulation(');
+const v2AnnexStart = populationSource.indexOf('// LOCKED-05 Annex A V2', v1FunctionStart);
+assert.ok(v1FunctionStart >= 0 && v2AnnexStart > v1FunctionStart,
+  'could not isolate the R419 v1 population evaluator from its additive v2 annex');
+const v1FunctionSource = populationSource.slice(v1FunctionStart, v2AnnexStart);
+const v1GateIncludesLogLossSkill = /logLossSkillScore/.test(v1FunctionSource);
 const v2SummaryIncludesLogLossSkill =
   /logLossSkillScore:\s*prevalenceLogLoss\s*>\s*0\s*\?\s*1\s*-\s*s50\.logLoss\s*\/\s*prevalenceLogLoss/.test(populationSource);
 const v2UsesTwentyThousandReplicates =
