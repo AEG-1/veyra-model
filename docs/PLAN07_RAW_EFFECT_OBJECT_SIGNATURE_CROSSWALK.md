@@ -30,7 +30,7 @@ The current adapter exposes diagnostic-only `effectMemberFieldObservations` for 
 - [R244 state adapter](../runtime/adapters/game_client_state_adapter_research244.js)
 - [R244 effect field-state regression](../tests/game-client-effects-field-state.cjs)
 
-The existing [historical roster effect-member shape crosswalk](PLAN07_RAW_EFFECT_MEMBER_SHAPE_CROSSWALK.md) reports independent field-path marginals. This new same-object signature census adds a bounded co-occurrence view without promoting a historical field name into a semantic rule.
+The existing [historical roster effect-member shape crosswalk](PLAN07_RAW_EFFECT_MEMBER_SHAPE_CROSSWALK.md) reports independent field-path marginals. The same-object census adds a bounded co-occurrence view and, together with the earlier redacted-member occurrence counts, supports a structural name reconciliation of that extra member to `value`; it does not promote the field to a semantic rule.
 
 ## Pinned-corpus result
 
@@ -68,12 +68,24 @@ The downloaded aggregate JSON was checked independently for the pinned row count
 
 This is the completed bounded result for the enumerated raw roster-effect path, not an exhaustive mechanic census. The remaining interpretation limits below still apply. The broader protected-main analysis workflow's other family analyses are independent; their completion is not implied by the success of this signature scan and receipt upload.
 
+### Follow-up pinned same-object value-member reconciliation
+
+A subsequent protected-main full pinned-analysis run [#48397025128](https://github.com/AEG-1/veyra-model/actions/runs/48397025128) reused the same Parquet artifact from [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681) and uploaded aggregate receipt [#16332380581](https://github.com/AEG-1/veyra-model/actions/runs/48397025128/artifacts/16332380581). For all **70,776** effect objects (34,953 ally; 35,823 enemy), the six signatures report:
+- `key`, `kind`, `label`: present nonempty strings;
+- `turns`: present numeric positive or zero;
+- `value`: present empty/nonempty string;
+- `unmodeled_member_count_bucket`: `zero`.
+
+The `value` state counts are ally empty 1,774 / nonempty 33,179 and enemy empty 1,637 / nonempty 34,186. These exactly equal the prior raw path inventory's redacted extra-member empty/nonempty counts (1,774 / 33,179 ally; 1,637 / 34,186 enemy). Because the same-object analyzer checks the five fixed keys and separately counts every other object key, the zero-unmodeled result across these occurrences, together with the earlier single extra redacted-member path, reconciles that old path to `effects[].value` in this pinned cohort.
+
+This is a field-name/type-state reconciliation only. The receipt contains no raw `value` strings, and it does not establish whether the string is a label, parameter, magnitude, multiplier, amount, status code or anything else. In particular, it is not the Engine's numeric internal `multiplier` contract; #455's isolation of observed page effects from native `unit.effects` remains required.
+
 ## Interpretation limits
 
 - A signature is a source-shape tuple from one raw effect object. It does not identify an effect or a unit and cannot be joined to a durable actor/slot identity.
 - Ally/enemy are raw roster-side containers, not applier/recipient, viewer-relative, or turn-owner relations.
 - Co-occurring fields do not prove that `key`, `kind`, or `label` is a canonical effect identifier, or that `turns` is a duration, expiry, action clock, or turn count.
-- The additional redacted member count is not evidence that the extra field is named `value`; the actual unknown key is never emitted.
+- The prior redacted extra-member path is reconciled to `value` by the later #483970 same-object receipt's fixed-field state counts and zero unmodeled-key bucket. This resolves only the member name/type state, not the withheld string contents or any semantics.
 - This is not a historical event/log join, current-client capture, mechanic-support qualification, server legality result, WPR result, or production authorization.
 
 The bounded pinned-corpus aggregate is recorded above. Synthetic tests and this real-data receipt establish the analyzer's counting/privacy contract and observed structural distribution only; they do not promote source labels to effect semantics or establish mechanics support.
