@@ -394,6 +394,7 @@ const trackedGameAiDescriptor = {
     assert.deepEqual(mismatch.blocked[0].terminalUtilityAudit, {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+      expectedComparisonCount: 4,
       comparisonsAttempted: 1,
       matchedCount: 0,
       rejectedCount: 1,
