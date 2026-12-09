@@ -33,6 +33,12 @@ R244 now carries the container state (effectsFieldPresent / effectsFieldState) a
 
 The event-log subtree contains distinct actor, target, skill and formula objects. `details` itself is null on 157,711 nested log occurrences and an object on 297,522 occurrences. The formula subtree has 196 sanitized paths including its root; dynamic/unknown formula member names are collapsed to `{redacted_key}`. The generic redacted formula-member path aggregates 1,152,336 numeric occurrences (587,959 positive-shape and 564,377 zero-shape). That aggregation deliberately prevents recovery of the original unknown member names.
 
+## Same-row event signature work
+
+The nested log actor, target and skill path marginals are now supplemented by an aggregate-only same-row signature implementation in [the raw event signature crosswalk](PLAN07_RAW_EVENT_SIGNATURE_CROSSWALK.md). It uses R246's maintained event-kind and `ally/enemy` side enums plus object/presence shapes, while collapsing unknown values and emitting no raw participant, skill, text, timestamp, log-ID or formula values. The report separates event occurrences from per-snapshot rows; it is not a sequence or actor/turn ownership join.
+
+Implementation, synthetic tests and protected-main workflow wiring are in PR review. The pinned corpus run has not yet produced a signature receipt; counts and distributions remain unreported until the protected-main analysis job succeeds.
+
 ## Current contract/test reconciliation targets
 
 These are the maintained boundaries most directly relevant to the observed source families. The association is a work index, not a blanket assertion that every observed raw path is already mapped or formula-qualified.
