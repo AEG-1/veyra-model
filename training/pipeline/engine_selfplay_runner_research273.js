@@ -11,6 +11,14 @@ const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const RootSource = __require("training/pipeline/engine_simulator_root_source_r557.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
+const ModuleRegistry = __require("build/module-registry.json");
+
+const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
+  'veyra-public-state-win-features': Object.freeze({
+    moduleId: 'training/wpr/policy_win_features.js',
+    exportName: 'buildPublicStateWinFeatures'
+  })
+});
 
 const clone = value => structuredClone(value);
 const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]`
@@ -51,15 +59,36 @@ function normalizeRolloutFeatureProviderIdentity(provider, identity) {
   if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
     throw new TypeError('rolloutFeatureProviderIdentity is required when emitting WPR rollout rows');
   }
-  // This is a caller-declared identity. Its digest is bound into receipts, but
-  // this module cannot independently prove the callback matches that identity.
-  return Object.freeze({
+  const normalized = {
     schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
     id: requireText(identity.id, 'rolloutFeatureProviderIdentity.id'),
     version: requireText(identity.version, 'rolloutFeatureProviderIdentity.version'),
     configSha256: requireDigest(identity.configSha256, 'rolloutFeatureProviderIdentity.configSha256'),
     sourceSha256: requireDigest(identity.sourceSha256, 'rolloutFeatureProviderIdentity.sourceSha256')
-  });
+  };
+
+  // The maintained public-state provider is anchored to a registered module
+  // and export, rather than trusting a caller-supplied digest. Other injected
+  // research callbacks retain the generic declared-identity contract but are
+  // not thereby source-attested or qualification-eligible.
+  const registered = REGISTERED_ROLLOUT_FEATURE_PROVIDERS[normalized.id];
+  if (registered) {
+    const providerModule = __require(registered.moduleId);
+    const entries = Array.isArray(ModuleRegistry?.modules)
+      ? ModuleRegistry.modules.filter(row => row?.id === registered.moduleId) : [];
+    if (entries.length !== 1 || typeof entries[0].sha256 !== 'string'
+        || !/^[a-f0-9]{64}$/i.test(entries[0].sha256)) {
+      throw new TypeError('registered rollout feature provider must have one pinned module-registry digest');
+    }
+    const configSha256 = Learning.digest(providerModule.PUBLIC_STATE_WIN_FEATURE_CONFIG);
+    if (provider !== providerModule[registered.exportName]
+        || normalized.version !== providerModule.PUBLIC_STATE_WIN_FEATURE_PROVIDER_VERSION
+        || normalized.configSha256 !== configSha256
+        || normalized.sourceSha256 !== entries[0].sha256.toLowerCase()) {
+      throw new TypeError('public-state rollout feature provider callback/version/config/source differs from its registered module');
+    }
+  }
+  return Object.freeze(normalized);
 }
 function policyDescriptor(policy, label) {
   if (!policy || typeof policy !== 'object') throw new TypeError(`${label} is required`);
