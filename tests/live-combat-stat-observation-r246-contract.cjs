@@ -165,6 +165,46 @@ assert.deepEqual(observation.exchange, {
 });
 assert.deepEqual(payload, before, 'observation must not mutate the source response');
 
+// Historical path/type accounting records details.skill.is_support_followup as
+// numeric zero in every observed occurrence, not a JSON boolean. R246 is an
+// observation adapter: preserve the source value exactly and never coerce it
+// into a support-eligibility flag. Keep the original raw-details own-property
+// state available alongside the convenience projection.
+const supportFollowupCases = [
+  { label: 'numeric zero', present: true, value: 0 },
+  { label: 'boolean false', present: true, value: false },
+  { label: 'null', present: true, value: null },
+  { label: 'positive number', present: true, value: 2 },
+  { label: 'numeric string', present: true, value: '0' },
+  { label: 'absent', present: false }
+];
+for (const entry of supportFollowupCases) {
+  const sourcePayload = makePayload(formula);
+  const sourceSkill = sourcePayload.new_logs[0].details.skill;
+  if (entry.present) sourceSkill.is_support_followup = entry.value;
+  const sourceBefore = structuredClone(sourcePayload);
+  const result = extractLiveCombatStatObservationsResearch246(sourcePayload);
+  assert.equal(result.attackObservations.length, 1, entry.label + ' attack observation');
+  const projectedSkill = result.attackObservations[0].skill;
+  assert.equal(projectedSkill.isSupportFollowup, entry.present ? entry.value : undefined,
+    entry.label + ' exact projected value');
+  assert.equal(typeof projectedSkill.isSupportFollowup,
+    entry.present ? typeof entry.value : 'undefined',
+    entry.label + ' projected JavaScript type');
+
+  const rawSkill = result.logRows[0].rawDetails.skill;
+  assert.equal(Object.prototype.hasOwnProperty.call(rawSkill, 'is_support_followup'), entry.present,
+    entry.label + ' raw-details own-property presence');
+  if (entry.present) {
+    assert.equal(rawSkill.is_support_followup, entry.value,
+      entry.label + ' raw-details value');
+    assert.equal(typeof rawSkill.is_support_followup, typeof entry.value,
+      entry.label + ' raw-details source type');
+  }
+  assert.deepEqual(sourcePayload, sourceBefore, entry.label + ' source payload remains immutable');
+}
+
+
 const partialFormula = {
   attack_core_base: 0,
   attack_core_effective: null,
