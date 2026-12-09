@@ -412,8 +412,8 @@
       "id": "src/strategy/strategic_counterfactual_runner_research173.js",
       "oldId": "src/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 194335,
-      "sha256": "273dfb8fe9493f6e8896c3874ba4f8259570a808f2a57afe678fd2a2b1cbd051"
+      "bytes": 196697,
+      "sha256": "a1a464762e83e1830a0872fee96bafbbddc700ba157fd4238ba1b1de92451f0d"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual_research267.js",
@@ -518,8 +518,8 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 55423,
-      "sha256": "d54823ca5ddaddb37c7bb8ed655d11f2e99272cb2e205ac8bfa308466eda5658"
+      "bytes": 69096,
+      "sha256": "a33fd74a0c4fca556973351670ea8bd19ba1323dc8afb5c836c30cfc0e1614da"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
