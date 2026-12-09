@@ -1,0 +1,43 @@
+name: Test raw roster effect-object signatures
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py
+      - tests/test_historical_pvp_raw_effect_object_signatures.py
+      - .github/workflows/test-raw-effect-object-signatures.yml
+  pull_request:
+    branches:
+      - main
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py
+      - tests/test_historical_pvp_raw_effect_object_signatures.py
+      - .github/workflows/test-raw-effect-object-signatures.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-raw-effect-object-signatures-\${{ github.event_name }}-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: Test aggregate effect-object signatures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile analyzer and tests
+        run: |
+          python -m py_compile \
+            scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py \
+            tests/test_historical_pvp_raw_effect_object_signatures.py
+      - name: Run aggregate effect-object signature tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_raw_effect_object_signatures.py" -v
