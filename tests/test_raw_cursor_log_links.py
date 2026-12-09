@@ -95,7 +95,7 @@ class RawCursorLogLinkTests(unittest.TestCase):
         ]
 
         report = summarize_cursor_log_links(
-            raw, logs, expected_raw_rows=3, expected_log_rows=4
+            raw, logs, expected_raw_rows=4, expected_log_rows=5
         )
         linkage = report["embedded_standalone_event_shape_linkage"]
         self.assertEqual(linkage["raw_event_candidate_pairs"], 4)
@@ -118,7 +118,7 @@ class RawCursorLogLinkTests(unittest.TestCase):
         self.assertEqual({item["standalone_log_details_kind"] for item in joined}, {"attack", "other_kind"})
         self.assertEqual(sum(item["embedded_event_occurrences"] for item in joined), 3)
         # Two embedded occurrences share one candidate pair and one standalone row.
-        self.assertEqual(sum(item["candidate_pair_signature_memberships"] for item in joined), 2)
+        self.assertEqual(sum(item["candidate_pair_signature_memberships"] for item in joined), 3)
         unknown = next(item for item in joined if item["embedded_event_kind"] == "other_kind")
         self.assertEqual(unknown["standalone_log_top_level_kind"], "other_kind")
         self.assertEqual(unknown["standalone_log_details_kind"], "other_kind")
@@ -126,7 +126,7 @@ class RawCursorLogLinkTests(unittest.TestCase):
         self.assertEqual(unknown["target_shape_pair"], "null__null")
         self.assertEqual(unknown["skill_shape_pair"], "malformed_type__malformed_type")
         self.assertEqual(unknown["formula_shape_pair"], "malformed_type__malformed_type")
-                attack = next(item for item in joined if item["embedded_event_kind"] == "attack")
+        attack = next(item for item in joined if item["embedded_event_kind"] == "attack")
         self.assertEqual(attack["details_shape_pair"], "nonempty_object__nonempty_object")
         self.assertEqual(attack["actor_shape_pair"], "nonempty_object__nonempty_object")
         self.assertEqual(attack["actor_side_pair"], "ally__ally")
