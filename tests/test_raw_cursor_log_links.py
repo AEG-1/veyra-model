@@ -52,6 +52,15 @@ class RawCursorLogLinkTests(unittest.TestCase):
                 {"id": 12, "details": {"kind": "private-unlisted-kind"}},
                 {"id": "10", "details": {"kind": "attack"}},
             ]}}},
+            {"d": {"matchId": "private-match-A", "state": {"new_logs": [
+                {"id": 13, "details": {
+                    "kind": "private-unlisted-kind",
+                    "actor": {"side": "private-raw-side"},
+                    "target": None,
+                    "skill": "private-malformed-skill",
+                    "formula": ["private-formula"],
+                }},
+            ]}}},
             {"d": {"matchId": "private-match-B", "state": {"new_logs": [
                 {"id": 20, "details": {"kind": "support"}},
             ]}}},
@@ -68,6 +77,14 @@ class RawCursorLogLinkTests(unittest.TestCase):
                        "skill": {"id": 888, "name": "private-log-skill"},
                        "formula": {"damage": 654321},
                    }}},
+            {"d": {"matchId": "private-match-A", "logId": 13, "id": 130,
+                   "kind": "private-standalone-kind", "details": {
+                       "kind": "private-standalone-details-kind",
+                       "actor": {"side": "private-log-side"},
+                       "target": None,
+                       "skill": "private-log-skill",
+                       "formula": ["private-log-formula"],
+                   }}},
             {"d": {"matchId": "private-match-B", "logId": 20, "id": 200,
                    "kind": "effect_apply", "details": {"kind": "effect_apply"}}},
             {"d": {"matchId": "private-match-B", "logId": 20, "id": 201,
@@ -81,28 +98,35 @@ class RawCursorLogLinkTests(unittest.TestCase):
             raw, logs, expected_raw_rows=3, expected_log_rows=4
         )
         linkage = report["embedded_standalone_event_shape_linkage"]
-        self.assertEqual(linkage["raw_event_candidate_pairs"], 3)
-        self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 4)
+        self.assertEqual(linkage["raw_event_candidate_pairs"], 4)
+        self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 5)
         self.assertEqual(linkage["candidate_pairs_by_join_outcome"], {
-            "no_log_row": 1, "one_log_row": 1, "ambiguous_multiple_log_rows": 1,
+            "no_log_row": 1, "one_log_row": 3, "ambiguous_multiple_log_rows": 1,
         })
         self.assertEqual(linkage["event_occurrences_by_join_outcome"], {
             "no_log_row": 1, "one_log_row": 2, "ambiguous_multiple_log_rows": 1,
         })
-        self.assertEqual(linkage["uniquely_linked_event_occurrences"], 2)
-        self.assertEqual(linkage["joined_signature_count"], 2)
+        self.assertEqual(linkage["uniquely_linked_event_occurrences"], 3)
+        self.assertEqual(linkage["joined_signature_count"], 3)
         self.assertFalse(linkage["raw_identifiers_or_values_emitted"])
         self.assertFalse(linkage["signature_field_values_are_emitted"])
         self.assertFalse(linkage["same_match_candidate_link_is_event_identity_or_temporal_proof"])
 
         joined = linkage["joined_signatures"]
-        self.assertEqual({item["embedded_event_kind"] for item in joined}, {"attack", "heal"})
-        self.assertEqual({item["standalone_log_top_level_kind"] for item in joined}, {"damage"})
-        self.assertEqual({item["standalone_log_details_kind"] for item in joined}, {"attack"})
-        self.assertEqual(sum(item["embedded_event_occurrences"] for item in joined), 2)
+        self.assertEqual({item["embedded_event_kind"] for item in joined}, {"attack", "heal", "other_kind"})
+        self.assertEqual({item["standalone_log_top_level_kind"] for item in joined}, {"damage", "other_kind"})
+        self.assertEqual({item["standalone_log_details_kind"] for item in joined}, {"attack", "other_kind"})
+        self.assertEqual(sum(item["embedded_event_occurrences"] for item in joined), 3)
         # Two embedded occurrences share one candidate pair and one standalone row.
         self.assertEqual(sum(item["candidate_pair_signature_memberships"] for item in joined), 2)
-        attack = next(item for item in joined if item["embedded_event_kind"] == "attack")
+        unknown = next(item for item in joined if item["embedded_event_kind"] == "other_kind")
+        self.assertEqual(unknown["standalone_log_top_level_kind"], "other_kind")
+        self.assertEqual(unknown["standalone_log_details_kind"], "other_kind")
+        self.assertEqual(unknown["actor_side_pair"], "other_string__other_string")
+        self.assertEqual(unknown["target_shape_pair"], "null__null")
+        self.assertEqual(unknown["skill_shape_pair"], "malformed_type__malformed_type")
+        self.assertEqual(unknown["formula_shape_pair"], "malformed_type__malformed_type")
+                attack = next(item for item in joined if item["embedded_event_kind"] == "attack")
         self.assertEqual(attack["details_shape_pair"], "nonempty_object__nonempty_object")
         self.assertEqual(attack["actor_shape_pair"], "nonempty_object__nonempty_object")
         self.assertEqual(attack["actor_side_pair"], "ally__ally")
