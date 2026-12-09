@@ -927,6 +927,13 @@ function generateActionValueRows({
         chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider,
         chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash
       });
+      const declaredPrimaryUtilityEvaluator = comparison.metadata?.terminalUtilityEvaluator;
+      if (declaredPrimaryUtilityEvaluator?.id !== PRIMARY_TERMINAL_UTILITY_EVALUATOR.id
+          || declaredPrimaryUtilityEvaluator?.version !== PRIMARY_TERMINAL_UTILITY_EVALUATOR.version) {
+        const error = new Error('counterfactual runner did not declare the maintained primary terminal utility evaluator identity');
+        error.code = 'ACTION_ORACLE_PRIMARY_UTILITY_EVALUATOR_UNBOUND';
+        throw error;
+      }
       const byScenario = new Map();
       for (const decision of comparison.decisions) byScenario.set(decision.scenarioId, decision);
       const reference = group.scenarios.map(s => byScenario.get(String(s.scenarioId)));
