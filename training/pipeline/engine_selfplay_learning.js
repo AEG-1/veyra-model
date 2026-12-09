@@ -356,130 +356,101 @@ function seededRandom32(seedText) {
   };
 }
 function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
-  const rootCount = rootSamples.length;
-  const random = seededRandom32(seed);
-  const series = {
-    top1OptimalActionRate: [],
-    pairwiseActionRankingAccuracy: [],
-    ndcgAtK: [],
-    normalizedRegretMean: [],
-    normalizedRegretP95: [],
-    normalizedRegretP99: [],
-    normalizedRegretWorst: [],
-    meanTerminalUtilityRegret: [],
-    meanPairedTerminalUtilityRegret: []
-  };
-  for (let replicate = 0; replicate < replicates; replicate++) {
-    const totals = {
-      top1Success: 0, states: 0,
-      pairCorrect: 0, pairComparisons: 0,
-      ndcgSum: 0, ndcgStates: 0,
-      normalizedRegretSum: 0, normalizedRegretStates: 0, normalizedRegretValues: [],
-      absoluteRegretSum: 0, absoluteRegretStates: 0,
-      pairedRootRegretSum: 0, pairedRoots: 0
-    };
-    for (let draw = 0; draw < rootCount; draw++) {
-      const root = rootSamples[Math.floor(random() * rootCount)];
-      totals.top1Success += root.top1OptimalActionCount;
-      totals.states += root.stateCount;
-      totals.pairCorrect += root.pairCorrect;
-      totals.pairComparisons += root.pairTotal;
-      totals.ndcgSum += root.ndcgSum;
-      totals.ndcgStates += root.ndcgEligibleStateCount;
-      totals.normalizedRegretSum += root.normalizedRegretSum;
-      totals.normalizedRegretStates += root.normalizedRegretStateCount;
-      totals.normalizedRegretValues.push(...root.normalizedRegretValues);
-      totals.absoluteRegretSum += root.absoluteRegretSum;
-      totals.absoluteRegretStates += root.stateCount;
-      if (root.pairedScenarioCount > 0) {
-        totals.pairedRootRegretSum += root.pairedMeanRegret;
-        totals.pairedRoots++;
+  const count = (roots, field) => roots.reduce((sum, root) => sum + root[field], 0);
+  const sum = (roots, field) => roots.reduce((total, root) => total + root[field], 0);
+  const pool = roots => roots.flatMap(root => root.normalizedRegretValues);
+  const metricReport = (name, pointEstimate, eligibleRoots, calculate) => {
+    const eligibleRootClusterCount = eligibleRoots.length;
+    if (!eligibleRootClusterCount) {
+      return {
+        pointEstimate,
+        lower95: null,
+        upper95: null,
+        validReplicateCount: 0,
+        eligibleRootClusterCount: 0,
+        disposition: 'not_measured_no_eligible_root_clusters'
+      };
+    }
+    // Resample only roots that contribute to this metric. This keeps the
+    // metric's denominator defined in every replicate without conditioning
+    // percentile estimates on discarded all-ineligible draws.
+    const random = seededRandom32(seed + ':' + name);
+    const values = [];
+    for (let replicate = 0; replicate < replicates; replicate++) {
+      const sample = [];
+      for (let draw = 0; draw < eligibleRootClusterCount; draw++) {
+        sample.push(eligibleRoots[Math.floor(random() * eligibleRootClusterCount)]);
       }
+      const value = calculate(sample);
+      if (Number.isFinite(value)) values.push(value);
     }
-    if (totals.states > 0) series.top1OptimalActionRate.push(totals.top1Success / totals.states);
-    if (totals.pairComparisons > 0) {
-      series.pairwiseActionRankingAccuracy.push(totals.pairCorrect / totals.pairComparisons);
-    }
-    if (totals.ndcgStates > 0) series.ndcgAtK.push(totals.ndcgSum / totals.ndcgStates);
-    if (totals.normalizedRegretStates > 0) {
-      series.normalizedRegretMean.push(totals.normalizedRegretSum / totals.normalizedRegretStates);
-      series.normalizedRegretP95.push(percentile(totals.normalizedRegretValues, 0.95));
-      series.normalizedRegretP99.push(percentile(totals.normalizedRegretValues, 0.99));
-      series.normalizedRegretWorst.push(totals.normalizedRegretValues.reduce(
-        (maximum, value) => Math.max(maximum, value), -Infinity
-      ));
-    }
-    if (totals.absoluteRegretStates > 0) {
-      series.meanTerminalUtilityRegret = series.meanTerminalUtilityRegret || [];
-      series.meanTerminalUtilityRegret.push(totals.absoluteRegretSum / totals.absoluteRegretStates);
-    }
-    if (totals.pairedRoots > 0) {
-      series.meanPairedTerminalUtilityRegret.push(totals.pairedRootRegretSum / totals.pairedRoots);
-    }
-  }
-  const minimumValidReplicates = Math.ceil(replicates * 0.8);
-  const metricReport = (name, pointEstimate, eligibleRootCount) => {
-    const values = series[name];
-    const valid = values.filter(Number.isFinite);
-    const enough = valid.length >= minimumValidReplicates;
+    const allValid = values.length === replicates;
     return {
       pointEstimate,
-      lower95: enough ? percentile(valid, 0.025) : null,
-      upper95: enough ? percentile(valid, 0.975) : null,
-      validReplicateCount: valid.length,
-      eligibleRootClusterCount: eligibleRootCount,
-      disposition: enough ? 'measured_root_cluster_bootstrap' : 'insufficient_valid_root_cluster_replicates'
+      lower95: allValid ? percentile(values, 0.025) : null,
+      upper95: allValid ? percentile(values, 0.975) : null,
+      validReplicateCount: values.length,
+      eligibleRootClusterCount,
+      disposition: allValid ? 'measured_root_cluster_bootstrap' : 'insufficient_valid_root_cluster_replicates'
     };
   };
-  const countEligible = field => rootSamples.filter(root => root[field] > 0).length;
-  const top1States = rootSamples.reduce((sum, root) => sum + root.stateCount, 0);
-  const pairTotal = rootSamples.reduce((sum, root) => sum + root.pairTotal, 0);
-  const ndcgStates = rootSamples.reduce((sum, root) => sum + root.ndcgEligibleStateCount, 0);
-  const normalizedStates = rootSamples.reduce((sum, root) => sum + root.normalizedRegretStateCount, 0);
-  const absoluteStates = rootSamples.reduce((sum, root) => sum + root.stateCount, 0);
-  const pairedRoots = rootSamples.filter(root => root.pairedScenarioCount > 0);
-  const point = {
-    top1OptimalActionRate: top1States
-      ? rootSamples.reduce((sum, root) => sum + root.top1OptimalActionCount, 0) / top1States : null,
-    pairwiseActionRankingAccuracy: pairTotal
-      ? rootSamples.reduce((sum, root) => sum + root.pairCorrect, 0) / pairTotal : null,
-    ndcgAtK: ndcgStates
-      ? rootSamples.reduce((sum, root) => sum + root.ndcgSum, 0) / ndcgStates : null,
-    normalizedRegretMean: normalizedStates
-      ? rootSamples.reduce((sum, root) => sum + root.normalizedRegretSum, 0) / normalizedStates : null,
-    normalizedRegretP95: normalizedStates
-      ? percentile(rootSamples.flatMap(root => root.normalizedRegretValues), 0.95) : null,
-    normalizedRegretP99: normalizedStates
-      ? percentile(rootSamples.flatMap(root => root.normalizedRegretValues), 0.99) : null,
-    normalizedRegretWorst: normalizedStates
-      ? rootSamples.reduce((maximum, root) => root.normalizedRegretValues.reduce(
-        (rootMaximum, value) => Math.max(rootMaximum, value), maximum
-      ), -Infinity) : null,
-    meanTerminalUtilityRegret: absoluteStates
-      ? rootSamples.reduce((sum, root) => sum + root.absoluteRegretSum, 0) / absoluteStates : null,
-    meanPairedTerminalUtilityRegret: pairedRoots.length
-      ? pairedRoots.reduce((sum, root) => sum + root.pairedMeanRegret, 0) / pairedRoots.length : null
+  const weightedMean = (roots, numeratorField, denominatorField) => {
+    const denominator = sum(roots, denominatorField);
+    return denominator ? sum(roots, numeratorField) / denominator : null;
   };
+  const top1Roots = rootSamples.filter(root => root.stateCount > 0);
+  const pairwiseRoots = rootSamples.filter(root => root.pairTotal > 0);
+  const ndcgRoots = rootSamples.filter(root => root.ndcgEligibleStateCount > 0);
+  const normalizedRoots = rootSamples.filter(root => root.normalizedRegretStateCount > 0);
+  const absoluteRegretRoots = rootSamples.filter(root => root.stateCount > 0);
+  const pairedRoots = rootSamples.filter(root => root.pairedScenarioCount > 0);
+  const top1Point = weightedMean(rootSamples, 'top1OptimalActionCount', 'stateCount');
+  const pairwisePoint = weightedMean(rootSamples, 'pairCorrect', 'pairTotal');
+  const ndcgPoint = weightedMean(rootSamples, 'ndcgSum', 'ndcgEligibleStateCount');
+  const normalizedMeanPoint = weightedMean(rootSamples, 'normalizedRegretSum', 'normalizedRegretStateCount');
+  const normalizedValues = pool(rootSamples);
+  const normalizedP95Point = normalizedValues.length ? percentile(normalizedValues, 0.95) : null;
+  const normalizedP99Point = normalizedValues.length ? percentile(normalizedValues, 0.99) : null;
+  const normalizedWorstPoint = normalizedValues.length
+    ? normalizedValues.reduce((maximum, value) => Math.max(maximum, value), -Infinity) : null;
+  const absoluteRegretPoint = weightedMean(rootSamples, 'absoluteRegretSum', 'stateCount');
+  const pairedPoint = pairedRoots.length
+    ? pairedRoots.reduce((total, root) => total + root.pairedMeanRegret, 0) / pairedRoots.length : null;
+
   return {
     schemaVersion: 'veyra.action_policy_root_cluster_bootstrap.v1',
     samplingUnit: 'initialStateCluster',
-    weighting: 'resample source-root clusters with all associated eligible decision states and paired scenarios intact; ratio metrics retain their decision-state/pair denominators within each resample',
+    weighting: 'each metric independently resamples its eligible source-root clusters with replacement; all associated eligible decision states and paired scenarios remain together, and ratio metrics retain their within-resample denominators',
     intervalMethod: 'percentile',
     confidenceLevel: 0.95,
     requestedReplicates: replicates,
-    minimumValidReplicates: minimumValidReplicates,
     seed: seed,
-    rootClusterCount: rootCount,
+    rootClusterCount: rootSamples.length,
     metrics: {
-      top1OptimalActionRate: metricReport('top1OptimalActionRate', point.top1OptimalActionRate, rootCount),
-      pairwiseActionRankingAccuracy: metricReport('pairwiseActionRankingAccuracy', point.pairwiseActionRankingAccuracy, countEligible('pairTotal')),
-      ndcgAtK: metricReport('ndcgAtK', point.ndcgAtK, countEligible('ndcgEligibleStateCount')),
-      normalizedRegretMean: metricReport('normalizedRegretMean', point.normalizedRegretMean, countEligible('normalizedRegretStateCount')),
-      normalizedRegretP95: metricReport('normalizedRegretP95', point.normalizedRegretP95, countEligible('normalizedRegretStateCount')),
-      normalizedRegretP99: metricReport('normalizedRegretP99', point.normalizedRegretP99, countEligible('normalizedRegretStateCount')),
-      normalizedRegretWorst: metricReport('normalizedRegretWorst', point.normalizedRegretWorst, countEligible('normalizedRegretStateCount')),
-      meanTerminalUtilityRegret: metricReport('meanTerminalUtilityRegret', point.meanTerminalUtilityRegret, rootCount),
-      meanPairedTerminalUtilityRegret: metricReport('meanPairedTerminalUtilityRegret', point.meanPairedTerminalUtilityRegret, pairedRoots.length)
+      top1OptimalActionRate: metricReport('top1OptimalActionRate', top1Point, top1Roots, sample =>
+        weightedMean(sample, 'top1OptimalActionCount', 'stateCount')),
+      pairwiseActionRankingAccuracy: metricReport('pairwiseActionRankingAccuracy', pairwisePoint, pairwiseRoots, sample =>
+        weightedMean(sample, 'pairCorrect', 'pairTotal')),
+      ndcgAtK: metricReport('ndcgAtK', ndcgPoint, ndcgRoots, sample =>
+        weightedMean(sample, 'ndcgSum', 'ndcgEligibleStateCount')),
+      normalizedRegretMean: metricReport('normalizedRegretMean', normalizedMeanPoint, normalizedRoots, sample =>
+        weightedMean(sample, 'normalizedRegretSum', 'normalizedRegretStateCount')),
+      normalizedRegretP95: metricReport('normalizedRegretP95', normalizedP95Point, normalizedRoots, sample => {
+        const values = pool(sample);
+        return values.length ? percentile(values, 0.95) : null;
+      }),
+      normalizedRegretP99: metricReport('normalizedRegretP99', normalizedP99Point, normalizedRoots, sample => {
+        const values = pool(sample);
+        return values.length ? percentile(values, 0.99) : null;
+      }),
+      normalizedRegretWorst: metricReport('normalizedRegretWorst', normalizedWorstPoint, normalizedRoots, sample => {
+        const values = pool(sample);
+        return values.length ? values.reduce((maximum, value) => Math.max(maximum, value), -Infinity) : null;
+      }),
+      meanTerminalUtilityRegret: metricReport('meanTerminalUtilityRegret', absoluteRegretPoint, absoluteRegretRoots, sample =>
+        weightedMean(sample, 'absoluteRegretSum', 'stateCount')),
+      meanPairedTerminalUtilityRegret: metricReport('meanPairedTerminalUtilityRegret', pairedPoint, pairedRoots, sample =>
+        sample.reduce((total, root) => total + root.pairedMeanRegret, 0) / sample.length)
     }
   };
 }
