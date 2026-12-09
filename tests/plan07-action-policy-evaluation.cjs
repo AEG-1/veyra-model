@@ -1119,7 +1119,7 @@ try {
 
   // Unregistered research callbacks keep a separate checked wrapper and
   // caller-declared identity; they do not inherit the built-in source attestation.
-  const genericResearchProvider = observationInput => ({ public_hp_fraction: observationInput.units[0].hp_fraction });
+  const genericResearchProvider = observationInput => ({ public_hp: observationInput.units[0].hp });
   const genericResearchBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
     provider: genericResearchProvider,
     providerId: 'synthetic-generic-research-provider',
@@ -1132,12 +1132,12 @@ try {
     EngineLearningPipeline.createWprRolloutFeatureProviderCallback(genericResearchBinding);
   const genericEvaluationCallback =
     EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
-      genericResearchBinding, ['public_hp_fraction']
+      genericResearchBinding, ['public_hp']
     );
   assert.notStrictEqual(genericTrainingCallback, genericResearchProvider);
   assert.notStrictEqual(genericEvaluationCallback, genericResearchProvider);
-  assert.deepEqual(genericTrainingCallback(observation), { public_hp_fraction: observation.units[0].hp_fraction });
-  assert.deepEqual(genericEvaluationCallback(observation), { public_hp_fraction: observation.units[0].hp_fraction });
+  assert.deepEqual(genericTrainingCallback(observation), { public_hp: observation.units[0].hp_fraction });
+  assert.deepEqual(genericEvaluationCallback(observation), { public_hp: observation.units[0].hp_fraction });
   assert.throws(() => genericEvaluationCallback({ ...observation, units: [{ ...observation.units[0], hp_fraction: 'invalid' }] }),
     /non-finite value/);
   assert.throws(() => EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
