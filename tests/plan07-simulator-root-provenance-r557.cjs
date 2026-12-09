@@ -553,6 +553,13 @@ function main() {
     const row = generated.rows[0];
     assert.equal(row.candidateSetComplete, true);
     assert.equal(row.globalOptimalActionLabelEligible, true);
+    assert.deepEqual(row.scenarioPairing, {
+      kind: 'deterministic_no_luck_branch_identity_only',
+      protocol: 'deterministic_no_luck_branch_identity_only_v1',
+      branchCount: 2,
+      independentStochasticReplications: false,
+      rootSeed: rootScenarioForBranching.rootGenerationSeed
+    });
     assert.deepEqual(row.actions.map(action => action.actionId),
       fixtureLegalActions.map(action => action.actionId));
     for (const action of row.actions) {
@@ -574,6 +581,35 @@ function main() {
       row.sourceScenarioProvenance[1].rootReceiptBindings.sourceRootReceiptSha256);
     assert.equal(row.sourceScenarioProvenance[0].rootReceiptBindings.populationRootReceiptSha256,
       row.sourceScenarioProvenance[1].rootReceiptBindings.populationRootReceiptSha256);
+
+    // Individual branch receipts do not prove that every sibling was supplied.
+    // R273's grouped admission gate must reject a resealed count that exceeds
+    // the actual branch set before invoking the counterfactual consumer.
+    const incompleteBranches = pairedBranches.map(scenario => ({
+      ...structuredClone(scenario),
+      scenarioBranch: { ...scenario.scenarioBranch, branchCount: 3 }
+    }));
+    const incomplete = fixtureRunner.generateActionValueRows({
+      scenarios: incompleteBranches,
+      legalActionsProvider: () => [],
+      legalActionProviderId: 'r557-paired-fixture-legal-provider',
+      legalActionProviderConfigHash: digest('r557-paired-fixture-legal-provider'),
+      opponentPolicy: () => 'candidate:0',
+      opponentPolicyId: 'r557-paired-fixture-opponent',
+      opponentPolicyVersion: 'v1',
+      opponentPolicyConfigHash: digest('r557-paired-fixture-opponent'),
+      continuationPolicy: 'actor_observable_policy',
+      actorObservablePolicy: () => 'candidate:0',
+      actorObservablePolicyId: 'r557-paired-fixture-continuation',
+      actorObservablePolicyVersion: 'v1',
+      actorObservablePolicyConfigHash: digest('r557-paired-fixture-continuation'),
+      actionFeatureProvider: (_observation, candidate) => ({
+        candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+      })
+    });
+    assert.deepEqual(incomplete.rows, []);
+    assert.equal(incomplete.blocked.length, 1);
+    assert.equal(incomplete.blocked[0].code, 'SELFPLAY_R557_BRANCH_GROUP_INCOMPLETE');
   }
 
   assert.equal(bundle.rootClusterManifest.cells.length, 6);
