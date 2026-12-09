@@ -355,7 +355,17 @@ function assertR273PolicyPerspectiveLabels() {
 }
 assertR273PolicyPerspectiveLabels();
 
-function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4) {
+const syntheticWprFeatureProviderIdentity = Object.freeze({
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'synthetic-wpr-feature-provider',
+  version: 'fixture-v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+});
+const syntheticWprFeatureProviderIdentitySha256 = Learning.digest(syntheticWprFeatureProviderIdentity);
+
+function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4, providerIdentity = syntheticWprFeatureProviderIdentity) {
+  const providerIdentitySha256 = Learning.digest(providerIdentity);
   return outcomes.map((outcome, index) => {
     const cluster = prefix + '-root-' + Math.floor(index / rowsPerRoot);
     const initialStateSnapshot = { syntheticRoot: cluster };
@@ -367,7 +377,9 @@ function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4) {
       policyConfigSha256: 'a'.repeat(64), simulatorVersion: 'synthetic-wpr-simulator-v1',
       deterministicNoLuck: true, initialStateCluster: cluster, initialStateSnapshot,
       initialStateSha256: Learning.digest(initialStateSnapshot), features,
-      stateFeaturesSha256: Learning.digest(features)
+      stateFeaturesSha256: Learning.digest(features),
+      rolloutFeatureProviderIdentity: providerIdentity,
+      rolloutFeatureProviderIdentitySha256: providerIdentitySha256
     };
   });
 }
@@ -380,8 +392,43 @@ const syntheticWprModel = Learning.trainWpr({
   policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
   policyConfigSha256: 'a'.repeat(64), epochs: 50
 });
-assert.equal(syntheticWprModel.version, 5);
+assert.equal(syntheticWprModel.version, 6);
+assert.deepEqual(syntheticWprModel.rolloutFeatureProviderIdentity, syntheticWprFeatureProviderIdentity);
+assert.equal(syntheticWprModel.rolloutFeatureProviderIdentitySha256, syntheticWprFeatureProviderIdentitySha256);
 assert.equal(syntheticWprModel.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
+
+const missingProviderIdentityRows = syntheticTrainingRollouts.map(row => {
+  const copy = { ...row };
+  delete copy.rolloutFeatureProviderIdentity;
+  delete copy.rolloutFeatureProviderIdentitySha256;
+  return copy;
+});
+assert.throws(() => Learning.trainWpr({
+  rollouts: missingProviderIdentityRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /WPR rollout identity descriptor is missing or invalid/);
+const changedProviderIdentity = {
+  ...syntheticWprFeatureProviderIdentity,
+  configSha256: 'e'.repeat(64)
+};
+const mixedProviderIdentityRows = syntheticTrainingRollouts.map((row, index) => index === 0 ? {
+  ...row,
+  rolloutFeatureProviderIdentity: changedProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: Learning.digest(changedProviderIdentity)
+} : row);
+assert.throws(() => Learning.trainWpr({
+  rollouts: mixedProviderIdentityRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /one immutable feature provider identity/);
+const mutatedProviderDigestRows = syntheticTrainingRollouts.map((row, index) => index === 0
+  ? { ...row, rolloutFeatureProviderIdentitySha256: 'f'.repeat(64) } : row);
+assert.throws(() => Learning.trainWpr({
+  rollouts: mutatedProviderDigestRows, featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64), epochs: 10
+}), /identity digest mismatch/);
 assert.equal(syntheticWprModel.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
 assert.deepEqual(syntheticWprModel.trainingOutcomeCounts, {
   totalRollouts: 32, decisiveRollouts: 24, drawRollouts: 8, policySideWins: 12, opponentSideWins: 12
@@ -401,12 +448,19 @@ assert.throws(() => Learning.trainWpr({
   policyVersion: 'synthetic-wpr-policy-v1', policyConfigSha256: 'a'.repeat(64), epochs: 10
 }), /at least 20 decisive non-draw rollouts/);
 
+const syntheticWprEvaluationRows = makeWprRollouts('wpr-evaluation', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
 const syntheticWprEvaluation = Learning.evaluateWpr({
   model: syntheticWprModel,
-  rollouts: makeWprRollouts('wpr-evaluation', [
-    'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
-  ], 5)
+  rollouts: syntheticWprEvaluationRows
 });
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel,
+  rollouts: makeWprRollouts('wpr-evaluation-provider-mismatch', [
+    'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+  ], 5, changedProviderIdentity)
+}), /evaluation feature provider identity does not match/);
 assert.equal(syntheticWprEvaluation.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
 assert.equal(syntheticWprEvaluation.drawTreatment, 'excluded_from_binary_fit_and_binary_metrics');
 assert.equal(syntheticWprEvaluation.rolloutStateCount, 10);
