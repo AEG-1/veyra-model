@@ -2728,9 +2728,12 @@ function runEngineSelfPlayMatch({
     error.lastActorId = lastActorId;
     throw error;
   }
+  const terminalOutcome = resolveKnownTerminalOutcome(terminal, { branchId: id, actionCount });
   events.push({
-    eventId: `${id}:terminal`, type: 'terminal', reason: terminal.reason,
-    winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide,
+    eventId: `${id}:terminal`, type: 'terminal', reason: terminalOutcome.reason,
+    winnerSide: terminalOutcome.winnerSide,
+    draw: terminalOutcome.draw,
+    outcomeKnown: terminalOutcome.outcomeKnown,
     actionCount, finalStateHash: hashJson(roster)
   });
   return {
@@ -2749,8 +2752,10 @@ function runEngineSelfPlayMatch({
       actionCount,
       complete: true,
       terminal: true,
-      winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide,
-      terminalReason: terminal.reason,
+      winnerSide: terminalOutcome.winnerSide,
+      draw: terminalOutcome.draw,
+      outcomeKnown: terminalOutcome.outcomeKnown,
+      terminalReason: terminalOutcome.reason,
       deterministicNoLuck: attackPreviewResolver === resolveDeterministicAttackPreview,
       actorObservableSelectorBoundaryEnforced: true
     },
