@@ -175,11 +175,20 @@ assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.meanTerminalUtil
   clusteredActionReport.meanTerminalUtilityRegret);
 assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.meanPairedTerminalUtilityRegret.pointEstimate,
   clusteredActionReport.meanPairedTerminalUtilityRegret);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.normalizedRegretP95.pointEstimate,
+  clusteredActionReport.normalizedRegret.p95);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.normalizedRegretP99.pointEstimate,
+  clusteredActionReport.normalizedRegret.p99);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.normalizedRegretWorst.pointEstimate,
+  clusteredActionReport.normalizedRegret.worst);
 for (const metric of [
   'top1OptimalActionRate',
   'pairwiseActionRankingAccuracy',
   'ndcgAtK',
   'normalizedRegretMean',
+  'normalizedRegretP95',
+  'normalizedRegretP99',
+  'normalizedRegretWorst',
   'meanTerminalUtilityRegret',
   'meanPairedTerminalUtilityRegret'
 ]) {
