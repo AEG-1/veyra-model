@@ -867,6 +867,12 @@ function main() {
     const runReceipt = RootSource.createWprCellRunReceipt({ cellBinding: binding, rows });
     assert.deepEqual(binding.cellRunReceipt, runReceipt,
       'R419 validation must return the exact per-cell run receipt for the same bound rows');
+    // Golden legacy assertions must not derive from the shared version table:
+    // producer and consumer could otherwise drift together without detection.
+    assert.equal(runReceipt.schema, 'veyra.plan07.wpr_cell_run_receipt.r557.v1');
+    assert.equal(Object.prototype.hasOwnProperty.call(runReceipt, 'rootGeneratorVersion'), false);
+    assert.equal(binding.cellRunReceipt.schema, 'veyra.plan07.wpr_cell_run_receipt.r557.v1');
+    assert.equal(Object.prototype.hasOwnProperty.call(binding.cellRunReceipt, 'rootGeneratorVersion'), false);
     assert.equal(runReceipt.populationId, contract.contract.populationId);
     assert.equal(runReceipt.matchMode, contract.contract.matchMode);
     assert.equal(runReceipt.rowCount, 8);
