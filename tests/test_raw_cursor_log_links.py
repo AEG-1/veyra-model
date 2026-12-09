@@ -101,10 +101,10 @@ class RawCursorLogLinkTests(unittest.TestCase):
         self.assertEqual(linkage["raw_event_candidate_pairs"], 4)
         self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 5)
         self.assertEqual(linkage["candidate_pairs_by_join_outcome"], {
-            "no_log_row": 1, "one_log_row": 3, "ambiguous_multiple_log_rows": 1,
+            "no_log_row": 1, "one_log_row": 2, "ambiguous_multiple_log_rows": 1,
         })
         self.assertEqual(linkage["event_occurrences_by_join_outcome"], {
-            "no_log_row": 1, "one_log_row": 2, "ambiguous_multiple_log_rows": 1,
+            "no_log_row": 1, "one_log_row": 3, "ambiguous_multiple_log_rows": 1,
         })
         self.assertEqual(linkage["uniquely_linked_event_occurrences"], 3)
         self.assertEqual(linkage["joined_signature_count"], 3)
