@@ -37,7 +37,7 @@ The event-log subtree contains distinct actor, target, skill and formula objects
 
 The nested log actor, target and skill path marginals are now supplemented by an aggregate-only same-row signature implementation in [the raw event signature crosswalk](PLAN07_RAW_EVENT_SIGNATURE_CROSSWALK.md). It uses R246's maintained event-kind and `ally/enemy` side enums plus object/presence shapes, while collapsing unknown values and emitting no raw participant, skill, text, timestamp, log-ID or formula values. The report separates event occurrences from per-snapshot rows; it is not a sequence or actor/turn ownership join.
 
-Implementation, synthetic tests and protected-main workflow wiring are in PR review. The pinned corpus run has not yet produced a signature receipt; counts and distributions remain unreported until the protected-main analysis job succeeds.
+Implementation and synthetic tests are merged in [#430](https://github.com/AEG-1/veyra-model/pull/430). Protected-main analysis [#48235673535](https://github.com/AEG-1/veyra-model/actions/runs/48235673535) produced an aggregate-only receipt: 455,233 nested-event occurrences, 14 bounded signatures, 42,296 raw snapshots and 12,135 snapshots with nonempty `new_logs`. See the [pinned-corpus crosswalk](PLAN07_RAW_EVENT_SIGNATURE_CROSSWALK.md) for event-kind buckets, attack side-shape counts and provenance. Structural co-occurrence only; no chronology, event semantics or ownership is inferred.
 
 ## Current contract/test reconciliation targets
 

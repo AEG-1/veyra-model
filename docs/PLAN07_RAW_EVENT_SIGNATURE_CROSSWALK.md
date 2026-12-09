@@ -1,6 +1,6 @@
 # Raw nested-event same-row signature crosswalk
 
-**Status:** implementation and synthetic regression added; pinned-corpus aggregate is pending the protected-main analysis workflow. No corpus signature count is claimed yet.
+**Status:** bounded analyzer, synthetic regression and protected-main pinned-corpus receipt are complete. The aggregate contains 455,233 nested-event occurrences across 42,296 snapshots and 14 bounded signatures; only structural co-occurrence is claimed.
 
 ## Source and maintained boundary
 
@@ -31,7 +31,39 @@ The JSON and Markdown receipts contain only fixed enum/shape labels, integer cou
 
 `tests/test_historical_pvp_raw_event_signatures.py` exercises same-row co-occurrence, repeated occurrences vs snapshot rows, the maintained R246 allowlists, missing/null/empty/malformed parent states, non-object event items, unknown kind/side collapsing, privacy non-disclosure, row-denominator mismatches and the signature cap.
 
-The PR workflow runs these synthetic tests only. The protected-main `analyze-pinned-artifact` job reads the existing pinned Parquet artifact and uploads `veyra-pinned-raw-event-same-row-signatures`. Until that job has executed on main, no full-corpus count, signature distribution or event frequency is asserted.
+The PR workflow runs these synthetic tests only. The protected-main `analyze-pinned-artifact` job reads the existing pinned Parquet artifact and uploads `veyra-pinned-raw-event-same-row-signatures`.
+
+## Pinned-corpus result
+
+The protected-main analysis completed after PR #430 merged. Run [#48235673535](https://github.com/AEG-1/veyra-model/actions/runs/48235673535) completed successfully; its analysis job passed and uploaded artifact [`veyra-pinned-raw-event-same-row-signatures`](https://github.com/AEG-1/veyra-model/actions/runs/48235673535). Artifact ID: `16252530872` (3,146 bytes; artifact SHA-256 `8d9f01eac947be0344de6dfd0f237b572c85927ede77371f47816cebd327d0ea`).
+
+| Measure | Observed |
+|---|---:|
+| Raw snapshots | 42,296 |
+| Snapshots with nonempty `new_logs` | 12,135 |
+| Nested event-object occurrences | 455,233 |
+| Distinct bounded same-row signatures | 14 of 512 maximum |
+
+`new_logs` parent states reconcile as 30,161 missing and 12,135 nonempty arrays; null, empty-array, malformed-type and parent-not-object states were zero. Event-kind buckets reconcile exactly to 455,233 occurrences:
+
+| Fixed event-kind bucket | Occurrences |
+|---|---:|
+| attack | 96,028 |
+| advanced_resource | 81,830 |
+| passive | 54,697 |
+| status | 54,402 |
+| other_kind | 6,885 |
+| heal | 2,817 |
+| support | 548 |
+| splash | 274 |
+| revive | 41 |
+| untyped | 157,711 |
+
+Within the attack bucket, ally-to-enemy signatures account for 49,869 occurrences across 9,324 snapshots; enemy-to-ally for 46,136 across 8,655 snapshots. Same-side ally-to-ally and enemy-to-enemy shapes are rare (14 and 9 occurrences, respectively, five snapshots each). These are raw side labels and not viewer-relative or turn-owner identities.
+
+**Pinned input provenance:** source artifact run `47816824681`; archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053`; parser manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`; raw Parquet SHA-256 `766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c` (25,628,590 bytes); analyzer code SHA-256 `b2e7335c615c70ccfb33b2fc1a9c0c56ecd16a89ebfb1ee5b5577ea1f6590034`.
+
+All counts above are aggregate-only. The event-kind and side labels follow the bounded R246 allowlists; unknown values are collapsed. No raw event text, participant data, identifiers, timestamps, skill identifiers, formula keys or values were emitted.
 
 ## Interpretation limits
 
