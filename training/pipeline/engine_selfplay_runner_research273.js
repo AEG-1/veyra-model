@@ -913,6 +913,7 @@ function generateActionValueRows({
   }
   const outputRows = [], blocked = [];
   const terminalUtilityRunAudit = {
+    expectedComparisonCount: 0,
     comparisonsAttempted: 0,
     matchedCount: 0,
     rejectedCount: 0,
@@ -922,6 +923,7 @@ function generateActionValueRows({
   };
   for (const [stateHash, group] of stateGroups) {
     const rootTerminalAudit = {
+      expectedComparisonCount: 0,
       comparisonsAttempted: 0,
       matchedCount: 0,
       rejectedCount: 0,
@@ -953,6 +955,8 @@ function generateActionValueRows({
       const reference = group.scenarios.map(s => byScenario.get(String(s.scenarioId)));
       if (reference.some(row => !row)) throw new Error('counterfactual runner omitted one paired decision scenario');
       const firstDecision = reference[0];
+      rootTerminalAudit.expectedComparisonCount = firstDecision.rankedActions.length * reference.length;
+      terminalUtilityRunAudit.expectedComparisonCount += rootTerminalAudit.expectedComparisonCount;
       const actorId = firstDecision.actorId;
       const preparedDecisionStateHash = String(firstDecision.initialStateHash);
       if (reference.some(decision => decision.initialStateHash !== preparedDecisionStateHash)) {
@@ -1123,7 +1127,7 @@ function generateActionValueRows({
           primaryEvaluator: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
           independentEvaluator: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
           comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
-          expectedComparisonCount: firstDecision.rankedActions.length * reference.length,
+          expectedComparisonCount: rootTerminalAudit.expectedComparisonCount,
           comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
           matchedCount: rootTerminalAudit.matchedCount,
           rejectedCount: rootTerminalAudit.rejectedCount,
@@ -1156,6 +1160,7 @@ function generateActionValueRows({
         terminalUtilityAudit: {
           primaryEvaluator: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
           independentEvaluator: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
+          expectedComparisonCount: rootTerminalAudit.expectedComparisonCount,
           comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
           matchedCount: rootTerminalAudit.matchedCount,
           rejectedCount: rootTerminalAudit.rejectedCount,
@@ -1188,6 +1193,7 @@ function generateActionValueRows({
       terminalUtilityAuditSummary: {
         schema: 'veyra.action_terminal_utility_audit_summary.r390.v1',
         comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+        expectedComparisonCount: terminalUtilityRunAudit.expectedComparisonCount,
         comparisonsAttempted: terminalUtilityRunAudit.comparisonsAttempted,
         matchedCount: terminalUtilityRunAudit.matchedCount,
         rejectedCount: terminalUtilityRunAudit.rejectedCount,
