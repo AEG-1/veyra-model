@@ -138,6 +138,55 @@ class RawEventSameRowSignatureTests(unittest.TestCase):
         self.assertNotIn("Private Actor", markdown)
         self.assertNotIn("private-unlisted-kind", markdown)
 
+    def test_nested_presence_shapes_and_kind_states_are_bounded(self):
+        rows = [raw_row([
+            {},  # details absent
+            {"details": None},  # details null
+            {"details": "private malformed details"},  # details malformed
+            {"details": {}},  # details empty, kind missing
+            {"details": {
+                "kind": None,
+                "actor": None,
+                "target": {},
+                "skill": "private malformed skill",
+                "formula": ["private formula value"],
+            }},
+            {"details": {
+                "kind": "",
+                "actor": {},
+                "target": {"side": "ally", "private_key": "do-not-emit"},
+                "skill": None,
+                "formula": {},
+            }},
+            {"details": {"kind": 71}},
+        ])]
+
+        report = summarize_raw_event_signatures(rows, expected_rows=1)
+        signatures = report["signatures"]
+        self.assertEqual(report["nested_event_occurrences"], 7)
+        self.assertEqual(report["distinct_same_row_signatures"], 7)
+        self.assertEqual({item["details_shape"] for item in signatures}, {
+            "absent", "null", "malformed_type", "empty_object", "nonempty_object",
+        })
+        self.assertEqual({item["event_kind_bucket"] for item in signatures}, {
+            "untyped", "missing", "null", "empty_string", "malformed_type",
+        })
+        self.assertTrue(any(item["actor_shape"] == "null" for item in signatures))
+        self.assertTrue(any(item["actor_shape"] == "empty_object" for item in signatures))
+        self.assertTrue(any(item["target_shape"] == "empty_object" for item in signatures))
+        self.assertTrue(any(item["target_shape"] == "nonempty_object" for item in signatures))
+        self.assertTrue(any(item["skill_shape"] == "malformed_type" for item in signatures))
+        self.assertTrue(any(item["skill_shape"] == "null" for item in signatures))
+        self.assertTrue(any(item["formula_shape"] == "malformed_type" for item in signatures))
+        self.assertTrue(any(item["formula_shape"] == "empty_object" for item in signatures))
+
+        encoded = json.dumps(report, sort_keys=True)
+        for secret in (
+            "private malformed details", "private malformed skill", "private formula value",
+            "do-not-emit", "71",
+        ):
+            self.assertNotIn(secret, encoded)
+
     def test_event_kind_allowlist_matches_the_maintained_r246_projection(self):
         self.assertEqual(EVENT_KIND_ALLOWLIST, {
             "attack", "passive", "status", "advanced_resource", "support",
