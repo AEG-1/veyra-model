@@ -15,6 +15,17 @@ const POPULATIONS = [
   'engine_vs_engine'
 ];
 
+// Direct Learning.trainWpr() fixtures must use the same explicit provider
+// identity contract as the maintained R273 rollout path.
+const rolloutFeatureProviderIdentity = Object.freeze({
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'r419-logloss-diagnostic-fixture-provider',
+  version: 'fixture-v1',
+  configSha256: 'c'.repeat(64),
+  sourceSha256: 'd'.repeat(64)
+});
+const rolloutFeatureProviderIdentitySha256 = Learning.digest(rolloutFeatureProviderIdentity);
+
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (!value || typeof value !== 'object') return value;
@@ -379,6 +390,8 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
       initialStateSnapshot,
       stateFeaturesSha256: Learning.digest(features),
       features,
+      rolloutFeatureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256,
       populationId: domainContract.populationId,
       matchMode: domainContract.matchMode,
       populationContractSha256,
