@@ -31,7 +31,9 @@ on:
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
       - scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py
+      - scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py
       - tests/test_raw_cursor_log_links.py
+      - tests/test_historical_pvp_raw_effect_object_signatures.py
       - .github/workflows/analyze-pinned-match-log.yml
       - tests/test_historical_pvp_turns_same_row_control.py
       - tests/test_historical_pvp_raw_roster_member_paths.py
