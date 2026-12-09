@@ -1898,6 +1898,65 @@ function validateWprCalibrationArtifact(calibration) {
   return true;
 }
 
+
+function resolveR369WprRolloutProviderBinding({
+  provider,
+  providerId,
+  providerVersion,
+  providerConfigSha256,
+  implementationSha256
+}) {
+  if (typeof provider !== 'function') {
+    throw new TypeError('wprFeatureProvider must be a function');
+  }
+  const registered = typeof providerId === 'string' && providerId.length > 0
+    ? SelfPlay.getRegisteredRolloutFeatureProviderBinding(providerId)
+    : null;
+  if (registered) {
+    if (provider !== registered.provider) {
+      throw new TypeError('registered WPR feature provider must be the exact registered module export');
+    }
+    if (providerVersion !== registered.identity.version) {
+      throw new TypeError('registered WPR feature provider version differs from its module registration');
+    }
+    if (providerConfigSha256 !== registered.identity.configSha256) {
+      throw new TypeError('registered WPR feature provider config digest differs from its module registration');
+    }
+    const identitySha256 = Learning.digest(registered.identity);
+    if (identitySha256 !== registered.identitySha256) {
+      throw new TypeError('registered WPR feature provider identity digest differs between R369 and R273');
+    }
+    return Object.freeze({
+      provider: registered.provider,
+      identity: registered.identity,
+      identitySha256,
+      registeredModuleProvider: true
+    });
+  }
+  const identity = Object.freeze({
+    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+    id: providerId,
+    version: providerVersion,
+    configSha256: providerConfigSha256,
+    sourceSha256: implementationSha256
+  });
+  return Object.freeze({
+    provider,
+    identity,
+    identitySha256: Learning.digest(identity),
+    registeredModuleProvider: false
+  });
+}
+
+function selectR369WprRolloutStageProvider(providerBinding, wrappedProvider) {
+  if (!providerBinding || typeof wrappedProvider !== 'function') {
+    throw new TypeError('R369 WPR rollout stage provider binding is incomplete');
+  }
+  return providerBinding.registeredModuleProvider
+    ? providerBinding.provider
+    : wrappedProvider;
+}
+
 function runEngineLearningPipeline({
   trainingScenarios,
   evaluationScenarios,
@@ -1947,14 +2006,21 @@ function runEngineLearningPipeline({
     fail('WPR feature provider requires immutable id, version, config digest and source binding',
       'SELFPLAY_FEATURE_PROVIDER_IDENTITY_REQUIRED');
   }
-  const rolloutFeatureProviderIdentity = Object.freeze({
-    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
-    id: resolvedWprProviderId,
-    version: text(resolvedWprProviderVersion, 'wprFeatureProviderVersion'),
-    configSha256: digest(resolvedWprProviderConfig, 'wprFeatureProviderConfigSha256'),
-    sourceSha256: wprFeatureBinding.implementationSha256
-  });
-  const rolloutFeatureProviderIdentitySha256 = Learning.digest(rolloutFeatureProviderIdentity);
+  const rolloutFeatureProviderBinding = wprFeatureBinding
+    ? resolveR369WprRolloutProviderBinding({
+      provider: wprFeatureProvider,
+      providerId: resolvedWprProviderId,
+      providerVersion: resolvedWprProviderVersion,
+      providerConfigSha256: resolvedWprProviderConfig,
+      implementationSha256: wprFeatureBinding.implementationSha256
+    })
+    : null;
+  const rolloutFeatureProviderIdentity = rolloutFeatureProviderBinding
+    ? rolloutFeatureProviderBinding.identity
+    : null;
+  const rolloutFeatureProviderIdentitySha256 = rolloutFeatureProviderBinding
+    ? rolloutFeatureProviderBinding.identitySha256
+    : null;
   const legalActionBinding = callbackBinding(legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash, 'legalActionsProvider');
   if (!Number.isFinite(actionValueLambda) || actionValueLambda < 0) fail('actionValueLambda must be a nonnegative finite number');
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(candidateSetMode)) fail('candidateSetMode must be complete_catalog_only or known_subset_diagnostic');
@@ -2084,7 +2150,8 @@ function runEngineLearningPipeline({
       });
     }
 
-    const trainingRolloutProvider = (observation, context) => checkedRolloutFeatures(wprFeatureProvider, observation, context);
+    const trainingRolloutProviderFallback = (observation, context) => checkedRolloutFeatures(wprFeatureProvider, observation, context);
+const trainingRolloutProvider = selectR369WprRolloutStageProvider(rolloutFeatureProviderBinding, trainingRolloutProviderFallback);
     trainingTournament = runPairedWprMatches({
       scenarios: trainingScenarios, candidatePolicy: wprCandidatePolicy, opponentPolicy: gameManaged,
       legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
@@ -2118,9 +2185,10 @@ function runEngineLearningPipeline({
         policy: { id: wprCandidatePolicy.id, version: wprCandidatePolicy.version, configSha256: wprCandidatePolicy.configSha256 },
         trainingOptions: wprTrainingOptions, method: resolvedWprCalibrationMethod
       });
-      const evaluationRolloutProvider = (observation, context) => checkedRolloutFeatures(
+      const evaluationRolloutProviderFallback = (observation, context) => checkedRolloutFeatures(
         wprFeatureProvider, observation, context, inferredWprFeatureNames
       );
+const evaluationRolloutProvider = selectR369WprRolloutStageProvider(rolloutFeatureProviderBinding, evaluationRolloutProviderFallback);
       evaluationTournament = runPairedWprMatches({
         scenarios: evaluationScenarios, candidatePolicy: wprCandidatePolicy, opponentPolicy: gameManaged,
         legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
@@ -2787,6 +2855,8 @@ module.exports = Object.freeze({
   getReleaseGateStatus: getReleaseGateStatusR370,
   strategicMoveElo: MoveElo,
   realMatchDecisionBenchmark: DecisionBenchmark
+  resolveR369WprRolloutProviderBinding,
+  selectR369WprRolloutStageProvider,
 });
 
 // R370: one persisted portfolio registry for the two supported team formats.
