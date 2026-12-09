@@ -180,6 +180,8 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         })
         self.assertIn("Canonical per-path documentation reconciliation", markdown)
         self.assertIn("192 leaves exactly once", markdown)
+        self.assertIn("Canonical crosswalk document", markdown)
+        self.assertIn(member_to_document[sorted(member_to_document)[0]], markdown)
 
     def test_document_reconciliation_fails_when_a_named_raw_leaf_is_missing(self):
         member_to_document, _documents = read_canonical_crosswalk_members(ROOT / "docs")
