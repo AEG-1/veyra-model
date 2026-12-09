@@ -363,7 +363,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
       schema: 'r419.logloss-metric-fixture-root.v1',
       clusterId
     };
-    const features = [signal];
+    const features = { signal };
     return {
       provenance: { kind: 'engine_self_play' },
       complete: true,
