@@ -24,7 +24,7 @@ For each unique standalone log row, the comparison uses only static categories:
 | Actor / target / skill / formula | absent/null/empty-object/nonempty-object/malformed/not-applicable | same |
 | Actor / target side | ally/enemy/missing/null/other-string/malformed/not-applicable | same |
 
-The aggregate groups on the paired categories, e.g. the embedded `nonempty_object` details shape with the standalone `nonempty_object` details shape. It records embedded event-occurrence counts and candidate-pair signature memberships separately. A 512-distinct-joined-signature ceiling fails closed.
+The aggregate groups on the paired categories, e.g. the embedded `nonempty_object` details shape with the standalone `nonempty_object` details shape. It records embedded event-occurrence counts and candidate-pair signature memberships separately. A candidate pair contributes once to a joined signature even if multiple distinct raw values (such as two unknown kind strings) collapse into that same bounded category; those raw occurrences still contribute individually to the occurrence count. A 512-distinct-joined-signature ceiling fails closed.
 
 ## Privacy and interpretation limits
 
