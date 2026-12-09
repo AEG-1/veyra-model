@@ -14,6 +14,13 @@ from scripts.historical_pvp_corpus.analyze_pinned_match_logs import (
     EXPECTED_ARCHIVE_SHA256,
 )
 from scripts.historical_pvp_corpus.verify_lineage import PINNED_ARCHIVE_SHA256
+from scripts.historical_pvp_corpus.summarize_counter_splash_cooccurrence import (
+    CounterSplashCooccurrenceError,
+    FORMULA_FIELDS,
+    render_markdown as render_counter_splash_markdown,
+    summarize_raw_snapshots,
+    summarize_standalone_logs,
+)
 
 
 class MatchLogAnalysisTests(unittest.TestCase):
@@ -267,6 +274,171 @@ class MatchLogAnalysisTests(unittest.TestCase):
         for sentinel in sentinels:
             self.assertNotIn(sentinel, json_output)
             self.assertNotIn(sentinel, markdown_output)
+
+
+
+
+class CounterSplashCooccurrenceTests(unittest.TestCase):
+    @staticmethod
+    def _presence_map(rows):
+        return {
+            tuple(row["present_fields"]): row["observations"]
+            for row in rows
+        }
+
+    def test_standalone_log_same_formula_object_masks_and_value_states_reconcile(self):
+        records = [
+            {"d": {"details": {"formula": {
+                "balanced_damage_base": 987654321,
+                "counter_multiplier": 10,
+                "splash_damage_base": 876543210,
+                "splash_damage_input": 765432109,
+                "splash_ratio": 0.1,
+                "private_formula_member": "private-value-not-emitted",
+            }}}},
+            {"d": {"details": {"formula": {
+                "balanced_damage_base": 0,
+                "counter_multiplier": False,
+            }}}},
+            {"d": {"details": {"formula": None}}},
+            {"d": {"details": {}}},
+            {"d": {"details": {"formula": {"splash_ratio": None}}}},
+        ]
+        report = summarize_standalone_logs(records, expected_rows=5)
+        self.assertEqual(report["parent_row_denominator"], 5)
+        self.assertEqual(report["observation_denominator"], 5)
+        self.assertEqual(report["formula_object_state_counts"], {
+            "missing": 1, "null": 1, "object": 3
+        })
+        self.assertEqual(self._presence_map(report["presence_signature_counts"]), {
+            tuple(FORMULA_FIELDS): 1,
+            ("balanced_damage_base", "counter_multiplier"): 1,
+            (): 2,
+            ("splash_ratio",): 1,
+        })
+        states = report["field_state_counts"]
+        self.assertEqual(states["balanced_damage_base"]["state_counts"], {
+            "missing": 3, "number_zero": 1, "number_positive_integer": 1
+        })
+        self.assertEqual(states["counter_multiplier"]["state_counts"], {
+            "missing": 3, "number_positive_integer": 1, "boolean_false": 1
+        })
+        self.assertEqual(states["splash_ratio"]["state_counts"], {
+            "missing": 3, "null": 1, "number_positive_fractional": 1
+        })
+        for field in FORMULA_FIELDS:
+            self.assertEqual(sum(states[field]["state_counts"].values()), 5)
+
+        encoded = json.dumps(report, sort_keys=True)
+        markdown = render_counter_splash_markdown({
+            "source": {
+                "workflow_run_id": 47816824681,
+                "source_archive_sha256": "a" * 64,
+                "parser_manifest_sha256": "b" * 64,
+            },
+            "standalone_logs": report,
+            "embedded_raw": {
+                "snapshot_parent_denominator": 0,
+                "nested_event_observation_denominator": 0,
+                "event_formula_observations": {
+                    "presence_signature_counts": [],
+                    "field_state_counts": {},
+                },
+            },
+            "limitations": ["synthetic fixture only"],
+        })
+        for sentinel in (
+            "987654321", "876543210", "765432109", "private-value-not-emitted"
+        ):
+            self.assertNotIn(sentinel, encoded)
+            self.assertNotIn(sentinel, markdown)
+
+    def test_embedded_raw_event_masks_are_distinct_from_parent_and_event_denominators(self):
+        records = [
+            {"d": {"state": {"new_logs": [
+                {"id": "private-log-id", "details": {"formula": {
+                    "balanced_damage_base": 1000001,
+                    "counter_multiplier": 9,
+                    "splash_damage_base": 1000002,
+                    "splash_damage_input": 1000003,
+                    "splash_ratio": 0.1,
+                }}},
+                {"id": "private-log-id-2", "details": {"formula": {"splash_ratio": None}}},
+                {"details": {"formula": None}},
+                "non_object_event",
+            ]}}},
+            {"d": {"state": {"new_logs": []}}},
+            {"d": {"state": {}}},
+        ]
+        report = summarize_raw_snapshots(records, expected_rows=3)
+        self.assertEqual(report["snapshot_parent_denominator"], 3)
+        self.assertEqual(report["new_logs_container_state_counts"], {
+            "missing": 1, "empty_array": 1, "nonempty_array": 1
+        })
+        self.assertEqual(report["parent_snapshots_with_nested_events"], 1)
+        self.assertEqual(report["nested_event_observation_denominator"], 4)
+        self.assertEqual(report["nested_event_count_per_parent_buckets"], {
+            "zero": 2, "two_to_five": 1
+        })
+        events = report["event_formula_observations"]
+        self.assertEqual(events["observation_denominator"], 4)
+        self.assertEqual(events["formula_object_state_counts"], {
+            "missing": 1, "null": 1, "object": 2
+        })
+        self.assertEqual(self._presence_map(events["presence_signature_counts"]), {
+            tuple(FORMULA_FIELDS): 1,
+            ("splash_ratio",): 1,
+            (): 2,
+        })
+        self.assertEqual(report["parent_snapshots_with_at_least_one_formula_object"], 1)
+        self.assertEqual(report["parent_snapshots_with_at_least_one_named_field"], 1)
+        self.assertEqual(report["parent_snapshots_with_each_named_field"], {
+            field: 1 for field in FORMULA_FIELDS
+        })
+        # Parent signatures are nonexclusive: one snapshot contains three distinct masks.
+        self.assertEqual(self._presence_map(report["parent_presence_signature_counts_nonexclusive"]), {
+            tuple(FORMULA_FIELDS): 1,
+            ("splash_ratio",): 1,
+            (): 1,
+        })
+        encoded = json.dumps(report, sort_keys=True)
+        for sentinel in (
+            "private-log-id", "private-log-id-2", "1000001", "1000002", "1000003"
+        ):
+            self.assertNotIn(sentinel, encoded)
+
+    def test_formula_presence_is_not_confused_with_null_or_empty_field_values(self):
+        report = summarize_standalone_logs([
+            {"d": {"details": {"formula": {
+                "balanced_damage_base": None,
+                "counter_multiplier": "",
+                "splash_damage_base": "   ",
+                "splash_damage_input": [],
+                "splash_ratio": {},
+            }}}},
+            {"d": {"details": {"formula": {}}}},
+        ], expected_rows=2)
+        self.assertEqual(self._presence_map(report["presence_signature_counts"]), {
+            tuple(FORMULA_FIELDS): 1,
+            (): 1,
+        })
+        states = report["field_state_counts"]
+        self.assertEqual(states["balanced_damage_base"]["state_counts"], {"null": 1, "missing": 1})
+        self.assertEqual(states["counter_multiplier"]["state_counts"], {"empty_string": 1, "missing": 1})
+        self.assertEqual(states["splash_damage_base"]["state_counts"], {"whitespace_only_string": 1, "missing": 1})
+        self.assertEqual(states["splash_damage_input"]["state_counts"], {"empty_array": 1, "missing": 1})
+        self.assertEqual(states["splash_ratio"]["state_counts"], {"empty_object": 1, "missing": 1})
+
+    def test_inconsistent_denominators_and_non_object_rows_fail_closed(self):
+        with self.assertRaisesRegex(CounterSplashCooccurrenceError, "observation count"):
+            summarize_standalone_logs([{"d": {"details": {"formula": {}}}}], expected_rows=2)
+        with self.assertRaisesRegex(CounterSplashCooccurrenceError, "logs family row"):
+            summarize_standalone_logs([None], expected_rows=1)
+        with self.assertRaisesRegex(CounterSplashCooccurrenceError, "raw family row"):
+            summarize_raw_snapshots([None], expected_rows=1)
+        with self.assertRaisesRegex(CounterSplashCooccurrenceError, "raw parent row count"):
+            summarize_raw_snapshots([{"d": {"state": {"new_logs": []}}}], expected_rows=2)
+
 
 
 if __name__ == "__main__":
