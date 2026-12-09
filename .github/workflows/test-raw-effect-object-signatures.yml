@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-raw-effect-object-signatures-\${{ github.event_name }}-\${{ github.ref }}
+  group: veyra-raw-effect-object-signatures
   cancel-in-progress: false
 
 jobs:
