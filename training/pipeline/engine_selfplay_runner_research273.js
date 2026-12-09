@@ -1098,7 +1098,7 @@ function generateActionValueRows({
   }
   return {
     metadata: {
-      schema: 'veyra.engine_selfplay_action_oracle_research274.v1',
+      schema: 'veyra.engine_selfplay_action_oracle_research274.v2',
       provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
       metricBasis: 'paired_terminal_counterfactual_oracle_from_engine_generated_actions',
       randomness: 'deterministic_no_luck_channels; seed scenarios paired by identical root state and action execution key',
@@ -1109,6 +1109,8 @@ function generateActionValueRows({
         independent: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
         agreementRequired: true,
         independentMethod: 'recount living ally/enemy combatants from each trace finalState without calling the primary terminal-state predicate',
+        supportedOutcomeScope: 'known single-side elimination only',
+        confirmedDrawDisposition: 'not_emitted_by_current_R173_elimination_only_branch_runner; any future draw source requires an explicit independently verifiable draw receipt',
         unresolvedOutcomeDisposition: 'blocked_not_draw'
       },
       qualification: { serverLegalActionParityAuthenticated: false, fullRulesetCoverageAuthenticated: false, actorObservableFeatureBoundary: true, policyQualified: false }
