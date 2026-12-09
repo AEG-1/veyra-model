@@ -53,7 +53,7 @@ Each population/match-mode evaluation cell still needs at least 100 decisive non
 
 ### Log-loss skill coverage
 
-The R419 v1 population gate reports log loss and Brier skill, but its v1 bootstrap metric registry and qualification predicate do not include log-loss skill. The exported R419 v2 summary computes log-loss skill, but the full v2 cell evaluator is a different regime, including a 20,000-replicate bootstrap and subgroup eligibility of 5,000 outcomes and 500 roots. Those v2 qualification floors must not be imported accidentally. Reviewers must decide whether log-loss skill is a supplementary diagnostic or whether the v1 report contract needs a separately reviewed extension before final_test.
+The R419 v1 population report now includes `logLossBaseline` and `logLossSkillScore` for both raw and calibrated metrics, with the existing calibrated cluster-bootstrap output covering the added metrics (PR #432). This is diagnostic reporting only: the v1 qualification predicate does not use log-loss skill, and no skill threshold is set. The exported R419 v2 summary computes the same skill, but its full v2 cell evaluator remains a different regime, including a 20,000-replicate bootstrap and subgroup eligibility of 5,000 outcomes and 500 roots. Those v2 qualification floors must not be imported accidentally. Reviewers must still decide whether to set a separate v1 log-loss-skill acceptance threshold before final_test.
 
 ### Separate result axes
 
@@ -66,7 +66,7 @@ The historical #272 cohort remains excluded because shared-root ancestry is unve
 The Tech Lead and independent reviewers must agree on:
 - the two-cluster R419 evaluation override versus a new versioned root manifest;
 - the four-way data roles and final fit/evaluation composition;
-- how log-loss skill is reported without accidentally importing v2 qualification limits;
+- whether a separate v1 log-loss-skill acceptance threshold is warranted, without importing v2 qualification limits;
 - per-cell WPR metrics, denominators, baselines and numerical acceptance thresholds;
 - separate decision-policy and integrated-outcome baselines, floors and thresholds;
 - Strategic Move Elo remaining diagnostic until source-qualified contest admission is available.

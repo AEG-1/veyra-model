@@ -328,4 +328,156 @@ test('missing final-test root descendants and cell split divergence fail closed'
     error => error.code === 'WPR_V2_CROSS_POPULATION_SPLIT_MISMATCH');
 });
 
-process.stdout.write('R419 cross-population root-cluster matrix checks complete\n');
+
+test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap intervals without adding a qualification gate', () => {
+  const policyId = 'r419-logloss-metric-fixture-policy';
+  const policyVersion = 'metric-fixture-v1';
+  const policyConfigSha256 = Learning.digest({ policyId, policyVersion });
+  const simulatorVersion = 'r419-logloss-metric-fixture-simulator-v1';
+  const domainContract = {
+    schema: 'veyra.wpr.population_domain.r419.v1',
+    populationId: 'engine_vs_defense_ai',
+    matchMode: '1v1',
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId,
+    policyVersion,
+    policyConfigSha256,
+    simulatorVersion,
+    opponentPolicyId: 'r419-logloss-metric-fixture-opponent',
+    opponentPolicyVersion: 'metric-fixture-opponent-v1',
+    opponentPolicyConfigSha256: Learning.digest('r419-logloss-metric-fixture-opponent'),
+    teammatePolicyId: null,
+    teammatePolicyVersion: null,
+    teammatePolicyConfigSha256: null,
+    controllerCounts: {
+      ally: { engine: 1, gameAi: 0, player: 0 },
+      enemy: { engine: 0, gameAi: 1, player: 0 }
+    },
+    startingAliveCounts: { ally: 1, enemy: 1 }
+  };
+  const populationContractSha256 = R419.populationContractSha256(domainContract);
+  function makeRollout(clusterId, outcome, signal) {
+    const initialStateSnapshot = {
+      schema: 'r419.logloss-metric-fixture-root.v1',
+      clusterId
+    };
+    const features = { signal };
+    return {
+      provenance: { kind: 'engine_self_play' },
+      complete: true,
+      terminal: true,
+      outcome,
+      policyId,
+      policyVersion,
+      policyConfigSha256,
+      simulatorVersion,
+      deterministicNoLuck: true,
+      initialStateCluster: clusterId,
+      initialStateSha256: Learning.digest(initialStateSnapshot),
+      initialStateSnapshot,
+      stateFeaturesSha256: Learning.digest(features),
+      features,
+      populationId: domainContract.populationId,
+      matchMode: domainContract.matchMode,
+      populationContractSha256,
+      controllerCounts: structuredClone(domainContract.controllerCounts),
+      startingAliveCounts: structuredClone(domainContract.startingAliveCounts)
+    };
+  }
+  const trainingRollouts = [];
+  for (let clusterIndex = 0; clusterIndex < 10; clusterIndex++) {
+    const clusterId = 'r419-metric-training-root-' + clusterIndex;
+    for (let rowIndex = 0; rowIndex < 10; rowIndex++) {
+      const outcome = rowIndex === 9 ? 'draw' : rowIndex < 5 ? 'enemy' : 'ally';
+      const signal = outcome === 'ally' ? 0.85 + (rowIndex - 5) * 0.03
+        : outcome === 'enemy' ? -0.85 - rowIndex * 0.03 : 0;
+      trainingRollouts.push(makeRollout(clusterId, outcome, signal));
+    }
+  }
+  const model = Learning.trainWpr({
+    rollouts: trainingRollouts,
+    featureNames: ['signal'],
+    policyVersion,
+    policyId,
+    policyConfigSha256,
+    epochs: 500
+  });
+  const calibration = R419.fitWprPopulationCalibration({
+    model,
+    trainingRollouts,
+    domainContract,
+    method: 'platt',
+    trainingOptions: { epochs: 500 }
+  });
+  const boundModel = R419.bindWprModelToPopulation({
+    model,
+    trainingRollouts,
+    domainContract,
+    calibration
+  });
+  function makeEvaluationRows(singleClass = false) {
+    const rows = [];
+    for (let clusterIndex = 0; clusterIndex < 8; clusterIndex++) {
+      const clusterId = 'r419-metric-evaluation-root-' + clusterIndex;
+      for (let rowIndex = 0; rowIndex < 20; rowIndex++) {
+        const outcome = singleClass ? 'ally' : rowIndex < 10 ? 'enemy' : 'ally';
+        const signal = outcome === 'ally' ? 0.72 + (rowIndex % 5) * 0.025
+          : -0.72 - (rowIndex % 5) * 0.025;
+        rows.push(makeRollout(clusterId, outcome, signal));
+      }
+      // Draws remain in the rollout denominator but not in binary WPR scoring.
+      rows.push(makeRollout(clusterId, 'draw', 0));
+      rows.push(makeRollout(clusterId, 'draw', 0));
+    }
+    return rows;
+  }
+
+  const balancedRows = makeEvaluationRows(false);
+  const report = R419.evaluateWprPopulation({
+    boundModel,
+    rollouts: balancedRows,
+    domainContract,
+    bootstrapSeed: 'r419-logloss-skill-diagnostic-test',
+    bootstrapReplicates: 200
+  });
+  assert.equal(report.rawR408Metrics.rolloutStateCount, 176);
+  assert.equal(report.rawR408Metrics.drawCount, 16);
+  assert.equal(report.rawMetrics.count, 160);
+  assert.equal(report.calibratedMetrics.count, 160);
+  for (const metricSet of [report.rawMetrics, report.calibratedMetrics]) {
+    assert.equal(metricSet.prevalence, 0.5);
+    assert.ok(Math.abs(metricSet.logLossBaseline - Math.log(2)) < 1e-12);
+    assert.ok(Number.isFinite(metricSet.logLossSkillScore));
+    assert.ok(Math.abs(metricSet.logLossSkillScore - (1 - metricSet.logLoss / metricSet.logLossBaseline)) < 1e-12);
+  }
+  assert.equal(report.metrics.logLossSkillScore, report.calibratedMetrics.logLossSkillScore);
+  assert.ok(report.clusterBootstrap.intervals.logLossBaseline);
+  assert.ok(report.clusterBootstrap.intervals.logLossSkillScore);
+  assert.equal(report.clusterBootstrap.intervals.logLossSkillScore.validReplicates, 200);
+  assert.equal(report.thresholds.minimumIndependentClusters, 10);
+  assert.equal(report.gates.minimumIndependentClustersMet, false);
+  assert.equal(report.gates.populationWprQualified, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(report.gates, 'positiveLogLossSkill'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(report.thresholds, 'minimumLogLossSkillScore'), false);
+
+  const singleClassReport = R419.evaluateWprPopulation({
+    boundModel,
+    rollouts: makeEvaluationRows(true),
+    domainContract,
+    bootstrapSeed: 'r419-logloss-skill-degenerate-test',
+    bootstrapReplicates: 200
+  });
+  assert.equal(singleClassReport.rawMetrics.prevalence, 1);
+  assert.equal(singleClassReport.rawMetrics.logLossBaseline, null);
+  assert.equal(singleClassReport.rawMetrics.logLossSkillScore, null);
+  assert.equal(singleClassReport.calibratedMetrics.logLossBaseline, null);
+  assert.equal(singleClassReport.calibratedMetrics.logLossSkillScore, null);
+  assert.equal(singleClassReport.clusterBootstrap.intervals.logLossBaseline, null);
+  assert.equal(singleClassReport.clusterBootstrap.intervals.logLossSkillScore, null);
+  assert.equal(singleClassReport.gates.bothTerminalOutcomesPresent, false);
+  assert.equal(singleClassReport.gates.populationWprQualified, false);
+});
+
+process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');

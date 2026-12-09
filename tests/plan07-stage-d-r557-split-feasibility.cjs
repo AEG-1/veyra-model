@@ -151,7 +151,8 @@ const v2SubgroupUsesLargeFloors =
 assert.equal(binaryRowsExcludeDraws, true, 'binary WPR scoring must exclude draws');
 assert.equal(allOutcomeAccountingUsesEveryRollout, true,
   'the all-rollout denominator must retain draw outcomes');
-assert.equal(v1IncludesLogLossSkill, false);
+assert.equal(v1IncludesLogLossSkill, true,
+  'R419 v1 bootstrap registry must include the non-gating log-loss skill diagnostic');
 assert.equal(v1GateIncludesLogLossSkill, false);
 assert.equal(v2SummaryIncludesLogLossSkill, true);
 assert.equal(v2UsesTwentyThousandReplicates, true);
@@ -270,7 +271,7 @@ const report = {
   unresolvedDecisions: [
     'R419 population evaluation defaults to ten decisive evaluation clusters, while the pinned calibration and final_test partitions each contain eight. Its configurable minimum of two matches the reviewed PR #413 decisive-root floor; independent approval is required before using that override. Otherwise use a new versioned root manifest rather than altering R557 v1.',
     'Each population/match-mode evaluation cell still needs at least 100 decisive non-draw outcomes and both policy-side classes, with at least 200 completed cluster-bootstrap replicates. These outcomes and replicate counts have not been generated.',
-    'R419 v1 population qualification does not register log-loss skill in its bootstrap metric set or qualification gate. R419 v2 summary exposes log-loss skill, but the full v2 evaluator has a separate 20,000-bootstrap and 5,000-outcome/500-root subgroup regime. Agree a supplemental-metric path before final_test; do not silently import v2 qualification floors.',
+    'R419 v1 now reports prevalence-baseline log-loss skill in raw/calibrated metrics and the calibrated cluster-bootstrap output, but it remains diagnostic only with no skill gate or threshold. R419 v2 full evaluation retains its separate 20,000-bootstrap and 5,000-outcome/500-root subgroup regime; do not import those v2 qualification floors into v1.',
     'No pilot-specific WPR, decision-policy, Strategic Move Elo or integrated-outcome acceptance thresholds are frozen by this audit.'
   ],
   operationsNotPerformed: [
