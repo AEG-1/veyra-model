@@ -164,8 +164,142 @@ const calibrationRoots = splitRootCounts.calibration;
 const finalTestRoots = splitRootCounts.final_test;
 const finalDevelopmentFitRoots = trainingRoots + calibrationRoots;
 
+// The merged Stage D draft proposes a NEW allocation over the same 32
+// reproducible R557 v1 roots. This projection is candidate-only; it does not
+// replace or mutate the pinned v1 manifest.
+function draftPartitionForSeedId(seedId) {
+  const match = /^plan07-r557-root-(\d{3})$/.exec(seedId);
+  assert.ok(match, 'unexpected source-root ID in draft allocation: ' + seedId);
+  const ordinal = Number(match[1]);
+  assert.ok(Number.isInteger(ordinal) && ordinal >= 1 && ordinal <= 32,
+    'draft allocation only covers the 32 existing source roots');
+  if (ordinal <= 8) return 'training';
+  if (ordinal <= 14) return 'model_selection';
+  if (ordinal <= 22) return 'calibration';
+  return 'final_test';
+}
+const draftCandidateRows = manifest.seeds.map((entry, index) => ({
+  seedId: entry.seedId,
+  partition: draftPartitionForSeedId(entry.seedId),
+  sourceRootCluster: sourceRoots[index].clusterId
+}));
+const draftPartitionCounts = Object.fromEntries(partitions.map(name => [name, 0]));
+for (const row of draftCandidateRows) draftPartitionCounts[row.partition]++;
+assert.deepEqual(draftPartitionCounts, {
+  training: 8, model_selection: 6, calibration: 8, final_test: 10
+});
+assert.equal(new Set(draftCandidateRows.map(row => row.seedId)).size, 32,
+  'each existing R557 seed ID must appear exactly once in the draft allocation');
+assert.equal(new Set(draftCandidateRows.map(row => row.sourceRootCluster)).size, 32,
+  'each draft role must retain a distinct producer-reproducible source root');
+assert.deepEqual(RootSource.getSeedManifest(), SeedManifest,
+  'the proposed allocation must not mutate or replace the immutable R557 v1 manifest');
+
+const draftDevelopmentClusters = draftCandidateRows
+  .filter(row => row.partition === 'training' || row.partition === 'calibration')
+  .map(row => row.sourceRootCluster);
+assert.equal(draftDevelopmentClusters.length, 16);
+assert.equal(new Set(draftDevelopmentClusters).size, 16);
+
+function deterministicR369DraftFoldGeometry(clusters) {
+  const ordered = [...new Set(clusters)].sort()
+    .map(cluster => ({
+      cluster,
+      key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })
+    }))
+    .sort((left, right) => left.key.localeCompare(right.key));
+  const foldCount = Math.min(crossFitMaximumFolds,
+    Math.floor(ordered.length / crossFitClustersPerFold));
+  assert.ok(foldCount >= crossFitMinimumFolds,
+    'draft development pool does not meet R369 fold admission');
+  const folds = Array.from({ length: foldCount }, () => new Set());
+  ordered.forEach((row, index) => folds[index % foldCount].add(row.cluster));
+  return folds.map((heldClusters, foldIndex) => {
+    const fitClusters = ordered.map(row => row.cluster)
+      .filter(cluster => !heldClusters.has(cluster));
+    return {
+      fold: foldIndex + 1,
+      heldOutRootClusters: heldClusters.size,
+      fitComplementRootClusters: fitClusters.length,
+      fitComplementMeetsR408DecisiveRootCountOnly:
+        fitClusters.length >= minimumWprTrainingDecisiveClusters,
+      decisiveFitRootClusters: null,
+      decisiveFitRows: null,
+      fitOutcomeClasses: null,
+      dataDisposition: 'not_assessed_no_rollouts_generated'
+    };
+  });
+}
+const draftFoldGeometry = deterministicR369DraftFoldGeometry(draftDevelopmentClusters);
+assert.deepEqual(draftFoldGeometry.map(fold => fold.heldOutRootClusters), [6, 5, 5],
+  'the maintained R369 assignment must deterministically split 16 roots 6/5/5');
+assert.deepEqual(draftFoldGeometry.map(fold => fold.fitComplementRootClusters), [10, 11, 11],
+  'each R369 fit complement must preserve its exact source-root population');
+assert.ok(draftFoldGeometry.every(fold =>
+  fold.fitComplementMeetsR408DecisiveRootCountOnly),
+  'every fit complement structurally exceeds the maintained five-root count');
+assert.deepEqual(draftFoldGeometry,
+  deterministicR369DraftFoldGeometry(draftDevelopmentClusters),
+  'draft fold geometry must be deterministic for the same source roots');
+
+const draftCandidateSplit = {
+  schema: 'veyra.plan07.stage_d_r557_split_candidate.r557-draft.v1',
+  disposition: 'DRAFT_NOT_PREREGISTERED',
+  allocation: {
+    basedOn: 'the 32 existing R557 v1 producer-reproducible source roots',
+    createsNewManifest: false,
+    changesPinnedV1Manifest: false,
+    roleCounts: draftPartitionCounts,
+    sourceRootCount: draftCandidateRows.length,
+    distinctProducerReproducibleRootClusters: new Set(
+      draftCandidateRows.map(row => row.sourceRootCluster)
+    ).size,
+    assignment: 'root IDs 001-008 training; 009-014 model_selection; 015-022 calibration; 023-032 final_test',
+    rootAssignmentIsFrozen: false
+  },
+  developmentPool: {
+    trainingRoots: draftPartitionCounts.training,
+    calibrationRootsJoiningOnlyAfterModelSelection: draftPartitionCounts.calibration,
+    finalDevelopmentFitRoots: draftDevelopmentClusters.length,
+    calibrationIsIndependentHoldoutAfterJoiningFit: false,
+    trainingAloneMeetsR369CrossFitRootFloor:
+      draftPartitionCounts.training >= crossFitMinimumClusters,
+    trainingPlusCalibrationMeetsR369CrossFitRootFloor:
+      draftDevelopmentClusters.length >= crossFitMinimumClusters,
+    modelSelectionRoots: draftPartitionCounts.model_selection,
+    modelSelectionMeetsR369ScenarioAdmissionRootCount:
+      draftPartitionCounts.model_selection >= minimumPipelineEvaluationClusters,
+    modelSelectionAdequacy: 'not_assessed'
+  },
+  r369CrossFitGeometry: {
+    maximumFolds: crossFitMaximumFolds,
+    clustersPerFoldForAdmission: crossFitClustersPerFold,
+    minimumFolds: crossFitMinimumFolds,
+    minimumTotalDevelopmentRoots: crossFitMinimumClusters,
+    actualFoldCount: draftFoldGeometry.length,
+    folds: draftFoldGeometry,
+    decisiveRootRowAndOutcomeSufficiency: 'not_assessed_no_rollouts_generated'
+  },
+  finalTest: {
+    allocatedRootClusters: draftPartitionCounts.final_test,
+    r419DefaultIndependentEvaluationClusters: populationEvaluationDefaults.minimumIndependentClusters,
+    allocatedRootsMeetDefaultCountOnly:
+      draftPartitionCounts.final_test >= populationEvaluationDefaults.minimumIndependentClusters,
+    decisiveEvaluationRoots: null,
+    decisiveEvaluationRows: null,
+    bothOutcomeClasses: null,
+    completedClusterBootstrapReplicates: null,
+    evidenceDisposition: 'not_generated'
+  },
+  nonPromotion: [
+    'The candidate allocation is not an approved split and does not replace or mutate R557 v1.',
+    'Structural root counts do not establish decisive outcomes, per-fold row/class sufficiency, model-selection adequacy, evaluation quality or qualification.',
+    'Final-test roots remain untouched and uninspected; no simulator matches or model/calibration fits were generated.'
+  ]
+};
+
 const report = {
-  schema: 'veyra.plan07.stage_d_r557_split_feasibility.v1',
+  schema: 'veyra.plan07.stage_d_r557_split_feasibility.v2',
   disposition: 'draft_feasibility_only_not_preregistered',
   source: {
     rootGeneratorId: manifest.rootGeneratorId,
@@ -179,6 +313,7 @@ const report = {
     note: 'No simulator matches or model are generated. Population descendants and no-luck branch identities do not add source-root clusters.'
   },
   splitRootCounts,
+  draftCandidateSplit,
   maintainedContracts: {
     r369ScenarioAdmission: {
       minimumTrainingClusters: minimumPipelineTrainingClusters,
@@ -292,4 +427,13 @@ assert.equal(report.feasibility.trainingPlusCalibrationForFinalCrossFit.meets, t
 assert.equal(report.feasibility.modelSelectionHoldout.meetsScenarioAdmission, true);
 assert.equal(report.feasibility.finalTestPartition.meetsDefaultPopulationEvaluationClusterRequirement, false);
 assert.equal(report.feasibility.finalTestPartition.meetsMinimumConfigurablePopulationEvaluationClusterRequirement, true);
+assert.equal(report.draftCandidateSplit.disposition, 'DRAFT_NOT_PREREGISTERED');
+assert.equal(report.draftCandidateSplit.allocation.changesPinnedV1Manifest, false);
+assert.deepEqual(report.draftCandidateSplit.allocation.roleCounts, {
+  training: 8, model_selection: 6, calibration: 8, final_test: 10
+});
+assert.deepEqual(report.draftCandidateSplit.r369CrossFitGeometry.folds.map(row => row.heldOutRootClusters), [6, 5, 5]);
+assert.deepEqual(report.draftCandidateSplit.r369CrossFitGeometry.folds.map(row => row.fitComplementRootClusters), [10, 11, 11]);
+assert.equal(report.draftCandidateSplit.finalTest.allocatedRootsMeetDefaultCountOnly, true);
+assert.equal(report.draftCandidateSplit.finalTest.evidenceDisposition, 'not_generated');
 process.stdout.write(JSON.stringify(report, null, 2) + '\n');
