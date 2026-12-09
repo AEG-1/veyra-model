@@ -13,6 +13,8 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
+      - scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py
+      - .github/workflows/analyze-pinned-match-log.yml
   pull_request:
     branches:
       - main
@@ -26,6 +28,8 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_automation_control_crosswalk.py
       - scripts/historical_pvp_corpus/analyze_pinned_match_logs.py
       - scripts/historical_pvp_corpus/analyze_pinned_wpr_readiness.py
+      - scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py
+      - tests/test_raw_cursor_log_links.py
       - .github/workflows/analyze-pinned-match-log.yml
       - tests/test_historical_pvp_turns_same_row_control.py
       - tests/test_historical_pvp_raw_roster_member_paths.py
@@ -73,7 +77,9 @@ jobs:
             scripts/historical_pvp_corpus/summarize_turns_same_row_control.py \
             tests/test_historical_pvp_turns_same_row_control.py \
             scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py \
-            tests/test_historical_pvp_raw_roster_member_paths.py
+            tests/test_historical_pvp_raw_roster_member_paths.py \
+            scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py \
+            tests/test_raw_cursor_log_links.py
       - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
       - name: Run synthetic same-row viewer permission tests
@@ -90,6 +96,8 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_turns_same_row_control.py -v
       - name: Run raw roster member path tests
         run: python -m unittest tests/test_historical_pvp_raw_roster_member_paths.py -v
+      - name: Run raw snapshot / log candidate-linkage tests
+        run: python -m unittest tests/test_raw_cursor_log_links.py -v
 
   analyze-pinned-artifact:
     # Focused tests stay automatic; full Parquet analysis is an explicit exact-ref dispatch.
@@ -166,6 +174,22 @@ jobs:
           path: |
             ${{ runner.temp }}/turns-same-row-control.json
             ${{ runner.temp }}/turns-same-row-control.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+      - name: Analyze raw snapshot / log candidate linkage
+        run: |
+          python scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output-json "${{ runner.temp }}/raw-cursor-log-linkage.json" \
+            --markdown "${{ runner.temp }}/raw-cursor-log-linkage.md"
+      - name: Upload aggregate-only raw snapshot / log linkage receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-raw-cursor-log-linkage
+          path: |
+            ${{ runner.temp }}/raw-cursor-log-linkage.json
+            ${{ runner.temp }}/raw-cursor-log-linkage.md
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
