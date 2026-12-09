@@ -261,7 +261,31 @@ function main() {
     'distinct frozen seed entries must change the generated source-root inputs');
   assert.notEqual(firstRoot.sourceRootIdentitySha256, distinctRoot.sourceRootIdentitySha256);
   assert.equal(firstRoot.initialState.length, 10);
+  for (const [index, combatant] of firstRoot.initialState.entries()) {
+    assert.equal(Object.prototype.hasOwnProperty.call(combatant, 'armorPenBuff'), true,
+      'source combatant ' + index + ' must own armorPenBuff');
+    assert.equal(typeof combatant.armorPenBuff, 'number');
+    assert.equal(Number.isFinite(combatant.armorPenBuff), true);
+    assert.ok(combatant.armorPenBuff >= 0);
+  }
   assert.equal(firstRoot.sourceRootReceipt.identity.simulatorVersion, Counterfactual.SIMULATION_VERSION);
+
+  const supportedPopulationScenario = bundle.cellScenarios['engine_vs_defense_ai::5v5'][0];
+  for (const [index, combatant] of supportedPopulationScenario.initialState.entries()) {
+    assert.equal(Object.prototype.hasOwnProperty.call(combatant, 'armorPenBuff'), true,
+      'projected population combatant ' + index + ' must preserve armorPenBuff');
+    assert.equal(typeof combatant.armorPenBuff, 'number');
+    assert.equal(Number.isFinite(combatant.armorPenBuff), true);
+    assert.ok(combatant.armorPenBuff >= 0);
+  }
+  const missingArmorPenBuff = structuredClone(supportedPopulationScenario);
+  delete missingArmorPenBuff.initialState[0].armorPenBuff;
+  assert.throws(() => Counterfactual.validateScenario(missingArmorPenBuff, 0),
+    /combatants\[0\]\.armorPenBuff must be an explicit nonnegative number/);
+  const malformedArmorPenBuff = structuredClone(supportedPopulationScenario);
+  malformedArmorPenBuff.initialState[0].armorPenBuff = '0';
+  assert.throws(() => Counterfactual.validateScenario(malformedArmorPenBuff, 0),
+    /combatants\[0\]\.armorPenBuff must be an explicit nonnegative number/);
 
   const sharedByRoot = new Map();
   const populationStateHashes = new Set();
