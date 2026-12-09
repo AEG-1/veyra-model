@@ -214,13 +214,14 @@ const trackedGameAiDescriptor = {
           const finalStateHash = EngineLearning.digest(finalState);
           const primaryWinnerSide = fixtureOutcomeMode === 'simultaneous' ? 'draw'
             : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
-          const traceIndex = traces.length;
+          const traceIndex = fixtureOutcomeMode === 'missing_trace' ? 999 : traces.length;
           traces.push({
             branchId,
             finalState: structuredClone(finalState),
             events: [{
               type: 'terminal',
-              finalStateHash,
+              finalStateHash: fixtureOutcomeMode === 'trace_hash_mismatch' && candidate.candidateIndex === 0
+                ? 'f'.repeat(64) : finalStateHash,
               winnerSide: primaryWinnerSide,
               draw: primaryWinnerSide === 'draw',
               outcomeKnown: true
@@ -385,9 +386,25 @@ const trackedGameAiDescriptor = {
       matchedCount: 0,
       rejectedCount: 1,
       unresolvedCount: 0,
-      disposition: 'root_quarantined_utility_disagreement_or_invalid_trace'
+      disposition: 'root_quarantined_rejected_comparison'
     });
     assert.equal(mismatch.metadata.terminalUtilityAuditSummary.rejectedCount, 1);
+
+    fixtureOutcomeMode = 'missing_trace';
+    const missingTrace = runFixture();
+    assert.equal(missingTrace.rows.length, 0);
+    assert.equal(missingTrace.blocked.length, 1);
+    assert.equal(missingTrace.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+    assert.equal(missingTrace.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
+    assert.equal(missingTrace.blocked[0].terminalUtilityAudit.rejectedCount, 1);
+
+    fixtureOutcomeMode = 'trace_hash_mismatch';
+    const traceHashMismatch = runFixture();
+    assert.equal(traceHashMismatch.rows.length, 0);
+    assert.equal(traceHashMismatch.blocked.length, 1);
+    assert.equal(traceHashMismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+    assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
+    assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.rejectedCount, 1);
 
     fixtureOutcomeMode = 'unbound_primary';
     const unboundPrimary = runFixture();
