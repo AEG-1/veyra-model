@@ -212,8 +212,10 @@ const trackedGameAiDescriptor = {
           const finalState = finalRosterFor(expectedWinner);
           const branchId = `fixture:${scenario.scenarioId}:${candidate.actionKey}`;
           const finalStateHash = EngineLearning.digest(finalState);
-          const primaryWinnerSide = fixtureOutcomeMode === 'simultaneous' ? 'draw'
+          const unresolved = fixtureOutcomeMode === 'simultaneous';
+          const primaryWinnerSide = unresolved ? null
             : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
+          const primaryDraw = unresolved ? null : false;
           const traceIndex = fixtureOutcomeMode === 'missing_trace' ? 999 : traces.length;
           traces.push({
             branchId,
@@ -223,8 +225,8 @@ const trackedGameAiDescriptor = {
               finalStateHash: fixtureOutcomeMode === 'trace_hash_mismatch' && candidate.candidateIndex === 0
                 ? 'f'.repeat(64) : finalStateHash,
               winnerSide: primaryWinnerSide,
-              draw: primaryWinnerSide === 'draw',
-              outcomeKnown: true
+              draw: primaryDraw,
+              outcomeKnown: !unresolved
             }]
           });
           return {
@@ -234,10 +236,11 @@ const trackedGameAiDescriptor = {
             finalStateHash,
             initialStateHash: 'r273-prepared-decision-state',
             branchTraceComplete: true,
-            terminalReason: fixtureOutcomeMode === 'simultaneous' ? 'simultaneous_elimination' : 'elimination',
+            terminalReason: unresolved ? 'simultaneous_elimination' : 'elimination',
             winnerSide: primaryWinnerSide,
-            terminalUtility: primaryWinnerSide === 'draw' ? 0.5
-              : (primaryWinnerSide === 'ally' ? 1 : 0)
+            draw: primaryDraw,
+            outcomeKnown: !unresolved,
+            terminalUtility: unresolved ? null : (primaryWinnerSide === 'ally' ? 1 : 0)
           };
         });
         return {
