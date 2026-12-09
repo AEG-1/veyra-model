@@ -3076,11 +3076,11 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
-      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; this elimination-only self-play runner emits known single-side wins/losses; simultaneous elimination is outcomeKnown=false and rejected; no confirmed-draw path is emitted by this runner',
+      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; realized outcome, not calibrated probability; this branch runner emits known single-side eliminations only; simultaneous elimination is outcomeKnown=false and rejected; no confirmed-draw path is emitted by this runner',
       terminalUtilityEvaluator: {
         id: 'r173-terminal-predicate-winner-map',
         version: '1',
-        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping; branch runner scope is single-side elimination only'
+        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping; confirmed draws are not emitted by the current elimination-only branch runner'
       },
       scope: 'all root actions emitted by the caller-certified R173-compatible legal-action provider; each root action is forced once and all branches share the declared continuation and opponent policies',
       qualification: {
