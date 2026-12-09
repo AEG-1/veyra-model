@@ -13,7 +13,8 @@ const CONTINUATION = {
 function makeRow(cluster, {
   complete = true,
   reverse = false,
-  equalUtility = false
+  equalUtility = false,
+  decisionStateId = 'default'
 } = {}) {
   const scenarioIds = [`${cluster}:seed:1`, `${cluster}:seed:2`];
   const highUtility = equalUtility ? 5 : 10;
@@ -39,7 +40,7 @@ function makeRow(cluster, {
     initialStateCluster: cluster,
     sourceInitialStateSha256: Learning.digest(rootSnapshot),
     sourceInitialStateSnapshot: rootSnapshot,
-    stateHash: Learning.digest({ syntheticDecisionState: cluster }),
+    stateHash: Learning.digest({ syntheticDecisionState: cluster, decisionStateId }),
     simulatorVersion: 'synthetic-simulator-v1',
     informationMode: 'full_information_diagnostic',
     actorObservableActionFeatures: true,
@@ -130,6 +131,81 @@ assert.ok(flatState);
 assert.equal(flatState.ndcgAtK, null);
 assert.equal(flatState.normalizedRegret, null);
 assert.equal(report.absoluteRegretSampleCount, 3);
+
+// Multiple decision states from one source root are one independent resampling
+// unit. The bootstrap must keep all those states together and remain repeatable.
+const clusteredActionRows = [
+  makeRow('clustered-evaluation-root-a', { decisionStateId: 'decision-1', reverse: false }),
+  makeRow('clustered-evaluation-root-a', { decisionStateId: 'decision-2', reverse: true }),
+  makeRow('clustered-evaluation-root-b', { decisionStateId: 'decision-1', reverse: false }),
+  makeRow('clustered-evaluation-root-b', { decisionStateId: 'decision-2', reverse: false }),
+  makeRow('clustered-evaluation-root-c', { decisionStateId: 'decision-1', reverse: true }),
+  makeRow('clustered-evaluation-root-c', { decisionStateId: 'decision-2', equalUtility: true })
+];
+const clusteredActionReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-root-cluster-bootstrap-v1',
+  rows: clusteredActionRows
+});
+const repeatedClusteredActionReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-root-cluster-bootstrap-v1',
+  rows: clusteredActionRows
+});
+assert.equal(clusteredActionReport.rowsEvaluated, 6);
+assert.equal(clusteredActionReport.stateCount, 6);
+assert.equal(clusteredActionReport.evaluationInitialStateClusterCount, 3);
+assert.equal(clusteredActionReport.pairedRootCount, 3,
+  'pairedRootCount is the number of source-root clusters, not decision-state hashes');
+assert.equal(clusteredActionReport.pairedRootSamples.length, 3);
+assert.ok(clusteredActionReport.pairedRootSamples.every(root => root.stateCount === 2));
+assert.ok(clusteredActionReport.pairedRootSamples.every(root => root.scenarioCount === 4));
+assert.equal(clusteredActionReport.rootClusterSamples.length, 3);
+assert.ok(clusteredActionReport.rootClusterSamples.every(root => root.stateCount === 2));
+assert.equal(clusteredActionReport.rootClusterBootstrap.samplingUnit, 'initialStateCluster');
+assert.equal(clusteredActionReport.rootClusterBootstrap.rootClusterCount, 3);
+assert.equal(clusteredActionReport.rootClusterBootstrap.requestedReplicates, 200);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.top1OptimalActionRate.pointEstimate,
+  clusteredActionReport.top1OptimalActionRate);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.meanTerminalUtilityRegret.pointEstimate,
+  clusteredActionReport.meanTerminalUtilityRegret);
+assert.equal(clusteredActionReport.rootClusterBootstrap.metrics.meanPairedTerminalUtilityRegret.pointEstimate,
+  clusteredActionReport.meanPairedTerminalUtilityRegret);
+for (const metric of [
+  'top1OptimalActionRate',
+  'pairwiseActionRankingAccuracy',
+  'ndcgAtK',
+  'normalizedRegretMean',
+  'meanTerminalUtilityRegret',
+  'meanPairedTerminalUtilityRegret'
+]) {
+  const interval = clusteredActionReport.rootClusterBootstrap.metrics[metric];
+  assert.equal(interval.disposition, 'measured_root_cluster_bootstrap');
+  assert.equal(typeof interval.lower95, 'number');
+  assert.equal(typeof interval.upper95, 'number');
+  assert.equal(interval.validReplicateCount, 200);
+}
+assert.deepEqual(
+  clusteredActionReport.rootClusterBootstrap.metrics,
+  repeatedClusteredActionReport.rootClusterBootstrap.metrics,
+  'the root-cluster bootstrap is deterministic for a fixed seed and input'
+);
+assert.equal(clusteredActionReport.top1OptimalActionRateWilson95Basis,
+  'decision_state_iid_approximation_not_root_cluster_valid');
+assert.equal(clusteredActionReport.meanTerminalUtilityRegretNormal95Basis,
+  'decision_state_iid_approximation_not_root_cluster_valid');
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], bootstrapReplicates: 199,
+  rows: [makeRow('bootstrap-invalid-root-a'), makeRow('bootstrap-invalid-root-b')]
+}), /bootstrapReplicates must be an integer from 200 through 20000/);
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], bootstrapSeed: '',
+  rows: [makeRow('bootstrap-invalid-seed-root-a'), makeRow('bootstrap-invalid-seed-root-b')]
+}), /bootstrapSeed must be a nonempty string/);
 
 // Incomplete-only clusters do not satisfy the sample floor for complete-set
 // ranking metrics, even though they remain visible in the overall coverage.
