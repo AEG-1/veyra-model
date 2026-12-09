@@ -65,6 +65,30 @@ Within the attack bucket, ally-to-enemy signatures account for 49,869 occurrence
 
 All counts above are aggregate-only. The event-kind and side labels follow the bounded R246 allowlists; unknown values are collapsed. No raw event text, participant data, identifiers, timestamps, skill identifiers, formula keys or values were emitted.
 
+## Additional receipt reconciliation
+
+The downloaded JSON report SHA-256 is `41eb612ac3efb8833f8d7df9966dcb49715f8326e00cd763fefc953bf3c2ccf5`. The artifact ZIP SHA-256 was checked locally against the GitHub artifact digest recorded above.
+
+The `new_logs` parent-shape denominator is complete: 12,135 snapshots had nonempty arrays and 30,161 had the member missing. Empty arrays, null arrays, malformed-type arrays and non-object parents were all zero in this corpus. Per-kind event occurrences and per-signature event occurrences each reconcile exactly to the 455,233 nested event-object total.
+
+Signature snapshot-row memberships are counted once for each signature within each raw snapshot. Several signatures can occur in the same snapshot, so these values overlap and must not be summed as distinct raw snapshots:
+
+| Fixed event-kind bucket | Signature snapshot-row memberships |
+|---|---:|
+| `advanced_resource` | 8,760 |
+| `attack` | 17,989 |
+| `heal` | 679 |
+| `other_kind` | 2,847 |
+| `passive` | 7,936 |
+| `revive` | 33 |
+| `splash` | 56 |
+| `status` | 7,136 |
+| `support` | 195 |
+| `untyped` | 12,135 |
+| **Total memberships (overlapping)** | **57,766** |
+
+The receipt validation also checked schema/version, exact raw-row and parent-shape denominators, the fixed event-kind occurrence reconciliation, the 14-signature cardinality, signature occurrence reconciliation, per-signature snapshot-row upper bounds, and the report's explicit privacy flags. It records no raw event values, event text, identifiers, actor/target names or keys, skill identifiers, formula values or timestamps.
+
 ## Interpretation limits
 
 This is historical same-row structural co-occurrence only. It does not establish event order, chronology, causality, actor ownership, viewer perspective, action legality, effect application, mechanics support, formula correctness, replay continuity, server acceptance or current-client behavior. R246 deliberately classifies non-attack records as raw event observations that require type-specific projection; this census does not upgrade them into mechanic outcomes. WPR qualification and production submission/activation remain separate and locked.
