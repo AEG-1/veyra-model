@@ -1185,6 +1185,50 @@ function verifyVersionedRootSourceV2() {
     cellBinding: downgradedCellBinding, rows: rowReceipts
   }), 'R557_CELL_RUN_RECEIPT_MISMATCH');
 
+  // Exercise R419's real cell-binding output with root-receipt metadata only.
+  // This catches a v1 nested receipt schema escaping from a v2 cell binding.
+  const integrationCellKey = 'engine_vs_defense_ai::5v5';
+  const integrationContract = contractsV2.find(row =>
+    row.contract.populationId === 'engine_vs_defense_ai' && row.contract.matchMode === '5v5');
+  const integrationRows = bundleV2.cellScenarios[integrationCellKey]
+    .filter(scenario => scenario.splitPartition === 'final_test')
+    .map(scenario => ({
+      simulatorVersion: scenario.simulatorVersion,
+      sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+      initialStateSha256: scenario.initialStateSha256,
+      cluster: scenario.initialStateCluster,
+      sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+      populationRootReceiptSha256: scenario.populationRootReceiptSha256,
+      sourceRootReceipt: scenario.sourceRootReceipt,
+      populationRootReceipt: scenario.populationRootReceipt,
+      seedManifestSha256: scenario.seedManifestSha256,
+      rootGeneratorId: scenario.rootGeneratorId,
+      rootGeneratorVersion: scenario.rootGeneratorVersion,
+      rootGeneratorConfigSha256: scenario.rootGeneratorConfigSha256,
+      populationId: scenario.populationId,
+      matchMode: scenario.matchMode,
+      populationContractSha256: scenario.populationContractSha256,
+      rootClusterManifestSha256: scenario.rootClusterManifestSha256,
+      rootProvenanceStatus: scenario.rootProvenanceStatus
+    }));
+  assert.equal(integrationRows.length, 12);
+  const integrationBinding = R419.validateWprCellRootBindingsV2({
+    rootClusterManifest: bundleV2.rootClusterManifest,
+    populationId: integrationContract.contract.populationId,
+    matchMode: integrationContract.contract.matchMode,
+    rows: integrationRows,
+    splitManifest: bundleV2.rootClusterManifest.splitManifest,
+    populationContractSha256: integrationContract.sha256,
+    requireSourceRootReceipts: true
+  });
+  assert.equal(integrationBinding.rootGeneratorVersion, versionV2);
+  assert.equal(integrationBinding.cellRunReceipt.schema,
+    RootSource.getReceiptSchemas(versionV2).cellRunReceipt);
+  assert.equal(integrationBinding.cellRunReceipt.rootGeneratorVersion, versionV2);
+  assert.deepEqual(integrationBinding.cellRunReceipt,
+    RootSource.createWprCellRunReceipt({ cellBinding: integrationBinding, rows: integrationRows }),
+    'R419 and R557 must produce the same versioned cell-run receipt for an exact v2 binding');
+
   process.stdout.write('R557 v2 versioned seed, six-cell identity and receipt provenance checks passed\\n');
 }
 
