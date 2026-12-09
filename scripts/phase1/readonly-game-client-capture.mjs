@@ -2233,6 +2233,7 @@ async function runSelfTest() {
     }
   );
   assert.equal(postSeeOther.allow, true, 'same-origin POST→303→GET must remain within the read-only capture policy');
+  assert.equal(postSeeOther.response.status(), 200, 'the final same-origin GET must return a successful response');
   assert.equal(postSeeOther.finalUrl, ORIGIN + PVP_PATH);
   assert.equal(postSeeOther.finalMethod, 'GET');
   assert.equal(postSeeOther.redirectsInspected, 1);
