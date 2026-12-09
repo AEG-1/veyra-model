@@ -1721,6 +1721,13 @@ function runPairedWprMatches({ scenarios, candidatePolicy, opponentPolicy, legal
   if (!Array.isArray(scenarios) || !scenarios.length) fail('WPR scenarios must be a nonempty array');
   if (scenarios.length > maxPairs) fail(`WPR scenario count exceeds maxPairs=${maxPairs}`);
   if (typeof rolloutFeatureProvider !== 'function') fail('WPR rolloutFeatureProvider is required');
+  const providerIdentity = Learning.validateRolloutFeatureProviderIdentity(
+    rolloutFeatureProviderIdentity,
+    rolloutFeatureProviderIdentity ? Learning.digest(rolloutFeatureProviderIdentity) : null,
+    'WPR matchup feature provider'
+  );
+  rolloutFeatureProviderIdentity = providerIdentity.identity;
+  const rolloutFeatureProviderIdentitySha256 = providerIdentity.identitySha256;
   const candidateKey = SelfPlay.policyKey(candidatePolicy);
   const opponentKey = SelfPlay.policyKey(opponentPolicy);
   if (candidateKey === opponentKey) fail('WPR candidate and opponent policies must be distinct');
