@@ -164,9 +164,9 @@ assert.equal(clusteredActionReport.stateCount, 6);
 assert.equal(clusteredActionReport.evaluationInitialStateClusterCount, 3);
 assert.equal(clusteredActionReport.pairedRootCount, 3,
   'pairedRootCount is the number of source-root clusters, not decision-state hashes');
-assert.equal(clusteredActionReport.pairedRootSamples.length, 3);
-assert.ok(clusteredActionReport.pairedRootSamples.every(root => root.stateCount === 2));
-assert.ok(clusteredActionReport.pairedRootSamples.every(root => root.scenarioCount === 4));
+assert.equal(clusteredActionReport.pairedRootRegretSamples.length, 3);
+assert.ok(clusteredActionReport.pairedRootRegretSamples.every(root => root.stateCount === 2));
+assert.ok(clusteredActionReport.pairedRootRegretSamples.every(root => root.scenarioCount === 4));
 assert.equal(clusteredActionReport.rootClusterSamples.length, 3);
 assert.ok(clusteredActionReport.rootClusterSamples.every(root => root.stateCount === 2));
 assert.equal(clusteredActionReport.rootClusterBootstrap.samplingUnit, 'initialStateCluster');
