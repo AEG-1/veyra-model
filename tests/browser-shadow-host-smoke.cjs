@@ -60,6 +60,19 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
   assert.equal(fetchRequests.length,0,'blocked requests never reach the underlying fetch');
 
+  // Caller cancellation must reach the underlying network request without
+  // allowing the caller to alter the host-pinned GET/security options.
+  const abortController = new AbortController();
+  await guardedFetch(stateUrl.href, { method: 'GET', signal: abortController.signal });
+  assert.equal(fetchRequests.length, 1);
+  assert.equal(fetchRequests[0].options.signal, abortController.signal,
+    'the browser host forwards the exact caller AbortSignal to fetch');
+  assert.equal(fetchRequests[0].options.method, 'GET');
+  assert.equal(fetchRequests[0].options.credentials, 'same-origin');
+  assert.equal(fetchRequests[0].options.cache, 'no-store');
+  assert.equal(fetchRequests[0].options.redirect, 'manual');
+  assert.equal(fetchRequests[0].url, stateUrl.href);
+
   const redirectFetch = createSameOriginStateFetch({
     pageHref,matchId:7001,URLCtor:URL,
     fetchImpl:async url=>({ok:false,status:0,redirected:true,type:'opaqueredirect',url})
