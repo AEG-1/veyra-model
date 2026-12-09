@@ -228,8 +228,18 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         by_member = {item["member"]: item for item in report["field_paths"]}
         for member, document in member_to_document.items():
             self.assertEqual(by_member[member]["canonical_crosswalk_document"], document)
+        self.assertEqual(
+            NAMED_ARRAY_FORMULA_MEMBERS,
+            {"attack_notes", "defense_notes"},
+        )
+        self.assertTrue(NAMED_ARRAY_FORMULA_MEMBERS.issubset(NON_SCALAR_FORMULA_MEMBERS))
+        self.assertEqual(
+            {("attack_notes", "array"), ("defense_notes", "array")},
+            {(item["member"], next(iter(item["value_type_counts"]))) for item in report["field_paths"]
+             if item["member"] in NAMED_ARRAY_FORMULA_MEMBERS},
+        )
         for member in (
-            FORMULA_ROOT_MEMBER, *NON_SCALAR_FORMULA_MEMBERS
+            FORMULA_ROOT_MEMBER, "attack_notes[]", "defense_notes[]", "{redacted_key}"
         ):
             self.assertIsNone(by_member[member]["canonical_crosswalk_document"])
 
@@ -260,6 +270,20 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
         attack = next(item for item in report["field_paths"] if item["member"] == "attack_notes")
         attack["value_type_counts"] = {"number": 1}
         with self.assertRaisesRegex(FormulaPathCensusError, "attack_notes: named array parent must have JSON type array"):
+            reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
+
+    def test_array_item_and_redacted_dynamic_markers_keep_pinned_types(self):
+        fixture = pinned_formula_member_type_fixture()
+        report = {"field_paths": report_fields_from_fixture(fixture)}
+        attack_item = next(item for item in report["field_paths"] if item["member"] == "attack_notes[]")
+        attack_item["value_type_counts"] = {"number": 1}
+        with self.assertRaisesRegex(FormulaPathCensusError, "array-item marker must have JSON type string"):
+            reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
+
+        report = {"field_paths": report_fields_from_fixture(fixture)}
+        dynamic = next(item for item in report["field_paths"] if item["member"] == "{redacted_key}")
+        dynamic["value_type_counts"] = {"string": 1}
+        with self.assertRaisesRegex(FormulaPathCensusError, "redacted dynamic marker must retain JSON type number"):
             reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
     def test_scalar_replacement_cannot_satisfy_required_array_parent_membership(self):
