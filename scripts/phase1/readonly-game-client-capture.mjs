@@ -2220,6 +2220,28 @@ async function runSelfTest() {
   assert.equal(allowedBattleRedirect.allow, true);
   assert.equal(allowedBattleRedirect.finalUrl, ORIGIN + BATTLE_PATH);
 
+  // The approved single sign-in POST may follow a same-origin 303 only as
+  // a GET. Keep this separate from 307/308 tests, which must never replay it.
+  const postSeeOtherCalls = [];
+  const postSeeOther = await followRedirectsWithPolicy(
+    ORIGIN + SIGN_IN_PATH, 'POST', SIGN_IN_PATH,
+    async (url, method, initial) => {
+      postSeeOtherCalls.push({ url, method, initial });
+      return initial
+        ? { status: () => 303, headers: () => ({ location: PVP_PATH }) }
+        : { status: () => 200, headers: () => ({}) };
+    }
+  );
+  assert.equal(postSeeOther.allow, true, 'same-origin POST→303→GET must remain within the read-only capture policy');
+  assert.equal(postSeeOther.response.status(), 200, 'the final same-origin GET must return a successful response');
+  assert.equal(postSeeOther.finalUrl, ORIGIN + PVP_PATH);
+  assert.equal(postSeeOther.finalMethod, 'GET');
+  assert.equal(postSeeOther.redirectsInspected, 1);
+  assert.deepEqual(postSeeOtherCalls, [
+    { url: ORIGIN + SIGN_IN_PATH, method: 'POST', initial: true },
+    { url: ORIGIN + PVP_PATH, method: 'GET', initial: false }
+  ], 'the sign-in POST must be consumed once and never replayed to its 303 target');
+
   const unknownRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/private-user-profile.php', 'GET', SIGN_IN_PATH
   );
