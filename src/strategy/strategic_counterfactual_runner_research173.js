@@ -2405,7 +2405,7 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
   if (terminal.draw === true) {
     // A draw is known only when it comes from the terminal contract's
     // explicit captured-match draw input; null/unknown winner is not enough.
-    if (terminal.winnerSide != null || terminal.reason !== 'captured_match_draw') return reject();
+    if (terminal.winnerSide !== null || terminal.reason !== 'captured_match_draw') return reject();
     return { winnerSide: 'draw', draw: true, outcomeKnown: true, reason: terminal.reason };
   }
   // Winner outcomes must carry the complete boolean terminal tuple. Missing,
