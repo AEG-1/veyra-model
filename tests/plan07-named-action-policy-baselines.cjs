@@ -460,6 +460,40 @@ const trackedGameAiDescriptor = {
     terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: true, reason: 'contradictory'
   }, { branchId: 'contradictory-terminal', actionCount: 7 }),
   error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+
+  const Effects = require('../src/core/effects.js');
+  const deadCombatant = (id, side) => Effects.makeCombatant({
+    id, side, class: 'Warrior', maxHP: 100, hp: 0, shield: 0, resource: 0, resourceMax: 100,
+    attackCore: 1, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+    critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+    retaliationCritMultiplier: 1, evadeChance: 0, armorPenBuff: 0
+  });
+  const simultaneousScenario = {
+    scenarioId: 'r173-simultaneous-elimination-match',
+    sourceMatchId: 'r173-simultaneous-elimination-source',
+    sourceMatchStartedAtMs: 1000,
+    sourceMatchFinalAtMs: 1000,
+    scenarioStartedAtMs: 1000,
+    randomSeed: 0,
+    syntheticOnly: true,
+    initialActorId: 'ally-dead',
+    initiativeOrder: ['ally-dead', 'enemy-dead'],
+    initialState: [
+      deadCombatant('ally-dead', 'ally'),
+      deadCombatant('enemy-dead', 'enemy')
+    ]
+  };
+  assert.throws(() => PrimaryCounterfactual.runEngineSelfPlayMatch({
+    scenario: simultaneousScenario,
+    policies: {
+      ally: { id: 'r173-simultaneous-ally', version: 'v1', configSha256: 'a'.repeat(64), selectAction: () => 'candidate:0' },
+      enemy: { id: 'r173-simultaneous-enemy', version: 'v1', configSha256: 'b'.repeat(64), selectAction: () => 'candidate:0' }
+    },
+    legalActionsProvider: () => [],
+    legalActionProviderId: 'r173-simultaneous-legal-provider',
+    legalActionProviderConfigHash: 'c'.repeat(64)
+  }), error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
 }
 
 // Exercise the maintained R390 scheduled action-oracle validator and result
