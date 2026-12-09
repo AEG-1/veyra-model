@@ -1,0 +1,185 @@
+# Stage D R557 pilot preregistration — decision draft
+
+**Disposition: `DRAFT_NOT_PREREGISTERED`.** This document is a proposal for independent review, not a frozen protocol, pilot report, qualification, or production authorization. No simulator matches, model fitting, calibration fitting, or final-test access are performed by this draft.
+
+**Authority:** [PLAN.md](../PLAN.md), Stage D  
+**Coordination:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
+**Technical owner:** [Issue #392](https://github.com/AEG-1/veyra-model/issues/392)  
+**Evidence basis:** current protected-main R557 v1 root manifest and [#429 split-feasibility audit](PLAN07_STAGE_D_R557_SPLIT_FEASIBILITY.md), plus the maintained R369/R408/R419/R273 paths.
+
+## 1. Questions and separate result axes
+
+The pilot must report three separate outcomes. No score can substitute for, compensate for, or imply another:
+
+1. **Decision-policy quality:** whether the frozen candidate selects strong actions from the complete legal candidate set on supported actor-observable states.
+2. **WPR prediction quality:** whether the frozen predictor estimates the policy-controlled side's win probability at its declared decision time, conditional on a decisive terminal outcome.
+3. **Integrated decision/match quality:** whether the complete decision path improves matched terminal outcomes against named reproducible baselines under comparable rules, information and compute.
+
+**Strategic Move Elo is a fourth, separate relative-policy diagnostic.** It is not player Elo, not WPR, and not a substitute for decision-quality or integrated-outcome evaluation. The current `strategic_move_elo.js` qualified-source admission registry is empty, so no rated contest is currently admissible. Do not publish a rated leaderboard from R557 roots until a separate source-admission receipt and registry review exists.
+
+Every result must retain its evidence classification: deterministic Engine self-play is `engine_simulator` evidence with `engine_terminal_outcome` labels. It is not observed-game validation, current-client capture, real-match qualification, or production readiness.
+
+## 2. Fixed population/mode matrix
+
+Keep the six canonical R419/R557 cells separate. Each cell has its own population-contract digest, policy/opponent identity, outcome counts, metrics and disposition.
+
+| Population ID | 1v1 controller allocation | 5v5 controller allocation | Match modes |
+|---|---|---|---|
+| `engine_vs_defense_ai` | ally: 1 Engine; enemy: 1 Game AI | ally: 5 Engine; enemy: 5 Game AI | 1v1, 5v5 |
+| `engine_plus_game_ai_teammates_vs_defense_ai` | ally: 1 Engine; enemy: 1 Game AI | ally: 1 Engine + 4 Game AI; enemy: 5 Game AI | 1v1, 5v5 |
+| `engine_vs_engine` | ally: 1 Engine; enemy: 1 Engine | ally: 5 Engine; enemy: 5 Engine | 1v1, 5v5 |
+
+The six-cell matrix is a scope list, not six independent root sets. Each source root projects into the cells; each projected population descendant and all no-luck branches remain attached to the same source-root cluster. Do not multiply the independent-root denominator by six or by the number of deterministic branches. The canonical R557 fixtures use no player-controlled slots.
+
+## 3. Candidate root split — requires approval and a new version
+
+R557 v1 is immutable and currently assigns 32 source-root clusters as 8/8/8/8. That gives only eight final-test roots, below the R419 v1 default of ten decisive evaluation clusters. This draft does **not** edit R557 v1 or recommend silently lowering the evaluator minimum to two.
+
+**Candidate proposal for independent review:** create a new versioned seed/split manifest and producer binding using the same 32 source-root seeds, with the following allocation:
+
+| Role | Candidate source roots | Count | Use |
+|---|---|---:|---|
+| Training | `plan07-r557-root-001`–`008` | 8 | Initial candidate fitting |
+| Model selection | `plan07-r557-root-009`–`014` | 6 | Candidate/configuration selection only |
+| Calibration development | `plan07-r557-root-015`–`022` | 8 | Joined to training only after model selection freezes; cross-fit calibration/development fit |
+| Untouched final test | `plan07-r557-root-023`–`032` | 10 | One-time confirmatory evaluation after all choices and thresholds are frozen |
+
+This is a proposed remapping only. The new version must have a new manifest schema/version, split protocol, canonical digest and producer/source-receipt binding. Do not change the checked-in R557 v1 seed manifest or reuse its digest for a different partition.
+
+After model-selection choices are fixed, training plus calibration provides 16 development clusters for final fitting and cross-fit calibration, above R369's ten-cluster cross-fit floor. Calibration roots are **not** an independent holdout after they join that development pool. The six model-selection roots exceed the existing two-root scenario evaluation floor, but reviewers must decide whether six roots are sufficient for the planned search breadth. The ten final-test roots preserve the R419 v1 default evaluation cluster minimum without a two-root override.
+
+If this allocation is rejected, do not generate confirmation matches from the eight-root R557 v1 final partition under the ten-root default. Review a different versioned root allocation or add independently generated source roots before continuing.
+
+## 4. WPR target, decision time and denominators
+
+### Target and forecast time
+
+- **Target:** `policy_side_win_conditional_on_non_draw`. A row is positive when the frozen policy-controlled side wins the complete terminal match, negative when the opponent-controlled side wins, and draw when the terminal result is a draw. The R273 runner maps the winner relative to the policy's current seat, including seat-swapped pairs; `ally` means policy-side win for that rollout, not a globally fixed team.
+- **Prediction time:** one forecast per distinct actual decision-state snapshot observed for the policy side, at that side's `decisionPly` before its action. R273's rollout builder deduplicates repeated snapshots by decision-state hash within that policy-side match. If a match terminates before the policy side makes a decision, it emits one explicitly marked initial-root fallback observation at `decisionPly = -1`; that fallback is not relabelled as a real decision.
+- **Label:** every decision-state observation from a match receives that match's eventual terminal result relative to the same policy seat. Multiple rows from one match are correlated forecasts, not independent matches. They remain nested under the original source-root cluster for uncertainty estimation.
+- **Perspective/features:** freeze the actual `rolloutFeatureProvider`, feature names/schema and actor-observable input boundary. The current `policy_win_features.js` labels itself as a feature-contract-only artifact and states that the current WPR was not trained on those features; it must not be represented as the active provider. The R273 runner accepts an injected `rolloutFeatureProvider`, hashes each produced feature object, but does not itself bind an explicit provider ID/version/config digest into its pair identity. Add and test that provenance binding before any preregistered run; a feature-value digest alone does not identify the code/configuration that produced it.
+
+### Count and publish each denominator separately
+
+For each cell, the receipt/report must include:
+
+- terminal matches attempted, completed and excluded, by policy seat and paired scenario;
+- unique source-root clusters and the number contributing at least one decisive observation;
+- unique terminal match IDs / pair IDs;
+- unique decision-state observations after within-match state-hash deduplication;
+- total WPR observation rows, decisive binary observation rows, policy-side wins, opponent-side wins and draw observation rows;
+- per-root row counts and class outcomes, plus all exclusions and fallback-root observations.
+
+The R419 v1 `minimumEvaluationOutcomes` is applied to decisive **decision-state observation rows**, not 100 independent terminal matches. Never describe that row floor as a match-count floor. Root clusters are the independent resampling unit. Draw rows remain in all-rollout accounting but are excluded from binary fitting/scoring; draw-only roots do not satisfy decisive-root floors. Preserve natural class prevalence; do not rebalance the final-test set.
+
+### WPR development and evaluation floors
+
+Candidate floors, to be accepted or revised before freeze:
+
+| Stage | Candidate requirement per cell | Source basis |
+|---|---|---|
+| Training + calibration development | At least 10 distinct source-root clusters with decisive rows; at least 20 decisive out-of-fold observations; both policy-side classes | R369 cross-fit contract; training and calibration partitions join only after model selection |
+| WPR learner fit | At least 5 decisive training clusters, at least 20 decisive rows and both classes | R408 maintained learner; subsumed by the proposed 10-cluster development floor |
+| Final evaluation | At least 10 distinct final-test root clusters contributing decisive rows, at least 100 decisive decision-state observation rows and both classes | R419 v1 defaults and its fail-closed gate |
+| Uncertainty | 2,000 completed source-root cluster-bootstrap replicates, 95% percentile intervals | Candidate proposal; R419 v1 supports 200–2,000 and defaults to 200 |
+
+A cell that misses any required floor is `NOT_QUALIFIED`; do not pool it with another population/mode, substitute draws for decisive rows, or add post-hoc roots to secure a pass. The 2,000-replicate proposal is a computational precision choice, not 2,000 independent samples. Resampling keeps every row from a selected source-root cluster together.
+
+## 5. WPR metrics and candidate gate
+
+Report raw and calibrated results separately; the calibrated result is the candidate qualification path. Report the prevalence-only baseline for each cell, computed within that cell's decisive evaluation labels. The prevalence baseline is a no-feature reference, not a trainable model and not a label-balancing operation.
+
+| Metric | Required reporting | Candidate decision rule |
+|---|---|---|
+| Brier score and prevalence-baseline Brier skill | Raw, calibrated, root-bootstrap interval | Retain R419 v1 rule: calibrated point skill > 0 and 95% lower bound > 0 |
+| Log loss, prevalence-baseline `logLossBaseline`, `logLossSkillScore` | Raw, calibrated, root-bootstrap interval | **Proposed additive gate:** calibrated point log-loss skill > 0 and 95% lower bound > 0. PR #432 adds the metrics and bootstrap intervals, but does not add this gate. It requires separate approval and a reviewed evaluator change before use. |
+| Fixed-bin ECE | 10 fixed bins; raw, calibrated and root-bootstrap interval | Retain R419 v1 candidate: calibrated point ECE ≤ 0.10 and 95% upper bound ≤ 0.10 |
+| Adaptive ECE | 10 adaptive bins; raw and calibrated | Report; no pass threshold is proposed yet |
+| ROC-AUC | Raw, calibrated and root-bootstrap interval | Retain R419 v1 candidate: calibrated point > 0.5 and 95% lower bound > 0.5 |
+| Average precision / PR-AUC | Raw, calibrated, prevalence | Retain R419 v1 point condition: calibrated average precision > cell prevalence |
+| Calibration slope/intercept | Raw/calibrated, fit convergence and uncertainty | Report both; numerical acceptable ranges remain unresolved |
+| Prevalence, accuracy, sensitivity, specificity, balanced accuracy, reliability bins | Raw/calibrated with counts | Descriptive/supporting metrics; do not use them to compensate for a failed primary gate |
+
+The current R419 v1 gate additionally requires exact population-contract match, validated cross-fitted calibration, train/evaluation root separation, both terminal classes, the evaluation row/root floors, completed bootstrap, calibration ECE, discrimination and positive Brier skill. It does not currently gate on log-loss skill. The #432 diagnostic extension makes log-loss baseline/skill and bootstrap intervals available; its proposed use as an additional gate is still a reviewer decision.
+
+R419's 0.10 ECE default and other maintained v1 checks are **candidate inherited implementation settings, not automatically accepted Plan 07 pilot thresholds**. Confirm them explicitly. Do not import the R419 v2 20,000-replicate / 5,000-outcome / 500-root subgroup regime into this pilot. Decide before freeze how to handle multiplicity across the six required cells and whether calibration slope/intercept or adaptive ECE need additional numerical bounds. No cell may be pooled to make another pass.
+
+## 6. Decision-policy quality
+
+For every supported decision root, the reference must include the complete legal candidate set available to the controlled actor from verified inventory and supported rules. Unknown, incomplete or unauthenticated candidate domains fail closed and do not qualify.
+
+Report, per cell and supported decision family:
+
+- top-choice agreement and pairwise ranking against independently converged reference choices;
+- NDCG@k at predeclared values of k;
+- normalized regret (mean, p95, p99 and worst case) relative to the reference utility;
+- legal-candidate coverage, missing/unknown candidate count and illegal-selection count;
+- root-level denominators, candidate-set sizes and uncertainty.
+
+Use named reproducible baselines, including the maintained Game AI behavior policy R376 and Engine hybrid policy R377 where their contracts apply. Freeze each baseline's policy ID/version/config digest, simulator/runtime, information set and compute budget. A utility-based reference requires two independently implemented evaluators with matching declared utility contracts; freeze their identities and disagreement handling before confirmation.
+
+Do not treat historical human actions as optimal-action labels. The existing Research.186 decision benchmark describes its baseline as `observed_historical_action_not_optimal_label` and its publication status as internal diagnostic only / not ranking-eligible; that historical comparison is not an oracle for this qualification axis.
+
+**Open decision:** no numeric top-choice, NDCG, pairwise-ranking or normalized-regret acceptance limits are set here. Reviewers must freeze them against the named baselines on development/model-selection evidence before final-test. Legal-candidate coverage must be complete (100%) and illegal selections must be zero for any claimed qualifying scope.
+
+## 7. Integrated decision and match quality
+
+Compare the complete integrated decision path with named reproducible baselines on matched supported roots/starting states. Both sides must receive comparable information, rules, candidate availability and compute. Where comparing two frozen policies, use the same source state and deterministic seed with policy seats swapped; keep paired results under one root cluster.
+
+For each of the six population/mode cells, report match-level win/draw/loss, terminal-match denominators, tactical outcome measures, paired differences from each named baseline, root-cluster uncertainty, exclusions and supported-scope regressions. Do not reuse WPR decision-state observation rows as match counts.
+
+**Open decision:** before final-test, reviewers must set a numerically meaningful minimum improvement over the named baseline(s), the interval/confidence rule for that paired improvement, and explicit non-inferiority margins for material supported-scope regressions and safety/reliability trade-offs. A merely positive point estimate is not by itself a practical-improvement criterion. Do not choose the margin after viewing final-test results.
+
+## 8. Strategic Move Elo — separate and currently blocked
+
+If a rated comparison is later admitted, contestants must be immutable policy ID/version/config-hash identities, evaluated on the same exact source state and luck seed twice with seats swapped. Keep 1v1/5v5 and population divisions separate. Report uncertainty and match/root denominators.
+
+The current source-qualified admission registry in `strategic_move_elo.js` is empty. R557 simulator-root provenance alone does not populate that registry or qualify real-source contest admission. Until a separately reviewed admission receipt exists, do not run or publish a rated leaderboard; Elo remains unqualified and cannot satisfy any WPR, decision-policy or integrated-outcome criterion.
+
+## 9. Identity, leakage and execution freeze
+
+Before any training, scoring or final-test generation, the preregistration receipt must bind at least:
+
+- versioned root seed/split manifest, root generator ID/version/config digest, simulator version and source-root receipts;
+- exact six population/mode contracts and controller/starting-alive allocations;
+- policy, opponent and teammate IDs, versions and config digests;
+- legal-action provider and complete-candidate-set contract;
+- WPR rollout feature-provider ID/version/config digest, feature schema/names, observation perspective and code/source hash;
+- model/training-data digest, cross-fit fold/assignment protocol and calibration artifact digest;
+- evaluator implementation/source digest, metric definitions, ECE bin definitions and bootstrap seed/protocol;
+- action-reference evaluator identities, named policy baselines, compute/information parity contract;
+- thresholds, multiplicity rule, all sample floors, exclusions and analysis code digest.
+
+All descendants of one root, including population projections, seat-swapped matches and deterministic no-luck branches, stay in the same split. Verify no root/hash overlap between model-development and final-test. Freeze the candidate list after model selection, then fit on training + calibration development. Final-test roots may not be used for debugging, feature selection, calibration-method choice, hyperparameter selection, threshold selection or repeated submissions. One failed or insufficient final-test run remains failed/insufficient; do not tune and rerun the same holdout.
+
+## 10. Decisions required before this can become preregistered
+
+| Decision | Candidate in this draft | Required disposition |
+|---|---|---|
+| Root allocation | New versioned 8/6/8/10 split, same 32 root identities | Approve, revise, or require additional independently generated roots |
+| Model-selection adequacy | Six independent roots | Approve or increase before freezing candidate search |
+| Final-test WPR floors | 10 decisive root clusters, 100 decisive decision-state rows, both classes | Confirm interpretation and floor |
+| Bootstrap | 2,000 completed root-cluster replicates, 95% percentile intervals | Approve or choose another supported count |
+| Log-loss skill | Point > 0 and 95% lower bound > 0 as an additive calibrated WPR gate | Approve, revise, or keep diagnostic-only |
+| ECE and discrimination | Existing R419 v1 candidate checks | Explicitly accept/revise; do not inherit silently |
+| Calibration | Numerical slope/intercept and adaptive-ECE bounds | Define or explicitly declare descriptive-only |
+| Six-cell matrix | No pooling; each cell reported separately | Define family-wise/multiplicity handling and global-axis disposition |
+| Decision-policy thresholds | Coverage 100%, illegal selections 0; numeric ranking/regret limits unset | Set numeric limits and reference evaluator(s) |
+| Integrated outcomes | Matched root comparison; positive practical improvement and no material regression | Set minimum effect size, confidence rule and non-inferiority margins |
+| Feature provider binding | Add explicit immutable ID/version/config/source binding | Implement and test before pilot data generation |
+| Strategic Move Elo | No ratings until source admission registry has a reviewed entry | Confirm blocked/diagnostic-only status |
+
+Each decision must have an approving reviewer, timestamp and rationale. A decision with no explicit approval remains open.
+
+## 11. Go/no-go before untouched confirmation
+
+The final-test run is permitted only after all of the following are true:
+
+1. The versioned split/producer receipt is integrated and independently checked; R557 v1 remains unchanged.
+2. The feature-provider identity and all policy/simulator/evaluator/baseline identities are bound into the run/model receipts.
+3. Every cell's population contract, target, prediction time, observation unit, denominator, draw handling and root ancestry are frozen.
+4. Sample floors, metrics, baselines, thresholds, interval and multiplicity rules for all three qualification axes are approved and encoded.
+5. Candidate policies/configurations are frozen after model selection; final-test root hashes have not been accessed by those choices.
+6. Independent reviewers approve the exact protocol digest and the final-test execution plan.
+
+Until then the disposition remains **`NOT_PREREGISTERED`** and final-test execution is **not authorized**. Missing identities, roots, classes, outcomes, reference coverage, uncertainty, thresholds or approvals produce `NOT_QUALIFIED` / `NOT_RUN`, never an assumed pass. No result in this document implies real-match qualification, production submission, or activation.
