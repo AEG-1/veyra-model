@@ -2,7 +2,7 @@
 const Effects = __require("src/core/effects.js");
 const Random = __require("src/core/random_triggers.js");
 const SkillRules = __require("src/core/skill_rules.js");
-const Counterfactual = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+let counterfactualModule = null;
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const SeedManifest = __require("data/plan07_simulator_root_seed_manifest_r557.json");
 
@@ -50,6 +50,19 @@ function nonempty(value,label) {
   if (typeof value!=='string' || !value.trim()) fail(label+' must be a nonempty string');
   return value.trim();
 }
+function getCounterfactual() {
+  if (counterfactualModule) return counterfactualModule;
+  const loaded = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+  const hasOwnVersion = !!loaded && Object.prototype.hasOwnProperty.call(loaded, 'SIMULATION_VERSION');
+  const version = loaded?.SIMULATION_VERSION;
+  if (typeof version !== 'string' || !version.trim()) {
+    fail('R557 maintained simulator export is unavailable after module initialization: '
+      + JSON.stringify({ type: typeof version, ownProperty: hasOwnVersion, value: version ?? null }),
+    'R557_SIMULATOR_VERSION_UNAVAILABLE');
+  }
+  counterfactualModule = loaded;
+  return counterfactualModule;
+}
 function randomInt(stream,min,max) {
   if (!(stream instanceof Random.RandomStream) || !Number.isInteger(min) || !Number.isInteger(max) || max<min) {
     fail('invalid deterministic integer draw');
@@ -63,13 +76,22 @@ function validatePinnedSeedManifest(input=SeedManifest) {
   }
   const allowed=new Set(['schema','rootGeneratorId','rootGeneratorVersion','simulatorVersion','seedProtocol','splitProtocol','seeds']);
   if (Object.keys(input).some(key=>!allowed.has(key))) fail('R557 seed manifest has unrecognized keys','R557_SEED_MANIFEST_INVALID');
-  if (input.rootGeneratorId!=='veyra-plan07-deterministic-engine-root-generator'
-      || input.rootGeneratorVersion!=='r557.1'
-      || input.simulatorVersion!==Counterfactual.SIMULATION_VERSION
-      || input.seedProtocol!=='deterministic_no_luck'
-      || input.splitProtocol!=='frozen_root_cluster_partition_v1'
-      || !Array.isArray(input.seeds) || input.seeds.length!==32) {
-    fail('R557 pinned generator/simulator/seed schedule is incomplete or mismatched','R557_SEED_MANIFEST_INVALID');
+  const maintainedVersion = getCounterfactual().SIMULATION_VERSION;
+  if (input.simulatorVersion !== maintainedVersion) {
+    fail('R557 pinned simulator version differs from maintained simulator: '
+      + JSON.stringify({ manifest: input.simulatorVersion, maintained: maintainedVersion }),
+    'R557_SIMULATOR_VERSION_MISMATCH');
+  }
+  const manifestMismatches = [];
+  if (input.rootGeneratorId !== 'veyra-plan07-deterministic-engine-root-generator') manifestMismatches.push('rootGeneratorId');
+  if (input.rootGeneratorVersion !== 'r557.1') manifestMismatches.push('rootGeneratorVersion');
+  if (input.seedProtocol !== 'deterministic_no_luck') manifestMismatches.push('seedProtocol');
+  if (input.splitProtocol !== 'frozen_root_cluster_partition_v1') manifestMismatches.push('splitProtocol');
+  if (!Array.isArray(input.seeds)) manifestMismatches.push('seeds-not-array');
+  else if (input.seeds.length !== 32) manifestMismatches.push('seed-count:' + input.seeds.length);
+  if (manifestMismatches.length) {
+    fail('R557 pinned seed manifest mismatch: ' + manifestMismatches.join(','),
+      'R557_SEED_MANIFEST_INVALID');
   }
   const ids=new Set(), values=new Set(), counts=Object.fromEntries(SPLITS.map(split=>[split,0]));
   for (const [index,row] of input.seeds.entries()) {
@@ -94,11 +116,19 @@ function validatePinnedSeedManifest(input=SeedManifest) {
     seeds:SeedManifest.seeds.map(row=>({seedId:row.seedId,seed:row.seed,splitPartition:row.splitPartition}))
   });
 }
-const FROZEN_SEED_MANIFEST=validatePinnedSeedManifest(SeedManifest);
-const SEED_MANIFEST_SHA256=digest(FROZEN_SEED_MANIFEST);
+let frozenSeedManifestState = null;
+function getPinnedSeedManifestState() {
+  if (!frozenSeedManifestState) {
+    const manifest = validatePinnedSeedManifest(SeedManifest);
+    frozenSeedManifestState = freeze({ manifest, sha256: digest(manifest) });
+  }
+  return frozenSeedManifestState;
+}
+function getSeedManifest() { return getPinnedSeedManifestState().manifest; }
+function getSeedManifestSha256() { return getPinnedSeedManifestState().sha256; }
 function seedEntryForId(seedId) {
   const id=nonempty(seedId,'seedId');
-  const row=FROZEN_SEED_MANIFEST.seeds.find(item=>item.seedId===id);
+  const row=getSeedManifest().seeds.find(item=>item.seedId===id);
   if (!row) fail('seedId is not in the frozen R557 manifest','R557_SEED_NOT_IN_MANIFEST');
   return row;
 }
@@ -132,9 +162,9 @@ function generateSourceRoot(seedId) {
     rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,
     rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,
     rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,
-    seedManifestSha256:SEED_MANIFEST_SHA256,
+    seedManifestSha256:getSeedManifestSha256(),
     seedId:seedEntry.seedId,seed:seedEntry.seed,splitPartition:seedEntry.splitPartition,
-    simulatorVersion:Counterfactual.SIMULATION_VERSION,initialStateSha256,initialActorId,
+    simulatorVersion:getCounterfactual().SIMULATION_VERSION,initialStateSha256,initialActorId,
     initiativeOrderSha256:digest(initiativeOrder)
   };
   const sourceRootIdentitySha256=digest(identity);
@@ -155,7 +185,7 @@ function validatePopulationContract(descriptor) {
   const contract=verifiedContract.contract;
   if (!POPULATIONS.includes(contract.populationId) || !MATCH_MODES.includes(contract.matchMode)
       || contract.sourceKind!=='engine_simulator' || contract.labelSource!=='engine_terminal_outcome'
-      || contract.seedProtocol!=='deterministic_no_luck' || contract.simulatorVersion!==Counterfactual.SIMULATION_VERSION
+      || contract.seedProtocol!=='deterministic_no_luck' || contract.simulatorVersion!==getCounterfactual().SIMULATION_VERSION
       || !contract.controllerCounts || !contract.startingAliveCounts) {
     fail('R557 population contract does not match the maintained simulator source domain','R557_POPULATION_CONTRACT_MISMATCH');
   }
@@ -201,8 +231,8 @@ function generatePopulationRoot({seedId,populationContract}={}) {
     sourceRootIdentitySha256:root.sourceRootIdentitySha256,sourceRootReceiptSha256:root.sourceRootReceipt.sha256,
     clusterId:root.clusterId,rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,
     rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,
-    seedManifestSha256:SEED_MANIFEST_SHA256,seedId:root.seedEntry.seedId,seed:root.seedEntry.seed,
-    splitPartition:root.seedEntry.splitPartition,simulatorVersion:Counterfactual.SIMULATION_VERSION,
+    seedManifestSha256:getSeedManifestSha256(),seedId:root.seedEntry.seedId,seed:root.seedEntry.seed,
+    splitPartition:root.seedEntry.splitPartition,simulatorVersion:getCounterfactual().SIMULATION_VERSION,
     populationId:contract.populationId,matchMode:contract.matchMode,populationContractSha256:validated.sha256,
     controllerCounts:clone(contract.controllerCounts),startingAliveCounts:clone(contract.startingAliveCounts),
     initialStateSha256,initialActorId
@@ -213,18 +243,18 @@ function generatePopulationRoot({seedId,populationContract}={}) {
     scenarioId:'r557:'+root.seedEntry.seedId+':'+contract.populationId+':'+contract.matchMode,
     sourceMatchId:'r557:'+root.sourceRootIdentitySha256,sourceMatchStartedAtMs:0,sourceMatchFinalAtMs:1,scenarioStartedAtMs:0,
     initialState,initialActorId,initiativeOrder,randomSeed:root.seedEntry.seed,rootGenerationSeed:root.seedEntry.seed,
-    syntheticOnly:true,initialStateCluster:root.clusterId,initialStateSha256,simulatorVersion:Counterfactual.SIMULATION_VERSION,
+    syntheticOnly:true,initialStateCluster:root.clusterId,initialStateSha256,simulatorVersion:getCounterfactual().SIMULATION_VERSION,
     populationId:contract.populationId,matchMode:contract.matchMode,populationContractSha256:validated.sha256,
     populationContract:clone(contract),controllerCounts:clone(contract.controllerCounts),
     startingAliveCounts:clone(contract.startingAliveCounts),splitPartition:root.seedEntry.splitPartition,
-    seedManifestSha256:SEED_MANIFEST_SHA256,rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,
+    seedManifestSha256:getSeedManifestSha256(),rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,
     rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,
     sourceRootIdentitySha256:root.sourceRootIdentitySha256,sourceRootReceipt:root.sourceRootReceipt,
     sourceRootReceiptSha256:root.sourceRootReceipt.sha256,populationRootReceipt,
     populationRootReceiptSha256:populationRootReceipt.sha256,rootProvenanceStatus:'source_generated_r557',
     qualificationEligible:false
   };
-  Counterfactual.validateScenario(scenario,0);
+  getCounterfactual().validateScenario(scenario,0);
   return freeze(scenario);
 }
 function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}={}) {
@@ -247,7 +277,7 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
       || scenario.initialActorId!==expected.initialActorId || !same(scenario.initiativeOrder,expected.initiativeOrder)
       || scenario.randomSeed!==expected.randomSeed || scenario.rootGenerationSeed!==expected.rootGenerationSeed
       || scenario.simulatorVersion!==expected.simulatorVersion || scenario.initialStateSha256!==expected.initialStateSha256
-      || scenario.seedManifestSha256!==SEED_MANIFEST_SHA256 || scenario.rootGeneratorConfigSha256!==ROOT_GENERATOR_CONFIG_SHA256
+      || scenario.seedManifestSha256!==getSeedManifestSha256() || scenario.rootGeneratorConfigSha256!==ROOT_GENERATOR_CONFIG_SHA256
       || scenario.populationId!==expected.populationId || scenario.matchMode!==expected.matchMode
       || scenario.populationContractSha256!==expected.populationContractSha256 || scenario.splitPartition!==expected.splitPartition
       || scenario.rootProvenanceStatus!=='source_generated_r557' || scenario.qualificationEligible!==false) {
@@ -257,9 +287,9 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
   return freeze({
     sourceRootIdentitySha256:root.sourceRootIdentitySha256,sourceRootReceiptSha256:root.sourceRootReceipt.sha256,
     populationRootReceiptSha256:expected.populationRootReceiptSha256,clusterId:root.clusterId,
-    initialStateSha256:expected.initialStateSha256,seedManifestSha256:SEED_MANIFEST_SHA256,
+    initialStateSha256:expected.initialStateSha256,seedManifestSha256:getSeedManifestSha256(),
     rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,
-    rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,simulatorVersion:Counterfactual.SIMULATION_VERSION,
+    rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,simulatorVersion:getCounterfactual().SIMULATION_VERSION,
     populationId:expected.populationId,matchMode:expected.matchMode,populationContractSha256:expected.populationContractSha256,
     splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256
   });
@@ -278,6 +308,7 @@ function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState)
   return verifyPopulationScenario(scenario,{initialState});
 }
 function buildRootClusterManifest({populationContracts}={}) {
+  getPinnedSeedManifestState();
   if (!Array.isArray(populationContracts) || populationContracts.length!==POPULATIONS.length*MATCH_MODES.length) {
     fail('R557 root generation requires all six validated R419 population/mode contracts','R557_POPULATION_MATRIX_INCOMPLETE');
   }
@@ -289,7 +320,7 @@ function buildRootClusterManifest({populationContracts}={}) {
   }
   const expected=POPULATIONS.flatMap(populationId=>MATCH_MODES.map(mode=>populationId+'::'+mode));
   if (expected.some(key=>!byCell.has(key))) fail('R557 population/mode matrix is incomplete','R557_POPULATION_MATRIX_INCOMPLETE');
-  const roots=FROZEN_SEED_MANIFEST.seeds.map(row=>generateSourceRoot(row.seedId));
+  const roots=getSeedManifest().seeds.map(row=>generateSourceRoot(row.seedId));
   const scenariosByCell={},cells=[];
   for (const key of expected) {
     const descriptor=byCell.get(key), scenarios=roots.map(root=>generatePopulationRoot({seedId:root.seedEntry.seedId,populationContract:descriptor}));
@@ -326,9 +357,9 @@ function buildRootClusterManifest({populationContracts}={}) {
     populationId:cell.populationId,matchMode:cell.matchMode,populationContractSha256:cell.populationContractSha256
   })));
   const source={
-    simulatorVersion:Counterfactual.SIMULATION_VERSION,rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,
+    simulatorVersion:getCounterfactual().SIMULATION_VERSION,rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,
     rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,
-    seedManifestSha256:SEED_MANIFEST_SHA256,sourceRootRegistrySha256:sourceRootReceiptRegistrySha256
+    seedManifestSha256:getSeedManifestSha256(),sourceRootRegistrySha256:sourceRootReceiptRegistrySha256
   };
   const manifestCore={schema:ROOT_CLUSTER_MANIFEST_SCHEMA,source,populationMatrixSha256,cells:sortedCells,splitManifest};
   const manifest=freeze({...manifestCore,sha256:digest(manifestCore)});
@@ -337,7 +368,7 @@ function buildRootClusterManifest({populationContracts}={}) {
   }
   return freeze({
     schema:'veyra.plan07.simulator_root_matrix_bundle.r557.v1',rootGeneratorConfig:ROOT_GENERATOR_CONFIG,
-    rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,seedManifest:FROZEN_SEED_MANIFEST,seedManifestSha256:SEED_MANIFEST_SHA256,
+    rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,seedManifest:getSeedManifest(),seedManifestSha256:getSeedManifestSha256(),
     rootClusterManifest:manifest,sourceRootRegistry,sourceRootReceiptRegistrySha256,
     populationRootReceiptRegistry,populationRootReceiptRegistrySha256,sourceRootReceipts:roots.map(root=>root.sourceRootReceipt),
     cellScenarios:scenariosByCell,summary:{
@@ -350,6 +381,7 @@ function buildRootClusterManifest({populationContracts}={}) {
   });
 }
 function createWprCellRunReceipt({cellBinding,rows}={}) {
+  getPinnedSeedManifestState();
   if (!cellBinding || typeof cellBinding!=='object' || !Array.isArray(rows) || !rows.length) {
     fail('R557 WPR run receipt requires validated cell binding and nonempty rows');
   }
@@ -378,7 +410,7 @@ function validateWprCellRunReceipt(receipt,args={}) {
 module.exports=Object.freeze({
   SOURCE_ROOT_RECEIPT_SCHEMA,POPULATION_ROOT_RECEIPT_SCHEMA,ROOT_CLUSTER_MANIFEST_SCHEMA,CELL_RUN_RECEIPT_SCHEMA,
   ROOT_GENERATOR_CONFIG,ROOT_GENERATOR_CONFIG_SHA256,
-  getSeedManifest:()=>FROZEN_SEED_MANIFEST,getSeedManifestSha256:()=>SEED_MANIFEST_SHA256,
+  getSeedManifest,getSeedManifestSha256,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   buildRootClusterManifest,createWprCellRunReceipt,validateWprCellRunReceipt
 });
