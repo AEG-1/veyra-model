@@ -151,7 +151,8 @@ const v2SubgroupUsesLargeFloors =
 assert.equal(binaryRowsExcludeDraws, true, 'binary WPR scoring must exclude draws');
 assert.equal(allOutcomeAccountingUsesEveryRollout, true,
   'the all-rollout denominator must retain draw outcomes');
-assert.equal(v1IncludesLogLossSkill, false);
+assert.equal(v1IncludesLogLossSkill, true,
+  'R419 v1 bootstrap registry must include the non-gating log-loss skill diagnostic');
 assert.equal(v1GateIncludesLogLossSkill, false);
 assert.equal(v2SummaryIncludesLogLossSkill, true);
 assert.equal(v2UsesTwentyThousandReplicates, true);
