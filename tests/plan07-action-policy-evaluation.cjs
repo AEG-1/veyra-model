@@ -762,8 +762,10 @@ assert.throws(() => Learning.evaluateWpr({
 
 const previousGlobalRequireForPublicWpr = global.__require;
 const previousGlobalNativeRequireForPublicWpr = global.__nativeRequire;
+const previousNativeRequireForPublicWpr = global.nativeRequire;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 global.__nativeRequire = require;
+global.nativeRequire = require;
 try {
   const PublicValueObservation = require('../src/strategy/strategic_value_observation.js');
   const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
@@ -1201,6 +1203,8 @@ try {
   else global.__require = previousGlobalRequireForPublicWpr;
   if (previousGlobalNativeRequireForPublicWpr === undefined) delete global.__nativeRequire;
   else global.__nativeRequire = previousGlobalNativeRequireForPublicWpr;
+  if (previousNativeRequireForPublicWpr === undefined) delete global.nativeRequire;
+  else global.nativeRequire = previousNativeRequireForPublicWpr;
 }
 
 console.log('Plan 07 Stage D evaluator tests passed: action ranking plus explicit WPR binary target, draw counts, denominators and fail-closed validation');
