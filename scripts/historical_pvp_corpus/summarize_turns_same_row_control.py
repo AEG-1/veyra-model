@@ -392,7 +392,7 @@ def summarize_turn_records(
             "This is a same-row historical turn/roster cross-tab, not authenticated current-client or server-permission evidence.",
             "The turns family perspective is unknown; myTurn is not treated as the controlled account's turn.",
             "Match identifiers and literal turn-key string values are transient in-memory grouping keys only; values and hashes are never emitted.",
-            "Turn-key/roster co-occurrence does not prove authenticated actor identity, request authority, server acceptance or a join to raw/match/log families.",
+            "Turn-key/roster co-occurrence does not prove authenticated actor identity, request authority or server acceptance. A separate exact-typed turns/raw matchId group receipt is not a row-level, actor-level or chronology join.",
             "The exact semantics of turnNo, slot, secondsLeft, myTurn and numeric d.t remain unverified; no timestamp ordering or cursor protocol is inferred.",
             "Side values outside the allowlisted ally/enemy enum are collapsed to other.",
             "This report does not fit WPR, create holdout assignments, or change the existing not-fit WPR disposition.",
