@@ -61,59 +61,59 @@ The analyzer verifies the pinned manifest and the `logs` / `raw` Parquet sizes, 
 
 ## First pinned-data same-object co-occurrence result
 
-Protected-main analysis run [#48428216233](https://github.com/AEG-1/veyra-model/actions/runs/48428216233) scanned the existing pinned corpus after #476 registered this analyzer in the one-download workflow. It reused the pinned Parquet artifact without reconversion. Aggregate-only receipt [#16346858250](https://github.com/AEG-1/veyra-model/actions/runs/48428216233/artifacts/16346858250) has schema \`veyra.historical_pvp_counter_splash_formula_cooccurrence.v1\`. Its ZIP is 3,410 bytes and SHA-256 \`2d32a8e290afeb2e40a90b85648c2317fc9f19fac5361bb97349b3b0dcf724b7\`, matching GitHub artifact metadata.
+Protected-main analysis run [#48428216233](https://github.com/AEG-1/veyra-model/actions/runs/48428216233) scanned the existing pinned corpus after #476 registered this analyzer in the one-download workflow. It reused the pinned Parquet artifact without reconversion. Aggregate-only receipt [#16346858250](https://github.com/AEG-1/veyra-model/actions/runs/48428216233/artifacts/16346858250) has schema `veyra.historical_pvp_counter_splash_formula_cooccurrence.v1`. Its ZIP is 3,410 bytes and SHA-256 `2d32a8e290afeb2e40a90b85648c2317fc9f19fac5361bb97349b3b0dcf724b7`, matching GitHub artifact metadata.
 
-The receipt binds source run \`47816824681\`, archive SHA-256 \`0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053\`, parser manifest SHA-256 \`4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72\`, logs Parquet 7,016,751 rows / 559,525,865 bytes, and raw Parquet 42,296 rows / 25,628,590 bytes.
+The receipt binds source run `47816824681`, archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053`, parser manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`, logs Parquet 7,016,751 rows / 559,525,865 bytes, and raw Parquet 42,296 rows / 25,628,590 bytes.
 
 ### Standalone logs
 
-One observation is one standalone \`logs\` Parquet row at \`d.details.formula\` (denominator 7,016,751).
+One observation is one standalone `logs` Parquet row at `d.details.formula` (denominator 7,016,751).
 
 | Present fields among the five | Log rows |
 |---|---:|
 | None of the five | 7,008,075 |
-| \`balanced_damage_base\` + \`counter_multiplier\` | 5,363 |
-| \`splash_damage_base\` + \`splash_damage_input\` + \`splash_ratio\` | 3,313 |
+| `balanced_damage_base` + `counter_multiplier` | 5,363 |
+| `splash_damage_base` + `splash_damage_input` + `splash_ratio` | 3,313 |
 | Any mixed counter/splash signature | 0 |
 
 Thus the five fields do not form one five-field signature. The counter pair is present together in all 5,363 rows where either member appears; the three splash fields are present together in all 3,313 rows where any member appears. No standalone formula object contains fields from both groups.
 
 | Field | Observed value state | Rows |
 |---|---|---:|
-| \`balanced_damage_base\` | positive integer | 5,363 |
-| \`counter_multiplier\` | positive integer | 5,363 |
-| \`splash_damage_base\` | positive integer | 3,313 |
-| \`splash_damage_input\` | positive integer | 3,313 |
-| \`splash_ratio\` | positive fractional number | 3,313 |
+| `balanced_damage_base` | positive integer | 5,363 |
+| `counter_multiplier` | positive integer | 5,363 |
+| `splash_damage_base` | positive integer | 3,313 |
+| `splash_damage_input` | positive integer | 3,313 |
+| `splash_ratio` | positive fractional number | 3,313 |
 
 All other rows for each field are missing; there were no null, malformed, string, boolean, array or object values for these paths in this family. The formula object itself is missing in 2,954,586 rows and an object in 4,062,165; only 8,676 rows contain at least one of the five named fields.
 
 ### Embedded raw events
 
-One observation is one nested \`raw.d.state.new_logs[]\` event object at \`details.formula\` (denominator 455,233 nested event objects).
+One observation is one nested `raw.d.state.new_logs[]` event object at `details.formula` (denominator 455,233 nested event objects).
 
 | Present fields among the five | Nested event objects |
 |---|---:|
 | None of the five | 454,231 |
-| \`balanced_damage_base\` + \`counter_multiplier\` | 728 |
-| \`splash_damage_base\` + \`splash_damage_input\` + \`splash_ratio\` | 274 |
+| `balanced_damage_base` + `counter_multiplier` | 728 |
+| `splash_damage_base` + `splash_damage_input` + `splash_ratio` | 274 |
 | Any mixed counter/splash signature | 0 |
 
 The two groups are again disjoint at the formula-object boundary. The counter pair appears together in all 728 nested formula objects where either member appears. The splash triplet appears together in all 274 nested formula objects where any member appears.
 
 | Field | Observed value state | Nested events |
 |---|---|---:|
-| \`balanced_damage_base\` | positive integer | 728 |
-| \`counter_multiplier\` | positive integer | 728 |
-| \`splash_damage_base\` | positive integer | 274 |
-| \`splash_damage_input\` | positive integer | 274 |
-| \`splash_ratio\` | positive fractional number | 274 |
+| `balanced_damage_base` | positive integer | 728 |
+| `counter_multiplier` | positive integer | 728 |
+| `splash_damage_base` | positive integer | 274 |
+| `splash_damage_input` | positive integer | 274 |
+| `splash_ratio` | positive fractional number | 274 |
 
 All remaining nested-event observations for each field are missing. Formula is missing in 157,711 event objects and an object in 297,522; only 1,002 event objects contain at least one of the five fields.
 
 ### Raw snapshot parent counts (nonexclusive)
 
-There are 42,296 raw snapshot parents. The \`d.state.new_logs\` container is missing in 30,161 and a nonempty array in 12,135; no empty-array, null or malformed-type containers occurred.
+There are 42,296 raw snapshot parents. The `d.state.new_logs` container is missing in 30,161 and a nonempty array in 12,135; no empty-array, null or malformed-type containers occurred.
 
 | Parent snapshot measure | Count |
 |---|---:|
@@ -130,8 +130,8 @@ The pinned data supports this narrow structural result: a standalone formula obj
 
 This is **not** proof of:
 - Mirror Aegis or Fireball action identity, action trigger, actor/target role or event identity;
-- the meaning or arithmetic of any field, invocation of \`mirrorAegisCounter()\`, splash behavior, or numeric equivalence with helper inputs;
-- causal linkage between standalone \`logs\` rows and embedded \`raw\` events (the family denominators are separate);
+- the meaning or arithmetic of any field, invocation of `mirrorAegisCounter()`, splash behavior, or numeric equivalence with helper inputs;
+- causal linkage between standalone `logs` rows and embedded `raw` events (the family denominators are separate);
 - chronology, viewer direction, ownership, server acceptance, current-client behavior or mechanics support.
 
 The helper relationships in the source/contract tests remain candidate analogues only. No runtime mechanics changed and no field is promoted to supported gameplay behavior by this receipt.
