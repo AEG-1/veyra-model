@@ -42,6 +42,25 @@ function requireDigest(value, label) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) throw new TypeError(`${label} must be a SHA-256 digest`);
   return value.toLowerCase();
 }
+function normalizeRolloutFeatureProviderIdentity(provider, identity) {
+  if (provider == null) {
+    if (identity != null) throw new TypeError('rolloutFeatureProviderIdentity requires a rolloutFeatureProvider callback');
+    return null;
+  }
+  if (typeof provider !== 'function') throw new TypeError('rolloutFeatureProvider must be a function');
+  if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
+    throw new TypeError('rolloutFeatureProviderIdentity is required when emitting WPR rollout rows');
+  }
+  // This is a caller-declared identity. Its digest is bound into receipts, but
+  // this module cannot independently prove the callback matches that identity.
+  return Object.freeze({
+    schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+    id: requireText(identity.id, 'rolloutFeatureProviderIdentity.id'),
+    version: requireText(identity.version, 'rolloutFeatureProviderIdentity.version'),
+    configSha256: requireDigest(identity.configSha256, 'rolloutFeatureProviderIdentity.configSha256'),
+    sourceSha256: requireDigest(identity.sourceSha256, 'rolloutFeatureProviderIdentity.sourceSha256')
+  });
+}
 function policyDescriptor(policy, label) {
   if (!policy || typeof policy !== 'object') throw new TypeError(`${label} is required`);
   const hasSnapshot = typeof policy.snapshotState === 'function';
@@ -322,7 +341,18 @@ function terminalResult(match, policyASeat, policyBSeat, initialStateSha256, sce
     terminalStateSha256: match.row.finalStateHash
   };
 }
-function buildRollouts({ policy, policySeat, match, initialState, scenario, rolloutFeatureProvider, pairId }) {
+function buildRollouts({
+  policy, policySeat, match, initialState, scenario, rolloutFeatureProvider,
+  rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256, pairId
+}) {
+  const featureProviderIdentity = normalizeRolloutFeatureProviderIdentity(
+    rolloutFeatureProvider, rolloutFeatureProviderIdentity
+  );
+  if (!featureProviderIdentity) throw new TypeError('buildRollouts requires a declared rollout feature provider identity');
+  const featureProviderIdentitySha256 = sha256(featureProviderIdentity);
+  if (rolloutFeatureProviderIdentitySha256 !== featureProviderIdentitySha256) {
+    throw new TypeError('rolloutFeatureProviderIdentitySha256 does not match the declared provider identity');
+  }
   const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
@@ -389,6 +419,8 @@ function buildRollouts({ policy, policySeat, match, initialState, scenario, roll
         rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256,
         rootProvenanceStatus: 'source_generated_r557'
       } : { rootProvenanceStatus: 'unverified_legacy_caller_scenario' }),
+      rolloutFeatureProviderIdentity: clone(featureProviderIdentity),
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256,
       stateFeaturesSha256: Learning.digest(features),
       decisionStateSha256: snapshot.stateSha256,
       decisionPly: snapshot.ply,
@@ -446,6 +478,7 @@ function runSeatSwappedSelfPlayPair({
   maxPlies = 160,
   eloBoard = null,
   rolloutFeatureProvider = null,
+  rolloutFeatureProviderIdentity = null,
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderId = null,
@@ -455,7 +488,10 @@ function runSeatSwappedSelfPlayPair({
   const B = policyDescriptor(policyB, 'policyB');
   if (policyKey(A) === policyKey(B)) throw new TypeError('policyA and policyB must be distinct frozen policies');
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required');
-  if (rolloutFeatureProvider != null && typeof rolloutFeatureProvider !== 'function') throw new TypeError('rolloutFeatureProvider must be a function');
+  const featureProviderIdentity = normalizeRolloutFeatureProviderIdentity(
+    rolloutFeatureProvider, rolloutFeatureProviderIdentity
+  );
+  const featureProviderIdentitySha256 = featureProviderIdentity ? sha256(featureProviderIdentity) : null;
   requireText(scenario.initialStateCluster, 'scenario.initialStateCluster');
   const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
   const initialStateSha256 = getCounterfactual().hashJson(scenario.initialState);
@@ -471,9 +507,11 @@ function runSeatSwappedSelfPlayPair({
   });
   const canonicalPolicies = [A, B].map(policy => ({ id: policy.id, version: policy.version, configSha256: policy.configSha256 }))
     .sort((left, right) => policyKey(left).localeCompare(policyKey(right)));
-  const pairId = sha256({
+  const pairIdentity = {
     policies: canonicalPolicies, initialStateSha256, scenarioSha256, simulatorConfigSha256, seed: scenario.randomSeed
-  });
+  };
+  if (featureProviderIdentity) pairIdentity.rolloutFeatureProviderIdentity = featureProviderIdentity;
+  const pairId = sha256(pairIdentity);
 
   const policyRuntimeBaselines = [
     capturePolicyRuntimeState(policyA, 'policyA'),
@@ -543,14 +581,34 @@ function runSeatSwappedSelfPlayPair({
       populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
       rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256
     } : { rootProvenanceStatus: 'unverified_legacy_caller_scenario' }),
+    ...(featureProviderIdentity ? {
+      rolloutFeatureProviderIdentity: featureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256
+    } : {}),
     pairId
   };
   const rollouts = [];
   if (rolloutFeatureProvider) {
-    rollouts.push(...buildRollouts({ policy: A, policySeat: 'ally', match: first, initialState: scenario.initialState, scenario, rolloutFeatureProvider, pairId }));
-    rollouts.push(...buildRollouts({ policy: B, policySeat: 'enemy', match: first, initialState: scenario.initialState, scenario, rolloutFeatureProvider, pairId }));
-    rollouts.push(...buildRollouts({ policy: B, policySeat: 'ally', match: second, initialState: swappedScenario.initialState, scenario, rolloutFeatureProvider, pairId }));
-    rollouts.push(...buildRollouts({ policy: A, policySeat: 'enemy', match: second, initialState: swappedScenario.initialState, scenario, rolloutFeatureProvider, pairId }));
+    rollouts.push(...buildRollouts({
+      policy: A, policySeat: 'ally', match: first, initialState: scenario.initialState, scenario,
+      rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+    }));
+    rollouts.push(...buildRollouts({
+      policy: B, policySeat: 'enemy', match: first, initialState: scenario.initialState, scenario,
+      rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+    }));
+    rollouts.push(...buildRollouts({
+      policy: B, policySeat: 'ally', match: second, initialState: swappedScenario.initialState, scenario,
+      rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+    }));
+    rollouts.push(...buildRollouts({
+      policy: A, policySeat: 'enemy', match: second, initialState: swappedScenario.initialState, scenario,
+      rolloutFeatureProvider, rolloutFeatureProviderIdentity: featureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256, pairId
+    }));
   }
   // Mutate ratings only after both terminal games and every requested WPR
   // feature row have validated; a feature failure cannot leave a partial Elo update.
@@ -573,6 +631,7 @@ function runSelfPlayTournament({
   legalActionProviderId,
   legalActionProviderConfigHash,
   rolloutFeatureProvider,
+  rolloutFeatureProviderIdentity = null,
   maxPlies = 160,
   maxPairs = 1000,
   eloBoard = new EngineSelfPlayElo(),
@@ -583,6 +642,10 @@ function runSelfPlayTournament({
 } = {}) {
   if (!Array.isArray(scenarios) || scenarios.length === 0) throw new TypeError('scenarios must be a nonempty array');
   if (scenarios.length > maxPairs) throw new RangeError(`scenario count exceeds maxPairs=${maxPairs}`);
+  const featureProviderIdentity = normalizeRolloutFeatureProviderIdentity(
+    rolloutFeatureProvider, rolloutFeatureProviderIdentity
+  );
+  const featureProviderIdentitySha256 = featureProviderIdentity ? sha256(featureProviderIdentity) : null;
   const A = policyDescriptor(policies?.A, 'policies.A');
   const B = policyDescriptor(policies?.B, 'policies.B');
   const pairs = [], blockedMatches = [], rolloutsByPolicy = {};
@@ -592,6 +655,7 @@ function runSelfPlayTournament({
         scenario, policyA: A, policyB: B,
         legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
         maxPlies, eloBoard, rolloutFeatureProvider,
+        rolloutFeatureProviderIdentity: featureProviderIdentity,
         chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider,
         chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash
       });
@@ -616,6 +680,10 @@ function runSelfPlayTournament({
       provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
       simulatorVersion: getCounterfactual().SIMULATION_VERSION,
       legalActionProvider: { id: legalActionProviderId, configSha256: legalActionProviderConfigHash },
+      ...(featureProviderIdentity ? {
+        rolloutFeatureProviderIdentity: featureProviderIdentity,
+        rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256
+      } : {}),
       policies: { A: { id: A.id, version: A.version, configSha256: A.configSha256 }, B: { id: B.id, version: B.version, configSha256: B.configSha256 } },
       randomization: 'deterministic_no_luck_channels; exact same seed and canonical initial state; policy seats swapped',
       selectionBoundary: 'both sides receive actor-observable projection and structural candidate handles only',
@@ -655,6 +723,10 @@ function runRoundRobinSelfPlayTournament({
 } = {}) {
   if (!Array.isArray(scenarios) || !scenarios.length) throw new TypeError('scenarios must be a nonempty array');
   if (!Array.isArray(policies) || policies.length < 2) throw new TypeError('at least two policies are required');
+  const featureProviderIdentity = normalizeRolloutFeatureProviderIdentity(
+    rolloutFeatureProvider, rolloutFeatureProviderIdentity
+  );
+  const featureProviderIdentitySha256 = featureProviderIdentity ? sha256(featureProviderIdentity) : null;
   const frozen = policies.map((p, i) => policyDescriptor(p, `policies[${i}]`));
   if (new Set(frozen.map(policyKey)).size !== frozen.length) throw new TypeError('round-robin policies must be unique frozen configurations');
   const schedule = [];
@@ -695,6 +767,10 @@ function runRoundRobinSelfPlayTournament({
       provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
       simulatorVersion: getCounterfactual().SIMULATION_VERSION,
       legalActionProvider: { id: legalActionProviderId, configSha256: legalActionProviderConfigHash },
+      ...(featureProviderIdentity ? {
+        rolloutFeatureProviderIdentity: featureProviderIdentity,
+        rolloutFeatureProviderIdentitySha256: featureProviderIdentitySha256
+      } : {}),
       policies: frozen.map(p => ({ id: p.id, version: p.version, configSha256: p.configSha256 })),
       schedule: 'all unordered policy pairs x each scenario x both seat assignments',
       pairCountPlanned: schedule.length,
