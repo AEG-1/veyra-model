@@ -225,6 +225,62 @@ assert.deepEqual(nativeActor.effects, [expectedObservedEffect]);
 assert.equal(Object.prototype.hasOwnProperty.call(nativeActor, 'effectMemberFieldObservations'), false,
   'source member-state metadata is not forwarded into the Engine input');
 
+// Historical roster fields without an R244 consumer remain outside both the
+// normalized display contract and native Engine input. In particular, an
+// observed class slug is not substituted for advanced_class_name, a badge is
+// not treated as an effect object, and npc_id/damage_dealt are not promoted
+// into action-rule fields.
+{
+  const payload = battlePayload([]);
+  const rawUnit = payload.teams.ally.players_by_num['1'];
+  Object.assign(rawUnit, {
+    advanced_class_name: 'Observed Display Class',
+    advanced_class_slug: 'unmapped-class-slug-secret',
+    damage_dealt: 987654,
+    effect_badge: 'unmapped-effect-badge-secret',
+    npc_id: 0,
+    future_roster_member: 'unmapped-dynamic-secret'
+  });
+
+  const normalizedUnit = normalize(payload);
+  assert.equal(normalizedUnit.advancedClassName, 'Observed Display Class');
+  for (const field of [
+    'advancedClassSlug', 'damageDealt', 'effectBadge', 'npcId',
+    'futureRosterMember', 'advanced_class_slug', 'damage_dealt',
+    'effect_badge', 'npc_id', 'future_roster_member'
+  ]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(normalizedUnit, field), false,
+      field + ' remains outside the normalized R244 unit contract');
+  }
+
+  const nativeInput = buildGameClientNativeEngineInputResearch244({
+    payload,
+    pageUserId: 'viewer-1',
+    myBattleSide: 'ally'
+  });
+  const nativeActor = nativeInput.roster.find(unit => unit.side === 'ally');
+  assert.ok(nativeActor);
+  assert.equal(nativeActor.class, 'Observed Display Class',
+    'the explicit current class-name mapping remains intact');
+  assert.deepEqual(nativeActor.effects, []);
+  for (const field of [
+    'advancedClassSlug', 'damageDealt', 'effectBadge', 'npcId',
+    'futureRosterMember', 'advanced_class_slug', 'damage_dealt',
+    'effect_badge', 'npc_id', 'future_roster_member', 'isNpc'
+  ]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(nativeActor, field), false,
+      field + ' is not introduced into native Engine input');
+  }
+  const serialized = JSON.stringify({ normalizedUnit, nativeActor });
+  for (const secret of [
+    'unmapped-class-slug-secret', '987654',
+    'unmapped-effect-badge-secret', 'unmapped-dynamic-secret'
+  ]) {
+    assert.equal(serialized.includes(secret), false,
+      'unmapped roster value must not cross the R244/native boundary: ' + secret);
+  }
+}
+
 // JSON-compatible but invalid top-level wire shapes remain distinguishable
 // from absence/null/empty and never silently become an empty effects list.
 for (const malformed of [false, 0, '', {}, 'Poison']) {
