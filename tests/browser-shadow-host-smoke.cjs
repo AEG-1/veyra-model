@@ -668,6 +668,9 @@ async function main() {
   const rejectedNavigationResult = new Promise((resolve, reject) => {
     rejectNavigationRead = reject;
   });
+  // Keep the intentionally rejected fixture promise observed even if the
+  // test schedules rejection before the transport's await continuation runs.
+  rejectedNavigationResult.catch(() => {});
   const rejectedNavigationLocation = { href: pageHref };
   const rejectedNavigationErrors = [];
   let rejectedNavigationReads = 0;
