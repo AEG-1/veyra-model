@@ -718,7 +718,7 @@ export function validateWorkflowGate(workflowText) {
     '        type: boolean',
     '        required: true',
     '        default: false'
-  ].every(line => dispatchBlock.split('\\n').includes(line));
+  ].every(line => dispatchBlock.split('\n').includes(line));
   const captureJobGate = lines.find((line) => line.startsWith('    if: '))
     ?.slice('    if: '.length)
     .trim() || '';
@@ -1881,7 +1881,7 @@ async function runSelfTest() {
     'PR safety checks must remain scoped to the collector and its workflow');
 
   const dispatchWithoutRouteConfirmation = workflowText.replace(
-    /    inputs:\\n      route_authorization_updated:[\\s\\S]*?        default: false\\n/,
+    /    inputs:\n      route_authorization_updated:[\s\S]*?        default: false\n/,
     ''
   );
   assert.equal(validateWorkflowGate(dispatchWithoutRouteConfirmation).allow, false,
