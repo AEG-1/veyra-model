@@ -341,6 +341,7 @@ const trackedGameAiDescriptor = {
     assert.deepEqual(generated.metadata.terminalUtilityAuditSummary, {
       schema: 'veyra.action_terminal_utility_audit_summary.r390.v1',
       comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+      expectedComparisonCount: 4,
       comparisonsAttempted: 4,
       matchedCount: 4,
       rejectedCount: 0,
@@ -363,6 +364,7 @@ const trackedGameAiDescriptor = {
     assert.deepEqual(simultaneous.blocked[0].terminalUtilityAudit, {
       primaryEvaluator: { id: 'r173-terminal-predicate-winner-map', version: '1' },
       independentEvaluator: { id: 'r273-final-roster-survivor-recount', version: '1' },
+      expectedComparisonCount: 4,
       comparisonsAttempted: 1,
       matchedCount: 0,
       rejectedCount: 0,
@@ -395,6 +397,7 @@ const trackedGameAiDescriptor = {
     assert.equal(missingTrace.rows.length, 0);
     assert.equal(missingTrace.blocked.length, 1);
     assert.equal(missingTrace.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+    assert.equal(missingTrace.blocked[0].terminalUtilityAudit.expectedComparisonCount, 4);
     assert.equal(missingTrace.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
     assert.equal(missingTrace.blocked[0].terminalUtilityAudit.rejectedCount, 1);
 
@@ -403,6 +406,7 @@ const trackedGameAiDescriptor = {
     assert.equal(traceHashMismatch.rows.length, 0);
     assert.equal(traceHashMismatch.blocked.length, 1);
     assert.equal(traceHashMismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH');
+    assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.expectedComparisonCount, 4);
     assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
     assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.rejectedCount, 1);
 
@@ -411,6 +415,7 @@ const trackedGameAiDescriptor = {
     assert.equal(unboundPrimary.rows.length, 0);
     assert.equal(unboundPrimary.blocked.length, 1);
     assert.equal(unboundPrimary.blocked[0].code, 'ACTION_ORACLE_PRIMARY_UTILITY_EVALUATOR_UNBOUND');
+    assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.expectedComparisonCount, 0);
     assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.comparisonsAttempted, 0);
     assert.equal(unboundPrimary.blocked[0].terminalUtilityAudit.rejectedCount, 0);
     assert.equal(unboundPrimary.metadata.terminalUtilityAuditSummary.rootsRejected, 1);
