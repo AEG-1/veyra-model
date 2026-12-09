@@ -272,9 +272,9 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
             raw("match-b", False),
             raw("match-c", True),
             {"d": {"matchId": "match-d", "state": {"viewer": {}},
-                   "viewer": {"is_spectator": False}, "me": {"in_match": True}},
+                   "viewer": {"is_spectator": False}, "me": {"in_match": True}}},
             {"d": {"matchId": "match-e", "state": {"viewer": {"is_spectator": "false"}},
-                   "viewer": {"is_spectator": True}, "me": {"in_match": False}},
+                   "viewer": {"is_spectator": True}, "me": {"in_match": False}}},
         ]
         report = coverage.summarize_match_group_coverage(
             [turn(f"match-{letter}") for letter in "abcde"],
