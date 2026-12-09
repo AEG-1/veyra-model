@@ -1,6 +1,6 @@
 # Turns to raw same-match group coverage
 
-**Status:** analyzer and synthetic contract coverage are ready; the protected-main pinned-artifact scan is the acceptance evidence source. No full-corpus cross-family counts are claimed in this implementation PR. The real-data scan is pending the merge-triggered pinned workflow.
+**Status:** v2 corrects the viewer-field path to the accepted raw contract. The first v1 scan receipt is rejected: it reported all 42,296 raw viewer flags as missing because it read noncanonical paths. No v1 context counts are accepted. A new protected-main pinned-artifact scan is required after this correction merges.
 
 ## Purpose and input
 
@@ -12,7 +12,7 @@ The analyzer reuses the accepted full-corpus artifact from workflow run [#478168
 
 The d.matchId field is used as an exact typed transient group key. Nonempty strings remain strings; JSON numbers remain numeric; absent, null, empty, and malformed values are counted separately and excluded from the join. No key values or key hashes are emitted.
 
-For each raw snapshot, player context requires both viewer.is_spectator=false and me.in_match=true on that same row. Spectator context requires viewer.is_spectator=true and me.in_match=false. Missing, null, malformed, or contradictory combinations are retained as unclassified context.
+For each raw snapshot, player context is classified only when the accepted same-row field `d.state.viewer.is_spectator` is explicitly boolean `false`; spectator context requires it to be explicitly boolean `true`. Missing, null, or malformed values remain unclassified. This reuses the established raw viewer-perspective crosswalk; it does not add the unverified `me.in_match` condition or read the noncanonical `d.viewer` path.
 
 The report separately counts:
 - row and match-group denominators for turns and raw;
