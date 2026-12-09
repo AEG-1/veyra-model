@@ -759,4 +759,452 @@ assert.throws(() => Learning.evaluateWpr({
   rollouts: makeWprRollouts('wpr-all-draw-eval', Array(8).fill('draw'))
 }), /no decisive non-draw outcomes/);
 
+
+const previousGlobalRequireForPublicWpr = global.__require;
+const previousGlobalNativeRequireForPublicWpr = global.__nativeRequire;
+const previousNativeRequireForPublicWpr = global.nativeRequire;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+try {
+  const PublicValueObservation = require('../src/strategy/strategic_value_observation.js');
+  const PublicStateWinFeatures = require('../training/wpr/policy_win_features.js');
+  const makePublicUnit = (id, side, overrides = {}) => {
+    const values = {
+      hp: 80, maxHP: 100, alive: true, shield: 20,
+      tokens: 25, tokensMax: 100, resource: 40, resourceMax: 100,
+      damageDealt: 50, poisonTurns: 1, bleedStacks: 0, bleedTurns: 0,
+      burnTurns: 0, stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1
+    };
+    return {
+      id, side, position: 1, class: 'Warrior', role: 'tank',
+      ...values, ...overrides,
+      effects: [{ kind: 'private-effect-label', stacks: 3, turns: 2 }],
+      attackCore: 9999, critChance: 1, username: 'private-participant'
+    };
+  };
+  const publicRoster = [
+    makePublicUnit('private-self-id', 'ally', { hp: 80, maxHP: 100, alive: true }),
+    makePublicUnit('private-opponent-id', 'enemy', {
+      hp: 100, maxHP: 200, alive: true, shield: 30,
+      tokens: 50, tokensMax: 200, resource: 100, resourceMax: 200,
+      damageDealt: 50, poisonTurns: 2
+    })
+  ];
+  const observation = PublicValueObservation.buildPublicStateValueObservation(publicRoster, 'ally');
+  assert.equal(observation.schema, 'veyra_public_state_value_observation_v3');
+  assert.ok(observation.units.every(unit => !Object.prototype.hasOwnProperty.call(unit, 'id')));
+  assert.ok(observation.units.every(unit => !Object.prototype.hasOwnProperty.call(unit, 'actorPrivate')));
+  const publicFeatures = PublicStateWinFeatures.buildPublicStateWinFeatures(observation);
+  assert.deepEqual(Object.keys(publicFeatures), [...PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES]);
+  assert.ok(Object.values(publicFeatures).every(Number.isFinite));
+  assert.equal(publicFeatures.self_hp_fraction_mean, 0.8);
+  assert.equal(publicFeatures.opponent_hp_fraction_mean, 0.5);
+  assert.ok(Math.abs(publicFeatures.hp_fraction_mean_diff - 0.3) < 1e-12);
+  assert.equal(publicFeatures.self_shield_fraction_of_max_hp, 0.2);
+  assert.equal(publicFeatures.opponent_shield_fraction_of_max_hp, 0.15);
+  assert.equal(publicFeatures.self_resource_fraction_mean, 0.4);
+  assert.equal(publicFeatures.opponent_resource_fraction_mean, 0.5);
+  assert.equal(publicFeatures.self_damage_dealt_per_max_hp_mean, 0.5);
+  assert.equal(publicFeatures.opponent_damage_dealt_per_max_hp_mean, 0.25);
+  assert.equal(publicFeatures.self_poison_turns_mean, 1);
+  assert.equal(publicFeatures.opponent_poison_turns_mean, 2);
+  const featureText = JSON.stringify(publicFeatures);
+  for (const forbidden of [
+    'private-self-id', 'private-opponent-id', 'private-participant',
+    'private-effect-label', 'attackCore', 'critChance', 'username'
+  ]) assert.equal(featureText.includes(forbidden), false, 'WPR features must not contain ' + forbidden);
+
+  const enemyPerspectiveObservation =
+    PublicValueObservation.buildPublicStateValueObservation(publicRoster, 'enemy');
+  const enemyPerspectiveFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(enemyPerspectiveObservation);
+  assert.equal(enemyPerspectiveFeatures.self_hp_fraction_mean, publicFeatures.opponent_hp_fraction_mean);
+  assert.equal(enemyPerspectiveFeatures.opponent_hp_fraction_mean, publicFeatures.self_hp_fraction_mean);
+  assert.equal(enemyPerspectiveFeatures.hp_fraction_mean_diff, -publicFeatures.hp_fraction_mean_diff,
+    'the numeric feature vector must be symmetric under a side swap');
+
+  const missingOptionalRoster = [
+    makePublicUnit('private-self-id', 'ally'),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  delete missingOptionalRoster[0].shield;
+  delete missingOptionalRoster[1].tokensMax;
+  delete missingOptionalRoster[1].tokens;
+  const missingOptionalObservation =
+    PublicValueObservation.buildPublicStateValueObservation(missingOptionalRoster, 'ally');
+  const missingOptionalFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(missingOptionalObservation);
+  assert.equal(missingOptionalFeatures.self_shield_fraction_of_max_hp, 0);
+  assert.equal(missingOptionalFeatures.self_shield_known_fraction, 0);
+  assert.equal(missingOptionalFeatures.shield_fraction_of_max_hp_diff_known, 0);
+  assert.equal(missingOptionalFeatures.opponent_tokens_fraction_mean, 0);
+  assert.equal(missingOptionalFeatures.opponent_tokens_known_fraction, 0);
+
+  const malformedPublicRoster = [
+    makePublicUnit('private-self-id', 'ally', { shield: '20' }),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(
+    PublicValueObservation.buildPublicStateValueObservation(malformedPublicRoster, 'ally')
+  ), /shield must be an explicit finite nonnegative number/);
+  const inconsistentAliveRoster = [
+    makePublicUnit('private-self-id', 'ally', { hp: 0, alive: true }),
+    makePublicUnit('private-opponent-id', 'enemy')
+  ];
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(
+    PublicValueObservation.buildPublicStateValueObservation(inconsistentAliveRoster, 'ally')
+  ), /alive must agree with positive HP/);
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
+    ...observation, schema: 'untrusted_observation_schema'
+  }), /veyra_public_state_value_observation_v3 public state/);
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures({
+    ...observation,
+    units: [
+      observation.units[0],
+      { ...observation.units[0], hp: observation.units[0].hp / 2 },
+      observation.units[1]
+    ]
+  }), /duplicate structural unit references/);
+
+  // Exercise the second declared population shape through the same
+  // public-state projection and feature provider.
+  const allyHp5v5 = [100, 80, 60, 40, 20];
+  const enemyHp5v5 = [100, 100, 0, 50, 0];
+  const roster5v5 = [
+    ...allyHp5v5.map((hp, index) => {
+      const unit = makePublicUnit('private-ally-' + (index + 1), 'ally', {
+        position: index + 1, hp, maxHP: 100, alive: hp > 0
+      });
+      if (index < 2) delete unit.shield;
+      return unit;
+    }),
+    ...enemyHp5v5.map((hp, index) => makePublicUnit('private-enemy-' + (index + 1), 'enemy', {
+      position: index + 1, hp, maxHP: 100, alive: hp > 0
+    }))
+  ];
+  const observation5v5 =
+    PublicValueObservation.buildPublicStateValueObservation(roster5v5, 'ally');
+  const features5v5 = PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5);
+  assert.equal(features5v5.self_unit_count, 5);
+  assert.equal(features5v5.opponent_unit_count, 5);
+  assert.equal(features5v5.self_hp_fraction_mean, 0.6);
+  assert.equal(features5v5.opponent_hp_fraction_mean, 0.5);
+  assert.equal(features5v5.self_alive_fraction, 1);
+  assert.equal(features5v5.opponent_alive_fraction, 0.6);
+  assert.equal(features5v5.self_shield_known_fraction, 0.6);
+  assert.equal(features5v5.self_shield_fraction_of_max_hp, 0.2);
+  assert.ok(Object.values(features5v5).every(Number.isFinite));
+  assert.deepEqual(features5v5,
+    PublicStateWinFeatures.buildPublicStateWinFeatures(observation5v5),
+    'the 5v5 numeric feature vector must be deterministic');
+
+  const mixedMaxHp = [100, 200, 100, 200, 100];
+  const mixedDamage = [50, 20, 10, 100, 0];
+  const mixedHpFractions = [0.8, 0.7, 0.6, 0.5, 0.4];
+  const mixedMaxHpRoster = [
+    ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-ally-' + index, 'ally', {
+      position: index + 1,
+      maxHP,
+      hp: maxHP * mixedHpFractions[index],
+      alive: true,
+      damageDealt: mixedDamage[index]
+    })),
+    ...mixedMaxHp.map((maxHP, index) => makePublicUnit('mixed-enemy-' + index, 'enemy', {
+      position: index + 1,
+      maxHP,
+      hp: maxHP * 0.5,
+      alive: true,
+      damageDealt: 0
+    }))
+  ];
+  const mixedMaxHpObservation =
+    PublicValueObservation.buildPublicStateValueObservation(mixedMaxHpRoster, 'ally');
+  const mixedMaxHpFeatures =
+    PublicStateWinFeatures.buildPublicStateWinFeatures(mixedMaxHpObservation);
+  const arithmeticMeanDamageRatio = [0.5, 0.1, 0.1, 0.5, 0].reduce((sum, value) => sum + value, 0) / 5;
+  const maxHpWeightedDamageRatio = mixedDamage.reduce((sum, value) => sum + value, 0)
+    / mixedMaxHp.reduce((sum, value) => sum + value, 0);
+  assert.equal(mixedMaxHpFeatures.self_damage_dealt_per_max_hp_mean, arithmeticMeanDamageRatio);
+  assert.notEqual(arithmeticMeanDamageRatio, maxHpWeightedDamageRatio,
+    'mixed maxHP values must distinguish arithmetic from maxHP-weighted damage normalization');
+  assert.equal(mixedMaxHpFeatures.self_damage_dealt_per_max_hp_mean_known_fraction, 1);
+
+  const unbalanced5v5Observation =
+    PublicValueObservation.buildPublicStateValueObservation(roster5v5.slice(1), 'ally');
+  assert.throws(() => PublicStateWinFeatures.buildPublicStateWinFeatures(unbalanced5v5Observation),
+    /supported balanced 1v1 or 5v5 roster/);
+
+  const providerRegistry = require('../build/module-registry.json');
+  const providerEntry = providerRegistry.modules.find(row =>
+    row.id === 'training/wpr/policy_win_features.js');
+  assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
+    'the feature provider source digest must be pinned by the module registry');
+  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: providerEntry.sha256
+  });
+  assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
+  assert.equal(providerIdentity.version, '1.0.0');
+  assert.equal(providerIdentity.configSha256,
+    Learning.digest(PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_CONFIG));
+  assert.equal(providerIdentity.sourceSha256, providerEntry.sha256);
+
+  // Exercise the existing R273 feature-provider adapter with a synthetic
+  // match/decision record. This calls the pure row builder only: no simulator
+  // match is run, no rollout artifact is written, and no model is trained.
+  const R273 = require('../training/pipeline/engine_selfplay_runner_research273.js');
+  const syntheticPolicy = {
+    id: 'public-state-feature-contract-policy',
+    version: '1.0.0',
+    configSha256: 'b'.repeat(64)
+  };
+  const syntheticScenario = {
+    scenarioId: 'public-state-feature-contract-scenario',
+    initialState: publicRoster,
+    initialStateCluster: 'synthetic-public-state-feature-root',
+    initialActorId: publicRoster[0].id,
+    randomSeed: 1234567,
+    syntheticOnly: true
+  };
+  const syntheticEnemyPolicy = {
+    id: 'public-state-feature-contract-enemy-policy',
+    version: '1.0.0',
+    configSha256: 'c'.repeat(64)
+  };
+  const syntheticDecisionStateSha256 = Learning.digest(observation);
+  const syntheticEnemyDecisionStateSha256 = Learning.digest(enemyPerspectiveObservation);
+  const syntheticMatch = {
+    row: {
+      complete: true,
+      terminal: true,
+      winnerSide: 'ally',
+      initialStateHash: Learning.digest(publicRoster),
+      finalStateHash: Learning.digest({ syntheticTerminalState: true }),
+      simulatorVersion: 'synthetic-public-state-feature-simulator-v1'
+    },
+    trace: {
+      decisionObservations: [
+        {
+          ply: 7,
+          side: 'ally',
+          policyId: syntheticPolicy.id,
+          stateSha256: syntheticDecisionStateSha256,
+          observation
+        },
+        {
+          ply: 8,
+          side: 'enemy',
+          policyId: syntheticEnemyPolicy.id,
+          stateSha256: syntheticEnemyDecisionStateSha256,
+          observation: enemyPerspectiveObservation
+        }
+      ]
+    }
+  };
+  const mismatchedSourceIdentity = {
+    ...providerIdentity,
+    sourceSha256: 'a'.repeat(64)
+  };
+  assert.throws(() => R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: mismatchedSourceIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(mismatchedSourceIdentity),
+    pairId: 'synthetic-public-state-feature-bad-source'
+  }), /callback\/version\/config\/source differs from its registered module/);
+  assert.throws(() => R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: observation => PublicStateWinFeatures.buildPublicStateWinFeatures(observation),
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-wrapped-callback'
+  }), /callback\/version\/config\/source differs from its registered module/);
+
+  const rolloutRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-pair'
+  });
+  // Verify the maintained R369 orchestration binding selects the exact
+  // R273-registered provider export and propagates its module-file SHA into
+  // both the training and held-out evaluation callback slots.
+  const EngineLearningPipeline = require('../training/pipeline/engine_learning_pipeline.js');
+  const r369ProviderBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: providerIdentity.configSha256
+  });
+  assert.equal(r369ProviderBinding.sourceAttested, true);
+  assert.strictEqual(r369ProviderBinding.provider, PublicStateWinFeatures.buildPublicStateWinFeatures);
+  assert.equal(r369ProviderBinding.identity.sourceSha256, providerEntry.sha256);
+  assert.equal(r369ProviderBinding.binding.implementationSha256, providerEntry.sha256);
+  assert.deepEqual(r369ProviderBinding.identity, providerIdentity);
+  assert.deepEqual(r369ProviderBinding.featureNames, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES);
+
+  const r369TrainingCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(r369ProviderBinding);
+  const r369EvaluationCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+      r369ProviderBinding, PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_NAMES
+    );
+  assert.strictEqual(r369TrainingCallback, PublicStateWinFeatures.buildPublicStateWinFeatures,
+    'R369 training must pass the exact registered export to R273, not an anonymous wrapper');
+  assert.strictEqual(r369EvaluationCallback, PublicStateWinFeatures.buildPublicStateWinFeatures,
+    'R369 held-out evaluation must pass the same exact registered export to R273');
+  assert.deepEqual(r369TrainingCallback(observation), publicFeatures);
+  assert.deepEqual(r369EvaluationCallback(observation), publicFeatures);
+
+  const r369TrainingRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: r369TrainingCallback,
+    rolloutFeatureProviderIdentity: r369ProviderBinding.identity,
+    rolloutFeatureProviderIdentitySha256: r369ProviderBinding.identitySha256,
+    pairId: 'synthetic-r369-training-provider-binding'
+  });
+  const r369EvaluationRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: r369EvaluationCallback,
+    rolloutFeatureProviderIdentity: r369ProviderBinding.identity,
+    rolloutFeatureProviderIdentitySha256: r369ProviderBinding.identitySha256,
+    pairId: 'synthetic-r369-heldout-provider-binding'
+  });
+  for (const rows of [r369TrainingRows, r369EvaluationRows]) {
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].features, publicFeatures);
+    assert.equal(rows[0].rolloutFeatureProviderIdentitySha256, r369ProviderBinding.identitySha256);
+    assert.equal(rows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  }
+
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: observationInput => PublicStateWinFeatures.buildPublicStateWinFeatures(observationInput),
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: providerIdentity.configSha256
+  }), /exact registered export, version and configuration/);
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: 'forged-version',
+    providerConfigSha256: providerIdentity.configSha256
+  }), /exact registered export, version and configuration/);
+  assert.throws(() => EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    providerId: providerIdentity.id,
+    providerVersion: providerIdentity.version,
+    providerConfigSha256: 'e'.repeat(64)
+  }), /exact registered export, version and configuration/);
+
+  // Unregistered research callbacks keep a separate checked wrapper and
+  // caller-declared identity; they do not inherit the built-in source attestation.
+  const genericResearchProvider = observationInput => ({ public_hp: observationInput.units[0].hp });
+  const genericResearchBinding = EngineLearningPipeline.resolveWprRolloutFeatureProviderBinding({
+    provider: genericResearchProvider,
+    providerId: 'synthetic-generic-research-provider',
+    providerVersion: '0.1.0',
+    providerConfigSha256: 'd'.repeat(64)
+  });
+  assert.equal(genericResearchBinding.sourceAttested, false);
+  assert.notEqual(genericResearchBinding.identity.sourceSha256, providerEntry.sha256);
+  const genericTrainingCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(genericResearchBinding);
+  const genericEvaluationCallback =
+    EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+      genericResearchBinding, ['public_hp']
+    );
+  assert.notStrictEqual(genericTrainingCallback, genericResearchProvider);
+  assert.notStrictEqual(genericEvaluationCallback, genericResearchProvider);
+  assert.deepEqual(genericTrainingCallback(observation), { public_hp: observation.units[0].hp });
+  assert.deepEqual(genericEvaluationCallback(observation), { public_hp: observation.units[0].hp });
+  assert.throws(() => genericEvaluationCallback({ ...observation, units: [{ ...observation.units[0], hp: 'invalid' }] }),
+    /non-finite value/);
+  assert.throws(() => EngineLearningPipeline.createWprRolloutFeatureProviderCallback(
+    genericResearchBinding, ['different_feature']
+  )(observation), /model-bound feature schema/);
+
+  assert.equal(rolloutRows.length, 1);
+  assert.deepEqual(rolloutRows[0].features, publicFeatures);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.id, providerIdentity.id);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.version, providerIdentity.version);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.configSha256, providerIdentity.configSha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentitySha256, R273.sha256(providerIdentity));
+  assert.equal(rolloutRows[0].stateFeaturesSha256, Learning.digest(publicFeatures));
+  assert.equal(rolloutRows[0].decisionPly, 7);
+  assert.equal(rolloutRows[0].decisionSource, 'actual_decision');
+  assert.equal(rolloutRows[0].rootProvenanceStatus, 'unverified_legacy_caller_scenario',
+    'the synthetic adapter fixture must not acquire R557 source-root provenance');
+  assert.equal(rolloutRows[0].provenance.humanActionLabels, false);
+  assert.equal(rolloutRows[0].provenance.historicalWinnerLabel, false);
+  assert.equal(rolloutRows[0].outcome, 'ally',
+    'the explicit winner side maps to a policy-side win for the ally-seat policy');
+
+  const enemyRolloutRows = R273.buildRollouts({
+    policy: syntheticEnemyPolicy,
+    policySeat: 'enemy',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-pair'
+  });
+  assert.equal(enemyRolloutRows.length, 1);
+  assert.equal(enemyRolloutRows[0].outcome, 'enemy',
+    'the same terminal winner maps to an opponent-side loss for the enemy-seat policy');
+
+  const drawMatch = {
+    ...syntheticMatch,
+    row: { ...syntheticMatch.row, winnerSide: 'draw' }
+  };
+  const drawRolloutRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: drawMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-draw-pair'
+  });
+  assert.equal(drawRolloutRows.length, 1);
+  assert.equal(drawRolloutRows[0].outcome, 'draw',
+    'draw is retained as a distinct non-binary outcome, never coerced to a loss');
+
+  assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: 'not-a-sha256'
+  }), /sourceSha256 must come from the registered public-state WPR module entry/);
+} finally {
+  if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
+  else global.__require = previousGlobalRequireForPublicWpr;
+  if (previousGlobalNativeRequireForPublicWpr === undefined) delete global.__nativeRequire;
+  else global.__nativeRequire = previousGlobalNativeRequireForPublicWpr;
+  if (previousNativeRequireForPublicWpr === undefined) delete global.nativeRequire;
+  else global.nativeRequire = previousNativeRequireForPublicWpr;
+}
+
 console.log('Plan 07 Stage D evaluator tests passed: action ranking plus explicit WPR binary target, draw counts, denominators and fail-closed validation');
