@@ -14,6 +14,7 @@ function makeRow(cluster, {
   complete = true,
   reverse = false,
   equalUtility = false,
+  singleCandidate = false,
   decisionStateId = 'default'
 } = {}) {
   const scenarioIds = [`${cluster}:seed:1`, `${cluster}:seed:2`];
@@ -52,10 +53,12 @@ function makeRow(cluster, {
       sourceMatchId: `synthetic-source-${scenarioId}`,
       syntheticOnly: true
     })),
-    actions: [
-      action('high-utility-action', highFeature, highUtility),
-      action('low-utility-action', lowFeature, lowUtility)
-    ]
+    actions: singleCandidate
+      ? [action('only-legal-action', highFeature, highUtility)]
+      : [
+        action('high-utility-action', highFeature, highUtility),
+        action('low-utility-action', lowFeature, lowUtility)
+      ]
   };
 }
 
@@ -274,6 +277,62 @@ for (const metric of [
   assert.equal(flatReport.rootClusterBootstrap.metrics[metric].disposition,
     'not_measured_no_eligible_root_clusters');
 }
+
+// Mixed eligibility: flat-only roots contribute to top-1/absolute regret and
+// pairwise row denominators, but not NDCG/normalized-regret. A complete
+// single-candidate root contributes terminal/top-1 and paired metrics but no
+// pairwise comparisons.
+const mixedEligibilityRows = [
+  makeRow('mixed-eligible-root-a', { decisionStateId: 'a-1' }),
+  makeRow('mixed-eligible-root-a', { decisionStateId: 'a-2', reverse: true }),
+  makeRow('mixed-eligible-root-b', { decisionStateId: 'b-1', reverse: true }),
+  makeRow('mixed-eligible-root-b', { decisionStateId: 'b-2' }),
+  makeRow('mixed-flat-only-root', { decisionStateId: 'flat-1', equalUtility: true }),
+  makeRow('mixed-flat-only-root', { decisionStateId: 'flat-2', equalUtility: true }),
+  makeRow('mixed-single-candidate-root', { decisionStateId: 'single-1', singleCandidate: true })
+];
+const mixedEligibilityReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-mixed-eligible-roots-v1',
+  rows: mixedEligibilityRows
+});
+const repeatedMixedEligibilityReport = Learning.evaluateActionPolicy({
+  model,
+  featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-action-mixed-eligible-roots-v1',
+  rows: mixedEligibilityRows
+});
+assert.equal(mixedEligibilityReport.evaluationInitialStateClusterCount, 4);
+assert.equal(mixedEligibilityReport.globalOptimalEvaluationInitialStateClusterCount, 4);
+assert.equal(mixedEligibilityReport.pairedRootCount, 4);
+assert.equal(mixedEligibilityReport.rootClusterBootstrap.rootClusterCount, 4);
+const mixedMetricRoots = {
+  top1OptimalActionRate: 4,
+  pairwiseActionRankingAccuracy: 3,
+  ndcgAtK: 2,
+  normalizedRegretMean: 2,
+  normalizedRegretP95: 2,
+  normalizedRegretP99: 2,
+  normalizedRegretWorst: 2,
+  meanTerminalUtilityRegret: 4,
+  meanPairedTerminalUtilityRegret: 4
+};
+for (const [metric, expectedRoots] of Object.entries(mixedMetricRoots)) {
+  const interval = mixedEligibilityReport.rootClusterBootstrap.metrics[metric];
+  assert.equal(interval.eligibleRootClusterCount, expectedRoots, metric + ' eligible-root denominator');
+  assert.equal(interval.validReplicateCount, 200, metric + ' bootstrap replicate count');
+  assert.equal(interval.disposition, 'measured_root_cluster_bootstrap');
+  assert.equal(typeof interval.lower95, 'number');
+  assert.equal(typeof interval.upper95, 'number');
+}
+assert.deepEqual(
+  mixedEligibilityReport.rootClusterBootstrap.metrics,
+  repeatedMixedEligibilityReport.rootClusterBootstrap.metrics,
+  'metric-specific eligible-root bootstrap is deterministic for fixed inputs and seed'
+);
 
 // Strict complete-catalog models fail closed if an evaluation row is incomplete.
 const strictModel = trainModel('complete_catalog_only');
