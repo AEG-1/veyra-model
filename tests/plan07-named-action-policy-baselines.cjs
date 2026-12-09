@@ -216,16 +216,7 @@ const trackedGameAiDescriptor = {
   const cachedRunner = require.cache[runnerPath];
   const originalLoader = global.__require;
   let fixtureRunner;
-  try {
-    delete require.cache[runnerPath];
-    global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
-      ? fixtureCounterfactual : originalLoader(moduleId);
-    fixtureRunner = require(runnerPath);
-  } finally {
-    global.__require = originalLoader;
-    delete require.cache[runnerPath];
-    if (cachedRunner) require.cache[runnerPath] = cachedRunner;
-  }
+  let generated;
   const scenarios = [1, 2].map(seed => ({
     scenarioId: 'r273-baseline-seed-' + seed,
     sourceMatchId: 'r273-baseline-match',
@@ -236,25 +227,37 @@ const trackedGameAiDescriptor = {
     syntheticOnly: true
   }));
   const beforeFactoryCalls = gameAiFactoryCalls;
-  const generated = fixtureRunner.generateActionValueRows({
-    scenarios,
-    legalActionsProvider: () => [],
-    legalActionProviderId: 'r273-fixture-legal-provider',
-    legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
-    opponentPolicy: () => 'candidate:0',
-    opponentPolicyId: 'r273-fixture-opponent',
-    opponentPolicyVersion: 'v1',
-    opponentPolicyConfigHash: digest('r273-fixture-opponent'),
-    continuationPolicy: 'actor_observable_policy',
-    actorObservablePolicy: () => 'candidate:0',
-    actorObservablePolicyId: 'r273-fixture-continuation',
-    actorObservablePolicyVersion: 'v1',
-    actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
-    actionFeatureProvider: (_observation, candidate) => ({
-      candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
-    }),
-    decisionBaselinePolicies: [trackedGameAiDescriptor]
-  });
+  try {
+    delete require.cache[runnerPath];
+    global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+      ? fixtureCounterfactual : originalLoader(moduleId);
+    fixtureRunner = require(runnerPath);
+    // R273 resolves the maintained simulator lazily; keep this fixture resolver
+    // installed until the call under test has actually consumed that dependency.
+    generated = fixtureRunner.generateActionValueRows({
+      scenarios,
+      legalActionsProvider: () => [],
+      legalActionProviderId: 'r273-fixture-legal-provider',
+      legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
+      opponentPolicy: () => 'candidate:0',
+      opponentPolicyId: 'r273-fixture-opponent',
+      opponentPolicyVersion: 'v1',
+      opponentPolicyConfigHash: digest('r273-fixture-opponent'),
+      continuationPolicy: 'actor_observable_policy',
+      actorObservablePolicy: () => 'candidate:0',
+      actorObservablePolicyId: 'r273-fixture-continuation',
+      actorObservablePolicyVersion: 'v1',
+      actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
+      actionFeatureProvider: (_observation, candidate) => ({
+        candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+      }),
+      decisionBaselinePolicies: [trackedGameAiDescriptor]
+    });
+  } finally {
+    global.__require = originalLoader;
+    delete require.cache[runnerPath];
+    if (cachedRunner) require.cache[runnerPath] = cachedRunner;
+  }
   assert.deepEqual(generated.blocked, []);
   assert.equal(generated.rows.length, 1);
   const row = generated.rows[0];
