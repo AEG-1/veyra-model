@@ -17,23 +17,17 @@ def turn(match_id="private-match-A"):
     return {"d": {"matchId": match_id, "turnNo": 7, "myTurn": True}}
 
 
-def raw(match_id="private-match-A", spectator=False, in_match=True):
+def raw(match_id="private-match-A", spectator=False):
     return {
         "d": {
             "matchId": match_id,
-            "viewer": {"is_spectator": spectator},
-            "me": {"in_match": in_match},
+            "state": {"viewer": {"is_spectator": spectator}},
         }
     }
 
 
-def raw_without_match_id():
-    return {
-        "d": {
-            "viewer": {"is_spectator": False},
-            "me": {"in_match": True},
-        }
-    }
+def raw_without_match_id(spectator=False):
+    return {"d": {"state": {"viewer": {"is_spectator": spectator}}}}
 
 
 class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
@@ -43,12 +37,11 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
             turn(7), turn("7"), turn(None), {"d": {}}, turn(True),
         ]
         raw_rows = [
-            raw("private-match-A", False, True), raw("private-match-A", True, False),
-            raw("private-match-B", True, False), raw(7, False, False),
-            raw("private-match-C", False, True), raw("7", "true", False),
+            raw("private-match-A", False), raw("private-match-A", True),
+            raw("private-match-B", True), raw(7, False),
+            raw("private-match-C", False), raw("7", "true"),
             {"d": {"matchId": ""}},
-            {"d": {"matchId": "private-null", "viewer": {"is_spectator": None},
-                   "me": {"in_match": None}}},
+            raw("private-null", None),
         ]
         report = coverage.summarize_match_group_coverage(
             turns, raw_rows, expected_turn_rows=8, expected_raw_rows=8
@@ -64,17 +57,16 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         self.assertEqual(families["raw"]["match_id_state_counts"]["nonempty_string"], 6)
         self.assertEqual(families["raw"]["match_id_state_counts"]["empty_string"], 1)
         self.assertEqual(families["raw"]["row_context_counts"], {
-            "player_context": 2, "spectator_context": 2, "unclassified_context": 4,
+            "player_context": 3, "spectator_context": 2, "unclassified_context": 3,
         })
         self.assertEqual(
-            families["raw"]["row_context_flag_tuple_counts"],
+            families["raw"]["viewer_is_spectator_state_counts"],
             [
-                {"viewer_is_spectator_state": "boolean_false", "me_in_match_state": "boolean_false", "rows": 1},
-                {"viewer_is_spectator_state": "boolean_false", "me_in_match_state": "boolean_true", "rows": 2},
-                {"viewer_is_spectator_state": "boolean_true", "me_in_match_state": "boolean_false", "rows": 2},
-                {"viewer_is_spectator_state": "malformed_type", "me_in_match_state": "boolean_false", "rows": 1},
-                {"viewer_is_spectator_state": "missing", "me_in_match_state": "missing", "rows": 1},
-                {"viewer_is_spectator_state": "null", "me_in_match_state": "null", "rows": 1},
+                {"viewer_is_spectator_state": "boolean_false", "rows": 3},
+                {"viewer_is_spectator_state": "boolean_true", "rows": 2},
+                {"viewer_is_spectator_state": "malformed_type", "rows": 1},
+                {"viewer_is_spectator_state": "missing", "rows": 1},
+                {"viewer_is_spectator_state": "null", "rows": 1},
             ],
         )
         self.assertEqual(groups["distinct_turns_match_groups"], 4)
@@ -83,21 +75,21 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         self.assertEqual(groups["distinct_turns_match_groups_without_raw"], 0)
         self.assertEqual(groups["distinct_raw_match_groups_without_turns"], 2)
         self.assertEqual(groups["overlap_raw_group_context_counts"], {
-            "player_only": 0, "spectator_only": 1, "both_player_and_spectator": 1,
+            "player_only": 1, "spectator_only": 1, "both_player_and_spectator": 1,
             "player_and_unclassified": 0, "spectator_and_unclassified": 0,
-            "all_three_contexts": 0, "unclassified_only": 2,
+            "all_three_contexts": 0, "unclassified_only": 1,
         })
         self.assertEqual(groups["turns_rows_in_overlap_match_groups"], 5)
         self.assertEqual(groups["turns_rows_in_turn_only_match_groups"], 0)
         self.assertEqual(groups["turns_rows_in_overlap_by_raw_group_context"], {
-            "player_only": 0, "spectator_only": 1, "both_player_and_spectator": 2,
+            "player_only": 1, "spectator_only": 1, "both_player_and_spectator": 2,
             "player_and_unclassified": 0, "spectator_and_unclassified": 0,
-            "all_three_contexts": 0, "unclassified_only": 2,
+            "all_three_contexts": 0, "unclassified_only": 1,
         })
         self.assertEqual(groups["raw_snapshot_rows_in_overlap_match_groups"], 5)
         self.assertEqual(groups["raw_snapshot_rows_in_raw_only_match_groups"], 2)
         self.assertEqual(groups["raw_snapshot_rows_in_overlap_by_row_context"], {
-            "player_context": 1, "spectator_context": 2, "unclassified_context": 2,
+            "player_context": 2, "spectator_context": 2, "unclassified_context": 1,
         })
         self.assertEqual(groups["raw_snapshot_rows_in_raw_only_by_row_context"], {
             "player_context": 1, "spectator_context": 0, "unclassified_context": 1,
@@ -114,21 +106,21 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
             "context-unclassified-only",
         ]
         turns = [turn(key) for key in keys]
-        duplicate_player_row = raw(keys[0], spectator=False, in_match=True)
+        duplicate_player_row = raw(keys[0], spectator=False)
         raw_rows = [
             duplicate_player_row,
             dict(duplicate_player_row),  # exact duplicate row: row count changes, group count does not
-            raw(keys[1], spectator=True, in_match=False),
-            raw(keys[2], spectator=False, in_match=True),
-            raw(keys[2], spectator=True, in_match=False),
-            raw(keys[3], spectator=False, in_match=True),
-            raw(keys[3], spectator=True, in_match=True),  # contradictory pair -> unclassified
-            raw(keys[4], spectator=True, in_match=False),
-            raw(keys[4], spectator=False, in_match=False),  # contradictory pair -> unclassified
-            raw(keys[5], spectator=False, in_match=True),
-            raw(keys[5], spectator=True, in_match=False),
-            raw(keys[5], spectator=True, in_match=True),  # all three context classes in one group
-            raw(keys[6], spectator=True, in_match=True),
+            raw(keys[1], spectator=True),
+            raw(keys[2], spectator=False),
+            raw(keys[2], spectator=True),
+            raw(keys[3], spectator=False),
+            raw(keys[3], spectator=None),  # null spectator flag -> unclassified
+            raw(keys[4], spectator=True),
+            raw(keys[4], spectator=None),  # null spectator flag -> unclassified
+            raw(keys[5], spectator=False),
+            raw(keys[5], spectator=True),
+            raw(keys[5], spectator="true"),  # malformed spectator flag -> unclassified
+            raw(keys[6], spectator=None),
         ]
         report = coverage.summarize_match_group_coverage(
             turns, raw_rows, expected_turn_rows=7, expected_raw_rows=13
@@ -274,24 +266,27 @@ class TurnsRawMatchGroupCoverageTests(unittest.TestCase):
         self.assertFalse(report["scope"]["match_id_values_or_hashes_emitted"])
         self.assertFalse(report["scope"]["turn_rows_joined_to_raw_snapshot_rows"])
 
-    def test_conflicting_missing_null_and_malformed_viewer_flags_stay_unclassified(self):
+    def test_missing_null_and_malformed_viewer_flags_stay_unclassified(self):
         rows = [
-            raw("match-a", True, True), raw("match-b", False, False),
-            raw("match-c", None, True),
-            {"d": {"matchId": "match-d", "me": {"in_match": False}}},
-            {"d": {"matchId": "match-e", "viewer": {"is_spectator": "false"},
-                   "me": {"in_match": True}}},
+            raw("match-a", None),
+            raw("match-b", False),
+            raw("match-c", True),
+            {"d": {"matchId": "match-d", "state": {"viewer": {}},
+                   "viewer": {"is_spectator": False}, "me": {"in_match": True}}},
+            {"d": {"matchId": "match-e", "state": {"viewer": {"is_spectator": "false"}},
+                   "viewer": {"is_spectator": True}, "me": {"in_match": False}}},
         ]
         report = coverage.summarize_match_group_coverage(
             [turn(f"match-{letter}") for letter in "abcde"],
             rows, expected_turn_rows=5, expected_raw_rows=5,
         )
         self.assertEqual(report["families"]["raw"]["row_context_counts"], {
-            "player_context": 0, "spectator_context": 0, "unclassified_context": 5,
+            "player_context": 1, "spectator_context": 1, "unclassified_context": 3,
         })
-        self.assertEqual(
-            report["match_group_coverage"]["overlap_raw_group_context_counts"]["unclassified_only"], 5
-        )
+        groups = report["match_group_coverage"]["overlap_raw_group_context_counts"]
+        self.assertEqual(groups["unclassified_only"], 3)
+        self.assertEqual(groups["player_only"], 1)
+        self.assertEqual(groups["spectator_only"], 1)
 
     def test_bad_records_and_denominator_mismatches_fail_closed(self):
         with self.assertRaisesRegex(coverage.MatchGroupCoverageError, "turns row"):

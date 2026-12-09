@@ -1,6 +1,6 @@
 # Turns to raw same-match group coverage
 
-**Status:** analyzer and synthetic contract coverage are ready; the protected-main pinned-artifact scan is the acceptance evidence source. No full-corpus cross-family counts are claimed in this implementation PR. The real-data scan is pending the merge-triggered pinned workflow.
+**Status:** v2 corrects the viewer-field path to the accepted raw contract. The first v1 scan receipt is rejected: it reported all 42,296 raw viewer flags as missing because it read noncanonical paths. No v1 context counts are accepted. A new protected-main pinned-artifact scan is required after this correction merges.
 
 ## Purpose and input
 
@@ -10,9 +10,26 @@ The analyzer reuses the accepted full-corpus artifact from workflow run [#478168
 
 ## Join and output
 
+## First pinned result — structural group coverage only
+
+The protected-main scan [#48393602347](https://github.com/AEG-1/veyra-model/actions/runs/48393602347) read the already-accepted pinned Parquet source from run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681). Aggregate receipt artifact [16330117566](https://github.com/AEG-1/veyra-model/actions/runs/48393602347/artifacts/16330117566) confirms these **group-only** results:
+
+| Measure | Turns | Raw |
+|---|---:|---:|
+| Rows | 492,520 | 42,296 |
+| Rows with valid nonempty string `d.matchId` | 492,520 | 42,296 |
+| Distinct exact-typed match groups | 12,028 | 30,200 |
+
+All 12,028 turns groups overlap a raw group; there are no turns-only groups. The 30,200 raw groups comprise those 12,028 overlapping groups and 18,172 raw-only groups. The overlapping groups contain all 492,520 turns rows and 24,029 raw snapshots; raw-only groups contain 18,267 raw snapshots. Row and group denominators reconcile.
+
+**Receipt quarantine:** the v1 implementation used the wrong paths for raw viewer flags, so it classified all 42,296 raw rows as missing/unclassified. Do not use any v1 raw player/spectator or overlap-context breakout. PR #456 changes the classifier to the accepted `d.state.viewer.is_spectator` boolean and bumps the receipt schema to v2. A fresh protected-main scan after #456 merges will supply the valid group-context breakdown. The structural group totals above depend only on the independently verified `d.matchId` family rows and are retained; v1 viewer-context fields are rejected.
+
+These are aggregate exact-typed group co-occurrences. They are not turn-to-snapshot row links, actor/viewer identity, chronological linkage or proof of a common session lifecycle.
+
+
 The d.matchId field is used as an exact typed transient group key. Nonempty strings remain strings; JSON numbers remain numeric; absent, null, empty, and malformed values are counted separately and excluded from the join. No key values or key hashes are emitted.
 
-For each raw snapshot, player context requires both viewer.is_spectator=false and me.in_match=true on that same row. Spectator context requires viewer.is_spectator=true and me.in_match=false. Missing, null, malformed, or contradictory combinations are retained as unclassified context.
+For each raw snapshot, player context is classified only when the accepted same-row field `d.state.viewer.is_spectator` is explicitly boolean `false`; spectator context requires it to be explicitly boolean `true`. Missing, null, or malformed values remain unclassified. This reuses the established raw viewer-perspective crosswalk; it does not add the unverified `me.in_match` condition or read the noncanonical `d.viewer` path.
 
 The report separately counts:
 - row and match-group denominators for turns and raw;
