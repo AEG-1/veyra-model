@@ -126,7 +126,7 @@ const mismatchedOwner = buildTurnCycleLedgerFromRowsResearch439([
   action(2, 'unit-b', 'Hero Beta')
 ], roster());
 assert.equal(mismatchedOwner.ownerTurns[0].classification, 'owner_actor_mismatch');
-assert.equal(mismatchedOwner.ownerTurns[0].actions[0].actorBinding, 'event_structured_actor_conflicts_with_action_text');
+assert.equal(mismatchedOwner.ownerTurns[0].actions[0].actorBinding, 'event_actor_conflicts_with_turn_marker');
 
 // Repeated A/B owner-marker order is only a chronology hypothesis. A common
 // captured turnNo does not upgrade it to an authoritative scheduler cycle.
