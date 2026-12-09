@@ -713,6 +713,7 @@ function runRoundRobinSelfPlayTournament({
   legalActionProviderId,
   legalActionProviderConfigHash,
   rolloutFeatureProvider,
+  rolloutFeatureProviderIdentity = null,
   maxPlies = 160,
   maxPairs = 10000,
   eloBoard = new EngineSelfPlayElo(),
@@ -742,6 +743,7 @@ function runRoundRobinSelfPlayTournament({
         scenario, policyA, policyB,
         legalActionsProvider, legalActionProviderId, legalActionProviderConfigHash,
         maxPlies, eloBoard, rolloutFeatureProvider,
+        rolloutFeatureProviderIdentity: featureProviderIdentity,
         chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider,
         chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash
       });
