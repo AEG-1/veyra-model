@@ -6,9 +6,10 @@
 // the actor-observable projection. Any unsupported/incomplete branch is held
 // out of training and recorded as a blocker.
 const crypto = __nativeRequire("crypto");
-const Counterfactual = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+let counterfactualModule = null;
 const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
+const RootSource = __require("training/pipeline/engine_simulator_root_source_r557.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 
 const clone = value => structuredClone(value);
@@ -17,6 +18,21 @@ const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]
     : JSON.stringify(value);
 const sha256 = value => crypto.createHash('sha256').update(typeof value === 'string' ? value : stable(value)).digest('hex');
 const sides = Object.freeze({ ally: 'enemy', enemy: 'ally' });
+
+function getCounterfactual() {
+  if (counterfactualModule) return counterfactualModule;
+  const loaded = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+  const hasOwnVersion = !!loaded && Object.prototype.hasOwnProperty.call(loaded, 'SIMULATION_VERSION');
+  const version = loaded?.SIMULATION_VERSION;
+  if (typeof version !== 'string' || !version.trim()) {
+    const error = new Error('R273 maintained simulator export is unavailable after module initialization: '
+      + JSON.stringify({ type: typeof version, ownProperty: hasOwnVersion, value: version ?? null }));
+    error.code = 'R273_SIMULATOR_VERSION_UNAVAILABLE';
+    throw error;
+  }
+  counterfactualModule = loaded;
+  return counterfactualModule;
+}
 
 function requireText(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} is required`);
@@ -182,6 +198,7 @@ function actionSetDisposition(rootActionSet) {
 function scenarioIdentitySha256(scenario) {
   if (!scenario || typeof scenario !== 'object' || Array.isArray(scenario)) throw new TypeError('scenario is required for scenario identity');
   if (!Array.isArray(scenario.initialState) || !Array.isArray(scenario.initiativeOrder)) throw new TypeError('scenario identity requires initialState and initiativeOrder');
+  const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
   return sha256({
     scenarioId: requireText(scenario.scenarioId, 'scenario.scenarioId'),
     initialState: scenario.initialState,
@@ -189,7 +206,13 @@ function scenarioIdentitySha256(scenario) {
     initiativeOrder: scenario.initiativeOrder.map(String),
     randomSeed: scenario.randomSeed,
     syntheticOnly: scenario.syntheticOnly,
-    sourceEvidenceSha256: scenario.syntheticOnly === true ? null : String(scenario.sourceEvidenceSha256 || '').toLowerCase()
+    sourceEvidenceSha256: scenario.syntheticOnly === true ? null : String(scenario.sourceEvidenceSha256 || '').toLowerCase(),
+    rootProvenance: rootReceiptBindings ? {
+      sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
+      sourceRootReceiptSha256: rootReceiptBindings.sourceRootReceiptSha256,
+      populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
+      rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256
+    } : { status: 'unverified_legacy_caller_scenario' }
   });
 }
 function swapScenarioSides(scenario) {
@@ -207,7 +230,7 @@ function firstLivingActor(roster, side) {
 }
 function sideObservation(roster, side) {
   const actorId = firstLivingActor(roster, side);
-  return Counterfactual.buildActorObservableSelectorInput({
+  return getCounterfactual().buildActorObservableSelectorInput({
     roster, actorId, legalActions: [], perspectiveSide: side, ply: 0
   }).observation;
 }
@@ -240,6 +263,7 @@ function terminalResult(match, policyASeat, policyBSeat, initialStateSha256, sce
   };
 }
 function buildRollouts({ policy, policySeat, match, initialState, scenario, rolloutFeatureProvider, pairId }) {
+  const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
     throw new Error('WPR rollout initial-state snapshot does not match the simulator match root');
@@ -285,7 +309,26 @@ function buildRollouts({ policy, policySeat, match, initialState, scenario, roll
       policyVersion: policy.version,
       policyId: policy.id,
       policyConfigSha256: policy.configSha256,
-      initialStateCluster: String(scenario.initialStateCluster || scenario.scenarioId),
+      initialStateCluster: rootReceiptBindings
+        ? rootReceiptBindings.clusterId : String(scenario.initialStateCluster || scenario.scenarioId),
+      cluster: rootReceiptBindings
+        ? rootReceiptBindings.clusterId : String(scenario.initialStateCluster || scenario.scenarioId),
+      ...(rootReceiptBindings ? {
+        sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
+        sourceRootReceipt: structuredClone(scenario.sourceRootReceipt),
+        sourceRootReceiptSha256: rootReceiptBindings.sourceRootReceiptSha256,
+        populationRootReceipt: structuredClone(scenario.populationRootReceipt),
+        populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
+        seedManifestSha256: rootReceiptBindings.seedManifestSha256,
+        rootGeneratorId: rootReceiptBindings.rootGeneratorId,
+        rootGeneratorVersion: rootReceiptBindings.rootGeneratorVersion,
+        rootGeneratorConfigSha256: rootReceiptBindings.rootGeneratorConfigSha256,
+        populationId: rootReceiptBindings.populationId,
+        matchMode: rootReceiptBindings.matchMode,
+        populationContractSha256: rootReceiptBindings.populationContractSha256,
+        rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256,
+        rootProvenanceStatus: 'source_generated_r557'
+      } : { rootProvenanceStatus: 'unverified_legacy_caller_scenario' }),
       stateFeaturesSha256: Learning.digest(features),
       decisionStateSha256: snapshot.stateSha256,
       decisionPly: snapshot.ply,
@@ -354,10 +397,11 @@ function runSeatSwappedSelfPlayPair({
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required');
   if (rolloutFeatureProvider != null && typeof rolloutFeatureProvider !== 'function') throw new TypeError('rolloutFeatureProvider must be a function');
   requireText(scenario.initialStateCluster, 'scenario.initialStateCluster');
-  const initialStateSha256 = Counterfactual.hashJson(scenario.initialState);
+  const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+  const initialStateSha256 = getCounterfactual().hashJson(scenario.initialState);
   const scenarioSha256 = scenarioIdentitySha256(scenario);
   const simulatorConfigSha256 = sha256({
-    simulationVersion: Counterfactual.SIMULATION_VERSION,
+    simulationVersion: getCounterfactual().SIMULATION_VERSION,
     legalActionProviderId,
     legalActionProviderConfigHash: requireDigest(legalActionProviderConfigHash, 'legalActionProviderConfigHash'),
     maxPlies,
@@ -379,11 +423,17 @@ function runSeatSwappedSelfPlayPair({
   // the policy-to-side assignment changes. Flipping unit.side as well would
   // double-swap the roster and preserve policy A's original initiative seat.
   const swappedScenario = clone(scenario);
+  const swappedReceiptBindings = RootSource.getWprRootReceiptBindings(swappedScenario, swappedScenario.initialState);
+  if ((rootReceiptBindings === null) !== (swappedReceiptBindings === null)
+      || (rootReceiptBindings && (rootReceiptBindings.sourceRootReceiptSha256 !== swappedReceiptBindings.sourceRootReceiptSha256
+        || rootReceiptBindings.populationRootReceiptSha256 !== swappedReceiptBindings.populationRootReceiptSha256))) {
+    throw new Error('seat-swapped R273 scenario changed its immutable source/population root receipts');
+  }
   let first;
   let second;
   try {
     restorePolicyRuntimeStates(policyRuntimeBaselines);
-    first = Counterfactual.runEngineSelfPlayMatch({
+    first = getCounterfactual().runEngineSelfPlayMatch({
       scenario,
       policies: { ally: A, enemy: B },
       legalActionsProvider,
@@ -397,7 +447,7 @@ function runSeatSwappedSelfPlayPair({
       branchId: `${scenario.scenarioId}:seat-A-ally:${pairId.slice(0, 12)}`
     });
     restorePolicyRuntimeStates(policyRuntimeBaselines);
-    second = Counterfactual.runEngineSelfPlayMatch({
+    second = getCounterfactual().runEngineSelfPlayMatch({
       scenario: swappedScenario,
       policies: { ally: B, enemy: A },
       legalActionsProvider,
@@ -427,6 +477,12 @@ function runSeatSwappedSelfPlayPair({
     scenarioSha256,
     simulatorConfigSha256,
     seed: scenario.randomSeed,
+    ...(rootReceiptBindings ? {
+      sourceRootIdentitySha256: rootReceiptBindings.sourceRootIdentitySha256,
+      sourceRootReceiptSha256: rootReceiptBindings.sourceRootReceiptSha256,
+      populationRootReceiptSha256: rootReceiptBindings.populationRootReceiptSha256,
+      rootClusterManifestSha256: rootReceiptBindings.rootClusterManifestSha256
+    } : { rootProvenanceStatus: 'unverified_legacy_caller_scenario' }),
     pairId
   };
   const rollouts = [];
@@ -498,7 +554,7 @@ function runSelfPlayTournament({
     metadata: {
       schema: 'veyra.engine_selfplay_tournament_research274.v1',
       provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
-      simulatorVersion: Counterfactual.SIMULATION_VERSION,
+      simulatorVersion: getCounterfactual().SIMULATION_VERSION,
       legalActionProvider: { id: legalActionProviderId, configSha256: legalActionProviderConfigHash },
       policies: { A: { id: A.id, version: A.version, configSha256: A.configSha256 }, B: { id: B.id, version: B.version, configSha256: B.configSha256 } },
       randomization: 'deterministic_no_luck_channels; exact same seed and canonical initial state; policy seats swapped',
@@ -577,7 +633,7 @@ function runRoundRobinSelfPlayTournament({
     metadata: {
       schema: 'veyra.engine_selfplay_round_robin_research274.v1',
       provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
-      simulatorVersion: Counterfactual.SIMULATION_VERSION,
+      simulatorVersion: getCounterfactual().SIMULATION_VERSION,
       legalActionProvider: { id: legalActionProviderId, configSha256: legalActionProviderConfigHash },
       policies: frozen.map(p => ({ id: p.id, version: p.version, configSha256: p.configSha256 })),
       schedule: 'all unordered policy pairs x each scenario x both seat assignments',
@@ -638,7 +694,7 @@ function generateActionValueRows({
   const baselineDescriptors = validateDecisionBaselinePolicies(decisionBaselinePolicies);
   const stateGroups = new Map();
   for (const scenario of scenarios) {
-    const stateHash = Counterfactual.hashJson(scenario.initialState);
+    const stateHash = getCounterfactual().hashJson(scenario.initialState);
     const cluster = requireText(scenario.initialStateCluster, `scenario ${scenario.scenarioId}.initialStateCluster`);
     if (!stateGroups.has(stateHash)) stateGroups.set(stateHash, { cluster, scenarios: [] });
     const group = stateGroups.get(stateHash);
@@ -651,7 +707,7 @@ function generateActionValueRows({
   const outputRows = [], blocked = [];
   for (const [stateHash, group] of stateGroups) {
     try {
-      const comparison = Counterfactual.runCounterfactualActionComparison({
+      const comparison = getCounterfactual().runCounterfactualActionComparison({
         scenarios: group.scenarios,
         legalActionsProvider,
         opponentPolicy, opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
@@ -677,7 +733,7 @@ function generateActionValueRows({
       if (!Array.isArray(rootLegalActions) || rootLegalActions.length !== firstDecision.rootActionSet.legalActionCount) {
         throw new Error('counterfactual result does not retain its exact preflight legal actions');
       }
-      const selectorInput = Counterfactual.buildActorObservableSelectorInput({
+      const selectorInput = getCounterfactual().buildActorObservableSelectorInput({
         roster: firstDecision.rootDecisionState,
         actorId,
         legalActions: rootLegalActions,
@@ -733,7 +789,7 @@ function generateActionValueRows({
         globalOptimalActionLabelEligible: candidateSet.candidateSetComplete,
         decisionBaselineSelections,
         stateHash: preparedDecisionStateHash,
-        sourceInitialStateSha256: Counterfactual.hashJson(group.scenarios[0].initialState),
+        sourceInitialStateSha256: getCounterfactual().hashJson(group.scenarios[0].initialState),
         sourceInitialStateSnapshot: structuredClone(group.scenarios[0].initialState),
         initialStateCluster: group.cluster,
         continuationPolicyId: comparison.metadata.continuationPolicy.id,
@@ -806,7 +862,7 @@ function createTrainedPolicyRuntime({
       || actionModel.policyVersion !== continuation.version
       || actionModel.continuationPolicyId !== continuation.id
       || actionModel.continuationPolicyConfigSha256 !== continuation.configSha256
-      || actionModel.simulatorVersion !== Counterfactual.SIMULATION_VERSION) {
+      || actionModel.simulatorVersion !== getCounterfactual().SIMULATION_VERSION) {
     throw new TypeError('action-value model provenance must match the declared continuation policy id/version/configuration');
   }
   const strategyOptions = {
@@ -827,7 +883,7 @@ function createTrainedPolicyRuntime({
         || wprModel.policyId !== descriptor.id
         || wprModel.policyVersion !== descriptor.version
         || wprModel.policyConfigSha256 !== descriptor.configSha256
-        || wprModel.simulatorVersion !== Counterfactual.SIMULATION_VERSION) {
+        || wprModel.simulatorVersion !== getCounterfactual().SIMULATION_VERSION) {
       throw new TypeError('WPR model must belong to this exact frozen policy id/version/configuration');
     }
     outcomeEvaluator = Learning.createWprOutcomeEvaluator({
@@ -877,6 +933,7 @@ module.exports = {
   runRoundRobinSelfPlayTournament,
   generateActionValueRows,
   scenarioIdentitySha256,
+  buildRollouts,
   createTrainedPolicyRuntime
 };
 

@@ -43,6 +43,14 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
       "id": "data/skill_book.json",
       "oldId": "data/skill_book.json",
       "type": "json",
@@ -181,6 +189,13 @@
       "type": "js",
       "bytes": 1394,
       "sha256": "785110b1670a240b356178dbe0448f95fe950c9686012427a018f4b6bb7849b3"
+    },
+    {
+      "id": "src/actions/current_viewer_native_legal_action_provider_r553.js",
+      "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
+      "type": "js",
+      "bytes": 3787,
+      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
     },
     {
       "id": "src/actions/current_viewer_profile_input_r444.js",
@@ -397,8 +412,8 @@
       "id": "src/strategy/strategic_counterfactual_runner_research173.js",
       "oldId": "src/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 194315,
-      "sha256": "f707d67d49b5b4dff33575de0c5962c3cc9dbaedbfd1d3bbd40edad83c17f6ea"
+      "bytes": 194335,
+      "sha256": "273dfb8fe9493f6e8896c3874ba4f8259570a808f2a57afe678fd2a2b1cbd051"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual_research267.js",
@@ -503,15 +518,23 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 44002,
-      "sha256": "b34d25dee3712b2d7c7240f3f4392acc8d68119474d2c1c7dbadb48b2b8e5552"
+      "bytes": 47840,
+      "sha256": "324e910fe977f78a044e9eb373555a2fe1e2238f8a14c44fab6b1d2666727ecd"
+    },
+    {
+      "id": "training/pipeline/engine_simulator_root_source_r557.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 28221,
+      "sha256": "f11c3e43a54cc47d98d22ee77d06633e7a62a30c98edbd13e22a5fa5fd699952",
+      "added": true
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "oldId": "src/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 89059,
-      "sha256": "d03384ce83594b60b5bf92d9a241757d6d8406945c4d4d546bb01e100b25276a"
+      "bytes": 117606,
+      "sha256": "23f57240fd9f5f0c63c6e88fcb0b2e6f6f61c4e62a1591550907a4986a4e1c76"
     },
     {
       "id": "training/wpr/policy_win_features.js",
@@ -526,13 +549,6 @@
       "type": "js",
       "bytes": 4150,
       "sha256": "cb7f926b52fbe60e28fa74355aad95f873ed95e20430169db432c5b22a1c4464"
-    },
-    {
-      "id": "src/actions/current_viewer_native_legal_action_provider_r553.js",
-      "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
-      "type": "js",
-      "bytes": 3787,
-      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
     }
   ],
   "modularization": {

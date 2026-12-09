@@ -3289,6 +3289,7 @@ module.exports = {
   ownerTurnResolutionSnapshot,
   validateRosterOwnerQueueOwnership,
   runEngineSelfPlayMatch,
+  validateScenario,
   buildActorObservableSelectorInput
 };
 
