@@ -876,6 +876,70 @@ try {
   assert.equal(providerIdentity.configSha256,
     Learning.digest(PublicStateWinFeatures.PUBLIC_STATE_WIN_FEATURE_CONFIG));
   assert.equal(providerIdentity.sourceSha256, providerEntry.sha256);
+
+  // Exercise the existing R273 feature-provider adapter with a synthetic
+  // match/decision record. This calls the pure row builder only: no simulator
+  // match is run, no rollout artifact is written, and no model is trained.
+  const R273 = require('../training/pipeline/engine_selfplay_runner_research273.js');
+  const syntheticPolicy = {
+    id: 'public-state-feature-contract-policy',
+    version: '1.0.0',
+    configSha256: 'b'.repeat(64)
+  };
+  const syntheticScenario = {
+    scenarioId: 'public-state-feature-contract-scenario',
+    initialState: publicRoster,
+    initialStateCluster: 'synthetic-public-state-feature-root',
+    initialActorId: publicRoster[0].id,
+    randomSeed: 1234567,
+    syntheticOnly: true
+  };
+  const syntheticDecisionStateSha256 = Learning.digest(observation);
+  const syntheticMatch = {
+    row: {
+      complete: true,
+      terminal: true,
+      winnerSide: 'ally',
+      initialStateHash: Learning.digest(publicRoster),
+      finalStateHash: Learning.digest({ syntheticTerminalState: true }),
+      simulatorVersion: 'synthetic-public-state-feature-simulator-v1'
+    },
+    trace: {
+      decisionObservations: [{
+        ply: 7,
+        side: 'ally',
+        policyId: syntheticPolicy.id,
+        stateSha256: syntheticDecisionStateSha256,
+        observation
+      }]
+    }
+  };
+  const rolloutRows = R273.buildRollouts({
+    policy: syntheticPolicy,
+    policySeat: 'ally',
+    match: syntheticMatch,
+    initialState: publicRoster,
+    scenario: syntheticScenario,
+    rolloutFeatureProvider: PublicStateWinFeatures.buildPublicStateWinFeatures,
+    rolloutFeatureProviderIdentity: providerIdentity,
+    rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
+    pairId: 'synthetic-public-state-feature-pair'
+  });
+  assert.equal(rolloutRows.length, 1);
+  assert.deepEqual(rolloutRows[0].features, publicFeatures);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.id, providerIdentity.id);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.version, providerIdentity.version);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.configSha256, providerIdentity.configSha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentity.sourceSha256, providerEntry.sha256);
+  assert.equal(rolloutRows[0].rolloutFeatureProviderIdentitySha256, R273.sha256(providerIdentity));
+  assert.equal(rolloutRows[0].stateFeaturesSha256, Learning.digest(publicFeatures));
+  assert.equal(rolloutRows[0].decisionPly, 7);
+  assert.equal(rolloutRows[0].decisionSource, 'actual_decision');
+  assert.equal(rolloutRows[0].rootProvenanceStatus, 'unverified_legacy_caller_scenario',
+    'the synthetic adapter fixture must not acquire R557 source-root provenance');
+  assert.equal(rolloutRows[0].provenance.humanActionLabels, false);
+  assert.equal(rolloutRows[0].provenance.historicalWinnerLabel, false);
+
   assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: 'not-a-sha256'
   }), /exact registered public-state feature module digest/);
