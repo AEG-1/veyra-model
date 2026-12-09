@@ -139,7 +139,10 @@ class RawCursorLogLinkTests(unittest.TestCase):
             "private-match-A", "private-match-B", "private-match-C",
             "private-actor", "private-target", "private-skill", "private-log-actor",
             "private-log-target", "private-log-skill", "private-unlisted-kind",
-            "private-time-1", "123456", "654321", "999", "888", "100", "200", "201",
+            "private-raw-side", "private-log-side", "private-malformed-skill", "private-formula",
+            "private-log-formula", "private-standalone-kind", "private-standalone-details-kind",
+            "private-time-1", "123456", "654321", "999", "888",
+            "10", "12", "13", "20", "30", "100", "130", "200", "201", "300",
         ):
             self.assertNotIn(secret, emitted)
 
