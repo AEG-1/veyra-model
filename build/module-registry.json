@@ -540,8 +540,8 @@
       "id": "training/wpr/policy_win_features.js",
       "oldId": "src/policy_win_features.js",
       "type": "js",
-      "bytes": 4224,
-      "sha256": "ff5e5e811469f4fd47f2bf9a27314ec5e9f355e2ec15c9c82e324fe1e9a2ef8f"
+      "bytes": 16509,
+      "sha256": "53bb564619200ab95b65359a8af2bd729dcb4d35a9082e1862e8d7390324bf03"
     },
     {
       "id": "training/wpr/team5v5_value_feature_gate_research263.js",
