@@ -452,6 +452,7 @@ function main() {
   wrongCellRoot.populationRootReceipt.matchMode = '1v1';
   const { sha256: ignoredPopulationSha, ...alteredPopulationCore } = wrongCellRoot.populationRootReceipt;
   wrongCellRoot.populationRootReceipt.sha256 = digest(alteredPopulationCore);
+  wrongCellRoot.populationRootReceiptSha256 = wrongCellRoot.populationRootReceipt.sha256;
   expectCode(() => R419.validateCrossPopulationRootClusterManifestV2(alteredPopulationCell),
     'WPR_V2_POPULATION_ROOT_RECEIPT_BINDING_MISMATCH');
 
