@@ -3060,7 +3060,12 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
-      terminalUtility: 'win=1, draw=0.5, loss=0; this is a realized terminal outcome for each supplied scenario, not a calibrated probability',
+      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; this is a realized terminal outcome for each supplied scenario, not a calibrated probability; unresolved simultaneous elimination is rejected, not scored as draw',
+      terminalUtilityEvaluator: {
+        id: 'r173-terminal-predicate-winner-map',
+        version: '1',
+        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping'
+      },
       scope: 'all root actions emitted by the caller-certified R173-compatible legal-action provider; each root action is forced once and all branches share the declared continuation and opponent policies',
       qualification: {
         rootActionSetValidatedUnderProviderContract: true,
