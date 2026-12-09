@@ -798,6 +798,63 @@ function runRoundRobinSelfPlayTournament({
 }
 
 /** Build action-value rows from multi-seed terminal counterfactual oracles. */
+const PRIMARY_TERMINAL_UTILITY_EVALUATOR = Object.freeze({
+  id: 'r173-terminal-predicate-winner-map',
+  version: '1'
+});
+const INDEPENDENT_TERMINAL_UTILITY_EVALUATOR = Object.freeze({
+  id: 'r273-final-roster-survivor-recount',
+  version: '1'
+});
+
+// Independent scoring implementation: recompute the winning side from the
+// final roster's living units. This intentionally does not call the R173
+// evaluateTerminalState() predicate or trust its winnerSide/terminalUtility.
+function evaluateTerminalUtilityFromFinalRoster(finalRoster, perspectiveSide) {
+  if (!Array.isArray(finalRoster) || finalRoster.length === 0) {
+    const error = new TypeError('independent terminal utility evaluator requires a nonempty final roster');
+    error.code = 'ACTION_ORACLE_FINAL_ROSTER_INVALID';
+    throw error;
+  }
+  if (!['ally', 'enemy'].includes(perspectiveSide)) {
+    throw new TypeError('independent terminal utility perspectiveSide must be ally or enemy');
+  }
+  const livingBySide = { ally: 0, enemy: 0 };
+  for (let index = 0; index < finalRoster.length; index++) {
+    const unit = finalRoster[index];
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)
+        || !['ally', 'enemy'].includes(unit.side)
+        || typeof unit.alive !== 'boolean'
+        || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
+        || unit.alive !== (unit.hp > 0)) {
+      const error = new TypeError(`independent terminal utility evaluator received an invalid final combatant at index ${index}`);
+      error.code = 'ACTION_ORACLE_FINAL_ROSTER_INVALID';
+      throw error;
+    }
+    if (unit.alive) livingBySide[unit.side]++;
+  }
+  if (livingBySide.ally > 0 && livingBySide.enemy > 0) {
+    const error = new Error('independent terminal utility evaluator received a nonterminal final roster');
+    error.code = 'ACTION_ORACLE_FINAL_ROSTER_NOT_TERMINAL';
+    error.livingBySide = livingBySide;
+    throw error;
+  }
+  if (livingBySide.ally === 0 && livingBySide.enemy === 0) {
+    const error = new Error('simultaneous elimination has no independently knowable winner or confirmed draw');
+    error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
+    error.livingBySide = livingBySide;
+    throw error;
+  }
+  const winnerSide = livingBySide.ally > 0 ? 'ally' : 'enemy';
+  return {
+    status: 'known_terminal_winner',
+    winnerSide,
+    perspectiveSide,
+    utility: winnerSide === perspectiveSide ? 1 : 0,
+    livingBySide
+  };
+}
+
 function generateActionValueRows({
   scenarios,
   legalActionsProvider,
@@ -899,7 +956,11 @@ function generateActionValueRows({
         policies: baselineDescriptors, selectorInput, actionIdByHandle
       });
       const candidateSet = actionSetDisposition(firstDecision.rootActionSet);
+      if (!Array.isArray(comparison.traces)) {
+        throw new Error('independent terminal utility audit requires the complete branch trace set');
+      }
       const actions = [];
+      const terminalUtilityAudits = [];
       for (const ranked of firstDecision.rankedActions) {
         const index = ranked.candidateIndex;
         const candidate = selectorInput.candidates[index];
@@ -912,10 +973,64 @@ function generateActionValueRows({
         const scenarioUtilities = [];
         for (const decision of reference) {
           const row = decision.rankedActions.find(candidateRow => candidateRow.actionKey === ranked.actionKey);
-          if (!row || row.branchTraceComplete !== true || !Number.isFinite(row.terminalUtility)) {
-            throw new Error(`paired terminal branch missing or incomplete for action ${ranked.actionKey}`);
+          if (!row || row.branchTraceComplete !== true || !Number.isFinite(row.terminalUtility)
+              || !Number.isSafeInteger(row.traceIndex) || row.traceIndex < 0
+              || row.traceIndex >= comparison.traces.length) {
+            throw new Error(`paired terminal branch missing, incomplete, or not bound to a trace for action ${ranked.actionKey}`);
           }
-          scenarioUtilities.push({ scenarioId: String(decision.scenarioId), utility: row.terminalUtility });
+          const trace = comparison.traces[row.traceIndex];
+          if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
+              || !Array.isArray(trace.events) || trace.events.length === 0) {
+            const error = new Error(`terminal trace identity/final state missing for action ${ranked.actionKey}`);
+            error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+            throw error;
+          }
+          const terminalEvent = trace.events[trace.events.length - 1];
+          const finalStateSha256 = getCounterfactual().hashJson(trace.finalState);
+          if (terminalEvent?.type !== 'terminal'
+              || terminalEvent.finalStateHash !== row.finalStateHash
+              || finalStateSha256 !== row.finalStateHash) {
+            const error = new Error(`terminal trace does not bind to the primary final-state receipt for action ${ranked.actionKey}`);
+            error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+            throw error;
+          }
+          const independent = evaluateTerminalUtilityFromFinalRoster(trace.finalState, perspectiveSide);
+          const primaryUtility = row.terminalUtility;
+          const primaryWinnerSide = row.winnerSide;
+          const expectedPrimaryUtility = primaryWinnerSide === 'draw' ? 0.5
+            : (primaryWinnerSide === perspectiveSide ? 1 : 0);
+          if (!['ally', 'enemy', 'draw'].includes(primaryWinnerSide)
+              || primaryUtility !== expectedPrimaryUtility
+              || independent.winnerSide !== primaryWinnerSide
+              || independent.utility !== primaryUtility) {
+            const error = new Error(`independent terminal utility disagreement for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
+            error.code = 'ACTION_ORACLE_TERMINAL_UTILITY_DISAGREEMENT';
+            error.primaryEvaluator = {
+              id: PRIMARY_TERMINAL_UTILITY_EVALUATOR.id,
+              version: PRIMARY_TERMINAL_UTILITY_EVALUATOR.version,
+              winnerSide: primaryWinnerSide,
+              utility: primaryUtility
+            };
+            error.independentEvaluator = {
+              id: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR.id,
+              version: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR.version,
+              winnerSide: independent.winnerSide,
+              utility: independent.utility
+            };
+            throw error;
+          }
+          terminalUtilityAudits.push({
+            scenarioId: String(decision.scenarioId),
+            actionId: ranked.actionKey,
+            branchId: row.branchId,
+            finalStateSha256,
+            primaryWinnerSide,
+            primaryUtility,
+            independentWinnerSide: independent.winnerSide,
+            independentUtility: independent.utility,
+            agreement: true
+          });
+          scenarioUtilities.push({ scenarioId: String(decision.scenarioId), utility: primaryUtility });
         }
         actions.push({
           actionId: ranked.actionKey,
@@ -950,6 +1065,15 @@ function generateActionValueRows({
         simulatorVersion: comparison.metadata.simulationVersion,
         informationMode: 'full_information_diagnostic',
         actorObservableActionFeatures: true,
+        terminalUtilityEvaluatorAgreement: {
+          schema: 'veyra.action_terminal_utility_agreement.r390.v1',
+          primaryEvaluator: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
+          independentEvaluator: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
+          comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+          comparedBranchCount: terminalUtilityAudits.length,
+          allBranchesAgree: terminalUtilityAudits.length === firstDecision.rankedActions.length * reference.length,
+          branchAudits: terminalUtilityAudits
+        },
         sourceScenarioProvenance: group.scenarios.map(scenario => ({
           scenarioId: String(scenario.scenarioId),
           sourceMatchId: String(scenario.sourceMatchId),
@@ -973,6 +1097,13 @@ function generateActionValueRows({
       randomness: 'deterministic_no_luck_channels; seed scenarios paired by identical root state and action execution key',
       informationMode: 'full_information_diagnostic',
       featureBoundary: 'action features are derived from actor-observable projections; full-information simulator is still used for branch transitions',
+      terminalUtilityEvaluators: {
+        primary: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
+        independent: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
+        agreementRequired: true,
+        independentMethod: 'recount living ally/enemy combatants from each trace finalState without calling the primary terminal-state predicate',
+        unresolvedOutcomeDisposition: 'blocked_not_draw'
+      },
       qualification: { serverLegalActionParityAuthenticated: false, fullRulesetCoverageAuthenticated: false, actorObservableFeatureBoundary: true, policyQualified: false }
     },
     rows: outputRows,
