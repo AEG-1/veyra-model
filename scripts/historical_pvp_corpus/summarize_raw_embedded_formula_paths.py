@@ -223,7 +223,15 @@ def reconcile_canonical_crosswalk_documents(
     if members.count(FORMULA_ROOT_MEMBER) != 1:
         raise FormulaPathCensusError("raw formula path inventory must contain one formula root")
 
-    marker_counts = {marker: members.count(marker) for marker in NON_SCALAR_FORMULA_MEMBERS}
+    named_array_members = set(members) & NAMED_ARRAY_FORMULA_MEMBERS
+    if (
+        len(named_array_members) != EXPECTED_NAMED_ARRAY_PARENT_FIELDS
+        or named_array_members != NAMED_ARRAY_FORMULA_MEMBERS
+    ):
+        raise FormulaPathCensusError("raw formula inventory must contain both named array-valued parents")
+
+    marker_members = NON_SCALAR_FORMULA_MEMBERS - NAMED_ARRAY_FORMULA_MEMBERS
+    marker_counts = {marker: members.count(marker) for marker in marker_members}
     if any(count != 1 for count in marker_counts.values()):
         raise FormulaPathCensusError(
             "raw formula path inventory must contain both array-item markers and one redacted dynamic marker exactly once"
@@ -234,9 +242,6 @@ def reconcile_canonical_crosswalk_documents(
     if not isinstance(root_types, dict) or set(root_types) != {"object"}:
         raise FormulaPathCensusError("formula object root must retain object JSON type")
 
-    named_array_members = set(members) & NAMED_ARRAY_FORMULA_MEMBERS
-    if named_array_members != NAMED_ARRAY_FORMULA_MEMBERS:
-        raise FormulaPathCensusError("raw formula inventory must contain both named array-valued parents")
     for member in NAMED_ARRAY_FORMULA_MEMBERS:
         type_counts = fields_by_member[member].get("value_type_counts")
         if not isinstance(type_counts, dict) or set(type_counts) != {"array"}:
@@ -275,8 +280,8 @@ def reconcile_canonical_crosswalk_documents(
 
     reconciliation = {
         "status": "verified",
-        "named_scalar_path_count": len(scalar_members),
-        "named_scalar_paths_crosswalked": len(scalar_members),
+        "named_scalar_leaf_count": len(scalar_members),
+        "named_scalar_leaves_crosswalked": len(scalar_members),
         "named_array_parent_path_count": len(named_array_members),
         "named_array_parent_paths_crosswalked": len(named_array_members),
         "named_documented_path_count": len(named_documented_members),
@@ -286,7 +291,7 @@ def reconcile_canonical_crosswalk_documents(
         "duplicate_document_memberships": 0,
         "document_count": len(documents),
         "documents": documents,
-        "non_scalar_members_excluded_from_named_denominator": {
+        "non_documented_members_excluded_from_named_denominator": {
             "array_item_markers": 2,
             "redacted_dynamic_member_markers": 1,
             "formula_object_roots": 1,
@@ -453,7 +458,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             "## Canonical per-path documentation reconciliation",
             "",
-            f"The raw receipt contains **{crosswalk['named_scalar_path_count']} named scalar leaves** and **{crosswalk['named_array_parent_path_count']} named array-valued parents**, for **{crosswalk['named_documented_path_count']} named documented paths**. The existing **{crosswalk['document_count']}** path-level documents cover all named documented paths exactly once; missing, unexpected and duplicate memberships are all zero.",
+            f"The raw receipt contains **{crosswalk['named_scalar_leaf_count']} named scalar leaves** and **{crosswalk['named_array_parent_path_count']} named array-valued parents**, for **{crosswalk['named_documented_path_count']} named documented paths**. The existing **{crosswalk['document_count']}** path-level documents cover all named documented paths exactly once; missing, unexpected and duplicate memberships are all zero.",
             "",
             "| Existing canonical crosswalk document | Named documented paths |",
             "|---|---:|",
