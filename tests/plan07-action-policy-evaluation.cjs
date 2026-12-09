@@ -258,6 +258,22 @@ assert.equal(flatReport.top1OptimalActionRate, 1,
   'top-1 keeps its explicit tie-is-optimal semantics on flat utilities');
 assert.equal(flatReport.meanTerminalUtilityRegret, 0);
 assert.equal(flatReport.absoluteRegretSampleCount, 2);
+assert.equal(flatReport.rootClusterBootstrap.rootClusterCount, 2);
+assert.equal(flatReport.rootClusterBootstrap.metrics.top1OptimalActionRate.eligibleRootClusterCount, 2);
+assert.equal(flatReport.rootClusterBootstrap.metrics.top1OptimalActionRate.validReplicateCount, 200);
+for (const metric of [
+  'ndcgAtK',
+  'normalizedRegretMean',
+  'normalizedRegretP95',
+  'normalizedRegretP99',
+  'normalizedRegretWorst'
+]) {
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].eligibleRootClusterCount, 0);
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].lower95, null);
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].upper95, null);
+  assert.equal(flatReport.rootClusterBootstrap.metrics[metric].disposition,
+    'not_measured_no_eligible_root_clusters');
+}
 
 // Strict complete-catalog models fail closed if an evaluation row is incomplete.
 const strictModel = trainModel('complete_catalog_only');
