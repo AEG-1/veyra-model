@@ -62,6 +62,7 @@ EXPECTED_NAMED_ARRAY_PARENT_FIELDS = 2
 EXPECTED_NAMED_DOCUMENTED_PATH_FIELDS = 192
 NAMED_ARRAY_FORMULA_MEMBERS = frozenset(("attack_notes", "defense_notes"))
 NON_SCALAR_FORMULA_MEMBERS = frozenset((
+    *NAMED_ARRAY_FORMULA_MEMBERS,
     "attack_notes[]", "defense_notes[]", "{redacted_key}",
 ))
 FORMULA_ROOT_MEMBER = "<formula-root>"
@@ -240,6 +241,14 @@ def reconcile_canonical_crosswalk_documents(
         type_counts = fields_by_member[member].get("value_type_counts")
         if not isinstance(type_counts, dict) or set(type_counts) != {"array"}:
             raise FormulaPathCensusError(f"{member}: named array parent must have JSON type array")
+
+    for member in ("attack_notes[]", "defense_notes[]"):
+        type_counts = fields_by_member[member].get("value_type_counts")
+        if not isinstance(type_counts, dict) or set(type_counts) != {"string"}:
+            raise FormulaPathCensusError(f"{member}: array-item marker must have JSON type string")
+    dynamic_types = fields_by_member["{redacted_key}"].get("value_type_counts")
+    if not isinstance(dynamic_types, dict) or set(dynamic_types) != {"number"}:
+        raise FormulaPathCensusError("redacted dynamic marker must retain JSON type number")
 
     scalar_members = (
         set(members) - NON_SCALAR_FORMULA_MEMBERS - {FORMULA_ROOT_MEMBER} - NAMED_ARRAY_FORMULA_MEMBERS
