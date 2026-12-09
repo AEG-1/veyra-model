@@ -1,6 +1,6 @@
 # Plan 07 — raw embedded formula-path census
 
-**Status:** bounded historical schema-path accounting with exact one-to-one documentation coverage for the 192 named scalar leaves. This is not formula semantics, mechanics qualification or parity.
+**Status:** bounded historical schema-path accounting with exact one-to-one documentation coverage for 192 named documented paths (190 scalar leaves plus two array-valued parents). This is not formula semantics, mechanics qualification or parity.
 
 ## Input and reproducibility
 
@@ -26,9 +26,9 @@ The generated artifact includes every path's independent row-presence count, abs
 
 ## Canonical per-path documentation reconciliation
 
-The 192 named scalar leaves in the raw embedded formula subtree are covered exactly once by the existing path-level PLAN07 crosswalk tables. A fail-closed check in `scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py` reads only those fixed table sections and verifies their union against the accepted sanitized raw path receipt. The check emits the document membership for each path in the generated aggregate JSON and Markdown; no additional source-data scan is required.
+The 192 named documented paths in the raw embedded formula subtree comprise **190 scalar leaves and two array-valued parents** (`attack_notes` and `defense_notes`). All 192 are covered exactly once by the existing path-level PLAN07 crosswalk tables. A fail-closed check in `scripts/historical_pvp_corpus/summarize_raw_embedded_formula_paths.py` reads only those fixed table sections and verifies their union against the accepted sanitized raw path receipt, including the pinned JSON type for each documented scalar or array parent. The check emits the document membership for each path in the generated aggregate JSON and Markdown; no additional source-data scan is required.
 
-| Existing canonical crosswalk | Named scalar paths |
+| Existing canonical crosswalk | Named documented paths |
 |---|---:|
 | [Attack, defense and exchange](PLAN07_FORMULA_ATTACK_EXCHANGE_SUPPORT.md) | 43 |
 | [Damage resolution and critical stages](PLAN07_FORMULA_RESOLUTION_SUPPORT.md) | 31 |
@@ -47,7 +47,7 @@ The 192 named scalar leaves in the raw embedded formula subtree are covered exac
 | [Effect, proc, duration and tick](PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md) | 17 |
 | **Total** | **192** |
 
-The check requires 192 unique raw named leaves, 192 unique table memberships, 15 documents, and zero missing, unexpected or duplicate memberships. The formula object root, the two array-item markers (`attack_notes[]`, `defense_notes[]`), and the single `{redacted_key}` dynamic-member marker remain separate from the named scalar denominator.
+The check requires 192 unique raw named documented paths (190 scalar leaves plus two array-valued parents), 192 unique table memberships, 15 documents, and zero missing, unexpected or duplicate memberships. Both named array parents are type-checked as arrays and included in the documentation denominator. The formula object root, the two string array-item markers (`attack_notes[]`, `defense_notes[]`), and the single numeric `{redacted_key}` dynamic-member marker remain separate from that denominator.
 
 This closes documentation-path accounting only. It does not turn a path's appearance in a crosswalk into an implemented or tested mechanic; each document retains its own field-level classification and explicit support limitations. Field names, source-shape counts and documentation membership do not establish event co-occurrence, actor ownership, formulas, parity, server behavior or action legality.
 
