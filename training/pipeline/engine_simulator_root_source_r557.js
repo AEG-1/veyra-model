@@ -306,7 +306,7 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
   }
   const expected=generatePopulationRoot({seedId:root.seedEntry.seedId,
     populationContract:{contract:scenario.populationContract,sha256:scenario.populationContractSha256}});
-  const branchIdentity=validateScenarioBranch(scenario,expected);
+  validateScenarioBranch(scenario,expected);
   if (!same(initialState,expected.initialState) || !same(scenario.populationRootReceipt,expected.populationRootReceipt)
       || scenario.populationRootReceiptSha256!==expected.populationRootReceiptSha256
       || scenario.sourceMatchId!==expected.sourceMatchId
@@ -327,8 +327,7 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
     rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,
     rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,simulatorVersion:getCounterfactual().SIMULATION_VERSION,
     populationId:expected.populationId,matchMode:expected.matchMode,populationContractSha256:expected.populationContractSha256,
-    splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256,
-    branchIdentity
+    splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256
   });
 }
 
