@@ -1091,7 +1091,11 @@ function kaelanHealRetaliation(target, {
 }
 
 function palladionReflect(absorbed, attacker) {
-  if (!(absorbed >= 0)) throw new TypeError('absorbed must be non-negative');
+  if (typeof absorbed !== 'number' || !Number.isFinite(absorbed) || absorbed < 0) {
+    const error = new TypeError('Palladion reflect requires a finite nonnegative absorbed amount');
+    error.code = 'STRATEGY_PALLADION_REFLECT_INPUT_INVALID';
+    throw error;
+  }
   return applyDamage(attacker, absorbed * 0.50, { source: 'Palladion', tag: 'shield_reflect' });
 }
 
