@@ -216,6 +216,13 @@ const trackedGameAiDescriptor = {
           const primaryWinnerSide = unresolved ? null
             : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
           const primaryDraw = unresolved ? null : false;
+          const rowOutcomeKnown = fixtureOutcomeMode === 'row_missing_outcome_known' ? undefined : !unresolved;
+          const rowDraw = fixtureOutcomeMode === 'row_missing_draw' ? undefined
+            : fixtureOutcomeMode === 'row_non_boolean_draw' ? 0
+              : fixtureOutcomeMode === 'row_contradictory_draw' ? true : primaryDraw;
+          const eventOutcomeKnown = fixtureOutcomeMode === 'trace_missing_outcome_known' ? undefined : !unresolved;
+          const eventDraw = fixtureOutcomeMode === 'trace_non_boolean_draw' ? 0
+            : fixtureOutcomeMode === 'trace_draw_mismatch' ? true : primaryDraw;
           const traceIndex = fixtureOutcomeMode === 'missing_trace' ? 999 : traces.length;
           traces.push({
             branchId,
@@ -225,8 +232,8 @@ const trackedGameAiDescriptor = {
               finalStateHash: fixtureOutcomeMode === 'trace_hash_mismatch' && candidate.candidateIndex === 0
                 ? 'f'.repeat(64) : finalStateHash,
               winnerSide: primaryWinnerSide,
-              draw: primaryDraw,
-              outcomeKnown: !unresolved
+              draw: eventDraw,
+              outcomeKnown: eventOutcomeKnown
             }]
           });
           return {
@@ -238,8 +245,8 @@ const trackedGameAiDescriptor = {
             branchTraceComplete: true,
             terminalReason: unresolved ? 'simultaneous_elimination' : 'elimination',
             winnerSide: primaryWinnerSide,
-            draw: primaryDraw,
-            outcomeKnown: !unresolved,
+            draw: rowDraw,
+            outcomeKnown: rowOutcomeKnown,
             terminalUtility: unresolved ? null : (primaryWinnerSide === 'ally' ? 1 : 0)
           };
         });
@@ -413,6 +420,27 @@ const trackedGameAiDescriptor = {
     assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
     assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.rejectedCount, 1);
 
+    // The primary ranked row and final trace must each carry a complete,
+    // strictly typed outcome tuple. These malformed receipts must quarantine
+    // the whole root rather than be normalized using the other copy.
+    for (const malformedMode of [
+      'row_missing_outcome_known',
+      'row_missing_draw',
+      'row_non_boolean_draw',
+      'row_contradictory_draw',
+      'trace_missing_outcome_known',
+      'trace_non_boolean_draw',
+      'trace_draw_mismatch'
+    ]) {
+      fixtureOutcomeMode = malformedMode;
+      const malformed = runFixture();
+      assert.equal(malformed.rows.length, 0, malformedMode);
+      assert.equal(malformed.blocked.length, 1, malformedMode);
+      assert.equal(malformed.blocked[0].code, 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH', malformedMode);
+      assert.equal(malformed.blocked[0].terminalUtilityAudit.rejectedCount, 1, malformedMode);
+      assert.equal(malformed.blocked[0].terminalUtilityAudit.unresolvedCount, 0, malformedMode);
+    }
+
     fixtureOutcomeMode = 'unbound_primary';
     const unboundPrimary = runFixture();
     assert.equal(unboundPrimary.rows.length, 0);
@@ -460,6 +488,20 @@ const trackedGameAiDescriptor = {
     terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: true, reason: 'contradictory'
   }, { branchId: 'contradictory-terminal', actionCount: 7 }),
   error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'draw', draw: true, reason: 'simultaneous_elimination'
+  }, { branchId: 'unsupported-draw-reason', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+    terminal: true, outcomeKnown: true, winnerSide: 'ally', reason: 'elimination'
+  }, { branchId: 'winner-draw-flag-omitted', actionCount: 7 }),
+  error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  for (const draw of [undefined, null, 0, 'false']) {
+    assert.throws(() => PrimaryCounterfactual.resolveKnownTerminalOutcome({
+      terminal: true, outcomeKnown: true, winnerSide: 'ally', draw, reason: 'elimination'
+    }, { branchId: 'winner-draw-flag-malformed', actionCount: 7 }),
+    error => error && error.code === 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN');
+  }
 
   const Effects = require('../src/core/effects.js');
   const deadCombatant = (id, side) => Effects.makeCombatant({
