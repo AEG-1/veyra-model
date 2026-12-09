@@ -239,6 +239,8 @@ assert.throws(
 const flatReport = Learning.evaluateActionPolicy({
   model,
   featureNames: ['score'],
+  bootstrapReplicates: 200,
+  bootstrapSeed: 'synthetic-flat-utility-root-bootstrap-v1',
   rows: [
     makeRow('evaluation-flat-root-a', { equalUtility: true }),
     makeRow('evaluation-flat-root-b', { equalUtility: true })
