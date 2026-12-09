@@ -63,24 +63,13 @@ function validatePinnedSeedManifest(input=SeedManifest) {
   }
   const allowed=new Set(['schema','rootGeneratorId','rootGeneratorVersion','simulatorVersion','seedProtocol','splitProtocol','seeds']);
   if (Object.keys(input).some(key=>!allowed.has(key))) fail('R557 seed manifest has unrecognized keys','R557_SEED_MANIFEST_INVALID');
-  const manifestMismatches = [];
-  if (input.rootGeneratorId !== 'veyra-plan07-deterministic-engine-root-generator') manifestMismatches.push('rootGeneratorId');
-  if (input.rootGeneratorVersion !== 'r557.1') manifestMismatches.push('rootGeneratorVersion');
-  if (input.simulatorVersion !== Counterfactual.SIMULATION_VERSION) manifestMismatches.push('simulatorVersion');
-  if (input.seedProtocol !== 'deterministic_no_luck') manifestMismatches.push('seedProtocol');
-  if (input.splitProtocol !== 'frozen_root_cluster_partition_v1') manifestMismatches.push('splitProtocol');
-  if (!Array.isArray(input.seeds)) manifestMismatches.push('seeds-not-array');
-  else if (input.seeds.length !== 32) manifestMismatches.push('seed-count:' + input.seeds.length);
-  if (manifestMismatches.length) {
-    fail('R557 pinned seed manifest mismatch: ' + manifestMismatches.join(',') + '; loaded=' + JSON.stringify({
-      rootGeneratorId: input.rootGeneratorId,
-      rootGeneratorVersion: input.rootGeneratorVersion,
-      simulatorVersion: input.simulatorVersion,
-      counterfactualSimulatorVersion: Counterfactual?.SIMULATION_VERSION,
-      seedProtocol: input.seedProtocol,
-      splitProtocol: input.splitProtocol,
-      seedCount: Array.isArray(input.seeds) ? input.seeds.length : null
-    }), 'R557_SEED_MANIFEST_INVALID');
+  if (input.rootGeneratorId!=='veyra-plan07-deterministic-engine-root-generator'
+      || input.rootGeneratorVersion!=='r557.1'
+      || input.simulatorVersion!==Counterfactual.SIMULATION_VERSION
+      || input.seedProtocol!=='deterministic_no_luck'
+      || input.splitProtocol!=='frozen_root_cluster_partition_v1'
+      || !Array.isArray(input.seeds) || input.seeds.length!==32) {
+    fail('R557 pinned generator/simulator/seed schedule is incomplete or mismatched','R557_SEED_MANIFEST_INVALID');
   }
   const ids=new Set(), values=new Set(), counts=Object.fromEntries(SPLITS.map(split=>[split,0]));
   for (const [index,row] of input.seeds.entries()) {
