@@ -140,6 +140,7 @@ function makeBaseRootState(seedEntry) {
     roster.push(Effects.makeCombatant({
       id:side+'-'+position,side,maxHP,hp,
       shield:randomInt(stream,0,90),resource:randomInt(stream,0,100),resourceMax:100,
+      armorPenBuff:0,
       class:className,position,tokens:randomInt(stream,35,100),tokensMax:100,
       advancedResourceName:RESOURCE_NAMES[randomInt(stream,0,RESOURCE_NAMES.length-1)],
       chaosMarks:0,attackCore:randomInt(stream,80,145),attackEquipment:randomInt(stream,0,18),
