@@ -130,10 +130,8 @@ def _side_bucket(parent: Any, key: str) -> str:
     value = parent[key]
     if value is None:
         return "null"
-    if value in ("ally", "enemy") if isinstance(value, str) else False:
-        return value
     if isinstance(value, str):
-        return "other_string"
+        return value if value in ("ally", "enemy") else "other_string"
     return "malformed_type"
 
 
