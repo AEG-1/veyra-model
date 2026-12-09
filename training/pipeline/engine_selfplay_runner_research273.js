@@ -195,6 +195,66 @@ function actionSetDisposition(rootActionSet) {
               : 'provider_complete_but_global_catalog_completeness_unproven');
   return { candidateSetComplete: complete, candidateSetScope: scope };
 }
+function validateR557NoLuckBranchGroup(group) {
+  const declared = group.scenarios.filter(scenario => scenario?.scenarioBranch != null);
+  if (!declared.length) return null;
+  const reject = message => {
+    const error = new Error(message);
+    error.code = 'SELFPLAY_R557_BRANCH_GROUP_INCOMPLETE';
+    throw error;
+  };
+  if (declared.length !== group.scenarios.length) {
+    reject('an R557 deterministic branch group cannot mix branched and unbranched scenarios');
+  }
+  const first = declared[0].scenarioBranch;
+  const branchCount = first?.branchCount;
+  if (!Number.isSafeInteger(branchCount) || branchCount < 2 || branchCount > 99
+      || branchCount !== group.scenarios.length) {
+    reject('R557 branchCount must equal the complete same-root scenario group size');
+  }
+  const sourceScenarioId = first.sourceScenarioId;
+  const rootSeed = first.rootSeed;
+  const protocol = first.protocol;
+  const branchIndexes = new Set();
+  const branchIds = new Set();
+  const scenarioIds = new Set();
+  let receiptBindingDigest = null;
+  for (const scenario of group.scenarios) {
+    const branch = scenario.scenarioBranch;
+    if (!branch || branch.branchCount !== branchCount
+        || branch.sourceScenarioId !== sourceScenarioId
+        || branch.rootSeed !== rootSeed || branch.protocol !== protocol
+        || !Number.isSafeInteger(branch.branchIndex)
+        || branch.branchIndex < 1 || branch.branchIndex > branchCount
+        || branchIndexes.has(branch.branchIndex) || branchIds.has(branch.branchId)
+        || scenarioIds.has(String(scenario.scenarioId))) {
+      reject('R557 branch set must contain each unique branch index exactly once');
+    }
+    const receiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    if (!receiptBindings) reject('R557 branches require verified immutable source/population receipt bindings');
+    const currentDigest = sha256(receiptBindings);
+    if (receiptBindingDigest != null && currentDigest !== receiptBindingDigest) {
+      reject('R557 branch group changed immutable source/population receipt bindings');
+    }
+    receiptBindingDigest = currentDigest;
+    branchIndexes.add(branch.branchIndex);
+    branchIds.add(branch.branchId);
+    scenarioIds.add(String(scenario.scenarioId));
+  }
+  if (branchIndexes.size !== branchCount
+      || Array.from({ length: branchCount }, (_, index) => index + 1)
+        .some(index => !branchIndexes.has(index))) {
+    reject('R557 branch group is missing one or more declared branch indexes');
+  }
+  return Object.freeze({
+    kind: 'deterministic_no_luck_branch_identity_only',
+    protocol,
+    branchCount,
+    independentStochasticReplications: false,
+    rootSeed
+  });
+}
+
 function scenarioIdentitySha256(scenario) {
   if (!scenario || typeof scenario !== 'object' || Array.isArray(scenario)) throw new TypeError('scenario is required for scenario identity');
   if (!Array.isArray(scenario.initialState) || !Array.isArray(scenario.initiativeOrder)) throw new TypeError('scenario identity requires initialState and initiativeOrder');
@@ -707,6 +767,7 @@ function generateActionValueRows({
   const outputRows = [], blocked = [];
   for (const [stateHash, group] of stateGroups) {
     try {
+      const scenarioPairing = validateR557NoLuckBranchGroup(group);
       const comparison = getCounterfactual().runCounterfactualActionComparison({
         scenarios: group.scenarios,
         legalActionsProvider,
@@ -792,6 +853,7 @@ function generateActionValueRows({
         sourceInitialStateSha256: getCounterfactual().hashJson(group.scenarios[0].initialState),
         sourceInitialStateSnapshot: structuredClone(group.scenarios[0].initialState),
         initialStateCluster: group.cluster,
+        ...(scenarioPairing ? { scenarioPairing } : {}),
         continuationPolicyId: comparison.metadata.continuationPolicy.id,
         continuationPolicyVersion: comparison.metadata.continuationPolicy.version,
         continuationPolicyConfigSha256: comparison.metadata.continuationPolicy.configSha256,
