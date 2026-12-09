@@ -144,7 +144,7 @@ class RawEmbeddedFormulaPathTests(unittest.TestCase):
     def test_all_192_named_formula_leaves_map_to_one_canonical_crosswalk_document(self):
         member_to_document, documents = read_canonical_crosswalk_members(ROOT / "docs")
         members = [FORMULA_ROOT_MEMBER, *sorted(member_to_document), *sorted(NON_SCALAR_FORMULA_MEMBERS)]
-        report = {"field_paths": [{"member": member} for member in members]}
+        report = {"field_paths": [{"member": member, "value_type_counts": {"number": 1}, "value_shape_counts": {"number_zero": 1}, "rows_present": 1, "rows_absent": 0, "value_occurrences": 1} for member in members]}
 
         result = reconcile_canonical_crosswalk_documents(report, docs_root=ROOT / "docs")
 
