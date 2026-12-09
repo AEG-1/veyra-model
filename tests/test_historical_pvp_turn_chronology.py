@@ -109,6 +109,19 @@ class TurnChronologyTests(unittest.TestCase):
             "increase": 1,
         })
 
+    def test_extreme_finite_numbers_do_not_overflow_transition_comparison(self):
+        summary = chronology.summarize_turn_chronology([
+            record(match_id="private-extreme", turn_no=10 ** 400, seconds=10 ** 400),
+            record(match_id="private-extreme", turn_no=1e308, seconds=1e308),
+        ], expected_rows=2)
+        adjacency = summary["source_row_order_adjacency"]
+        self.assertEqual(adjacency["turn_no_transition_counts"], {
+            "decrease_by_more_than_one": 1
+        })
+        self.assertEqual(adjacency["seconds_left_transition_counts"], {
+            "decrease": 1
+        })
+
     def test_absent_null_zero_false_malformed_fractional_and_nonfinite_are_distinct(self):
         rows = [
             record(match_id="m0", turn_no=0, seconds=0),
