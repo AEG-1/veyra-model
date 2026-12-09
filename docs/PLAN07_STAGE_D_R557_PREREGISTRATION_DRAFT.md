@@ -31,24 +31,24 @@ Keep the six canonical R419/R557 cells separate. Each cell has its own populatio
 
 The six-cell matrix is a scope list, not six independent root sets. Each source root projects into the cells; each projected population descendant and all no-luck branches remain attached to the same source-root cluster. Do not multiply the independent-root denominator by six or by the number of deterministic branches. The canonical R557 fixtures use no player-controlled slots.
 
-## 3. Candidate root split — requires approval and a new version
+## 3. Candidate root split — R557 v2 proposal, still draft
 
-R557 v1 is immutable and currently assigns 32 source-root clusters as 8/8/8/8. That gives only eight final-test roots, below the R419 v1 default of ten decisive evaluation clusters. This draft does **not** edit R557 v1 or recommend silently lowering the evaluator minimum to two.
+R557 v1 remains immutable at 32 source-root clusters with its original 8/8/8/8 allocation and no-argument API. Its eight-root final partition remains below the R419 v1 default of ten decisive evaluation clusters; do not use it for confirmation under that floor.
 
-**Candidate proposal for independent review:** create a new versioned seed/split manifest and producer binding using the same 32 source-root seeds, with the following allocation:
+**Current versioned candidate:** R557 v2 is implemented on feature branch `stage-d/r557-v2-root-capacity-48-20261209` and proposed for protected-main integration in [PR #468](https://github.com/AEG-1/veyra-model/pull/468). Its exact-head Engine [#48408212231](https://github.com/AEG-1/veyra-model/actions/runs/48408212231) passed repository preflight, registered source/data integrity, deterministic builds, generated-output integrity/syntax, modular smoke/equivalence and release-fail-closed. The retained R508 syntax/legacy job was skipped by path scope, not passed. Independent review remains pending; this is not yet an approved or preregistered allocation.
 
-| Role | Candidate source roots | Count | Use |
+| Role | R557 v2 source roots | Count | Use |
 |---|---|---:|---|
-| Training | `plan07-r557-root-001`–`008` | 8 | Initial candidate fitting |
-| Model selection | `plan07-r557-root-009`–`014` | 6 | Candidate/configuration selection only |
-| Calibration development | `plan07-r557-root-015`–`022` | 8 | Joined to training only after model selection freezes; cross-fit calibration/development fit |
-| Untouched final test | `plan07-r557-root-023`–`032` | 10 | One-time confirmatory evaluation after all choices and thresholds are frozen |
+| Training | `plan07-r557-v2-root-001`–`012` | 12 | Initial candidate fitting |
+| Model selection | `plan07-r557-v2-root-013`–`024` | 12 | Candidate/configuration selection only |
+| Calibration development | `plan07-r557-v2-root-025`–`036` | 12 | Joined to training only after model selection freezes; cross-fit calibration/development fit |
+| Untouched final test | `plan07-r557-v2-root-037`–`048` | 12 | One-time confirmatory evaluation after all choices and thresholds are frozen |
 
-This is a proposed remapping only. The new version must have a new manifest schema/version, split protocol, canonical digest and producer/source-receipt binding. Do not change the checked-in R557 v1 seed manifest or reuse its digest for a different partition.
+The v2 manifest has its own schema/version (`r557.2`), split protocol, config identity and producer/source/population/root-cluster/cell-receipt schemas. It pins 48 unique seed IDs/values with 12 per partition. The same 48 source-root identities are reused across all six population×mode cells; the six projections and no-luck descendants do not multiply the independent-root denominator. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged.
 
-After model-selection choices are fixed, training plus calibration provides 16 development clusters for final fitting and cross-fit calibration, above R369's ten-cluster cross-fit floor. Calibration roots are **not** an independent holdout after they join that development pool. The six model-selection roots exceed the existing two-root scenario evaluation floor, but reviewers must decide whether six roots are sufficient for the planned search breadth. The ten final-test roots preserve the R419 v1 default evaluation cluster minimum without a two-root override.
+After model-selection choices are fixed, training plus calibration provides **24 development clusters** for final fitting and cross-fit calibration. R369's deterministic fold rule gives `min(5, floor(24/5)) = 4` folds: six held-out roots per fold and an 18-root fit complement per fold. For training-only development before model-selection freeze, 12 roots give two folds, six held out and six in each fit complement. Both configurations are structurally above the ten-root cross-fit floor; actual decisive-root, row and class sufficiency remains empirical and must pass in every fold/cell. The 12 model-selection roots exceed the existing two-root scenario evaluation floor but do not establish adequate search power. The 12 final-test roots exceed the ten-root structural minimum but do not guarantee ten **decisive** final roots in every cell.
 
-If this allocation is rejected, do not generate confirmation matches from the eight-root R557 v1 final partition under the ten-root default. Review a different versioned root allocation or add independently generated source roots before continuing.
+If PR #468 is rejected or the allocation is revised, do not use its v2 receipt under a different split. Version, manifest, producer and every descendant receipt must agree exactly. Do not generate confirmation matches until this draft is reviewed and all split/label/evaluation decisions are frozen.
 
 ## 4. WPR target, decision time and denominators
 
@@ -57,7 +57,9 @@ If this allocation is rejected, do not generate confirmation matches from the ei
 - **Target:** `policy_side_win_conditional_on_non_draw`. A row is positive when the frozen policy-controlled side wins the complete terminal match, negative when the opponent-controlled side wins, and draw when the terminal result is a draw. The R273 runner maps the winner relative to the policy's current seat, including seat-swapped pairs; `ally` means policy-side win for that rollout, not a globally fixed team.
 - **Prediction time:** one forecast per distinct actual decision-state snapshot observed for the policy side, at that side's `decisionPly` before its action. R273's rollout builder deduplicates repeated snapshots by decision-state hash within that policy-side match. If a match terminates before the policy side makes a decision, it emits one explicitly marked initial-root fallback observation at `decisionPly = -1`; that fallback is not relabelled as a real decision.
 - **Label:** every decision-state observation from a match receives that match's eventual terminal result relative to the same policy seat. Multiple rows from one match are correlated forecasts, not independent matches. They remain nested under the original source-root cluster for uncertainty estimation.
-- **Perspective/features:** freeze the actual `rolloutFeatureProvider`, feature names/schema and actor-observable input boundary. The current `policy_win_features.js` labels itself as a feature-contract-only artifact and states that the current WPR was not trained on those features; it must not be represented as the active provider. The R273 runner accepts an injected `rolloutFeatureProvider`, hashes each produced feature object, but does not itself bind an explicit provider ID/version/config digest into its pair identity. Add and test that provenance binding before any preregistered run; a feature-value digest alone does not identify the code/configuration that produced it.
+- **Perspective/features:** the maintained R173 path records one `veyra_public_state_value_observation_v3` projection per actual decision for the acting policy side. The new candidate provider in `training/wpr/policy_win_features.js::buildPublicStateWinFeatures` consumes only this side-relative public projection and emits the frozen numeric schema `veyra.plan07.public_state_win_features.r557.v1`: HP/alive summaries, normalized shield/token/resource values, public damage and status-counter summaries, with known-fraction features for optional values. It excludes IDs, actor-private fields, static skill/build inventories, class/role vocabularies, effect labels, action/search outputs, turn/history/cursor values and timestamps. Missing optional data is represented by a zero placeholder only alongside an explicit known-fraction feature; it is not asserted to be zero. The existing `buildPolicyWinFeatures({allyPolicy,enemyPolicy})` remains a separate policy-delta feature contract and is not this state provider.
+  
+  R273 already binds an injected provider's explicit ID/version/config/source identity into its paired-run identity and rollout rows; the maintained learner checks identity consistency through training and evaluation. The new provider identity helper uses the module-registry source SHA supplied by the run harness and the canonical feature-config digest. This is a caller-declared identity, not independent proof that arbitrary callback code matches the declaration: the harness must resolve the source SHA from the exact registered module and preserve the full provider identity through model/calibration/evaluation receipts. The provider and focused tests are on the unmerged feature PR; no pilot run or fit has used it yet. Do not treat the feature implementation or identity binding alone as WPR validation or qualification.
 
 ### Count and publish each denominator separately
 
@@ -175,8 +177,8 @@ All descendants of one root, including population projections, seat-swapped matc
 
 | Decision | Candidate in this draft | Required disposition |
 |---|---|---|
-| Root allocation | New versioned 8/6/8/10 split, same 32 root identities | Approve, revise, or require additional independently generated roots |
-| Model-selection adequacy | Six independent roots | Approve or increase before freezing candidate search |
+| Root allocation | R557 v2 12/12/12/12, same 48 roots reused across six cells; 24 train+calibration roots after model-selection freeze | Independently review the v2 producer/split receipts; approve or revise before any matches |
+| Model-selection adequacy | 12 independent roots | Decide whether this is adequate for the planned search breadth before freezing candidate search |
 | Final-test WPR floors | 10 decisive root clusters, 100 decisive decision-state rows, both classes | Confirm interpretation and floor |
 | Bootstrap | 2,000 completed root-cluster replicates, 95% percentile intervals | Approve or choose another supported count |
 | Log-loss skill | Point > 0 and 95% lower bound > 0 as an additive calibrated WPR gate | Approve, revise, or keep diagnostic-only |
@@ -185,7 +187,7 @@ All descendants of one root, including population projections, seat-swapped matc
 | Six-cell matrix | No pooling; each cell reported separately | Define family-wise/multiplicity handling and global-axis disposition |
 | Decision-policy thresholds | Coverage 100%, illegal selections 0; numeric ranking/regret limits unset | Set numeric limits and reference evaluator(s) |
 | Integrated outcomes | Matched root comparison; positive practical improvement and no material regression | Set minimum effect size, confidence rule and non-inferiority margins |
-| Feature provider binding | Immutable ID/version/config/source binding through rollout, model, calibration and runtime; independently verify source/environment before preregistration | Implement, test and obtain source/environment attestation before pilot data generation |
+| Feature provider binding | Candidate public-state provider schema/config and module-registry source digest; R273/R408 identity binding | Independently review features/leakage and verify the run harness passes the exact registered ID/version/config/source identity before pilot data generation |
 | Terminal outcome/utility integrity | Explicit confirmed draws only; primary R173 terminal tuple agrees with independent R273 final-roster recount for every candidate × paired scenario | Verify exact implementation/tests and exact-head Engine run; unresolved, malformed or mismatched branch quarantines the whole root; do not convert unknown to 0.5 |
 | Strategic Move Elo | No ratings until source admission registry has a reviewed entry | Confirm blocked/diagnostic-only status |
 
