@@ -59,6 +59,83 @@ The analyzer verifies the pinned manifest and the `logs` / `raw` Parquet sizes, 
 
 **No new real-data co-occurrence counts are claimed in this commit.** The pre-existing 5,363 / 3,313 marginal counts remain marginal. The next protected-main aggregate receipt will determine whether the five paths actually share a formula object and how often, without assigning semantic meaning to any mask. Event identity, action/actor/target roles, trigger probability, order, mechanics support, helper activation, numeric equivalence and server meaning remain unverified.
 
+## First pinned-data same-object co-occurrence result
+
+Protected-main analysis run [#48428216233](https://github.com/AEG-1/veyra-model/actions/runs/48428216233) scanned the existing pinned corpus after #476 registered this analyzer in the one-download workflow. It reused the pinned Parquet artifact without reconversion. Aggregate-only receipt [#16346858250](https://github.com/AEG-1/veyra-model/actions/runs/48428216233/artifacts/16346858250) has schema \`veyra.historical_pvp_counter_splash_formula_cooccurrence.v1\`. Its ZIP is 3,410 bytes and SHA-256 \`2d32a8e290afeb2e40a90b85648c2317fc9f19fac5361bb97349b3b0dcf724b7\`, matching GitHub artifact metadata.
+
+The receipt binds source run \`47816824681\`, archive SHA-256 \`0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053\`, parser manifest SHA-256 \`4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72\`, logs Parquet 7,016,751 rows / 559,525,865 bytes, and raw Parquet 42,296 rows / 25,628,590 bytes.
+
+### Standalone logs
+
+One observation is one standalone \`logs\` Parquet row at \`d.details.formula\` (denominator 7,016,751).
+
+| Present fields among the five | Log rows |
+|---|---:|
+| None of the five | 7,008,075 |
+| \`balanced_damage_base\` + \`counter_multiplier\` | 5,363 |
+| \`splash_damage_base\` + \`splash_damage_input\` + \`splash_ratio\` | 3,313 |
+| Any mixed counter/splash signature | 0 |
+
+Thus the five fields do not form one five-field signature. The counter pair is present together in all 5,363 rows where either member appears; the three splash fields are present together in all 3,313 rows where any member appears. No standalone formula object contains fields from both groups.
+
+| Field | Observed value state | Rows |
+|---|---|---:|
+| \`balanced_damage_base\` | positive integer | 5,363 |
+| \`counter_multiplier\` | positive integer | 5,363 |
+| \`splash_damage_base\` | positive integer | 3,313 |
+| \`splash_damage_input\` | positive integer | 3,313 |
+| \`splash_ratio\` | positive fractional number | 3,313 |
+
+All other rows for each field are missing; there were no null, malformed, string, boolean, array or object values for these paths in this family. The formula object itself is missing in 2,954,586 rows and an object in 4,062,165; only 8,676 rows contain at least one of the five named fields.
+
+### Embedded raw events
+
+One observation is one nested \`raw.d.state.new_logs[]\` event object at \`details.formula\` (denominator 455,233 nested event objects).
+
+| Present fields among the five | Nested event objects |
+|---|---:|
+| None of the five | 454,231 |
+| \`balanced_damage_base\` + \`counter_multiplier\` | 728 |
+| \`splash_damage_base\` + \`splash_damage_input\` + \`splash_ratio\` | 274 |
+| Any mixed counter/splash signature | 0 |
+
+The two groups are again disjoint at the formula-object boundary. The counter pair appears together in all 728 nested formula objects where either member appears. The splash triplet appears together in all 274 nested formula objects where any member appears.
+
+| Field | Observed value state | Nested events |
+|---|---|---:|
+| \`balanced_damage_base\` | positive integer | 728 |
+| \`counter_multiplier\` | positive integer | 728 |
+| \`splash_damage_base\` | positive integer | 274 |
+| \`splash_damage_input\` | positive integer | 274 |
+| \`splash_ratio\` | positive fractional number | 274 |
+
+All remaining nested-event observations for each field are missing. Formula is missing in 157,711 event objects and an object in 297,522; only 1,002 event objects contain at least one of the five fields.
+
+### Raw snapshot parent counts (nonexclusive)
+
+There are 42,296 raw snapshot parents. The \`d.state.new_logs\` container is missing in 30,161 and a nonempty array in 12,135; no empty-array, null or malformed-type containers occurred.
+
+| Parent snapshot measure | Count |
+|---|---:|
+| With at least one nested formula object | 9,393 |
+| With at least one of the five named fields | 313 |
+| With the counter-pair signature in at least one nested event | 258 |
+| With the splash-triplet signature in at least one nested event | 56 |
+
+Parent signature counts are nonexclusive. One raw snapshot can contain more than one event with different formula masks. The parent-level signature receipt contains 258 counter-pair signature memberships and 56 splash-triplet memberships across 313 distinct parents with any named field: therefore one parent snapshot contains both signature types in separate nested events. **This does not mean the fields coexist in one formula object**; the event-level signatures above show zero mixed counter/splash formula objects.
+
+### Interpretation and disposition
+
+The pinned data supports this narrow structural result: a standalone formula object or embedded event formula object has either the counter pair or the splash triplet, never a mixture of the two, in the observed corpus. One raw snapshot can nevertheless contain separate nested events from both groups.
+
+This is **not** proof of:
+- Mirror Aegis or Fireball action identity, action trigger, actor/target role or event identity;
+- the meaning or arithmetic of any field, invocation of \`mirrorAegisCounter()\`, splash behavior, or numeric equivalence with helper inputs;
+- causal linkage between standalone \`logs\` rows and embedded \`raw\` events (the family denominators are separate);
+- chronology, viewer direction, ownership, server acceptance, current-client behavior or mechanics support.
+
+The helper relationships in the source/contract tests remain candidate analogues only. No runtime mechanics changed and no field is promoted to supported gameplay behavior by this receipt.
+
 ## Regression and disposition
 
 `tests/live-combat-stat-observation-r246-contract.cjs` now includes a synthetic R246 probe for all five paths. It verifies that:
