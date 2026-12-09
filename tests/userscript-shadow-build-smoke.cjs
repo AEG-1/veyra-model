@@ -146,6 +146,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
     __veyraStateFixtureJson: JSON.stringify(responsePayload),
     URL,
     URLSearchParams,
+    AbortController,
     TextEncoder,
     performance: { now: () => 1000 },
     fetch: async (url, options = {}) => {
