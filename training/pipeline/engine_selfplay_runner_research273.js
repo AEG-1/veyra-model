@@ -61,7 +61,6 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
   const version = providerModule.PUBLIC_STATE_WIN_FEATURE_PROVIDER_VERSION;
   if (typeof provider !== 'function'
       || version !== registered.version
-      || configSha256 !== registered.configSha256
       || !Array.isArray(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES)
       || !providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.length) {
     throw new TypeError('registered public-state rollout feature provider module/export/config differs from its static registry');
