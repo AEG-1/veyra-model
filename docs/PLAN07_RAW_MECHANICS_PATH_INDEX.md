@@ -71,7 +71,7 @@ The accepted [#394 raw roster-member crosswalk](PLAN07_RAW_ROSTER_MEMBER_CROSSWA
 
 ## Turns/raw match-group coverage
 
-The [turns/raw match-group coverage crosswalk](PLAN07_TURNS_RAW_MATCH_GROUP_COVERAGE.md) adds an aggregate exact-typed d.matchId grouping between the pinned turns and raw families. The protected-main scan is pending; no overlap counts are claimed here. Its categories describe which same-row player/spectator/unclassified raw context types occur within an overlapping group. This is group-level coverage only, not turn-to-snapshot row linkage, actor/viewer identity, chronology, cursor semantics or permission evidence.
+The [turns/raw match-group coverage crosswalk](PLAN07_TURNS_RAW_MATCH_GROUP_COVERAGE.md) reports exact-typed `d.matchId` group coverage between the pinned turns and raw families. Protected-main run [#48397025128](https://github.com/AEG-1/veyra-model/actions/runs/48397025128), reusing the accepted Parquet source, completed the corrected v2 viewer-context scan and uploaded [receipt #16331237600](https://github.com/AEG-1/veyra-model/actions/runs/48397025128/artifacts/16331237600): 12,028 shared groups, 18,172 raw-only groups, zero turns-only groups; the shared groups are 14 player-context-only and 12,014 spectator-context-only. Within overlap, 28 player + 24,001 spectator raw snapshots and 672 + 491,848 turns rows reconcile; raw-only groups contain 28 player + 18,239 spectator snapshots. Raw viewer context uses only the accepted same-row `d.state.viewer.is_spectator` boolean (56 false/player; 42,240 true/spectator). This remains group-level coverage only, not turn-to-snapshot row linkage, actor/viewer identity, chronology, cursor semantics or permission evidence.
 
 ## Evidence limits
 
