@@ -40,6 +40,30 @@ ALLOWED_SHAPES = frozenset((
 ))
 
 
+CANONICAL_CROSSWALK_DOCUMENTS = (
+    ("PLAN07_FORMULA_ATTACK_EXCHANGE_SUPPORT.md", "## Per-path classification", 43),
+    ("PLAN07_FORMULA_RESOLUTION_SUPPORT.md", "## Per-path support classification", 31),
+    ("PLAN07_FORMULA_DAMAGE_STAGE_OUTPUT_SUPPORT.md", "## Per-path current calculation support", 10),
+    ("PLAN07_FORMULA_ADVANCED_RETALIATION_SCORE_SUPPORT.md", "## Field-level presence", 5),
+    ("PLAN07_FORMULA_ARMOR_PENETRATION_SUPPORT.md", "## Pinned historical evidence", 6),
+    ("PLAN07_FORMULA_AUXILIARY_OBSERVATION_SUPPORT.md", "## Per-path aggregate evidence", 15),
+    ("PLAN07_FORMULA_COST_RESOURCE_COOLDOWN_SUPPORT.md", "## Per-field path evidence", 12),
+    ("PLAN07_FORMULA_COUNTER_SPLASH_SUPPORT.md", "## Field-level presence", 5),
+    ("PLAN07_FORMULA_EXCHANGE_PARTICIPANT_SUPPORT.md", "## Field-level presence", 16),
+    ("PLAN07_FORMULA_HEALING_REVIVE_SUPPORT.md", "## Per-field evidence and current consumer classification", 13),
+    ("PLAN07_FORMULA_MANA_SHIELD_INPUT_SUPPORT.md", "## Field-level presence and value shape", 3),
+    ("PLAN07_FORMULA_RETALIATION_SUPPORT.md", "## Field-level presence", 2),
+    ("PLAN07_FORMULA_SHIELD_DAMAGE_SUPPORT.md", "## Per-field evidence and consumer classification", 11),
+    ("PLAN07_FORMULA_TRUE_CRITICAL_SUPPORT.md", "## Field-level presence and value shape", 3),
+    ("PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md", "## Path-by-path inventory", 17),
+)
+EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS = 192
+NON_SCALAR_FORMULA_MEMBERS = frozenset((
+    "attack_notes[]", "defense_notes[]", "{redacted_key}",
+))
+FORMULA_ROOT_MEMBER = "<formula-root>"
+
+
 class FormulaPathCensusError(ValueError):
     """Raised when the pinned sanitized schema receipt fails its contract."""
 
@@ -104,6 +128,133 @@ def _field(entry: Any, denominator: int) -> dict[str, Any]:
         "value_occurrences": occurrences, "value_type_counts": type_counts,
         "value_shape_counts": shape_counts,
     }
+
+
+def read_canonical_crosswalk_members(
+    docs_root: Path,
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Read field-level member tables from the existing canonical documents."""
+    member_to_document: dict[str, str] = {}
+    documents: list[dict[str, Any]] = []
+    tick = chr(96)
+
+    for relative_path, heading, expected_count in CANONICAL_CROSSWALK_DOCUMENTS:
+        path = Path(docs_root) / relative_path
+        if not path.is_file():
+            raise FormulaPathCensusError("canonical formula crosswalk document is missing")
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as error:
+            raise FormulaPathCensusError("canonical formula crosswalk document cannot be read") from error
+
+        heading_index = next((i for i, line in enumerate(lines) if line.strip() == heading), None)
+        if heading_index is None:
+            raise FormulaPathCensusError("canonical formula crosswalk section heading is missing")
+
+        section_lines = []
+        for line in lines[heading_index + 1:]:
+            if line.startswith("## "):
+                break
+            section_lines.append(line)
+
+        field_members: list[str] = []
+        index = 0
+        while index < len(section_lines):
+            if not section_lines[index].lstrip().startswith("|"):
+                index += 1
+                continue
+            table_lines = []
+            while index < len(section_lines) and section_lines[index].lstrip().startswith("|"):
+                table_lines.append(section_lines[index])
+                index += 1
+
+            candidate_members = []
+            for table_line in table_lines:
+                first_cell = table_line.strip().strip("|").split("|", 1)[0].strip()
+                match = re.fullmatch(tick + r"([A-Za-z0-9_.]+)" + tick, first_cell)
+                if match:
+                    candidate_members.append(match.group(1).rsplit(".", 1)[-1])
+            if candidate_members:
+                field_members = candidate_members
+                break
+
+        if len(field_members) != expected_count or len(set(field_members)) != expected_count:
+            raise FormulaPathCensusError(
+                "canonical formula crosswalk field count or uniqueness differs from its pinned section"
+            )
+        document_path = "docs/" + relative_path
+        for member in field_members:
+            if member in member_to_document:
+                raise FormulaPathCensusError(
+                    "named formula path appears in multiple canonical crosswalk documents"
+                )
+            member_to_document[member] = document_path
+        documents.append({
+            "path": document_path,
+            "named_scalar_path_count": len(field_members),
+        })
+
+    if sum(item["named_scalar_path_count"] for item in documents) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
+        raise FormulaPathCensusError("canonical formula crosswalk document counts do not total 192")
+    if len(member_to_document) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
+        raise FormulaPathCensusError("canonical formula crosswalk union does not contain 192 unique named paths")
+    return member_to_document, documents
+
+
+def reconcile_canonical_crosswalk_documents(
+    report: dict[str, Any],
+    *,
+    docs_root: Path,
+) -> dict[str, Any]:
+    """Require exact one-to-one documentation coverage for named raw formula leaves."""
+    if not isinstance(report, dict) or not isinstance(report.get("field_paths"), list):
+        raise FormulaPathCensusError("raw formula path report is missing its field inventory")
+    field_paths = report["field_paths"]
+    members = [item.get("member") for item in field_paths if isinstance(item, dict)]
+    if len(members) != len(field_paths) or any(not isinstance(member, str) for member in members):
+        raise FormulaPathCensusError("raw formula path member inventory is malformed")
+    if len(set(members)) != len(members):
+        raise FormulaPathCensusError("raw formula path member inventory contains duplicates")
+    if members.count(FORMULA_ROOT_MEMBER) != 1:
+        raise FormulaPathCensusError("raw formula path inventory must contain one formula root")
+
+    marker_counts = {marker: members.count(marker) for marker in NON_SCALAR_FORMULA_MEMBERS}
+    if any(count != 1 for count in marker_counts.values()):
+        raise FormulaPathCensusError(
+            "raw formula path inventory must contain both array markers and one redacted dynamic marker exactly once"
+        )
+
+    named_members = set(members) - NON_SCALAR_FORMULA_MEMBERS - {FORMULA_ROOT_MEMBER}
+    if len(named_members) != EXPECTED_NAMED_SCALAR_CROSSWALK_FIELDS:
+        raise FormulaPathCensusError("raw formula path inventory does not contain exactly 192 named scalar leaves")
+
+    member_to_document, documents = read_canonical_crosswalk_members(docs_root)
+    if set(member_to_document) != named_members:
+        raise FormulaPathCensusError(
+            "raw named formula leaves do not match the canonical document crosswalk union"
+        )
+
+    for item in field_paths:
+        item["canonical_crosswalk_document"] = member_to_document.get(item["member"])
+
+    reconciliation = {
+        "status": "verified",
+        "named_scalar_path_count": len(named_members),
+        "named_scalar_paths_crosswalked": len(member_to_document),
+        "missing_named_scalar_paths": 0,
+        "unexpected_document_paths": 0,
+        "duplicate_document_memberships": 0,
+        "document_count": len(documents),
+        "documents": documents,
+        "non_scalar_members_excluded_from_named_denominator": {
+            "array_item_markers": 2,
+            "redacted_dynamic_member_markers": 1,
+            "formula_object_roots": 1,
+        },
+        "membership_is_semantic_or_formula_parity_evidence": False,
+    }
+    report["canonical_crosswalk_reconciliation"] = reconciliation
+    return reconciliation
 
 
 def build_report(receipt: dict[str, Any], *, verify_pinned: bool = True) -> dict[str, Any]:
@@ -254,6 +405,25 @@ def render_markdown(report: dict[str, Any]) -> str:
         types = ", ".join(f"{k}={v:,}" for k, v in item["value_type_counts"].items())
         shapes = ", ".join(f"{k}={v:,}" for k, v in item["value_shape_counts"].items())
         lines.append(f"| {tick}{item['member'].replace('|', chr(92) + '|')}{tick} | {item['rows_present']:,} | {item['rows_absent']:,} | {item['value_occurrences']:,} | {types} | {shapes} |")
+    crosswalk = report.get("canonical_crosswalk_reconciliation")
+    if crosswalk:
+        lines += [
+            "",
+            "## Canonical per-path documentation reconciliation",
+            "",
+            f"The raw receipt contains **{crosswalk['named_scalar_path_count']} named scalar formula leaves**. The existing **{crosswalk['document_count']}** path-level documents cover all {crosswalk['named_scalar_paths_crosswalked']} leaves exactly once; missing, unexpected and duplicate memberships are all zero.",
+            "",
+            "| Existing canonical crosswalk document | Named scalar paths |",
+            "|---|---:|",
+        ]
+        for document in crosswalk["documents"]:
+            lines.append(f"| {tick}{document['path']}{tick} | {document['named_scalar_path_count']} |")
+        lines += [
+            "",
+            "The formula object root, two array-item markers, and one redacted dynamic-member marker are excluded from the 192-leaf scalar denominator.",
+            "",
+            "This is documentation-membership verification only. It does not infer field meaning, event co-occurrence, actor ownership, formula parity, current support, or server behavior.",
+        ]
     lines += [
         "", "## Interpretation limits", "",
         *[f"- {value}" for value in report["limitations"]], "",
@@ -276,6 +446,7 @@ def main() -> int:
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise FormulaPathCensusError("input receipt is not valid UTF-8 JSON") from error
     report = build_report(receipt)
+    reconcile_canonical_crosswalk_documents(report, docs_root=Path(__file__).resolve().parents[2] / "docs")
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.markdown.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
