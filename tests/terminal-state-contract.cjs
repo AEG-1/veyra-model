@@ -134,11 +134,10 @@ assertUnknownOutcome({ ...capturedWinner, outcomeKnown: false });
 // The explicit captured-end flag is an exact boolean, not truthiness. When it
 // is not literal true, validated combatant elimination remains authoritative.
 const truthyFlagOnly = evaluateTerminalState({
-  combatants: allyElimination.aliveBySide
-    ? [
-      { side: 'ally', alive: false, hp: 0 },
-      { side: 'enemy', alive: true, hp: 1 }
-    ] : [],
+  combatants: [
+    { side: 'ally', alive: false, hp: 0 },
+    { side: 'enemy', alive: true, hp: 1 }
+  ],
   matchEnded: 1,
   winnerSide: 'ally'
 });
