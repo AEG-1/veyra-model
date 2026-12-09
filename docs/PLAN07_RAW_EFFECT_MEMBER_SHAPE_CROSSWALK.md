@@ -38,6 +38,27 @@ All row counts use **42,296 raw snapshot rows**. “Rows present” means at lea
 
 These are independent per-side marginals, pooled over all roster slots. They do not identify unique players/units, prove same-unit member co-occurrence, or join a historical effect to an event or actor.
 
+## Follow-up same-object census — fifth field-name reconciliation
+
+The protected-main scan [#48397025128](https://github.com/AEG-1/veyra-model/actions/runs/48397025128) uploaded same-object receipt [16332380581](https://github.com/AEG-1/veyra-model/actions/runs/48397025128/artifacts/16332380581), reusing the exact pinned raw Parquet file from [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681) (42,296 snapshots; raw file SHA-256 `766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c`).
+
+The analyzer counts signatures within each actual effect object. Across 70,776 objects (34,953 ally and 35,823 enemy), it found exactly six signatures. In all six:
+- `key`, `kind`, and `label` are nonempty strings;
+- `turns` is a positive or zero number;
+- `value` is a present empty or nonempty string;
+- `unmodeled_member_count_bucket` is `zero`.
+
+The side-specific `value` counts reconcile to the older redacted path marginals:
+| Side | Empty-string `value` | Nonempty-string `value` | Total objects |
+|---|---:|---:|---:|
+| ally | 1,774 | 33,179 | 34,953 |
+| enemy | 1,637 | 34,186 | 35,823 |
+| **Total** | **3,411** | **67,365** | **70,776** |
+
+This establishes the fifth field **name** as `value` within the fixed five-field observed object shape and explains the older path-only `{redacted_key}` path. It does not reveal any raw value string. The values are strings throughout this corpus, including empty strings; this is not evidence of a numeric modifier, magnitude, percentage, stack count, duration, owner, applier, recipient, expiry or clock. The earlier field-path receipt remains a marginal path inventory; the separate object census supplies the same-object co-occurrence and fixed-key count.
+
+The Engine boundary in [PR #455](https://github.com/AEG-1/veyra-model/pull/455) therefore remains unchanged: page effects stay diagnostic-only and are not forwarded to simulator-owned native `unit.effects`.
+
 ## Reconciliation to current R244
 
 Merged [PR #386](https://github.com/AEG-1/veyra-model/pull/386) adds `effectMemberFieldObservations` on the R244 current-client normalized roster. Its fixed `EFFECT_SOURCE_FIELDS` allowlist is `key`, `kind`, `label`, `turns`, and `value`. For each element in a nonempty effects array, the adapter records source-shape labels and an `unmodeledMemberCount`; it does not publish unknown member names or values.
@@ -48,7 +69,7 @@ The adapter shape labels distinguish absent/undefined/null, whitespace-trimmed e
 |---|---|---|
 | `key`, `kind`, `label` are nonempty strings across all 34,953 ally and 35,823 enemy effect-object occurrences in the receipt | Same three names are fixed observation fields; normalized display strings are separate | Field-name/type-shape correspondence only |
 | `turns` is numeric for all counted objects; explicit zero occurs on both sides | Same name is observed with source-state labels; normalized adapter accepts finite values `>= 0` | Type/shape compatibility only; no unit/clock/owner/expiry meaning established |
-| An additional member appears only as `{redacted_key}` and has string empty/nonempty shapes | R244 has a known `value` field and aggregates other members by count | **Unmapped.** The redacted path is not evidence that the member is named `value` |
+| The fifth historical member path was redacted in the path-only receipt; a separate same-object census finds exactly the five fixed fields and zero other member keys | R244 allowlists `key`, `kind`, `label`, `turns`, and `value` for source-shape observation | **Field-name reconciliation only:** the redacted fifth path is `value` by the same-object fixed-field census; no value semantics are established |
 | The historical named member paths show string/string/string/number distributions | R244 tests also exercise null, undefined, boolean, array, object and malformed member shapes | Those extra states are current fixture coverage, not observed historical states in these paths |
 
 The historical nested occurrence count for each child path equals the corresponding effect-object count. This is consistent with those paths being observed at each nested occurrence in the receipt, but the aggregate does not disclose per-object bodies or preserve cross-field co-occurrence keys. The separate R244 fixture is proof of the adapter's diagnostic behavior, not a historical schema join.
@@ -57,7 +78,7 @@ The historical nested occurrence count for each child path equals the correspond
 
 ## Interpretation limits and next work
 
-- `effects[].{redacted_key}` is **not** mapped to `effects[].value`; its original name is unavailable.
+- The older path-only receipt redacted its fifth field name. The subsequent same-object census reconciles that field to `value` by elimination from the exact five-field object shape; this is a field-name observation only, not a semantic interpretation.
 - Path row absence is a snapshot-level denominator, not a missing/null count inside each effect object. The historical source receipt cannot provide that per-member state breakdown.
 - Observed `key/kind/label/turns` fields do not establish canonical effect identity, applier, recipient, owner, stack policy, lifecycle, expiry boundary, action phase or clock.
 - Equal nested counts do not establish actor ownership, event joins, or equivalence with similarly named log-family `d.details.formula.*` paths.
