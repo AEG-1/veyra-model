@@ -135,6 +135,40 @@ assert.equal(flatState.ndcgAtK, null);
 assert.equal(flatState.normalizedRegret, null);
 assert.equal(report.absoluteRegretSampleCount, 3);
 
+// Evaluation roots must map to one bootstrap cluster, while multiple distinct roots
+// may legitimately share a source-defined cluster.
+const actionMultipleRootsInOneCluster = [
+  makeRow('action-evaluation-shared-root-cluster', { decisionStateId: 'source-root-a' }),
+  makeRow('action-evaluation-shared-root-cluster', { decisionStateId: 'source-root-b' }),
+  makeRow('action-evaluation-separate-root-cluster', { decisionStateId: 'source-root-c' })
+];
+const secondActionSourceRoot = { syntheticRoot: 'distinct-source-root-in-shared-cluster' };
+actionMultipleRootsInOneCluster[1].sourceInitialStateSnapshot = secondActionSourceRoot;
+actionMultipleRootsInOneCluster[1].sourceInitialStateSha256 = Learning.digest(secondActionSourceRoot);
+assert.equal(Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], rows: actionMultipleRootsInOneCluster
+}).rowsEvaluated, 3);
+
+const aliasedActionEvaluationRows = [
+  makeRow('action-evaluation-alias-cluster-a', { decisionStateId: 'source-root-a' }),
+  makeRow('action-evaluation-alias-cluster-b', { decisionStateId: 'source-root-b' })
+];
+aliasedActionEvaluationRows[1].sourceInitialStateSnapshot = aliasedActionEvaluationRows[0].sourceInitialStateSnapshot;
+aliasedActionEvaluationRows[1].sourceInitialStateSha256 = aliasedActionEvaluationRows[0].sourceInitialStateSha256;
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], rows: aliasedActionEvaluationRows
+}), error => error && error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
+'the same source root cannot inflate action evaluation bootstrap clusters');
+
+const malformedActionEvaluationRows = [
+  makeRow('action-evaluation-malformed-cluster-a'),
+  makeRow('action-evaluation-malformed-cluster-b')
+];
+malformedActionEvaluationRows[0].sourceInitialStateSha256 = 'not-a-sha256';
+assert.throws(() => Learning.evaluateActionPolicy({
+  model, featureNames: ['score'], rows: malformedActionEvaluationRows
+}), /sourceInitialStateSha256 must bind the action row/);
+
 // Multiple decision states from one source root are one independent resampling
 // unit. The bootstrap must keep all those states together and remain repeatable.
 const clusteredActionRows = [
@@ -617,6 +651,33 @@ const syntheticWprEvaluation = Learning.evaluateWpr({
   model: syntheticWprModel,
   rollouts: syntheticWprEvaluationRows
 });
+const wprMultipleRootsInOneCluster = makeWprRollouts('wpr-evaluation-shared-root-cluster', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+const secondWprSourceRoot = { syntheticRoot: 'distinct-source-root-in-shared-wpr-cluster' };
+wprMultipleRootsInOneCluster[1].initialStateSnapshot = secondWprSourceRoot;
+wprMultipleRootsInOneCluster[1].initialStateSha256 = Learning.digest(secondWprSourceRoot);
+assert.equal(Learning.evaluateWpr({
+  model: syntheticWprModel, rollouts: wprMultipleRootsInOneCluster
+}).initialStateClusterCount, 2);
+
+const aliasedWprEvaluationRows = makeWprRollouts('wpr-evaluation-alias-cluster', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+aliasedWprEvaluationRows[5].initialStateSnapshot = aliasedWprEvaluationRows[0].initialStateSnapshot;
+aliasedWprEvaluationRows[5].initialStateSha256 = aliasedWprEvaluationRows[0].initialStateSha256;
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel, rollouts: aliasedWprEvaluationRows
+}), error => error && error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
+'the same source root cannot inflate WPR evaluation bootstrap clusters');
+
+const malformedWprEvaluationRows = makeWprRollouts('wpr-evaluation-malformed-root', [
+  'ally','enemy','draw','ally','enemy', 'draw','ally','enemy','draw','draw'
+], 5);
+malformedWprEvaluationRows[0].initialStateSha256 = 'not-a-sha256';
+assert.throws(() => Learning.evaluateWpr({
+  model: syntheticWprModel, rollouts: malformedWprEvaluationRows
+}), /initialStateSha256 must bind the rollout/);
 assert.throws(() => Learning.evaluateWpr({
   model: syntheticWprModel,
   rollouts: makeWprRollouts('wpr-evaluation-provider-mismatch', [

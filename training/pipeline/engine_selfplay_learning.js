@@ -472,6 +472,7 @@ function evaluateActionPolicy({
   const trainingClusters = new Set(model.trainingInitialStateClusters);
   const trainingRootHashes = new Set(model.trainingInitialStateHashes);
   const evaluationClusters = new Set(), evaluationStateHashes = new Set();
+  const evaluationRootClusterByHash = new Map();
   const candidateSetScopeCounts = {}, candidateCounts = [];
   let incompleteCandidateSetStateCount = 0;
   const globalOptimalEvaluationClusters = new Set();
@@ -483,6 +484,13 @@ function evaluateActionPolicy({
     if (trainingRootHashes.has(row.sourceInitialStateSha256.toLowerCase())) {
       fail('evaluation initial state overlaps action-value training data: ' + row.sourceInitialStateSha256, 'SELFPLAY_EVALUATION_LEAKAGE');
     }
+    const sourceRootHash = row.sourceInitialStateSha256.toLowerCase();
+    if (evaluationRootClusterByHash.has(sourceRootHash)
+        && evaluationRootClusterByHash.get(sourceRootHash) !== row.initialStateCluster) {
+      fail('the same source initial state cannot be represented by multiple action evaluation clusters',
+        'SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
+    }
+    evaluationRootClusterByHash.set(sourceRootHash, row.initialStateCluster);
     if (row.simulatorVersion !== model.simulatorVersion) fail('action evaluation simulator version differs from training');
     if (row.continuationPolicyVersion !== model.policyVersion || row.continuationPolicyId !== model.continuationPolicyId
         || row.continuationPolicyConfigSha256 !== model.continuationPolicyConfigSha256) {
@@ -862,6 +870,7 @@ function evaluateWpr({model,rollouts}) {
   if(typeof model?.policyId!=='string'||!model.policyId||!/^[a-f0-9]{64}$/i.test(model.policyConfigSha256||''))fail('WPR model must be bound to a policy id/version/config');
   if(!Array.isArray(rollouts)||!rollouts.length)fail('independent WPR evaluation rollouts are required');
   const trainingClusters=new Set(model.trainingInitialStateClusters),trainingRootHashes=new Set(model.trainingInitialStateHashes),evaluationClusters=new Set();
+  const evaluationRootClusterByHash = new Map();
   for(const r of rollouts){
     validateRollout(r);
     if(r.policyVersion!==model.policyVersion)fail('evaluation policy version mismatch');
@@ -878,6 +887,13 @@ function evaluateWpr({model,rollouts}) {
     }
     if(trainingClusters.has(r.initialStateCluster))fail(`WPR evaluation cluster overlaps training data: ${r.initialStateCluster}`,'SELFPLAY_EVALUATION_LEAKAGE');
     if(trainingRootHashes.has(r.initialStateSha256.toLowerCase()))fail(`WPR evaluation initial state overlaps training data: ${r.initialStateSha256}`,'SELFPLAY_EVALUATION_LEAKAGE');
+    const sourceRootHash = r.initialStateSha256.toLowerCase();
+    if (evaluationRootClusterByHash.has(sourceRootHash)
+        && evaluationRootClusterByHash.get(sourceRootHash) !== r.initialStateCluster) {
+      fail('the same source initial state cannot be represented by multiple WPR evaluation clusters',
+        'SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
+    }
+    evaluationRootClusterByHash.set(sourceRootHash, r.initialStateCluster);
     evaluationClusters.add(r.initialStateCluster);
   }
   if(evaluationClusters.size<2)fail('WPR evaluation requires at least two independent initial-state clusters');
