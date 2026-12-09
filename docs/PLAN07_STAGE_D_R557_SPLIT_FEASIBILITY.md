@@ -61,6 +61,42 @@ WPR prediction/calibration, decision-policy quality, Strategic Move Elo, and int
 
 The historical #272 cohort remains excluded because shared-root ancestry is unverified. R557 outputs are deterministic simulator evidence, not observed-game, release, or production qualification.
 
+## Proposed v2 candidate split geometry — draft only
+
+The merged preregistration draft proposes a separate 8/6/8/10 role allocation over the **same 32 existing R557 v1 source roots**. This testable projection is deliberately not written into `data/plan07_simulator_root_seed_manifest_r557.json`:
+
+| Existing root IDs | Candidate role | Root clusters |
+|---|---|---:|
+| 001–008 | training | 8 |
+| 009–014 | model_selection | 6 |
+| 015–022 | calibration | 8 |
+| 023–032 | final_test | 10 |
+| **Total** |  | **32** |
+
+The registered feasibility test now verifies that every existing seed ID is assigned exactly once, that all 32 producer-reproducible root clusters remain distinct, and that the original v1 8/8/8/8 manifest is unchanged. The candidate role map is emitted as a distinct `draftCandidateSplit` section with disposition `DRAFT_NOT_PREREGISTERED`; it is not a manifest, frozen allocation or approval.
+
+### R369 fold geometry for the candidate development pool
+
+After model-selection choices are frozen, the candidate combines the eight training roots and eight calibration roots into a 16-root final development-fit/cross-fit pool. The test reproduces R369's maintained deterministic ordering (root clusters sorted by `Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })`) and round-robin assignment. The structural geometry is:
+
+| R369 fold | Held-out roots | Complementary fit roots | Fit-root count vs five-root minimum |
+|---|---:|---:|---|
+| 1 | 6 | 10 | structurally above |
+| 2 | 5 | 11 | structurally above |
+| 3 | 5 | 11 | structurally above |
+
+This confirms the 16-root pool produces three folds and that each fit complement has enough *total allocated roots* to make the maintained five-decisive-root requirement possible. It does **not** show that any complement actually contains five roots with decisive rows, 20 non-draw outcomes or both classes. Those facts cannot be known without generating rollouts, and remain `not_assessed_no_rollouts_generated`. The combined OOF requirement (at least 20 non-draw rows and both classes) also remains unassessed. A deficient fold is not to be repaired by moving roots or changing the fold assignment after observing outcomes.
+
+### Structural floors are not pilot evidence
+
+- Eight training roots alone remain below R369's ten-root cross-fit minimum; training plus calibration has 16 roots and meets that aggregate root-count floor.
+- Six model-selection roots exceed R369's two-root scenario-admission floor, but whether six roots are adequate for model/configuration selection is an open protocol decision.
+- Calibration is development-fit data only after model-selection choices are frozen. Once it joins training, it is not an independent calibration holdout or external validation set.
+- Ten candidate final-test roots meet R419's default *root-count allocation* of ten. They do not prove that ten roots will contribute decisive evaluation rows in any cell, nor satisfy the 100 decisive-row, both-class or 200 completed-bootstrap requirements. Those outcome and class counts remain null/not generated.
+- All six population/match-mode cells remain separate. No cell outcomes, metrics, model fits, calibration fits, match generation, final-test access or qualification decisions were performed.
+
+The proposal may proceed to independent protocol review, but remains **unapproved and not preregistered** until root roles, model-selection adequacy, evaluator floors, all per-cell thresholds/metrics, multiplicity and identity receipts are explicitly frozen and independently approved. If the ten-root final evaluation allocation is later changed, create a new versioned manifest; never rewrite R557 v1.
+
 ## Review required before preregistration
 
 The Tech Lead and independent reviewers must agree on:
