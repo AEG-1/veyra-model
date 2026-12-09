@@ -36,6 +36,19 @@ The maintained Engine self-play learner predicts **the win probability for the p
 
 This documents the current learner contract, not a Plan 07 pilot protocol or qualification result. An unconditional win-probability target or three-class win/draw/loss model requires a separately specified prediction target, model and evaluation contract. Draw exclusion does not authorize treating draws as losses or silently dropping their denominator.
 
+## Historical PvP WPR readiness — excluded from fitting
+
+The existing pinned historical cohort was re-audited on protected main in run [#48397025128](https://github.com/AEG-1/veyra-model/actions/runs/48397025128), reusing the verified Parquet source [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681) without reconversion. The aggregate WPR readiness receipt is [artifact 16333192262](https://github.com/AEG-1/veyra-model/actions/runs/48397025128/artifacts/16333192262).
+
+Its disposition remains **`not_fit_shared_root_ancestry_unverified`**; qualification is **`not_assessed`**. Specifically:
+
+- The raw family has 42,296 snapshots: 56 player-perspective and 42,240 spectator-perspective. The candidate preterminal feature condition is explicitly spectator perspective plus `match.ended === false`; the 12,082 preterminal feature/label matches therefore do not supply controlled-actor decision-time state. 95 of those matches lack candidate turn-actor identity.
+- The prediction target is described as same-match terminal side, but prediction time and forecast horizon are `not_established`; there is no source-supported snapshot ordering. The audit did not use timestamps or turn numbers as prediction time.
+- Match-summary `result/winner` to raw `winner_side` semantic mapping is `not_established`.
+- No source-supported shared-root/ancestry key is validated. `matches.d.sessionId` has only three distinct candidate values and is not validated as a root key. The actor-component candidate grouping yields six components, with the largest holding 99.9249% of eligible matches; the four-way development/model-selection/calibration/untouched split is not feasible.
+
+No historical WPR fit, calibration, holdout evaluation or qualification is authorized by this receipt. Keep the historical cohort excluded unless new source evidence establishes a valid prediction-time/label contract and independent shared-root ancestry. This does not block the separate simulator-native Stage D path: its roots and splits must be bound to the maintained Engine root producer and evaluated under the Plan 07 pilot protocol.
+
 ## Evaluation rules
 
 1. State exact scope, denominator and baseline.
