@@ -511,8 +511,8 @@
       "id": "training/pipeline/engine_selfplay_learning.js",
       "oldId": "src/engine_selfplay_learning.js",
       "type": "js",
-      "bytes": 52693,
-      "sha256": "3d4c3a91139ae9a47f484399290bfa9621ac06aad54c78b5e1a3b7b6176607cd"
+      "bytes": 64495,
+      "sha256": "ff9482ef1150a851fe823a5724870404bc39f3305634d273e1424e04a6193e66"
     },
     {
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
