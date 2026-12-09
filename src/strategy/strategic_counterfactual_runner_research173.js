@@ -2392,6 +2392,29 @@ function selectPerspectiveAction({ arm, roster, actorId, legalActions, scenario,
   }).chosenAction;
 }
 
+function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
+  const reject = () => {
+    const error = new Error(`branch ${branchId || 'unknown'} reached a terminal state with an unknown or contradictory outcome`);
+    error.code = 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN';
+    error.actionCount = actionCount ?? null;
+    error.terminalReason = terminal?.reason || null;
+    error.aliveBySide = terminal?.aliveBySide || null;
+    throw error;
+  };
+  if (!terminal || terminal.terminal !== true || terminal.outcomeKnown !== true) return reject();
+  if (terminal.draw === true) {
+    if (terminal.winnerSide != null) return reject();
+    return { winnerSide: 'draw', draw: true, outcomeKnown: true, reason: terminal.reason || null };
+  }
+  if (!['ally', 'enemy'].includes(terminal.winnerSide) || terminal.draw === null) return reject();
+  return {
+    winnerSide: terminal.winnerSide,
+    draw: false,
+    outcomeKnown: true,
+    reason: terminal.reason || null
+  };
+}
+
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
@@ -2489,26 +2512,17 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     error.actionCount = actionCount;
     throw error;
   }
-  // A terminal predicate can report simultaneous elimination with no known
-  // winner. That is unresolved, not a confirmed draw. Never turn a null
-  // winner into utility 0.5 unless the terminal predicate explicitly confirms
-  // a draw.
-  if (terminal.outcomeKnown !== true
-      || (terminal.winnerSide == null && terminal.draw !== true)
-      || (terminal.draw === true && terminal.winnerSide != null)) {
-    const error = new Error(`branch ${branchId} reached a terminal state with an unknown or contradictory outcome`);
-    error.code = 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN';
-    error.actionCount = actionCount;
-    error.terminalReason = terminal.reason || null;
-    error.aliveBySide = terminal.aliveBySide || null;
-    throw error;
-  }
+  // Simultaneous elimination is not a confirmed draw. The shared outcome
+  // resolver accepts only a known winner or an explicitly confirmed draw.
+  const terminalOutcome = resolveKnownTerminalOutcome(terminal, { branchId, actionCount });
   const terminalEventId = `${branchId}:terminal`;
   traceEvents.push({
     eventId: terminalEventId,
     type: 'terminal',
     reason: terminal.reason,
-    winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide,
+    winnerSide: terminalOutcome.winnerSide,
+    draw: terminalOutcome.draw,
+    outcomeKnown: terminalOutcome.outcomeKnown,
     actionCount,
     finalStateHash: hashJson(roster)
   });
@@ -2532,7 +2546,9 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     outcomeSource: 'counterfactual_simulation', simulationVersion: SIMULATION_VERSION,
     branchTraceComplete: true,
     branchCompletedAtMs: scenario.scenarioStartedAtMs + actionCount,
-    winnerSide: terminal.winnerSide == null ? 'draw' : terminal.winnerSide
+    winnerSide: terminalOutcome.winnerSide,
+    draw: terminalOutcome.draw,
+    outcomeKnown: terminalOutcome.outcomeKnown
   };
   return { row, trace: { branchId, scenarioId: scenario.scenarioId, policyArm: arm,
     initialState: clone(scenario.initialState), initialShieldLedgers: shieldRosterSnapshot(scenario.initialState),
@@ -3060,11 +3076,11 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
-      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; this is a realized terminal outcome for each supplied scenario, not a calibrated probability; unresolved simultaneous elimination is rejected, not scored as draw',
+      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; this elimination-only self-play runner emits known single-side wins/losses; simultaneous elimination is outcomeKnown=false and rejected; no confirmed-draw path is emitted by this runner',
       terminalUtilityEvaluator: {
         id: 'r173-terminal-predicate-winner-map',
         version: '1',
-        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping'
+        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping; branch runner scope is single-side elimination only'
       },
       scope: 'all root actions emitted by the caller-certified R173-compatible legal-action provider; each root action is forced once and all branches share the declared continuation and opponent policies',
       qualification: {
@@ -3309,6 +3325,7 @@ module.exports = {
   validateRosterOwnerQueueOwnership,
   runEngineSelfPlayMatch,
   validateScenario,
+  resolveKnownTerminalOutcome,
   buildActorObservableSelectorInput
 };
 
