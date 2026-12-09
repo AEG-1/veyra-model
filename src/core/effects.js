@@ -2740,8 +2740,34 @@ function reviveUnit(target, options = {}) {
   return { revived: target.alive, hpAdded: target.hp, shieldAdded: target.shield,
     hpRate, shieldRate, shieldDurationFullTurns: 1, expiryClock: 'recipient_owner_turn', source };
 }
-function applyCritCurse(target, { chancePenalty = 0.30, damagePenalty = 0.60, turns = 1, source = 'Varkhoryn' } = {}) {
-  if (!(chancePenalty >= 0 && chancePenalty <= 1) || !(damagePenalty >= 0) || !Number.isInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
+function readOwnCriticalCursePenalty(options, key, fallback, maximum = null) {
+  const descriptor = Object.getOwnPropertyDescriptor(options, key);
+  if (!descriptor) {
+    if (key in options) throw new TypeError('Invalid critical curse');
+    return fallback;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw new TypeError('Invalid critical curse');
+  }
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0
+      || (maximum !== null && value > maximum)) {
+    throw new TypeError('Invalid critical curse');
+  }
+  return value;
+}
+
+function applyCritCurse(target, options = {}) {
+  if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
+    throw new TypeError('Invalid critical curse');
+  }
+  // Validate both penalties as own data properties before any modifier is applied.
+  // Inherited, accessor and coercible values cannot reach the mutation path.
+  const chancePenalty = readOwnCriticalCursePenalty(options, 'chancePenalty', 0.30, 1);
+  const damagePenalty = readOwnCriticalCursePenalty(options, 'damagePenalty', 0.60);
+  const turns = options.turns === undefined ? 1 : options.turns;
+  const source = options.source === undefined ? 'Varkhoryn' : options.source;
+  if (!Number.isInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
   applyTimedModifier(target, 'crit_chance_add', -chancePenalty, turns, source);
   applyTimedModifier(target, 'crit_damage_add', -damagePenalty, turns, source);
   return { applied: true, chancePenalty, damagePenalty, turns, source };
