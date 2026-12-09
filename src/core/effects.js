@@ -361,8 +361,28 @@ function validateAegisProtectionState(recipient) {
   return recipient.aegisProtections;
 }
 
+function readOwnAegisProtectionOption(options) {
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Aegis protection options must be a record');
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(options, 'sacredOathExtended');
+  if (!descriptor) {
+    if ('sacredOathExtended' in options) {
+      throw new TypeError('sacredOathExtended must be an own boolean data property');
+    }
+    return false;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || typeof descriptor.value !== 'boolean') {
+    throw new TypeError('sacredOathExtended must be an own boolean data property');
+  }
+  return descriptor.value;
+}
+
 /** Apply or refresh exactly one protector→recipient relation. */
-function applyAegisProtection(recipient, protector, { sacredOathExtended = false } = {}) {
+function applyAegisProtection(recipient, protector, options = {}) {
+  // Resolve configuration without invoking inherited/accessor option values.
+  const sacredOathExtended = readOwnAegisProtectionOption(options);
   assertRealCombatantTarget(recipient, 'Aegis recipient');
   assertRealCombatantTarget(protector, 'Aegis protector');
   if (!recipient || !protector || recipient.id == null || protector.id == null
