@@ -752,8 +752,15 @@ function generateActionValueRows({
   requireText(actorObservablePolicyVersion, 'actorObservablePolicyVersion');
   requireDigest(actorObservablePolicyConfigHash, 'actorObservablePolicyConfigHash');
   const baselineDescriptors = validateDecisionBaselinePolicies(decisionBaselinePolicies);
+  const rootReceiptBindingsByScenarioId = new Map();
   const stateGroups = new Map();
   for (const scenario of scenarios) {
+    // R557 descendants must pass the pinned producer verifier before entering
+    // the paired action oracle. Non-R557 diagnostic scenarios remain supported.
+    const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    if (rootReceiptBindings) {
+      rootReceiptBindingsByScenarioId.set(String(scenario.scenarioId), rootReceiptBindings);
+    }
     const stateHash = getCounterfactual().hashJson(scenario.initialState);
     const cluster = requireText(scenario.initialStateCluster, `scenario ${scenario.scenarioId}.initialStateCluster`);
     if (!stateGroups.has(stateHash)) stateGroups.set(stateHash, { cluster, scenarios: [] });
@@ -866,7 +873,8 @@ function generateActionValueRows({
           syntheticOnly: scenario.syntheticOnly === true,
           sourceEvidenceRef: scenario.syntheticOnly ? null : scenario.sourceEvidenceRef,
           sourceEvidenceSha256: scenario.syntheticOnly ? null : String(scenario.sourceEvidenceSha256).toLowerCase(),
-          initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef
+          initialStateEvidenceRef: scenario.syntheticOnly ? null : scenario.initialStateEvidenceRef,
+          rootReceiptBindings: rootReceiptBindingsByScenarioId.get(String(scenario.scenarioId)) || null
         })),
         actions
       });
