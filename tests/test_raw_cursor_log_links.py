@@ -86,6 +86,31 @@ class RawCursorLogLinkTests(unittest.TestCase):
         self.assertEqual(report["raw"]["raw_rows_with_valid_match_id"], 2)
         self.assertNotIn('"12"', json.dumps(report, sort_keys=True))
 
+    def test_state_parent_shapes_preserve_absent_null_malformed_and_empty(self):
+        raw = [
+            {"d": {}},
+            {"d": {"state": None}},
+            {"d": {"state": []}},
+            {"d": {"state": "malformed"}},
+            {"d": {"state": {}}},
+            {"d": {"state": {"match": None}}},
+            {"d": {"state": {"match": []}}},
+            {"d": {"state": {"match": {}}}},
+        ]
+        report = summarize_cursor_log_links(raw, [], expected_raw_rows=8, expected_log_rows=0)
+        self.assertEqual(report["raw"]["state_parent_shape_states"], {
+            "empty_object": 1, "empty_array": 1, "missing": 1, "nonempty_object": 3,
+            "nonempty_string": 1, "null": 1})
+        self.assertEqual(report["raw"]["state_match_parent_shape_states"], {
+            "empty_array": 1, "empty_object": 1, "missing": 1, "null": 1,
+            "parent_empty_array": 1, "parent_missing": 1,
+            "parent_nonempty_string": 1, "parent_null": 1})
+        self.assertEqual(sum(report["raw"]["state_parent_shape_states"].values()), 8)
+        self.assertEqual(sum(report["raw"]["state_match_parent_shape_states"].values()), 8)
+        emitted = json.dumps(report, sort_keys=True)
+        self.assertNotIn("malformed", emitted)
+        self.assertNotIn('"state"', emitted)
+
     def test_row_denominators_fail_closed(self):
         with self.assertRaises(CursorLogLinkError):
             summarize_cursor_log_links([], [], expected_raw_rows=1, expected_log_rows=0)

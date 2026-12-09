@@ -44,6 +44,21 @@ def _path(obj: Any, dotted: str) -> tuple[bool, Any]:
             return False, None
     return True, obj
 
+def _path_shape(obj: Any, dotted: str) -> str:
+    """Classify the field or the first non-object parent that blocks traversal."""
+    parts = dotted.split(".")
+    current = obj
+    for index, key in enumerate(parts):
+        present, value = _get(current, key)
+        if not present:
+            return "missing" if index == len(parts) - 1 else "parent_missing"
+        if index == len(parts) - 1:
+            return _state(True, value)
+        if not isinstance(value, dict):
+            return "parent_" + _state(True, value)
+        current = value
+    raise AssertionError("unreachable path-shape traversal")
+
 def _state(present: bool, value: Any) -> str:
     if not present: return "missing"
     if value is None: return "null"
@@ -77,6 +92,7 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         raise CursorLogLinkError("row denominator is invalid")
     raw_rows = log_rows = raw_cursor_count = cursor_no_match = new_id_count = new_id_no_match = item_count = valid_item_ids = 0
     raw_match_states, cursor_states, array_states = Counter(), Counter(), Counter()
+    raw_state_shapes, raw_state_match_shapes = Counter(), Counter()
     item_states, item_id_states, item_time_states = Counter(), Counter(), Counter()
     raw_turn_states, raw_time_states = Counter(), Counter()
     candidates: dict[tuple[tuple[str, str], tuple[str, str]], Counter[str]] = defaultdict(Counter)
@@ -90,6 +106,9 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         mp, mv = _path(row, "d.matchId"); raw_match_states[_state(mp, mv)] += 1
         mk = _match(mv) if mp else None
         if mk is not None: raw_matches.add(mk); raw_match_rows[mk] += 1
+        state_present, state_value = _get(row["d"], "state")
+        raw_state_shapes[_state(state_present, state_value)] += 1
+        raw_state_match_shapes[_path_shape(row, "d.state.match")] += 1
         cp, cv = _path(row, "d.state.last_log_id"); cursor_states[_state(cp, cv)] += 1
         ck = _ident(cv) if cp else None
         if ck is not None:
@@ -113,7 +132,8 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         tp, tv = _path(row, "d.t"); raw_time_states[_state(tp, tv)] += 1
 
     if raw_rows != expected_raw_rows: raise CursorLogLinkError("raw row denominator does not reconcile")
-    for counter in (raw_match_states, cursor_states, array_states, raw_turn_states, raw_time_states):
+    for counter in (raw_match_states, cursor_states, array_states, raw_turn_states, raw_time_states,
+                    raw_state_shapes, raw_state_match_shapes):
         if sum(counter.values()) != raw_rows: raise CursorLogLinkError("raw row-state denominator does not reconcile")
     if sum(item_states.values()) != item_count or sum(item_id_states.values()) != item_states["object"] or sum(item_time_states.values()) != item_states["object"]:
         raise CursorLogLinkError("new_logs item/field denominators do not reconcile")
@@ -170,6 +190,8 @@ def summarize_cursor_log_links(raw_records: Iterable[dict[str, Any]], log_record
         "schema": SCHEMA, "rows": {"raw": raw_rows, "logs": log_rows},
         "raw": {
             "match_id_states": dict(sorted(raw_match_states.items())),
+            "state_parent_shape_states": dict(sorted(raw_state_shapes.items())),
+            "state_match_parent_shape_states": dict(sorted(raw_state_match_shapes.items())),
             "last_log_id_states": dict(sorted(cursor_states.items())),
             "new_logs_array_states": dict(sorted(array_states.items())),
             "new_logs_items": {"occurrences": item_count, "shape_states": dict(sorted(item_states.items())),
@@ -264,7 +286,11 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.extend(["", "## Log identifier aliases", "", "| Relationship | Rows |", "|---|---:|"])
     for state, count in logs["id_vs_logId_same_row"].items(): lines.append(f"| logs.d.id vs logs.d.logId: {state} | {count:,} |")
     lines.extend(["", "## Raw field-state denominators", "", "| Field | State | Rows |", "|---|---|---:|"])
-    for field, states in (("d.matchId", raw["match_id_states"]), ("d.state.last_log_id", raw["last_log_id_states"]), ("d.state.new_logs", raw["new_logs_array_states"])):
+    for field, states in (("d.matchId", raw["match_id_states"]),
+                          ("d.state", raw["state_parent_shape_states"]),
+                          ("d.state.match", raw["state_match_parent_shape_states"]),
+                          ("d.state.last_log_id", raw["last_log_id_states"]),
+                          ("d.state.new_logs", raw["new_logs_array_states"])):
         for state, count in states.items(): lines.append(f"| {field} | {state} | {count:,} |")
     lines.extend(["", "## Interpretation limits", ""])
     lines.extend(f"- {item}" for item in report["limitations"])
