@@ -38,22 +38,22 @@ class RawCursorLogLinkTests(unittest.TestCase):
     def test_embedded_event_shapes_join_only_unique_same_match_logid_rows(self):
         raw = [
             {"d": {"matchId": "private-match-A", "state": {"new_logs": [
-                {"id": 10, "datetime": "private-time-1", "details": {
+                {"id": 900000001, "datetime": "private-time-1", "details": {
                     "kind": "attack",
                     "actor": {"key": "private-actor", "side": "ally"},
                     "target": {"key": "private-target", "side": "enemy"},
                     "skill": {"id": 999, "name": "private-skill"},
                     "formula": {"damage": 123456},
                 }},
-                {"id": 10, "details": {
+                {"id": 900000001, "details": {
                     "kind": "heal", "actor": None, "target": {},
                     "skill": None, "formula": None,
                 }},
-                {"id": 12, "details": {"kind": "private-unlisted-kind"}},
-                {"id": "10", "details": {"kind": "attack"}},
+                {"id": 900000002, "details": {"kind": "private-unlisted-kind"}},
+                {"id": "900000001", "details": {"kind": "attack"}},
             ]}}},
             {"d": {"matchId": "private-match-A", "state": {"new_logs": [
-                {"id": 13, "details": {
+                {"id": 900000003, "details": {
                     "kind": "private-unlisted-kind",
                     "actor": {"side": "private-raw-side"},
                     "target": None,
@@ -62,14 +62,14 @@ class RawCursorLogLinkTests(unittest.TestCase):
                 }},
             ]}}},
             {"d": {"matchId": "private-match-B", "state": {"new_logs": [
-                {"id": 20, "details": {"kind": "support"}},
+                {"id": 900000004, "details": {"kind": "support"}},
             ]}}},
             {"d": {"state": {"new_logs": [
-                {"id": 30, "details": {"kind": "attack"}},
+                {"id": 900000005, "details": {"kind": "attack"}},
             ]}}},
         ]
         logs = [
-            {"d": {"matchId": "private-match-A", "logId": 10, "id": 100,
+            {"d": {"matchId": "private-match-A", "logId": 900000001, "id": 910000001,
                    "kind": "damage", "details": {
                        "kind": "attack",
                        "actor": {"name": "private-log-actor", "side": "ally"},
@@ -77,7 +77,7 @@ class RawCursorLogLinkTests(unittest.TestCase):
                        "skill": {"id": 888, "name": "private-log-skill"},
                        "formula": {"damage": 654321},
                    }}},
-            {"d": {"matchId": "private-match-A", "logId": 13, "id": 130,
+            {"d": {"matchId": "private-match-A", "logId": 900000003, "id": 910000003,
                    "kind": "private-standalone-kind", "details": {
                        "kind": "private-standalone-details-kind",
                        "actor": {"side": "private-log-side"},
@@ -85,12 +85,12 @@ class RawCursorLogLinkTests(unittest.TestCase):
                        "skill": "private-log-skill",
                        "formula": ["private-log-formula"],
                    }}},
-            {"d": {"matchId": "private-match-B", "logId": 20, "id": 200,
+            {"d": {"matchId": "private-match-B", "logId": 900000004, "id": 910000004,
                    "kind": "effect_apply", "details": {"kind": "effect_apply"}}},
-            {"d": {"matchId": "private-match-B", "logId": 20, "id": 201,
+            {"d": {"matchId": "private-match-B", "logId": 900000004, "id": 910000006,
                    "kind": "effect_tick", "details": {"kind": "effect_tick"}}},
             # The numeric ID is equal, but the different match must never join.
-            {"d": {"matchId": "private-match-C", "logId": 10, "id": 300,
+            {"d": {"matchId": "private-match-C", "logId": 900000001, "id": 910000005,
                    "kind": "attack", "details": {"kind": "attack"}}},
         ]
 
@@ -143,7 +143,8 @@ class RawCursorLogLinkTests(unittest.TestCase):
             "private-raw-side", "private-log-side", "private-malformed-skill", "private-formula",
             "private-log-formula", "private-standalone-kind", "private-standalone-details-kind",
             "private-time-1", "123456", "654321", "999", "888",
-            "10", "12", "13", "20", "30", "100", "130", "200", "201", "300",
+            "900000001", "900000002", "900000003", "900000004", "900000005",
+            "910000001", "910000003", "910000004", "910000005", "910000006",
         ):
             self.assertNotIn(secret, emitted)
 
