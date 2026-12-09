@@ -98,6 +98,8 @@ def _number_state(present: bool, value: Any) -> str:
         return "missing"
     if value is None:
         return "null"
+    if value is MALFORMED_CONSTANT:
+        return "malformed_number"
     if not _finite_number(value):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return "malformed_type"
@@ -352,7 +354,7 @@ def summarize_turn_chronology(
         },
         "grouping": {
             "valid_match_id_rule": "exact_nonempty_string_d.matchId",
-            "rows_with_valid_match_id": int(sum(match_id_states["nonempty_string"] for _ in (0,))),
+            "rows_with_valid_match_id": int(match_id_states["nonempty_string"]),
             "rows_without_valid_match_id": rows - int(match_id_states["nonempty_string"]),
             "distinct_match_groups": len(matches),
             "rows_per_match_group_bucket_counts": {
