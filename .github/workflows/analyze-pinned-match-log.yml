@@ -116,9 +116,9 @@ jobs:
       - name: Run raw embedded formula path census tests
         run: python -m unittest tests/test_historical_pvp_raw_embedded_formula_paths.py -v
       - name: Run same-row turns/roster control tests
+        run: python -m unittest tests/test_historical_pvp_turns_same_row_control.py -v
       - name: Run turns/raw same-match group coverage tests
         run: python -m unittest tests/test_historical_pvp_turns_raw_match_group_coverage.py -v
-        run: python -m unittest tests/test_historical_pvp_turns_same_row_control.py -v
       - name: Run raw roster member path tests
         run: python -m unittest tests/test_historical_pvp_raw_roster_member_paths.py -v
       - name: Run raw snapshot / log candidate-linkage tests
@@ -234,7 +234,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
-      - name: Analyze raw snapshot / log candidate linkage
       - name: Analyze turns/raw match-group coverage
         run: |
           python scripts/historical_pvp_corpus/summarize_turns_raw_match_group_coverage.py \
@@ -251,6 +250,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
+      - name: Analyze raw snapshot / log candidate linkage
         run: |
           python scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py \
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
