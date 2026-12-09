@@ -11,12 +11,13 @@ const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const RootSource = __require("training/pipeline/engine_simulator_root_source_r557.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
-const ModuleRegistry = __require("build/module-registry.json");
 
 const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
   'veyra-public-state-win-features': Object.freeze({
     moduleId: 'training/wpr/policy_win_features.js',
-    exportName: 'buildPublicStateWinFeatures'
+    exportName: 'buildPublicStateWinFeatures',
+    version: '1.0.0',
+    sourceSha256: 'edbf2db554782b105c478aa1bd3bbe9bf2942e4a374487d94f9899030a7ee333'
   })
 });
 
@@ -74,17 +75,12 @@ function normalizeRolloutFeatureProviderIdentity(provider, identity) {
   const registered = REGISTERED_ROLLOUT_FEATURE_PROVIDERS[normalized.id];
   if (registered) {
     const providerModule = __require(registered.moduleId);
-    const entries = Array.isArray(ModuleRegistry?.modules)
-      ? ModuleRegistry.modules.filter(row => row?.id === registered.moduleId) : [];
-    if (entries.length !== 1 || typeof entries[0].sha256 !== 'string'
-        || !/^[a-f0-9]{64}$/i.test(entries[0].sha256)) {
-      throw new TypeError('registered rollout feature provider must have one pinned module-registry digest');
-    }
     const configSha256 = Learning.digest(providerModule.PUBLIC_STATE_WIN_FEATURE_CONFIG);
     if (provider !== providerModule[registered.exportName]
+        || normalized.version !== registered.version
         || normalized.version !== providerModule.PUBLIC_STATE_WIN_FEATURE_PROVIDER_VERSION
         || normalized.configSha256 !== configSha256
-        || normalized.sourceSha256 !== entries[0].sha256.toLowerCase()) {
+        || normalized.sourceSha256 !== registered.sourceSha256) {
       throw new TypeError('public-state rollout feature provider callback/version/config/source differs from its registered module');
     }
   }
