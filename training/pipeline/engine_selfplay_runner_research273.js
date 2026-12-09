@@ -1004,7 +1004,7 @@ function generateActionValueRows({
           let terminalEvent = null;
           try {
             row = decision.rankedActions.find(candidateRow => candidateRow.actionKey === ranked.actionKey);
-            if (!row || row.branchTraceComplete !== true || !Number.isFinite(row.terminalUtility)
+            if (!row || row.branchTraceComplete !== true
                 || !Number.isSafeInteger(row.traceIndex) || row.traceIndex < 0
                 || row.traceIndex >= comparison.traces.length) {
               const error = new Error(`paired terminal branch missing, incomplete, or not bound to a trace for action ${ranked.actionKey}`);
@@ -1019,6 +1019,20 @@ function generateActionValueRows({
               throw error;
             }
             terminalEvent = trace.events[trace.events.length - 1];
+            // Preserve the terminal contract's unresolved outcome as unresolved
+            // before attempting to interpret a numeric utility. In particular,
+            // a null winner with draw:null is not a draw/0.5 observation.
+            if (row.outcomeKnown === false || terminalEvent?.outcomeKnown === false
+                || (row.winnerSide == null && row.draw !== true)) {
+              const error = new Error(`terminal outcome is unresolved for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
+              throw error;
+            }
+            if (!Number.isFinite(row.terminalUtility)) {
+              const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
             const finalStateSha256 = getCounterfactual().hashJson(trace.finalState);
             if (terminalEvent?.type !== 'terminal'
                 || terminalEvent.outcomeKnown !== true
