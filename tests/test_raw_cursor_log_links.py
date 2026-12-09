@@ -35,6 +35,90 @@ class RawCursorLogLinkTests(unittest.TestCase):
         emitted = json.dumps(report, sort_keys=True)
         for secret in ("m1", "m2", "m3", "private", "100"): self.assertNotIn(secret, emitted)
 
+    def test_embedded_event_shapes_join_only_unique_same_match_logid_rows(self):
+        raw = [
+            {"d": {"matchId": "private-match-A", "state": {"new_logs": [
+                {"id": 10, "datetime": "private-time-1", "details": {
+                    "kind": "attack",
+                    "actor": {"key": "private-actor", "side": "ally"},
+                    "target": {"key": "private-target", "side": "enemy"},
+                    "skill": {"id": 999, "name": "private-skill"},
+                    "formula": {"damage": 123456},
+                }},
+                {"id": 10, "details": {
+                    "kind": "heal", "actor": None, "target": {},
+                    "skill": None, "formula": None,
+                }},
+                {"id": 12, "details": {"kind": "private-unlisted-kind"}},
+                {"id": "10", "details": {"kind": "attack"}},
+            ]}}},
+            {"d": {"matchId": "private-match-B", "state": {"new_logs": [
+                {"id": 20, "details": {"kind": "support"}},
+            ]}}},
+            {"d": {"state": {"new_logs": [
+                {"id": 30, "details": {"kind": "attack"}},
+            ]}}},
+        ]
+        logs = [
+            {"d": {"matchId": "private-match-A", "logId": 10, "id": 100,
+                   "kind": "damage", "details": {
+                       "kind": "attack",
+                       "actor": {"name": "private-log-actor", "side": "ally"},
+                       "target": {"name": "private-log-target", "side": "enemy"},
+                       "skill": {"id": 888, "name": "private-log-skill"},
+                       "formula": {"damage": 654321},
+                   }}},
+            {"d": {"matchId": "private-match-B", "logId": 20, "id": 200,
+                   "kind": "effect_apply", "details": {"kind": "effect_apply"}}},
+            {"d": {"matchId": "private-match-B", "logId": 20, "id": 201,
+                   "kind": "effect_tick", "details": {"kind": "effect_tick"}}},
+            # The numeric ID is equal, but the different match must never join.
+            {"d": {"matchId": "private-match-C", "logId": 10, "id": 300,
+                   "kind": "attack", "details": {"kind": "attack"}}},
+        ]
+
+        report = summarize_cursor_log_links(
+            raw, logs, expected_raw_rows=3, expected_log_rows=4
+        )
+        linkage = report["embedded_standalone_event_shape_linkage"]
+        self.assertEqual(linkage["raw_event_candidate_pairs"], 3)
+        self.assertEqual(linkage["raw_event_occurrences_with_valid_match_scoped_candidate"], 4)
+        self.assertEqual(linkage["candidate_pairs_by_join_outcome"], {
+            "no_log_row": 1, "one_log_row": 1, "ambiguous_multiple_log_rows": 1,
+        })
+        self.assertEqual(linkage["event_occurrences_by_join_outcome"], {
+            "no_log_row": 1, "one_log_row": 2, "ambiguous_multiple_log_rows": 1,
+        })
+        self.assertEqual(linkage["uniquely_linked_event_occurrences"], 2)
+        self.assertEqual(linkage["joined_signature_count"], 2)
+        self.assertFalse(linkage["raw_identifiers_or_values_emitted"])
+        self.assertFalse(linkage["signature_field_values_are_emitted"])
+        self.assertFalse(linkage["same_match_candidate_link_is_event_identity_or_temporal_proof"])
+
+        joined = linkage["joined_signatures"]
+        self.assertEqual({item["embedded_event_kind"] for item in joined}, {"attack", "heal"})
+        self.assertEqual({item["standalone_log_top_level_kind"] for item in joined}, {"damage"})
+        self.assertEqual({item["standalone_log_details_kind"] for item in joined}, {"attack"})
+        self.assertEqual(sum(item["embedded_event_occurrences"] for item in joined), 2)
+        # Two embedded occurrences share one candidate pair and one standalone row.
+        self.assertEqual(sum(item["candidate_pair_signature_memberships"] for item in joined), 2)
+        attack = next(item for item in joined if item["embedded_event_kind"] == "attack")
+        self.assertEqual(attack["details_shape_pair"], "nonempty_object__nonempty_object")
+        self.assertEqual(attack["actor_shape_pair"], "nonempty_object__nonempty_object")
+        self.assertEqual(attack["actor_side_pair"], "ally__ally")
+        self.assertEqual(attack["target_side_pair"], "enemy__enemy")
+        self.assertEqual(attack["skill_shape_pair"], "nonempty_object__nonempty_object")
+        self.assertEqual(attack["formula_shape_pair"], "nonempty_object__nonempty_object")
+
+        emitted = json.dumps(report, sort_keys=True)
+        for secret in (
+            "private-match-A", "private-match-B", "private-match-C",
+            "private-actor", "private-target", "private-skill", "private-log-actor",
+            "private-log-target", "private-log-skill", "private-unlisted-kind",
+            "private-time-1", "123456", "654321", "999", "888", "100", "200", "201",
+        ):
+            self.assertNotIn(secret, emitted)
+
     def test_null_missing_boolean_string_and_malformed_states_remain_distinct(self):
         raw = [
             {"d": {"matchId": "m1", "state": {"last_log_id": None, "new_logs": None}}},
