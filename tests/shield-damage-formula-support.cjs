@@ -518,6 +518,26 @@ async function main() {
   assert.equal(oathDefaultPair.recipient.oathShieldLayer.capacity, 10);
   assert.equal(oathDefaultPair.owner.oathShieldCooldown, 3);
 
+  const oathExplicitCapturePair = makeOathshieldPair('oath-explicit-capture-era');
+  const oathExplicitCapture = api.effects.oathshieldOnStun(
+    oathExplicitCapturePair.owner, oathExplicitCapturePair.recipient, 0.10, 3,
+    { balanceProfile: 'capture_era', maxLevel: false }
+  );
+  assert.equal(oathExplicitCapture.activated, true);
+  assert.equal(oathExplicitCapture.balanceProfile, 'capture_era');
+  assert.equal(oathExplicitCapture.effectiveRate, 0.10);
+  assert.equal(oathExplicitCapturePair.recipient.oathShieldLayer.capacity, 10);
+
+  const oathExplicitCurrentFalsePair = makeOathshieldPair('oath-explicit-current-false');
+  const oathExplicitCurrentFalse = api.effects.oathshieldOnStun(
+    oathExplicitCurrentFalsePair.owner, oathExplicitCurrentFalsePair.recipient, 0.10, 4,
+    { balanceProfile: 'current', maxLevel: false }
+  );
+  assert.equal(oathExplicitCurrentFalse.activated, true);
+  assert.equal(oathExplicitCurrentFalse.balanceProfile, 'current');
+  assert.equal(oathExplicitCurrentFalse.effectiveRate, 0.05);
+  assert.equal(oathExplicitCurrentFalsePair.recipient.oathShieldLayer.capacity, 5);
+
   const oathCurrentDefaultPair = makeOathshieldPair('oath-current-default-max-level');
   const oathCurrentDefault = api.effects.oathshieldOnStun(
     oathCurrentDefaultPair.owner, oathCurrentDefaultPair.recipient, 0.10, 4,
