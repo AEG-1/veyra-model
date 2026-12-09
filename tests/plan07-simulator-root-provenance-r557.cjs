@@ -9,6 +9,16 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+const SeedManifest = require('../data/plan07_simulator_root_seed_manifest_r557.json');
+console.log('R557 test loader values:', JSON.stringify({
+  simulatorVersion: SeedManifest.simulatorVersion,
+  counterfactualSimulatorVersion: Counterfactual.SIMULATION_VERSION,
+  rootGeneratorId: SeedManifest.rootGeneratorId,
+  rootGeneratorVersion: SeedManifest.rootGeneratorVersion,
+  seedProtocol: SeedManifest.seedProtocol,
+  splitProtocol: SeedManifest.splitProtocol,
+  seedCount: SeedManifest.seeds?.length
+}));
 const R419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
 const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
 const SelfPlay = require('../training/pipeline/engine_selfplay_runner_research273.js');
