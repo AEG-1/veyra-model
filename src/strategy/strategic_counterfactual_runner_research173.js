@@ -2489,6 +2489,20 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
     error.actionCount = actionCount;
     throw error;
   }
+  // A terminal predicate can report simultaneous elimination with no known
+  // winner. That is unresolved, not a confirmed draw. Never turn a null
+  // winner into utility 0.5 unless the terminal predicate explicitly confirms
+  // a draw.
+  if (terminal.outcomeKnown !== true
+      || (terminal.winnerSide == null && terminal.draw !== true)
+      || (terminal.draw === true && terminal.winnerSide != null)) {
+    const error = new Error(`branch ${branchId} reached a terminal state with an unknown or contradictory outcome`);
+    error.code = 'COUNTERFACTUAL_TERMINAL_OUTCOME_UNKNOWN';
+    error.actionCount = actionCount;
+    error.terminalReason = terminal.reason || null;
+    error.aliveBySide = terminal.aliveBySide || null;
+    throw error;
+  }
   const terminalEventId = `${branchId}:terminal`;
   traceEvents.push({
     eventId: terminalEventId,
@@ -3046,7 +3060,12 @@ function runCounterfactualActionComparison({
       actorObservablePolicy: continuationPolicy === 'actor_observable_policy'
         ? { id: actorObservablePolicyId, version: actorObservablePolicyVersion, configHash: actorObservablePolicyConfigHash } : null,
       randomization: 'deterministic_no_luck_channels; scenario randomSeed is retained as branch identity only',
-      terminalUtility: 'win=1, draw=0.5, loss=0; this is a realized terminal outcome for each supplied scenario, not a calibrated probability',
+      terminalUtility: 'win=1, explicitly confirmed draw=0.5, loss=0; this is a realized terminal outcome for each supplied scenario, not a calibrated probability; unresolved simultaneous elimination is rejected, not scored as draw',
+      terminalUtilityEvaluator: {
+        id: 'r173-terminal-predicate-winner-map',
+        version: '1',
+        method: 'evaluateTerminalState outcomeKnown/winnerSide followed by perspective-relative W/L/D mapping'
+      },
       scope: 'all root actions emitted by the caller-certified R173-compatible legal-action provider; each root action is forced once and all branches share the declared continuation and opponent policies',
       qualification: {
         rootActionSetValidatedUnderProviderContract: true,
