@@ -203,7 +203,7 @@ function seedEntryForId(seedId,rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1)
   if (!row) fail('R557 seedId is not in the pinned manifest: '+id,'R557_SEED_NOT_IN_MANIFEST');
   return row;
 }
-function makeBaseRootState(seedEntry) {function makeBaseRootState(seedEntry) {
+function makeBaseRootState(seedEntry) {
   const stream=new Random.RandomStream(seedEntry.seed), roster=[];
   for (const side of ['ally','enemy']) for (let position=1;position<=5;position++) {
     const className=CLASS_NAMES[randomInt(stream,0,CLASS_NAMES.length-1)];
@@ -244,7 +244,7 @@ function generateSourceRoot(seedId,{rootGeneratorVersion=ROOT_GENERATOR_VERSION_
   const sourceRootReceipt=freeze({...core,sha256:digest(core)});
   return freeze({seedEntry,initialState,initialActorId,initiativeOrder,initialStateSha256,sourceRootIdentitySha256,clusterId,sourceRootReceipt});
 }
-function validatePopulationContract(descriptor) {function validatePopulationContract(descriptor) {
+function validatePopulationContract(descriptor) {
   // Resolve lazily: R419 loads the learning pipeline, which in turn loads R273 and this generator.
   const R419 = __require('training/wpr/engine_selfplay_wpr_population_r419.js');
   if (!descriptor || typeof descriptor!=='object' || !descriptor.contract) fail('R557 requires a validated R419 population contract');
@@ -327,7 +327,7 @@ function generatePopulationRoot({seedId,populationContract,rootGeneratorVersion=
   getCounterfactual().validateScenario(scenario,0);
   return freeze(scenario);
 }
-function validateScenarioBranch(scenario,expected) {function validateScenarioBranch(scenario,expected) {
+function validateScenarioBranch(scenario,expected) {
   const branch=scenario.scenarioBranch;
   if (branch==null) {
     if (scenario.scenarioId!==expected.scenarioId || scenario.randomSeed!==expected.randomSeed) {
@@ -390,7 +390,7 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
     splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256,branchIdentity
   });
 }
-function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {
+function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {
   if (!Number.isSafeInteger(branchCount) || branchCount<2 || branchCount>MAX_SCENARIO_BRANCHES) {
     fail('R557 branchCount must be an integer from 2 through '+MAX_SCENARIO_BRANCHES,
       'R557_SCENARIO_BRANCH_COUNT_INVALID');
@@ -514,7 +514,7 @@ function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT
     sourceRootRegistry,sourceRootReceiptRegistrySha256,populationRootReceiptRegistry,populationRootReceiptRegistrySha256,
     sourceRootReceipts:roots.map(root=>root.sourceRootReceipt),cellScenarios:scenariosByCell,summary});
 }
-function createWprCellRunReceipt({cellBinding,rows}={})function createWprCellRunReceipt({cellBinding,rows}={}) {
+function createWprCellRunReceipt({cellBinding,rows}={}) {
   const rootGeneratorVersion=resolveRootGeneratorVersion(cellBinding?.rootGeneratorVersion||ROOT_GENERATOR_VERSION_V1);
   const schemas=getReceiptSchemas(rootGeneratorVersion);
   getPinnedSeedManifestState(rootGeneratorVersion);
