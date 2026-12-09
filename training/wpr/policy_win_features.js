@@ -213,6 +213,11 @@ function optionalPerMaxHP(units,field){
   return {value:totalMaxHP>0?values.reduce((sum,unit)=>sum+finiteNonnegative(unit[field],'public state '+field),0)/totalMaxHP:0,
     knownFraction:values.length/units.length};
 }
+function optionalMeanPerMaxHP(units,field){
+  const values=units.filter(unit=>Object.prototype.hasOwnProperty.call(unit,field))
+    .map(unit=>finiteNonnegative(unit[field],'public state '+field)/unit.maxHP);
+  return {value:mean(values),knownFraction:values.length/units.length};
+}
 function summarizePublicSide(units,side){
   if(!units.length) throw new TypeError('public state has no '+side+' units');
   const hpFractions=units.map(unit=>unit.hp/unit.maxHP);
@@ -231,7 +236,7 @@ function summarizePublicSide(units,side){
     resource_fraction_mean:resource.value,
     resource_known_fraction:resource.knownFraction
   };
-  const damage=optionalPerMaxHP(units,'damageDealt');
+  const damage=optionalMeanPerMaxHP(units,'damageDealt');
   output.damage_dealt_per_max_hp_mean=damage.value;
   output.damage_dealt_per_max_hp_mean_known_fraction=damage.knownFraction;
   for(const metric of OPTIONAL_PUBLIC_METRICS.filter(row=>row.kind==='mean')){
