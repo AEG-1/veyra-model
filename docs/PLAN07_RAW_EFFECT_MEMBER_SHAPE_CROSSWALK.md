@@ -53,6 +53,8 @@ The adapter shape labels distinguish absent/undefined/null, whitespace-trimmed e
 
 The historical nested occurrence count for each child path equals the corresponding effect-object count. This is consistent with those paths being observed at each nested occurrence in the receipt, but the aggregate does not disclose per-object bodies or preserve cross-field co-occurrence keys. The separate R244 fixture is proof of the adapter's diagnostic behavior, not a historical schema join.
 
+**Native Engine boundary:** the normalized R244 projection retains the bounded page effects for display/diagnostic observation, but `buildGameClientNativeEngineInputResearch244()` does not copy that array into native `unit.effects`. The Engine property is reserved for simulator-owned modifier/clock records, whose numeric multipliers, ownership/applier and expiry behavior have separate internal contracts. The bridge carries only the source container's presence/state metadata and starts the Engine ledger empty. This prevents a page display `kind`, `key` or `value` from being interpreted as a validated `buff`/`debuff`, internal multiplier or Engine clock. It does not assert that the page has no effects; the source observations remain available in the normalized projection, and any later mapping requires effect-specific current-source evidence and tests.
+
 ## Interpretation limits and next work
 
 - `effects[].{redacted_key}` is **not** mapped to `effects[].value`; its original name is unavailable.

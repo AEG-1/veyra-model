@@ -11,7 +11,12 @@ const {
   normalizeGameClientBattleState
 } = require('../runtime/adapters/game_client_state_adapter_research244.js');
 
-const { applyCritCurse } = require('../src/core/effects.js');
+const {
+  applyCritCurse,
+  applyTimedModifier,
+  activeDamageTakenModifier,
+  activeOutgoingDamageModifier
+} = require('../src/core/effects.js');
 
 function battlePayload(effects, { present = true } = {}) {
   const ally = {
@@ -209,10 +214,19 @@ assert.equal(memberObservationsJson.includes('unmodeled_member'), false,
 assert.equal(memberObservationsJson.includes('private-value'), false,
   'unmodeled source member values are not emitted');
 
-// Source member-state metadata is diagnostic-only and must not enter Engine rules.
-const nativePayload = battlePayload([{
-  key: 'poison:1', kind: 'Poison', label: 'Poison', turns: 2, value: 10
-}]);
+// Page roster effects are visible as normalized observations, but they must not
+// alias the Engine's simulator-owned modifier/clock ledger. The colliding keys
+// below are intentional: before isolation, an external damage_taken effect had
+// no Engine multiplier and caused activeDamageTakenModifier() to throw.
+const nativePayload = battlePayload([
+  { key: 'damage_taken', kind: 'debuff', label: 'Observed Damage Taken', turns: 2, value: '0.75' },
+  { key: 'outgoing_damage', kind: 'buff', label: 'Observed Outgoing Damage', turns: 3, value: '1.25' }
+]);
+const observedUnit = normalize(nativePayload);
+assert.deepEqual(observedUnit.effects, [
+  { key: 'damage_taken', kind: 'debuff', label: 'Observed Damage Taken', turns: 2, value: '0.75' },
+  { key: 'outgoing_damage', kind: 'buff', label: 'Observed Outgoing Damage', turns: 3, value: '1.25' }
+], 'normalized adapter keeps source effects available as display observations');
 const nativeInput = buildGameClientNativeEngineInputResearch244({
   payload: nativePayload,
   pageUserId: 'viewer-1',
@@ -220,10 +234,28 @@ const nativeInput = buildGameClientNativeEngineInputResearch244({
 });
 const nativeActor = nativeInput.roster.find(unit => unit.side === 'ally');
 assert.ok(nativeActor);
+assert.equal(nativeActor.effectsFieldPresent, true);
 assert.equal(nativeActor.effectsFieldState, 'nonempty_array');
-assert.deepEqual(nativeActor.effects, [expectedObservedEffect]);
+assert.deepEqual(nativeActor.effects, [],
+  'native Engine modifier ledger starts empty rather than importing unverified page effects');
+assert.equal(activeDamageTakenModifier(nativeActor), 1,
+  'a page key collision cannot create an invalid internal damage_taken modifier');
+assert.equal(activeOutgoingDamageModifier(nativeActor), 1,
+  'page buff labels cannot create an internal outgoing_damage modifier');
 assert.equal(Object.prototype.hasOwnProperty.call(nativeActor, 'effectMemberFieldObservations'), false,
   'source member-state metadata is not forwarded into the Engine input');
+for (const sentinel of ['Observed Damage Taken', 'Observed Outgoing Damage', '0.75', '1.25', 'debuff', 'buff']) {
+  assert.equal(JSON.stringify(nativeActor).includes(sentinel), false,
+    'client effect values are not copied to the native Engine boundary: ' + sentinel);
+}
+
+// Engine-created modifiers continue to use the internal effects ledger normally.
+const simulatorUnit = { id: 'simulator-owned', effects: [] };
+applyTimedModifier(simulatorUnit, 'damage_taken', 0.75, 2, 'synthetic-engine-effect');
+applyTimedModifier(simulatorUnit, 'outgoing_damage', 1.25, 2, 'synthetic-engine-effect');
+assert.equal(activeDamageTakenModifier(simulatorUnit), 0.75);
+assert.equal(activeOutgoingDamageModifier(simulatorUnit), 1.25);
+assert.equal(simulatorUnit.effects.length, 2);
 
 // Historical roster fields without an R244 consumer remain outside both the
 // normalized display contract and native Engine input. In particular, an
