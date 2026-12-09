@@ -306,7 +306,7 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
   }
   const expected=generatePopulationRoot({seedId:root.seedEntry.seedId,
     populationContract:{contract:scenario.populationContract,sha256:scenario.populationContractSha256}});
-  validateScenarioBranch(scenario,expected);
+  const branchIdentity=validateScenarioBranch(scenario,expected);
   if (!same(initialState,expected.initialState) || !same(scenario.populationRootReceipt,expected.populationRootReceipt)
       || scenario.populationRootReceiptSha256!==expected.populationRootReceiptSha256
       || scenario.sourceMatchId!==expected.sourceMatchId
@@ -327,7 +327,8 @@ function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}
     rootGeneratorId:ROOT_GENERATOR_CONFIG.rootGeneratorId,rootGeneratorVersion:ROOT_GENERATOR_CONFIG.rootGeneratorVersion,
     rootGeneratorConfigSha256:ROOT_GENERATOR_CONFIG_SHA256,simulatorVersion:getCounterfactual().SIMULATION_VERSION,
     populationId:expected.populationId,matchMode:expected.matchMode,populationContractSha256:expected.populationContractSha256,
-    splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256
+    splitPartition:expected.splitPartition,rootClusterManifestSha256:scenario.rootClusterManifestSha256,
+    branchIdentity
   });
 }
 
@@ -379,7 +380,9 @@ function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState)
   const declaresProducer=producerFields.some(key=>Object.prototype.hasOwnProperty.call(scenario,key))
     || scenario.rootProvenanceStatus==='source_generated_r557';
   if (!declaresProducer) return null;
-  return verifyPopulationScenario(scenario,{initialState});
+  const verified=verifyPopulationScenario(scenario,{initialState});
+  const { branchIdentity, ...receiptBindings }=verified;
+  return freeze(receiptBindings);
 }
 function buildRootClusterManifest({populationContracts}={}) {
   getPinnedSeedManifestState();
