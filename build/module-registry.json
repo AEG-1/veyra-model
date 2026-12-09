@@ -131,8 +131,8 @@
       "id": "runtime/adapters/game_client_state_adapter_research244.js",
       "oldId": "src/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 42181,
-      "sha256": "26f2b00471275af11f4450bbd008210f8ecaf600fab71882d6c166b8f7423785"
+      "bytes": 42371,
+      "sha256": "bb37f7f73a214f6aec8407925cc9d8ae66ee9efe64847b24c8ab88ab53325277"
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation_research246.js",
