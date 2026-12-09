@@ -4,7 +4,7 @@
 
 ## Source and method
 
-This analysis reuses the existing pinned raw-family Parquet artifact and the original JSON iterator from `summarize_raw_misc_schema.py`. The source is run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681), archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053`, parser manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`. The expected raw family denominator remains 42,296 snapshot rows. No Parquet reconversion or new source download is required.
+This analysis reuses the existing pinned raw-family Parquet artifact and the original JSON iterator from `summarize_raw_misc_schema.py`. The source is run [#47816824681](https://github.com/AEG-1/veyra-model/actions/runs/47816824681), archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`, parser manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`. The expected raw family denominator remains 42,296 snapshot rows. No Parquet reconversion or new source download is required.
 
 The analyzer walks the same response's `d.state.teams.ally.players_by_num.*.effects[]` and `d.state.teams.enemy.players_by_num.*.effects[]` objects. Dynamic roster keys are traversal-only and never emitted. For each actual effect object it records only the fixed R244 diagnostic member fields `key`, `kind`, `label`, `turns`, and `value`, represented as source-state labels, plus a bucket for the count of unmodeled member keys.
 
@@ -36,7 +36,7 @@ The existing [historical roster effect-member shape crosswalk](PLAN07_RAW_EFFECT
 
 The analyzer completed on protected `main` after PR [#433](https://github.com/AEG-1/veyra-model/pull/433) merged. The protected-main run [#48233168716](https://github.com/AEG-1/veyra-model/actions/runs/48233168716) ran against merge commit `4884a14ef2b61414b5f5c5f8e5de636d5969dfea` and uploaded aggregate artifact [16251405718](https://github.com/AEG-1/veyra-model/actions/runs/48233168716/artifacts/16251405718), named `veyra-pinned-raw-effect-object-signatures`. The artifact ZIP SHA-256 recorded by GitHub is `e22c8374f465197604cf86fb1db1e8251c2bc78c7fe5ce1ea067efe7a0f906f1`; the downloaded ZIP was independently checked against that digest. The receipt's analysis code SHA-256 is `cc6c1f6d6cee7fbe1fb2d5454510a18b8c805643ec899f8a775ccc2b445030bf`.
 
-The receipt binds the scan to the existing source run `47816824681`, source head `b517c73391f62faa79464558abb8dbaeb3dc956a`, archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053`, parser manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`, and raw Parquet file (25,628,590 bytes; SHA-256 `766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c`). The scan reused that pinned Parquet input; it did not reconvert or download a replacement corpus.
+The receipt binds the scan to the existing source run `47816824681`, source head `b517c73391f62faa79464558abb8dbaeb3dc956a`, archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`, parser manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`, and raw Parquet file (25,628,590 bytes; SHA-256 `766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c`). The scan reused that pinned Parquet input; it did not reconvert or download a replacement corpus.
 
 ### Observed denominators
 
