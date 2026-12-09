@@ -41,6 +41,11 @@ function requestDeadlineTimeoutForSignalResearch245(signal) {
     : null;
 }
 
+function throwIfRequestDeadlineExpiredResearch245(signal) {
+  const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+  if (timeoutError) throw timeoutError;
+}
+
 /**
  * Bound one complete transport operation, including response-body consumption.
  * Aborting is best-effort; the promise race also releases the poller when an
@@ -74,8 +79,10 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   }
 
   const controller = new AbortControllerImpl();
-  if (!controller || !controller.signal || typeof controller.abort !== 'function') {
-    fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_INVALID', 'AbortController must expose signal and abort()');
+  if (!controller || !controller.signal
+      || (typeof controller.signal !== 'object' && typeof controller.signal !== 'function')
+      || typeof controller.abort !== 'function') {
+    fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_INVALID', 'AbortController must expose an object signal and abort()');
   }
 
   let timerId;
@@ -632,14 +639,17 @@ function createGameClientActionTransportResearch245({
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
         signal
       });
+      throwIfRequestDeadlineExpiredResearch245(signal);
       if (!response || !response.ok) {
         fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
           matchId: String(matchId), sinceLogId, status: response ? response.status : null
         });
       }
       let data;
-      try { data = await response.json(); }
-      catch (cause) {
+      try {
+        data = await response.json();
+        throwIfRequestDeadlineExpiredResearch245(signal);
+      } catch (cause) {
         const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
         if (timeoutError) throw timeoutError;
         fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
@@ -662,6 +672,7 @@ function createGameClientActionTransportResearch245({
       if (csrfByMatch.has(matchKey)) return csrfByMatch.get(matchKey);
       if (typeof csrfProvider === 'function') {
         const supplied = await csrfProvider({ matchId: matchKey, signal });
+        throwIfRequestDeadlineExpiredResearch245(signal);
         if (supplied != null && String(supplied).trim()) {
           const token = String(supplied).trim();
           csrfByMatch.set(matchKey, token);
@@ -677,12 +688,15 @@ function createGameClientActionTransportResearch245({
       const response = await fetchImpl(api.page + '?match_id=' + encodeURIComponent(matchId), {
         credentials: 'same-origin', cache: 'no-store', signal
       });
+      throwIfRequestDeadlineExpiredResearch245(signal);
       if (!response || !response.ok) {
         fail('GAME_CLIENT_ACTION_CSRF_PAGE_FETCH_FAILED', 'could not fetch battle page to read its per-match CSRF token', {
           matchId: String(matchId), status: response ? response.status : null
         });
       }
-      const token = parseCsrfToken(await response.text());
+      const html = await response.text();
+      throwIfRequestDeadlineExpiredResearch245(signal);
+      const token = parseCsrfToken(html);
       csrfByMatch.set(matchKey, token);
       return token;
     }, requestDeadlineOptions);
@@ -744,9 +758,11 @@ function createGameClientActionTransportResearch245({
           body,
           signal
         });
+        throwIfRequestDeadlineExpiredResearch245(signal);
         let data;
         try {
           data = await response.json();
+          throwIfRequestDeadlineExpiredResearch245(signal);
         } catch (cause) {
           const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
           if (timeoutError) throw timeoutError;
