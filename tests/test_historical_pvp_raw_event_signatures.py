@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "historical_pvp_corpus"))
 
 from summarize_raw_event_signatures import (
     EVENT_KIND_ALLOWLIST,
+    SIDE_ALLOWLIST,
     RawEventSignatureError,
     render_markdown,
     summarize_raw_event_signatures,
@@ -187,11 +188,18 @@ class RawEventSameRowSignatureTests(unittest.TestCase):
         ):
             self.assertNotIn(secret, encoded)
 
-    def test_event_kind_allowlist_matches_the_maintained_r246_projection(self):
-        self.assertEqual(EVENT_KIND_ALLOWLIST, {
+    def test_event_kind_and_side_allowlists_match_the_maintained_r246_projection(self):
+        expected_kinds = {
             "attack", "passive", "status", "advanced_resource", "support",
             "npc_support", "heal", "revive", "splash", "npc_skill_damage",
-        })
+        }
+        self.assertEqual(EVENT_KIND_ALLOWLIST, expected_kinds)
+        self.assertEqual(SIDE_ALLOWLIST, {"ally", "enemy"})
+        report = summarize_raw_event_signatures(
+            [raw_row([event(kind)]) for kind in sorted(expected_kinds)],
+            expected_rows=len(expected_kinds),
+        )
+        self.assertEqual(set(report["event_kind_bucket_occurrences"]), expected_kinds)
 
     def test_distinct_signature_cap_fails_closed(self):
         rows = [raw_row([
