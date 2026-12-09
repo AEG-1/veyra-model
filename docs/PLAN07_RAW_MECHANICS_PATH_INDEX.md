@@ -75,6 +75,10 @@ The [turns/raw match-group coverage crosswalk](PLAN07_TURNS_RAW_MATCH_GROUP_COVE
 
 The [turn/actor-state source-row progression crosswalk](PLAN07_TURN_CHRONOLOGY_CROSSWALK.md) adds aggregate state and transition categories for turnNo, secondsLeft, turn.key and myTurn across adjacent rows within exact nonempty-string match groups in original Parquet iteration order. It does not emit values or match/turn keys. It deliberately does not call Parquet row order chronology, sort by `d.t`, or infer turn/counter/countdown, perspective, identity or permission semantics; exact pinned results are produced by the same one-download workflow.
 
+## Counter/splash formula same-object co-occurrence — pinned result
+
+The [counter/splash formula support crosswalk](PLAN07_FORMULA_COUNTER_SPLASH_SUPPORT.md) now records real-data same-object signatures from protected-main run [#48428216233](https://github.com/AEG-1/veyra-model/actions/runs/48428216233), reusing pinned artifact `16062205690` without conversion. Aggregate receipt [#16346858250](https://github.com/AEG-1/veyra-model/actions/runs/48428216233/artifacts/16346858250) binds 7,016,751 standalone `logs` rows, 455,233 embedded `raw.d.state.new_logs[]` events and 42,296 raw snapshots. At the formula-object boundary the five allowlisted fields form two disjoint signatures: `balanced_damage_base + counter_multiplier` (5,363 standalone rows / 728 embedded events) and `splash_damage_base + splash_damage_input + splash_ratio` (3,313 standalone rows / 274 embedded events). No mixed counter/splash signature occurred. All observed values were positive integers except `splash_ratio`, observed as positive fractional numbers. Parent snapshot counts are nonexclusive: 258 parents have a counter-pair event and 56 have a splash-triplet event, across 313 unique parents with either; one snapshot has both signatures in separate nested events. This is same-object structural co-occurrence only, not action/event identity, helper invocation, arithmetic or semantic support.
+
 ## Evidence limits
 
 - This is historical schema/path evidence, not current-client contract proof.
