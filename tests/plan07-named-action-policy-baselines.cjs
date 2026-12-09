@@ -154,8 +154,8 @@ const trackedGameAiDescriptor = {
 }
 
 // Exercise the R273 generator itself with a deterministic counterfactual
-// boundary double. This verifies argument propagation, handle-to-oracle-ID
-// mapping, and that the result is attached to the same generated root row.
+// boundary double. This verifies the independent final-roster utility audit,
+// exact trace binding, and fail-closed handling of unknown/mismatched outcomes.
 {
   const EngineLearning = require('../training/pipeline/engine_selfplay_learning.js');
   const fixtureState = [
@@ -174,6 +174,24 @@ const trackedGameAiDescriptor = {
     partiallyRestrictedSkills: []
   };
   const fixtureSelectorInput = selectorInput();
+  let fixtureOutcomeMode = 'normal';
+  const finalRosterFor = winnerSide => {
+    if (fixtureOutcomeMode === 'simultaneous') {
+      return [
+        { id: 'native-ally', side: 'ally', alive: false, hp: 0, maxHP: 100 },
+        { id: 'native-enemy', side: 'enemy', alive: false, hp: 0, maxHP: 100 }
+      ];
+    }
+    return winnerSide === 'ally'
+      ? [
+        { id: 'native-ally', side: 'ally', alive: true, hp: 1, maxHP: 100 },
+        { id: 'native-enemy', side: 'enemy', alive: false, hp: 0, maxHP: 100 }
+      ]
+      : [
+        { id: 'native-ally', side: 'ally', alive: false, hp: 0, maxHP: 100 },
+        { id: 'native-enemy', side: 'enemy', alive: true, hp: 1, maxHP: 100 }
+      ];
+  };
   const fixtureCounterfactual = {
     SIMULATION_VERSION: 'r273-named-baseline-fixture-simulator-v1',
     hashJson: value => EngineLearning.digest(value),
@@ -184,16 +202,38 @@ const trackedGameAiDescriptor = {
     },
     runCounterfactualActionComparison({ scenarios, actorObservablePolicyId, actorObservablePolicyVersion,
       actorObservablePolicyConfigHash }) {
-      return {
-        metadata: {
-          continuationPolicy: {
-            id: actorObservablePolicyId,
-            version: actorObservablePolicyVersion,
-            configSha256: actorObservablePolicyConfigHash
-          },
-          simulationVersion: 'r273-named-baseline-fixture-simulator-v1'
-        },
-        decisions: scenarios.map(scenario => ({
+      const traces = [];
+      const decisions = scenarios.map(scenario => {
+        const rankedActions = [
+          { actionKey: 'r273-oracle-slash', candidateIndex: 0 },
+          { actionKey: 'r273-oracle-judgment-bash', candidateIndex: 1 }
+        ].map(candidate => {
+          const expectedWinner = candidate.candidateIndex === 0 ? 'ally' : 'enemy';
+          const finalState = finalRosterFor(expectedWinner);
+          const branchId = `fixture:${scenario.scenarioId}:${candidate.actionKey}`;
+          const finalStateHash = EngineLearning.digest(finalState);
+          const traceIndex = traces.length;
+          traces.push({
+            branchId,
+            finalState: structuredClone(finalState),
+            events: [{ type: 'terminal', finalStateHash }]
+          });
+          const primaryWinnerSide = fixtureOutcomeMode === 'simultaneous' ? 'draw'
+            : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
+          return {
+            ...candidate,
+            branchId,
+            traceIndex,
+            finalStateHash,
+            initialStateHash: 'r273-prepared-decision-state',
+            branchTraceComplete: true,
+            terminalReason: fixtureOutcomeMode === 'simultaneous' ? 'simultaneous_elimination' : 'elimination',
+            winnerSide: primaryWinnerSide,
+            terminalUtility: primaryWinnerSide === 'draw' ? 0.5
+              : (primaryWinnerSide === 'ally' ? 1 : 0)
+          };
+        });
+        return {
           scenarioId: String(scenario.scenarioId),
           actorId: 'native-ally',
           initialStateHash: 'r273-prepared-decision-state',
@@ -204,11 +244,20 @@ const trackedGameAiDescriptor = {
             completeUnderProviderContract: true,
             coverage: structuredClone(fixtureCoverage)
           },
-          rankedActions: [
-            { actionKey: 'r273-oracle-slash', candidateIndex: 0, branchTraceComplete: true, terminalUtility: 10 },
-            { actionKey: 'r273-oracle-judgment-bash', candidateIndex: 1, branchTraceComplete: true, terminalUtility: 5 }
-          ]
-        }))
+          rankedActions
+        };
+      });
+      return {
+        metadata: {
+          continuationPolicy: {
+            id: actorObservablePolicyId,
+            version: actorObservablePolicyVersion,
+            configSha256: actorObservablePolicyConfigHash
+          },
+          simulationVersion: 'r273-named-baseline-fixture-simulator-v1'
+        },
+        decisions,
+        traces
       };
     }
   };
@@ -226,51 +275,73 @@ const trackedGameAiDescriptor = {
     randomSeed: seed,
     syntheticOnly: true
   }));
+  const runFixture = () => fixtureRunner.generateActionValueRows({
+    scenarios,
+    legalActionsProvider: () => [],
+    legalActionProviderId: 'r273-fixture-legal-provider',
+    legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
+    opponentPolicy: () => 'candidate:0',
+    opponentPolicyId: 'r273-fixture-opponent',
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: digest('r273-fixture-opponent'),
+    continuationPolicy: 'actor_observable_policy',
+    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicyId: 'r273-fixture-continuation',
+    actorObservablePolicyVersion: 'v1',
+    actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
+    actionFeatureProvider: (_observation, candidate) => ({
+      candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
+    }),
+    decisionBaselinePolicies: [trackedGameAiDescriptor]
+  });
   const beforeFactoryCalls = gameAiFactoryCalls;
   try {
     delete require.cache[runnerPath];
     global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
       ? fixtureCounterfactual : originalLoader(moduleId);
     fixtureRunner = require(runnerPath);
-    // R273 resolves the maintained simulator lazily; keep this fixture resolver
-    // installed until the call under test has actually consumed that dependency.
-    generated = fixtureRunner.generateActionValueRows({
-      scenarios,
-      legalActionsProvider: () => [],
-      legalActionProviderId: 'r273-fixture-legal-provider',
-      legalActionProviderConfigHash: digest('r273-fixture-legal-provider'),
-      opponentPolicy: () => 'candidate:0',
-      opponentPolicyId: 'r273-fixture-opponent',
-      opponentPolicyVersion: 'v1',
-      opponentPolicyConfigHash: digest('r273-fixture-opponent'),
-      continuationPolicy: 'actor_observable_policy',
-      actorObservablePolicy: () => 'candidate:0',
-      actorObservablePolicyId: 'r273-fixture-continuation',
-      actorObservablePolicyVersion: 'v1',
-      actorObservablePolicyConfigHash: digest('r273-fixture-continuation'),
-      actionFeatureProvider: (_observation, candidate) => ({
-        candidateIndex: candidate.handle === 'candidate:1' ? 1 : 0
-      }),
-      decisionBaselinePolicies: [trackedGameAiDescriptor]
-    });
+    generated = runFixture();
+    assert.deepEqual(generated.blocked, []);
+    assert.equal(generated.rows.length, 1);
+    const row = generated.rows[0];
+    assert.equal(row.candidateSetComplete, true);
+    assert.equal(row.globalOptimalActionLabelEligible, true);
+    assert.deepEqual(row.actions.map(action => action.actionId), [
+      'r273-oracle-slash', 'r273-oracle-judgment-bash'
+    ]);
+    assert.equal(row.decisionBaselineSelections.length, 1);
+    assert.equal(row.decisionBaselineSelections[0].status, 'selected');
+    assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'r273-oracle-judgment-bash');
+    const audit = row.terminalUtilityEvaluatorAgreement;
+    assert.equal(audit.schema, 'veyra.action_terminal_utility_agreement.r390.v1');
+    assert.equal(audit.primaryEvaluator.id, 'r173-terminal-predicate-winner-map');
+    assert.equal(audit.independentEvaluator.id, 'r273-final-roster-survivor-recount');
+    assert.equal(audit.comparedBranchCount, 4);
+    assert.equal(audit.allBranchesAgree, true);
+    assert.equal(audit.branchAudits.length, 4);
+    assert.ok(audit.branchAudits.every(branch => branch.agreement === true));
+    assert.ok(audit.branchAudits.every(branch => branch.primaryUtility === branch.independentUtility));
+    assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
+      'the R273 generated root creates its own exact-identity baseline instance');
+
+    fixtureOutcomeMode = 'simultaneous';
+    const simultaneous = runFixture();
+    assert.equal(simultaneous.rows.length, 0,
+      'simultaneous elimination is not silently accepted as a draw');
+    assert.equal(simultaneous.blocked.length, 1);
+    assert.equal(simultaneous.blocked[0].code, 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+
+    fixtureOutcomeMode = 'mismatch';
+    const mismatch = runFixture();
+    assert.equal(mismatch.rows.length, 0,
+      'primary and independent utility evaluators must agree for every candidate/seed branch');
+    assert.equal(mismatch.blocked.length, 1);
+    assert.equal(mismatch.blocked[0].code, 'ACTION_ORACLE_TERMINAL_UTILITY_DISAGREEMENT');
   } finally {
     global.__require = originalLoader;
     delete require.cache[runnerPath];
     if (cachedRunner) require.cache[runnerPath] = cachedRunner;
   }
-  assert.deepEqual(generated.blocked, []);
-  assert.equal(generated.rows.length, 1);
-  const row = generated.rows[0];
-  assert.equal(row.candidateSetComplete, true);
-  assert.equal(row.globalOptimalActionLabelEligible, true);
-  assert.deepEqual(row.actions.map(action => action.actionId), [
-    'r273-oracle-slash', 'r273-oracle-judgment-bash'
-  ]);
-  assert.equal(row.decisionBaselineSelections.length, 1);
-  assert.equal(row.decisionBaselineSelections[0].status, 'selected');
-  assert.equal(row.decisionBaselineSelections[0].selectedActionId, 'r273-oracle-judgment-bash');
-  assert.equal(gameAiFactoryCalls, beforeFactoryCalls + 1,
-    'the R273 generated root creates its own exact-identity baseline instance');
 }
 
 // Exercise the maintained R390 scheduled action-oracle validator and result
