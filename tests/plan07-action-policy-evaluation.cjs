@@ -906,7 +906,9 @@ try {
     row.id === 'training/wpr/policy_win_features.js');
   assert.ok(providerEntry && /^[a-f0-9]{64}$/.test(providerEntry.sha256),
     'the feature provider source digest must be pinned by the module registry');
-  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity();
+  const providerIdentity = PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
+    sourceSha256: providerEntry.sha256
+  });
   assert.equal(providerIdentity.id, 'veyra-public-state-win-features');
   assert.equal(providerIdentity.version, '1.0.0');
   assert.equal(providerIdentity.configSha256,
@@ -1056,7 +1058,7 @@ try {
 
   assert.throws(() => PublicStateWinFeatures.createPublicStateWinFeatureProviderIdentity({
     sourceSha256: 'not-a-sha256'
-  }), /resolves its source digest from the module registry/);
+  }), /sourceSha256 must come from the registered public-state WPR module entry/);
 } finally {
   if (previousGlobalRequireForPublicWpr === undefined) delete global.__require;
   else global.__require = previousGlobalRequireForPublicWpr;
