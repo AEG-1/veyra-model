@@ -374,6 +374,19 @@ async function main() {
   assert.equal(directCustomReviveTarget.hp, 250);
   assert.equal(directCustomReviveTarget.shield, 200);
 
+  const directZeroShieldReviveTarget = makeCombatant('direct-zero-shield-revive-target', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const directZeroShieldRevive = api.effects.reviveUnit(directZeroShieldReviveTarget, {
+    hpRate: 0.10, shieldRate: 0
+  });
+  assert.equal(directZeroShieldRevive.revived, true);
+  assert.equal(directZeroShieldReviveTarget.hp, 100);
+  assert.equal(directZeroShieldReviveTarget.shield, 0);
+  assert.equal(directZeroShieldReviveTarget.reviveShieldAmount, 0);
+  assert.equal(directZeroShieldReviveTarget.reviveShieldTurns, 1,
+    'explicit zero shield rate remains valid and preserves the established recipient clock');
+
   const invalidReviveRateValues = [
     true, false, '0.10', '0', null, undefined, -1, NaN, Infinity, -Infinity
   ];
