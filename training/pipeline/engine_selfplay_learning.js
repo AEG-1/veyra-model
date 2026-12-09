@@ -405,7 +405,9 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
       series.normalizedRegretMean.push(totals.normalizedRegretSum / totals.normalizedRegretStates);
       series.normalizedRegretP95.push(percentile(totals.normalizedRegretValues, 0.95));
       series.normalizedRegretP99.push(percentile(totals.normalizedRegretValues, 0.99));
-      series.normalizedRegretWorst.push(Math.max(...totals.normalizedRegretValues));
+      series.normalizedRegretWorst.push(totals.normalizedRegretValues.reduce(
+        (maximum, value) => Math.max(maximum, value), -Infinity
+      ));
     }
     if (totals.absoluteRegretStates > 0) {
       series.meanTerminalUtilityRegret = series.meanTerminalUtilityRegret || [];
@@ -450,7 +452,9 @@ function actionPolicyRootClusterBootstrap(rootSamples, { replicates, seed }) {
     normalizedRegretP99: normalizedStates
       ? percentile(rootSamples.flatMap(root => root.normalizedRegretValues), 0.99) : null,
     normalizedRegretWorst: normalizedStates
-      ? Math.max(...rootSamples.flatMap(root => root.normalizedRegretValues)) : null,
+      ? rootSamples.reduce((maximum, root) => root.normalizedRegretValues.reduce(
+        (rootMaximum, value) => Math.max(rootMaximum, value), maximum
+      ), -Infinity) : null,
     meanTerminalUtilityRegret: absoluteStates
       ? rootSamples.reduce((sum, root) => sum + root.absoluteRegretSum, 0) / absoluteStates : null,
     meanPairedTerminalUtilityRegret: pairedRoots.length
@@ -741,7 +745,9 @@ function evaluateActionPolicy({
       mean: meanNormalizedRegret,
       p95: percentile(normalizedRegrets, 0.95),
       p99: percentile(normalizedRegrets, 0.99),
-      worst: normalizedSampleCount ? Math.max(...normalizedRegrets) : null,
+      worst: normalizedSampleCount ? normalizedRegrets.reduce(
+        (maximum, value) => Math.max(maximum, value), -Infinity
+      ) : null,
       sampleCount: normalizedSampleCount,
       eligibleDenominator: normalizedSampleCount,
       excludedZeroUtilityRangeStateCount: zeroUtilityRangeStateCount,
