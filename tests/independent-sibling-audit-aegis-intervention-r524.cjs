@@ -1,7 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+// The modular source helper uses the repository root-relative module resolver.
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+const { applyAegisProtection } = require('../src/core/effects.js');
 const R182 = require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const skillBook = require('../data/skill_book.json');
 
@@ -378,5 +383,99 @@ assert.throws(
   }),
   error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
 );
+
+function makeAegisParticipants() {
+  return {
+    recipient: {
+      id: 'aegis-recipient',
+      side: 'ally',
+      alive: true,
+      hp: 87,
+      aegisProtections: [],
+      metadata: { marker: 'recipient-unchanged' }
+    },
+    protector: {
+      id: 'aegis-protector',
+      side: 'ally',
+      alive: true,
+      hp: 93,
+      aegisProtections: [],
+      metadata: { marker: 'protector-unchanged' }
+    }
+  };
+}
+
+function assertInvalidAegisOptions(options, label) {
+  const { recipient, protector } = makeAegisParticipants();
+  const recipientBefore = structuredClone(recipient);
+  const protectorBefore = structuredClone(protector);
+  assert.throws(
+    () => applyAegisProtection(recipient, protector, options),
+    TypeError,
+    label
+  );
+  assert.deepStrictEqual(recipient, recipientBefore, label + ' must not mutate the recipient');
+  assert.deepStrictEqual(protector, protectorBefore, label + ' must not mutate the protector');
+}
+
+// The legacy absent-option default and explicit booleans preserve one/two-action duration.
+{
+  const { recipient, protector } = makeAegisParticipants();
+  const result = applyAegisProtection(recipient, protector);
+  assert.equal(result.sacredOathExtended, false);
+  assert.equal(result.actionsRemaining, 1);
+  assert.deepStrictEqual(recipient.aegisProtections, [{
+    protectorId: 'aegis-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }]);
+}
+for (const sacredOathExtended of [false, true]) {
+  const { recipient, protector } = makeAegisParticipants();
+  const result = applyAegisProtection(recipient, protector, { sacredOathExtended });
+  assert.equal(result.sacredOathExtended, sacredOathExtended);
+  assert.equal(result.actionsRemaining, sacredOathExtended ? 2 : 1);
+  assert.equal(recipient.aegisProtections[0].actionsRemaining, sacredOathExtended ? 2 : 1);
+}
+
+// Inherited configuration is not treated as absence, regardless of its boolean value.
+for (const inheritedValue of [false, true]) {
+  const options = Object.create({ sacredOathExtended: inheritedValue });
+  assertInvalidAegisOptions(options, 'inherited sacredOathExtended ' + inheritedValue);
+}
+
+// Own accessor and inherited accessor values are rejected without getter execution.
+{
+  let getterCalls = 0;
+  const options = {};
+  Object.defineProperty(options, 'sacredOathExtended', {
+    enumerable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  assertInvalidAegisOptions(options, 'own accessor sacredOathExtended');
+  assert.equal(getterCalls, 0);
+}
+{
+  let getterCalls = 0;
+  const options = Object.create(Object.defineProperty({}, 'sacredOathExtended', {
+    get() { getterCalls += 1; return true; }
+  }));
+  assertInvalidAegisOptions(options, 'inherited accessor sacredOathExtended');
+  assert.equal(getterCalls, 0);
+}
+
+// Explicit but malformed values do not activate the absent-option default.
+for (const [label, value] of [
+  ['own undefined', undefined],
+  ['null', null],
+  ['string true', 'true'],
+  ['string false', 'false'],
+  ['number one', 1],
+  ['number zero', 0]
+]) {
+  assertInvalidAegisOptions({ sacredOathExtended: value }, 'sacredOathExtended ' + label);
+}
+
 
 console.log('R524 Aegis R448/R182 audit passed: four exact Oath/5v5 roots enumerate 180 enemy/recipient-set candidates; same-protector refresh remains eligible, foreign protection excludes its recipient, wrong resource and malformed links fail closed; independent missing/extra/duplicate canaries pass; Tier 1 candidate/envelope proof only, not effect activation');
