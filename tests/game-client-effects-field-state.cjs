@@ -1,6 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
+
+// The modular Engine source uses the repository's root-relative resolver.
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+
 const {
   buildGameClientNativeEngineInputResearch244,
   normalizeGameClientBattleState
