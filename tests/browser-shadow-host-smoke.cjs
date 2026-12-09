@@ -232,6 +232,65 @@ async function main() {
   assert.equal(Object.prototype.hasOwnProperty.call(unsafeErrors[0] || {},'message'),false);
   unsafeHost.stop();
 
+  // The maintained R245 transport uses this exact fixed symbolic code for a
+  // bounded request timeout. Keep the useful recovery category while
+  // suppressing the transport error text and all request/private details.
+  const timeoutErrors = [];
+  const timeoutEngineApi = {
+    productionSubmissionStatus: { enabled: false, code: 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED' },
+    production: { submissionEnabled: false, activationAuthorized: false },
+    createCurrentViewerNativeLegalActionProvider() { return () => []; },
+    createGameClientActionTransport() {
+      return {
+        async readBattleState() {
+          throw Object.assign(
+            new Error('private timeout detail must not reach browser diagnostics'),
+            { code: 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT', requestId: 'private-request-id', endpoint: 'private-endpoint' }
+          );
+        },
+        reconcileFreshState() { return { status: 'no_pending_submission' }; },
+        async submit() { throw new Error('timeout diagnostic fixture must never submit'); }
+      };
+    },
+    createGameClientAutoPlayer(options) {
+      return {
+        start() {
+          void options.transport.readBattleState(7001, 12).catch(options.onError);
+          return true;
+        },
+        stop() { return true; },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const timeoutHost = createVeyraBrowserShadowHost({
+    engineApi: timeoutEngineApi,
+    locationRef: { href: pageHref },
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async () => { throw new Error('the injected transport timeout must occur before fetch'); },
+    getStartContext: () => ({
+      matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally',
+      engineInputProvider: () => ({})
+    }),
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onError: error => timeoutErrors.push(error)
+  });
+  assert.equal(timeoutHost.startShadow(), true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(timeoutHost.getStatus().lastError?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
+    'the browser status retains the maintained R245 timeout category');
+  assert.deepEqual(timeoutErrors, [{ code: 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT' }],
+    'observers receive only the fixed timeout symbol, never its message or details');
+  const serializedTimeoutStatus = JSON.stringify(timeoutHost.getStatus());
+  assert.equal(serializedTimeoutStatus.includes('private timeout detail'), false);
+  assert.equal(serializedTimeoutStatus.includes('private-request-id'), false);
+  assert.equal(serializedTimeoutStatus.includes('private-endpoint'), false);
+  assert.equal(timeoutHost.getStatus().productionSubmissionEnabled, false);
+  assert.equal(timeoutHost.getStatus().activationAuthorized, false);
+  timeoutHost.stop();
+
   // With no custom page engineInputProvider, the shadow host uses the
   // canonical R244 bridge. The fixture omits token maximum/profile data; the
   // bridge preserves those unknowns. No real network or submission occurs.
