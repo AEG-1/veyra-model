@@ -798,6 +798,63 @@ function runRoundRobinSelfPlayTournament({
 }
 
 /** Build action-value rows from multi-seed terminal counterfactual oracles. */
+const PRIMARY_TERMINAL_UTILITY_EVALUATOR = Object.freeze({
+  id: 'r173-terminal-predicate-winner-map',
+  version: '1'
+});
+const INDEPENDENT_TERMINAL_UTILITY_EVALUATOR = Object.freeze({
+  id: 'r273-final-roster-survivor-recount',
+  version: '1'
+});
+
+// Independent scoring implementation: recompute the winning side from the
+// final roster's living units. This intentionally does not call the R173
+// evaluateTerminalState() predicate or trust its winnerSide/terminalUtility.
+function evaluateTerminalUtilityFromFinalRoster(finalRoster, perspectiveSide) {
+  if (!Array.isArray(finalRoster) || finalRoster.length === 0) {
+    const error = new TypeError('independent terminal utility evaluator requires a nonempty final roster');
+    error.code = 'ACTION_ORACLE_FINAL_ROSTER_INVALID';
+    throw error;
+  }
+  if (!['ally', 'enemy'].includes(perspectiveSide)) {
+    throw new TypeError('independent terminal utility perspectiveSide must be ally or enemy');
+  }
+  const livingBySide = { ally: 0, enemy: 0 };
+  for (let index = 0; index < finalRoster.length; index++) {
+    const unit = finalRoster[index];
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)
+        || !['ally', 'enemy'].includes(unit.side)
+        || typeof unit.alive !== 'boolean'
+        || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
+        || unit.alive !== (unit.hp > 0)) {
+      const error = new TypeError(`independent terminal utility evaluator received an invalid final combatant at index ${index}`);
+      error.code = 'ACTION_ORACLE_FINAL_ROSTER_INVALID';
+      throw error;
+    }
+    if (unit.alive) livingBySide[unit.side]++;
+  }
+  if (livingBySide.ally > 0 && livingBySide.enemy > 0) {
+    const error = new Error('independent terminal utility evaluator received a nonterminal final roster');
+    error.code = 'ACTION_ORACLE_FINAL_ROSTER_NOT_TERMINAL';
+    error.livingBySide = livingBySide;
+    throw error;
+  }
+  if (livingBySide.ally === 0 && livingBySide.enemy === 0) {
+    const error = new Error('simultaneous elimination has no independently knowable winner or confirmed draw');
+    error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
+    error.livingBySide = livingBySide;
+    throw error;
+  }
+  const winnerSide = livingBySide.ally > 0 ? 'ally' : 'enemy';
+  return {
+    status: 'known_terminal_winner',
+    winnerSide,
+    perspectiveSide,
+    utility: winnerSide === perspectiveSide ? 1 : 0,
+    livingBySide
+  };
+}
+
 function generateActionValueRows({
   scenarios,
   legalActionsProvider,
@@ -855,7 +912,23 @@ function generateActionValueRows({
     if (group.scenarios.length < 2) throw new Error(`root ${stateHash} has fewer than two paired scenarios`);
   }
   const outputRows = [], blocked = [];
+  const terminalUtilityRunAudit = {
+    expectedComparisonCount: 0,
+    comparisonsAttempted: 0,
+    matchedCount: 0,
+    rejectedCount: 0,
+    unresolvedCount: 0,
+    rootsAccepted: 0,
+    rootsRejected: 0
+  };
   for (const [stateHash, group] of stateGroups) {
+    const rootTerminalAudit = {
+      expectedComparisonCount: 0,
+      comparisonsAttempted: 0,
+      matchedCount: 0,
+      rejectedCount: 0,
+      unresolvedCount: 0
+    };
     try {
       const scenarioPairing = validateR557NoLuckBranchGroup(group);
       const comparison = getCounterfactual().runCounterfactualActionComparison({
@@ -870,11 +943,20 @@ function generateActionValueRows({
         chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider,
         chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash
       });
+      const declaredPrimaryUtilityEvaluator = comparison.metadata?.terminalUtilityEvaluator;
+      if (declaredPrimaryUtilityEvaluator?.id !== PRIMARY_TERMINAL_UTILITY_EVALUATOR.id
+          || declaredPrimaryUtilityEvaluator?.version !== PRIMARY_TERMINAL_UTILITY_EVALUATOR.version) {
+        const error = new Error('counterfactual runner did not declare the maintained primary terminal utility evaluator identity');
+        error.code = 'ACTION_ORACLE_PRIMARY_UTILITY_EVALUATOR_UNBOUND';
+        throw error;
+      }
       const byScenario = new Map();
       for (const decision of comparison.decisions) byScenario.set(decision.scenarioId, decision);
       const reference = group.scenarios.map(s => byScenario.get(String(s.scenarioId)));
       if (reference.some(row => !row)) throw new Error('counterfactual runner omitted one paired decision scenario');
       const firstDecision = reference[0];
+      rootTerminalAudit.expectedComparisonCount = firstDecision.rankedActions.length * reference.length;
+      terminalUtilityRunAudit.expectedComparisonCount += rootTerminalAudit.expectedComparisonCount;
       const actorId = firstDecision.actorId;
       const preparedDecisionStateHash = String(firstDecision.initialStateHash);
       if (reference.some(decision => decision.initialStateHash !== preparedDecisionStateHash)) {
@@ -899,7 +981,11 @@ function generateActionValueRows({
         policies: baselineDescriptors, selectorInput, actionIdByHandle
       });
       const candidateSet = actionSetDisposition(firstDecision.rootActionSet);
+      if (!Array.isArray(comparison.traces)) {
+        throw new Error('independent terminal utility audit requires the complete branch trace set');
+      }
       const actions = [];
+      const terminalUtilityAudits = [];
       for (const ranked of firstDecision.rankedActions) {
         const index = ranked.candidateIndex;
         const candidate = selectorInput.candidates[index];
@@ -911,11 +997,124 @@ function generateActionValueRows({
         }), 'actionFeatureProvider');
         const scenarioUtilities = [];
         for (const decision of reference) {
-          const row = decision.rankedActions.find(candidateRow => candidateRow.actionKey === ranked.actionKey);
-          if (!row || row.branchTraceComplete !== true || !Number.isFinite(row.terminalUtility)) {
-            throw new Error(`paired terminal branch missing or incomplete for action ${ranked.actionKey}`);
+          rootTerminalAudit.comparisonsAttempted++;
+          terminalUtilityRunAudit.comparisonsAttempted++;
+          let row = null;
+          let trace = null;
+          let terminalEvent = null;
+          try {
+            row = decision.rankedActions.find(candidateRow => candidateRow.actionKey === ranked.actionKey);
+            if (!row || row.branchTraceComplete !== true
+                || !Number.isSafeInteger(row.traceIndex) || row.traceIndex < 0
+                || row.traceIndex >= comparison.traces.length) {
+              const error = new Error(`paired terminal branch missing, incomplete, or not bound to a trace for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
+            trace = comparison.traces[row.traceIndex];
+            if (!trace || trace.branchId !== row.branchId || !Array.isArray(trace.finalState)
+                || !Array.isArray(trace.events) || trace.events.length === 0) {
+              const error = new Error(`terminal trace identity/final state missing for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
+            terminalEvent = trace.events[trace.events.length - 1];
+            // Preserve the terminal contract's unresolved outcome as unresolved
+            // before attempting to interpret a numeric utility. In particular,
+            // a null winner with draw:null is not a draw/0.5 observation.
+            if (row.outcomeKnown === false || terminalEvent?.outcomeKnown === false
+                || (row.winnerSide == null && row.draw !== true)) {
+              const error = new Error(`terminal outcome is unresolved for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
+              throw error;
+            }
+            // The primary result row must carry a complete, strictly typed
+            // terminal tuple. Missing flags or non-boolean draw values are
+            // malformed receipts, not values to normalize from the trace.
+            if (row.outcomeKnown !== true
+                || !['ally', 'enemy', 'draw'].includes(row.winnerSide)
+                || typeof row.draw !== 'boolean'
+                || row.draw !== (row.winnerSide === 'draw')) {
+              const error = new Error(`primary terminal outcome tuple is incomplete or contradictory for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
+            if (!Number.isFinite(row.terminalUtility)) {
+              const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
+            const finalStateSha256 = getCounterfactual().hashJson(trace.finalState);
+            if (terminalEvent?.type !== 'terminal'
+                || terminalEvent.outcomeKnown !== true
+                || !['ally', 'enemy', 'draw'].includes(terminalEvent.winnerSide)
+                || typeof terminalEvent.draw !== 'boolean'
+                || terminalEvent.draw !== (terminalEvent.winnerSide === 'draw')
+                || terminalEvent.winnerSide !== row.winnerSide
+                || terminalEvent.draw !== row.draw
+                || terminalEvent.finalStateHash !== row.finalStateHash
+                || finalStateSha256 !== row.finalStateHash) {
+              const error = new Error(`terminal trace does not bind to the primary final-state receipt for action ${ranked.actionKey}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
+              throw error;
+            }
+            const independent = evaluateTerminalUtilityFromFinalRoster(trace.finalState, perspectiveSide);
+            const primaryUtility = row.terminalUtility;
+            const primaryWinnerSide = row.winnerSide;
+            const expectedPrimaryUtility = primaryWinnerSide === 'draw' ? 0.5
+              : (primaryWinnerSide === perspectiveSide ? 1 : 0);
+            if (!['ally', 'enemy', 'draw'].includes(primaryWinnerSide)
+                || primaryUtility !== expectedPrimaryUtility
+                || independent.winnerSide !== primaryWinnerSide
+                || independent.utility !== primaryUtility) {
+              const error = new Error(`independent terminal utility disagreement for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
+              error.code = 'ACTION_ORACLE_TERMINAL_UTILITY_DISAGREEMENT';
+              error.primaryEvaluator = {
+                id: PRIMARY_TERMINAL_UTILITY_EVALUATOR.id,
+                version: PRIMARY_TERMINAL_UTILITY_EVALUATOR.version,
+                winnerSide: primaryWinnerSide,
+                utility: primaryUtility
+              };
+              error.independentEvaluator = {
+                id: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR.id,
+                version: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR.version,
+                winnerSide: independent.winnerSide,
+                utility: independent.utility
+              };
+              throw error;
+            }
+            terminalUtilityAudits.push({
+              scenarioId: String(decision.scenarioId),
+              actionId: ranked.actionKey,
+              branchId: row.branchId,
+              finalStateSha256,
+              primaryWinnerSide,
+              primaryUtility,
+              independentWinnerSide: independent.winnerSide,
+              independentUtility: independent.utility,
+              agreement: true
+            });
+            rootTerminalAudit.matchedCount++;
+            terminalUtilityRunAudit.matchedCount++;
+            scenarioUtilities.push({ scenarioId: String(decision.scenarioId), utility: primaryUtility });
+          } catch (error) {
+            const unresolved = error.code === 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN'
+              || terminalEvent?.outcomeKnown === false;
+            if (unresolved) {
+              rootTerminalAudit.unresolvedCount++;
+              terminalUtilityRunAudit.unresolvedCount++;
+            } else {
+              rootTerminalAudit.rejectedCount++;
+              terminalUtilityRunAudit.rejectedCount++;
+            }
+            error.terminalUtilityAudit = {
+              comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
+              matchedCount: rootTerminalAudit.matchedCount,
+              rejectedCount: rootTerminalAudit.rejectedCount,
+              unresolvedCount: rootTerminalAudit.unresolvedCount
+            };
+            throw error;
           }
-          scenarioUtilities.push({ scenarioId: String(decision.scenarioId), utility: row.terminalUtility });
         }
         actions.push({
           actionId: ranked.actionKey,
@@ -931,6 +1130,7 @@ function generateActionValueRows({
           throw new Error('paired scenarios did not reproduce the identical root legal action set');
         }
       }
+      terminalUtilityRunAudit.rootsAccepted++;
       outputRows.push({
         provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
         complete: true,
@@ -950,6 +1150,23 @@ function generateActionValueRows({
         simulatorVersion: comparison.metadata.simulationVersion,
         informationMode: 'full_information_diagnostic',
         actorObservableActionFeatures: true,
+        terminalUtilityEvaluatorAgreement: {
+          schema: 'veyra.action_terminal_utility_agreement.r390.v1',
+          primaryEvaluator: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
+          independentEvaluator: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
+          comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+          expectedComparisonCount: rootTerminalAudit.expectedComparisonCount,
+          comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
+          matchedCount: rootTerminalAudit.matchedCount,
+          rejectedCount: rootTerminalAudit.rejectedCount,
+          unresolvedCount: rootTerminalAudit.unresolvedCount,
+          comparedBranchCount: terminalUtilityAudits.length,
+          allBranchesAgree: rootTerminalAudit.comparisonsAttempted === firstDecision.rankedActions.length * reference.length
+            && rootTerminalAudit.matchedCount === firstDecision.rankedActions.length * reference.length
+            && rootTerminalAudit.rejectedCount === 0 && rootTerminalAudit.unresolvedCount === 0,
+          disposition: 'all_candidate_seed_branches_matched',
+          branchAudits: terminalUtilityAudits
+        },
         sourceScenarioProvenance: group.scenarios.map(scenario => ({
           scenarioId: String(scenario.scenarioId),
           sourceMatchId: String(scenario.sourceMatchId),
@@ -962,17 +1179,58 @@ function generateActionValueRows({
         actions
       });
     } catch (error) {
-      blocked.push({ stateHash, initialStateCluster: group.cluster, code: error.code || 'ACTION_ORACLE_BLOCKED', message: String(error.message || error) });
+      terminalUtilityRunAudit.rootsRejected++;
+      blocked.push({
+        stateHash,
+        initialStateCluster: group.cluster,
+        code: error.code || 'ACTION_ORACLE_BLOCKED',
+        message: String(error.message || error),
+        terminalUtilityAudit: {
+          primaryEvaluator: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
+          independentEvaluator: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
+          expectedComparisonCount: rootTerminalAudit.expectedComparisonCount,
+          comparisonsAttempted: rootTerminalAudit.comparisonsAttempted,
+          matchedCount: rootTerminalAudit.matchedCount,
+          rejectedCount: rootTerminalAudit.rejectedCount,
+          unresolvedCount: rootTerminalAudit.unresolvedCount,
+          disposition: rootTerminalAudit.unresolvedCount > 0 ? 'root_quarantined_unresolved_outcome'
+            : rootTerminalAudit.rejectedCount > 0 ? 'root_quarantined_rejected_comparison'
+              : rootTerminalAudit.matchedCount > 0 ? 'root_quarantined_after_terminal_utility_checks'
+                : 'root_quarantined_before_terminal_utility_comparison'
+        }
+      });
     }
   }
   return {
     metadata: {
-      schema: 'veyra.engine_selfplay_action_oracle_research274.v1',
+      schema: 'veyra.engine_selfplay_action_oracle_research274.v2',
       provenance: { kind: 'engine_self_play', humanActionLabels: false, historicalWinnerLabel: false },
       metricBasis: 'paired_terminal_counterfactual_oracle_from_engine_generated_actions',
       randomness: 'deterministic_no_luck_channels; seed scenarios paired by identical root state and action execution key',
       informationMode: 'full_information_diagnostic',
       featureBoundary: 'action features are derived from actor-observable projections; full-information simulator is still used for branch transitions',
+      terminalUtilityEvaluators: {
+        primary: PRIMARY_TERMINAL_UTILITY_EVALUATOR,
+        independent: INDEPENDENT_TERMINAL_UTILITY_EVALUATOR,
+        agreementRequired: true,
+        independentMethod: 'recount living ally/enemy combatants from each trace finalState without calling the primary terminal-state predicate',
+        supportedOutcomeScope: 'known single-side elimination only',
+        confirmedDrawDisposition: 'not_emitted_by_current_R173_elimination_only_branch_runner; any future draw source requires an explicit independently verifiable draw receipt',
+        unresolvedOutcomeDisposition: 'blocked_not_draw'
+      },
+      terminalUtilityAuditSummary: {
+        schema: 'veyra.action_terminal_utility_audit_summary.r390.v1',
+        comparisonUnit: 'one_terminal_counterfactual_per_candidate_per_paired_scenario',
+        expectedComparisonCount: terminalUtilityRunAudit.expectedComparisonCount,
+        comparisonsAttempted: terminalUtilityRunAudit.comparisonsAttempted,
+        matchedCount: terminalUtilityRunAudit.matchedCount,
+        rejectedCount: terminalUtilityRunAudit.rejectedCount,
+        unresolvedCount: terminalUtilityRunAudit.unresolvedCount,
+        rootsAccepted: terminalUtilityRunAudit.rootsAccepted,
+        rootsRejected: terminalUtilityRunAudit.rootsRejected,
+        disposition: terminalUtilityRunAudit.rootsRejected === 0 ? 'all_roots_terminal_utility_verified'
+          : 'one_or_more_roots_quarantined'
+      },
       qualification: { serverLegalActionParityAuthenticated: false, fullRulesetCoverageAuthenticated: false, actorObservableFeatureBoundary: true, policyQualified: false }
     },
     rows: outputRows,
