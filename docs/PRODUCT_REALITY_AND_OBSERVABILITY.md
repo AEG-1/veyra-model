@@ -1,6 +1,6 @@
 # Product reality and observability map
 
-This document is a technical reference for what each source can prove. The standing objective, rules and acceptance criteria live in [Operating Plan 07](../PLAN.md); the live task queue, primary assignments and READY/BLOCKED/COMPLETE handoffs live in the [shared dispatch backlog #148](https://github.com/AEG-1/veyra-model/issues/148).
+This document is a technical reference for what each source can prove. The standing objective, rules and acceptance criteria live in [Operating Plan 07](../PLAN.md); the live task queue, primary assignments and READY/BLOCKED/COMPLETE handoffs live in the [shared dispatch backlog #492](https://github.com/AEG-1/veyra-model/issues/492).
 
 ## 1. Perspective model
 
@@ -62,7 +62,7 @@ A visible UI control, modeled adapter or source code does not prove server accep
 
 ## 5. Persistent team and active collaboration
 
-Contributors are cross-functional; initial areas of experience are context, not exclusive scopes or permanent assignments. Anyone may investigate, implement, test, review, pair or take over from the last published branch/commit/artifact. Issue #148 is the live dispatch queue; after a milestone or when blocked, an agent selects the highest-impact unfulfilled, unowned, actionable work there. The Tech Lead can help coordinate and integrate but does not assign or gate routine work. If any person is absent, independent work continues and takeovers use published state. Completion never ends an agent's role.
+Contributors are cross-functional; initial areas of experience are context, not exclusive scopes or permanent assignments. Anyone may investigate, implement, test, review, pair or take over from the last published branch/commit/artifact. Issue #492 is the live dispatch queue; after a milestone or when blocked, an agent selects the highest-impact unfulfilled, unowned, actionable work there. The Tech Lead can help coordinate and integrate but does not assign or gate routine work. If any person is absent, independent work continues and takeovers use published state. Completion never ends an agent's role.
 
 Short Actions jobs are preferred only when a correct natural split is efficient. Longer, including multi-hour, runs are valid when partitioning adds overhead or threatens join correctness. A running job is never a team-wide hold: agents continue independent work, reuse successful artifacts and rerun only affected work.
 

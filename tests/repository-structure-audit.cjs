@@ -19,6 +19,9 @@ assert.ok(agentInstructions.includes('If #492 ever needs replacement, migrate it
 assert.ok(agentInstructions.includes('exactly one canonical live queue'));
 assert.ok(!agentInstructions.includes('Tech lead can start a new dispatch queue to replace 148'));
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
+assert.ok(operatingPlan.includes('[Issue #492]') && operatingPlan.includes('single live dispatch queue'));
+assert.ok(!operatingPlan.includes('issues/148'), 'the active Plan must not point at the retired dispatch ID');
+assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
 assert.equal(report.scope.repositoryRoot, '.');

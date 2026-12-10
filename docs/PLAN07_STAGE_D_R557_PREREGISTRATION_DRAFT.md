@@ -3,8 +3,8 @@
 **Disposition: `DRAFT_NOT_PREREGISTERED`.** This document is a proposal for independent review, not a frozen protocol, pilot report, qualification, or production authorization. No simulator matches, model fitting, calibration fitting, or final-test access are performed by this draft.
 
 **Authority:** [PLAN.md](../PLAN.md), Stage D  
-**Coordination:** [Issue #148](https://github.com/AEG-1/veyra-model/issues/148)  
-**Technical owner:** [Issue #392](https://github.com/AEG-1/veyra-model/issues/392)  
+**Coordination:** [Issue #492](https://github.com/AEG-1/veyra-model/issues/492)  
+**Technical owner:** [Issue #488](https://github.com/AEG-1/veyra-model/issues/488)  
 **Evidence basis:** current protected-main R557 v1 root manifest and [#429 split-feasibility audit](PLAN07_STAGE_D_R557_SPLIT_FEASIBILITY.md), plus the maintained R369/R408/R419/R273 paths.
 
 ## 1. Questions and separate result axes
