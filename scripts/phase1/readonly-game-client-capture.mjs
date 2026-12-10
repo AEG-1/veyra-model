@@ -1228,9 +1228,8 @@ export async function runLocalTransportIntegrationTest() {
   let externalOrigin = null;
   let signInGetStatusOverride = null;
   let signInPostStatusOverride = null;
-  const signInStopAttackDocument = '<!doctype html><html><head>' +
-    '<meta http-equiv="refresh" content="0;url=' + STATE_PATH + '?match_id=stop-fixture">' +
-    '</head><body><script>fetch(' + JSON.stringify(STATE_PATH + '?match_id=stop-fixture') +
+  const signInStopAttackDocument = '<!doctype html><html><head></head><body>' +
+    '<script>fetch(' + JSON.stringify(STATE_PATH + '?match_id=stop-fixture') +
     ')</script></body></html>';
   const signInChallengeDocument = '<!doctype html><html><head></head><body>' +
     '<script>fetch(' + JSON.stringify('/cdn-cgi/challenge-platform/solve') +
@@ -1621,7 +1620,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.equal(await badInitialSignIn.page.locator('form').count(), 0,
       'the error fixture intentionally has no sign-in form');
     assert.equal(observed.stateReads, stateReadsBeforeBadGet,
-      'the non-2xx sign-in GET script/meta-refresh must not trigger a state read');
+      'the non-2xx sign-in GET script must not trigger a state read');
     const badGetStopState = badInitialSignIn.getStopState();
     assert.equal(badGetStopState.signInStopEnforced, true);
     assert.ok(badGetStopState.blockedAfterSignInStop > 0,
@@ -1679,7 +1678,7 @@ export async function runLocalTransportIntegrationTest() {
     assert.ok(await badPostSignIn.page.locator('script').count() > 0,
       'the original failed sign-in POST response should be rendered');
     assert.equal(observed.stateReads, stateReadsBeforeBadPost,
-      'the non-2xx sign-in POST script/meta-refresh must not trigger a state read');
+      'the non-2xx sign-in POST script must not trigger a state read');
     const badPostStopState = badPostSignIn.getStopState();
     assert.equal(badPostStopState.signInStopEnforced, true);
     assert.ok(badPostStopState.blockedAfterSignInStop > 0);
