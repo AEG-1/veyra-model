@@ -891,8 +891,8 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
         const recipientCoverage = expected.skillName === 'Revive'
           ? validateReviveRecipientStateCoverage(domain, expected)
           : null;
-        const recipientKeys = recipientCoverage
-          ? new Set(recipientCoverage.targets.map(target => target.targetKey)) : null;
+        const recipientTargetByKey = recipientCoverage
+          ? new Map(recipientCoverage.targets.map(target => [target.targetKey, target])) : null;
         for (const candidate of domain.candidateSet) {
           if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)
               || candidate.domainId !== expected.domainId
@@ -913,9 +913,13 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
             fail('candidate rows must bind unique, typed source actions to the exact canonical domain: '
               + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_CANDIDATE_IDENTITY_MISMATCH');
           }
-          if (recipientKeys && !recipientKeys.has(candidate.targetKey)) {
-            fail('Revive candidate target is outside the complete typed recipient-state set: ' + candidate.targetKey,
-              'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
+          if (recipientTargetByKey) {
+            const target = recipientTargetByKey.get(candidate.targetKey);
+            if (!target || target.hpSourceState !== 'number_zero'
+                || target.aliveSourceState !== 'boolean_false') {
+              fail('Revive candidate target is not bound to a typed dead recipient in the complete same-response set: '
+                + candidate.targetKey, 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
+            }
           }
           candidateIds.add(candidate.candidateId);
           candidateRows.push(candidate);
@@ -1046,8 +1050,11 @@ function validateReviveRecipientStateCoverage(domain, expected) {
     });
   }
   targetRows.sort((a, b) => a.targetKey.localeCompare(b.targetKey));
-  if (digest(targetRows) !== coverage.recipientSetSha256
-      || coverage.targets.some(target => target.recipientBindingSha256 !== coverage.recipientSetSha256)) {
+  const recipientSetRows = targetRows.map(({ recipientBindingSha256, ...target }) => target);
+  if (digest(recipientSetRows) !== coverage.recipientSetSha256
+      || coverage.targets.some(target => target.recipientBindingSha256 !== coverage.recipientSetSha256)
+      || coverage.targets.some(target => target.hpSourceState !== 'number_zero'
+        || target.aliveSourceState !== 'boolean_false')) {
     invalid();
   }
   return {
@@ -1083,7 +1090,7 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
       || receipt.status !== 'accepted'
       || receipt.scope !== CANDIDATE_COVERAGE_SCOPE
       || receipt.coverageMode !== 'complete_declared_domain_inventory_with_explicit_exclusions'
-      || receipt.candidateCompletenessMode === 'known_subset_diagnostic'
+      || receipt.candidateCompletenessMode !== 'complete_declared_class_skill_domain_inventory'
       || receipt.claim !== 'complete_for_all_declared_training_domains'
       || stable(receipt.binding) !== stable(binding)) {
     fail('candidate-coverage receipt is draft, diagnostic-only, or bound to a different Stage D/provider/source identity',
