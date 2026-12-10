@@ -31,7 +31,8 @@ const validEvidenceComment = {
   html_url: evidenceUrl,
   user: { login: 'independent-reviewer' },
   body: evidenceBody,
-  created_at: evidenceCreatedAt
+  created_at: evidenceCreatedAt,
+  updated_at: evidenceCreatedAt
 };
 const validApproval = {
   issueNumber: 488,
@@ -83,12 +84,14 @@ for (const [label, mutate] of [
   ['wrong comment URL', comment => ({ ...comment, html_url: 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-999' })],
   ['mismatched author', comment => ({ ...comment, user: { login: 'someone-else' } })],
   ['no explicit approval', comment => ({ ...comment, body: comment.body.replace('APPROVED', 'REVIEWED') })],
-  ['contradictory duplicate decision', comment => ({ ...comment, body: comment.body + '\\nDecision: REJECTED' })],
+  ['contradictory duplicate decision', comment => ({ ...comment, body: comment.body + '\nDecision: REJECTED' })],
   ['unlabelled identity digest', comment => ({ ...comment, body: comment.body.replace('Reviewed Identity SHA-256: ', 'Context: ') })],
   ['wrong scope', comment => ({ ...comment, body: comment.body.replace('training_only_development', 'all_stages') })],
   ['missing identity digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.identitySha256, '0'.repeat(64)) })],
   ['missing protocol digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.protocolIdentity.stageDProtocolSha256, '0'.repeat(64)) })],
-  ['timestamp mismatch', comment => ({ ...comment, created_at: '2026-12-10T12:00:01Z' })]
+  ['timestamp mismatch', comment => ({ ...comment, created_at: '2026-12-10T12:00:01Z' })],
+  ['edited approval comment', comment => ({ ...comment, updated_at: '2026-12-10T12:00:01Z' })],
+  ['known contributor author', comment => ({ ...comment, user: { login: 'replithater' } })]
 ]) {
   await assert.rejects(
     Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
