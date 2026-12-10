@@ -2658,17 +2658,23 @@ async function runCapture() {
         const clearancePresent = cookieJar.some(cookie => cookie.name === 'cf_clearance' && cookie.value);
         const retrySignInNavigation = requestUrl.origin === ORIGIN && isMainFrameNavigation
           && requestUrl.pathname.toLowerCase() === SIGN_IN_PATH && method === 'GET' && clearancePresent;
-        if (challengeResource || sameOriginChallenge || sameOriginPageAsset || retrySignInNavigation) {
+        if (challengeResource || sameOriginChallenge || sameOriginPageAsset) {
           if (challengeResource) challengeResourcesAllowed += 1;
           if (sameOriginChallenge) challengePlatformRequestsAllowed += 1;
           await route.continue();
           return;
         }
-        requestTrace.policyDenied += 1;
-        blocked.push({ method, reason: 'sign_in_stop_enforced' });
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-        await route.abort('blockedbyclient').catch(() => {});
-        return;
+        if (retrySignInNavigation) {
+          // A verified browser clearance cookie permits one ordinary sign-in
+          // document reload through the normal request policy.
+          signInStopEnforced = false;
+        } else {
+          requestTrace.policyDenied += 1;
+          blocked.push({ method, reason: 'sign_in_stop_enforced' });
+          if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
       }
 
       if (preAuthLobbyProbeActive && requestUrl.origin === ORIGIN
@@ -3036,36 +3042,95 @@ async function runCapture() {
     // The anonymous lobby status is diagnostic only. In particular, an HTML
     // 401/403 may simply require authentication; inspect the existing same-origin
     // sign-in page and its form before accessing credentials.
-    const signInNavigationResponse = await page.goto(
+    let signInNavigationResponse = await page.goto(
       ORIGIN + SIGN_IN_PATH,
       { waitUntil: 'domcontentloaded', timeout: 25000 }
     );
-    const signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
+    let signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
     if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
       throw safeFailure('page_transport_guard_not_active');
     }
 
     let initialSignInDiagnostics;
-    try {
-      const responseHeaders = signInNavigationResponse?.headers?.() || {};
-      initialSignInDiagnostics = await inspectSignInDocumentDiagnostics(page, {
-        responseStatus: signInNavigationOutcome?.status ?? signInNavigationResponse?.status?.() ?? null,
-        contentType: responseHeaders['content-type'] || null,
-        finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
-        navigationOutcomeAvailable: signInNavigationOutcome !== null
-      });
-    } catch {
-      initialSignInDiagnostics = { available: false };
-    }
-    const initialStopReason = signInCaptureStopReason({
+    const inspectCurrentSignIn = async () => {
+      try {
+        const responseHeaders = signInNavigationResponse?.headers?.() || {};
+        return await inspectSignInDocumentDiagnostics(page, {
+          responseStatus: signInNavigationOutcome?.status ?? signInNavigationResponse?.status?.() ?? null,
+          contentType: responseHeaders['content-type'] || null,
+          finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
+          navigationOutcomeAvailable: signInNavigationOutcome !== null
+        });
+      } catch {
+        return { available: false };
+      }
+    };
+    initialSignInDiagnostics = await inspectCurrentSignIn();
+    report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+    let initialStopReason = signInCaptureStopReason({
       status: initialSignInDiagnostics.httpStatus ?? null,
       challengeDetected: hasSignInChallenge(initialSignInDiagnostics),
       externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
       outcomeAvailable: signInNavigationOutcome !== null,
       diagnosticsAvailable: initialSignInDiagnostics.available !== false
     });
+
+    // Give the site's own challenge code a chance to run in the browser. We do
+    // not solve CAPTCHAs, forge tokens, or bypass a challenge. A clearance cookie
+    // or populated challenge response is evidence that the browser completed it.
+    if (initialStopReason === 'sign_in_http_403' || initialStopReason === 'captcha_challenge_detected') {
+      await page.waitForTimeout(5000);
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+      const challengeProofPresent = await hasChallengeProof(page);
+      const challengeDocument = initialSignInDiagnostics.document || {};
+      const interactiveWidgetPresent = challengeDocument.turnstilePresent === true
+        || challengeDocument.recaptchaPresent === true
+        || challengeDocument.hcaptchaPresent === true;
+      const challengeCompleted = challengeProofPresent
+        || (report.sessionCookies.cfClearancePresent && !interactiveWidgetPresent);
+
+      report.authentication.challenge = {
+        challengeDetected: hasSignInChallenge(initialSignInDiagnostics),
+        challengeProofPresent,
+        interactiveWidgetPresent,
+        clearanceCookiePresent: report.sessionCookies.cfClearancePresent,
+        browserCookiesRetainedByContext: true,
+        cookieValuesExported: false,
+        outcome: challengeCompleted ? 'browser_challenge_completed' : 'challenge_not_completed'
+      };
+
+      if (challengeCompleted && report.sessionCookies.cfClearancePresent && !challengeProofPresent) {
+        // Re-fetch the same sign-in document once using the browser-managed
+        // clearance/session cookie jar. This is not a route or permission bypass.
+        signInNavigationResponse = await page.goto(
+          ORIGIN + SIGN_IN_PATH,
+          { waitUntil: 'domcontentloaded', timeout: 25000 }
+        );
+        signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || {
+          finalUrl: page.url(),
+          status: signInNavigationResponse?.status?.() ?? null
+        };
+        await page.waitForTimeout(500);
+        initialSignInDiagnostics = await inspectCurrentSignIn();
+        report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+      }
+
+      initialStopReason = signInCaptureStopReason({
+        status: initialSignInDiagnostics.httpStatus ?? null,
+        challengeDetected: challengeCompleted ? false : hasSignInChallenge(initialSignInDiagnostics),
+        externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
+        outcomeAvailable: signInNavigationOutcome !== null,
+        diagnosticsAvailable: initialSignInDiagnostics.available !== false
+      });
+
+      if (!challengeCompleted && initialStopReason === 'captcha_challenge_detected') {
+        initialStopReason = 'challenge_interaction_required';
+      }
+    }
+
     if (initialStopReason) {
       report.authentication.formSelectionResult = 'not_attempted_due_to_sign_in_stop';
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
       await writeSanitizedStopAndThrow(initialStopReason, initialSignInDiagnostics, 'signInDocumentDiagnostics');
     }
 
