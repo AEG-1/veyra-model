@@ -243,6 +243,58 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertFalse(report["scope"]["candidate_link_proves_event_identity"])
         self.assertFalse(report["scope"]["candidate_link_proves_chronology_or_turn_order"])
 
+    def test_skill_descriptor_values_are_compared_as_typed_aggregates_only(self) -> None:
+        raw = [{"d": {"matchId": "skill-relation-match", "state": {"new_logs": [
+            {"id": 1, "details": {"kind": "passive", "skill": {"name": "shared-skill-name", "id": 101, "cost": 3}, "formula": {"power23_proc_bonus": 0.1}}},
+            {"id": 2, "details": {"kind": "status", "skill": {"name": "embedded-skill-name", "id": 202, "cost": 0}, "formula": {"raw_tick_damage": 12}}},
+            {"id": 3, "details": {"kind": "attack", "skill": {"name": "embedded-only-skill", "id": 303, "cost": 4}, "formula": {"free_token_proc": False}}},
+            {"id": 4, "details": {"kind": "attack", "formula": {"free_token_proc": False}}},
+            {"id": 5, "details": {"kind": "passive", "formula": {"tick_damage_preview": 5}}},
+            {"id": 6, "details": {"kind": "status", "skill": {"name": 404, "id": "embedded-id-type", "cost": "5"}, "formula": {"raw_tick_damage": 9}}},
+            {"id": 7, "details": {"kind": "status", "formula": {"raw_tick_damage": 1}}},
+        ]}}}]
+        logs = [{"d": {"matchId": "skill-relation-match", "logId": 1, "kind": "passive", "details": {"kind": "passive", "skill": {"name": "shared-skill-name", "id": 101, "cost": 3}, "formula": {"power23_proc_bonus": 0.1}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 2, "kind": "status", "details": {"kind": "status", "skill": {"name": "different-skill-name", "id": 203, "cost": 1}, "formula": {"raw_tick_damage": 12}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 3, "kind": "attack", "details": {"kind": "attack", "formula": {"free_token_proc": False}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 4, "kind": "attack", "details": {"kind": "attack", "skill": {"name": "standalone-only-skill", "id": 404, "cost": 2}, "formula": {"free_token_proc": False}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 5, "kind": "passive", "details": {"kind": "passive", "formula": {"tick_damage_preview": 5}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 6, "kind": "status", "details": {"kind": "status", "skill": {"name": "404", "id": "embedded-id-type", "cost": 5}, "formula": {"raw_tick_damage": 9}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 7, "kind": "status", "details": {"kind": "status", "formula": {"raw_tick_damage": 1}}}},
+        ]
+        report = summarize_raw_linked_mechanics(raw, logs, expected_raw_rows=1, expected_log_rows=7)
+        name = report["signals"]["raw_tick_damage"]["skill_descriptor_value_relation_counts"]["name"]
+        skill_id = report["signals"]["raw_tick_damage"]["skill_descriptor_value_relation_counts"]["id"]
+        cost = report["signals"]["raw_tick_damage"]["skill_descriptor_value_relation_counts"]["cost"]
+        self.assertEqual(name["different_value"], 1)
+        self.assertEqual(name["type_mismatch"], 1)
+        self.assertEqual(name["both_unavailable"], 1)
+        self.assertEqual(skill_id["different_value"], 1)
+        self.assertEqual(skill_id["type_mismatch"], 1)
+        self.assertEqual(skill_id["both_unavailable"], 1)
+        self.assertEqual(cost["different_value"], 1)
+        self.assertEqual(cost["type_mismatch"], 1)
+        self.assertEqual(cost["both_unavailable"], 1)
+        token = report["signals"]["free_token_proc"]["skill_descriptor_value_relation_counts"]
+        self.assertEqual(token["name"]["standalone_unavailable"], 1)
+        self.assertEqual(token["name"]["embedded_unavailable"], 1)
+        for descriptor in ("name", "id", "cost"):
+            self.assertEqual(sum(name.values()) if descriptor == "name" else sum(skill_id.values()) if descriptor == "id" else sum(cost.values()), 3)
+        self.assertFalse(report["scope"]["skill_descriptor_values_emitted"])
+        self.assertTrue(report["scope"]["skill_descriptor_value_relation_categories_emitted"])
+        self.assertFalse(report["scope"]["skill_descriptor_relation_establishes_skill_identity_or_cost_semantics"])
+        emitted = json.dumps(report, sort_keys=True)
+        markdown_report = {
+            **report,
+            "source": {"workflow_run_id": 0, "source_archive_sha256": "synthetic", "manifest_sha256": "synthetic"},
+        }
+        markdown = render_markdown(markdown_report)
+        for forbidden in ("shared-skill-name", "embedded-skill-name", "different-skill-name", "embedded-only-skill", "standalone-only-skill", "embedded-id-type"):
+            self.assertNotIn(forbidden, emitted)
+            self.assertNotIn(forbidden, markdown)
+        self.assertIn("Skill descriptor value relations", markdown)
+        self.assertIn("same_value", markdown)
+        self.assertIn("type_mismatch", markdown)
+
     def test_actor_target_key_values_are_compared_as_typed_aggregates_only(self) -> None:
         raw = [{
             "d": {
