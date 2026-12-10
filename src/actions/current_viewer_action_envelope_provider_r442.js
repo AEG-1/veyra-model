@@ -51,7 +51,7 @@ function createCurrentViewerActionEnvelopeProviderR442() {
       inputs.push('canonicalReviveTokenCostReference');
     }
     if (hasTokenGainRule(skillRow, riderRow)) inputs.push('ReviveTokenGainRule');
-    inputs.push(...exactNumericTokenLedgerSourceIssues(actor));
+    inputs.push(...exactNumericTokenLedgerSourceIssues(actor, context));
     if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) {
