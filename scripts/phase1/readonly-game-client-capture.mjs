@@ -950,11 +950,13 @@ export function summarizeJsonShape(value) {
   visit(value, '$', 6);
   return [...paths];
 }
-const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|ip|username|accountid|avatar|chat|comment|biography|profileurl|signature)/i;
+const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|username|accountid|avatar|chat|comment|biography|profileurl|signature)/i;
 const SAFE_GAMEPLAY_ENUM_KEYS = new Set([
   'side', 'team', 'class', 'kind', 'type', 'status', 'skill', 'skillname',
   'action', 'actionname', 'effect', 'effectname', 'targettype', 'resource',
-  'resourcetype', 'slot', 'category', 'phase', 'turnstate', 'name',
+  'resourcetype', 'slot', 'category', 'phase', 'turnstate', 'name', 'id',
+  'userid', 'playerid', 'turnuserid', 'matchid', 'turnid', 'targetid',
+  'skillid', 'actionid', 'effectid', 'itemid', 'abilityid', 'ship', 'equipment',
   'message', 'description', 'label', 'title', 'text', 'eventname'
 ]);
 
@@ -964,7 +966,7 @@ function normalizedFieldKey(value) {
 
 function isSensitiveGameField(key, parents) {
   const normalized = normalizedFieldKey(key);
-  if (SENSITIVE_GAMEPLAY_KEY.test(normalized)) return true;
+  if (SENSITIVE_GAMEPLAY_KEY.test(normalized) || ['ip', 'clientip', 'remoteip', 'ipaddress'].includes(normalized)) return true;
   if (/id$/.test(normalized)) {
     if (new Set([
       'id', 'matchid', 'turnid', 'turnuserid', 'userid', 'playerid',
@@ -2574,19 +2576,20 @@ async function runSelfTest() {
   const gameplayValues = summarizeGameplayValues({
     me: { user_id: 12345, skills: [{ id: 7, name: 'Fire Bolt', cost: 20, ready: true }] },
     players: [{ user_id: 67890, name: 'Private Player', side: 'red', hp: 99, alive: true }],
-    match_id: 'private-match-id',
+    match_id: 'match-456',
+    ship: 'The ship has four slots',
+    equipment: [{ id: 'gear-22', name: 'Sword', durability: 75 }],
     csrf_token: 'never-retain-this',
-    message: 'private free text'
+    message: 'A battle event: target moved.'
   });
   const gameplayValuesJson = JSON.stringify(gameplayValues);
-  assert.ok(gameplayValuesJson.includes('Fire Bolt'));
-  assert.ok(gameplayValuesJson.includes('"value":20'));
-  assert.ok(gameplayValuesJson.includes('"value":99'));
-  assert.ok(gameplayValuesJson.includes('"value":"red"'));
-  assert.ok(gameplayValuesJson.includes('"value":true'));
-  for (const forbidden of ['12345', '67890', 'Private Player', 'private-match-id', 'never-retain-this', 'private free text']) {
-    assert.equal(gameplayValuesJson.includes(forbidden), false, 'gameplay summary must not retain sensitive identifiers or free text');
+  for (const expected of ['Fire Bolt', '12345', '67890', 'Private Player', 'match-456',
+    'The ship has four slots', 'gear-22', 'Sword', '"value":20', '"value":99',
+    '"value":"red"', '"value":true', 'A battle event: target moved.']) {
+    assert.ok(gameplayValuesJson.includes(expected), 'gameplay summary should retain ' + expected);
   }
+  assert.equal(gameplayValuesJson.includes('never-retain-this'), false,
+    'CSRF values must not be retained even while useful game state is captured');
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
@@ -2598,7 +2601,8 @@ async function runSelfTest() {
   assert.ok(shape.includes('$.me.skills[].cost:number'));
   assert.ok(shape.includes('$.me.skills[].cost:class=explicit_zero'));
   assert.ok(shape.includes('$.match.resource_cost:class=null'));
-  assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this|players_by_num/.test(entry)));
+  assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this/.test(entry)));
+  assert.ok(shape.some(entry => entry.includes('players_by_num')), 'shape discovery should retain unfamiliar non-sensitive schema keys');
   const mixedArrayShape = summarizeJsonShape({
     me: { skills: [{ id: 1, name: 'first-skill' }, { id: 2, cost: 0, target: 'second-target' }] },
     players: [{ user_id: 111, name: 'first-player' }, { user_id: 222, side: 'second-side', is_party_leader: true }]
