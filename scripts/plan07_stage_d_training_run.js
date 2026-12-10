@@ -255,7 +255,14 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/opponents/engine_hybrid_policy_r377.js',
   'data/plan07_simulator_root_seed_manifest_r557_v2.json',
-  'data/skill_book.json'
+  'data/skill_book.json',
+  'build/module-registry.json',
+  'dist/veyra-headless-runtime-r508.cjs',
+  'scripts/build-headless-runtime.js',
+  'scripts/test-groups.js',
+  'package.json',
+  'package-lock.json',
+  '.github/workflows/plan07-stage-d-training.yml'
 ]);
 function sha256File(relativePath) {
   const absolutePath = path.resolve(ROOT, relativePath);
@@ -1075,10 +1082,12 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, maxPlies: 160 };
+  const options = { output: null, writeLock: null, checkLock: false, maxPlies: 160 };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--write-lock') {
+    if (arg === '--check-lock') {
+      options.checkLock = true;
+    } else if (arg === '--write-lock') {
       options.writeLock = argv[++index];
       if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
     } else if (arg === '--output') {
@@ -1177,6 +1186,16 @@ function LearningDigest(Stack, value) {
 }
 function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  if (options.checkLock) {
+    const lock = validateTrainingRunLock(require(BUNDLE_PATH));
+    process.stdout.write(JSON.stringify({
+      status: lock.status,
+      schema: lock.schema,
+      lockSha256: lock.lockSha256,
+      frozenScope: lock.frozenScope
+    }, null, 2) + '\n');
+    return 0;
+  }
   if (options.writeLock) {
     const lock = createTrainingRunLock(require(BUNDLE_PATH));
     const output = path.resolve(ROOT, options.writeLock);
