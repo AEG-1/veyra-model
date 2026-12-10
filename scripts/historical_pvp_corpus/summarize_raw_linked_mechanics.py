@@ -19,7 +19,6 @@ from typing import Any, Iterable
 
 try:
     from .analyze_raw_cursor_log_links import (
-        BAD_NUMBER,
         PARQUET,
         ROWS,
         CursorLogLinkError,
@@ -31,11 +30,9 @@ try:
         _read_manifest,
         _side_bucket,
         _standalone_kind_bucket,
-        _state,
         sha256_file,
     )
     from .summarize_event_linked_mechanics import (
-        EVENT_KIND_MAP,
         SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
@@ -43,7 +40,6 @@ try:
     )
 except ImportError:
     from analyze_raw_cursor_log_links import (
-        BAD_NUMBER,
         PARQUET,
         ROWS,
         CursorLogLinkError,
@@ -55,11 +51,9 @@ except ImportError:
         _read_manifest,
         _side_bucket,
         _standalone_kind_bucket,
-        _state,
         sha256_file,
     )
     from summarize_event_linked_mechanics import (
-        EVENT_KIND_MAP,
         SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
@@ -139,10 +133,6 @@ def _signal_states(event: dict[str, Any]) -> tuple[str, ...]:
         _path_state(event, "details.formula." + field)
         for field in SIGNAL_FIELDS
     )
-
-
-def _source_pair_key(raw_state: str, log_state: str) -> str:
-    return raw_state + " | " + log_state
 
 
 def summarize_raw_linked_mechanics(
@@ -346,7 +336,7 @@ def summarize_raw_linked_mechanics(
             item["candidate_pair_signature_memberships"] = int(signal_context_pair_memberships[field][key])
             signatures.append(item)
         signals[field] = {
-            "linked_candidate_pair_denominator": len(signal_pairs_with_either_field[field]),
+            "linked_candidate_pairs_total": linked_candidate_pairs,
             "linked_embedded_event_occurrences": linked_event_occurrences,
             "embedded_signal_source_state_counts": {
                 key: int(value) for key, value in sorted(signal_raw_states[field].items())
@@ -362,11 +352,11 @@ def summarize_raw_linked_mechanics(
                 }
                 for pair, value in sorted(signal_state_pairs[field].items())
             ],
-            "signal_presence_pattern_counts": {
+            "signal_path_presence_pattern_counts": {
                 key: int(signal_presence_patterns[field][key])
                 for key in ("both_present", "embedded_only", "standalone_only", "neither_present")
             },
-            "candidate_pairs_with_either_signal_present": len(signal_pairs_with_either_field[field]),
+            "candidate_pairs_with_either_signal_path_present": len(signal_pairs_with_either_field[field]),
             "context_signature_count": len(signatures),
             "context_signatures": signatures,
             "maximum_context_signatures": max_context_signatures_per_signal,
@@ -412,12 +402,14 @@ def summarize_raw_linked_mechanics(
             "formula_values_emitted": False,
             "semantic_or_rule_equivalence_inferred": False,
             "server_legality_or_permission_inferred": False,
+            "path_presence_treats_null_or_malformed_leaf_as_present": True,
         },
         "limitations": [
             "A typed same-match candidate link from an embedded new_logs item to one logs.d.logId row is structural linkage, not authenticated event identity.",
             "Repeated embedded occurrences with the same candidate pair are each counted; the standalone source-state/context is repeated for each occurrence and is not an independent event count.",
             "A candidate pair with no standalone row or multiple standalone rows is counted in the denominator but excluded from all signal-context comparisons.",
             "Actor/target key, side, skill-name and skill-ID outputs are source-state categories only; their values are never emitted and no participant or skill identity is inferred.",
+            "Signal path presence means the JSON leaf exists after parent traversal; null and malformed leaf values count as present and remain distinct in the source-state counts.",
             "Same-candidate linkage does not establish chronology, cursor ordering, trigger causality, owner/recipient clocks, before/after transitions, formula parity or server rule semantics.",
         ],
     }
