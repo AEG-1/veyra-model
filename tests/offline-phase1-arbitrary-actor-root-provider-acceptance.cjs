@@ -179,9 +179,14 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   assert.deepEqual(receipt.initiative.sideOrder, spec.sideOrder);
   assert.equal(receipt.inventory.actorLoadoutAuthenticated, false);
   assert.equal(receipt.inventory.tier0Eligible, false);
-  assert.match(receipt.inventory.evidence, new RegExp('actorId=' + spec.actorId));
-  assert.match(receipt.inventory.evidence, new RegExp('manifestSha256=' + actorManifest.sha256));
-  assert.match(receipt.inventory.evidence, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
+  const inventoryEvidence = receipt.inventory.evidence;
+  assert.equal(inventoryEvidence.complete, true);
+  assert.equal(inventoryEvidence.actorId, spec.actorId);
+  assert.equal(inventoryEvidence.decisionKey, receipt.rootIdentity.decisionKey);
+  assert.deepEqual(inventoryEvidence.skillNames, actorManifest.skillNames);
+  assert.match(inventoryEvidence.source, new RegExp('actorId=' + spec.actorId));
+  assert.match(inventoryEvidence.source, new RegExp('manifestSha256=' + actorManifest.sha256));
+  assert.match(inventoryEvidence.source, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
 
   const actions = receipt.legalActions.filter(action => action.skill.name === 'Slash');
   const disposition = receipt.skillDispositionReport.find(row => row.skillName === 'Slash');
