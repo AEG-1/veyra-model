@@ -12,7 +12,8 @@ const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const prepared = Runner.prepareTrainingRunInputs(api);
 
-assert.equal(prepared.rootClusterManifest.splitPartitionScope, 'training');
+assert.equal(prepared.runScope, 'training');
+assert.equal(prepared.summary.splitPartitionScope, 'training');
 assert.equal(prepared.rootClusterManifest.source.rootGeneratorVersion, 'r557.2');
 assert.equal(prepared.rootClusterManifest.splitManifest.trainingClusters.length, 12);
 assert.equal(prepared.rootClusterManifest.splitManifest.modelSelectionClusters.length, 0);
