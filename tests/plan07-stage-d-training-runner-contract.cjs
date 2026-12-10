@@ -24,7 +24,7 @@ const evidenceBody = [
   'Scope: training_only_development',
   'reviewedIdentitySha256: ' + proposedLock.identitySha256,
   'reviewedProtocolSha256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
-].join('\\n');
+].join('\n');
 const validEvidenceComment = {
   id: evidenceCommentId,
   issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/488',
@@ -355,6 +355,6 @@ console.log('Stage D training-runner contract passed: R557 v2 training-only 12-r
 }
 
 main().catch(error => {
-  process.stderr.write(String(error?.stack || error) + '\\n');
+  process.stderr.write(String(error?.stack || error) + '\n');
   process.exitCode = 1;
 });
