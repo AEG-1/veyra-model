@@ -797,8 +797,7 @@ function makeScenarioBinding(Stack, scenario, mode, manifests) {
   });
 }
 
-function prepareTrainingRunInputs(api = require(BUNDLE_PATH), { lockValidated = false } = {}) {
-  if (!lockValidated) validateTrainingRunLock(api);
+function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
@@ -918,6 +917,26 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH), { lockValidated = 
     summary: bundle.summary
   };
 }
+/** Production preparation is always behind the independently approved #488 lock. */
+function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
+  validateTrainingRunLock(api);
+  return prepareTrainingRunInputsInternal(api);
+}
+
+/**
+ * The bounded one-cell integration test may exercise only R557 training roots
+ * in pull-request CI. This path is not exported as a production execution
+ * command, cannot run on workflow_dispatch/main, and never persists artifacts.
+ */
+function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) {
+  if (process.env.GITHUB_ACTIONS !== 'true'
+      || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+    fail('test-only R557 root preparation is restricted to pull-request CI',
+      'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
+  }
+  return prepareTrainingRunInputsInternal(api);
+}
+
 function runPreparedCell(api, cell, options) {
   const Stack = trainingModules();
   const Learning = Stack.Learning;
@@ -1175,7 +1194,7 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   }
   options.actionFeatureNames = featureNames;
   options.skillNames = skillNames;
-  const prepared = prepareTrainingRunInputs(api, { lockValidated: true });
+  const prepared = prepareTrainingRunInputsInternal(api);
   const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v2.v1',
@@ -1291,6 +1310,7 @@ module.exports = Object.freeze({
   createTrainingRunLock,
   validateTrainingRunLock,
   prepareTrainingRunInputs,
+  prepareTrainingRunInputsForIntegrationTest,
   runPreparedCell,
   runTrainingRun,
   parseArgs
