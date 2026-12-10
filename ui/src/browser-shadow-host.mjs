@@ -455,8 +455,16 @@ export function createVeyraBrowserShadowHost({
         fail('VEYRA_BROWSER_LEGALITY_PROVIDER_INVALID',
           'the browser kernel did not construct the canonical current-viewer seven-gate provider');
       }
+      // The host submit wrapper checks the page pin before delegation, but
+      // R245 may await CSRF acquisition before it invokes fetch. Recheck at
+      // the actual network seam too, so an SPA navigation during that async
+      // gap cannot carry a prepared decision into another battle context.
+      const guardedTransportFetch = (...args) => {
+        enforceCurrentPageContext();
+        return safeFetch(...args);
+      };
       const baseTransport = engineApi.createGameClientActionTransport({
-        fetchImpl: safeFetch,
+        fetchImpl: guardedTransportFetch,
         URLSearchParamsCtor
       });
       if (!baseTransport || typeof baseTransport.readBattleState !== 'function'
@@ -500,7 +508,14 @@ export function createVeyraBrowserShadowHost({
             throw error;
           }
         },
-        submit: (...args) => baseTransport.submit(...args)
+        // The poller rechecks its lifecycle before submission, but the
+        // host also owns the browser page/match pin. Revalidate that pin at
+        // the final transport boundary so a same-tab SPA route change cannot
+        // carry a prepared decision into a different battle context.
+        submit: (...args) => {
+          enforceCurrentPageContext();
+          return baseTransport.submit(...args);
+        }
       };
       const pageEngineInputProvider = context.engineInputProvider || (
         typeof engineApi.buildGameClientNativeEngineInputResearch244 === 'function'

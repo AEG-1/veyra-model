@@ -7,6 +7,12 @@
 **Technical owner:** [Issue #488](https://github.com/AEG-1/veyra-model/issues/488)  
 **Evidence basis:** current protected-main R557 v1 root manifest and [#429 split-feasibility audit](PLAN07_STAGE_D_R557_SPLIT_FEASIBILITY.md), plus the maintained R369/R408/R419/R273 paths.
 
+## 0. Match-start token baseline correction
+
+The owner reports from a direct match survey on [#489](https://github.com/AEG-1/veyra-model/issues/489) that every character starts with **40 tokens** and the token balance is capped at **40**. R557 v1/v2 currently synthesize 35–100 starting tokens with a 100-token maximum; those versions are retained unchanged for reproducibility but are not appropriate as match-start baselines under this observation. R557 v3 adds a separate, versioned synthetic match-start policy with `tokens: 40` and `tokensMax: 40` for every generated combatant.
+
+This owner-reported match-start rule is distinct from the rest of the token lifecycle. The match census must still establish skill debit, refunds/gains, free-token procs, cap behavior after gains, and turn/death boundaries, using representative skills and both sides. The sanitized historical receipt does not retain exact numeric balances or a per-action transition trace, so R557 v3 is a corrected synthetic baseline, not a claim that every token transition has been independently observed. Do not freeze Gate 0 until the owner-reported baseline and the broader mechanics census have been reviewed against the permitted match evidence.
+
 ## 1. Questions and separate result axes
 
 The pilot must report three separate outcomes. No score can substitute for, compensate for, or imply another:

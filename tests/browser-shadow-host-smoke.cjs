@@ -866,6 +866,139 @@ async function main() {
   assert.equal(navigationProviderHost.getStatus().requestSent, false);
   assert.equal(navigationProviderHost.stop(), false);
 
+  // The host revalidates its exact page/match pin at the transport boundary,
+  // independently of the poller's Stop generation and R245's own-turn checks.
+  // This synthetic transport never sends a request; it proves stale page state
+  // cannot reach the delegated submit implementation.
+  {
+    const submitGuardLocation = { href: pageHref };
+    const submitGuardErrors = [];
+    let delegatedSubmitCalls = 0;
+    let guardedTransport = null;
+    const submitGuardEngineApi = Object.assign({}, engineApi, {
+      createGameClientActionTransport() {
+        return {
+          readBattleState() { throw new Error('the submit-boundary fixture does not poll'); },
+          reconcileFreshState() { return { reconciliationBlocked: false }; },
+          submit() {
+            delegatedSubmitCalls += 1;
+            return { status: 'synthetic_delegation' };
+          }
+        };
+      },
+      createGameClientAutoPlayer({ transport }) {
+        guardedTransport = transport;
+        return {
+          start() { return true; },
+          stop() { return true; },
+          tickNow() { return true; },
+          getStatus() { return { running: false, inFlight: false }; }
+        };
+      }
+    });
+    const submitGuardHost = createVeyraBrowserShadowHost({
+      engineApi: submitGuardEngineApi,
+      locationRef: submitGuardLocation,
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async () => { throw new Error('no state request is expected in this fixture'); },
+      getStartContext: () => ({
+        matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12
+      }),
+      setTimeoutImpl: timerFn,
+      clearTimeoutImpl: clearTimer,
+      onError: error => submitGuardErrors.push(error)
+    });
+    assert.equal(submitGuardHost.startShadow(), true);
+    assert.ok(guardedTransport, 'the host binds its wrapper transport into the poller');
+    submitGuardLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+    assert.throws(
+      () => guardedTransport.submit({ action: { type: 'synthetic-only' } }),
+      error => error?.code === 'VEYRA_BROWSER_RUN_STOPPED',
+      'a changed page/match context is invalidated before delegated submission'
+    );
+    assert.equal(delegatedSubmitCalls, 0,
+      'stale page context never reaches the underlying transport submit method');
+    assert.equal(submitGuardHost.getStatus().shadowRunning, false,
+      'a page-context mismatch stops the pinned browser session');
+    assert.equal(submitGuardHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(submitGuardErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(submitGuardHost.getStatus().productionSubmissionEnabled, false);
+    assert.equal(submitGuardHost.getStatus().activationAuthorized, false);
+  }
+
+
+  // A real transport may yield after the submit-boundary page check while it
+  // acquires CSRF state. Revalidate again at the injected fetch seam so an SPA
+  // navigation in that gap cannot dispatch even a same-match state request.
+  {
+    const asyncBoundaryLocation = { href: pageHref };
+    const asyncBoundaryErrors = [];
+    let asyncBoundaryFetchCalls = 0;
+    let asyncBoundaryTransport = null;
+    const asyncBoundaryEngineApi = Object.assign({}, engineApi, {
+      createGameClientActionTransport({ fetchImpl }) {
+        return {
+          readBattleState() { throw new Error('the async boundary fixture does not poll'); },
+          reconcileFreshState() { return { reconciliationBlocked: false }; },
+          submit() {
+            // Model the asynchronous boundary inside R245.submit() (for
+            // example, its awaited CSRF lookup) after the host's early check.
+            return Promise.resolve().then(() => fetchImpl(
+              'https://game.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1',
+              { method: 'GET' }
+            ));
+          }
+        };
+      },
+      createGameClientAutoPlayer({ transport }) {
+        asyncBoundaryTransport = transport;
+        return {
+          start() { return true; },
+          stop() { return true; },
+          tickNow() { return false; },
+          getStatus() { return { running: false, inFlight: false }; }
+        };
+      }
+    });
+    const asyncBoundaryHost = createVeyraBrowserShadowHost({
+      engineApi: asyncBoundaryEngineApi,
+      locationRef: asyncBoundaryLocation,
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async url => {
+        asyncBoundaryFetchCalls += 1;
+        return {
+          ok: true, status: 200, redirected: false, type: 'basic', url: String(url),
+          json: async () => battlePayload()
+        };
+      },
+      getStartContext: () => ({
+        matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12
+      }),
+      setTimeoutImpl: timerFn,
+      clearTimeoutImpl: clearTimer,
+      onError: error => asyncBoundaryErrors.push(error)
+    });
+    assert.equal(asyncBoundaryHost.startShadow(), true);
+    assert.ok(asyncBoundaryTransport, 'the host passes its guarded transport into the poller');
+    const pendingSubmission = asyncBoundaryTransport.submit({ action: { type: 'synthetic-only' } });
+    // This happens after the submit wrapper's synchronous check but before
+    // the transport reaches its next-tick fetch call.
+    asyncBoundaryLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+    await assert.rejects(
+      pendingSubmission,
+      error => error?.code === 'VEYRA_BROWSER_RUN_STOPPED',
+      'a page change during an asynchronous transport gap stops before fetch'
+    );
+    assert.equal(asyncBoundaryFetchCalls, 0,
+      'the injected network implementation is never called after the pinned page changes');
+    assert.equal(asyncBoundaryHost.getStatus().shadowRunning, false);
+    assert.equal(asyncBoundaryHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(asyncBoundaryErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(asyncBoundaryHost.getStatus().requestSent, false);
+  }
+
   assert.equal(pageUrl.origin,'https://game.example');
   console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation and submission lock verified');
 }
