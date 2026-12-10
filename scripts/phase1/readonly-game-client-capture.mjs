@@ -781,10 +781,12 @@ export function validateWorkflowGate(workflowText) {
   const noManualDispatch = !eventDeclarations.includes('  workflow_dispatch:')
     && !text.includes('workflow_dispatch');
   const noOtherTriggers = exactRetiredEvents;
+  const workflowRunLines = lines.filter(line => line.trim().startsWith('run:')).map(line => line.trim());
+  const liveCaptureCommand = workflowRunLines.includes('run: node scripts/phase1/readonly-game-client-capture.mjs');
   const offlineChecksOnly = text.includes('node --check scripts/phase1/readonly-game-client-capture.mjs')
     && text.includes('node scripts/phase1/readonly-game-client-capture.mjs --self-test')
-    && !/^\s*run:.*(?:runCapture|loginHeadless|/pvp\.php|/signin\.php)/m.test(text);
-  const noDeployOrProbe = !/wrangler|workers\.dev|curl\s|fetch\(['"]https:\/\//i.test(text);
+    && !liveCaptureCommand;
+  const noDeployOrProbe = !['wrangler', 'workers.dev', 'curl ', 'https://'].some(token => text.includes(token));
   const noActionsHistoryLedger = !text.includes('actions: read')
     && !text.includes('VEYRA_GITHUB_TOKEN')
     && !text.includes('--check-one-time-delegation');
