@@ -239,9 +239,7 @@ async function main() {
   // The poll loop itself must use the same strict source-turn validator,
   // before cursor reconciliation or any poll state/Engine work is mutated.
   for (const invalidTurnNo of [true, false, null, undefined, '', '4', [], {}]) {
-    const malformed = battlePayload({ match: {
-      match_id: MATCH_ID, turn_no: invalidTurnNo, ended: false
-    }});
+    const malformed = battlePayload({ turnNo: invalidTurnNo });
     let resolvePollError;
     const pollError = new Promise(resolve => { resolvePollError = resolve; });
     const poller = R245.createGameClientAutoPlayerResearch245({
