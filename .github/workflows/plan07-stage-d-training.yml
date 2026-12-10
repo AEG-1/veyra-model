@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - tests/offline-candidate-bridge-r550.cjs
+      - scripts/test-groups.js
+      - tests/plan07-stage-d-training-runner-contract.cjs
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
       - training/pipeline/**
