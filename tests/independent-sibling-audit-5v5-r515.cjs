@@ -153,7 +153,6 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   assert.equal(audit.schema, 'veyra.r514.independent_legal_sibling_audit.v1');
   assert.equal(audit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
   assert.equal(audit.summary.inventorySkillCount, 2);
-  if (index === 0) console.log('R515_AUDIT_DEBUG', JSON.stringify(audit.perSkill.map(row => ({ skillName: row.skillName, reason: row.reason, status: row.status, expected: row.expected.length, actual: row.actual.length }))));
   assert.equal(audit.summary.independentlyCompleteSkillCount, 2);
   assert.equal(audit.summary.quarantinedSkillCount, 0);
   assert.equal(audit.summary.expectedCandidateCount, 10);
