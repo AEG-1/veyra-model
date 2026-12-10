@@ -6,14 +6,23 @@
 // the R369 WPR minimum when paired matches complete; floor failures stay visible.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const skillBook = require('../data/skill_book.json');
+const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
 
-const prepared = Runner.prepareTrainingRunInputs(api);
+if (!fs.existsSync(trainingLockPath)) {
+  assert.throws(() => Runner.prepareTrainingRunInputs(api),
+    error => error?.code === 'STAGE_D_LOCK_MISSING',
+    'the one-cell execution contract must not generate roots without the frozen run lock');
+  console.log('Stage D one-cell integration not run: frozen training lock is absent; no roots were generated.');
+} else {
+  assert.deepEqual(JSON.parse(fs.readFileSync(trainingLockPath, 'utf8')), Runner.createTrainingRunLock(api));
+  const prepared = Runner.prepareTrainingRunInputs(api);
 assert.equal(prepared.runScope, 'training');
 assert.equal(prepared.trainingSeeds.length, 12);
 assert.equal(prepared.rootClusterManifest.splitManifest.trainingClusters.length, 12);
@@ -122,3 +131,5 @@ console.log(JSON.stringify({
   actionModelDisposition: result.actionOracle.modelDisposition,
   qualificationEligible: false
 }));
+
+}
