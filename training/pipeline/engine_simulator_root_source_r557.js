@@ -445,7 +445,7 @@ function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState)
   const { branchIdentity, ...receiptBindings }=verified;
   return freeze(receiptBindings);
 }
-function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT_GENERATOR_VERSION_V1}={}) {
+function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT_GENERATOR_VERSION_V1,splitPartition=null}={}) {
   const version=resolveRootGeneratorVersion(rootGeneratorVersion),config=getRootGeneratorConfig(version);
   const configSha256=getRootGeneratorConfigSha256(version),schemas=getReceiptSchemas(version),manifestState=getPinnedSeedManifestState(version);
   if(!Array.isArray(populationContracts)||populationContracts.length!==POPULATIONS.length*MATCH_MODES.length)
@@ -458,7 +458,18 @@ function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT
   }
   const expected=POPULATIONS.flatMap(populationId=>MATCH_MODES.map(mode=>populationId+'::'+mode));
   if(expected.some(key=>!byCell.has(key)))fail('R557 population/mode matrix is incomplete','R557_POPULATION_MATRIX_INCOMPLETE');
-  const roots=manifestState.manifest.seeds.map(row=>generateSourceRoot(row.seedId,{rootGeneratorVersion:version}));
+  if (splitPartition != null && !SPLITS.includes(splitPartition)) {
+    fail('R557 splitPartition must be training, model_selection, calibration or final_test','R557_SPLIT_PARTITION_INVALID');
+  }
+  // A scoped manifest generates roots only for its requested partition. The
+  // pinned seed manifest digest still binds the source input, but later split
+  // root states/receipts are not materialized during a training-only run.
+  const selectedSeedRows=manifestState.manifest.seeds.filter(row =>
+    splitPartition == null || row.splitPartition === splitPartition);
+  const roots=selectedSeedRows.map(row=>generateSourceRoot(row.seedId,{rootGeneratorVersion:version}));
+  if (splitPartition != null && roots.some(root => root.seedEntry.splitPartition !== splitPartition)) {
+    fail('R557 scoped manifest materialized a root outside its declared partition','R557_SPLIT_PARTITION_MISMATCH');
+  }
   const scenariosByCell={},cells=[];
   for(const key of expected){
     const descriptor=byCell.get(key),scenarios=roots.map(root=>generatePopulationRoot({
@@ -498,7 +509,8 @@ function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT
   const source={simulatorVersion:getCounterfactual().SIMULATION_VERSION,rootGeneratorId:config.rootGeneratorId,
     rootGeneratorVersion:config.rootGeneratorVersion,rootGeneratorConfigSha256:configSha256,
     seedManifestSha256:manifestState.sha256,sourceRootRegistrySha256:sourceRootReceiptRegistrySha256};
-  const manifestCore={schema:ROOT_CLUSTER_MANIFEST_SCHEMA,source,populationMatrixSha256,cells:sortedCells,splitManifest};
+  const manifestCore={schema:ROOT_CLUSTER_MANIFEST_SCHEMA,source,populationMatrixSha256,cells:sortedCells,splitManifest,
+    ...(splitPartition == null ? {} : {splitPartitionScope:splitPartition})};
   const rootClusterManifest=freeze({...manifestCore,sha256:digest(manifestCore)});
   for(const key of Object.keys(scenariosByCell))
     scenariosByCell[key]=scenariosByCell[key].map(scenario=>freeze({...scenario,rootClusterManifestSha256:rootClusterManifest.sha256}));
@@ -506,6 +518,7 @@ function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT
     rootsPerSplit:{training:splitCore.trainingClusters.length,modelSelection:splitCore.modelSelectionClusters.length,
       calibration:splitCore.calibrationClusters.length,finalTest:splitCore.finalTestClusters.length},
     sourceDomain:'engine_simulator',labelSource:'engine_terminal_outcome',seedProtocol:'deterministic_no_luck',
+    ...(splitPartition == null ? {} : {splitPartitionScope:splitPartition}),
     sourceDomainAuthenticated:false,qualificationEligible:false,productionSubmissionQualified:false};
   if(version!==ROOT_GENERATOR_VERSION_V1)summary.rootGeneratorVersion=version;
   return freeze({schema:schemas.matrixBundle,rootGeneratorConfig:config,rootGeneratorConfigSha256:configSha256,
