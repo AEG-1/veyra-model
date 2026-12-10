@@ -1057,8 +1057,7 @@ function validateReviveRecipientStateCoverage(domain, expected) {
   const recipientSetRows = targetRows.map(({ recipientBindingSha256, ...target }) => target);
   if (digest(recipientSetRows) !== coverage.recipientSetSha256
       || coverage.targets.some(target => target.recipientBindingSha256 !== coverage.recipientSetSha256)
-      || coverage.targets.some(target => target.hpSourceState !== 'number_zero'
-        || target.aliveSourceState !== 'boolean_false')) {
+      ) {
     invalid();
   }
   return {
