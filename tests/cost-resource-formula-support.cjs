@@ -48,6 +48,7 @@ function makePayload(formula, kind = 'attack') {
 function makeActor({
   id = 'token-probe-actor',
   tokens = 40,
+  tokensMax = 100,
   hp = 100,
   resource = 0,
   resourceMax = 100
@@ -61,7 +62,7 @@ function makeActor({
     alive: hp > 0,
     shield: 0,
     tokens,
-    tokensMax: 100,
+    tokensMax,
     resource,
     resourceMax
   };
@@ -69,13 +70,15 @@ function makeActor({
 
 function runTokenAction({
   tokens = 40,
+  tokensMax = 100,
+  ledgerMax = tokensMax,
   cost = 10,
   gain = 25,
   costPhase = 'before_action',
   killActor = false,
   resourceFormula = null
 } = {}) {
-  const actor = makeActor({ tokens, resource: resourceFormula ? 100 : 0 });
+  const actor = makeActor({ tokens, tokensMax, resource: resourceFormula ? 100 : 0 });
   const transition = api.nativeTransition.createNativeActionTransition({
     actionResolvers: {
       TokenProbe: ({ state, actor: resolverActor }) => {
@@ -99,7 +102,7 @@ function runTokenAction({
     tokenTransition: {
       cost,
       gain,
-      max: 100,
+      max: ledgerMax,
       costPhase,
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: true
@@ -290,6 +293,34 @@ async function main() {
   assert.equal(beforeActionCost.afterState[0].tokens, 55);
   assert.equal(beforeActionCost.events[0].tokenCost, 10);
   assert.equal(beforeActionCost.events[0].tokenGain, 25);
+
+  // The owner-reported match-start policy is 40/40. This test exercises only
+  // the maintained generic token ledger at that explicit maximum; it does not
+  // establish unobserved live proc/refund/turn/death lifecycle semantics.
+  const fortyTokenCap = runTokenAction({
+    tokens: 35, tokensMax: 40, ledgerMax: 40, cost: 10, gain: 25,
+    costPhase: 'before_action'
+  });
+  assert.equal(fortyTokenCap.afterState[0].tokens, 40,
+    'post-cost gain must stop at the explicitly declared 40-token maximum');
+  assert.equal(fortyTokenCap.afterState[0].tokensMax, 40);
+  assert.equal(fortyTokenCap.events[0].tokenGain, 15,
+    'only the 15 tokens below the cap are applied after a requested +25 gain');
+
+  const alreadyCapped = runTokenAction({
+    tokens: 40, tokensMax: 40, ledgerMax: 40, cost: 0, gain: 25,
+    costPhase: 'before_action'
+  });
+  assert.equal(alreadyCapped.afterState[0].tokens, 40,
+    'a full 40-token ledger must not exceed its declared maximum');
+  assert.equal(alreadyCapped.events[0].tokenGain, 0,
+    'no gain is applied when the actor already has the full 40-token balance');
+
+  assert.throws(
+    () => runTokenAction({ tokens: 35, tokensMax: 100, ledgerMax: 40, cost: 0, gain: 0 }),
+    error => error?.code === 'STRATEGY_TOKEN_MAX_MISMATCH',
+    'the action ledger cannot silently replace a conflicting actor tokensMax'
+  );
 
   const afterActionCost = runTokenAction({ tokens: 40, cost: 10, costPhase: 'after_action' });
   assert.equal(afterActionCost.afterState[0].tokens, 55);
