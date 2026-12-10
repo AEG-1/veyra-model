@@ -14,6 +14,7 @@
     "test:inference": "node tests/model-inference-equivalence.cjs",
     "test:ui": "node tests/ui-panel-smoke.cjs",
     "audit:structure": "node scripts/audit-repository-structure.js",
+    "audit:structure:json": "node scripts/audit-repository-structure.js --json",
     "build:userscript:shadow": "node scripts/build-userscript.js",
     "build:verify": "node scripts/verify-build-artifacts.js",
     "build:refresh": "node scripts/refresh-build-artifacts.js",

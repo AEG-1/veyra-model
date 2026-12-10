@@ -7,7 +7,7 @@ Start or resume from repository state, not private chat history.
 - `PLAN.md` is the sole authority for product objective, required outcomes, acceptance criteria, evidence boundaries and safety. Do not revive archived or superseded plans.
 - [Issue #492](https://github.com/AEG-1/veyra-model/issues/492) is the single live dispatch queue. The canonical issue/PR for a deliverable holds its technical detail. `work/STATUS.md` is a milestone snapshot, not another queue.
 - Current ownership, availability and work focus are live GitHub state. Derive them from #492 and the relevant issue/PR, branch head and published artifacts; never infer permanent jobs from usernames or stale prompts.
-- Use [CONTRIBUTING.md](CONTRIBUTING.md) for repository conventions and [docs/ENGINE_AND_SOURCE_CONTRACT.md](docs/ENGINE_AND_SOURCE_CONTRACT.md) for the shared Engine/source contract.
+- Use [CONTRIBUTING.md](CONTRIBUTING.md) for repository conventions, [docs/REPOSITORY_LAYOUT.md](docs/REPOSITORY_LAYOUT.md) for current folder responsibilities/consumer-audit practice, and [docs/ENGINE_AND_SOURCE_CONTRACT.md](docs/ENGINE_AND_SOURCE_CONTRACT.md) for the shared Engine/source contract.
 
 ## Start or resume work
 

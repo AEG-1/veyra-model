@@ -1,18 +1,20 @@
 # Modular Engine and client-build architecture
 
+See [Repository layout and naming convention](REPOSITORY_LAYOUT.md) for the broader source/docs/data/test taxonomy and the current consumer-audit procedure.
+
 This document inventories the existing repository build outputs. The approved product is an installable browser userscript backed by the maintained modular Engine; the headless runtime remains a research/evaluation tool.
 
 ## Layout
 
-- `src/core`: historical R508 mechanics/state/effects/resources/scheduler implementation
+- `src/core`: canonical maintained Engine mechanics/state/effects/resources/scheduler implementation
 - `src/actions`: action catalogue and inventory/target/action-envelope providers
 - `src/strategy`: feature construction, Strategic Move and isolated model inference
 - `runtime/adapters`, `runtime/safety`: modeled game-client adapters and safety controls
-- `training/`: training, evaluation, WPR and opponent research
+- `training/`: training-only simulator roots, self-play, evaluation, WPR and opponent policies
 - `qualification/receipts/`: historical/diagnostic qualification artifacts
 - `research/`, `data/`: capture/counterfactual diagnostics and rule data
 - `ui/`: isolated status panel with styles injected into its Shadow DOM
-- `scripts/`, `tests/`, `build/`: build, regression and integrity tools
+- `scripts/`, `tests/`, `build/`: repository tooling, regression contracts, module registry and derived build evidence
 
 ## Current outputs (last recorded local manifest)
 
