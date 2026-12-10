@@ -412,9 +412,14 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         const sideOrder = scenario.initialState.find(unit =>
           String(unit.id) === String(scenario.initialActorId)).side === 'ally'
           ? ['ally', 'enemy'] : ['enemy', 'ally'];
-        const initialCycleEligibleActorIds = scenario.initialState
-          .filter(unit => unit.alive === true && Number(unit.hp) > 0)
-          .map(unit => String(unit.id));
+        const rootInitiativeOrder = api.core.turnScheduler.buildInterleavedTurnOrder(
+          scenario.initialState,
+          { sideOrder, positionField: 'position' }
+        );
+        const initialCycleEligibleActorIds = rootInitiativeOrder.filter(actorId => {
+          const unit = scenario.initialState.find(row => String(row.id) === String(actorId));
+          return unit?.alive === true && Number(unit.hp) > 0;
+        }).map(String);
         const legalActionsProvider = createCellLegalProvider(api, offlineProvider, matchMode, manifestsByScenarioId);
         const rootReceipt = offlineProvider.decisionRootReceiptFactory({
           legalActionsProvider,
