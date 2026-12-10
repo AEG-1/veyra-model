@@ -238,18 +238,22 @@ function makeBaseRootState(seedEntry, rootGeneratorVersion = ROOT_GENERATOR_VERS
   for (const side of ['ally','enemy']) for (let position=1;position<=5;position++) {
     const className=CLASS_NAMES[randomInt(stream,0,CLASS_NAMES.length-1)];
     const maxHP=1000, hp=randomInt(stream,620,maxHP);
-    // Preserve v1/v2 same-seed RNG alignment so v3 changes only the token policy.
+    // Preserve the original v1/v2 draw order: shield, resource, token,
+    // advanced-resource name, then combat stats. v3 discards only the sampled
+    // legacy token value after consuming that same draw.
+    const shield=randomInt(stream,0,90), resource=randomInt(stream,0,100);
     const sampledLegacyTokens=randomInt(stream,35,100);
+    const advancedResourceName=RESOURCE_NAMES[randomInt(stream,0,RESOURCE_NAMES.length-1)];
     const matchStartBaseline = rootGeneratorVersion === ROOT_GENERATOR_VERSION_V3;
     roster.push(Effects.makeCombatant({
       id:side+'-'+position,side,maxHP,hp,
-      shield:randomInt(stream,0,90),resource:randomInt(stream,0,100),resourceMax:100,
+      shield,resource,resourceMax:100,
       armorPenBuff:0,
       critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
       class:className,position,
       tokens:matchStartBaseline ? 40 : sampledLegacyTokens,
       tokensMax:matchStartBaseline ? 40 : 100,
-      advancedResourceName:RESOURCE_NAMES[randomInt(stream,0,RESOURCE_NAMES.length-1)],
+      advancedResourceName,
       chaosMarks:0,attackCore:randomInt(stream,80,145),attackEquipment:randomInt(stream,0,18),
       petAttackContribution:randomInt(stream,0,12),defenseCore:randomInt(stream,80,145),
       defenseEquipment:randomInt(stream,0,18),petDefenseContribution:randomInt(stream,0,12),petDefenseRaw:0
