@@ -151,6 +151,10 @@ async function main() {
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.sourceFieldStates.hp, 'number_positive',
     'R244 preserves the JSON-number type of HP instead of collapsing it to present');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource, 'number_zero',
+    'R244 preserves the JSON-number type of the current advanced-resource meter');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'number_positive',
+    'R244 preserves the JSON-number type of the advanced-resource maximum');
   assert.equal(bridgedActor.maxHP, 100);
 
   const numericStringHpPayload = battlePayload();
@@ -1678,6 +1682,32 @@ async function main() {
     requires_full_resource: 0
   }, { resource: 5, resourceMax: 100 });
   assert.equal(sufficientCost.gates.resourceReadiness.status, 'satisfied');
+
+  for (const [label, coercedResource] of [
+    ['numeric string', '1'],
+    ['Boolean true', true],
+    ['singleton array', [1]]
+  ]) {
+    const result = assessR385Resource({
+      resource_cost: 1,
+      requires_full_resource: 0
+    }, { resource: coercedResource, resourceMax: 100 });
+    assert.equal(result.gates.resourceReadiness.status, 'unknown',
+      label + ' current resource must not become readiness evidence through Number() coercion');
+    assert.equal(result.unresolvedGates.includes('resourceReadiness'), true);
+  }
+  const coercedResourceMaximum = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 100, resourceMax: '100' });
+  assert.equal(coercedResourceMaximum.gates.resourceReadiness.status, 'unknown',
+    'a numeric-string maximum must not establish full-resource readiness through Number() coercion');
+  const noResourceGateDoesNotNeedMeter = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0
+  }, { resource: true, resourceMax: 100 });
+  assert.equal(noResourceGateDoesNotNeedMeter.gates.resourceReadiness.status, 'not_applicable',
+    'explicit zero-cost / false-full skills remain independent of an unused resource meter');
 
   const missingResourceMaximum = assessR385Resource({
     resource_cost: 0,
