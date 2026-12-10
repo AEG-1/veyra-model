@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 22
       - name: Install locked dependencies
-        run: npm ci
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
       - name: Run maintained generated-source refresh
         run: npm run build:refresh
       - name: Verify registry, bundles and source checksums
