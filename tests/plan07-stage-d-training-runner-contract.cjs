@@ -233,6 +233,12 @@ assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain 
 assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
 assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
 
+assert.ok(fs.existsSync(path.join(ROOT, 'package-lock.json')),
+  'npm ci needs the committed deterministic dependency lockfile');
+assert.throws(() => Runner.parseArgs(['--max-plies', '12']), /unsupported command-line option/,
+  'runtime compute budgets must not be overridden outside the frozen run lock');
+assert.throws(() => Runner.parseArgs(['--max-pairs', '1']), /unsupported command-line option/,
+  'runtime pair counts must not be overridden outside the frozen run lock');
 assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-line option/,
   'the training runner must not expose an option to inspect or materialize a later partition');
 
