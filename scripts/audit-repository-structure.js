@@ -202,6 +202,237 @@ function extractOperationalReferences(root, trackedFiles, trackedSet) {
   return { packageJson, references };
 }
 
+
+function classifyRepositoryRole(file) {
+  const name = path.posix.basename(file);
+  if (file === 'PLAN.md') return {
+    repositoryRole: 'product_plan',
+    responsibility: 'Locked product objective, stage gates and final acceptance authority.',
+    authorityScope: 'product_authority'
+  };
+  if (file === 'AGENTS.md') return {
+    repositoryRole: 'repository_operating_instructions',
+    responsibility: 'Contributor operating contract and recovery/coordination rules.',
+    authorityScope: 'operating_authority'
+  };
+  if (['README.md', 'CONTRIBUTING.md', 'SECURITY.md'].includes(name) && !file.includes('/')) return {
+    repositoryRole: 'repository_guide',
+    responsibility: 'Repository entry, contribution or security guidance.',
+    authorityScope: 'documentation'
+  };
+  if (file === 'package.json' || file === 'package-lock.json'
+      || file.endsWith('/package.json') || file.endsWith('/package-lock.json')) return {
+    repositoryRole: 'package_configuration',
+    responsibility: 'Pinned Node package scripts, dependencies or module-type interpretation.',
+    authorityScope: 'build_configuration'
+  };
+  if (file.startsWith('.github/workflows/')) return {
+    repositoryRole: 'workflow_configuration',
+    responsibility: 'CI, evidence workflow or controlled operational workflow entrypoint.',
+    authorityScope: 'automation_configuration'
+  };
+  if (file.startsWith('.github/')) return {
+    repositoryRole: 'repository_automation_configuration',
+    responsibility: 'Issue/PR templates and repository automation configuration.',
+    authorityScope: 'automation_configuration'
+  };
+  if (file === 'build/module-registry.json') return {
+    repositoryRole: 'module_registry',
+    responsibility: 'Generated-source build registry of maintained module IDs, types, byte counts and content digests.',
+    authorityScope: 'derived_build_manifest'
+  };
+  if (file.startsWith('build/validation/')) return {
+    repositoryRole: 'validation_receipt',
+    responsibility: 'Recorded build/test validation output; evidence, not executable runtime source.',
+    authorityScope: 'evidence_receipt'
+  };
+  if (file.startsWith('build/') && /(?:SHA256SUMS|MANIFEST|RECEIPT)/i.test(name)) return {
+    repositoryRole: 'derived_build_manifest_or_checksum',
+    responsibility: 'Generated build/source/evidence manifest or checksum inventory.',
+    authorityScope: 'derived_build_manifest'
+  };
+  if (file.startsWith('build/')) return {
+    repositoryRole: 'build_configuration_or_guide',
+    responsibility: 'Build-system documentation or configuration.',
+    authorityScope: 'build_configuration'
+  };
+  if (file.startsWith('history/')) return {
+    repositoryRole: 'historical_archive',
+    responsibility: 'Superseded plans or prior engine-state records retained for provenance.',
+    authorityScope: 'historical_only'
+  };
+  if (file.startsWith('qualification/receipts/')) return {
+    repositoryRole: 'qualification_evidence_receipt',
+    responsibility: 'Qualification/diagnostic evidence receipt; not a permission to promote or release.',
+    authorityScope: 'evidence_receipt'
+  };
+  if (file.startsWith('qualification/')) return {
+    repositoryRole: 'qualification_guard_or_guide',
+    responsibility: 'Production-release gate configuration and qualification operating guidance.',
+    authorityScope: 'qualification_control'
+  };
+  if (file.startsWith('docs/evidence/')) return {
+    repositoryRole: 'evidence_documentation',
+    responsibility: 'Source-linked evidence, capture or mechanics crosswalk documentation.',
+    authorityScope: 'documentation_evidence'
+  };
+  if (file.startsWith('docs/')) return {
+    repositoryRole: 'product_or_architecture_documentation',
+    responsibility: 'Product plan support, Engine contracts, mechanics analysis and architecture documentation.',
+    authorityScope: 'documentation'
+  };
+  if (file.startsWith('work/')) return {
+    repositoryRole: 'operational_state',
+    responsibility: 'Current Engine manifest or dated milestone/status snapshot; not another plan or dispatch queue.',
+    authorityScope: 'operational_state'
+  };
+  if (file.startsWith('data/')) return {
+    repositoryRole: 'data_or_rule_input',
+    responsibility: 'Canonical skill/rule data, resource readiness inputs or pinned simulator seed manifests.',
+    authorityScope: 'maintained_data_input'
+  };
+  if (file.startsWith('tests/fixtures/')) return {
+    repositoryRole: 'test_fixture',
+    responsibility: 'Deterministic input/expected-output fixture consumed by tests.',
+    authorityScope: 'test_only'
+  };
+  if (file.startsWith('tests/phase1/')) return {
+    repositoryRole: 'test_fixture_or_capture_contract',
+    responsibility: 'Phase 1 browser/capture behavior contract or test fixture.',
+    authorityScope: 'test_only'
+  };
+  if (file.startsWith('tests/')) return {
+    repositoryRole: 'test_or_regression_contract',
+    responsibility: 'Regression, integration, provenance, privacy or model/training contract test.',
+    authorityScope: 'test_only'
+  };
+  if (file.startsWith('src/core/')) return {
+    repositoryRole: 'canonical_engine_core',
+    responsibility: 'Maintained combat state, mechanics, scheduler and transition implementation.',
+    authorityScope: 'maintained_engine_source'
+  };
+  if (file.startsWith('src/actions/')) return {
+    repositoryRole: 'maintained_action_domain',
+    responsibility: 'Native action catalog, current-viewer candidate providers, target and action-envelope adapters.',
+    authorityScope: 'maintained_action_source'
+  };
+  if (file.startsWith('src/entry/')) return {
+    repositoryRole: 'runtime_entrypoint',
+    responsibility: 'Headless/browser decision entrypoints composing maintained Engine modules.',
+    authorityScope: 'runtime_entrypoint'
+  };
+  if (file.startsWith('src/runtime/')) return {
+    repositoryRole: 'runtime_binding',
+    responsibility: 'Runtime policy-binding and dependency composition for the maintained Engine.',
+    authorityScope: 'runtime_entrypoint'
+  };
+  if (file.startsWith('src/strategy/')) return {
+    repositoryRole: 'strategy_and_counterfactual',
+    responsibility: 'Decision policy, actor-observable projection and counterfactual simulation contracts.',
+    authorityScope: 'maintained_engine_source'
+  };
+  if (file.startsWith('src/userscript/')) return {
+    repositoryRole: 'browser_product_adapter',
+    responsibility: 'Browser userscript installation/host lifecycle adapter.',
+    authorityScope: 'browser_integration'
+  };
+  if (file.startsWith('src/')) return {
+    repositoryRole: 'maintained_engine_source',
+    responsibility: 'Other maintained Engine source module; exact build/registry role is reported separately.',
+    authorityScope: 'maintained_engine_source'
+  };
+  if (file.startsWith('runtime/adapters/')) return {
+    repositoryRole: 'runtime_adapter',
+    responsibility: 'Game-client state, observation or action transport adapter; host data/permission boundary.',
+    authorityScope: 'runtime_integration'
+  };
+  if (file.startsWith('runtime/safety/')) return {
+    repositoryRole: 'runtime_safety_controls',
+    responsibility: 'Production runtime guard, permission or kill-switch behavior.',
+    authorityScope: 'runtime_safety'
+  };
+  if (file.startsWith('runtime/')) return {
+    repositoryRole: 'runtime_adapter',
+    responsibility: 'Runtime integration module; exact build reachability is reported separately.',
+    authorityScope: 'runtime_integration'
+  };
+  if (file.startsWith('research/capture/')) return {
+    repositoryRole: 'capture_research_adapter',
+    responsibility: 'Bounded capture/observation research adapter; not a substitute for a verified live host contract.',
+    authorityScope: 'research_only'
+  };
+  if (file.startsWith('research/')) return {
+    repositoryRole: 'research_adapter',
+    responsibility: 'Bounded research or counterfactual helper with explicit qualification limits.',
+    authorityScope: 'research_only'
+  };
+  if (file.startsWith('training/pipeline/')) return {
+    repositoryRole: 'training_pipeline',
+    responsibility: 'R273/R369 self-play, action-oracle and learning pipeline; not browser runtime code.',
+    authorityScope: 'training_only'
+  };
+  if (file.startsWith('training/wpr/')) return {
+    repositoryRole: 'wpr_training_and_population',
+    responsibility: 'WPR population, feature, training and evaluation components.',
+    authorityScope: 'training_only'
+  };
+  if (file.startsWith('training/opponents/')) return {
+    repositoryRole: 'training_opponent_policy',
+    responsibility: 'Simulator-only baseline/opponent policy implementations.',
+    authorityScope: 'training_only'
+  };
+  if (file.startsWith('training/evaluation/')) return {
+    repositoryRole: 'training_evaluation',
+    responsibility: 'Simulator-relative strategy and training evaluation support.',
+    authorityScope: 'training_only'
+  };
+  if (file.startsWith('training/models/')) return {
+    repositoryRole: 'training_model_asset_or_provenance',
+    responsibility: 'Trained/synthetic model asset or accompanying provenance; never production-qualified by presence alone.',
+    authorityScope: 'training_asset'
+  };
+  if (file.startsWith('training/')) return {
+    repositoryRole: 'training_documentation_or_support',
+    responsibility: 'Training readme, metadata or supporting source.',
+    authorityScope: 'training_only'
+  };
+  if (file.startsWith('scripts/historical_pvp_corpus/')) return {
+    repositoryRole: 'historical_data_analysis_tool',
+    responsibility: 'Scoped historical corpus analysis/privacy/release tooling.',
+    authorityScope: 'historical_research'
+  };
+  if (file.startsWith('scripts/phase1/')) return {
+    repositoryRole: 'phase1_capture_or_evidence_tool',
+    responsibility: 'Bounded Phase 1 client capture/evidence tooling; never infer action POST permission.',
+    authorityScope: 'operational_research_tool'
+  };
+  if (file.startsWith('scripts/')) return {
+    repositoryRole: 'repository_maintenance_or_operational_script',
+    responsibility: 'Build, audit, verification, release-gate or bounded workflow orchestration script.',
+    authorityScope: 'repository_tooling'
+  };
+  if (file.startsWith('ui/src/')) return {
+    repositoryRole: 'browser_product_ui',
+    responsibility: 'Installable panel UI implementation and styles.',
+    authorityScope: 'browser_product'
+  };
+  if (file.startsWith('ui/')) return {
+    repositoryRole: 'browser_product_ui_support',
+    responsibility: 'Browser UI package metadata, docs or build support.',
+    authorityScope: 'browser_product'
+  };
+  if (file === 'SHA256SUMS_SOURCE.txt') return {
+    repositoryRole: 'source_checksum_manifest',
+    responsibility: 'Generated source checksum manifest, verified by the source-integrity workflow.',
+    authorityScope: 'derived_build_manifest'
+  };
+  return {
+    repositoryRole: 'repository_support_or_root_configuration',
+    responsibility: 'Root-level repository configuration or support file; static references are listed separately.',
+    authorityScope: 'repository_configuration'
+  };
+}
+
 function auditRepository(root = ROOT) {
   const trackedFiles = listTrackedFiles(root);
   const trackedSet = new Set(trackedFiles);
@@ -227,6 +458,7 @@ function auditRepository(root = ROOT) {
   const allPathReferences = [];
   const importEdges = [];
   const externalImports = {};
+  const externalImportReferences = [];
   const unresolvedImports = [];
 
   for (const file of trackedFiles) {
@@ -252,6 +484,7 @@ function auditRepository(root = ROOT) {
         const packageName = item.specifier.replace(/^node:/, '').split('/')[0];
         if (item.specifier.startsWith('node:') || NODE_BUILTINS.has(packageName)) continue;
         externalImports[packageName] = (externalImports[packageName] || 0) + 1;
+        externalImportReferences.push({ from: file, specifier: item.specifier, kind: item.kind, packageName });
       }
     }
   }
@@ -305,9 +538,33 @@ function auditRepository(root = ROOT) {
     } else {
       classification = 'tracked_support_file_review_required';
     }
+    const role = classifyRepositoryRole(file);
+    const directImports = [...new Set([
+      ...graph.edges.filter(edge => edge.from === file).map(edge => edge.to),
+      ...importEdges.filter(edge => edge.from === file).map(edge => edge.to)
+    ])].sort();
+    const directExternalImports = [...new Set(externalImportReferences
+      .filter(reference => reference.from === file).map(reference => reference.specifier))].sort();
+    const targetMembership = Object.fromEntries(Object.entries(targetReachability).map(([target, reachable]) =>
+      [target, reachableByAnyBuild.has(file) && reachable.includes(file)]));
+    const consumerEvidence = consumers.map(item => ({
+      from: item.from,
+      kind: item.kind,
+      ...(item.consumer ? { consumer: item.consumer } : {})
+    })).sort((left, right) => (left.from + '::' + left.kind + '::' + (left.consumer || ''))
+      .localeCompare(right.from + '::' + right.kind + '::' + (right.consumer || '')));
     return {
       path: file,
       classification,
+      repositoryRole: role.repositoryRole,
+      responsibility: role.responsibility,
+      authorityScope: role.authorityScope,
+      dynamicConsumerAssessment: /\\.(?:js|cjs|mjs)$/i.test(file)
+        ? 'dynamic_or_external_use_not_excluded_by_static_scan' : 'static_path_scan_only',
+      bundleTargets: Object.keys(targetMembership).filter(target => targetMembership[target]).sort(),
+      directImportPaths: directImports,
+      externalImportSpecifiers: directExternalImports,
+      consumerEvidence,
       registryMember: isRegistry,
       reachableFromBuild: isReachable,
       builderInboundCount: inbound.get(file) || 0,
@@ -340,6 +597,8 @@ function auditRepository(root = ROOT) {
     .filter(([, paths]) => paths.length > 1)
     .map(([basename, paths]) => ({ basename, paths: paths.sort() }));
 
+  const repositoryRoleCounts = Object.fromEntries([...new Set(classifications.map(item => item.repositoryRole))]
+    .sort().map(role => [role, classifications.filter(item => item.repositoryRole === role).length]));
   const summary = {
     trackedFileCount: trackedFiles.length,
     auditInventoryCount: trackedFiles.length,
@@ -354,6 +613,7 @@ function auditRepository(root = ROOT) {
     staticPathReferenceCount: allPathReferences.length,
     workflowFileCount: workflowFiles.length,
     packageScriptCount: packageScriptNames.length,
+    repositoryRoleCount: Object.keys(repositoryRoleCounts).length,
     candidateOrphanCount: classifications.filter(item =>
       item.classification === 'candidate_orphan_review_required'
       || item.classification === 'script_without_static_consumer'
@@ -369,6 +629,8 @@ function auditRepository(root = ROOT) {
       auditCoverage: 'every tracked repository path is listed and classified',
       builderDependencyRule: 'static __require only, matching scripts/build-headless-runtime.js',
       versionSuffixesAreNotHistoricalProof: true,
+      dynamicOrExternalConsumersMayExist: true,
+      dynamicConsumerAssessment: 'static imports, path literals, package scripts, workflows and builder reachability are detected; runtime reflection, dynamic imports, shell-generated paths and consumers outside the repository are not proven absent',
       noFilesDeletedOrModified: true
     },
     trackedFiles,
@@ -378,6 +640,7 @@ function auditRepository(root = ROOT) {
     packageScriptNames,
     workflowFiles,
     classifications,
+    repositoryRoleCounts,
     candidateOrphans: classifications.filter(item =>
       item.classification === 'candidate_orphan_review_required'
       || item.classification === 'script_without_static_consumer'
@@ -389,6 +652,7 @@ function auditRepository(root = ROOT) {
     unresolvedBuilderDependencies: graph.unresolved,
     unresolvedStaticImports: unresolvedImports,
     externalImportCounts: externalImports,
+    externalImportReferences,
     builderEdges: graph.edges,
     sourceImportEdges: importEdges,
     exactDuplicateContent,
@@ -422,12 +686,11 @@ function renderMarkdown(report) {
     '',
     '## Tracked-file inventory and static consumers',
     '',
-    '| Path | Classification | Registry member | Build reachable | Static consumers |',
-    '|---|---|---:|---:|---:|',
+    '| Path | Role | Authority scope | Classification | Registry member | Build targets | Static consumers |',
+    '|---|---|---|---|---:|---|---:|',
     ...report.classifications.map(item =>
-      '| ' + escapeMarkdownTableCell(item.path) + ' | ' + item.classification + ' | '
-        + (item.registryMember ? 'yes' : 'no') + ' | '
-        + (item.reachableFromBuild ? 'yes' : 'no') + ' | ' + item.staticConsumerCount + ' |'
+      '| ' + escapeMarkdownTableCell(item.path) + ' | ' + item.repositoryRole + ' | ' + item.authorityScope + ' | ' + item.classification + ' | '
+        + (item.registryMember ? 'yes' : 'no') + ' | ' + (item.bundleTargets.join(', ') || 'none') + ' | ' + item.staticConsumerCount + ' |'
     ),
     '',
     '## Classification counts',
@@ -436,6 +699,12 @@ function renderMarkdown(report) {
     '|---|---:|',
     ...[...new Set(report.classifications.map(item => item.classification))].sort()
       .map(name => '| ' + name + ' | ' + report.classifications.filter(item => item.classification === name).length + ' |'),
+    '',
+    '## Repository role counts',
+    '',
+    '| Role | Count |',
+    '|---|---:|',
+    ...Object.entries(report.repositoryRoleCounts).map(([name, count]) => '| ' + name + ' | ' + count + ' |'),
     '',
     '## Candidate review list (not deletion recommendations)',
     '',
@@ -456,7 +725,7 @@ function renderMarkdown(report) {
     '## Interpretation limits',
     '',
     '- Workflow definitions and build manifests are classified as entrypoint/configuration files; their detected references are listed separately from module reachability.',
-    '- Static scans do not prove absence of dynamic imports, runtime reflection, externally invoked commands or undocumented operational use.',
+    '- Dynamic imports, runtime reflection, shell-generated paths and consumers outside the repository are not proven absent; executable files explicitly carry dynamicConsumerAssessment.\n    '- Static scans do not prove absence of dynamic imports, runtime reflection, externally invoked commands or undocumented operational use.',
     '- A registered module outside all three current build roots can still be a deliberate test/training/research entry; it is classified separately and is not called orphaned.',
     '- Versioned filenames and low inbound reference counts are not historical/archive evidence.',
     '- Generated dist/ output is ignored by Git and is not treated as tracked source.',

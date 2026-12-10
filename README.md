@@ -1,6 +1,6 @@
 # VEYRA — decision engine and game-client tooling
 
-VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The product objective and release criteria are in [PLAN.md](PLAN.md).
+VEYRA is a browser userscript for autonomous, evidence-based decisions by the authorized account on its own turn. The product objective and release criteria are in [PLAN.md](PLAN.md). The current source responsibilities, folder conventions and consumer-audit command are summarized in [Repository layout](docs/REPOSITORY_LAYOUT.md).
 
 ## Team and execution
 
@@ -40,6 +40,6 @@ Character actions are limited to the authenticated account's own fresh turn. Tea
 - [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)
 - [Evidence and qualification](docs/EVIDENCE_AND_QUALIFICATION.md)
 - [Contributor rules](CONTRIBUTING.md)
-- [CI, test groups and reproducible builds](docs/CI_AND_TESTS.md)
+- [Repository layout and naming conventions](docs/REPOSITORY_LAYOUT.md)\n- [Current consumer-backed cleanup review](docs/REPOSITORY_CLEANUP_REVIEW.md)\n- [CI, test groups and reproducible builds](docs/CI_AND_TESTS.md)
 - [Engine and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
 - [Current Engine manifest](work/CURRENT_ENGINE.json)

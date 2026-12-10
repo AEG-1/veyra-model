@@ -31,6 +31,69 @@ assert.ok(!operatingPlan.includes('issues/148'), 'the active Plan must not point
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
+assert.equal(report.scope.dynamicOrExternalConsumersMayExist, true);
+assert.match(report.scope.dynamicConsumerAssessment, /dynamic imports/);
+assert.equal(Object.values(report.repositoryRoleCounts).reduce((sum, count) => sum + count, 0),
+  report.summary.trackedFileCount, 'the role map must cover every tracked file');
+assert.equal(report.classifications.length, report.trackedFiles.length);
+for (const item of report.classifications) {
+  assert.equal(typeof item.repositoryRole, 'string', item.path + ' needs an explicit repository role');
+  assert.equal(typeof item.responsibility, 'string', item.path + ' needs a responsibility statement');
+  assert.equal(typeof item.authorityScope, 'string', item.path + ' needs an authority/evidence boundary');
+  assert.ok(Array.isArray(item.bundleTargets), item.path + ' needs per-target build reachability');
+  assert.ok(Array.isArray(item.directImportPaths), item.path + ' needs direct static imports');
+  assert.ok(Array.isArray(item.externalImportSpecifiers), item.path + ' needs external import evidence');
+  assert.ok(Array.isArray(item.consumerEvidence), item.path + ' needs consumer evidence records');
+  assert.ok(['dynamic_or_external_use_not_excluded_by_static_scan', 'static_path_scan_only']
+    .includes(item.dynamicConsumerAssessment));
+}
+const expectedRoles = [
+  ['PLAN.md', 'product_plan', 'product_authority'],
+  ['AGENTS.md', 'repository_operating_instructions', 'operating_authority'],
+  ['data/skill_book.json', 'data_or_rule_input', 'maintained_data_input'],
+  ['src/core/engine.js', 'canonical_engine_core', 'maintained_engine_source'],
+  ['src/actions/current_viewer_native_legal_action_provider_r553.js', 'maintained_action_domain', 'maintained_action_source'],
+  ['runtime/adapters/game_client_state_adapter_research244.js', 'runtime_adapter', 'runtime_integration'],
+  ['research/capture/capture_observation_adapter_research247.js', 'capture_research_adapter', 'research_only'],
+  ['training/pipeline/engine_selfplay_runner_research273.js', 'training_pipeline', 'training_only'],
+  ['tests/offline-candidate-bridge-r550.cjs', 'test_or_regression_contract', 'test_only'],
+  ['.github/workflows/engine-validation.yml', 'workflow_configuration', 'automation_configuration'],
+  ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
+  ['build/validation/R508_FINAL_FAST_REPLAY.json', 'validation_receipt', 'evidence_receipt'],
+  ['docs/ENGINE_AND_SOURCE_CONTRACT.md', 'product_or_architecture_documentation', 'documentation'],
+  ['history/PLAN_07_PRE_RESET_2026-12-07.md', 'historical_archive', 'historical_only'],
+  ['work/STATUS.md', 'operational_state', 'operational_state'],
+  ['ui/package.json', 'package_configuration', 'build_configuration']
+];
+for (const [filePath, role, authority] of expectedRoles) {
+  const row = report.classifications.find(item => item.path === filePath);
+  assert.ok(row, filePath + ' must be present in the current tracked inventory');
+  assert.equal(row.repositoryRole, role, filePath + ' role');
+  assert.equal(row.authorityScope, authority, filePath + ' authority scope');
+}
+assert.ok(Array.isArray(report.externalImportReferences));
+
+const r553 = report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_native_legal_action_provider_r553.js');
+assert.deepEqual(r553.directImportPaths, [
+  'runtime/adapters/game_client_state_adapter_research244.js',
+  'src/actions/current_viewer_action_envelope_provider_r445.js',
+  'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
+  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/native_action_catalog.js',
+  'src/actions/native_availability_evidence_adapter_r385.js'
+]);
+assert.ok(r553.consumerEvidence.some(row =>
+  row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'builder_require'));
+assert.ok(r553.consumerEvidence.some(row =>
+  row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'builder_require'));
+assert.ok(report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_action_envelope_provider_r442.js')
+  .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r443.js'));
+assert.ok(report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_action_envelope_provider_r443.js')
+  .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r445.js'));
+
 assert.equal(report.scope.repositoryRoot, '.');
 assert.equal(report.scope.trackedFilesOnly, true);
 assert.equal(report.summary.auditInventoryCount, report.trackedFiles.length);
@@ -75,6 +138,7 @@ assert.equal(report.unresolvedBuilderDependencies.length, 0);
 assert.ok(report.summary.trackedFileCount > 0);
 assert.ok(report.summary.registeredModuleCount > 0);
 assert.ok(report.packageScriptNames.includes('test:smoke'));
+assert.ok(report.packageScriptNames.includes('audit:structure:json'));
 assert.ok(report.workflowFiles.some(file => file.startsWith('.github/workflows/')));
 assert.ok(report.classifications.some(item => item.classification === 'included_in_modular_build'));
 assert.ok(report.classifications.some(item =>
@@ -110,6 +174,8 @@ const pipePathMarkdown = renderMarkdown({
 });
 assert.ok(pipePathMarkdown.includes('tests/path\\|with-pipe.cjs'));
 assert.match(markdown, /Tracked-file inventory and static consumers/);
+assert.match(markdown, /Authority scope/);
+assert.match(markdown, /Build targets/);
 assert.ok(markdown.includes('| package.json | repository_root_configuration_or_instruction |'));
 assert.match(markdown, /Candidate review list \(not deletion recommendations\)/);
 assert.match(markdown, /Versioned filenames and low inbound reference counts are not historical\/archive evidence/);
