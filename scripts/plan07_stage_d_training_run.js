@@ -174,7 +174,7 @@ function makeActionOracleOpponentPolicy(policy) {
       throw error;
     }
     const handle = policy.selectAction(input);
-    if (typeof handle !== 'string' || !/^candidate:\\d+$/.test(handle)) {
+    if (typeof handle !== 'string' || !/^candidate:\d+$/.test(handle)) {
       const error = new Error('action-oracle opponent must return a structural candidate handle');
       error.code = 'STAGE_D_OPPONENT_HANDLE_INVALID';
       throw error;
