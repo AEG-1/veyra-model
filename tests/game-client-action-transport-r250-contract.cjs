@@ -11,6 +11,7 @@ const R244 = require('../runtime/adapters/game_client_state_adapter_research244.
 const R385 = require('../src/actions/native_availability_evidence_adapter_r385.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
+const CurrentViewerR553 = require('../src/actions/current_viewer_native_legal_action_provider_r553.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -2726,6 +2727,66 @@ async function main() {
     'healMultiplierStagePrePoison'
   ],
   'Heal remains quarantined until a complete, same-decision, pre-Poison multiplier value and source contract are available');
+
+  // Exercise the exact current-viewer composition used by the browser path:
+  // R244 owns this GET response and native roster, R422 binds its raw
+  // me.skills descriptor to the same match/cursor/turn/actor/account, R385
+  // assesses availability, R423 enumerates the self-Heal target, and R445
+  // remains the final action-envelope authority. No source multiplier is
+  // injected at any point in this composition.
+  const currentGetHealState = R244.normalizeGameClientBattleState(
+    currentGetHealPayload, { pageUserId: 'u-1', myBattleSide: 'ally' }
+  );
+  const currentGetHealRoot = {
+    matchId: currentGetHealState.match.matchId,
+    lastLogId: currentGetHealState.stream.lastLogId,
+    turnNo: currentGetHealState.match.turnNo,
+    actorBattleKey: currentGetHealState.turn.key,
+    viewerUserId: currentGetHealState.me.userId,
+    viewerSide: currentGetHealState.turn.side
+  };
+  const currentGetHealDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    ...currentGetHealRoot,
+    pageUserId: 'u-1',
+    pageUserIdType: currentGetHealState.decision.pageUserIdType,
+    skills: currentGetHealState.me.skills
+  });
+  const currentViewerLegalProvider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+  const currentViewerLegalActions = currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealBridge.context,
+      gameClientState: currentGetHealPayload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
+      gameClientActorId: currentGetHealBridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: true,
+      rootConstruction: currentGetHealRoot,
+      currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
+    }
+  );
+  assert.deepEqual(currentViewerLegalActions, [],
+    'the full R553 current-viewer provider must not emit a Heal action without an event-time pre-Poison multiplier');
+  const currentViewerHealDisposition = currentViewerLegalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Heal');
+  assert.equal(currentViewerHealDisposition?.status, 'unresolved');
+  assert.equal(currentViewerHealDisposition?.reasonCode, 'action_envelope_input_unknown');
+  assert.equal(currentViewerHealDisposition?.legalActionCount, 0);
+  assert.deepEqual(currentViewerHealDisposition?.unresolvedInputs, [
+    'eventTimeHealMultiplier',
+    'healMultiplierCompleteness',
+    'healMultiplierSourceEvidence',
+    'healMultiplierStagePrePoison'
+  ]);
+  assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.reasonCode,
+    'action_envelope_input_unknown');
+  assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.targetId,
+    currentGetHealActor.id,
+    'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
 
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
