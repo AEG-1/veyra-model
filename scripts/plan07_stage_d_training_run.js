@@ -34,7 +34,8 @@ function trainingModules() {
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid, TurnScheduler });
+  const R550 = require(path.join(ROOT, 'scripts/plan07_candidate_coverage_bridge_r550.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
 
@@ -541,6 +542,32 @@ function createCellLegalProvider(api, provider, mode, manifestsByScenarioId) {
     });
   };
 }
+function makeScenarioBinding(Stack, scenario, mode, manifests) {
+  const initialActor = scenario.initialState.find(unit =>
+    String(unit.id) === String(scenario.initialActorId));
+  if (!initialActor) fail('R557 scenario initial actor is missing from its roster', 'STAGE_D_INITIAL_ACTOR_MISSING');
+  const sideOrder = String(initialActor.side) === 'ally'
+    ? ['ally', 'enemy'] : ['enemy', 'ally'];
+  const initialTurnOrder = Stack.TurnScheduler.buildInterleavedTurnOrder(
+    scenario.initialState,
+    { sideOrder, positionField: 'position' }
+  );
+  const initialCycleEligibleActorIds = initialTurnOrder.filter(actorId => {
+    const unit = scenario.initialState.find(row => String(row.id) === String(actorId));
+    return unit?.alive === true && Number(unit.hp) > 0;
+  }).map(String);
+  return Object.freeze({
+    scenarioId: String(scenario.scenarioId),
+    initialStateCluster: String(scenario.initialStateCluster),
+    seed: scenario.randomSeed,
+    mode,
+    sideOrder,
+    initialCycleEligibleActorIds,
+    positionField: 'position',
+    offlineActorLoadoutManifests: manifests
+  });
+}
+
 function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
@@ -584,35 +611,29 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         unresolvedAvailabilityPolicy: 'exclude_skill'
       });
       const manifestsByScenarioId = new Map();
+      const scenarioBindingsByScenarioId = new Map();
       const rootDecisionReceipts = [];
       const actionOracleScenarios = [];
       for (const scenario of scenarios) {
         const manifests = buildLoadoutManifests(api, offlineProvider, scenario);
         manifestsByScenarioId.set(scenario.scenarioId, manifests);
-        const sideOrder = scenario.initialState.find(unit =>
-          String(unit.id) === String(scenario.initialActorId)).side === 'ally'
-          ? ['ally', 'enemy'] : ['enemy', 'ally'];
-        const rootInitiativeOrder = Stack.TurnScheduler.buildInterleavedTurnOrder(
-          scenario.initialState,
-          { sideOrder, positionField: 'position' }
-        );
-        const initialCycleEligibleActorIds = rootInitiativeOrder.filter(actorId => {
-          const unit = scenario.initialState.find(row => String(row.id) === String(actorId));
-          return unit?.alive === true && Number(unit.hp) > 0;
-        }).map(String);
-        const legalActionsProvider = createCellLegalProvider(api, offlineProvider, matchMode, manifestsByScenarioId);
+        const scenarioBinding = makeScenarioBinding(Stack, scenario, matchMode, manifests);
+        scenarioBindingsByScenarioId.set(scenario.scenarioId, scenarioBinding);
+        // The setup receipt is a root-level diagnostic from the original R501
+        // provider. R273 decisions below use R550's R511+R514 -> R173 bridge.
+        const rawLegalActionsProvider = createCellLegalProvider(api, offlineProvider, matchMode, manifestsByScenarioId);
         const rootReceipt = offlineProvider.decisionRootReceiptFactory({
-          legalActionsProvider,
+          legalActionsProvider: rawLegalActionsProvider,
           roster: scenario.initialState,
           mode: matchMode,
-          sideOrder,
+          sideOrder: scenarioBinding.sideOrder,
           actorId: scenario.initialActorId,
           phase: 'root_before_action',
           scenarioId: scenario.scenarioId,
           initialStateCluster: scenario.initialStateCluster,
           seed: scenario.randomSeed,
           offlineActorLoadoutManifests: manifests,
-          initialCycleEligibleActorIds
+          initialCycleEligibleActorIds: scenarioBinding.initialCycleEligibleActorIds
         });
         rootDecisionReceipts.push({
           scenarioId: scenario.scenarioId,
@@ -622,15 +643,22 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         });
         const branches = RootSource.createDeterministicNoLuckBranchesR557(scenario, 2);
         for (const branchScenario of branches) {
-          // R510 manifests are bound to the exact scenario ID and seed. The
-          // no-luck branch inherits its root cluster but has its own scenario
-          // identity, so create a fresh Tier-1 assumption receipt per branch.
+          // R510 manifests and R550 scheduler bindings are scoped to the exact
+          // no-luck branch identity; no base-root aliasing is permitted.
           const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario);
           manifestsByScenarioId.set(branchScenario.scenarioId, branchManifests);
+          scenarioBindingsByScenarioId.set(
+            branchScenario.scenarioId,
+            makeScenarioBinding(Stack, branchScenario, matchMode, branchManifests)
+          );
           actionOracleScenarios.push(branchScenario);
         }
       }
-      const legalActionsProvider = createCellLegalProvider(api, offlineProvider, matchMode, manifestsByScenarioId);
+      const legalActionsProvider = Stack.R550.createR173LegalActionsProvider({
+        runtimeApi: api,
+        offlineProvider,
+        scenarioBindings: scenarioBindingsByScenarioId
+      });
       preparedCells.push({
         key,
         populationId,
@@ -642,6 +670,7 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         scenarios,
         actionOracleScenarios,
         rootDecisionReceipts,
+        scenarioBindingsByScenarioId,
         actorLoadoutManifestsByScenarioId: manifestsByScenarioId
       });
     }
