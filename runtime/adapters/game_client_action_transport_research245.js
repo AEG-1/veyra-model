@@ -15,7 +15,7 @@
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
-const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
+const { extractLiveCombatStatObservationsResearch246, strictTurnNoResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
 const DEFAULT_ENDPOINTS = Object.freeze({
@@ -357,7 +357,7 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     fail('GAME_CLIENT_ACTION_PAGE_USER_ID_REQUIRED', 'page-injected USER_ID is required; the game page compares turn.user_id with strict equality');
   }
   if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
-  const turnNo = finiteInteger(match.turn_no, 'match.turn_no', 0);
+  const turnNo = strictTurnNoResearch246(match.turn_no, 'match.turn_no');
   const turnKey = nonEmptyString(turn.key, 'turn.key');
   const teams = objectAt(payload.teams, 'teams');
   const teamCounts = ['ally', 'enemy'].map(side => {
@@ -1366,7 +1366,7 @@ function createGameClientAutoPlayerResearch245({
       // Stop may occur while the state GET/body is pending. Its eventual
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
-      const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
+      const turnNo = strictTurnNoResearch246(payload.match.turn_no, 'match.turn_no');
       const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
         matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
       });
