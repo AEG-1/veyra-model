@@ -711,18 +711,6 @@ test('R369 cross-fit rejects a fold complement below the decisive-row floor whil
 });
 
 
-  assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: fixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: fixture.policy,
-      method: 'platt'
-    }),
-    error => /20 decisive non-draw rollouts/.test(error?.message || ''),
-    'each fold-fit complement must independently retain at least twenty decisive observations'
-  );
-});
-
 test('R369 cross-fit rejects one initial-state hash assigned to multiple clusters', () => {
   const fixture = makeCrossFitFixtureRollouts();
   const duplicate = structuredClone(fixture.rows[0]);
