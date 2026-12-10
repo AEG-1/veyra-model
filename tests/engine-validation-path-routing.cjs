@@ -1,0 +1,99 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const {
+  classifyChangedPaths,
+  isLegacyEngineInputPath,
+  isModularEngineInputPath
+} = require('../scripts/engine-validation-paths.js');
+
+const maintainedInputs = [
+  'src/core/engine.js',
+  'runtime/adapters/game_client_action_transport.js',
+  'research/capture/capture_adapter.js',
+  'training/pipeline/selfplay.js',
+  'data/skill_book.json',
+  'ui/src/panel.mjs',
+  'build/module-registry.json',
+  'build/SHA256SUMS_DIST.txt',
+  'tests/game-client-action-contract.cjs',
+  'tests/fixtures/action-state.json',
+  'scripts/build-headless-runtime.js',
+  'scripts/verify-source-integrity.js',
+  'scripts/audit-repository-structure.js',
+  'scripts/run-test-groups.js',
+  'scripts/test-groups.js',
+  'scripts/engine-validation-paths.js',
+  'package.json',
+  'package-lock.json',
+  'SHA256SUMS_SOURCE.txt',
+  'Veyra_Headless_Automator_R508.cjs',
+  'work/CURRENT_ENGINE.json',
+  '.github/workflows/engine-validation.yml'
+];
+for (const filePath of maintainedInputs) {
+  assert.equal(isModularEngineInputPath(filePath), true, `${filePath} must trigger modular validation`);
+}
+
+const lightOrScopedInputs = [
+  'README.md',
+  'AGENTS.md',
+  'PLAN.md',
+  'docs/CI_AND_TESTS.md',
+  'build/README.md',
+  'training/README.md',
+  'tests/test_historical_pvp_lineage.py',
+  'scripts/historical_pvp_corpus/analyze_pinned_match_logs.py',
+  'scripts/phase1/readonly-game-client-capture.mjs',
+  'scripts/review_release_capture.py',
+  'work/STATUS.md'
+];
+for (const filePath of lightOrScopedInputs) {
+  assert.equal(isModularEngineInputPath(filePath), false, `${filePath} must not trigger the Engine build lane`);
+}
+
+assert.equal(isLegacyEngineInputPath('Veyra_Headless_Automator_R508.cjs'), true);
+assert.equal(isLegacyEngineInputPath('tests/r508-fast-contract.cjs'), true);
+assert.equal(isLegacyEngineInputPath('tests/game-client-action-transport-r250-contract.cjs'), false);
+assert.deepEqual(classifyChangedPaths(['docs/PLAN.md', 'README.md']), {
+  modularChanged: false,
+  legacyChanged: false
+});
+assert.deepEqual(classifyChangedPaths(['training/pipeline/selfplay.js']), {
+  modularChanged: true,
+  legacyChanged: false
+});
+assert.deepEqual(classifyChangedPaths(['tests/r508-fast-contract.cjs']), {
+  modularChanged: true,
+  legacyChanged: true
+});
+assert.deepEqual(classifyChangedPaths(['Veyra_Headless_Automator_R508.cjs']), {
+  modularChanged: true,
+  legacyChanged: true
+});
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
+try {
+  const changedPathsFile = path.join(temp, 'changed-paths.txt');
+  const outputFile = path.join(temp, 'github-output.txt');
+  fs.writeFileSync(changedPathsFile, 'training/pipeline/new-module.js\ndocs/PLAN.md\n');
+  const result = spawnSync(process.execPath, [
+    path.resolve(__dirname, '../scripts/engine-validation-paths.js'),
+    changedPathsFile
+  ], {
+    cwd: path.resolve(__dirname, '..'),
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_OUTPUT: outputFile }
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(fs.readFileSync(outputFile, 'utf8'),
+    'modular_changed=true\nlegacy_changed=false\n');
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}
+
+console.log('Engine validation path-routing contract tests passed');

@@ -88,17 +88,7 @@ jobs:
 
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
 
-          if printf '%s\n' "$changed" | grep -Eq '^(src/|ui/|data/|build/|tests/|package\.json$|package-lock\.json$|scripts/(build-[^/]+|verify-source-integrity\.js)$|Veyra_Headless_Automator_R508\.cjs$|work/CURRENT_ENGINE\.json$|\.github/workflows/engine-validation\.yml$)'; then
-            echo "modular_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "modular_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          if printf '%s\n' "$changed" | grep -Eq '^(Veyra_Headless_Automator_R508\.cjs$|tests/r508-)'; then
-            echo "legacy_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "legacy_changed=false" >> "$GITHUB_OUTPUT"
-          fi
+          node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             echo "Manual validation dispatch: full relevant Engine validation requested."
@@ -150,19 +140,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify registered source/data integrity
-        run: npm run verify:source
-      - name: Build deterministic targets
-        run: |
-          npm run build:kernel
-          npm run build:decision
-          npm run build:headless
-      - name: Verify generated output integrity and syntax
-        run: |
-          sha256sum -c build/SHA256SUMS_DIST.txt
-          node --check dist/veyra-engine-kernel-r508.cjs
-          node --check dist/veyra-player-decision-kernel-r508.js
-          node --check dist/veyra-headless-runtime-r508.cjs
+      - name: Verify source integrity, deterministic builds, generated checksums and syntax
+        run: npm run build:verify
       - name: Run module smoke and equivalence tests
         run: npm run test:smoke
       - name: Confirm release build remains fail-closed

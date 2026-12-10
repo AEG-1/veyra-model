@@ -172,14 +172,21 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   assert.equal(receipt.scheduler.cycleEligibility, 'cycle_frozen');
   assert.equal(receipt.scheduler.state.schema, 'veyra.turn-cycle.v1');
   assert.equal(receipt.scheduler.state.currentActorId, spec.actorId);
-  assert.deepEqual(receipt.scheduler.state.eligibleActorIds, ids);
+  // Cycle eligibility is canonicalized into the scheduler's initiative order;
+  // the roster input order (ids) is deliberately not the turn order.
+  assert.deepEqual(receipt.scheduler.state.eligibleActorIds, receipt.scheduler.state.order);
   assert.deepEqual(receipt.initiative.order, receipt.scheduler.state.order);
   assert.deepEqual(receipt.initiative.sideOrder, spec.sideOrder);
   assert.equal(receipt.inventory.actorLoadoutAuthenticated, false);
   assert.equal(receipt.inventory.tier0Eligible, false);
-  assert.match(receipt.inventory.evidence, new RegExp('actorId=' + spec.actorId));
-  assert.match(receipt.inventory.evidence, new RegExp('manifestSha256=' + actorManifest.sha256));
-  assert.match(receipt.inventory.evidence, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
+  const inventoryEvidence = receipt.inventory.evidence;
+  assert.equal(inventoryEvidence.complete, true);
+  assert.equal(inventoryEvidence.actorId, spec.actorId);
+  assert.equal(inventoryEvidence.decisionKey, receipt.rootIdentity.decisionKey);
+  assert.deepEqual(inventoryEvidence.skillNames, actorManifest.skillNames);
+  assert.match(inventoryEvidence.source, new RegExp('actorId=' + spec.actorId));
+  assert.match(inventoryEvidence.source, new RegExp('manifestSha256=' + actorManifest.sha256));
+  assert.match(inventoryEvidence.source, /TIER1_SYNTHETIC_ASSUMPTION_ONLY/);
 
   const actions = receipt.legalActions.filter(action => action.skill.name === 'Slash');
   const disposition = receipt.skillDispositionReport.find(row => row.skillName === 'Slash');
@@ -244,7 +251,7 @@ assert.equal(exactSiblingCount, 15);
 
 // Manifest coverage is strict: missing, duplicate and root-mismatched sets
 // fail instead of borrowing the active actor's inventory for another unit.
-const baseSpec = rootSpecs[0];
+const baseSpec = { ...rootSpecs[0], ...identity };
 assert.throws(() => rootReceiptFactory({
   ...baseSpec, mode: '5v5',
   offlineActorLoadoutManifests: baseSpec.offlineActorLoadoutManifests.slice(1)
@@ -279,7 +286,7 @@ const stateMutations = [
   spec => { spec.roster[0].tokens -= 1; },
   spec => { spec.roster[0].resource = 25; },
   spec => { spec.roster[0].advancedResourceName = 'Focus'; },
-  spec => { spec.roster[0].stunTurns = 1; },
+  spec => { spec.roster.find(unit => unit.id !== spec.actorId).stunTurns = 1; },
   spec => { spec.roster[1].poisonTurns += 1; },
   spec => { spec.roster[2].effects = [{ key: 'outgoing_damage', multiplier: 0.9, turns: 1, source: 'fixture' }]; },
   spec => { spec.roster[0].position = 2; spec.roster[1].position = 1; }
@@ -307,7 +314,7 @@ assert.notEqual(cycleVariant.decisionBinding.decisionStateSha256, baseDigest);
 const extendedWarriorManifest = manifestFactory({
   actorId: 'ally-1', className: 'Warrior', side: 'ally', mode: '5v5',
   ...identity, seed: baseSpec.seed,
-  skillNames: ['Slash', 'Judgment Bash'],
+  skillNames: ['Slash', 'Ironclad Strike'],
   assumption: 'Tier 1 inventory sensitivity canary'
 });
 const changedManifestReceipt = rootReceiptFactory({
