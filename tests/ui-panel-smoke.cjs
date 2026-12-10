@@ -73,9 +73,25 @@ assert.deepEqual(calls,{start:0,startShadow:0,stop:0,tickNow:0},
   'production controls remain blocked by the release lock');
 buttons['Start shadow'].click();
 assert.equal(calls.startShadow,0,'shadow Start cannot proceed without pinned account and side');
-accountInput.value = 'u-1';
 sideSelect.value = 'ally';
-panel.refresh();
+sideSelect.listeners.change?.();
+accountInput.value = 'not a valid ID';
+accountInput.listeners.input?.();
+assert.equal(buttons['Start shadow'].disabled,true,
+  'invalid account characters keep shadow Start disabled as the user types');
+buttons['Start shadow'].click();
+assert.equal(calls.startShadow,0,'an invalid account pin cannot start shadow mode');
+
+accountInput.value = 'u-1';
+accountInput.listeners.input?.();
+assert.equal(buttons['Start shadow'].disabled,false,
+  'a valid account pin plus an allowed side enables shadow Start');
+sideSelect.value = 'spectator';
+sideSelect.listeners.change?.();
+assert.equal(buttons['Start shadow'].disabled,true,
+  'a side outside ally/enemy keeps shadow Start disabled');
+sideSelect.value = 'ally';
+sideSelect.listeners.change?.();
 assert.equal(buttons['Start shadow'].disabled,false);
 buttons['Start shadow'].click();
 assert.equal(calls.startShadow,1,'the explicit shadow start is independently available');
