@@ -1378,7 +1378,7 @@ function createGameClientAutoPlayerResearch245({
       // Stop may occur while the state GET/body is pending. Its eventual
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
-      const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
+      const turnNo = exactTurnNumber(payload.match.turn_no, 'match.turn_no', 0);
       const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
         matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
       });
