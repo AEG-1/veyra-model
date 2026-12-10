@@ -51,6 +51,7 @@ Use `npm run build:refresh` only when intentionally updating source identity/bui
 | Workflow | Trigger and purpose | Token boundary / artifact behavior |
 |---|---|---|
 | `engine-validation.yml` | Pull requests to `main` plus manual full validation. Preflight, conditional R508 and modular build/smoke/release-guard lanes. | `contents: read`; no uploaded artifact. Production release guard remains fail-closed. |
+| `shadow-userscript-artifact.yml` | Scoped push/PR for browser/Engine/build inputs. Builds the read-only installable shadow userscript and source/provenance manifest, then retains both as a 90-day workflow artifact. | `contents: read`; no secrets, publishing permission or live action transport. Production submission/activation remain disabled. |
 | `phase1-readonly-client-capture.yml` | Scoped push/PR checks for the retired collector's syntax and credential-free offline security contract. | `contents: read`, checkout credentials not persisted; no live/credentialed capture job. |
 | `analyze-pinned-match-log.yml` | Scoped push/PR plus manual run for pinned historical match/log summaries and tests. | `actions: read`, `contents: read`; analysis outputs are workflow artifacts, not public raw-row publication. |
 | `verify-historical-pvp-lineage.yml` | Scoped PR lineage/privacy verifier tests and the existing pinned-main raw-Parquet privacy review. | `actions: read`, `contents: read`; compact privacy receipt is an artifact, while raw Parquet remains unpublished. |
