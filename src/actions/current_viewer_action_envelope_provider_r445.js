@@ -32,6 +32,7 @@ function exactActorLedger(actor) {
   if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
   if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
       || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
+  inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor));
   return inputs;
 }
 
