@@ -832,6 +832,17 @@ export function validateWorkflowGate(workflowText) {
   };
 }
 
+export function classifyJsonEndpoint(pathname) {
+  const normalized = String(pathname || '').toLowerCase();
+  if (normalized === STATE_PATH) return 'battle_state';
+  if (/(?:battle|combat|fight)/.test(normalized)) return 'battle_related';
+  if (/(?:match|pvp|lobby)/.test(normalized)) return 'match_or_lobby';
+  if (/(?:player|roster|team|party|character|member)/.test(normalized)) return 'player_or_roster';
+  if (/(?:skill|action|ability|resource|inventory|item|effect)/.test(normalized)) return 'mechanics';
+  if (/(?:turn|game|state|status)/.test(normalized)) return 'game_state';
+  return 'other_same_origin_json';
+}
+
 function typeName(value) {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
@@ -2553,6 +2564,13 @@ async function runSelfTest() {
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
 
+  assert.equal(classifyJsonEndpoint(STATE_PATH), 'battle_state');
+  assert.equal(classifyJsonEndpoint('/api/pvp/match/current'), 'match_or_lobby');
+  assert.equal(classifyJsonEndpoint('/api/turn/next'), 'game_state');
+  assert.equal(classifyJsonEndpoint('/api/roster'), 'player_or_roster');
+  assert.equal(classifyJsonEndpoint('/api/skills'), 'mechanics');
+  assert.equal(classifyJsonEndpoint('/api/arbitrary-data'), 'other_same_origin_json');
+
   const gameplayValues = summarizeGameplayValues({
     me: { user_id: 12345, skills: [{ id: 7, name: 'Fire Bolt', cost: 20, ready: true }] },
     players: [{ user_id: 67890, name: 'Private Player', side: 'red', hp: 99, alive: true }],
@@ -3051,24 +3069,28 @@ async function runCapture() {
         const pathname = canonicalPath(url.toString());
         if (!pathname) return;
 
-        if (pathname === STATE_PATH) {
+        const contentType = safeMediaType(response.headers()['content-type']);
+        if (contentType === 'json') {
+          if (stateResponses.length >= MAX_JSON_RESPONSES) return;
           let parsed;
           try {
             parsed = await response.json();
           } catch {
             stateResponses.push({
+              endpointCategory: classifyJsonEndpoint(pathname),
               method: 'GET',
               status: response.status(),
-              contentType: safeMediaType(response.headers()['content-type']),
+              contentType,
               parseableJson: false
             });
             return;
           }
 
           stateResponses.push({
+            endpointCategory: classifyJsonEndpoint(pathname),
             method: 'GET',
             status: response.status(),
-            contentType: safeMediaType(response.headers()['content-type']),
+            contentType,
             parseableJson: true,
             shape: summarizeJsonShape(parsed),
             gameplayValues: summarizeGameplayValues(parsed)
@@ -3077,8 +3099,7 @@ async function runCapture() {
         }
 
         if (!/\.m?js$/i.test(pathname)) return;
-        const contentType = safeMediaType(response.headers()['content-type']);
-        if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
+        if (contentType !== 'javascript') return;
 
         const body = await response.body();
         const index = scriptResponses.length + 1;
@@ -3139,7 +3160,7 @@ async function runCapture() {
                   : 'lobby_preflight_navigation_unavailable';
       await Promise.allSettled(responseTasks);
       report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
-      report.stateResponses = stateResponses.slice(0, 20);
+      report.stateResponses = stateResponses.slice(0, MAX_JSON_RESPONSES);
       report.blockedNonReadRequests = summarizeBlocked(blocked);
       report.sessionCookies = await summarizeSessionCookies(context, ORIGIN).catch(() => report.sessionCookies);
       report.securitySummary = {
@@ -3412,7 +3433,7 @@ async function runCapture() {
     await Promise.allSettled(responseTasks);
     report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
     report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
-    report.stateResponses = stateResponses.slice(0, 20);
+    report.stateResponses = stateResponses.slice(0, MAX_JSON_RESPONSES);
     report.blockedNonReadRequests = summarizeBlocked(blocked);
     report.securitySummary = {
       requestsObserved: requestTrace.requestsObserved,
