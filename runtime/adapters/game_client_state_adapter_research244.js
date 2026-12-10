@@ -301,10 +301,16 @@ function normalizeClientUnitMap(rawMap, side) {
       shieldObservationScope: raw.shield == null
         ? 'not_present_in_current_roster_payload'
         : 'current_aggregate_value_not_source_owned_shield_layer_ledger',
+      // Keep normalized numeric values compatible while preserving whether
+      // the same response omitted, nulled, zeroed or populated each token field.
       tokens: raw.tokens == null ? null : finiteNumber(raw.tokens, `${side}.${slot}.tokens`, { min: 0 }),
-      // Optional source maximum: preserve only an explicit same-response field.
-      // Missing tokens_max remains unknown for R455 feature-knownness checks.
-      tokensMax: raw.tokens_max == null ? null : finiteNumber(raw.tokens_max, `${side}.${slot}.tokens_max`, { integer: true, min: 1 }),
+      tokensFieldPresent: Object.prototype.hasOwnProperty.call(raw, 'tokens'),
+      tokensFieldState: sourceFieldState(raw, 'tokens'),
+      // A zero maximum is retained as an observation (and remains ineligible
+      // for action construction); only a positive, explicit max can authorize a debit.
+      tokensMax: raw.tokens_max == null ? null : finiteNumber(raw.tokens_max, `${side}.${slot}.tokens_max`, { integer: true, min: 0 }),
+      tokensMaxFieldPresent: Object.prototype.hasOwnProperty.call(raw, 'tokens_max'),
+      tokensMaxFieldState: sourceFieldState(raw, 'tokens_max'),
       advancedClassName: raw.advanced_class_name == null ? null : String(raw.advanced_class_name),
       advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
       advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
@@ -758,9 +764,11 @@ function buildGameClientNativeEngineInputResearch244({
 
       const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
         rawField,
-        !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
-          : rawRow[rawField] === undefined ? 'undefined'
-            : rawRow[rawField] === null ? 'null' : 'present'
+        rawField === 'tokens' || rawField === 'tokens_max'
+          ? sourceFieldState(rawRow, rawField)
+          : !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
+            : rawRow[rawField] === undefined ? 'undefined'
+              : rawRow[rawField] === null ? 'null' : 'present'
       ]));
       const nativeUnit = {
         id: nativeId,

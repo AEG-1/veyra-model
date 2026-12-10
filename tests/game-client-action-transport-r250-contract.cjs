@@ -16,7 +16,24 @@ const R246 = require('../runtime/adapters/live_combat_stat_observation_research2
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const EnvelopeR442 = require('../src/actions/current_viewer_action_envelope_provider_r442.js');
+const EnvelopeR443 = require('../src/actions/current_viewer_action_envelope_provider_r443.js');
+const EnvelopeR445 = require('../src/actions/current_viewer_action_envelope_provider_r445.js');
+const EnvelopeSharedR445 = require('../src/actions/current_viewer_action_envelope_shared_r445.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+
+// The token-rule detector consumes canonical skill/rider metadata only.
+// The two historical log fields are distinct: a boolean proc outcome is not a
+// numeric chance path, and neither raw log marginal is passed as a rule here.
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({ free_token_proc: false }, {}), true,
+  'an explicit boolean free-token proc catalog field remains unintegrated even when false');
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { freeTokenProc: true }), true,
+  'camel-case rider proc metadata is also recognized');
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { free_token_chance: 0 }), true,
+  'numeric free-token chance metadata is detected independently from proc outcome');
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { free_token_chance: 0.25 }), true);
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({ cost: 5 }, { rate: 0.5 }), false,
+  'ordinary cost and non-token rate metadata do not create a token-gain rule');
 
 function battlePayload(overrides = {}) {
   const payload = {
@@ -975,6 +992,7 @@ async function main() {
   inFlightLedger.finish('7002');
   assert.equal(inFlightLedger.blockStatus('7002', 4), null,
     'the second match becomes eligible only after its own request finishes');
+
 
   // Classification and turn reconciliation remain separate from identity proof.
   assert.equal(R459.classifyActionResponseR459({ httpOk: true, data: { ok: true, match: {} } }), 'accepted');
@@ -1956,6 +1974,243 @@ async function main() {
     assert.equal(pollTimers.length, 1,
       'the replacement generation does not leave a subsequent poll after Stop');
   }
+
+  // Action envelopes may consume only a token ledger that originated as
+  // JSON numbers in this exact same response. R244 preserves the normalized
+  // numeric value for compatibility, but its sourceFieldStates must remain
+  // authoritative for action eligibility.
+  const tokenEnvelopeBinding = {
+    callbackKind: 'actionEnvelopeProvider',
+    schema: 'synthetic-test-action-envelope-binding-v1'
+  };
+  const tokenActor = (tokenState = 'number_positive', tokenMaxState = 'number_positive') => ({
+    id: 'ally:1',
+    side: 'ally',
+    class: 'Cleric',
+    alive: true,
+    hp: 100,
+    tokens: 40,
+    tokensMax: 40,
+    resource: 0,
+    resourceMax: 100,
+    advancedResourceName: 'Grace',
+    healMultiplier: 1,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison',
+    healMultiplierEvidence: 'synthetic same-response event-time test evidence',
+    sourceFieldStates: { tokens: tokenState, tokens_max: tokenMaxState }
+  });
+
+  const reviveProvider = EnvelopeR442.createCurrentViewerActionEnvelopeProviderR442();
+  const reviveSkill = { name: 'Revive', kind: 'revive', cost: 10 };
+
+  function nativeActorFromRosterTokenFields(tokens, tokensMax) {
+    const payload = battlePayload({
+      teams: {
+        ally: { players_by_num: { '1': {
+          key: 'ally:1', alive: true, hp: 100, hp_max: 100,
+          role: 'Cleric', tokens, tokens_max: tokensMax
+        } } },
+        enemy: { players_by_num: { '1': {
+          key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior'
+        } } }
+      }
+    });
+    const bridged = R244.buildGameClientNativeEngineInputResearch244({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    return bridged.roster.find(unit => unit.side === 'ally');
+  }
+
+  const numericSourceActor = nativeActorFromRosterTokenFields(40, 40);
+  assert.equal(numericSourceActor.tokens, 40);
+  assert.equal(numericSourceActor.tokensMax, 40);
+  assert.equal(numericSourceActor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(numericSourceActor.sourceFieldStates.tokens_max, 'number_positive');
+  assert.equal(reviveProvider({
+    actor: numericSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  }).tokenTransition.max, 40,
+  'an exact same-response JSON-number 40/40 actor ledger reaches Revive');
+
+  const numericStringSourceActor = nativeActorFromRosterTokenFields('40', '40');
+  assert.equal(numericStringSourceActor.tokens, 40,
+    'the display/compatibility projection keeps its normalized numeric value');
+  assert.equal(numericStringSourceActor.tokensMax, 40);
+  assert.equal(numericStringSourceActor.sourceFieldStates.tokens, 'nonempty_string');
+  assert.equal(numericStringSourceActor.sourceFieldStates.tokens_max, 'nonempty_string');
+  const numericStringEnvelope = reviveProvider({
+    actor: numericStringSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(numericStringEnvelope.status, 'unresolved',
+    'numeric-string ledger values remain visible but do not authorize an action envelope');
+  assert.ok(numericStringEnvelope.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  const fractionalBalanceSourceActor = nativeActorFromRosterTokenFields(40.5, 40);
+  assert.equal(fractionalBalanceSourceActor.tokens, 40.5);
+  assert.equal(fractionalBalanceSourceActor.sourceFieldStates.tokens, 'number_positive');
+  const fractionalBalanceEnvelope = reviveProvider({
+    actor: fractionalBalanceSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(fractionalBalanceEnvelope.status, 'unresolved',
+    'a fractional numeric balance remains visible but cannot become a whole-token action ledger');
+  assert.ok(fractionalBalanceEnvelope.unresolvedInputs.includes('actor.tokens'));
+
+  const zeroMaximumSourceActor = nativeActorFromRosterTokenFields(0, 0);
+  const zeroMaximumEnvelope = reviveProvider({
+    actor: zeroMaximumSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(zeroMaximumEnvelope.status, 'unresolved',
+    'an observed zero maximum is retained but is not a usable token ledger');
+  const reviveValid = reviveProvider({
+    actor: tokenActor(),
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(reviveValid.tokenTransition.max, 40,
+    'a positive numeric JSON token maximum remains eligible for the fixed Revive envelope');
+
+  const missingSourceProvenanceActor = tokenActor();
+  delete missingSourceProvenanceActor.sourceFieldStates;
+  const missingSourceProvenanceEnvelope = reviveProvider({
+    actor: missingSourceProvenanceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(missingSourceProvenanceEnvelope.status, 'unresolved',
+    'a current-viewer envelope must not infer JSON-number provenance from normalized numbers');
+  assert.ok(missingSourceProvenanceEnvelope.unresolvedInputs.includes('actor.tokensSourceType'));
+  assert.ok(missingSourceProvenanceEnvelope.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+  for (const [tokenState, tokenMaxState, label] of [
+    ['nonempty_string', 'number_positive', 'numeric-string token balance'],
+    ['number_positive', 'nonempty_string', 'numeric-string token maximum'],
+    ['number_positive', 'null', 'null token maximum'],
+    ['number_positive', 'absent', 'absent token maximum']
+  ]) {
+    const result = reviveProvider({
+      actor: tokenActor(tokenState, tokenMaxState),
+      skill: reviveSkill,
+      context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+    });
+    assert.equal(result.status, 'unresolved', label + ' must not authorize Revive');
+    assert.ok(result.unresolvedInputs.includes(tokenState === 'number_positive'
+      ? 'actor.tokensMaxSourceType' : 'actor.tokensSourceType'), label + ' source-state reason');
+  }
+
+  const breachRoster = Array.from({ length: 10 }, (_, index) => ({
+    id: index === 0 ? 'ally:1' : (index < 5 ? 'ally:' : 'enemy:') + String(index < 5 ? index + 1 : index - 4),
+    side: index < 5 ? 'ally' : 'enemy',
+    alive: true,
+    hp: 100,
+    partyArmorPenTurns: 0,
+    partyArmorPenBuff: 0,
+    partyArmorPenApplierId: null,
+    partyArmorPenSkipNextOwnerEnd: false
+  }));
+  const breachProvider = EnvelopeR443.createCurrentViewerActionEnvelopeProviderR443();
+  const breachArgs = {
+    actor: tokenActor(),
+    skill: { name: 'Sanctified Breach', kind: 'support', cost: 3 },
+    roster: breachRoster,
+    targetSpec: { targetId: null, targetIds: [], targetCount: 5 },
+    context: { mode: 'team', runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  };
+  assert.equal(breachProvider(breachArgs).tokenTransition.max, 40,
+    'a numeric token ledger can be consumed by the exact R187 support envelope');
+  const breachStringMax = breachProvider({
+    ...breachArgs,
+    actor: tokenActor('number_positive', 'nonempty_string')
+  });
+  assert.equal(breachStringMax.status, 'unresolved');
+  assert.ok(breachStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  const healProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+  const healArgs = {
+    actor: tokenActor(),
+    skill: { name: 'Heal', kind: 'heal', cost: 5 },
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  };
+  assert.equal(healProvider(healArgs).tokenTransition.max, 40,
+    'a numeric token ledger remains eligible for the fixed Heal envelope');
+  const healStringMax = healProvider({
+    ...healArgs,
+    actor: tokenActor('number_positive', 'nonempty_string')
+  });
+  assert.equal(healStringMax.status, 'unresolved');
+  assert.ok(healStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  // The attack branch shares the same exact ledger source-type gate as Heal.
+  // Use one independently established 5v5 skill/resource pair so the token
+  // provenance result is not hidden behind an unrelated resource blocker.
+  const attackActor = tokenActor();
+  Object.assign(attackActor, {
+    id: 'ally:1',
+    class: 'Berserker',
+    advancedResourceName: 'Rage',
+    resource: 0,
+    resourceMax: 100
+  });
+  const attackRoster = Array.from({ length: 10 }, (_, index) => ({
+    id: index < 5 ? 'ally:' + (index + 1) : 'enemy:' + (index - 4),
+    side: index < 5 ? 'ally' : 'enemy',
+    alive: true,
+    hp: 100,
+    partyArmorPenTurns: 0,
+    partyArmorPenBuff: 0,
+    partyArmorPenApplierId: null,
+    partyArmorPenSkipNextOwnerEnd: false
+  }));
+  attackRoster[0] = attackActor;
+  const attackProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+  const attackArgs = {
+    actor: attackActor,
+    skill: { name: 'Power Slash', kind: 'atk', cost: 9 },
+    roster: attackRoster,
+    targetSpec: { targetId: 'enemy:1', targetIds: [], targetCount: 1 },
+    context: { mode: 'team', runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  };
+  const attackValid = attackProvider(attackArgs);
+  assert.equal(attackValid.tokenTransition.max, 40,
+    'an exact 5v5 Power Slash pair accepts an explicit numeric 40/40 token ledger');
+  const attackStringMaximum = attackProvider({
+    ...attackArgs,
+    actor: {
+      ...attackActor,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'nonempty_string' }
+    },
+    roster: [
+      { ...attackActor, sourceFieldStates: { tokens: 'number_positive', tokens_max: 'nonempty_string' } },
+      ...attackRoster.slice(1)
+    ]
+  });
+  assert.equal(attackStringMaximum.status, 'unresolved',
+    'the ordinary R445 attack path also rejects numeric-string token maxima');
+  assert.ok(attackStringMaximum.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  const zeroBalance = reviveProvider({
+    actor: tokenActor('number_zero', 'number_positive'),
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(zeroBalance.tokenTransition.max, 40,
+    'an explicit numeric zero balance is observed, while affordability remains a later transition check');
+
+  const zeroMaximumActor = tokenActor('number_zero', 'number_zero');
+  zeroMaximumActor.tokensMax = 0;
+  const zeroMaximum = reviveProvider({
+    actor: zeroMaximumActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(zeroMaximum.status, 'unresolved',
+    'an explicit numeric zero maximum is observable but never an eligible action ledger');
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }

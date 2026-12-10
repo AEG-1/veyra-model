@@ -46,7 +46,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs',
     'tests/independent-sibling-audit-killer-instinct-r182-r543.cjs',
     'tests/independent-sibling-audit-venom-rend-r182-r544.cjs',
-    'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs'
+    'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
+    'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs'
   ]),
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
@@ -79,9 +80,9 @@ const TEST_GROUPS = Object.freeze({
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
-    'tests/plan07-named-action-policy-baselines.cjs',
+    'tests/plan07-named-action-policy-baselines.cjs'
+    'tests/plan07-stage-d-one-cell-integration.cjs',
     'tests/plan07-stage-d-training-runner-contract.cjs',
-    'tests/plan07-stage-d-one-cell-integration.cjs'
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs'
