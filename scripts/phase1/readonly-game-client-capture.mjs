@@ -955,8 +955,8 @@ function normalizedFieldKey(value) {
 function isSensitiveGameField(key, parents) {
   const normalized = normalizedFieldKey(key);
   if (SENSITIVE_GAMEPLAY_KEY.test(normalized)) return true;
-  if (normalized === 'id') {
-    return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities|target|targets)$/.test(normalizedFieldKey(parent)));
+  if (/id$/.test(normalized)) {
+    return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities)$/.test(normalizedFieldKey(parent)));
   }
   if (normalized === 'name') {
     return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities|class|classes|status|statuses)$/.test(normalizedFieldKey(parent)));
@@ -983,7 +983,8 @@ export function summarizeGameplayValues(value) {
     if (Array.isArray(current)) {
       add({ path: currentPath, type: 'array', itemCount: current.length });
       const count = Math.min(current.length, 100);
-      for (let i = 0; i < count && !truncated; i++) visit(current[i], currentPath + '[]', key, parents, depth - 1);
+      const itemParents = key ? [...parents, key] : parents;
+      for (let i = 0; i < count && !truncated; i++) visit(current[i], currentPath + '[]', key, itemParents, depth - 1);
       if (current.length > count) add({ path: currentPath, valueState: 'sample_truncated' });
       return;
     }
