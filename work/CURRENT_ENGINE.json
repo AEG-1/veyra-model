@@ -100,13 +100,13 @@
   },
   "team": {
     "type": "persistent_collaborative_research_and_engineering_agents",
-    "sharedBacklogIssue": 148,
+    "sharedBacklogIssue": 492,
     "collaboration": "all contributors may work across all areas; Tech Lead coordinates and integrates but is not a gate",
     "continuity": "after each milestone or blocker, select the next highest-value unfulfilled, unowned, actionable need or help another contributor",
     "exclusiveAssignments": false
   },
   "activeWork": {
-    "sharedBacklog": 148,
+    "sharedBacklog": 492,
     "sourceOfTruth": "live GitHub ownership and canonical issue/PR state",
     "allThreadsOpenToAllAgents": true
   },
@@ -134,6 +134,6 @@
   "completion": {
     "state": "in_progress",
     "governingChecklist": "PLAN.md §10",
-    "nextMilestone": "Complete the remaining mechanics/path/signature evidence and supported Engine/browser integration on synthetic and offline fixtures; keep the userscript/production activation locked until the current client adapter, safe lifecycle, WPR quality, decision quality and Plan §10 evidence are satisfied. Resume live capture only after a materially changed authorized sign-in/source condition."
+    "nextMilestone": "Execute the first reproducible R557 v2 Stage D development training run using the maintained R273/R369/R419 stack, while integrating supported legal-action coverage and completing the installable browser product; keep final-test access and production activation locked."
   }
 }

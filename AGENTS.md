@@ -5,51 +5,51 @@ Start or resume here. The repository is the durable project context; private cha
 ## Authority and live context
 
 - `PLAN.md` is the sole authority for the product objective, required outcomes, acceptance criteria, evidence boundaries and safety. Do not revive archived or superseded plans.
-- [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. The canonical issue/PR for a deliverable holds its implementation detail. `work/STATUS.md` is a milestone snapshot, not another queue.
-- Current ownership, contributor availability and task focus are live GitHub state. Derive them from #148 and the relevant current issue/PR, branch head and published artifacts. Do not rely on a username-to-job mapping, a previous chat, or a stale assignment in a prompt.
+- [Issue #492](https://github.com/AEG-1/veyra-model/issues/492) is the single live dispatch queue. The canonical issue/PR for a deliverable holds its implementation detail. `work/STATUS.md` is a milestone snapshot, not another queue.
+- Current ownership, contributor availability and task focus are live GitHub state. Derive them from #492 and the relevant current issue/PR, branch head and published artifacts. Do not rely on a username-to-job mapping, a previous chat, or a stale assignment in a prompt.
 - At startup, read this file and the governing Plan, then inspect the current dispatch entry and only the task's relevant files, changed paths, checks and outputs. Avoid rereading unrelated comment history or auditing every branch on every continuation.
 
 ## Cross-conversation recovery and tool capability
 
 A new chat, resumed agent or replacement worker starts from repository state—not a previous chat summary. Use this bounded recovery sequence:
 
-1. Read `AGENTS.md` and the current `PLAN.md`; fetch the latest #148 body and recent coordination comments.
+1. Read `AGENTS.md` and the current `PLAN.md`; fetch the latest #492 body and recent coordination comments.
 2. Read `work/STATUS.md` only as a short milestone snapshot. Treat it as potentially stale; verify its claims against current main, issues/PRs and Actions.
 3. Identify the one canonical issue/PR for the deliverable. Fetch its current base/head, changed paths, latest comments, review requests, review records, exact-head checks and accepted artifacts. Do not repeat completed analysis or broad repo archaeology.
-4. Reconcile what is **merged**, **open/in progress**, **blocked**, **awaiting review**, and **not yet started**. Record only a real state transition in #148. Before new work, check for another worker's current claim and changed paths; coordinate a distinct slice rather than competing over the same files.
+4. Reconcile what is **merged**, **open/in progress**, **blocked**, **awaiting review**, and **not yet started**. Record only a real state transition in #492. Before new work, check for another worker's current claim and changed paths; coordinate a distinct slice rather than competing over the same files.
 5. State one concrete next action and continue every independent task. A reviewer or external blocker holds only the integration or claim that depends on it.
 
 Before invoking a GitHub/Actions operation, inspect the tools actually exposed in the current environment. A workflow being configured with `workflow_dispatch` does **not** mean this agent has a dispatch operation. The current GitHub connector may expose run/job inspection and rerun operations without exposing workflow dispatch. Never claim a workflow was launched or completed without a returned run ID and verified run state. If no supported dispatch action exists, record `NOT_DISPATCHED_TOOL_UNAVAILABLE`, name the exact workflow/ref/input that needs dispatch, and hand the operation to a contributor/operator with authorized GitHub UI/API access. Do not invent a tool, use an unrelated rerun operation as dispatch, or imply that a skipped job is a pass. Recheck tool availability at each new context; connector capabilities can differ.
 
 ## Multi-worker coordination and scope control
 
-- Use #148 for shared ownership, claims, handoffs and genuine blockers; use the canonical issue/PR for technical detail. Never create a parallel queue or duplicate a work log across status files, prompts and comments.
+- Use #492 for shared ownership, claims, handoffs and genuine blockers; use the canonical issue/PR for technical detail. Never create a parallel queue or duplicate a work log across status files, prompts and comments.
 - Each deliverable has one primary owner and one canonical branch/PR. Helpers/reviewers may work in parallel only on an explicitly distinct output or file set. Before touching shared files (workflow, package registry, path index, module registry, tests), announce the exact paths and coordinate who owns the edit.
 - For a parent issue with several evidence families, keep a single prioritized backlog there. Group adjacent read-only inventories from the same artifact into one reusable report or analysis increment when practical; split only when the output has a distinct consumer, test boundary or independent acceptance criterion. Do not issue one PR per field/table.
 - Keep contributors moving on non-overlapping work while another PR awaits review or a workflow. A pending review is an integration dependency, not a reason to pause the contributor or block other work.
 - Every claim/handoff states the parent issue, canonical branch/PR, exact head, intended output/paths, existing artifact/source to reuse, acceptance check, and what work is explicitly out of scope. Every completion states exact checks (including skips), artifacts/receipts and limitations.
-- When work lands, update #148 once with the changed ownership/state and next actionable item. Refresh `work/STATUS.md` only at a genuine milestone; keep it short and link to the canonical threads.
+- When work lands, update #492 once with the changed ownership/state and next actionable item. Refresh `work/STATUS.md` only at a genuine milestone; keep it short and link to the canonical threads.
 
-- Do not create a parallel dispatch queue. If #148 ever needs replacement, migrate its contents and links as one coordinated change, update this instruction and the Plan reference, and leave exactly one canonical live queue.
+- Do not create a parallel dispatch queue. If #492 ever needs replacement, migrate its contents and links as one coordinated change, update this instruction and the Plan reference, and leave exactly one canonical live queue.
 
 ## Roles and collaboration
 
 - The Tech Lead coordinates priorities/interfaces, removes bottlenecks, reviews and integrates, and may implement directly. The lead is a force multiplier—not a task-start, assignment, context-recovery or per-commit approval gate.
 - Every contributor may research, implement, test, review, pair, integrate or take over work anywhere in the repository. Starting focus areas and issue assignments establish accountability, not exclusive roles or permanent jobs.
-- Routine work and independent streams proceed without waiting for the Tech Lead. If the lead is unavailable, any available contributor may perform the temporary coordination needed to keep #148 current and work moving, while respecting the Plan's reserved owner decisions and safety boundaries.
+- Routine work and independent streams proceed without waiting for the Tech Lead. If the lead is unavailable, any available contributor may perform the temporary coordination needed to keep #492 current and work moving, while respecting the Plan's reserved owner decisions and safety boundaries.
 - Keep one accountable primary and one canonical branch/PR per deliverable. Helpers may take distinct slices after agreeing on output and paths; do not create competing implementations or edit the same paths concurrently.
 
 ## Absence and takeover — no person is a project dependency
 
 - A person's absence must never block independent work. Continue every task that does not require that person's unpublished work, permission or decision.
 - When a primary contributor is known to be offline, another available contributor may take over the needed deliverable immediately from its last published commit, branch or artifact. When availability is uncertain and the task is genuinely waiting on that person, make one clear handoff request; do not wait indefinitely for a reply or invent a timer/heartbeat requirement.
-- Announce a takeover in #148 and the canonical task thread, identify the exact published head/artifact, and update the live assignee/primary owner where useful. Preserve the previous branch and its history. Never assume private notes or uncommitted changes are available.
-- If the Tech Lead is unavailable, contributors self-dispatch from #148; no one waits for a replacement lead. Any available contributor can coordinate handoffs until the lead returns.
+- Announce a takeover in #492 and the canonical task thread, identify the exact published head/artifact, and update the live assignee/primary owner where useful. Preserve the previous branch and its history. Never assume private notes or uncommitted changes are available.
+- If the Tech Lead is unavailable, contributors self-dispatch from #492; no one waits for a replacement lead. Any available contributor can coordinate handoffs until the lead returns.
 - Returning contributors resume from the current issue/PR, branch and artifacts. They do not reclaim a deliverable automatically or overwrite the replacement's work; coordinate a distinct slice or review.
 
 ## Claim, handoff and completion
 
-- Continue an actionable in-progress deliverable first. Otherwise claim the highest-impact requirement that is unfulfilled, unowned and actionable under `PLAN.md`. Announce the primary, canonical thread, intended output/paths and acceptance check in #148 before editing.
+- Continue an actionable in-progress deliverable first. Otherwise claim the highest-impact requirement that is unfulfilled, unowned and actionable under `PLAN.md`. Announce the primary, canonical thread, intended output/paths and acceptance check in #492 before editing.
 - A blocked item blocks only its exact dependency. Record one concise sanitized reproduction, the missing fact and the next permitted alternative, then continue independent work or take another unblocked requirement. Do not repeat an unchanged blocked capture or analysis attempt.
 - Post handoffs only on real transitions—claim, ready for review/integration, blocked, accepted completion, reassignment or no clear next task. No timed heartbeat, status-only commit or duplicate status ledger.
 - A handoff states the canonical thread, branch and exact head, changed paths or artifact, reproducible command/query, relevant checks (including skips), limitations and one concrete next action.

@@ -71,4 +71,4 @@ Routine engineering, tests, internal research and the approved capture workflow 
 | Catalogue comparison | 43 definitions match; 83 base vs 87 catalogue memberships |
 | Product decision | Approved 2026-12-07 |
 
-The standing product objective and operating rules are in [Operating Plan 07](../PLAN.md). The live task queue and READY/BLOCKED/COMPLETE handoff point are in the [shared dispatch backlog #148](https://github.com/AEG-1/veyra-model/issues/148); [Current work status](../work/STATUS.md) is only a short snapshot. This charter is not a task-start gate.
+The standing product objective and operating rules are in [Operating Plan 07](../PLAN.md). The live task queue and READY/BLOCKED/COMPLETE handoff point are in the [shared dispatch backlog #492](https://github.com/AEG-1/veyra-model/issues/492); [Current work status](../work/STATUS.md) is only a short snapshot. This charter is not a task-start gate.

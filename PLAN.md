@@ -64,7 +64,7 @@ Use current verified evidence to improve existing contracts, modules, tests and 
 
 ### Parallelism and capacity
 
-Parallel work means **no artificial waiting**, not seven simultaneous assignments. Keep the three primary worker focuses clear; pull the next independent item from #148 when someone finishes or is blocked. The Tech Lead may take a task or hand it to an available worker, but nobody needs the lead's permission to make routine progress within this Plan.
+Parallel work means **no artificial waiting**, not seven simultaneous assignments. Keep the three primary worker focuses clear; pull the next independent item from #492 when someone finishes or is blocked. The Tech Lead may take a task or hand it to an available worker, but nobody needs the lead's permission to make routine progress within this Plan.
 
 The A–F capability sections and final acceptance checklist remain required outcomes. They are not seven separately staffed projects, a waterfall, or a reason to spread contributors too thin. Start independent research, tests, implementation and integration as soon as there is enough evidence to do useful work safely.
 
@@ -203,11 +203,11 @@ After launch, maintain a rolling evidence and defect backlog. Game updates trigg
 
 ## 4. Team and continuity
 
-The operating model supports a coordinating Tech Lead and a variable number of cross-functional contributors. The Tech Lead is a useful coordination function, not a required project dependency: any available contributor may temporarily coordinate when the lead is absent, and the rest of the team continues without waiting. Contributor count, identity, availability and current ownership are live GitHub state recorded in [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) and the relevant issue/PR; they are not permanent username-to-job assignments.
+The operating model supports a coordinating Tech Lead and a variable number of cross-functional contributors. The Tech Lead is a useful coordination function, not a required project dependency: any available contributor may temporarily coordinate when the lead is absent, and the rest of the team continues without waiting. Contributor count, identity, availability and current ownership are live GitHub state recorded in [Issue #492](https://github.com/AEG-1/veyra-model/issues/492) and the relevant issue/PR; they are not permanent username-to-job assignments.
 
 **The Tech Lead is a force multiplier, not a gate.** The lead keeps the objective and interfaces coherent, helps choose useful next work, challenges incomplete results, resolves overlap and integrates work. The lead can also take implementation work directly. Routine task starts, ordinary technical decisions and independent work do not wait for the Tech Lead.
 
-**No person is a project dependency.** If the Tech Lead is unavailable, any available contributor may temporarily coordinate #148 and keep dispatch/handoffs moving; workers continue without waiting for a replacement. If a worker is unavailable, others continue independent work and may take over the needed deliverable from its last published branch, commit or artifact. When the absence is known, do not wait for acknowledgement. When availability is uncertain and a task is genuinely waiting on that person, make one clear handoff request and proceed from published state rather than waiting indefinitely. Announce the takeover, update live ownership where useful, preserve the original branch and do not rely on private or uncommitted context. Returning contributors resume from current GitHub state.
+**No person is a project dependency.** If the Tech Lead is unavailable, any available contributor may temporarily coordinate #492 and keep dispatch/handoffs moving; workers continue without waiting for a replacement. If a worker is unavailable, others continue independent work and may take over the needed deliverable from its last published branch, commit or artifact. When the absence is known, do not wait for acknowledgement. When availability is uncertain and a task is genuinely waiting on that person, make one clear handoff request and proceed from published state rather than waiting indefinitely. Announce the takeover, update live ownership where useful, preserve the original branch and do not rely on private or uncommitted context. Returning contributors resume from current GitHub state.
 
 For each deliverable, keep one primary owner and one canonical branch/PR. Other contributors may review, investigate or take a distinct implementation/test slice. Before touching the same paths, agree on the division of work. A blocked deliverable does not block its independent siblings.
 
@@ -234,9 +234,9 @@ Independent review is required only where the Plan, risk or protected integratio
 After each accepted deliverable—or when one subtask is blocked—repeat this short loop:
 
 1. Look at unchecked items in §10 and the relevant Stage A–F requirements. Preserve the full product finish line; do not invent goals or shrink it.
-2. Check current #148 and only the relevant active issue/PR, branch head, checks and artifacts. Avoid broad branch archaeology, rereading old comment chains or re-verifying unrelated work.
+2. Check current #492 and only the relevant active issue/PR, branch head, checks and artifacts. Avoid broad branch archaeology, rereading old comment chains or re-verifying unrelated work.
 3. Pick the highest-impact requirement that is **unfulfilled, unowned and actionable now**. Prefer work that uses existing code/data and advances the release path. A live-capture blocker does not outrank independent Engine, WPR, adapter, test or analysis work that can move.
-4. Continue in the existing canonical thread when it fits. Add a concise #148 entry only if the slice has no visible owner/thread; create a new issue only for genuinely distinct work needing its own history.
+4. Continue in the existing canonical thread when it fits. Add a concise #492 entry only if the slice has no visible owner/thread; create a new issue only for genuinely distinct work needing its own history.
 5. Implement a coherent slice, run its relevant checks once after the batch settles, publish the concrete result/handoff, and repeat.
 
 If the next task is not obvious, do a targeted gap check against §10 and the relevant existing implementation/tests. Do not build another board, status system, registry, prompt set or workflow just to create activity.
@@ -340,14 +340,14 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 - Any change to this locked plan must be an explicit owner-directed amendment in one reviewed PR. Comments, issue edits, worker branches, status files and stale docs do not amend it.
 - Before PR #255 is merged, the independent plan review must explicitly verify this **one-time freeze-readiness checklist**:
   1. **Standing objective:** the installable autonomous own-turn product, WPR, measurable decision quality, safety and release requirements are concrete; no task/phase can dilute them.
-  2. **Parallel execution:** independent work proceeds without artificial phase waits, while available contributors use live ownership in #148 and shared engineering work is picked up according to evidence and capacity.
-  3. **Worker continuity:** #148 is the single dispatch point; any worker can claim when the Tech Lead is unavailable, and work continues from published state when any person is absent. Cross-team contribution remains open.
+  2. **Parallel execution:** independent work proceeds without artificial phase waits, while available contributors use live ownership in #492 and shared engineering work is picked up according to evidence and capacity.
+  3. **Worker continuity:** #492 is the single dispatch point; any worker can claim when the Tech Lead is unavailable, and work continues from published state when any person is absent. Cross-team contribution remains open.
   4. **Lead accountability:** AEG-1 coordinates, reviews, redirects and can implement directly, but is not a task-start gate or a single point of failure. Deliverables are judged by real outputs, tests and evidence.
   5. **Evidence/mechanics:** all available data/source families are enumerated; observed paths/signatures require 100% accounting; supported mechanics require evidence-to-contract-to-code-to-test traceability; hidden/unobserved behavior remains unknown and fails closed.
   6. **Repository cleanup:** one canonical source per behavior, traceable consumers, no unexplained active files or contradictory instructions, safe duplicate/dead-code handling, reproducible generated outputs and provenance-preserving archives are acceptance requirements.
   7. **Resilience/automation:** long analyses use the simplest correct run shape, with deterministic partitions when measured need and semantic boundaries justify them; successful work is reused, failures are isolated and only affected work is retried; privacy and actor/turn/permission boundaries remain intact; CI is change-aware and avoids repeat work.
   8. **Final convergence:** the exact release candidate must meet every §10 criterion, and production activation remains owner-authorized only.
-  9. **Document consistency:** PLAN.md, AGENTS.md, README.md, work status and #148 point to the same simple operating model; stale predecessor instructions are historical only.
+  9. **Document consistency:** PLAN.md, AGENTS.md, README.md, work status and #492 point to the same simple operating model; stale predecessor instructions are historical only.
   10. **Change authority:** after the lock, only an explicit owner-initiated, reviewed amendment can alter product outcomes, safety boundaries or acceptance criteria.
 - Reviewers must state that this checklist passes or identify the exact unmet item and location. Resolve any genuine contradiction in this same PR; do not create a chain of plan revisions. Once the checklist, independent review and required checks pass, merge and freeze the plan rather than continuing to polish process documents.
 - Once this PR passes that review, its required checks and protected-main merge, **freeze the operating plan in place**. No periodic rewrites, phase renumbering, goal softening, alternative roadmaps or process churn. Improve the product, tests, repository structure and automation under the plan; do not keep redesigning the plan as a way to avoid execution.
@@ -381,4 +381,4 @@ Until these conditions are met, the project remains in progress. Do not relabel 
 
 ## 11. Initial execution focus (not permanent assignments or a stop condition)
 
-Current priorities and ownership live in #148 and each deliverable's canonical issue/PR; this section does not duplicate that changing queue. The starting threads in §3 are orientation only, not exclusive roles, limits or completion gates. Continue through §5 and the full §10 product finish line.
+Current priorities and ownership live in #492 and each deliverable's canonical issue/PR; this section does not duplicate that changing queue. The starting threads in §3 are orientation only, not exclusive roles, limits or completion gates. Continue through §5 and the full §10 product finish line.
