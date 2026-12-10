@@ -20,10 +20,10 @@ const evidenceCommentId = 488123456;
 const evidenceUrl = 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-' + evidenceCommentId;
 const evidenceCreatedAt = '2026-12-10T12:00:00Z';
 const evidenceBody = [
-  'APPROVED',
+  'Decision: APPROVED',
   'Scope: training_only_development',
-  'reviewedIdentitySha256: ' + proposedLock.identitySha256,
-  'reviewedProtocolSha256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
+  'Reviewed Identity SHA-256: ' + proposedLock.identitySha256,
+  'Reviewed Stage D Protocol SHA-256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
 ].join('\n');
 const validEvidenceComment = {
   id: evidenceCommentId,
@@ -83,6 +83,8 @@ for (const [label, mutate] of [
   ['wrong comment URL', comment => ({ ...comment, html_url: 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-999' })],
   ['mismatched author', comment => ({ ...comment, user: { login: 'someone-else' } })],
   ['no explicit approval', comment => ({ ...comment, body: comment.body.replace('APPROVED', 'REVIEWED') })],
+  ['contradictory duplicate decision', comment => ({ ...comment, body: comment.body + '\\nDecision: REJECTED' })],
+  ['unlabelled identity digest', comment => ({ ...comment, body: comment.body.replace('Reviewed Identity SHA-256: ', 'Context: ') })],
   ['wrong scope', comment => ({ ...comment, body: comment.body.replace('training_only_development', 'all_stages') })],
   ['missing identity digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.identitySha256, '0'.repeat(64)) })],
   ['missing protocol digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.protocolIdentity.stageDProtocolSha256, '0'.repeat(64)) })],
