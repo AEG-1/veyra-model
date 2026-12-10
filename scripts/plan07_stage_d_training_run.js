@@ -469,20 +469,27 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
       'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
   }
   const body = typeof comment?.body === 'string' ? comment.body : '';
+  const fieldValues = label => body.split(/\r?\n/).flatMap(line => {
+    const normalized = line.trim().replace(/^[-*]\s*/, '');
+    const separator = normalized.indexOf(':');
+    if (separator < 0 || normalized.slice(0, separator).trim().toLowerCase() !== label.toLowerCase()) return [];
+    return [normalized.slice(separator + 1).trim()];
+  });
+  const uniqueFieldEquals = (label, value) => {
+    const values = fieldValues(label);
+    return values.length === 1 && typeof value === 'string' && values[0] === value;
+  };
   const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
   const approvedAt = typeof approval?.approvedAt === 'string' ? Date.parse(approval.approvedAt) : NaN;
-  const identityDigestNamed = /(?:\bidentity(?:Sha256)?\b|\breviewedIdentitySha256\b)/i.test(body)
-    && body.includes(expected.identitySha256);
   const protocolDigest = expected.protocolIdentity?.stageDProtocolSha256;
-  const protocolDigestNamed = /(?:\bprotocol(?:Sha256)?\b|\bstageDProtocolSha256\b|\breviewedProtocolSha256\b)/i.test(body)
-    && typeof protocolDigest === 'string' && body.includes(protocolDigest);
   if (!comment || comment.id !== commentId
       || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
       || comment.html_url !== approval.evidenceUrl
       || comment.user?.login !== approval.reviewerLogin
-      || !/\bAPPROVED\b/.test(body)
-      || !body.includes('training_only_development')
-      || !identityDigestNamed || !protocolDigestNamed
+      || !uniqueFieldEquals('Decision', 'APPROVED')
+      || !uniqueFieldEquals('Scope', 'training_only_development')
+      || !uniqueFieldEquals('Reviewed Identity SHA-256', expected.identitySha256)
+      || !uniqueFieldEquals('Reviewed Stage D Protocol SHA-256', protocolDigest)
       || !Number.isFinite(createdAt) || !Number.isFinite(approvedAt) || createdAt !== approvedAt) {
     fail('the referenced #488 comment does not prove an independent approval of the exact training-only protocol and identity',
       'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
