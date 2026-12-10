@@ -1963,6 +1963,60 @@ async function main() {
 
   const reviveProvider = EnvelopeR442.createCurrentViewerActionEnvelopeProviderR442();
   const reviveSkill = { name: 'Revive', kind: 'revive', cost: 10 };
+
+  function nativeActorFromRosterTokenFields(tokens, tokensMax) {
+    const payload = battlePayload({
+      teams: {
+        ally: { players_by_num: { '1': {
+          key: 'ally:1', alive: true, hp: 100, hp_max: 100,
+          role: 'Cleric', tokens, tokens_max: tokensMax
+        } } },
+        enemy: { players_by_num: { '1': {
+          key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior'
+        } } }
+      }
+    });
+    const bridged = R244.buildGameClientNativeEngineInputResearch244({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    return bridged.roster.find(unit => unit.side === 'ally');
+  }
+
+  const numericSourceActor = nativeActorFromRosterTokenFields(40, 40);
+  assert.equal(numericSourceActor.tokens, 40);
+  assert.equal(numericSourceActor.tokensMax, 40);
+  assert.equal(numericSourceActor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(numericSourceActor.sourceFieldStates.tokens_max, 'number_positive');
+  assert.equal(reviveProvider({
+    actor: numericSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  }).tokenTransition.max, 40,
+  'an exact same-response JSON-number 40/40 actor ledger reaches Revive');
+
+  const numericStringSourceActor = nativeActorFromRosterTokenFields('40', '40');
+  assert.equal(numericStringSourceActor.tokens, 40,
+    'the display/compatibility projection keeps its normalized numeric value');
+  assert.equal(numericStringSourceActor.tokensMax, 40);
+  assert.equal(numericStringSourceActor.sourceFieldStates.tokens, 'nonempty_string');
+  assert.equal(numericStringSourceActor.sourceFieldStates.tokens_max, 'nonempty_string');
+  const numericStringEnvelope = reviveProvider({
+    actor: numericStringSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(numericStringEnvelope.status, 'unresolved',
+    'numeric-string ledger values remain visible but do not authorize an action envelope');
+  assert.ok(numericStringEnvelope.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  const zeroMaximumSourceActor = nativeActorFromRosterTokenFields(0, 0);
+  const zeroMaximumEnvelope = reviveProvider({
+    actor: zeroMaximumSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(zeroMaximumEnvelope.status, 'unresolved',
+    'an observed zero maximum is retained but is not a usable token ledger');
   const reviveValid = reviveProvider({
     actor: tokenActor(),
     skill: reviveSkill,
