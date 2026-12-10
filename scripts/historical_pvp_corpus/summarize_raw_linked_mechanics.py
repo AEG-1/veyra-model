@@ -62,7 +62,7 @@ except ImportError:
 
 SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v2"
 MAX_CONTEXT_SIGNATURES_PER_SIGNAL = 1024
-KEY_RELATION_BUCKETS = (
+VALUE_RELATION_BUCKETS = (
     "same_value", "different_value", "type_mismatch",
     "both_unavailable", "embedded_unavailable", "standalone_unavailable",
 )
@@ -151,11 +151,11 @@ def _context_value_tokens(
     return actor_key, target_key, skill_name, skill_id, skill_cost
 
 
-def _key_value_relation(
+def _typed_value_relation(
     embedded: tuple[str, str] | None,
     standalone: tuple[str, str] | None,
 ) -> str:
-    """Compare exact typed key values without returning either source value."""
+    """Compare exact typed scalar values without returning either source value."""
     if embedded is None and standalone is None:
         return "both_unavailable"
     if embedded is None:
@@ -333,11 +333,11 @@ def summarize_raw_linked_mechanics(
                 embedded_actor_key, embedded_target_key,
                 embedded_skill_name, embedded_skill_id, embedded_skill_cost,
             ) = combined_signature[-5:]
-            actor_key_relation = _key_value_relation(embedded_actor_key, standalone_actor_key)
-            target_key_relation = _key_value_relation(embedded_target_key, standalone_target_key)
-            skill_name_relation = _key_value_relation(embedded_skill_name, standalone_skill_name)
-            skill_id_relation = _key_value_relation(embedded_skill_id, standalone_skill_id)
-            skill_cost_relation = _key_value_relation(embedded_skill_cost, standalone_skill_cost)
+            actor_key_relation = _typed_value_relation(embedded_actor_key, standalone_actor_key)
+            target_key_relation = _typed_value_relation(embedded_target_key, standalone_target_key)
+            skill_name_relation = _typed_value_relation(embedded_skill_name, standalone_skill_name)
+            skill_id_relation = _typed_value_relation(embedded_skill_id, standalone_skill_id)
+            skill_cost_relation = _typed_value_relation(embedded_skill_cost, standalone_skill_cost)
             for index, field in enumerate(SIGNAL_FIELDS):
                 raw_state = raw_states[index]
                 log_state = log_states[index]
@@ -422,7 +422,7 @@ def summarize_raw_linked_mechanics(
         signatures = []
         fields = RAW_CONTEXT_FIELDS + LOG_CONTEXT_FIELDS + (
             "embedded_signal_state", "standalone_signal_state",
-            "actor_key_value_relation", "target_key_value_relation",
+            "actor_typed_value_relation", "target_typed_value_relation",
             "skill_name_value_relation", "skill_id_value_relation", "skill_cost_value_relation",
         )
         for key, count in sorted(signal_context_occurrences[field].items()):
@@ -452,17 +452,17 @@ def summarize_raw_linked_mechanics(
                 for key in ("both_present", "embedded_only", "standalone_only", "neither_present")
             },
             "candidate_pairs_with_either_signal_path_present": len(signal_pairs_with_either_field[field]),
-            "actor_target_key_value_relation_counts": {
+            "actor_target_typed_value_relation_counts": {
                 member: {
                     bucket: int(signal_key_relation_counts[field][member][bucket])
-                    for bucket in KEY_RELATION_BUCKETS
+                    for bucket in VALUE_RELATION_BUCKETS
                 }
                 for member in ("actor", "target")
             },
             "skill_descriptor_value_relation_counts": {
                 descriptor: {
                     bucket: int(skill_descriptor_relation_counts[field][descriptor][bucket])
-                    for bucket in KEY_RELATION_BUCKETS
+                    for bucket in VALUE_RELATION_BUCKETS
                 }
                 for descriptor in ("name", "id", "cost")
             },
@@ -506,8 +506,8 @@ def summarize_raw_linked_mechanics(
             "match_actor_target_or_log_identifiers_emitted": False,
             "actor_target_keys_emitted": False,
             "actor_target_key_values_emitted": False,
-            "actor_target_key_value_relation_categories_emitted": True,
-            "actor_target_key_value_relation_establishes_identity": False,
+            "actor_target_typed_value_relation_categories_emitted": True,
+            "actor_target_typed_value_relation_establishes_identity": False,
             "skill_descriptor_values_emitted": False,
             "skill_descriptor_value_relation_categories_emitted": True,
             "skill_descriptor_relation_establishes_skill_identity_or_cost_semantics": False,
@@ -634,8 +634,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| {field} | {row['embedded_event_kind']} | {row['embedded_actor_key_state']} | "
                 f"{row['embedded_target_key_state']} | {row['embedded_skill_name_state']} | "
                 f"{row['standalone_top_level_kind']} | {row['standalone_actor_key_state']} | "
-                f"{row['standalone_target_key_state']} | {row['actor_key_value_relation']} | "
-                f"{row['target_key_value_relation']} | {row['skill_name_value_relation']} | "
+                f"{row['standalone_target_key_state']} | {row['actor_typed_value_relation']} | "
+                f"{row['target_typed_value_relation']} | {row['skill_name_value_relation']} | "
                 f"{row['skill_id_value_relation']} | {row['skill_cost_value_relation']} | "
                 f"{row['embedded_signal_state']} / "
                 f"{row['standalone_signal_state']} | {row['embedded_event_occurrences']:,} | "
@@ -655,7 +655,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             values = item[descriptor]
             cells.append(", ".join(
                 f"{bucket}={values[bucket]:,}"
-                for bucket in KEY_RELATION_BUCKETS if values[bucket]
+                for bucket in VALUE_RELATION_BUCKETS if values[bucket]
             ) or "none")
         lines.append(f"| {field} | {cells[0]} | {cells[1]} | {cells[2]} |")
     lines.extend(["", "## Interpretation limits", ""])
