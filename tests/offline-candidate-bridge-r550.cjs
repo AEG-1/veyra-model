@@ -10,24 +10,25 @@ const {
 
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const runner = api.strategicCounterfactualRunnerResearch173;
+assert.equal(typeof api.effects.makeCombatant, 'function');
 assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
 assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
 assert.equal(typeof runner.hashJson, 'function');
 
 function makeRoot({ scenarioId, cluster, seed, allySkills }) {
   const roster = [
-    {
+    api.effects.makeCombatant({
       id: 'ally-paladin', side: 'ally', class: 'Paladin', position: 1,
-      alive: true, hp: 100, maxHP: 100, shield: 0,
+      hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
-      resource: 0, resourceMax: 100, stunTurns: 0
-    },
-    {
+      resource: 0, resourceMax: 100
+    }),
+    api.effects.makeCombatant({
       id: 'enemy-paladin', side: 'enemy', class: 'Paladin', position: 1,
-      alive: true, hp: 100, maxHP: 100, shield: 0,
+      hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
-      resource: 0, resourceMax: 100, stunTurns: 0
-    }
+      resource: 0, resourceMax: 100
+    })
   ];
   const identity = { scenarioId, initialStateCluster: cluster, seed };
   const manifests = [
