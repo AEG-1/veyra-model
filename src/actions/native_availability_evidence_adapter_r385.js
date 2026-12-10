@@ -227,6 +227,19 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   }
   const current = readNumericAlias(actor, RESOURCE_CURRENT_FIELDS, 'native actor advanced resource');
   const maximum = readNumericAlias(actor, RESOURCE_MAX_FIELDS, 'native actor advanced resource maximum');
+  const sourceStates = isRecord(actor?.sourceFieldStates) ? actor.sourceFieldStates : null;
+  const currentSourceState = sourceStates && own(sourceStates, 'advanced_resource')
+    ? sourceStates.advanced_resource : null;
+  const maximumSourceState = sourceStates && own(sourceStates, 'advanced_resource_max')
+    ? sourceStates.advanced_resource_max : null;
+  if (!['number_zero', 'number_positive'].includes(currentSourceState)) {
+    return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; actor resource must retain an explicit JSON-number source state`,
+      `current advanced resource for ${skill.name} is absent or was normalized from a non-number wire value`);
+  }
+  if (maximum.present && !['number_zero', 'number_positive'].includes(maximumSourceState)) {
+    return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; actor resource maximum must retain an explicit JSON-number source state`,
+      `maximum advanced resource for ${skill.name} is absent or was normalized from a non-number wire value`);
+  }
   if (cost.value === 0 && full.value === false) {
     return gate('not_applicable', `${CURRENT_RESPONSE_EVIDENCE}; descriptor explicitly declares zero resource cost and no full-resource requirement`);
   }
