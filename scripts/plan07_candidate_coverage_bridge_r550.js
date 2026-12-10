@@ -1,5 +1,20 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
+
+function stableOfflineSelfPlayValueR500(value) {
+  if (Array.isArray(value)) return `[${value.map(stableOfflineSelfPlayValueR500).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key =>
+      `${JSON.stringify(key)}:${stableOfflineSelfPlayValueR500(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+function hashOfflineSelfPlayValueR500(value) {
+  return createHash('sha256')
+    .update(stableOfflineSelfPlayValueR500(value), 'utf8').digest('hex');
+}
+
 /**
  * R550 joins the maintained R501/R511 candidate producer and R514
  * independent sibling audit to the R173 { complete, evidence, coverage,
@@ -27,11 +42,11 @@ function actionSkillName(action) {
   const value = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
   return typeof value === 'string' ? value : '';
 }
-function verifyReceiptDigest(value, field, hashJson, label) {
+function verifyReceiptDigest(value, field, label) {
   const expected = requireDigest(value?.[field], label + '.' + field);
   const payload = { ...value };
   delete payload[field];
-  if (hashJson(payload) !== expected) fail(label + ' payload digest mismatch', 'R550_RECEIPT_DIGEST_MISMATCH');
+  if (hashOfflineSelfPlayValueR500(payload) !== expected) fail(label + ' payload digest mismatch', 'R550_RECEIPT_DIGEST_MISMATCH');
   return expected;
 }
 function canonicalKind(name, attackNames) {
@@ -175,22 +190,22 @@ function createR173LegalActionSetFromR514({
 
   const normalizedScenarioId = requireText(scenarioId, 'scenarioId');
   const normalizedCluster = requireText(initialStateCluster, 'initialStateCluster');
-  const receiptSha256 = verifyReceiptDigest(receipt, 'receiptSha256', runner.hashJson, 'R511 receipt');
-  const auditSha256 = verifyReceiptDigest(audit, 'auditSha256', runner.hashJson, 'R514 audit');
+  const receiptSha256 = verifyReceiptDigest(receipt, 'receiptSha256', 'R511 receipt');
+  const auditSha256 = verifyReceiptDigest(audit, 'auditSha256', 'R514 audit');
   if (receipt.rootIdentity?.scenarioId !== normalizedScenarioId
       || receipt.rootIdentity?.initialStateCluster !== normalizedCluster
       || receipt.rootIdentity?.seed !== seed
       || receipt.rootIdentity?.mode !== modeLabel
       || receipt.rootIdentity?.actorId !== actorKey
       || audit.rootIdentity?.actorId !== actorKey
-      || runner.hashJson(audit.rootIdentity) !== runner.hashJson(receipt.rootIdentity)) {
+      || hashOfflineSelfPlayValueR500(audit.rootIdentity) !== hashOfflineSelfPlayValueR500(receipt.rootIdentity)) {
     fail('R511 and R514 root identities do not match the requested actor/scenario');
   }
   if (!isRecord(receipt.decisionBinding)
       || receipt.rootIdentity.decisionKey !== receipt.decisionBinding.decisionKey
       || receipt.rootIdentity.decisionStateSha256 !== receipt.decisionBinding.decisionStateSha256
       || audit.rootDecisionStateSha256 !== receipt.decisionBinding.decisionStateSha256
-      || receipt.fullRosterStateSha256 !== runner.hashJson(roster)
+      || receipt.fullRosterStateSha256 !== hashOfflineSelfPlayValueR500(roster)
       || audit.fullRosterStateSha256 !== receipt.fullRosterStateSha256) {
     fail('R511/R514 decision, roster or actor binding mismatch');
   }
@@ -205,7 +220,7 @@ function createR173LegalActionSetFromR514({
     fail('one explicit Tier-1 loadout manifest is required for every roster actor');
   }
   const orderedManifests = roster.map(unit => structuredClone(manifestsByActor.get(String(unit.id))));
-  const manifestSetSha256 = runner.hashJson(orderedManifests);
+  const manifestSetSha256 = hashOfflineSelfPlayValueR500(orderedManifests);
   if (manifestSetSha256 !== receipt.provenance?.loadoutManifestSetSha256
       || manifestSetSha256 !== audit.actorManifestSetSha256) {
     fail('R511/R514 manifest set does not match the supplied actor manifests');
@@ -534,5 +549,6 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
 
 module.exports = Object.freeze({
   createR173LegalActionSetFromR514,
-  createR173LegalActionsProvider
+  createR173LegalActionsProvider,
+  hashOfflineSelfPlayValueR500
 });
