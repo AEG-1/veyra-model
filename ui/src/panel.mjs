@@ -26,6 +26,40 @@ export function mountVeyraStatusPanel({
   title.textContent = 'VEYRA';
   const status = doc.createElement('pre');
   status.setAttribute('aria-live', 'polite');
+
+  // Explicit session identity is entered in the isolated panel, not through
+  // native browser prompts. Values are held only in this panel instance and
+  // cleared as soon as Start succeeds; the fresh same-response Engine checks
+  // remain authoritative and reject any mismatch.
+  const pinControls = doc.createElement('div');
+  pinControls.setAttribute('aria-label', 'Session identity pin');
+  const accountLabel = doc.createElement('label');
+  accountLabel.textContent = 'Your game account ID';
+  const accountInput = doc.createElement('input');
+  accountInput.type = 'text';
+  accountInput.maxLength = 128;
+  accountInput.setAttribute('autocomplete', 'off');
+  accountInput.setAttribute('autocapitalize', 'off');
+  accountInput.setAttribute('spellcheck', 'false');
+  accountInput.setAttribute('aria-label', 'Your game account ID');
+  accountInput.setAttribute('data-veyra-account-pin', 'true');
+  accountLabel.appendChild(accountInput);
+  const sideLabel = doc.createElement('label');
+  sideLabel.textContent = 'Your battle side';
+  const sideSelect = doc.createElement('select');
+  sideSelect.setAttribute('aria-label', 'Your battle side');
+  sideSelect.setAttribute('data-veyra-side-pin', 'true');
+  for (const [value, label] of [['', 'Choose your side'], ['ally', 'Ally'], ['enemy', 'Enemy']]) {
+    const option = doc.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    sideSelect.appendChild(option);
+  }
+  sideLabel.appendChild(sideSelect);
+  const readOnlyNote = doc.createElement('p');
+  readOnlyNote.textContent = 'Read-only shadow mode: VEYRA reads battle state and previews decisions. It does not submit actions.';
+  pinControls.append(accountLabel, sideLabel, readOnlyNote);
+
   const buttons = {};
   const actions = [
     ['start', 'Start', 'start'],
@@ -46,17 +80,29 @@ export function mountVeyraStatusPanel({
       const shadowAvailable = current.shadowAvailable === true
         && current.productionSubmissionEnabled === false
         && current.activationAuthorized === false;
-      if (key === 'shadowStart' && !shadowAvailable) return;
-      if (key !== 'stop' && key !== 'shadowStart' && !productionAuthorized) return;
-      if (typeof client[method] === 'function') client[method]();
+      if (key === 'shadowStart') {
+        const pageUserId = String(accountInput.value || '').trim();
+        const myBattleSide = String(sideSelect.value || '').trim().toLowerCase();
+        if (!shadowAvailable || !/^[A-Za-z0-9_-]{1,128}$/.test(pageUserId)
+            || !['ally', 'enemy'].includes(myBattleSide)) return;
+        const started = typeof client[method] === 'function'
+          ? client[method]({ pageUserId, myBattleSide }) : false;
+        if (started === true) {
+          accountInput.value = '';
+          sideSelect.value = '';
+        }
+      } else {
+        if (key !== 'stop' && !productionAuthorized) return;
+        if (typeof client[method] === 'function') client[method]();
+      }
       render();
     });
     buttons[key] = button;
     controls.appendChild(button);
   }
   const style = doc.createElement('style');
-  style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}button{margin:4px;padding:6px 10px}';
-  shadow.append(style, title, status, controls);
+  style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}label{display:block;margin:6px 4px}input,select{display:block;box-sizing:border-box;max-width:100%;padding:6px;margin-top:3px}p{margin:6px 4px;color:#444}button{margin:4px;padding:6px 10px}';
+  shadow.append(style, title, pinControls, status, controls);
   function render() {
     if (destroyed) return false;
     const current = client.getStatus() || {};
@@ -68,12 +114,17 @@ export function mountVeyraStatusPanel({
       && current.activationAuthorized === false;
     buttons.start.disabled = !productionAuthorized;
     buttons.tick.disabled = !productionAuthorized;
-    buttons.shadowStart.disabled = !shadowAvailable || current.shadowRunning === true;
+    const validAccountPin = /^[A-Za-z0-9_-]{1,128}$/.test(String(accountInput.value || '').trim());
+    const validSidePin = ['ally', 'enemy'].includes(String(sideSelect.value || '').trim().toLowerCase());
+    const shadowRunning = current.shadowRunning === true;
+    buttons.shadowStart.disabled = !shadowAvailable || shadowRunning || !validAccountPin || !validSidePin;
+    accountInput.disabled = !shadowAvailable || shadowRunning;
+    sideSelect.disabled = !shadowAvailable || shadowRunning;
     buttons.stop.disabled = typeof client.stop !== 'function';
     status.textContent = JSON.stringify({
       status: current.status || 'unknown',
       mode: current.mode || (shadowAvailable ? 'shadow_available' : 'production'),
-      shadowRunning: current.shadowRunning === true,
+      shadowRunning,
       productionSubmissionEnabled: current.productionSubmissionEnabled === true,
       activationAuthorized: current.activationAuthorized === true,
       requestSent: current.requestSent === true,
