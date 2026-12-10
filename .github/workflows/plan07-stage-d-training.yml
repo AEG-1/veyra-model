@@ -77,6 +77,8 @@ jobs:
           npm run build:refresh
           git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Exercise R550, R273, R369 and explicit not-run lock path
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:training-evaluation
 
   training-lock-presence:
