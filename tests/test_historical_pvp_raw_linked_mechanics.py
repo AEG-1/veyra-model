@@ -343,7 +343,15 @@ class RawLinkedMechanicsTests(unittest.TestCase):
              "both_unavailable", "embedded_unavailable", "standalone_unavailable"},
         )
         emitted = json.dumps(report, sort_keys=True)
-        markdown = render_markdown(report)
+        markdown_report = {
+            **report,
+            "source": {
+                "workflow_run_id": 0,
+                "source_archive_sha256": "synthetic",
+                "manifest_sha256": "synthetic",
+            },
+        }
+        markdown = render_markdown(markdown_report)
         for forbidden in ("shared-actor", "shared-target", "raw-target", "standalone-actor"):
             self.assertNotIn(forbidden, emitted)
             self.assertNotIn(forbidden, markdown)
