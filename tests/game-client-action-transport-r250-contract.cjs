@@ -1658,12 +1658,13 @@ async function main() {
         requestSha256: 'c'.repeat(64)
       }
     };
-    return R385.assessSkillAvailabilityR385({
+    const result = R385.assessSkillAvailabilityR385({
       roster: bridged.roster,
       actor,
       skill: { ...skillBook().skills.Slash, name: 'Slash' },
       context
     });
+    return { ...result, actor };
   }
 
   const absentResourceFields = assessR385Resource();
@@ -1697,15 +1698,19 @@ async function main() {
   }, { resource: 5, resourceMax: 100 });
   assert.equal(sufficientCost.gates.resourceReadiness.status, 'satisfied');
 
-  for (const [label, coercedResource] of [
-    ['numeric string', '1'],
-    ['Boolean true', true],
-    ['singleton array', [1]]
+  for (const [label, coercedResource, sourceState, normalizedValue] of [
+    ['numeric string', '1', 'nonempty_string', 1],
+    ['Boolean true', true, 'boolean_true', 1],
+    ['singleton array', [1], 'nonempty_array', 1]
   ]) {
     const result = assessR385Resource({
       resource_cost: 1,
       requires_full_resource: 0
     }, { resource: coercedResource, resourceMax: 100 });
+    assert.equal(result.actor.resource, normalizedValue,
+      label + ' retains the compatibility numeric projection');
+    assert.equal(result.actor.sourceFieldStates.advanced_resource, sourceState,
+      label + ' retains the original JSON wire type separately from the projection');
     assert.equal(result.gates.resourceReadiness.status, 'unknown',
       label + ' current resource must not become readiness evidence through Number() coercion');
     assert.match(result.gates.resourceReadiness.reason, /non-number wire value/);
