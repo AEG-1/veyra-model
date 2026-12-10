@@ -206,9 +206,9 @@ function assertAegisLedgerFailure(roster, actor, label) {
   assert.equal(ownGetterCalls, 0, 'own Aegis getters must never execute during candidate enumeration');
 
   const missingActorLedger = makeRoster(configurations[0], 0);
-  const missingActor = missingActorLedger.find(unit => unit.id === 'ally-1');
-  delete missingActor.aegisProtections;
-  assertAegisLedgerFailure(missingActorLedger, missingActor,
+  const actorWithMissingLedger = missingActorLedger.find(unit => unit.id === 'ally-1');
+  delete actorWithMissingLedger.aegisProtections;
+  assertAegisLedgerFailure(missingActorLedger, actorWithMissingLedger,
     'the actor ledger must also be explicit even though the actor is not a recipient');
 
   const missingDeadLedger = makeRoster(configurations[0], 0);
