@@ -106,6 +106,29 @@ class EventLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(states["missing"], 1)
         self.assertEqual(report["signals"]["poisoner_instinct_chance"]["rows_with_field"], 0)
 
+    def test_details_and_formula_parent_source_states_are_not_collapsed(self) -> None:
+        rows = [
+            {"d": {"matchId": "m", "logId": 1, "kind": "attack"}},
+            log_row(2, "attack", None),
+            log_row(3, "attack", "malformed-details"),
+            log_row(4, "attack", []),
+            log_row(5, "attack", {"kind": "attack", "formula": None}),
+            log_row(6, "attack", {"kind": "attack", "formula": "malformed-formula"}),
+            log_row(7, "attack", {"kind": "attack", "formula": []}),
+            log_row(8, "attack", {"kind": "attack", "formula": {}}),
+        ]
+        report = analyzer.summarize_event_linked_mechanics(rows, expected_rows=8)
+        signal = report["signals"]["raw_tick_damage"]
+        self.assertEqual(signal["source_state_counts"], {
+            "parent_empty_array": 2,
+            "parent_missing": 1,
+            "parent_null": 2,
+            "parent_nonempty_string": 2,
+            "missing": 1,
+        })
+        self.assertEqual(signal["rows_with_field"], 0)
+        self.assertEqual(signal["rows_without_field_or_valid_formula_parent"], 8)
+
     def test_context_signature_limit_fails_closed(self) -> None:
         rows = [
             log_row(1, "attack", {"kind": "attack", "formula": {"raw_tick_damage": 1}}),
