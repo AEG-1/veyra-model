@@ -283,4 +283,66 @@ assert.throws(() => createR173LegalActionsProvider({
   phase: 'counterfactual_root_preflight'
 }), error => error?.code === 'R550_SCENARIO_BINDING_MISSING');
 
+// Current-decision cycle snapshot regression. R273's match simulator does
+// not expose its internal cursor through legalActionsProvider context, so R550
+// must re-root each R511 decision receipt from that exact supplied roster and
+// must never reuse the root's original living set after an actor is defeated.
+const fiveRoster = [];
+for (const side of ['ally', 'enemy']) {
+  for (let position = 1; position <= 5; position += 1) {
+    fiveRoster.push({
+      id: side + '-paladin-' + position, side, class: 'Paladin', position,
+      alive: true, hp: 100, maxHP: 100, shield: 0,
+      tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+      resource: 100, resourceMax: 100, stunTurns: 0
+    });
+  }
+}
+const fiveIdentity = {
+  scenarioId: 'r550-five-v-five-cycle-snapshot',
+  initialStateCluster: 'r550-five-v-five-cycle-snapshot-cluster',
+  seed: 55005
+};
+const fiveManifests = fiveRoster.map(unit => offlineProvider.actorLoadoutManifestFactory({
+  actorId: unit.id, className: unit.class, side: unit.side, mode: '5v5',
+  ...fiveIdentity, skillNames: ['Judgment Bash'],
+  assumption: 'Tier 1 synthetic R550 5v5 per-actor loadout; not an authenticated live loadout'
+}));
+const fiveBinding = {
+  ...fiveIdentity, mode: '5v5', sideOrder: ['ally', 'enemy'],
+  initialCycleEligibleActorIds: fiveRoster.map(unit => unit.id),
+  offlineActorLoadoutManifests: fiveManifests
+};
+const fiveProvider = createR173LegalActionsProvider({
+  runtimeApi: api, offlineProvider,
+  scenarioBindings: { [fiveIdentity.scenarioId]: fiveBinding }
+});
+const firstFiveDecision = fiveProvider(fiveRoster, 'ally-paladin-1', {
+  scenarioId: fiveIdentity.scenarioId,
+  phase: 'engine_self_play', ply: 0,
+  branchId: fiveIdentity.scenarioId + ':seat-A-ally:fixture'
+});
+assert.equal(firstFiveDecision.complete, true);
+assert.equal(firstFiveDecision.actions.length, 5);
+assert.equal(firstFiveDecision.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
+
+const laterFiveRoster = structuredClone(fiveRoster);
+const defeatedEnemy = laterFiveRoster.find(unit => unit.id === 'enemy-paladin-1');
+defeatedEnemy.alive = false;
+defeatedEnemy.hp = 0;
+const laterFiveDecision = fiveProvider(laterFiveRoster, 'ally-paladin-1', {
+  scenarioId: fiveIdentity.scenarioId,
+  phase: 'engine_self_play', ply: 8,
+  branchId: fiveIdentity.scenarioId + ':seat-A-ally:fixture'
+});
+assert.equal(laterFiveDecision.complete, true);
+assert.equal(laterFiveDecision.actions.length, 4);
+const laterBoundary = laterFiveDecision.coverage.candidateAudit.schedulerBoundary;
+assert.equal(laterBoundary.ply, 8);
+assert.equal(laterBoundary.matchSchedulerCursorConsumed, false);
+assert.equal(laterBoundary.matchSchedulerCursorParityEstablished, false);
+assert.equal(laterBoundary.decisionCycleEligibleActorIds.includes('enemy-paladin-1'), false);
+assert.equal(laterBoundary.decisionCycleEligibleActorIds.length, 9);
+assert.ok(laterFiveDecision.coverage.candidateAudit.rootIdentity.decisionPhase.includes(':ply:8'));
+
 console.log('R550 candidate bridge passed: exact Judgment Bash promoted; unresolved Slash quarantined; missing sibling, tampered receipt and missing scenario binding fail closed; Tier-1 only');
