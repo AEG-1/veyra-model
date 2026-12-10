@@ -319,6 +319,34 @@ async function main() {
   );
   assert.equal(responseBatchEvidence.cursor.sinceLogId, 12);
   assert.equal(responseBatchEvidence.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(responseBatchEvidence.turnNo, 4,
+    'the cursor receipt must retain the strict numeric turn from this exact response');
+
+  // A turn number is part of the reconciliation proof, so its raw JSON type
+  // cannot be normalized through Number(): booleans, null, blank strings and
+  // containers would otherwise become apparently valid 0/1 turn values.
+  for (const invalidTurnNo of [
+    undefined, null, true, false, '', ' ', '4', '04', '4.0',
+    1.5, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, [], [4], {}
+  ]) {
+    const malformedTurnResponse = battlePayload({
+      match: { match_id: 7001, turn_no: invalidTurnNo, ended: false }
+    });
+    assert.throws(
+      () => R246.extractLiveCombatStatObservationsResearch246(malformedTurnResponse, { sinceLogId: 12 }),
+      error => error && error.code === 'R246_TURN_NO_INVALID',
+      'R246 must reject malformed raw match.turn_no: ' + String(invalidTurnNo)
+    );
+    assert.throws(
+      () => R245.currentManualTurn(malformedTurnResponse, { pageUserId: 'u-1', myBattleSide: 'ally' }),
+      error => error && error.code === 'R246_TURN_NO_INVALID',
+      'R245 and R246 must share the same raw turn representation: ' + String(invalidTurnNo)
+    );
+  }
+  for (const validTurnNo of [0, 4, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(R246.strictTurnNoResearch246(validTurnNo), validTurnNo);
+  }
+
   // A response-end cursor cannot stand in for the original GET request
   // cursor. Missing, blank, malformed, negative and fractional cursors fail
   // closed; zero is a valid explicit first-page cursor.
