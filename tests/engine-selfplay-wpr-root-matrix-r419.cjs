@@ -495,8 +495,8 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   }), error => error.code === 'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT',
   'fewer than ten independent roots cannot create two cross-fit folds');
 
-  const underFloorRows = trainingRollouts.filter(row => row.outcome !== 'draw')
-    .filter((row, index) => index % 9 < 3);
+  const underFloorRows = trainingRollouts.filter((row, index) =>
+    row.outcome !== 'draw' && [0, 5, 6].includes(index % 10));
   assert.throws(() => R369.fitCrossFittedWprCalibration({
     rollouts: underFloorRows,
     featureNames: ['signal'],
@@ -579,7 +579,8 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     policyVersion,
     policyId,
     policyConfigSha256,
-    epochs: 501
+    epochs: 50,
+    learningRate: 0.01
   });
   assert.notEqual(changedModel.modelSha256, model.modelSha256);
   assert.throws(() => R419.bindWprModelToPopulation({
