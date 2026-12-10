@@ -43,19 +43,19 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 5981,
-      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465",
-      "added": true
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json",
       "bytes": 4013,
       "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 5981,
+      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465",
       "added": true
     },
     {
@@ -420,8 +420,8 @@
       "id": "src/strategy/strategic_counterfactual_runner_research173.js",
       "oldId": "src/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 196698,
-      "sha256": "ec9d9c3f017f4dd7beb2211553a398b7cdc2a3728e353c5bdace4a2d8f674279"
+      "bytes": 197085,
+      "sha256": "1e435eef36186156b7cc8bd3211bfdb0a87694a15477fee0fc9bb33341e12f5e"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual_research267.js",
