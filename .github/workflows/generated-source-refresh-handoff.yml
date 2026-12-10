@@ -1,0 +1,60 @@
+name: VEYRA R448 latest-main refresh handoff
+
+on:
+  push:
+    branches:
+      - integration/r448-aegis-ledger-latest-main-20261210
+
+permissions:
+  contents: write
+
+concurrency:
+  group: veyra-r448-latest-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-test:
+    name: Refresh and test R448 on latest main
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run maintained generated-source refresher
+        run: npm run build:refresh
+      - name: Verify generated source registry and checksums
+        run: npm run build:verify
+      - name: Run complete mechanics contract group
+        run: npm run test:mechanics
+      - name: Commit only generator-produced outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh generated source registry and checksums"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+      - name: Capture exact generated output manifest
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --short > "$RUNNER_TEMP/generated-status.txt"
+          printf '%s\n' SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt > "$RUNNER_TEMP/generated-paths.txt"
+          tar -czf "$RUNNER_TEMP/generated-source-refresh.tar.gz" SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+      - name: Upload generated output artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-refresh-r448-latest-main-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/generated-source-refresh.tar.gz
+            ${{ runner.temp }}/generated-paths.txt
+            ${{ runner.temp }}/generated-status.txt
+          if-no-files-found: error
+          retention-days: 3
