@@ -211,7 +211,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         )
 
         tick = report["signals"]["raw_tick_damage"]
-        self.assertEqual(tick["signal_presence_pattern_counts"]["both_present"], 1)
+        self.assertEqual(tick["signal_path_presence_pattern_counts"]["both_present"], 1)
         tick_context = tick["context_signatures"][0]
         self.assertEqual(tick_context["embedded_event_kind"], "status")
         self.assertEqual(tick_context["embedded_target_shape"], "absent")
@@ -224,8 +224,8 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         # Fields on ambiguous, missing and typed-ID-mismatched candidates never
         # leak into linked signal counts.
         self.assertEqual(report["signals"]["free_token_proc"]["candidate_pairs_with_either_signal_path_present"], 0)
-        self.assertEqual(report["signals"]["target_poisoned_before_exchange"]["linked_candidate_pair_denominator"], 0)
-        self.assertEqual(report["signals"]["poisoner_instinct_chance"]["linked_candidate_pair_denominator"], 0)
+        self.assertEqual(report["signals"]["target_poisoned_before_exchange"]["candidate_pairs_with_either_signal_path_present"], 0)
+        self.assertEqual(report["signals"]["poisoner_instinct_chance"]["candidate_pairs_with_either_signal_path_present"], 0)
         self.assertFalse(report["scope"]["candidate_link_proves_event_identity"])
         self.assertFalse(report["scope"]["candidate_link_proves_chronology_or_turn_order"])
 
