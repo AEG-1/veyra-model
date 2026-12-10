@@ -422,7 +422,7 @@ def summarize_raw_linked_mechanics(
         signatures = []
         fields = RAW_CONTEXT_FIELDS + LOG_CONTEXT_FIELDS + (
             "embedded_signal_state", "standalone_signal_state",
-            "actor_typed_value_relation", "target_typed_value_relation",
+            "actor_key_value_relation", "target_key_value_relation",
             "skill_name_value_relation", "skill_id_value_relation", "skill_cost_value_relation",
         )
         for key, count in sorted(signal_context_occurrences[field].items()):
@@ -452,7 +452,7 @@ def summarize_raw_linked_mechanics(
                 for key in ("both_present", "embedded_only", "standalone_only", "neither_present")
             },
             "candidate_pairs_with_either_signal_path_present": len(signal_pairs_with_either_field[field]),
-            "actor_target_typed_value_relation_counts": {
+            "actor_target_key_value_relation_counts": {
                 member: {
                     bucket: int(signal_key_relation_counts[field][member][bucket])
                     for bucket in VALUE_RELATION_BUCKETS
@@ -506,8 +506,8 @@ def summarize_raw_linked_mechanics(
             "match_actor_target_or_log_identifiers_emitted": False,
             "actor_target_keys_emitted": False,
             "actor_target_key_values_emitted": False,
-            "actor_target_typed_value_relation_categories_emitted": True,
-            "actor_target_typed_value_relation_establishes_identity": False,
+            "actor_target_key_value_relation_categories_emitted": True,
+            "actor_target_key_value_relation_establishes_identity": False,
             "skill_descriptor_values_emitted": False,
             "skill_descriptor_value_relation_categories_emitted": True,
             "skill_descriptor_relation_establishes_skill_identity_or_cost_semantics": False,
@@ -634,8 +634,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| {field} | {row['embedded_event_kind']} | {row['embedded_actor_key_state']} | "
                 f"{row['embedded_target_key_state']} | {row['embedded_skill_name_state']} | "
                 f"{row['standalone_top_level_kind']} | {row['standalone_actor_key_state']} | "
-                f"{row['standalone_target_key_state']} | {row['actor_typed_value_relation']} | "
-                f"{row['target_typed_value_relation']} | {row['skill_name_value_relation']} | "
+                f"{row['standalone_target_key_state']} | {row['actor_key_value_relation']} | "
+                f"{row['target_key_value_relation']} | {row['skill_name_value_relation']} | "
                 f"{row['skill_id_value_relation']} | {row['skill_cost_value_relation']} | "
                 f"{row['embedded_signal_state']} / "
                 f"{row['standalone_signal_state']} | {row['embedded_event_occurrences']:,} | "
