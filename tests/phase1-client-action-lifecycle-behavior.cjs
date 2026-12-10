@@ -255,6 +255,7 @@ async function main() {
           throw new Error('malformed source turn must reject before submission');
         }
       },
+      initialSinceLogId: SINCE_LOG_ID,
       onError: resolvePollError,
       setTimeoutImpl: () => 1,
       clearTimeoutImpl: () => {}
@@ -266,8 +267,6 @@ async function main() {
     poller.stop();
   }
 
-  // The synthetic lifecycle does not relax either independent production lock.
-  assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
   // The synthetic lifecycle does not relax either independent production lock.
   assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
   assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.modelQualification, false);
