@@ -347,6 +347,18 @@ The 17-field effect/proc/duration crosswalk contains several high-value investig
 | `shield_duration_full_turns` / `ready_owner_turn` | 869 / 21,870 rows | Rare clock candidates; neither field identifies the effect, owner, recipient, start phase or expiry clock. |
 | `raw_tick_damage` / `tick_damage_preview` / `tick_max_hp_rate` | 525,422 / 279,085 / 279,085 rows | Tick-stage candidates, not a demonstrated same-effect tuple or a validated mapping to Poison, Bleed, Burn or Frostfire. |
 
+### Token-proc fields versus catalog rule metadata
+
+The two high-volume historical paths `free_token_proc` and `free_token_chance` are not interchangeable and are not a rule definition:
+
+- `free_token_proc` is a boolean serializer outcome; all 1,020,953 observed present values are `false`.
+- `free_token_chance` is a distinct numeric path; all 1,020,953 observed present values are zero. That value is not promoted to a probability estimate.
+- Neither field is present as a property in the current 43-row `skill_book.json` or 20-row `skill_riders.json` catalogs. Neither historical marginal is joined to a same-action token-before / token-cost / token-after event sequence, actor inventory, or trigger.
+- The current `hasTokenGainRule(skillRow, riderRow)` helper reads only explicit catalog metadata. It must not be fed raw historical log fields or R246 diagnostic rows as though they were a skill rule.
+- A **future catalog** that explicitly declares `free_token_proc` / `freeTokenProc` is a candidate token-gain rule and must remain unresolved until its trigger, eligible skills, actor/target, applied amount and ordering are implemented; the helper therefore checks these catalog property names alongside `free_token_chance`, refunds and rewards. Property presence is only a review gate, not proof of a proc.
+
+This preserves the separation between a boolean event outcome, a numeric field named “chance”, a canonical skill/rider rule, and the Engine's token transition. The present R445 `tokenTransition.gain: 0` is a bounded current Engine envelope contract for its represented action subset, not a discovered universal live-game no-gain rule. The remaining same-match debit/refund/free-token/cap/turn/death lifecycle remains `UNKNOWN_FAIL_CLOSED` for rule certification.
+
 These are path-specific marginals in a logs family whose perspective, version and match mode are unknown. They are not co-occurrence counts. In particular, do not join the Poison flags to tick amounts merely because their names are related. The current Engine has a supported Poison-healing multiplier and selected Poison/Bleed tick paths; the historical flags still need event identity, same-recipient before/after state, application/source, and owner-turn timing before they can establish the same rules. Keraunion's 0.3 remains an explicit estimate-only/do-not-sample field; Burn duration is incomplete; Frostfire application inputs remain missing; Spellbreaker Cut trigger eligibility remains unknown.
 
 #### Same-object and same-parent interaction patterns
