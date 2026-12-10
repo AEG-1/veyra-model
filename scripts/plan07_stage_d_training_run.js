@@ -38,22 +38,6 @@ function trainingModules() {
   return STACK;
 }
 
-let STACK = null;
-function trainingModules() {
-  if (STACK) return STACK;
-  global.nativeRequire = require;
-  global.__nativeRequire = require;
-  global.__require = moduleId => require(path.resolve(ROOT, moduleId));
-  const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
-  const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population_r419.js'));
-  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
-  const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner_research273.js'));
-  const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
-  const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
-  const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid });
-  return STACK;
-}
 
 function fail(message, code = 'STAGE_D_TRAINING_INVALID') {
   const error = new Error(message);
@@ -557,9 +541,10 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         const sideOrder = scenario.initialState.find(unit =>
           String(unit.id) === String(scenario.initialActorId)).side === 'ally'
           ? ['ally', 'enemy'] : ['enemy', 'ally'];
-        const rootInitiativeOrder = Stack.TurnScheduler.buildInterleavedTurnOrder
-          ? Stack.turnScheduler.buildInterleavedTurnOrder(scenario.initialState, { sideOrder, positionField: 'position' })
-          : scenario.initialState.map(unit => String(unit.id));
+        const rootInitiativeOrder = Stack.TurnScheduler.buildInterleavedTurnOrder(
+          scenario.initialState,
+          { sideOrder, positionField: 'position' }
+        );
         const initialCycleEligibleActorIds = rootInitiativeOrder.filter(actorId => {
           const unit = scenario.initialState.find(row => String(row.id) === String(actorId));
           return unit?.alive === true && Number(unit.hp) > 0;
@@ -871,7 +856,7 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
       actionFeatureProvider: {
         schema: ACTION_FEATURE_SCHEMA,
         featureNames,
-        featureNamesSha256: LearningDigest(api, featureNames),
+        featureNamesSha256: LearningDigest(trainingModules(), featureNames),
         sourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
         informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
       }
