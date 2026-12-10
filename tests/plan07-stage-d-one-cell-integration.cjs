@@ -153,6 +153,33 @@ const candidateDomainDiagnostics = selectedRoots.map(scenario => {
   }
 });
 console.log('Stage D bounded root candidate audit:', JSON.stringify(candidateDomainDiagnostics));
+
+// The root-010 Judgment Seal boundary is skill/resource scoped, not a global
+// class-kit rule. Root 002 is a Cleric/Oath state: its Tier-1 manifest lists the
+// skill, but R182's exact 5v5 Grace/Zeal pair scope does not admit it. Root 010
+// is an Inquisitor/Grace state and therefore exposes the Judgment Seal action
+// in the known-subset diagnostic that later hits the unresolved applier-death
+// boundary. Keep both the exact candidate difference and the single-root
+// disposition pinned; do not widen other roots or invent a clock here.
+const root002 = candidateDomainDiagnostics.find(row =>
+  row.scenarioId.includes('plan07-r557-v3-root-002:'));
+const root010 = candidateDomainDiagnostics.find(row =>
+  row.scenarioId.includes('plan07-r557-v3-root-010:'));
+assert.ok(root002, 'R557.3 root 002 diagnostic must be present');
+assert.ok(root010, 'R557.3 root 010 diagnostic must be present');
+assert.equal(root002.actorClass, 'Cleric');
+assert.equal(root002.actorResourceName, 'Oath');
+assert.equal(root002.actorResource, 13);
+assert.equal(root002.disposition, 'supported_tier1_diagnostic');
+assert.equal(root002.actionSkills.includes('Judgment Seal'), false,
+  'the Cleric/Oath root must not inherit the Grace/Zeal Judgment Seal scope');
+assert.equal(root010.actorClass, 'Inquisitor');
+assert.equal(root010.actorResourceName, 'Grace');
+assert.equal(root010.actorResource, 40);
+assert.equal(root010.disposition, 'supported_tier1_diagnostic');
+assert.equal(root010.actionSkills.includes('Judgment Seal'), true,
+  'the Inquisitor/Grace root is the only selected root with the supported Judgment Seal candidate');
+
 const supportedScenarioIds = new Set(candidateDomainDiagnostics
   .filter(row => row.disposition === 'supported_tier1_diagnostic')
   .map(row => row.scenarioId));
@@ -231,6 +258,12 @@ if (result.actionOracle.rowCount > 0) {
       + JSON.stringify(result.actionOracle));
   assert.equal(result.actionOracle.modelDisposition, 'NOT_RUN');
   assert.equal(result.actionOracle.generation.blocked.length, result.actionOracle.blockedRootCount);
+  assert.equal(result.actionOracle.blockedRootCount, 1,
+    'the unresolved Judgment Seal owner-expiry boundary must remain isolated to one source root');
+  const onlyBlockedRoot = result.actionOracle.generation.blocked[0];
+  assert.equal(onlyBlockedRoot.initialStateCluster, root010.initialStateCluster,
+    'only R557.3 root 010 has the admitted Judgment Seal candidate that reaches the applier-death boundary');
+  assert.match(onlyBlockedRoot.message, /Judgment Seal.*owner-expiry is unresolved/);
   for (const blocked of result.actionOracle.generation.blocked) {
     assert.ok(blocked.code);
     assert.ok(blocked.message);
