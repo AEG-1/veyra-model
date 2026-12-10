@@ -33,6 +33,106 @@ for (const login of [
 }
 assert.equal(Runner.isIndependentTrainingLockReviewer('independent-reviewer'), true,
   'an unrelated reviewer remains eligible for the independent Gate 0 approval');
+
+const approvalIdentitySha256 = 'a'.repeat(64);
+const approvalProtocolSha256 = 'b'.repeat(64);
+const approvalCommentUrl = 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-1234567890';
+const approvalCreatedAt = '2026-12-10T12:00:00Z';
+const approvalEvidence = {
+  issueNumber: 488,
+  decision: 'APPROVED',
+  scope: 'training_only_development',
+  reviewerLogin: 'independent-reviewer',
+  evidenceUrl: approvalCommentUrl,
+  reviewedIdentitySha256: approvalIdentitySha256,
+  reviewedProtocolSha256: approvalProtocolSha256,
+  approvedAt: approvalCreatedAt
+};
+const expectedApprovalIdentity = {
+  identitySha256: approvalIdentitySha256,
+  protocolIdentity: { stageDProtocolSha256: approvalProtocolSha256 }
+};
+const validApprovalComment = {
+  id: 1234567890,
+  html_url: approvalCommentUrl,
+  issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/488',
+  user: { login: 'Independent-Reviewer' },
+  created_at: approvalCreatedAt,
+  updated_at: approvalCreatedAt,
+  body: [
+    'DECISION: APPROVED',
+    'SCOPE: training_only_development',
+    'IDENTITY_SHA256: ' + approvalIdentitySha256,
+    'PROTOCOL_SHA256: ' + approvalProtocolSha256
+  ].join('\\n')
+};
+assert.equal(Runner.validateTrainingApprovalComment(
+  approvalEvidence, expectedApprovalIdentity, validApprovalComment
+), true, 'a real, unedited #488 comment with exact independent approval fields is accepted');
+
+function assertInvalidApproval(approval, comment, message) {
+  assert.throws(
+    () => Runner.validateTrainingApprovalComment(approval, expectedApprovalIdentity, comment),
+    error => error?.code === 'STAGE_D_LOCK_APPROVAL_UNVERIFIED',
+    message
+  );
+}
+assertInvalidApproval(
+  { ...approvalEvidence, evidenceUrl: 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-not-a-number' },
+  validApprovalComment,
+  'a missing/non-numeric approval comment ID is rejected'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, user: { login: 'different-reviewer' } },
+  'the actual comment author must match the claimed independent reviewer'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/487' },
+  'an approval comment from a different issue is rejected'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, html_url: 'https://github.com/AEG-1/veyra-model/issues/487#issuecomment-1234567890' },
+  'the returned comment URL must match the exact evidence URL'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, body: validApprovalComment.body.replace('DECISION: APPROVED', 'DECISION: COMMENT') },
+  'a comment without explicit APPROVED decision is rejected'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, body: validApprovalComment.body.replace('SCOPE: training_only_development', 'SCOPE: all_stages') },
+  'approval for a broader or different scope is rejected'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, body: validApprovalComment.body.replace(approvalIdentitySha256, 'c'.repeat(64)) },
+  'the comment must name the exact reviewed training-lock identity digest'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, body: validApprovalComment.body.replace(approvalProtocolSha256, 'd'.repeat(64)) },
+  'the comment must name the exact reviewed protocol digest'
+);
+assertInvalidApproval(
+  approvalEvidence,
+  { ...validApprovalComment, updated_at: '2026-12-10T12:01:00Z' },
+  'an edited approval comment is rejected so its approval evidence stays immutable'
+);
+assertInvalidApproval(
+  { ...approvalEvidence, approvedAt: '2026-12-10T12:01:00Z' },
+  validApprovalComment,
+  'the lock timestamp must match the actual issue-comment creation timestamp'
+);
+assertInvalidApproval(
+  { ...approvalEvidence, reviewerLogin: 'replithater' },
+  { ...validApprovalComment, user: { login: 'replithater' } },
+  'the actual issue-comment author cannot be a known protocol/runner contributor'
+);
+
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
