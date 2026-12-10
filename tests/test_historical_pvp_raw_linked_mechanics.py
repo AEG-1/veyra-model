@@ -163,6 +163,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             expected_raw_rows=2,
             expected_log_rows=5,
         )
+        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v2")
         denominator = report["denominators"]
         self.assertEqual(denominator["raw_nested_event_items"], 8)
         self.assertEqual(denominator["raw_nested_event_objects"], 8)
@@ -209,6 +210,18 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             power["context_signatures"][0]["embedded_actor_key_state"],
             "nonempty_string",
         )
+        self.assertEqual(
+            power["actor_target_key_value_relation_counts"]["actor"]["different_value"],
+            2,
+        )
+        self.assertEqual(
+            power["actor_target_key_value_relation_counts"]["target"]["different_value"],
+            2,
+        )
+        self.assertEqual(
+            power["context_signatures"][0]["actor_key_value_relation"],
+            "different_value",
+        )
 
         tick = report["signals"]["raw_tick_damage"]
         self.assertEqual(tick["signal_path_presence_pattern_counts"]["both_present"], 1)
@@ -228,6 +241,109 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(report["signals"]["poisoner_instinct_chance"]["candidate_pairs_with_either_signal_path_present"], 0)
         self.assertFalse(report["scope"]["candidate_link_proves_event_identity"])
         self.assertFalse(report["scope"]["candidate_link_proves_chronology_or_turn_order"])
+
+    def test_actor_target_key_values_are_compared_as_typed_aggregates_only(self) -> None:
+        raw = [{
+            "d": {
+                "matchId": "relation-match",
+                "state": {
+                    "new_logs": [
+                        {
+                            "id": 1,
+                            "details": {
+                                "kind": "passive",
+                                "actor": {"key": "shared-actor"},
+                                "target": {"key": "shared-target"},
+                                "formula": {"power23_proc_bonus": 0.1},
+                            },
+                        },
+                        {
+                            "id": 2,
+                            "details": {
+                                "kind": "status",
+                                "actor": {"key": 7},
+                                "target": {"key": "raw-target"},
+                                "formula": {"raw_tick_damage": 12},
+                            },
+                        },
+                        {
+                            "id": 3,
+                            "details": {
+                                "kind": "attack",
+                                "target": {"key": "embedded-target"},
+                                "formula": {"free_token_proc": False},
+                            },
+                        },
+                    ],
+                },
+            },
+        }]
+        logs = [
+            {
+                "d": {
+                    "matchId": "relation-match",
+                    "logId": 1,
+                    "kind": "passive",
+                    "details": {
+                        "kind": "passive",
+                        "actor": {"key": "shared-actor"},
+                        "target": {"key": "shared-target"},
+                        "formula": {"power23_proc_bonus": 0.1},
+                    },
+                },
+            },
+            {
+                "d": {
+                    "matchId": "relation-match",
+                    "logId": 2,
+                    "kind": "status",
+                    "details": {
+                        "kind": "status",
+                        "actor": {"key": "7"},
+                        "target": {"key": 9},
+                        "formula": {"raw_tick_damage": 12},
+                    },
+                },
+            },
+            {
+                "d": {
+                    "matchId": "relation-match",
+                    "logId": 3,
+                    "kind": "attack",
+                    "details": {
+                        "kind": "attack",
+                        "actor": {"key": "standalone-actor"},
+                        "formula": {"free_token_proc": False},
+                    },
+                },
+            },
+        ]
+        report = summarize_raw_linked_mechanics(
+            raw, logs, expected_raw_rows=1, expected_log_rows=3
+        )
+        power = report["signals"]["power23_proc_bonus"]["actor_target_key_value_relation_counts"]
+        self.assertEqual(power["actor"]["same_value"], 1)
+        self.assertEqual(power["target"]["same_value"], 1)
+
+        tick = report["signals"]["raw_tick_damage"]["actor_target_key_value_relation_counts"]
+        self.assertEqual(tick["actor"]["type_mismatch"], 1)
+        self.assertEqual(tick["target"]["type_mismatch"], 1)
+
+        token = report["signals"]["free_token_proc"]["actor_target_key_value_relation_counts"]
+        self.assertEqual(token["actor"]["embedded_unavailable"], 1)
+        self.assertEqual(token["target"]["standalone_unavailable"], 1)
+
+        self.assertTrue(report["scope"]["actor_target_key_value_relation_categories_emitted"])
+        self.assertFalse(report["scope"]["actor_target_key_values_emitted"])
+        self.assertFalse(report["scope"]["actor_target_key_value_relation_establishes_identity"])
+        self.assertEqual(
+            set(power["actor"]),
+            {"same_value", "different_value", "type_mismatch",
+             "both_unavailable", "embedded_unavailable", "standalone_unavailable"},
+        )
+        emitted = json.dumps(report, sort_keys=True)
+        for forbidden in ("shared-actor", "shared-target", "raw-target", "standalone-actor"):
+            self.assertNotIn(forbidden, emitted)
 
     def test_identifiers_skill_names_and_formula_values_are_never_emitted(self) -> None:
         report = summarize_raw_linked_mechanics(
@@ -252,6 +368,9 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             self.assertNotIn(forbidden, emitted)
         self.assertFalse(report["scope"]["raw_values_emitted"])
         self.assertFalse(report["scope"]["actor_target_keys_emitted"])
+        self.assertFalse(report["scope"]["actor_target_key_values_emitted"])
+        self.assertTrue(report["scope"]["actor_target_key_value_relation_categories_emitted"])
+        self.assertFalse(report["scope"]["actor_target_key_value_relation_establishes_identity"])
         self.assertFalse(report["scope"]["skill_names_or_ids_emitted"])
 
     def test_bad_expected_denominator_fails_closed(self) -> None:
