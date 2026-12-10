@@ -456,7 +456,7 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
   githubToken = process.env.GITHUB_TOKEN
 } = {}) {
   const urlMatch = typeof approval?.evidenceUrl === 'string'
-    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/489#issuecomment-(\d+)$/)
+    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\d+)$/)
     : null;
   const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
   if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
@@ -626,7 +626,7 @@ async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, rece
   githubToken = process.env.GITHUB_TOKEN
 } = {}) {
   const urlMatch = typeof approval?.evidenceUrl === 'string'
-    ? approval.evidenceUrl.match(/^https:\\/\\/github\\.com\\/AEG-1\\/veyra-model\\/issues\\/489#issuecomment-(\\d+)$/)
+    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/489#issuecomment-(\d+)$/)
     : null;
   const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
   if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
