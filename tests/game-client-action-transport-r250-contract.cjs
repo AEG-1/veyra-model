@@ -2036,6 +2036,18 @@ async function main() {
   });
   assert.equal(reviveValid.tokenTransition.max, 40,
     'a positive numeric JSON token maximum remains eligible for the fixed Revive envelope');
+
+  const missingSourceProvenanceActor = tokenActor();
+  delete missingSourceProvenanceActor.sourceFieldStates;
+  const missingSourceProvenanceEnvelope = reviveProvider({
+    actor: missingSourceProvenanceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(missingSourceProvenanceEnvelope.status, 'unresolved',
+    'a current-viewer envelope must not infer JSON-number provenance from normalized numbers');
+  assert.ok(missingSourceProvenanceEnvelope.unresolvedInputs.includes('actor.tokensSourceType'));
+  assert.ok(missingSourceProvenanceEnvelope.unresolvedInputs.includes('actor.tokensMaxSourceType'));
   for (const [tokenState, tokenMaxState, label] of [
     ['nonempty_string', 'number_positive', 'numeric-string token balance'],
     ['number_positive', 'nonempty_string', 'numeric-string token maximum'],
