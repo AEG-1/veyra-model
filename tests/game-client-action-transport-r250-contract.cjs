@@ -2094,6 +2094,54 @@ async function main() {
   assert.equal(healStringMax.status, 'unresolved');
   assert.ok(healStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
 
+  // The attack branch shares the same exact ledger source-type gate as Heal.
+  // Use one independently established 5v5 skill/resource pair so the token
+  // provenance result is not hidden behind an unrelated resource blocker.
+  const attackActor = tokenActor();
+  Object.assign(attackActor, {
+    id: 'ally:1',
+    class: 'Berserker',
+    advancedResourceName: 'Rage',
+    resource: 0,
+    resourceMax: 100
+  });
+  const attackRoster = Array.from({ length: 10 }, (_, index) => ({
+    id: index < 5 ? 'ally:' + (index + 1) : 'enemy:' + (index - 4),
+    side: index < 5 ? 'ally' : 'enemy',
+    alive: true,
+    hp: 100,
+    partyArmorPenTurns: 0,
+    partyArmorPenBuff: 0,
+    partyArmorPenApplierId: null,
+    partyArmorPenSkipNextOwnerEnd: false
+  }));
+  attackRoster[0] = attackActor;
+  const attackProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+  const attackArgs = {
+    actor: attackActor,
+    skill: { name: 'Power Slash', kind: 'atk', cost: 9 },
+    roster: attackRoster,
+    targetSpec: { targetId: 'enemy:1', targetIds: [], targetCount: 1 },
+    context: { mode: 'team', runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  };
+  const attackValid = attackProvider(attackArgs);
+  assert.equal(attackValid.tokenTransition.max, 40,
+    'an exact 5v5 Power Slash pair accepts an explicit numeric 40/40 token ledger');
+  const attackStringMaximum = attackProvider({
+    ...attackArgs,
+    actor: {
+      ...attackActor,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'nonempty_string' }
+    },
+    roster: [
+      { ...attackActor, sourceFieldStates: { tokens: 'number_positive', tokens_max: 'nonempty_string' } },
+      ...attackRoster.slice(1)
+    ]
+  });
+  assert.equal(attackStringMaximum.status, 'unresolved',
+    'the ordinary R445 attack path also rejects numeric-string token maxima');
+  assert.ok(attackStringMaximum.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
   const zeroBalance = reviveProvider({
     actor: tokenActor('number_zero', 'number_positive'),
     skill: reviveSkill,
