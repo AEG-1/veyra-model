@@ -1406,13 +1406,28 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
 function errorReceipt(error) {
   return { code: safeCode(error), disposition: 'not_run' };
 }
-function buildLoadoutManifests(api, provider, scenario) {
+function buildLoadoutManifests(api, provider, scenario, coverageCell = null,
+  { allowKnownSubsetDiagnostic = false } = {}) {
   const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
   const factory = provider.actorLoadoutManifestFactory;
+  if (!allowKnownSubsetDiagnostic && (!coverageCell || typeof coverageCell.cellKey !== 'string'
+      || !coverageCell.supportedSkillNamesByClass)) {
+    fail('production loadout manifests require an accepted R489 cell scope',
+      'STAGE_D_CANDIDATE_COVERAGE_LOADOUT_SCOPE_MISSING');
+  }
   return scenario.initialState.map(unit => {
-    const skillNames = skillBook.kits?.[unit.class];
-    if (!Array.isArray(skillNames) || skillNames.length === 0) {
+    const canonicalKit = skillBook.kits?.[unit.class];
+    if (!Array.isArray(canonicalKit) || canonicalKit.length === 0) {
       fail('R557 roster class has no canonical reference kit', 'STAGE_D_LOADOUT_KIT_MISSING');
+    }
+    const skillNames = allowKnownSubsetDiagnostic
+      ? canonicalKit.slice()
+      : coverageCell.supportedSkillNamesByClass[String(unit.class)];
+    if (!Array.isArray(skillNames) || skillNames.length === 0
+        || new Set(skillNames).size !== skillNames.length
+        || skillNames.some(name => !canonicalKit.includes(name))) {
+      fail('accepted R489 scope must provide a nonempty canonical subset for every roster class; full-kit fallback is forbidden',
+        'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
     }
     return factory({
       actorId: String(unit.id),
@@ -1422,8 +1437,12 @@ function buildLoadoutManifests(api, provider, scenario) {
       scenarioId: scenario.scenarioId,
       initialStateCluster: scenario.initialStateCluster,
       seed: scenario.randomSeed,
-      skillNames: skillNames.slice(),
-      assumption: 'Tier 1 synthetic simulator loadout assumption from the canonical class reference kit; not an authenticated current-player inventory or equipped skill set.'
+      skillNames: skillNames.slice().sort(),
+      assumption: allowKnownSubsetDiagnostic
+        ? 'PR-only known_subset_diagnostic from canonical reference kit; not candidate-completeness evidence and never a protected training allowlist.'
+        : 'Only the explicitly supported class-skill subset in accepted R489 receipt '
+          + coverageCell.receiptSha256 + ' for cell ' + coverageCell.cellKey
+          + '; no canonical full-kit fallback and no authenticated current-player inventory claim.'
     });
   });
 }
@@ -1471,7 +1490,20 @@ function makeScenarioBinding(Stack, scenario, mode, manifests) {
   });
 }
 
-function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
+function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateCoverage = null,
+  { allowKnownSubsetDiagnostic = false } = {}) {
+  if (!allowKnownSubsetDiagnostic) {
+    if (!candidateCoverage || candidateCoverage.scope !== CANDIDATE_COVERAGE_SCOPE
+        || typeof candidateCoverage.receiptSha256 !== 'string'
+        || !Array.isArray(candidateCoverage.cells) || candidateCoverage.cells.length !== POPULATIONS.length * MODES.length) {
+      fail('protected R557 preparation requires a validated accepted #489 candidate-coverage receipt',
+        'STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED');
+    }
+  } else if (candidateCoverage != null) {
+    fail('PR-only known-subset diagnostics cannot be paired with a candidate-completeness receipt',
+      'STAGE_D_CANDIDATE_COVERAGE_DIAGNOSTIC_MIXED_WITH_ACCEPTANCE');
+  }
+  const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
@@ -1505,6 +1537,11 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
     for (const matchMode of MODES) {
       const key = populationId + '::' + matchMode;
       const scenarios = bundle.cellScenarios[key];
+      const coverageCell = allowKnownSubsetDiagnostic ? null : coverageByCell.get(key);
+      if (!allowKnownSubsetDiagnostic && (!coverageCell || coverageCell.cellKey !== key)) {
+        fail('accepted R489 receipt is missing the exact population/mode cell scope: ' + key,
+          'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+      }
       if (!Array.isArray(scenarios) || scenarios.length !== 12
           || scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
             || scenario.rootClusterManifestSha256 !== bundle.rootClusterManifest.sha256)) {
@@ -1518,7 +1555,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
       const rootDecisionReceipts = [];
       const actionOracleScenarios = [];
       for (const scenario of scenarios) {
-        const manifests = buildLoadoutManifests(api, offlineProvider, scenario);
+        const manifests = buildLoadoutManifests(api, offlineProvider, scenario, coverageCell, { allowKnownSubsetDiagnostic });
         manifestsByScenarioId.set(scenario.scenarioId, manifests);
         const scenarioBinding = makeScenarioBinding(Stack, scenario, matchMode, manifests);
         scenarioBindingsByScenarioId.set(scenario.scenarioId, scenarioBinding);
@@ -1548,7 +1585,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
         for (const branchScenario of branches) {
           // R510 manifests and R550 scheduler bindings are scoped to the exact
           // no-luck branch identity; no base-root aliasing is permitted.
-          const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario);
+          const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario, coverageCell, { allowKnownSubsetDiagnostic });
           manifestsByScenarioId.set(branchScenario.scenarioId, branchManifests);
           scenarioBindingsByScenarioId.set(
             branchScenario.scenarioId,
@@ -1557,11 +1594,38 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
           actionOracleScenarios.push(branchScenario);
         }
       }
-      const legalActionsProvider = Stack.R550.createR173LegalActionsProvider({
+      const rawLegalActionsProvider = Stack.R550.createR173LegalActionsProvider({
         runtimeApi: api,
         offlineProvider,
         scenarioBindings: scenarioBindingsByScenarioId
       });
+      const legalActionsProvider = allowKnownSubsetDiagnostic
+        ? rawLegalActionsProvider
+        : (roster, actorId, context = {}) => {
+          const actor = Array.isArray(roster)
+            ? roster.find(unit => String(unit?.id ?? '') === String(actorId)) : null;
+          const allowed = actor && coverageCell.supportedSkillNamesByClass[String(actor.class)];
+          if (!Array.isArray(allowed) || allowed.length === 0) {
+            fail('current R173 actor has no accepted class-skill allowlist: ' + String(actor?.class),
+              'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
+          }
+          const result = rawLegalActionsProvider(roster, actorId, context);
+          if (!result || result.complete !== true || !Array.isArray(result.actions)) {
+            fail('R550 candidate provider did not return a complete structured action set',
+              'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE');
+          }
+          const allowedSet = new Set(allowed);
+          for (const action of result.actions) {
+            const actionSkillName = typeof action?.skill === 'string' ? action.skill
+              : typeof action?.skill?.name === 'string' ? action.skill.name
+                : typeof action?.skillName === 'string' ? action.skillName : null;
+            if (!actionSkillName || !allowedSet.has(actionSkillName)) {
+              fail('R550 emitted an action outside the exact accepted class-skill allowlist: '
+                + String(actionSkillName), 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_SKILL_LEAK');
+            }
+          }
+          return result;
+        };
       preparedCells.push({
         key,
         populationId,
@@ -1574,7 +1638,12 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
         actionOracleScenarios,
         rootDecisionReceipts,
         scenarioBindingsByScenarioId,
-        actorLoadoutManifestsByScenarioId: manifestsByScenarioId
+        actorLoadoutManifestsByScenarioId: manifestsByScenarioId,
+        candidateCoverage: coverageCell ? structuredClone(coverageCell) : {
+          scope: 'known_subset_diagnostic',
+          completeness: 'not_established',
+          source: 'pull_request_only_full_reference_kit_harness'
+        }
       });
     }
   }
@@ -1588,6 +1657,8 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
     populationRootReceiptRegistrySha256: bundle.populationRootReceiptRegistrySha256,
     trainingSeeds: trainingSeeds.map(row => ({ seedId: row.seedId, seed: row.seed })),
     preparedCells,
+    candidateCoverageReceiptSha256: candidateCoverage?.receiptSha256 ?? null,
+    candidateCoverageScope: candidateCoverage?.scope ?? 'known_subset_diagnostic',
     summary: bundle.summary
   };
 }
@@ -1595,8 +1666,8 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
 async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
   receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
   await validateTrainingRunLock(api, lockPath);
-  await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
-  return prepareTrainingRunInputsInternal(api);
+  const candidateCoverage = await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
+  return prepareTrainingRunInputsInternal(api, candidateCoverage);
 }
 
 /**
@@ -1610,7 +1681,7 @@ function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) 
     fail('test-only R557 root preparation is restricted to pull-request CI',
       'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
   }
-  return prepareTrainingRunInputsInternal(api);
+  return prepareTrainingRunInputsInternal(api, null, { allowKnownSubsetDiagnostic: true });
 }
 
 function runPreparedCell(api, cell, options) {
