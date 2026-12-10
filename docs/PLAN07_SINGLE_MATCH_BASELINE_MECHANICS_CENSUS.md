@@ -435,6 +435,51 @@ This is a concrete boundary found while reviewing the Stage D R557.3 5v5 integra
 4. Do not run the six-cell training pipeline, model selection, calibration, final-test, qualification or production activation from this census.
 5. A future same-response capture can update the per-field disposition, but must retain the exact source, response context, absent/null/zero state and actor/event join while redacting participant identifiers.
 
+### Same-event joins for rare proc, Poison and tick signals
+
+**Source and reproducibility:** the aggregate-only join was executed by pinned-corpus workflow run [#48581692615](https://github.com/AEG-1/veyra-model/actions/runs/48581692615), attempt 2, against the accepted standalone logs Parquet family from the existing corpus artifact (7,016,751 log rows). It did not reconvert or rescan the original Parquet source. The two-file aggregate receipt is [artifact 16425276331](https://github.com/AEG-1/veyra-model/actions/runs/48581692615/artifacts/16425276331); the synthetic test suite and full analysis job both passed. The analyzer emits type/shape summaries and transient cardinalities only: no raw formula values, event/match/participant IDs, skill names/IDs, cursor values or timestamps. Its scope explicitly records no chronology or turn-order inference.
+
+This is a same-standalone-row join, which is stronger than separate path marginals but still weaker than an event-linked application→recipient→state-transition sequence. The logs family has unknown perspective, build/version and mode. Distinct-match and actor/target-pair counts are cardinalities of transient source keys, not published identities or authenticated viewer context. Where a row lacks actor/target keys, no pair count can be inferred.
+
+| Signal field | Rows with field | Distinct matches | Distinct match actor/target pairs | Same-row event kind | Actor/target relation |
+|---|---:|---:|---:|---|---|
+| poisoner_instinct_chance | 279,085 | 22,356 | 43,419 | passive (all rows) | undetermined (all rows) |
+| power23_proc_bonus | 279,085 | 22,356 | 43,419 | passive (all rows) | undetermined (all rows) |
+| power23_hunter_proc_bonus | 279,085 | 22,356 | 43,419 | passive (all rows) | undetermined (all rows) |
+| tick_damage_preview | 279,085 | 22,356 | 43,419 | passive (all rows) | undetermined (all rows) |
+| tick_max_hp_rate | 279,085 | 22,356 | 43,419 | passive (all rows) | undetermined (all rows) |
+| raw_tick_damage | 525,422 | 24,658 | 0 | status (all rows) | undetermined (all rows) |
+| turns_left | 857,955 | 27,089 | 0 | status (all rows) | undetermined (all rows) |
+| poison_healing_reduction_active | 79,944 | 5,472 | 7,423 | heal (all rows) | undetermined (all rows) |
+| target_poisoned_before_exchange | 932,573 | 12,025 | 44,207 | attack (all rows) | opposing_sides 932,076; same_side 497 |
+| free_token_proc | 1,020,953 | 15,077 | 51,808 | attack 932,573; heal 79,944; other_kind 7,567; revive 869 | opposing_sides 932,076; same_side 497; undetermined 88,380 |
+| free_token_chance | 1,020,953 | 15,077 | 51,808 | same event rows as free_token_proc | same event rows as free_token_proc |
+| duration_full_turns | 605,013 | 26,442 | 71,294 | passive 575,576; other_kind 29,437 | undetermined (all rows) |
+| duration_turns | 18,141 | 7,998 | 9,107 | passive (all rows) | undetermined (all rows) |
+| ready_owner_turn | 21,870 | 6,370 | 8,103 | other_kind (all rows) | undetermined (all rows) |
+| shield_duration_full_turns | 869 | 417 | 592 | revive (all rows) | undetermined (all rows) |
+
+#### What the same-row patterns add
+
+- The three rare proc fields are present on the same 279,085 passive rows. poisoner_instinct_chance is positive on 208,914 rows and zero on 70,171. power23_proc_bonus is positive on 248,891 rows and zero on 30,194. power23_hunter_proc_bonus is positive on 179,890 rows and zero on 99,195. Their same-row co-occurrence with tick_damage_preview and tick_max_hp_rate is exact for this cohort; the preview and rate fields are positive on all 279,085 rows. This supports investigating a shared passive-formula context, but does not establish that any named proc causes a tick, that the values represent trigger probabilities, or that they feed the Engine's status-tick functions.
+- raw_tick_damage is a different event shape: 525,422 status rows, no actor/target keys in those same rows. turns_left is also a status-row field with no actor/target keys. Therefore the passive rows containing tick preview/rate and the status rows containing raw tick damage are not joined by the current evidence. Do not collapse them into one tick event, infer a recipient, or derive damage parity.
+- poison_healing_reduction_active occurs on all 79,944 Heal rows. Its numeric source state is positive on 25,857 and zero on 54,087. No actor/target relation is available in those rows, so this does not yet identify the healed recipient or prove the maintained 0.5 multiplier is the value represented by the flag.
+- target_poisoned_before_exchange occurs on every attack row in this logs cohort. The actor/target sides are opposing on 932,076 rows and same-side on 497. This is a useful attack-context signature, not proof that the serialized flag is a source-owned Poison ledger or that it identifies the Engine target object.
+- free_token_proc and free_token_chance co-occur on exactly 1,020,953 rows, but their source types and values remain distinct: boolean false for the former and numeric zero for the latter on every such row. This records serializer output for this cohort; it does not establish that free-token mechanics are disabled or never trigger.
+- shield_duration_full_turns appears on 869 Revive rows, while ready_owner_turn appears on 21,870 other_kind rows. duration_full_turns is mostly passive (575,576 / 605,013); duration_turns appears only on passive rows in this cohort (18,141). These event-kind associations still do not identify the status, applier, owner, recipient, start phase or expiry clock.
+
+#### Disposition and next evidence
+
+All of these remain HISTORICAL_COHORT_ONLY or HISTORICAL_SOURCE_TRANSCRIPTION_ONLY for the stated log family, not CORROBORATED_SUPPORTED rules. Same-row event kind and key cardinality are not chronology; the input does not establish a source build, mode, authenticated viewer, actor ownership or a causal transition. No Engine provider, rider trigger, target legality or expiry rule is promoted by this receipt.
+
+The next research slice should narrow the passive/status schema signatures and inspect whether any already-pinned nested event context contains same-event actor/target/skill keys for these fields, retaining only type/shape and privacy-safe cardinalities. In particular:
+1. determine whether passive proc/tick-preview signatures carry any explicit skill/effect identity and how often those fields are present on the same row;
+2. determine whether status raw_tick_damage records have any other source-owned recipient/applier fields, beyond the currently absent actor/target keys;
+3. retain the Heal and attack event joins by same-row identity, not by adjacent stored-row position;
+4. keep application→applier death→recipient next turn/action→effect state and skill-token debit/refund/free-proc/turn/death persistence unresolved until a permitted same-match sequence actually joins those transitions.
+
+Do not rescan or reconvert unchanged Parquet input. Reuse the pinned artifact and preserve the aggregate-only receipt.
+
 ## 10. Current disposition
 
 - **Match-start tokens:** owner-reported 40/40; separate R557.3 baseline validated at exact head, but the evidence remains bounded to match start.
