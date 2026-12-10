@@ -77,7 +77,18 @@ assert.equal(complete.coverage.actionSetCompleteness, 'complete');
 assert.equal(complete.coverage.unresolvedSkills.length, 0);
 assert.equal(complete.coverage.unresolvedNativeActions.length, 0);
 assert.equal(complete.actions.length, 1);
+assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
+const repeatedComplete = completeProvider(completeRoot.roster, 'ally-paladin', {
+  scenarioId: completeRoot.binding.scenarioId,
+  phase: 'counterfactual_root_preflight'
+});
+assert.deepEqual(
+  repeatedComplete.actions.map(action => action.actionId),
+  complete.actions.map(action => action.actionId),
+  'R550 action identities must be deterministic for the exact same root receipt and R514 signature'
+);
+assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
 assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
 assert.deepEqual(complete.coverage.excludedUnits.map(row => row.unitId), ['ally-paladin']);
 assert.equal(complete.coverage.trainingEligible, false);
@@ -119,6 +130,8 @@ assert.equal(partial.coverage.excludedSkills.every(row =>
   typeof row.reason === 'string' && row.reason.length > 0
   && typeof row.evidence === 'string' && row.evidence.length > 0), true);
 assert.equal(partial.actions.length, 1);
+assert.match(partial.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
+assert.equal(new Set(partial.actions.map(action => action.actionId)).size, partial.actions.length);
 assert.equal(partial.actions.some(row => row.skill.name === 'Slash'), false);
 assert.equal(partial.coverage.trainingEligible, false);
 assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
