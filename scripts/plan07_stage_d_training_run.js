@@ -486,6 +486,8 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
       || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
       || comment.html_url !== approval.evidenceUrl
       || comment.user?.login !== approval.reviewerLogin
+      || !isIndependentTrainingLockReviewer(comment.user?.login)
+      || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
       || !uniqueFieldEquals('Decision', 'APPROVED')
       || !uniqueFieldEquals('Scope', 'training_only_development')
       || !uniqueFieldEquals('Reviewed Identity SHA-256', expected.identitySha256)
