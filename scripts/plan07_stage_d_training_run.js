@@ -481,7 +481,9 @@ function validateTrainingApprovalComment(approval, expected, comment) {
   };
   for (const [field, expectedValue] of Object.entries(requiredFields)) {
     const values = approvalFieldValues(comment.body, field);
-    if (values.length !== 1 || values[0] !== expectedValue) {
+    if (typeof expectedValue !== 'string' || !/^[a-f0-9]{64}$/.test(
+      field === 'IDENTITY_SHA256' || field === 'PROTOCOL_SHA256' ? expectedValue : 'a'.repeat(64)
+    ) || values.length !== 1 || values[0] !== expectedValue) {
       reject('Gate 0 approval comment is missing one exact ' + field + ' field');
     }
   }
@@ -544,7 +546,7 @@ function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_
   }
   const approvalComment = fetchTrainingApprovalComment(approval.evidenceUrl);
   validateTrainingApprovalComment(approval, expected, approvalComment);
-    const normalizedLock = { ...lock };
+  const normalizedLock = { ...lock };
   for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
   const normalizedExpected = { ...expected };
   for (const key of ['status', 'executionAuthorized', 'lockSha256']) delete normalizedExpected[key];
