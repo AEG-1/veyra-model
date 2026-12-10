@@ -38,10 +38,7 @@ const IDENTITY_INPUT_SELECTOR = 'input[type="email"], input[name="email"], input
 const PASSWORD_INPUT_SELECTOR = 'input[type="password"]';
 const SUBMIT_CONTROL_SELECTOR = 'button[type="submit"], input[type="submit"]';
 const MAX_REDIRECT_HOPS = 5;
-const AUTH_STOP_DOCUMENT = '<!doctype html><html><head></head><body></body></html>';
-const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:^|\/)(?:submit|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:\/|\.php(?:$|[?#])|$)/i;
-const MUTATION_TERM = /(?:^|[._-])(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:$|[._-])/i;
 const MUTATING_QUERY_KEY = /^(?:action|operation|do|cmd|command|submit|execute|perform|start|leave|cancel|toggle|purchase|buy|equip|upgrade|delete|claim|accept|decline|join|invite|auto_?play|queue)$/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
@@ -79,10 +76,6 @@ export function canonicalPath(input) {
   }
 }
 
-function hasMutationMarker(value) {
-  return MUTATION_TERM.test(String(value || '').replace(/\+/g, ' '));
-}
-
 function isCloudflareChallengePath(pathname) {
   return String(pathname || '').toLowerCase().startsWith(CLOUDFLARE_CHALLENGE_PATH_PREFIX);
 }
@@ -111,7 +104,6 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
     // verb (e.g. mode=join or skill=attack). Only operation-shaped parameters
     // are treated as a mutation marker.
     if (MUTATING_QUERY_KEY.test(key.toLowerCase())) return true;
-    if (/^(?:action|operation|do|cmd|command)$/i.test(key) && hasMutationMarker(value)) return true;
   }
 
   if (pathname === ACTION_PATH) return true;
@@ -941,7 +933,7 @@ export function summarizeJsonShape(value) {
   visit(value, '$', 6);
   return [...paths];
 }
-const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|ip|username|accountid|userid|playerid|memberid|ownerid|actorid|recipientid|turnuserid|matchid|avatar|message|chat|comment|biography|description|profileurl|signature)/i;
+const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|ip|username|accountid|avatar|message|chat|comment|biography|description|profileurl|signature)/i;
 const SAFE_GAMEPLAY_ENUM_KEYS = new Set([
   'side', 'team', 'class', 'kind', 'type', 'status', 'skill', 'skillname',
   'action', 'actionname', 'effect', 'effectname', 'targettype', 'resource',
@@ -956,7 +948,14 @@ function isSensitiveGameField(key, parents) {
   const normalized = normalizedFieldKey(key);
   if (SENSITIVE_GAMEPLAY_KEY.test(normalized)) return true;
   if (/id$/.test(normalized)) {
-    return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities)$/.test(normalizedFieldKey(parent)));
+    const gameIdentityContexts = new Set([
+      'me', 'viewer', 'player', 'players', 'roster', 'member', 'members',
+      'match', 'turn', 'target', 'targets', 'skill', 'skills', 'action',
+      'actions', 'effect', 'effects', 'item', 'items', 'ability',
+      'abilities', 'character', 'characters', 'party', 'team', 'teams',
+      'opponents', 'allies'
+    ]);
+    return !parents.some(parent => gameIdentityContexts.has(normalizedFieldKey(parent)));
   }
   if (normalized === 'name') {
     return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities|class|classes|status|statuses)$/.test(normalizedFieldKey(parent)));
@@ -1092,7 +1091,6 @@ export function installReadOnlyPageTransportGuards() {
 
   // These browser APIs can create network paths that Playwright's HTTP request
   // routing cannot reliably mediate (notably WebTransport and WebRTC/ICE).
-  // Workers are disabled too, so page code cannot move those APIs off-thread.
   // Keep transports that can bypass Playwright's HTTP routing disabled.
   // Workers, SharedWorkers and EventSource remain available because their
   // ordinary HTTP traffic is still intercepted by the context route.
@@ -3033,7 +3031,8 @@ async function runCapture() {
         webSocketConnectionsBlocked,
         challengePlatformRequestsAllowed,
         challengeResourcesAllowed,
-        pageNonHttpTransportApisDisabled: true,
+        webTransportAndWebRtcDisabled: true,
+        eventSourceAndWorkersAvailable: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
         redirectsInspected: requestTrace.redirectsInspected,
         redirectsDenied: requestTrace.redirectsDenied,
@@ -3430,8 +3429,6 @@ async function runCapture() {
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
       crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
       webSocketConnectionsBlocked,
-      challengePlatformRequestsAllowed: requestTrace.challengePlatformRequestsAllowed,
-      challengeResourcesAllowed: requestTrace.challengeResourcesAllowed,
       challengePlatformRequestsAllowed: requestTrace.challengePlatformRequestsAllowed,
       challengeResourcesAllowed: requestTrace.challengeResourcesAllowed,
       pageNonHttpTransportApisDisabled: true,
