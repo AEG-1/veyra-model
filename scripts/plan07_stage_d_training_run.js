@@ -433,7 +433,69 @@ function isIndependentTrainingLockReviewer(login) {
     && !NON_INDEPENDENT_REVIEWER_LOGINS.has(login.toLowerCase());
 }
 
-function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+async function verifyTrainingRunApprovalEvidence(approval, expected, {
+  fetchImpl = globalThis.fetch,
+  githubToken = process.env.GITHUB_TOKEN
+} = {}) {
+  const urlMatch = typeof approval?.evidenceUrl === 'string'
+    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\d+)$/)
+    : null;
+  const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
+  if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
+      || typeof githubToken !== 'string' || !githubToken
+      || typeof fetchImpl !== 'function') {
+    fail('independent Gate 0 approval cannot be verified without an exact #488 comment ID and read-only GitHub token',
+      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+  }
+  let response;
+  let comment;
+  try {
+    response = await fetchImpl('https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + githubToken,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+    if (!response || response.ok !== true || typeof response.json !== 'function') {
+      fail('GitHub did not return the referenced #488 approval comment',
+        'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+    }
+    comment = await response.json();
+  } catch (error) {
+    if (error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED') throw error;
+    fail('the referenced #488 approval comment could not be read from GitHub',
+      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+  }
+  const body = typeof comment?.body === 'string' ? comment.body : '';
+  const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
+  const approvedAt = typeof approval?.approvedAt === 'string' ? Date.parse(approval.approvedAt) : NaN;
+  const identityDigestNamed = /(?:\bidentity(?:Sha256)?\b|\breviewedIdentitySha256\b)/i.test(body)
+    && body.includes(expected.identitySha256);
+  const protocolDigest = expected.protocolIdentity?.stageDProtocolSha256;
+  const protocolDigestNamed = /(?:\bprotocol(?:Sha256)?\b|\bstageDProtocolSha256\b|\breviewedProtocolSha256\b)/i.test(body)
+    && typeof protocolDigest === 'string' && body.includes(protocolDigest);
+  if (!comment || comment.id !== commentId
+      || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
+      || comment.html_url !== approval.evidenceUrl
+      || comment.user?.login !== approval.reviewerLogin
+      || !/\bAPPROVED\b/.test(body)
+      || !body.includes('training_only_development')
+      || !identityDigestNamed || !protocolDigestNamed
+      || !Number.isFinite(createdAt) || !Number.isFinite(approvedAt) || createdAt !== approvedAt) {
+    fail('the referenced #488 comment does not prove an independent approval of the exact training-only protocol and identity',
+      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+  }
+  return Object.freeze({
+    commentId,
+    reviewerLogin: comment.user.login,
+    approvedAt: comment.created_at,
+    evidenceUrl: comment.html_url
+  });
+}
+
+async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH, verificationOptions = {}) {
   if (!fs.existsSync(lockPath)) {
     fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
   }
@@ -462,6 +524,7 @@ function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_
     fail('training-run lock lacks independent #488 approval bound to this exact protocol and identity',
       'STAGE_D_LOCK_APPROVAL_MISSING');
   }
+  await verifyTrainingRunApprovalEvidence(approval, expected, verificationOptions);
   const normalizedLock = { ...lock };
   for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
   const normalizedExpected = { ...expected };
@@ -930,8 +993,8 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
   };
 }
 /** Production preparation is always behind the independently approved #488 lock. */
-function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
-  validateTrainingRunLock(api);
+async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH, verificationOptions = {}) {
+  await validateTrainingRunLock(api, lockPath, verificationOptions);
   return prepareTrainingRunInputsInternal(api);
 }
 
@@ -1198,10 +1261,10 @@ function parseArgs(argv) {
   }
   return options;
 }
-function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
+async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   // The frozen identity is checked before any R557 root or R273 match is created.
   // Execution budgets come only from the approved lock; CLI overrides are not accepted.
-  const trainingLock = validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
+  const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH, rawOptions.approvalVerification || {});
   const options = {
     maxPlies: trainingLock.budgets.selfPlay.maxPlies,
     maxPairs: trainingLock.budgets.selfPlay.maxPairs,
@@ -1277,10 +1340,10 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
 function LearningDigest(Stack, value) {
   return Stack.Learning.digest(value);
 }
-function main(argv = process.argv.slice(2)) {
+async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.checkLock) {
-    const lock = validateTrainingRunLock(require(BUNDLE_PATH));
+    const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
     process.stdout.write(JSON.stringify({
       status: lock.status,
       schema: lock.schema,
@@ -1297,7 +1360,7 @@ function main(argv = process.argv.slice(2)) {
     process.stdout.write(JSON.stringify({ status: lock.status, schema: lock.schema, lockSha256: lock.lockSha256, output: options.writeLock }) + '\n');
     return 0;
   }
-  const receipt = runTrainingRun(require(BUNDLE_PATH), options);
+  const receipt = await runTrainingRun(require(BUNDLE_PATH), options);
   const counts = {
     cells: receipt.cells.length,
     trainingRoots: receipt.source.rootCount,
@@ -1316,15 +1379,15 @@ function main(argv = process.argv.slice(2)) {
   return 0;
 }
 if (require.main === module) {
-  try {
-    process.exitCode = main();
-  } catch (error) {
+  main().then(code => {
+    process.exitCode = code;
+  }).catch(error => {
     process.stderr.write(JSON.stringify({
       code: safeCode(error),
       message: String(error?.message || error).slice(0, 500)
-    }) + '\n');
+    }) + '\\n');
     process.exitCode = 1;
-  }
+  });
 }
 module.exports = Object.freeze({
   ACTION_FEATURE_SCHEMA,
@@ -1334,6 +1397,7 @@ module.exports = Object.freeze({
   makeActionOracleOpponentPolicy,
   createTrainingRunLock,
   isIndependentTrainingLockReviewer,
+  verifyTrainingRunApprovalEvidence,
   validateTrainingRunLock,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
