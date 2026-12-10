@@ -1,0 +1,54 @@
+name: VEYRA Plan 07 Stage D training-root development
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/build-headless-runtime.js
+      - src/entry/headless_automator_entry.js
+      - training/pipeline/**
+      - training/wpr/**
+      - training/opponents/**
+      - data/plan07_simulator_root_seed_manifest_r557_v2.json
+      - data/skill_book.json
+      - data/skill_riders.json
+      - data/nonultimate_*readiness_rules*.json
+      - src/core/**
+      - src/strategy/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/plan07-stage-d-training.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  training-root-development:
+    name: R557 v2 training roots → R273 self-play → R369 initial fits
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Verify registered source and deterministic headless build
+        run: npm run build:verify
+      - name: Run the training partition only
+        run: |
+          mkdir -p training/generated-training-data
+          node scripts/plan07_stage_d_training_run.js \
+            --output training/generated-training-data/plan07-r557-v2-training-run.json
+      - name: Upload immutable training development receipt and model artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v2-training-\${{ github.sha }}
+          path: training/generated-training-data/plan07-r557-v2-training-run.json
+          if-no-files-found: ignore
+          retention-days: 90
