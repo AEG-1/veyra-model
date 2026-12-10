@@ -31,6 +31,7 @@ Before invoking a GitHub/Actions operation, inspect the tools actually exposed i
 - When work lands, update #492 once with the changed ownership/state and next actionable item. Refresh `work/STATUS.md` only at a genuine milestone; keep it short and link to the canonical threads.
 
 - Do not create a parallel dispatch queue. If #492 ever needs replacement, migrate its contents and links as one coordinated change, update this instruction and the Plan reference, and leave exactly one canonical live queue.
+- **Context rollover:** At 100 comments on an active work issue—or earlier when it mixes deliverables or its current state is hard to recover—assess whether a clean continuation is warranted. If so, migrate only active work into one canonical issue: objective/acceptance, owner, branch and exact head, artifact/source identities, completed versus open work, decisions, blockers/dependencies, next action and explicit out-of-scope boundaries. Update the dispatch and relevant file links, then close the old discussion with a pointer only after verifying the new issue. Treat 100 comments as a review trigger, not an issue-creation quota. Never close an issue whose ID/state is consumed by a workflow, release gate or other external control; migrate its technical discussion while preserving that record.
 
 ## Roles and collaboration
 
