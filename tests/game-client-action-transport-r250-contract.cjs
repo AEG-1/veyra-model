@@ -432,6 +432,70 @@ async function main() {
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
 
+  // The ledger is the final retry guard as well as an adapter consumer.
+  // Malformed caller turn/cursor primitives must not be coerced into proof.
+  for (const invalidLedgerTurn of [true, false, null, undefined, '', '5', 5.5, -1, [], {}, NaN, Infinity]) {
+    const invalidTurnLedger = R459.createSubmissionLedgerR459();
+    invalidTurnLedger.markUnknown('7001', 4, '12');
+    const validEvidence = {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: responseBatchEvidence.cursor
+    };
+    assert.throws(
+      () => invalidTurnLedger.blockStatus('7001', invalidLedgerTurn, validEvidence),
+      error => error?.code === 'R459_RECONCILIATION_INPUT_INVALID',
+      `R459 blockStatus rejects malformed turn: ${String(invalidLedgerTurn)}`
+    );
+    assert.throws(
+      () => invalidTurnLedger.reconcileFreshState('7001', invalidLedgerTurn, validEvidence),
+      error => error?.code === 'R459_RECONCILIATION_INPUT_INVALID',
+      `R459 reconcileFreshState rejects malformed turn: ${String(invalidLedgerTurn)}`
+    );
+  }
+
+  for (const invalidEvidenceCursor of [true, false, null, undefined, '', '12', 12.5, -1, [], {}, NaN, Infinity]) {
+    const invalidCursorLedger = R459.createSubmissionLedgerR459();
+    invalidCursorLedger.markUnknown('7001', 4, '12');
+    const malformedEvidence = {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: { ...responseBatchEvidence.cursor, sinceLogId: invalidEvidenceCursor }
+    };
+    assert.equal(
+      invalidCursorLedger.blockStatus('7001', 5, malformedEvidence),
+      'reconciliation_blocked',
+      `R459 evidence requires a numeric cursor: ${String(invalidEvidenceCursor)}`
+    );
+  }
+
+  const coercedMatchEvidenceLedger = R459.createSubmissionLedgerR459();
+  coercedMatchEvidenceLedger.markUnknown('7001', 4, '12');
+  assert.equal(coercedMatchEvidenceLedger.blockStatus('7001', 5, {
+    matchId: 7001,
+    turnNo: 5,
+    cursor: responseBatchEvidence.cursor
+  }), 'reconciliation_blocked', 'R459 evidence must carry the normalized match ID string');
+
+  for (const invalidRecordedCursor of [true, false, null, undefined, '', ' ', '012', '12x', 12.5, -1, [], {}, NaN, Infinity]) {
+    const missingOriginalCursorLedger = R459.createSubmissionLedgerR459();
+    missingOriginalCursorLedger.markUnknown('7001', 4, invalidRecordedCursor);
+    assert.equal(missingOriginalCursorLedger.blockStatus('7001', 5, {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: { ...responseBatchEvidence.cursor, sinceLogId: 0 }
+    }), 'reconciliation_blocked',
+    `R459 cannot reconcile when the original request cursor is malformed: ${String(invalidRecordedCursor)}`);
+  }
+
+  const canonicalRequestCursorLedger = R459.createSubmissionLedgerR459();
+  canonicalRequestCursorLedger.markUnknown('7001', 4, '12');
+  assert.equal(canonicalRequestCursorLedger.blockStatus('7001', 5, {
+    matchId: '7001',
+    turnNo: 5,
+    cursor: responseBatchEvidence.cursor
+  }), null, 'the canonical numeric request-cursor string is retained as the exact original cursor');
+
   const cursorOnlyLedger = R459.createSubmissionLedgerR459();
   cursorOnlyLedger.markUnknown('7001', 4, 12);
   assert.equal(cursorOnlyLedger.blockStatus('7001', 5, {
