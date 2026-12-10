@@ -469,6 +469,30 @@ async function main() {
     );
   }
 
+  // The evidence-side turn is a separate untrusted field at the
+  // ledger boundary. It must be an exact JSON-number safe integer and must
+  // equal currentTurnNo; no caller/coercion convention may turn an invalid
+  // source value into evidence that clears the pending outcome.
+  for (const invalidEvidenceTurn of [true, false, null, undefined, '', '5', 5.5, -1, [], {}, NaN, Infinity]) {
+    const invalidEvidenceTurnLedger = R459.createSubmissionLedgerR459();
+    invalidEvidenceTurnLedger.markUnknown('7001', 4, '12');
+    const malformedEvidence = {
+      matchId: '7001',
+      turnNo: invalidEvidenceTurn,
+      cursor: responseBatchEvidence.cursor
+    };
+    assert.equal(
+      invalidEvidenceTurnLedger.blockStatus('7001', 5, malformedEvidence),
+      'reconciliation_blocked',
+      `R459 evidence turn must be an exact numeric response value: ${String(invalidEvidenceTurn)}`
+    );
+    assert.equal(
+      invalidEvidenceTurnLedger.reconcileFreshState('7001', 5, malformedEvidence).reconciliationBlocked,
+      true,
+      `R459 direct reconciliation rejects malformed evidence turn: ${String(invalidEvidenceTurn)}`
+    );
+  }
+
   const coercedMatchEvidenceLedger = R459.createSubmissionLedgerR459();
   coercedMatchEvidenceLedger.markUnknown('7001', 4, '12');
   assert.equal(coercedMatchEvidenceLedger.blockStatus('7001', 5, {
