@@ -196,8 +196,9 @@ assert.equal(lowGlobal.deadSecondary.hp, 0, 'a dead enemy is excluded');
 const highGlobal = resolve({ globalDamageMultiplier: 0.85 });
 const highSplash = splashEvents(highGlobal.result);
 assert.equal(highSplash.length, lowSplash.length);
-for (const event of highSplash) {
-  assert.equal(event.input, splashById.get(String(event.targetId)).input);
+for (let index = 0; index < highSplash.length; index += 1) {
+  assert.equal(highSplash[index].input, lowSplash[index].input,
+    'global damage changes the primary lane, not the pre-global Astral splash input');
 }
 assert.notEqual(
   highGlobal.result.damage.targetPostCrit,
