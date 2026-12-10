@@ -44,4 +44,5 @@ Character actions are limited to the authenticated account's own fresh turn. Tea
 - [Current consumer-backed cleanup review](docs/REPOSITORY_CLEANUP_REVIEW.md)
 - [CI, test groups and reproducible builds](docs/CI_AND_TESTS.md)
 - [Engine and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
+- [Read-only shadow userscript install, update and rollback](docs/SHADOW_USERSCRIPT_INSTALL.md)
 - [Current Engine manifest](work/CURRENT_ENGINE.json)
