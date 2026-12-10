@@ -123,6 +123,66 @@ function makeCatalogInventoryExclusion(name, disposition) {
   };
 }
 
+function adaptR501ActionForR173(action, {
+  decisionStateSha256, scenarioId, initialStateCluster, seed, mode, actorId
+} = {}) {
+  if (!isRecord(action) || !isRecord(action.skill)) {
+    fail('R501 candidate must include its canonical skill descriptor', 'R550_ACTION_SKILL_DESCRIPTOR_MISSING');
+  }
+  const skillName = actionSkillName(action);
+  const skillCost = action.skill.cost;
+  if (!Number.isSafeInteger(skillCost) || skillCost < 0) {
+    fail('R501 candidate must expose the canonical nonnegative skill token cost',
+      'R550_ACTION_SKILL_COST_MISSING');
+  }
+  const candidate = structuredClone(action);
+  // R173 forbids a token ledger on zero-cost skills. R501 currently emits a
+  // zero-cost ledger envelope for some native actions; that ledger is not an
+  // execution transition and must not cross the R550 -> R173 boundary.
+  if (skillCost === 0) {
+    delete candidate.tokenTransition;
+    delete candidate.tokenTransitionEvidence;
+  }
+  const executionIdentity = structuredClone(candidate);
+  delete executionIdentity.actionId;
+  delete executionIdentity.legalityEvidence;
+  delete executionIdentity.tokenTransitionEvidence;
+  executionIdentity.skill = skillName;
+  const actionId = 'r550:' + runner.hashJson({
+    decisionStateSha256,
+    rootIdentity: {
+      scenarioId,
+      initialStateCluster,
+      seed,
+      mode,
+      actorId
+    },
+    executionIdentity
+  });
+  const projected = { ...candidate, actionId };
+  if (skillCost > 0) {
+    if (!candidate.tokenTransition || candidate.tokenTransition.cost !== skillCost) {
+      fail('positive-cost R501 action must preserve its exact token-transition ledger',
+        'R550_ACTION_TOKEN_LEDGER_MISSING');
+    }
+    const evidence = candidate.legalityEvidence?.tokenTransition;
+    if (typeof evidence !== 'string' || !evidence.trim()) {
+      fail('positive-cost R501 action is missing its validated token-transition evidence',
+        'R550_ACTION_TOKEN_EVIDENCE_MISSING');
+    }
+    projected.tokenTransitionEvidence = evidence;
+  }
+  if (candidate.resourceTransition != null) {
+    const evidence = candidate.legalityEvidence?.resourceTransition;
+    if (typeof evidence !== 'string' || !evidence.trim()) {
+      fail('R501 action with a resource ledger is missing its validated resource-transition evidence',
+        'R550_ACTION_RESOURCE_EVIDENCE_MISSING');
+    }
+    projected.resourceTransitionEvidence = evidence;
+  }
+  return projected;
+}
+
 function createR173LegalActionSetFromR514({
   runtimeApi,
   roster,
@@ -428,45 +488,14 @@ function createR173LegalActionSetFromR514({
   // execution identity; state/actor binding prevents reuse across decisions.
   const candidateActions = receipt.legalActions
     .filter(action => promotedNames.has(actionSkillName(action)))
-    .map(action => {
-      const candidate = structuredClone(action);
-      const executionIdentity = structuredClone(candidate);
-      delete executionIdentity.actionId;
-      delete executionIdentity.legalityEvidence;
-      delete executionIdentity.tokenTransitionEvidence;
-      executionIdentity.skill = actionSkillName(candidate);
-      const actionId = 'r550:' + runner.hashJson({
-        decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
-        rootIdentity: {
-          scenarioId: receipt.rootIdentity.scenarioId,
-          initialStateCluster: receipt.rootIdentity.initialStateCluster,
-          seed: receipt.rootIdentity.seed,
-          mode: receipt.rootIdentity.mode,
-          actorId: actorKey
-        },
-        executionIdentity
-      });
-      const projected = { ...candidate, actionId };
-      if (candidate.tokenTransition && Number(candidate.tokenTransition.cost) > 0) {
-        const evidence = candidate.legalityEvidence?.tokenTransition;
-        if (typeof evidence !== 'string' || !evidence.trim()) {
-          fail('positive-cost R501 action is missing its validated token-transition evidence',
-            'R550_ACTION_TOKEN_EVIDENCE_MISSING');
-        }
-        // R173 has a dedicated field for the existing R501 envelope evidence.
-        // This is a pass-through of that exact source string, not a new rule.
-        projected.tokenTransitionEvidence = evidence;
-      }
-      if (candidate.resourceTransition != null) {
-        const evidence = candidate.legalityEvidence?.resourceTransition;
-        if (typeof evidence !== 'string' || !evidence.trim()) {
-          fail('R501 action with a resource ledger is missing its validated resource-transition evidence',
-            'R550_ACTION_RESOURCE_EVIDENCE_MISSING');
-        }
-        projected.resourceTransitionEvidence = evidence;
-      }
-      return projected;
-    });
+    .map(action => adaptR501ActionForR173(action, {
+      decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+      scenarioId: receipt.rootIdentity.scenarioId,
+      initialStateCluster: receipt.rootIdentity.initialStateCluster,
+      seed: receipt.rootIdentity.seed,
+      mode: receipt.rootIdentity.mode,
+      actorId: actorKey
+    }));
   const actionIds = candidateActions.map(action => action.actionId);
   if (new Set(actionIds).size !== actionIds.length) {
     fail('R550 generated duplicate decision-bound action IDs', 'R550_ACTION_ID_COLLISION');
@@ -595,6 +624,7 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
 }
 
 module.exports = Object.freeze({
+  adaptR501ActionForR173,
   createR173LegalActionSetFromR514,
   createR173LegalActionsProvider,
   hashOfflineSelfPlayValueR500

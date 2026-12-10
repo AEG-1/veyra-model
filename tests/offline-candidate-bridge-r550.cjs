@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const {
   createR173LegalActionsProvider,
+  adaptR501ActionForR173,
   createR173LegalActionSetFromR514,
   hashOfflineSelfPlayValueR500
 } = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
@@ -11,6 +12,34 @@ const {
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const runner = api.strategicCounterfactualRunnerResearch173;
 assert.equal(typeof api.effects.makeCombatant, 'function');
+const zeroCostCandidate = {
+  skill: { name: 'Slash', kind: 'atk', cost: 0 },
+  actorId: 'ally-paladin',
+  tokenTransition: {
+    cost: 0, gain: 0, max: 100,
+    costPhase: 'before_action', gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  },
+  tokenTransitionEvidence: 'must not cross the R173 boundary',
+  legalityEvidence: { tokenTransition: 'R501 source receipt evidence' }
+};
+const adaptedZeroCost = adaptR501ActionForR173(zeroCostCandidate, {
+  decisionStateSha256: 'a'.repeat(64),
+  scenarioId: 'r550-zero-cost-contract',
+  initialStateCluster: 'r550-zero-cost-cluster',
+  seed: 55000,
+  mode: '5v5',
+  actorId: 'ally-paladin'
+});
+assert.equal(adaptedZeroCost.skill.name, 'Slash');
+assert.equal(adaptedZeroCost.tokenTransition, undefined,
+  'R173 zero-cost actions must not carry an R501 zero-cost token ledger');
+assert.equal(adaptedZeroCost.tokenTransitionEvidence, undefined,
+  'R173 zero-cost actions must not carry token-transition evidence');
+assert.equal(zeroCostCandidate.tokenTransition.cost, 0,
+  'the adapter must not mutate the signed R501 source candidate');
+assert.match(adaptedZeroCost.actionId, /^r550:[a-f0-9]{64}$/);
+
 assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
 assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
 assert.equal(typeof runner.hashJson, 'function');
