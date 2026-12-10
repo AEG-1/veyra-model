@@ -229,6 +229,15 @@ export async function inspectSignInFormStructure(page) {
     }[normalized] || (normalized === '' ? 'MISSING' : 'OTHER');
     inputTypeCategories[category] += 1;
   }
+  const csrfFieldNames = [];
+  const hiddenInputs = page.locator('input[type="hidden"][name]');
+  const hiddenInputCount = await hiddenInputs.count();
+  for (let index = 0; index < hiddenInputCount; index += 1) {
+    const name = await hiddenInputs.nth(index).getAttribute('name');
+    if (typeof name === 'string' && /csrf|token|nonce|verify|authenticity|challenge/i.test(name)) {
+      csrfFieldNames.push(name.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80));
+    }
+  }
   const genericElementCounts = {
     buttons: await page.locator('button').count(),
     links: await page.locator('a').count(),
@@ -296,6 +305,8 @@ export async function inspectSignInFormStructure(page) {
     perceptiblyVisibleForms,
     inputCount,
     inputTypeCategories,
+    csrfFieldNames: [...new Set(csrfFieldNames)].sort(),
+    csrfFieldCount: csrfFieldNames.length,
     genericElementCounts,
     formsWithPasswordInputs,
     perceptiblyVisiblePasswordForms,
