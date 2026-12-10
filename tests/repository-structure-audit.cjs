@@ -176,7 +176,7 @@ assert.ok(pipePathMarkdown.includes('tests/path\\|with-pipe.cjs'));
 assert.match(markdown, /Tracked-file inventory and static consumers/);
 assert.match(markdown, /Authority scope/);
 assert.match(markdown, /Build targets/);
-assert.ok(markdown.includes('| package.json | repository_root_configuration_or_instruction |'));
+assert.ok(markdown.includes('| package.json | package_configuration | build_configuration | repository_root_configuration_or_instruction |'));
 assert.match(markdown, /Candidate review list \(not deletion recommendations\)/);
 assert.match(markdown, /Versioned filenames and low inbound reference counts are not historical\/archive evidence/);
 

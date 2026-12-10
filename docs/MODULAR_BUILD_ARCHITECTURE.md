@@ -1,4 +1,6 @@
-# Modular Engine and client-build architecture\n\nSee [Repository layout and naming convention](REPOSITORY_LAYOUT.md) for the broader source/docs/data/test taxonomy and the current consumer-audit procedure.
+# Modular Engine and client-build architecture
+
+See [Repository layout and naming convention](REPOSITORY_LAYOUT.md) for the broader source/docs/data/test taxonomy and the current consumer-audit procedure.
 
 This document inventories the existing repository build outputs. The approved product is an installable browser userscript backed by the maintained modular Engine; the headless runtime remains a research/evaluation tool.
 

@@ -36,4 +36,4 @@ This is the target taxonomy for new work and future consolidation. It describes 
 
 ## Safe consolidation procedure
 
-Before a rename, move or deletion, refresh `npm run audit:structure -- --json`, inspect the module registry and all direct/inbound static references, classify any shell/dynamic/external use as unknown until checked, update references and source manifests in the same PR, and run the exact build/test groups that consume the path. A path with no detected static reference is a review candidate, not a deletion decision.
+Before a rename, move or deletion, refresh `npm run audit:structure:json`, inspect the module registry and all direct/inbound static references, classify any shell/dynamic/external use as unknown until checked, update references and source manifests in the same PR, and run the exact build/test groups that consume the path. A path with no detected static reference is a review candidate, not a deletion decision.
