@@ -7,7 +7,41 @@ function aegisRecipientSetKey(ids) {
   return (ids || []).map(String).sort().join('|');
 }
 
+function requireExplicitAegisProtectionLedger(unit) {
+  const descriptor = Object.getOwnPropertyDescriptor(unit, 'aegisProtections');
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || !Array.isArray(descriptor.value)) {
+    const error = new TypeError(
+      `${unit.id == null ? 'recipient' : unit.id}.aegisProtections must be an own array`
+    );
+    error.code = 'STRATEGY_AEGIS_STATE_INVALID';
+    error.recipientId = unit.id == null ? null : String(unit.id);
+    throw error;
+  }
+  return validateAegisProtectionState(unit);
+}
+
 function listAegisRecipientSets(roster, actor) {
+  if (!Array.isArray(roster)) throw new TypeError('Aegis recipient enumeration requires a roster array');
+  if (!actor || typeof actor !== 'object' || Array.isArray(actor) || actor.id == null || actor.side == null) {
+    throw new TypeError('Aegis recipient enumeration requires an explicit actor record');
+  }
+
+  // An empty Aegis ledger is meaningful only when the roster source actually
+  // supplied it. Effects.makeCombatant() supplies an own [] for trusted
+  // simulator-created units; other callers must also supply an own data-array.
+  // Do not let a missing, inherited, accessor-backed or null ledger masquerade
+  // as "no active protection" during candidate enumeration.
+  for (const unit of roster) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      const error = new TypeError('Aegis roster entries must be combatant records');
+      error.code = 'STRATEGY_AEGIS_STATE_INVALID';
+      throw error;
+    }
+    if (unit.slotVacant === true) continue;
+    requireExplicitAegisProtectionLedger(unit);
+  }
+
   const candidates = roster.filter(unit => unit && unit.slotVacant !== true
     && String(unit.side) === String(actor.side)
     && String(unit.id) !== String(actor.id)
