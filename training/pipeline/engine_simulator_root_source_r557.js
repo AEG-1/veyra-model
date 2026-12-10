@@ -6,6 +6,7 @@ let counterfactualModule = null;
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const SeedManifest = __require("data/plan07_simulator_root_seed_manifest_r557.json");
 const SeedManifestV2 = __require("data/plan07_simulator_root_seed_manifest_r557_v2.json");
+const SeedManifestV3 = __require("data/plan07_simulator_root_seed_manifest_r557_v3.json");
 
 const SOURCE_ROOT_RECEIPT_SCHEMA = 'veyra.plan07.simulator_source_root_receipt.r557.v1';
 const POPULATION_ROOT_RECEIPT_SCHEMA = 'veyra.plan07.simulator_population_root_receipt.r557.v1';
@@ -44,17 +45,33 @@ const ROOT_GENERATOR_CONFIG_V2 = Object.freeze({
   splitProtocol: 'frozen_root_cluster_partition_v2'
 });
 const ROOT_GENERATOR_CONFIG_V2_SHA256 = Learning.digest(ROOT_GENERATOR_CONFIG_V2);
+const ROOT_GENERATOR_VERSION_V3 = 'r557.3';
+const ROOT_GENERATOR_CONFIG_V3 = Object.freeze({
+  ...ROOT_GENERATOR_CONFIG,
+  schema: 'veyra.plan07.engine_root_generator_config.r557.v3',
+  rootGeneratorVersion: ROOT_GENERATOR_VERSION_V3,
+  splitProtocol: 'frozen_root_cluster_partition_v3',
+  tokenInitialization: Object.freeze({
+    source: 'owner_observed_match_start',
+    initialBalance: 40,
+    maximum: 40
+  })
+});
+const ROOT_GENERATOR_CONFIG_V3_SHA256 = Learning.digest(ROOT_GENERATOR_CONFIG_V3);
 const ROOT_GENERATOR_CONFIGS = Object.freeze({
   [ROOT_GENERATOR_VERSION_V1]: ROOT_GENERATOR_CONFIG,
-  [ROOT_GENERATOR_VERSION_V2]: ROOT_GENERATOR_CONFIG_V2
+  [ROOT_GENERATOR_VERSION_V2]: ROOT_GENERATOR_CONFIG_V2,
+  [ROOT_GENERATOR_VERSION_V3]: ROOT_GENERATOR_CONFIG_V3
 });
 const ROOT_GENERATOR_CONFIG_SHA256S = Object.freeze({
   [ROOT_GENERATOR_VERSION_V1]: ROOT_GENERATOR_CONFIG_SHA256,
-  [ROOT_GENERATOR_VERSION_V2]: ROOT_GENERATOR_CONFIG_V2_SHA256
+  [ROOT_GENERATOR_VERSION_V2]: ROOT_GENERATOR_CONFIG_V2_SHA256,
+  [ROOT_GENERATOR_VERSION_V3]: ROOT_GENERATOR_CONFIG_V3_SHA256
 });
 const SEED_MANIFESTS = Object.freeze({
   [ROOT_GENERATOR_VERSION_V1]: SeedManifest,
-  [ROOT_GENERATOR_VERSION_V2]: SeedManifestV2
+  [ROOT_GENERATOR_VERSION_V2]: SeedManifestV2,
+  [ROOT_GENERATOR_VERSION_V3]: SeedManifestV3
 });
 const ROOT_RECEIPT_SCHEMAS = Object.freeze({
   [ROOT_GENERATOR_VERSION_V1]: Object.freeze({
@@ -74,6 +91,15 @@ const ROOT_RECEIPT_SCHEMAS = Object.freeze({
     populationReceipt: 'veyra.plan07.simulator_population_root_receipt.r557.v2',
     matrixBundle: 'veyra.plan07.simulator_root_matrix_bundle.r557.v2',
     cellRunReceipt: 'veyra.plan07.wpr_cell_run_receipt.r557.v2'
+  }),
+  [ROOT_GENERATOR_VERSION_V3]: Object.freeze({
+    manifest: 'veyra.plan07.simulator_root_seed_manifest.r557.v3',
+    sourceIdentity: 'veyra.plan07.simulator_source_root_identity.r557.v3',
+    sourceReceipt: 'veyra.plan07.simulator_source_root_receipt.r557.v3',
+    clusterIdentity: 'veyra.plan07.simulator_root_cluster.r557.v3',
+    populationReceipt: 'veyra.plan07.simulator_population_root_receipt.r557.v3',
+    matrixBundle: 'veyra.plan07.simulator_root_matrix_bundle.r557.v3',
+    cellRunReceipt: 'veyra.plan07.wpr_cell_run_receipt.r557.v3'
   })
 });
 
@@ -131,8 +157,10 @@ function getReceiptSchemas(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
 }
 function validatePinnedSeedManifest(input, rootGeneratorVersion) {
   const selectedVersion = resolveRootGeneratorVersion(rootGeneratorVersion
-    || (input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V2].manifest
-      ? ROOT_GENERATOR_VERSION_V2 : ROOT_GENERATOR_VERSION_V1));
+    || (input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V3].manifest
+      ? ROOT_GENERATOR_VERSION_V3
+      : input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V2].manifest
+        ? ROOT_GENERATOR_VERSION_V2 : ROOT_GENERATOR_VERSION_V1));
   const pinned = SEED_MANIFESTS[selectedVersion];
   const config = getRootGeneratorConfig(selectedVersion);
   const schemas = getReceiptSchemas(selectedVersion);
@@ -150,7 +178,9 @@ function validatePinnedSeedManifest(input, rootGeneratorVersion) {
     'R557_SIMULATOR_VERSION_MISMATCH');
   }
   const expectedSplitProtocol = selectedVersion === ROOT_GENERATOR_VERSION_V1
-    ? 'frozen_root_cluster_partition_v1' : 'frozen_root_cluster_partition_v2';
+    ? 'frozen_root_cluster_partition_v1'
+    : selectedVersion === ROOT_GENERATOR_VERSION_V2
+      ? 'frozen_root_cluster_partition_v2' : 'frozen_root_cluster_partition_v3';
   const mismatches = [];
   if (input.rootGeneratorId !== config.rootGeneratorId) mismatches.push('rootGeneratorId');
   if (input.rootGeneratorVersion !== config.rootGeneratorVersion) mismatches.push('rootGeneratorVersion');
@@ -203,17 +233,21 @@ function seedEntryForId(seedId,rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1)
   if (!row) fail('R557 seedId is not in the pinned manifest: '+id,'R557_SEED_NOT_IN_MANIFEST');
   return row;
 }
-function makeBaseRootState(seedEntry) {
+function makeBaseRootState(seedEntry, rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   const stream=new Random.RandomStream(seedEntry.seed), roster=[];
   for (const side of ['ally','enemy']) for (let position=1;position<=5;position++) {
     const className=CLASS_NAMES[randomInt(stream,0,CLASS_NAMES.length-1)];
     const maxHP=1000, hp=randomInt(stream,620,maxHP);
+    const sampledLegacyTokens=randomInt(stream,35,100);
+    const matchStartBaseline = rootGeneratorVersion === ROOT_GENERATOR_VERSION_V3;
     roster.push(Effects.makeCombatant({
       id:side+'-'+position,side,maxHP,hp,
       shield:randomInt(stream,0,90),resource:randomInt(stream,0,100),resourceMax:100,
       armorPenBuff:0,
       critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
-      class:className,position,tokens:randomInt(stream,35,100),tokensMax:100,
+      class:className,position,
+      tokens:matchStartBaseline ? 40 : sampledLegacyTokens,
+      tokensMax:matchStartBaseline ? 40 : 100,
       advancedResourceName:RESOURCE_NAMES[randomInt(stream,0,RESOURCE_NAMES.length-1)],
       chaosMarks:0,attackCore:randomInt(stream,80,145),attackEquipment:randomInt(stream,0,18),
       petAttackContribution:randomInt(stream,0,12),defenseCore:randomInt(stream,80,145),
@@ -225,7 +259,7 @@ function makeBaseRootState(seedEntry) {
 function generateSourceRoot(seedId,{rootGeneratorVersion=ROOT_GENERATOR_VERSION_V1}={}) {
   const version=resolveRootGeneratorVersion(rootGeneratorVersion),config=getRootGeneratorConfig(version);
   const schemas=getReceiptSchemas(version),manifestState=getPinnedSeedManifestState(version);
-  const seedEntry=seedEntryForId(seedId,version),initialState=makeBaseRootState(seedEntry);
+  const seedEntry=seedEntryForId(seedId,version),initialState=makeBaseRootState(seedEntry,version);
   const initialStateSha256=digest(initialState),initialActorSide=seedEntry.seed%2===0?'ally':'enemy';
   const initialActorId=initialActorSide+'-1';
   const initiativeOrder=initialActorSide==='ally'
@@ -547,8 +581,9 @@ function validateWprCellRunReceipt(receipt,args={}) {
 module.exports=Object.freeze({
   SOURCE_ROOT_RECEIPT_SCHEMA,POPULATION_ROOT_RECEIPT_SCHEMA,ROOT_CLUSTER_MANIFEST_SCHEMA,CELL_RUN_RECEIPT_SCHEMA,
   ROOT_GENERATOR_CONFIG,ROOT_GENERATOR_CONFIG_SHA256,
-  ROOT_GENERATOR_VERSION_V1,ROOT_GENERATOR_VERSION_V2,
+  ROOT_GENERATOR_VERSION_V1,ROOT_GENERATOR_VERSION_V2,ROOT_GENERATOR_VERSION_V3,
   ROOT_GENERATOR_CONFIG_V2,ROOT_GENERATOR_CONFIG_V2_SHA256,
+  ROOT_GENERATOR_CONFIG_V3,ROOT_GENERATOR_CONFIG_V3_SHA256,
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
