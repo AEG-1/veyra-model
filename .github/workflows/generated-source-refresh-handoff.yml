@@ -6,7 +6,7 @@ on:
       - integration/r448-aegis-ledger-main-20261210
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: veyra-r448-refresh-${{ github.ref }}
@@ -28,6 +28,17 @@ jobs:
         run: npm run build:verify
       - name: Run targeted R448 mechanics group
         run: npm run test:mechanics
+      - name: Commit only tool-generated registry and checksum outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh generated source registry and checksums"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
       - name: Capture exact generated refresh diff
         if: always()
         shell: bash
