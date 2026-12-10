@@ -1181,6 +1181,8 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v2.v1',
     trainingLockSha256: trainingLock.lockSha256,
+    trainingLockIdentitySha256: trainingLock.identitySha256,
+    trainingLockApproval: structuredClone(trainingLock.approval),
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
