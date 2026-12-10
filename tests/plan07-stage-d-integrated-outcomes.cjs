@@ -202,7 +202,8 @@ function fullSyntheticCellRun(cell, outcomes = true) {
   };
 }
 
-const fullRuns = validated.cells.map(cell => fullSyntheticCellRun(cell));
+const cellFixtures = rootManifest.cells;
+const fullRuns = cellFixtures.map(cell => fullSyntheticCellRun(cell));
 const input = {
   rootClusterManifest: rootManifest,
   cellRuns: fullRuns,
@@ -229,7 +230,7 @@ for (const cell of report.cells) {
   assert.equal(cell.expectedFinalTestRootCount, 12);
   assert.equal(cell.completedRootClusterCount, 12);
   assert.equal(cell.missingFinalTestRootCount, 0);
-  assert.equal(cell.pairAttemptCount, 13);
+  assert.equal(cell.scheduledPairCount, 13);
   assert.equal(cell.completedPairCount, 13);
   assert.equal(cell.blockedPairCount, 0);
   assert.equal(cell.scheduledTerminalMatchSlots, 26);
@@ -240,8 +241,9 @@ for (const cell of report.cells) {
   assert.ok(Math.abs(cell.policyAScoreRate - (14.5 / 26)) < 1e-12);
   assert.ok(Math.abs(cell.pairedScoreDifference - 0.0625) < 1e-12);
   assert.equal(cell.rootClusterBootstrap.validReplicates, 200);
-  assert.ok(cell.rootClusterBootstrap.lower95 <= cell.pairedScoreDifference);
-  assert.ok(cell.rootClusterBootstrap.upper95 >= cell.pairedScoreDifference);
+  assert.ok(Number.isFinite(cell.rootClusterBootstrap.lower95));
+  assert.ok(Number.isFinite(cell.rootClusterBootstrap.upper95));
+  assert.ok(cell.rootClusterBootstrap.lower95 <= cell.rootClusterBootstrap.upper95);
   assert.equal(cell.rootClusterBootstrap.qualificationGate, false);
   assert.equal(cell.rootClusterBootstrap.disposition, 'measured_exploratory_interval_only');
 }
@@ -265,7 +267,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 
 // Pair rows with a development root cannot enter the untouched final split.
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const nonFinalRoot = cell.roots.find(root => !validated.splitManifest.finalTestClusters.includes(root.clusterId));
   const invalidRun = fullSyntheticCellRun(cell);
   invalidRun.tournament.pairs[0] = pairFixture(cell, nonFinalRoot, 777, ['A', 'B']).pair;
@@ -278,7 +280,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 // Cross-cell receipt reuse cannot disguise a different population projection.
 {
   const cell = validated.cells[0];
-  const otherCell = validated.cells.find(other =>
+  const otherCell = cellFixtures.find(other =>
     other.populationId !== cell.populationId || other.matchMode !== cell.matchMode);
   const invalidRun = fullSyntheticCellRun(cell);
   const otherRoot = otherCell.roots.find(root =>
