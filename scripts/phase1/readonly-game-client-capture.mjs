@@ -42,6 +42,7 @@ const AUTH_STOP_DOCUMENT = '<!doctype html><html><head></head><body></body></htm
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
 const MUTATING_PATH = /(?:^|\/)(?:submit|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:\/|\.php(?:$|[?#])|$)/i;
 const MUTATION_TERM = /(?:^|[._-])(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:$|[._-])/i;
+const MUTATING_QUERY_KEY = /^(?:action|operation|do|cmd|command|submit|execute|perform|start|leave|cancel|toggle|purchase|buy|equip|upgrade|delete|claim|accept|decline|join|invite|auto_?play|queue)$/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
@@ -106,7 +107,11 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
     : new URLSearchParams(String(searchParams || '').replace(/^\?/, ''));
 
   for (const [key, value] of params.entries()) {
-    if (hasMutationMarker(key) || hasMutationMarker(value)) return true;
+    // Do not reject ordinary read queries just because a value contains a game
+    // verb (e.g. mode=join or skill=attack). Only operation-shaped parameters
+    // are treated as a mutation marker.
+    if (MUTATING_QUERY_KEY.test(key.toLowerCase())) return true;
+    if (/^(?:action|operation|do|cmd|command)$/i.test(key) && hasMutationMarker(value)) return true;
   }
 
   if (pathname === ACTION_PATH) return true;
@@ -1952,8 +1957,8 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath(ACTION_PATH), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('action=join')), true);
   assert.equal(isBlockedMutationPath(BATTLE_PATH, new URLSearchParams('start=1')), true);
-  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('tab=join')), true);
-  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('mode=join')), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('tab=join')), false);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('mode=join')), false);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('operation=attack')), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('unknown=1')), false);
   assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), false);
