@@ -271,6 +271,104 @@ The labels above are intentionally conservative: transcribed numeric fields are 
 
 This table is a review result, not a new support whitelist. It explicitly limits the meaning of existing contracts and identifies where the next work must create evidence rather than add more formula-path inventories.
 
+
+### Connected patterns from same-event and same-object evidence
+
+This section reconciles accepted, already-produced evidence records. It is not a new Parquet scan. Unlike field-presence marginals, the R182/R187/R188/R190 studies below require exact same-match, same-owner, same-skill, same-turn and same-timestamp pairing; the effect and counter/splash studies are same-object or same-parent structural analyses. These evidence types are kept separate.
+
+#### Advanced resource is a separate ledger from skill tokens
+
+The most useful verified relationship is the bounded non-ultimate advanced-resource readiness cohort in [R182](../data/nonultimate_advanced_resource_readiness_rules_research182.json). It covers 31 of 35 non-ultimate catalog skills in 5v5, across 260 matches and 2,084 exact action/resource pairs. Its pair contract is narrow: a same-owner/same-skill/same-turn/same-timestamp `advanced_resource` row immediately precedes the successful action row; the resource tuple is `before=0`, `consumed_before_gain=0`, `after=25`, `max=100`; and the action is an attack. The identity must be one of the eight explicitly listed advanced-resource names. This is evidence for those skill/resource/mode pairs only, not a universal class-to-resource mapping or a general free-resource rule.
+
+| Skill | Explicit advanced-resource names in R182 | Exact pairs / matches |
+|---|---|---:|
+| Aegis Intervention | Oath | 30 / 28 |
+| Arcane Sacrifice | Arcane Charge | 1 / 1 |
+| Back Stab | Focus, Speed Energy | 37 / 37 |
+| Black Sky Volley | Focus | 88 / 79 |
+| Blessed Recovery | Grace | 18 / 17 |
+| Blood Pact | Oath | 1 / 1 |
+| Brand of Guilt | Zeal | 33 / 31 |
+| Confession Breaker | Zeal | 1 / 1 |
+| Deadeye Release | Focus | 51 / 29 |
+| Death Mark | Speed Energy | 138 / 115 |
+| Divine Barrier | Grace | 46 / 44 |
+| Elemental Dominion | Arcane Charge | 71 / 61 |
+| Fireball | Arcane Charge, Runic Energy | 20 / 20 |
+| Ironclad Strike | Oath, Rage | 10 / 10 |
+| Judgment Seal | Grace, Zeal | 29 / 27 |
+| Killer Instinct | Focus, Speed Energy | 20 / 18 |
+| Mana Collapse | Arcane Charge | 92 / 78 |
+| Meteor Sigil | Arcane Charge | 39 / 34 |
+| Mirror Aegis | Runic Energy | 38 / 37 |
+| Poison Bloom | Focus | 16 / 16 |
+| Power Slash | Arcane Charge, Focus, Grace, Oath, Rage, Runic Energy, Speed Energy, Zeal | 444 / 150 |
+| Purifying Flame | Zeal | 9 / 9 |
+| Radiant Guard | Oath | 9 / 9 |
+| Rampage Howl | Rage | 54 / 45 |
+| Runebound Slash | Runic Energy | 14 / 14 |
+| Skullsplitter | Rage | 129 / 86 |
+| Slash | Arcane Charge, Focus, Grace, Oath, Rage, Runic Energy, Speed Energy, Zeal | 560 / 225 |
+| Spellbreaker Cut | Runic Energy | 10 / 10 |
+| Taunt | Oath, Rage | 65 / 57 |
+| Venom Rend | Speed Energy | 2 / 2 |
+| Warrior Aura | Oath, Rage | 9 / 9 |
+
+The low-count entries matter: Arcane Sacrifice, Blood Pact and Confession Breaker each have one pair in one match; Venom Rend has two pairs in two matches. Those are observed bounded pairings, not broad evidence that every class, mode, resource value or actor inventory supports them. Pair counts are observations, not independent match denominators; use the match count shown separately.
+
+Three additional studies close important exceptions without broadening R182:
+
+| Study | Event-linked finding | Safe rule boundary |
+|---|---|---|
+| [R187 Sanctified Breach](../data/nonultimate_advanced_resource_readiness_rules_research187.json) | Three support-action→resource-grant pairs in three unique 5v5 matches. The exact action is a five-recipient `party_armor_penetration` follow-up (buff rate 0.1, one full turn, five targets, three skill tokens); Grace/Zeal resource grants follow the support action. | Sanctified Breach only, explicit Grace/Zeal, exact 5v5/five-recipient contract. Do not generalize this post-action grant to other support actions. |
+| [R188 Judgment Bash](../data/nonultimate_advanced_resource_readiness_rules_research188.json) | 75 same-owner Oath/resource-before-action pairs in 74 solo matches from parts 1–13; tuple `before=0, consumed_before_gain=0, after=25, max=100`. | Explicit solo mode and exactly one combatant on each side only. No team permission follows. |
+| [R190 Judgment Bash](../data/nonultimate_advanced_resource_readiness_rules_research190.json) | 122 same-owner Oath/resource-before-action pairs in 44 team 5v5 matches. Pre-action Oath values were 25 (17), 50 (71), 75 (19), and 100 (15), max 100; no zero-meter 5v5 pair was observed. | Explicit team/5v5 and exactly five combatants per side; only the four observed values and max 100. No zero-meter 5v5 or other mode permission is inferred. |
+| [R189 Heal/Revive](../data/nonultimate_no_advanced_resource_readiness_rules_research189.json) | All 20 capture parts were searched: 79,944 Heal actions in 5,472 matches and 869 Revive actions in 417 matches, with zero skill-attributed advanced-resource rows, zero action formula resource fields and zero exact adjacent resource/action pairs in either direction. | Canonical Heal/Revive use `resourceTransition: null` and do not require advanced-resource identity. Heal still needs its complete pre-Poison multiplier; Revive still needs a defeated same-side target and complete recipient/shield state. Their token costs remain independently checked (5 and 10 respectively). |
+
+R188's 75-pair count is its parts 1–13 study; R190's all-20-part audit separately reports 96 strict zero-meter solo pairs while reporting 122 team pairs. These counts have different scope and must not be added. The 5v5 Judgment Bash rule is specifically **not** a zero-resource exception. The 5v5 and solo contracts are deliberately distinct.
+
+**Token/advanced-resource separation control:** the owner-reported match-start token rule is 40/40 and R557.3 encodes only that starting balance/maximum. The R182/R187/R188/R190 `before/after/max` tuples above describe the *advanced-resource* meter, with its separate string identity and 100 maximum. They are not token balances, token grants, or token caps. The 43-skill cost cohort (parts 18–20), the 12 generic formula-path marginals, and the advanced-resource pair cohorts are separate evidence sets; equal names, row counts, or numeric values do not join them to the same action. The generic synthetic `+25` token-transition fixtures are not proof of a live free-token proc. Token debit, refund, free-token trigger, cap application after action, and turn/death persistence remain unresolved.
+
+#### Rare effect/proc signals and what the patterns actually show
+
+The 17-field effect/proc/duration crosswalk contains several high-value investigation signals. They are not all rules:
+
+| Historical signal | Pinned log-family observation | What can be said now |
+|---|---:|---|
+| `free_token_proc` | 1,020,953 rows; every present value is boolean false | The serializer emitted false on these rows. This is not a demonstrated absence of free-token mechanics, a trigger study, or a same-action token ledger join. |
+| `free_token_chance` | 1,020,953 rows; every present value is numeric zero | A separate numeric path, not the boolean proc outcome and not a probability estimate. Do not equate it with `free_token_proc`. |
+| `poisoner_instinct_chance` | 279,085 rows; 208,914 nonzero and 70,171 zero | A named rare-proc candidate with no mapped current rule, trigger, skill, owner or sampling unit. Do not invent a chance formula. |
+| `power23_proc_bonus` | 279,085 rows; 248,891 nonzero and 30,194 zero | No canonical implementation/evidence mapping in the reviewed crosswalk. |
+| `power23_hunter_proc_bonus` | 279,085 rows; 179,890 nonzero and 99,195 zero | No canonical implementation/evidence mapping in the reviewed crosswalk. |
+| `poison_healing_reduction_active` | 79,944 rows; 25,857 nonzero and 54,087 zero | Consistent with a Poison/healing interaction candidate, but the numeric flag has not been joined to a particular Heal actor/recipient or the modeled 0.5 multiplier. |
+| `target_poisoned_before_exchange` | 932,573 rows; 255,320 nonzero and 677,253 zero | A Poison-before-exchange candidate; not joined to the same event's skill, target identity, or outcome. |
+| `shield_duration_full_turns` / `ready_owner_turn` | 869 / 21,870 rows | Rare clock candidates; neither field identifies the effect, owner, recipient, start phase or expiry clock. |
+| `raw_tick_damage` / `tick_damage_preview` / `tick_max_hp_rate` | 525,422 / 279,085 / 279,085 rows | Tick-stage candidates, not a demonstrated same-effect tuple or a validated mapping to Poison, Bleed, Burn or Frostfire. |
+
+These are path-specific marginals in a logs family whose perspective, version and match mode are unknown. They are not co-occurrence counts. In particular, do not join the Poison flags to tick amounts merely because their names are related. The current Engine has a supported Poison-healing multiplier and selected Poison/Bleed tick paths; the historical flags still need event identity, same-recipient before/after state, application/source, and owner-turn timing before they can establish the same rules. Keraunion's 0.3 remains an explicit estimate-only/do-not-sample field; Burn duration is incomplete; Frostfire application inputs remain missing; Spellbreaker Cut trigger eligibility remains unknown.
+
+#### Same-object and same-parent interaction patterns
+
+The real-data receipts provide two additional bounded relationships:
+
+- The raw roster effect-object scan found 70,776 effect objects (34,953 ally-side; 35,823 enemy-side) and six same-object signatures. Every object in those signatures has nonempty string `key`, `kind`, and `label`; numeric `turns` is either positive or zero; `value` is an empty or nonempty string; and the unmodeled-member bucket is zero. This resolves the historical extra member structurally to `effects[].value`, but the string is **not** the Engine's numeric modifier multiplier. Zero `turns` is observed, not interpreted as expired, inactive or a particular clock. Ally/enemy container side is not applier/recipient ownership.
+- The counter/splash receipt found disjoint formula-object signatures: the pair `balanced_damage_base + counter_multiplier` appears in 5,363 standalone logs / 728 nested raw events, while the triplet `splash_damage_base + splash_damage_input + splash_ratio` appears in 3,313 standalone logs / 274 nested raw events. There are zero mixed formula objects. At the parent snapshot level, 258 parents contain a counter event signature and 56 contain a splash signature across 313 distinct parents with either; at least one parent contains both families in separate nested events. This is an actual multi-event parent pattern, **not** proof that the events share an actor, target, match chronology, or trigger.
+- The turn chronology receipt has 492,520 source rows and 480,492 adjacent same-match stored-row pairs. Only 145,686 pairs increase `turnNo` by one; 300,826 increase by more than one and 33,980 decrease. `secondsLeft` decreases, stays unchanged, and increases within that same stored-row adjacency. Therefore Parquet iteration order cannot be used as an action chronology or as proof that a displayed `turns` value is a countdown/owner-turn clock.
+
+These findings show where interactions are visible and where they are not. Same-object co-occurrence is stronger than independent marginals; same-parent multi-event presence is weaker than same-event linkage; cross-family similarity is not a join. Keep those three evidence levels distinct.
+
+#### Candidate coverage is still not a global legal-action rule
+
+The independently reconstructed R509 class × skill × mode matrix covers 174 rows: **0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved**. The conditional rows are bounded resource/target exceptions, not universal permission. R550's structurally complete adapter receipt cannot promote the nested Tier-1 audit to Tier-0 current-viewer legality or server acceptance. Any unsupported member remains visibly quarantined; do not convert the matrix into a class-kit whitelist.
+
+#### Immediate rule-audit priorities
+
+1. For the 31 R182 resource pairs and the R187/R188/R190/R189 exceptions, keep the exact resource name, action type, pair order, match/actor/skill/turn/time, mode, roster shape and observed resource values in the provider contract. Add/retain positive and nearest-negative tests for the wrong resource, wrong mode, wrong roster size, unobserved value and missing state. Do not remove other availability gates.
+2. For Poison/rare proc and tick relationships, use a source-linked event sequence only where actor/recipient and event timing can be established; otherwise retain UNKNOWN. No current evidence authorizes a join between generic log proc paths and page effect labels.
+3. For counter/splash and roster effect fields, retain the distinct signature and parent/event denominators. Do not merge separate events into one attack or turn.
+4. For token lifecycle, a same-match event sequence with explicit before/action/after token values and event identity is still required. R557.3 proves the corrected synthetic start; it does not prove the rest of the ledger.
+
+
 ## 8. Basic state and lifecycle crosswalk
 
 | Surface | Existing evidence / implementation | Required same-match evidence still missing |
