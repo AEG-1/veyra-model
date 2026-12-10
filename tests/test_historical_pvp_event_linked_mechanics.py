@@ -129,6 +129,67 @@ class EventLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(signal["rows_with_field"], 0)
         self.assertEqual(signal["rows_without_field_or_valid_formula_parent"], 8)
 
+    def test_event_row_cursor_and_turn_source_states_are_in_same_event_signature(self) -> None:
+        rows = [
+            {"d": {
+                "matchId": "private-match", "logId": 12, "id": 13, "turnNo": 7,
+                "kind": "attack",
+                "details": {"kind": "attack", "formula": {"poisoner_instinct_chance": 0.2}},
+            }},
+            {"d": {
+                "matchId": None, "logId": None, "id": "private-event-id", "turnNo": "7",
+                "kind": "attack",
+                "details": {"kind": "attack", "formula": {"poisoner_instinct_chance": 0.3}},
+            }},
+            {"d": {
+                "kind": "attack",
+                "details": {"kind": "attack", "formula": {"poisoner_instinct_chance": 0.4}},
+            }},
+            {"d": {
+                "matchId": [], "logId": {}, "id": False, "turnNo": None,
+                "kind": "attack",
+                "details": {"kind": "attack", "formula": {"poisoner_instinct_chance": 0.5}},
+            }},
+            {"d": {
+                "matchId": True, "logId": -1, "id": "", "turnNo": [1],
+                "kind": "attack",
+                "details": {"kind": "attack", "formula": {"poisoner_instinct_chance": 0.6}},
+            }},
+        ]
+        report = analyzer.summarize_event_linked_mechanics(rows, expected_rows=5)
+        signal = report["signals"]["poisoner_instinct_chance"]
+        expected = {
+            "logId": {
+                "number_positive": 1, "null": 1, "missing": 1,
+                "empty_object": 1, "number_negative": 1,
+            },
+            "id": {
+                "number_positive": 1, "nonempty_string": 1, "missing": 1,
+                "boolean_false": 1, "empty_string": 1,
+            },
+            "turnNo": {
+                "number_positive": 1, "nonempty_string": 1, "missing": 1,
+                "null": 1, "nonempty_array": 1,
+            },
+            "matchId": {
+                "nonempty_string": 1, "null": 1, "missing": 1,
+                "empty_array": 1, "boolean_true": 1,
+            },
+        }
+        self.assertEqual(signal["rows_with_field"], 5)
+        self.assertEqual(signal["same_event_row_context_state_counts"], expected)
+        for signature in signal["same_event_context_signatures"]:
+            for name in ("log_id_state", "event_id_state", "turn_no_state", "match_id_state"):
+                self.assertIn(name, signature)
+
+        serialized = json.dumps(report, sort_keys=True)
+        for forbidden in ("private-match", "private-event-id", '"logId": 12', '"turnNo": 7'):
+            self.assertNotIn(forbidden, serialized)
+        for field in ("logId", "id", "turnNo", "matchId"):
+            self.assertEqual(
+                sum(signal["same_event_row_context_state_counts"][field].values()), 5
+            )
+
     def test_context_signature_limit_fails_closed(self) -> None:
         rows = [
             log_row(1, "attack", {"kind": "attack", "formula": {"raw_tick_damage": 1}}),
