@@ -76,9 +76,28 @@ function finiteNonnegative(value, label) {
   return value;
 }
 
+function assertNumericResourceSourceState(unit, sourceField, allowedStates, nativeField, maxField = false) {
+  const states = unit?.sourceFieldStates;
+  // Simulator-owned actors have no browser wire provenance and retain the
+  // established in-memory numeric contract. R244 current-viewer actors carry
+  // explicit source states, including absence and coercible non-number types.
+  if (!states || typeof states !== 'object' || Array.isArray(states)
+      || !Object.prototype.hasOwnProperty.call(states, sourceField)) return;
+  if (allowedStates.includes(states[sourceField])) return;
+  const error = new RangeError(`Combatant ${nativeField} is not backed by an explicit JSON-number source value`);
+  error.code = 'RESOURCE_STATE_UNKNOWN';
+  error.unknownFields = [nativeField];
+  error.unknownResourceFields = maxField ? [] : [nativeField];
+  error.unknownResourceMaxFields = maxField ? [nativeField] : [];
+  error.sourceFieldStates = { [sourceField]: states[sourceField] };
+  throw error;
+}
+
 /** Read one canonical resource value without guessing when aliases conflict. */
 function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('unit must be a combatant object');
+  assertNumericResourceSourceState(unit, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
+  assertNumericResourceSourceState(unit, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
   // Null and undefined are explicit unknown observations when the caller
   // supplied the alias. Only a truly absent field may use the legacy default;
   // this matters for R244, which preserves a source null on the native roster.
