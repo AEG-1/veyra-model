@@ -126,8 +126,8 @@
       "id": "runtime/adapters/game_client_action_transport_research245.js",
       "oldId": "src/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 76462,
-      "sha256": "deb776fef4fbdc9bf6835ee8a0c40d3af21dc18f4e4d762bce1cbb35a49846e4"
+      "bytes": 76642,
+      "sha256": "85139674e432170e66286822139d5b42273c2ddf3bd3033ec6fa97a3a47e5bf4"
     },
     {
       "id": "runtime/adapters/game_client_log_observation_research246.js",
@@ -168,8 +168,8 @@
       "id": "runtime/safety/production_runtime_controls_r459.js",
       "oldId": "src/production_runtime_controls_r459.js",
       "type": "js",
-      "bytes": 33187,
-      "sha256": "6d256f50de564f6f9f29d7997a6959ee9fe84583e81c653bdd5da1d3c914a793"
+      "bytes": 33414,
+      "sha256": "631021c62dcc90896214604f65d3d39b86e280f511a10052f2651f49e9ce94de"
     },
     {
       "id": "src/actions/aegis_recipient_sets_shared_r448.js",
