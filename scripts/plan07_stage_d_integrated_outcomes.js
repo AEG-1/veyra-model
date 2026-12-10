@@ -202,11 +202,15 @@ function validateResult(result, expectedSeat, pair, index) {
   if (!['A', 'B', 'draw'].includes(result.winner)) {
     fail('INTEGRATED_OUTCOME_WINNER_INVALID', 'pair result ' + index + ' must name policy A, policy B, or draw');
   }
+  const validResultSeed = Number.isSafeInteger(result.seed)
+    || (typeof result.seed === 'string' && !!result.seed.trim());
+  if (!validResultSeed || typeof result.seed !== typeof pair.seed || result.seed !== pair.seed) {
+    fail('INTEGRATED_OUTCOME_SEED_INVALID', 'seat-swapped result seed must exactly match the pair seed and retain its scalar type');
+  }
   if (result.initialStateSha256 !== pair.initialStateSha256
       || result.scenarioSha256 !== pair.scenarioSha256
-      || result.simulatorConfigSha256 !== pair.simulatorConfigSha256
-      || String(result.seed) !== String(pair.seed)) {
-    fail('INTEGRATED_OUTCOME_PAIR_CONDITION_MISMATCH', 'seat-swapped results must share state, scenario, simulator config and seed');
+      || result.simulatorConfigSha256 !== pair.simulatorConfigSha256) {
+    fail('INTEGRATED_OUTCOME_PAIR_CONDITION_MISMATCH', 'seat-swapped results must share state, scenario and simulator configuration');
   }
   requireSha256(result.terminalStateSha256, 'pair result ' + index + '.terminalStateSha256');
   return result.winner === 'A' ? 1 : result.winner === 'B' ? 0 : 0.5;
