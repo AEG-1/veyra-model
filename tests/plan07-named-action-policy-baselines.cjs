@@ -421,12 +421,25 @@ const trackedGameAiDescriptor = {
     assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.comparisonsAttempted, 1);
     assert.equal(traceHashMismatch.blocked[0].terminalUtilityAudit.rejectedCount, 1);
 
-    // The primary ranked row and final trace must each carry a complete,
-    // strictly typed outcome tuple. These malformed receipts must quarantine
-    // the whole root rather than be normalized using the other copy.
-    for (const malformedMode of [
+    // R173 rankedActions is a compact ranking summary. The complete primary
+    // outcome tuple belongs to the bound terminal trace event; omitted duplicate
+    // flags on the summary are valid, but any supplied contradictory value is not.
+    for (const omittedSummaryFlagMode of [
       'row_missing_outcome_known',
-      'row_missing_draw',
+      'row_missing_draw'
+    ]) {
+      fixtureOutcomeMode = omittedSummaryFlagMode;
+      const omittedSummaryFlags = runFixture();
+      assert.equal(omittedSummaryFlags.rows.length, 1, omittedSummaryFlagMode);
+      assert.equal(omittedSummaryFlags.blocked.length, 0, omittedSummaryFlagMode);
+      assert.equal(omittedSummaryFlags.rows[0].terminalUtilityEvaluatorAgreement.matchedCount, 4,
+        'a complete primary terminal event supplies omitted duplicate summary flags');
+    }
+
+    // Malformed primary trace tuples and contradictory summary flags still
+    // quarantine the root; the trace is authoritative, not a normalization
+    // source for conflicting or incomplete evidence.
+    for (const malformedMode of [
       'row_non_boolean_draw',
       'row_contradictory_draw',
       'trace_missing_outcome_known',
