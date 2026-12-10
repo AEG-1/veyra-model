@@ -22,9 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - name: Install exact package dependency graph
-        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run the maintained generated-source refresher
         run: npm run build:refresh
       - name: Verify source registry, deterministic builds and generated checksums
