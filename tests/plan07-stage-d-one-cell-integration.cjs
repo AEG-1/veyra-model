@@ -15,11 +15,12 @@ const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const skillBook = require('../data/skill_book.json');
 const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
 
+async function main() {
 let prepared = null;
 if (!fs.existsSync(trainingLockPath)) {
-  assert.throws(() => Runner.prepareTrainingRunInputs(api),
+  await assert.rejects(Runner.prepareTrainingRunInputs(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
-    'production root preparation must not run without the frozen run lock');
+    'production root preparation must reject without the frozen run lock');
   if (process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'pull_request') {
     // This is a bounded, non-persisted CI integration diagnostic, not a
     // training-run authorization. The production entry point remains locked.
@@ -28,9 +29,9 @@ if (!fs.existsSync(trainingLockPath)) {
     console.log('Stage D one-cell integration not run outside pull-request CI: no approved #488 training lock.');
   }
 } else {
-  const approvedLock = Runner.validateTrainingRunLock(api);
+  const approvedLock = await Runner.validateTrainingRunLock(api);
   assert.equal(approvedLock.approval.issueNumber, 488);
-  prepared = Runner.prepareTrainingRunInputs(api);
+  prepared = await Runner.prepareTrainingRunInputs(api);
 }
 if (prepared) {
 assert.equal(prepared.runScope, 'training');
@@ -276,3 +277,8 @@ console.log(JSON.stringify({
 }));
 
 }
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
