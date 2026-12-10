@@ -928,9 +928,6 @@ function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
   if (rankedAction.outcomeKnown != null && rankedAction.outcomeKnown !== true) {
     reject('ranked action outcomeKnown flag is not true');
   }
-  if (rankedAction.terminalReason != null && rankedAction.terminalReason !== terminalEvent.reason) {
-    reject('ranked action terminal reason disagrees with its primary terminal trace event');
-  }
   return {
     winnerSide: terminalEvent.winnerSide,
     draw: terminalEvent.draw,

@@ -446,6 +446,22 @@ function assertR273PolicyPerspectiveLabels() {
       draw: false,
       outcomeKnown: true
     }, 'R273 uses the complete terminal trace tuple when the ranked summary omits duplicated outcome flags');
+    const reasonLabelDifference = SelfPlay.projectPrimaryActionTerminalOutcome({
+      winnerSide: 'enemy',
+      terminalReason: 'captured_terminal_alias',
+      terminalUtility: 0
+    }, {
+      type: 'terminal',
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true,
+      reason: 'elimination'
+    });
+    assert.deepEqual(reasonLabelDifference, {
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true
+    }, 'descriptive terminal reason labels do not override the authoritative outcome tuple');
     const primaryDrawProjection = SelfPlay.projectPrimaryActionTerminalOutcome({
       winnerSide: 'draw',
       terminalReason: 'captured_match_draw',
