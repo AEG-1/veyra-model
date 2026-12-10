@@ -1,0 +1,554 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+
+function stableOfflineSelfPlayValueR500(value) {
+  if (Array.isArray(value)) return `[${value.map(stableOfflineSelfPlayValueR500).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key =>
+      `${JSON.stringify(key)}:${stableOfflineSelfPlayValueR500(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+function hashOfflineSelfPlayValueR500(value) {
+  return createHash('sha256')
+    .update(stableOfflineSelfPlayValueR500(value), 'utf8').digest('hex');
+}
+
+/**
+ * R550 joins the maintained R501/R511 candidate producer and R514
+ * independent sibling audit to the R173 { complete, evidence, coverage,
+ * actions } contract consumed by R273. It is a Stage-D orchestration adapter,
+ * not a second rules provider or a claim of server-side legality.
+ */
+
+function fail(message, code = 'R550_CANDIDATE_BRIDGE_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+function isRecord(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+function requireText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) fail(label + ' must be a nonempty string');
+  return value.trim();
+}
+function requireDigest(value, label) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) fail(label + ' must be SHA-256');
+  return value.toLowerCase();
+}
+function actionSkillName(action) {
+  const value = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
+  return typeof value === 'string' ? value : '';
+}
+function verifyReceiptDigest(value, field, label) {
+  const expected = requireDigest(value?.[field], label + '.' + field);
+  const payload = { ...value };
+  delete payload[field];
+  if (hashOfflineSelfPlayValueR500(payload) !== expected) fail(label + ' payload digest mismatch', 'R550_RECEIPT_DIGEST_MISMATCH');
+  return expected;
+}
+function canonicalKind(name, attackNames) {
+  if (attackNames.has(name)) return 'atk';
+  if (name === 'Heal') return 'heal';
+  if (name === 'Revive') return 'revive';
+  return 'support';
+}
+function makeUnresolved(row, name, kind, reason) {
+  const sourceEvidence = isRecord(row?.evidence) || Array.isArray(row?.evidence)
+    ? structuredClone(row.evidence)
+    : (typeof row?.evidence === 'string' ? row.evidence : null);
+  const reasonText = typeof row?.reason === 'string' && row.reason.trim()
+    ? row.reason.trim() : reason;
+  return {
+    skillName: name,
+    kind,
+    status: 'unresolved',
+    reasonCode: 'target_set_input_unknown',
+    reason: reasonText,
+    targetSetProbe: true,
+    targetCandidateCount: 0,
+    targetCandidateCountKnown: false,
+    unresolvedInputs: ['independentSiblingAudit'],
+    evidence: 'R550 Tier-1 independent sibling audit could not prove the complete candidate set; sourceReasonCode='
+      + String(row?.reasonCode ?? 'unknown') + '; auditDisposition=' + reason,
+    evidenceDetails: {
+      source: 'R501 native disposition plus R514 independent sibling audit',
+      policy: 'quarantine_this_skill_and_preserve_independently_exact_siblings',
+      sourceDispositionStatus: row?.status ?? null,
+      sourceReasonCode: row?.reasonCode ?? null,
+      sourceReason: reasonText,
+      sourceEvidence,
+      auditDisposition: reason,
+      actorLoadoutAuthenticated: false,
+      backendLegalityAuthenticated: false
+    }
+  };
+}
+function hasSafeBlockedDisposition(row, actions) {
+  if (!row || row.status !== 'excluded' || actions.length !== 0) return false;
+  if (row.reasonCode === 'token_affordability_blocked') {
+    return isRecord(row.evidence?.tokenReadiness) && row.evidence.tokenReadiness.status === 'blocked';
+  }
+  if (row.reasonCode === 'availability_gate_blocked') {
+    const gates = row.evidence?.blockedGates;
+    return Array.isArray(gates) && gates.length > 0 && gates.every(gate =>
+      isRecord(gate)
+      && typeof gate.gateName === 'string' && gate.gateName.trim()
+      && typeof gate.reason === 'string' && gate.reason.trim()
+      && typeof gate.evidence === 'string' && gate.evidence.trim());
+  }
+  return false;
+}
+function makeCatalogInventoryExclusion(name, disposition) {
+  if (disposition?.status !== 'excluded'
+      || disposition.reasonCode !== 'not_in_runtime_skill_inventory'
+      || !String(disposition.reason || '').trim()) {
+    fail('catalog skill absent from the actor manifest lacks an explicit not-in-inventory disposition: ' + name);
+  }
+  return {
+    skillName: name,
+    kind: disposition.kind,
+    status: 'excluded',
+    reasonCode: 'not_in_runtime_skill_inventory',
+    reason: disposition.reason,
+    evidence: 'R501 complete actor-bound Tier-1 synthetic loadout manifest excludes this class-kit skill from the declared actor inventory',
+    evidenceDetails: {
+      source: 'R501 complete actor-bound synthetic loadout manifest',
+      inventoryEvidence: disposition.evidence ?? null,
+      actorLoadoutAuthenticated: false,
+      tier0Eligible: false
+    }
+  };
+}
+
+function createR173LegalActionSetFromR514({
+  runtimeApi,
+  roster,
+  actorId,
+  mode,
+  scenarioId,
+  initialStateCluster,
+  seed,
+  receipt,
+  audit,
+  offlineActorLoadoutManifests
+} = {}) {
+  const runner = runtimeApi?.strategicCounterfactualRunnerResearch173;
+  if (!runner || typeof runner.hashJson !== 'function'
+      || typeof runner.listCatalogAttackSkills !== 'function'
+      || typeof runner.listCatalogNativeActionSkills !== 'function') {
+    fail('runtimeApi must expose the maintained R173 counterfactual contract');
+  }
+  if (!Array.isArray(roster) || !roster.length) fail('complete native roster is required');
+  const actorKey = requireText(String(actorId ?? ''), 'actorId');
+  const actorRows = roster.filter(unit => String(unit?.id ?? '') === actorKey);
+  if (actorRows.length !== 1) fail('actorId must resolve to exactly one roster member');
+  const actor = actorRows[0];
+  if (!['ally', 'enemy'].includes(String(actor.side))
+      || actor.slotVacant === true || actor.alive !== true
+      || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp) || actor.hp <= 0) {
+    fail('only a living occupied actor can receive an R173 candidate set');
+  }
+
+  const modeLabel = requireText(mode, 'mode');
+  const slotsPerSide = modeLabel === '1v1' ? 1 : modeLabel === '5v5' ? 5 : 0;
+  const sideCounts = { ally: 0, enemy: 0 };
+  const rosterIds = [];
+  const rosterIdSet = new Set();
+  for (const [index, unit] of roster.entries()) {
+    if (!isRecord(unit) || unit.id == null || !String(unit.id).trim()
+        || !['ally', 'enemy'].includes(String(unit.side))) {
+      fail('roster[' + index + '] has invalid identity or side');
+    }
+    const id = String(unit.id);
+    if (rosterIdSet.has(id)) fail('roster contains duplicate unit IDs');
+    rosterIdSet.add(id);
+    rosterIds.push(id);
+    sideCounts[String(unit.side)] += 1;
+  }
+  if (!slotsPerSide || sideCounts.ally !== slotsPerSide || sideCounts.enemy !== slotsPerSide
+      || roster.length !== slotsPerSide * 2) {
+    fail('mode must match a complete balanced 1v1 or 5v5 roster');
+  }
+
+  if (!isRecord(receipt) || receipt.schema !== 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1'
+      || receipt.evidenceTier !== 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'
+      || receipt.qualificationEligible !== false || receipt.rootAdmissionEnabled !== false
+      || receipt.tier0Eligible !== false) {
+    fail('only non-admitted R511 Tier-1 synthetic root receipts are accepted');
+  }
+  if (!isRecord(audit) || audit.schema !== 'veyra.r514.independent_legal_sibling_audit.v1'
+      || audit.evidenceTier !== 'TIER1_SYNTHETIC_ASSUMPTION_ONLY') {
+    fail('R514 Tier-1 independent sibling audit is required');
+  }
+  if (!Array.isArray(receipt.legalActions) || !Array.isArray(receipt.skillDispositionReport)
+      || !Array.isArray(audit.perSkill) || !Array.isArray(offlineActorLoadoutManifests)) {
+    fail('receipt, per-skill audit and explicit roster loadout manifests are required');
+  }
+
+  const normalizedScenarioId = requireText(scenarioId, 'scenarioId');
+  const normalizedCluster = requireText(initialStateCluster, 'initialStateCluster');
+  const receiptSha256 = verifyReceiptDigest(receipt, 'receiptSha256', 'R511 receipt');
+  const auditSha256 = verifyReceiptDigest(audit, 'auditSha256', 'R514 audit');
+  if (receipt.rootIdentity?.scenarioId !== normalizedScenarioId
+      || receipt.rootIdentity?.initialStateCluster !== normalizedCluster
+      || receipt.rootIdentity?.seed !== seed
+      || receipt.rootIdentity?.mode !== modeLabel
+      || receipt.rootIdentity?.actorId !== actorKey
+      || audit.rootIdentity?.actorId !== actorKey
+      || hashOfflineSelfPlayValueR500(audit.rootIdentity) !== hashOfflineSelfPlayValueR500(receipt.rootIdentity)) {
+    fail('R511 and R514 root identities do not match the requested actor/scenario');
+  }
+  if (!isRecord(receipt.decisionBinding)
+      || receipt.rootIdentity.decisionKey !== receipt.decisionBinding.decisionKey
+      || receipt.rootIdentity.decisionStateSha256 !== receipt.decisionBinding.decisionStateSha256
+      || audit.rootDecisionStateSha256 !== receipt.decisionBinding.decisionStateSha256
+      || receipt.fullRosterStateSha256 !== hashOfflineSelfPlayValueR500(roster)
+      || audit.fullRosterStateSha256 !== receipt.fullRosterStateSha256) {
+    fail('R511/R514 decision, roster or actor binding mismatch');
+  }
+
+  const manifestsByActor = new Map();
+  for (const manifest of offlineActorLoadoutManifests) {
+    const id = String(manifest?.actorId ?? '');
+    if (!id || manifestsByActor.has(id)) fail('loadout manifests must have unique actor IDs');
+    manifestsByActor.set(id, manifest);
+  }
+  if (manifestsByActor.size !== roster.length || rosterIds.some(id => !manifestsByActor.has(id))) {
+    fail('one explicit Tier-1 loadout manifest is required for every roster actor');
+  }
+  const orderedManifests = roster.map(unit => structuredClone(manifestsByActor.get(String(unit.id))));
+  const manifestSetSha256 = hashOfflineSelfPlayValueR500(orderedManifests);
+  if (manifestSetSha256 !== receipt.provenance?.loadoutManifestSetSha256
+      || manifestSetSha256 !== audit.actorManifestSetSha256) {
+    fail('R511/R514 manifest set does not match the supplied actor manifests');
+  }
+
+  const actorManifest = manifestsByActor.get(actorKey);
+  if (actorManifest.className !== actor.class || actorManifest.side !== actor.side
+      || actorManifest.mode !== modeLabel || actorManifest.scenarioId !== normalizedScenarioId
+      || actorManifest.initialStateCluster !== normalizedCluster || actorManifest.seed !== seed
+      || actorManifest.evidenceTier !== 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'
+      || actorManifest.actorLoadoutAuthenticated !== false || actorManifest.tier0Eligible !== false
+      || !Array.isArray(actorManifest.skillNames) || !actorManifest.skillNames.length) {
+    fail('actor loadout manifest is not bound to the root actor/scenario or is not Tier-1 synthetic');
+  }
+
+  const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+  const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+  const allDeclaredNames = [...declaredSkillNames, ...declaredNativeActionNames];
+  const attackNameSet = new Set(declaredSkillNames);
+  if (new Set(allDeclaredNames).size !== allDeclaredNames.length) {
+    fail('canonical class catalog contains duplicate action names');
+  }
+  const manifestNames = actorManifest.skillNames.map(name => requireText(name, 'manifest skill name'));
+  const manifestNameSet = new Set(manifestNames);
+  if (manifestNameSet.size !== manifestNames.length
+      || manifestNames.some(name => !allDeclaredNames.includes(name))) {
+    fail('actor manifest contains duplicate or non-catalog skills');
+  }
+
+  const dispositionBySkill = new Map();
+  for (const row of receipt.skillDispositionReport) {
+    const name = String(row?.skillName ?? '');
+    if (!name || dispositionBySkill.has(name) || !allDeclaredNames.includes(name)) {
+      fail('R511 skill disposition report has a duplicate or non-catalog entry');
+    }
+    dispositionBySkill.set(name, row);
+  }
+  if (dispositionBySkill.size !== allDeclaredNames.length
+      || allDeclaredNames.some(name => !dispositionBySkill.has(name))) {
+    fail('R511 disposition report must account for the full canonical class catalog');
+  }
+
+  const auditBySkill = new Map();
+  for (const row of audit.perSkill) {
+    const name = String(row?.skillName ?? '');
+    if (!name || auditBySkill.has(name)) fail('R514 per-skill audit contains duplicate or blank skill names');
+    auditBySkill.set(name, row);
+  }
+  if (auditBySkill.size !== manifestNames.length
+      || manifestNames.some(name => !auditBySkill.has(name))) {
+    fail('R514 must disposition every actor-manifest skill exactly once');
+  }
+
+  const actionsBySkill = new Map();
+  for (const action of receipt.legalActions) {
+    const name = actionSkillName(action);
+    if (!name || !manifestNameSet.has(name) || String(action.actorId ?? '') !== actorKey) {
+      fail('R511 candidate is outside the explicitly declared actor inventory');
+    }
+    if (!actionsBySkill.has(name)) actionsBySkill.set(name, []);
+    actionsBySkill.get(name).push(structuredClone(action));
+  }
+
+  const opponentTargetDomainComplete = roster
+    .filter(unit => String(unit.side) !== String(actor.side) && unit.slotVacant !== true)
+    .every(unit => typeof unit.alive === 'boolean'
+      && typeof unit.hp === 'number' && Number.isFinite(unit.hp) && unit.hp >= 0
+      && unit.alive === (unit.hp > 0));
+
+  const activeAttackNames = [];
+  const activeNativeNames = [];
+  const excludedSkills = [];
+  const excludedNativeActions = [];
+  const unresolvedSkills = [];
+  const unresolvedNativeActions = [];
+  const promotedNames = new Set();
+  const inventorySkillAudit = [];
+  const supportedNativeActions = new Set(['Heal', 'Revive', 'Sanctified Breach']);
+
+  for (const name of manifestNames) {
+    const disposition = dispositionBySkill.get(name);
+    const independent = auditBySkill.get(name);
+    const skillActions = actionsBySkill.get(name) || [];
+    const isAttack = attackNameSet.has(name);
+    const kind = canonicalKind(name, attackNameSet);
+    const exact = disposition.status === 'legal_candidates'
+      && independent.status === 'exact' && independent.matched === true
+      && independent.envelopeReevaluatedIndependently === true
+      && Number.isSafeInteger(disposition.legalActionCount)
+      && disposition.legalActionCount > 0
+      && disposition.legalActionCount === skillActions.length
+      && Array.isArray(independent.expected) && Array.isArray(independent.actual)
+      && independent.expected.length === skillActions.length
+      && independent.actual.length === skillActions.length;
+    const nativeSupported = isAttack || supportedNativeActions.has(name);
+    if (exact && nativeSupported && (!isAttack || opponentTargetDomainComplete)) {
+      promotedNames.add(name);
+      if (isAttack) activeAttackNames.push(name);
+      else activeNativeNames.push(name);
+      inventorySkillAudit.push({
+        skillName: name, disposition: 'exact',
+        sourceDispositionStatus: disposition.status,
+        sourceReasonCode: disposition.reasonCode ?? null,
+        independentAuditStatus: independent.status,
+        independentAuditMatched: true,
+        actionCount: skillActions.length
+      });
+      continue;
+    }
+
+    const reason = exact && !nativeSupported
+      ? 'independent sibling audit is exact, but R173 has no maintained native action adapter for this domain'
+      : exact && isAttack && !opponentTargetDomainComplete
+        ? 'opposing target life-state partition is incomplete'
+        : 'provider disposition or independent sibling audit does not establish an exact candidate set';
+    if (hasSafeBlockedDisposition(disposition, skillActions)) {
+      const excluded = {
+        skillName: name, kind, status: 'excluded',
+        reasonCode: disposition.reasonCode,
+        reason: disposition.reason,
+        evidence: 'R501 explicit decision-state gate is known blocked at this decision: ' + disposition.reasonCode,
+        evidenceDetails: {
+          source: 'R501 explicit decision-state gate',
+          sourceDispositionStatus: disposition.status,
+          sourceReasonCode: disposition.reasonCode,
+          sourceEvidence: structuredClone(disposition.evidence),
+          actorLoadoutAuthenticated: false,
+          backendLegalityAuthenticated: false
+        }
+      };
+      if (isAttack) excludedSkills.push(excluded);
+      else excludedNativeActions.push(excluded);
+      inventorySkillAudit.push({
+        skillName: name, disposition: 'known_blocked',
+        sourceDispositionStatus: disposition.status,
+        sourceReasonCode: disposition.reasonCode,
+        independentAuditStatus: independent.status ?? null,
+        independentAuditMatched: independent.matched === true,
+        actionCount: skillActions.length
+      });
+      continue;
+    }
+
+    const unresolved = makeUnresolved(disposition, name, kind, reason);
+    if (isAttack) {
+      unresolvedSkills.push(unresolved);
+      excludedSkills.push(structuredClone(unresolved));
+    } else {
+      unresolvedNativeActions.push(unresolved);
+      excludedNativeActions.push(structuredClone(unresolved));
+    }
+    inventorySkillAudit.push({
+      skillName: name, disposition: 'unresolved',
+      sourceDispositionStatus: disposition.status ?? null,
+      sourceReasonCode: disposition.reasonCode ?? null,
+      independentAuditStatus: independent.status ?? null,
+      independentAuditMatched: independent.matched ?? null,
+      actionCount: skillActions.length,
+      reason
+    });
+  }
+
+  // Class-kit skills absent from the explicit actor manifest are known inventory
+  // exclusions, not unresolved actions and never candidates.
+  for (const name of declaredSkillNames) {
+    if (!manifestNameSet.has(name)) {
+      excludedSkills.push(makeCatalogInventoryExclusion(name, dispositionBySkill.get(name)));
+    }
+  }
+  for (const name of declaredNativeActionNames) {
+    if (!manifestNameSet.has(name)) {
+      excludedNativeActions.push(makeCatalogInventoryExclusion(name, dispositionBySkill.get(name)));
+    }
+  }
+
+  activeAttackNames.sort();
+  activeNativeNames.sort();
+  excludedSkills.sort((a, b) => a.skillName.localeCompare(b.skillName));
+  excludedNativeActions.sort((a, b) => a.skillName.localeCompare(b.skillName));
+  unresolvedSkills.sort((a, b) => a.skillName.localeCompare(b.skillName));
+  unresolvedNativeActions.sort((a, b) => a.skillName.localeCompare(b.skillName));
+
+  const eligibleTargetIds = roster.filter(unit => unit.slotVacant !== true
+    && String(unit.side) !== String(actor.side)
+    && unit.alive === true && typeof unit.hp === 'number'
+    && Number.isFinite(unit.hp) && unit.hp > 0).map(unit => String(unit.id)).sort();
+  const eligibleSet = new Set(eligibleTargetIds);
+  const excludedUnits = roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+    unitId: String(unit.id),
+    reason: unit.slotVacant === true ? 'vacant_slot'
+      : String(unit.side) === String(actor.side) ? 'same_side'
+        : 'not_living_opponent',
+    evidence: 'R550 complete-roster partition; eligible attack targets are living non-vacant opposing combatants only'
+  }));
+
+  const unresolvedCount = unresolvedSkills.length + unresolvedNativeActions.length;
+  const actionSetCompleteness = unresolvedCount === 0 ? 'complete'
+    : unresolvedSkills.length && unresolvedNativeActions.length
+      ? 'known_candidates_with_unresolved_skill_and_native_action_exclusions'
+      : unresolvedSkills.length ? 'known_candidates_with_unresolved_skill_exclusions'
+        : 'known_candidates_with_unresolved_native_action_exclusions';
+  const candidateActions = receipt.legalActions.filter(action => promotedNames.has(actionSkillName(action)))
+    .map(action => structuredClone(action));
+  if (!candidateActions.length) {
+    fail('no independently exact supported candidate remains for this actor decision',
+      'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');
+  }
+
+  const healDisposition = activeNativeNames.includes('Heal') ? dispositionBySkill.get('Heal') : null;
+  const healCoverage = healDisposition?.targetCoverage;
+  if (activeNativeNames.includes('Heal')
+      && (!Array.isArray(healCoverage?.evaluatedUnitIds)
+        || !Array.isArray(healCoverage?.eligibleUnitIds)
+        || !Array.isArray(healCoverage?.excludedUnits))) {
+    fail('active Heal requires the provider-emitted complete target partition');
+  }
+  const nativeActionTargetCoverage = activeNativeNames.includes('Heal')
+    ? [{
+      skillName: 'Heal',
+      evaluatedUnitIds: healCoverage.evaluatedUnitIds,
+      eligibleUnitIds: healCoverage.eligibleUnitIds,
+      excludedUnits: healCoverage.excludedUnits
+    }] : [];
+
+  const candidateAudit = {
+    schema: 'veyra.r550.r173_candidate_coverage_bridge.v1',
+    evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+    rootReceiptSha256: receiptSha256,
+    independentAuditSha256: auditSha256,
+    rootIdentity: structuredClone(receipt.rootIdentity),
+    actorLoadoutAuthenticated: false,
+    backendLegalityAuthenticated: false,
+    tier0Eligible: false,
+    allLegalSiblingsProven: false,
+    candidateSetCompleteness: actionSetCompleteness,
+    declaredAttackSkillCount: declaredSkillNames.length,
+    declaredNativeActionCount: declaredNativeActionNames.length,
+    inventorySkillCount: manifestNames.length,
+    exactActiveAttackSkills: activeAttackNames.slice(),
+    exactActiveNativeActions: activeNativeNames.slice(),
+    excludedSkillNames: excludedSkills.map(row => row.skillName),
+    excludedNativeActionNames: excludedNativeActions.map(row => row.skillName),
+    unresolvedSkillNames: unresolvedSkills.map(row => row.skillName),
+    unresolvedNativeActionNames: unresolvedNativeActions.map(row => row.skillName),
+    candidateActionCount: candidateActions.length,
+    perSkill: inventorySkillAudit
+  };
+
+  return {
+    complete: true,
+    evidence: 'R550 R511/R514 receipt bridge: exact per-skill candidates are independently reconstructed; Tier-1 synthetic actor manifests are assumptions, not authenticated inventories or backend legal-action proof',
+    actions: candidateActions,
+    coverage: {
+      evaluatedUnitIds: rosterIds.slice(),
+      eligibleTargetIds,
+      excludedUnits,
+      declaredSkillNames,
+      skillNames: activeAttackNames,
+      excludedSkills,
+      unresolvedSkills,
+      declaredNativeActionNames,
+      nativeActionNames: activeNativeNames,
+      excludedNativeActions,
+      unresolvedNativeActions,
+      nativeActionTargetCoverage,
+      unresolvedAvailabilityGateCount: 0,
+      partiallyRestrictedSkills: [],
+      actionSetCompleteness,
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      candidateAudit
+    }
+  };
+}
+
+function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioBindings } = {}) {
+  if (!runtimeApi || !runtimeApi.strategicCounterfactualRunnerResearch173) {
+    fail('runtimeApi with the maintained R173 module is required');
+  }
+  if (!offlineProvider || typeof offlineProvider.decisionRootReceiptFactory !== 'function'
+      || typeof offlineProvider.legalSiblingAuditFactory !== 'function') {
+    fail('the existing R501 provider with R511/R514 factories is required');
+  }
+  if (!scenarioBindings || typeof scenarioBindings !== 'object') {
+    fail('scenarioBindings must map exact R557 scenario IDs to explicit synthetic root inputs');
+  }
+
+  return function r550R173LegalActionsProvider(roster, actorId, context = {}) {
+    if (!isRecord(context)) fail('R173 provider context must be an object');
+    const scenarioId = requireText(context.scenarioId, 'context.scenarioId');
+    const binding = scenarioBindings instanceof Map ? scenarioBindings.get(scenarioId) : scenarioBindings[scenarioId];
+    if (!isRecord(binding)) {
+      fail('no explicit Tier-1 root binding exists for scenario ' + scenarioId, 'R550_SCENARIO_BINDING_MISSING');
+    }
+    if (binding.scenarioId !== scenarioId || !['1v1', '5v5'].includes(binding.mode)
+        || typeof binding.initialStateCluster !== 'string' || !binding.initialStateCluster.trim()
+        || !['string', 'number'].includes(typeof binding.seed)
+        || !Array.isArray(binding.sideOrder) || !Array.isArray(binding.initialCycleEligibleActorIds)
+        || !Array.isArray(binding.offlineActorLoadoutManifests)) {
+      fail('scenario binding must provide mode, cluster, seed, side order, cycle snapshot and every actor manifest');
+    }
+    const receipt = offlineProvider.decisionRootReceiptFactory({
+      roster,
+      mode: binding.mode,
+      sideOrder: binding.sideOrder,
+      actorId: String(actorId),
+      phase: requireText(context.phase, 'context.phase'),
+      scenarioId,
+      initialStateCluster: binding.initialStateCluster,
+      seed: binding.seed,
+      offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests,
+      initialCycleEligibleActorIds: binding.initialCycleEligibleActorIds,
+      ...(binding.positionField ? { positionField: binding.positionField } : {})
+    });
+    const audit = offlineProvider.legalSiblingAuditFactory({
+      receipt, roster, mode: binding.mode,
+      offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests
+    });
+    return createR173LegalActionSetFromR514({
+      runtimeApi, roster, actorId, mode: binding.mode,
+      scenarioId, initialStateCluster: binding.initialStateCluster, seed: binding.seed,
+      receipt, audit, offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests
+    });
+  };
+}
+
+module.exports = Object.freeze({
+  createR173LegalActionSetFromR514,
+  createR173LegalActionsProvider,
+  hashOfflineSelfPlayValueR500
+});
