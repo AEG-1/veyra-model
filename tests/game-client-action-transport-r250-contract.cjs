@@ -148,6 +148,50 @@ async function main() {
   assert.equal(bridgedActor.position, 1,
     'numeric roster slots become explicit native side-local positions');
   assert.equal(bridgedActor.alive, true);
+  assert.equal(bridgedActor.aliveSourceType, 'boolean');
+  assert.equal(bridgedActor.aliveSourceState, 'boolean_true');
+  assert.equal(bridgedActor.sourceFieldStates.alive, 'boolean_true',
+    'R244 carries the raw alive flag representation into the native target contract');
+
+  const numericAliveZeroPayload = battlePayload();
+  numericAliveZeroPayload.teams.enemy.players_by_num['1'].alive = 0;
+  const numericAliveZeroBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: numericAliveZeroPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const numericAliveZeroEnemy = numericAliveZeroBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(numericAliveZeroEnemy.alive, false);
+  assert.equal(numericAliveZeroEnemy.sourceFieldStates.alive, 'number_zero',
+    'a numeric zero flag is preserved as the supported false alive encoding');
+
+  const numericAliveOnePayload = battlePayload();
+  numericAliveOnePayload.teams.enemy.players_by_num['1'].alive = 1;
+  const numericAliveOneBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: numericAliveOnePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const numericAliveOneEnemy = numericAliveOneBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(numericAliveOneEnemy.alive, true);
+  assert.equal(numericAliveOneEnemy.sourceFieldStates.alive, 'number_one',
+    'a numeric one flag is preserved as the supported true alive encoding');
+
+  const stringAlivePayload = battlePayload();
+  stringAlivePayload.teams.enemy.players_by_num['1'].alive = 'false';
+  const stringAliveBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: stringAlivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const stringAliveEnemy = stringAliveBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(stringAliveEnemy.alive, true,
+    'R244 retains the page-compatible truthiness projection for diagnostics');
+  assert.equal(stringAliveEnemy.sourceFieldStates.alive, 'nonempty_string',
+    'a truthy string cannot be promoted to a typed alive flag');
+
+  const nonCanonicalNumericAlivePayload = battlePayload();
+  nonCanonicalNumericAlivePayload.teams.enemy.players_by_num['1'].alive = 2;
+  const nonCanonicalNumericAliveBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: nonCanonicalNumericAlivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  assert.equal(nonCanonicalNumericAliveBridge.roster.find(unit => unit.side === 'enemy').sourceFieldStates.alive, 'number_other',
+    'numbers other than exactly zero or one are not canonical alive flags');
+
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.sourceFieldStates.hp, 'number_positive',
     'R244 preserves the JSON-number type of HP instead of collapsing it to present');
@@ -1364,13 +1408,19 @@ async function main() {
   // R423 must keep the native/source roster mapping intact while quarantining
   // only candidate domains whose full same-response life state is unresolved.
   function makeTargetDomainFixture({
-    enemyHpState = 'number_positive', enemyHp = 100, enemyAlive = true,
-    allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true,
-    actorHpState = 'number_positive', actorHp = 100,
+    enemyHpState = 'number_positive', enemyHp = 100, enemyAlive = true, enemyAliveSourceState = null,
+    allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true, allyExtraAliveSourceState = null,
+    actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
     skillKind = 'atk'
   } = {}) {
-    const sourceUnit = (id, side, key, hpState, hp, alive = true) => {
-      const unit = { id, side, alive, sourceFieldStates: { hp: hpState } };
+    const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
+      const unit = {
+        id, side, alive,
+        sourceFieldStates: {
+          hp: hpState,
+          alive: aliveSourceState || (alive ? 'boolean_true' : 'boolean_false')
+        }
+      };
       if (hpState !== 'absent') {
         unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
       }
@@ -1382,12 +1432,18 @@ async function main() {
       : skillKind === 'revive' ? { name: 'Revive', kind: 'revive' }
         : { name: 'Slash', kind: 'atk' };
     const rows = [
-      sourceUnit('native-ally', 'ally', 'ally:1', actorHpState, actorHp)
+      sourceUnit('native-ally', 'ally', 'ally:1', actorHpState, actorHp, true, actorAliveSourceState)
     ];
     if (allyExtraHpState) {
-      rows.push(sourceUnit('native-ally-two', 'ally', 'ally:2', allyExtraHpState, allyExtraHp, allyExtraAlive));
+      rows.push(sourceUnit(
+        'native-ally-two', 'ally', 'ally:2', allyExtraHpState, allyExtraHp,
+        allyExtraAlive, allyExtraAliveSourceState
+      ));
     }
-    rows.push(sourceUnit('native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp, enemyAlive));
+    rows.push(sourceUnit(
+      'native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp,
+      enemyAlive, enemyAliveSourceState
+    ));
     const roster = rows.map(row => row.native);
     const teams = {
       ally: rows.filter(row => row.live.side === 'ally').map(row => row.live),
@@ -1452,6 +1508,38 @@ async function main() {
       wireState + ' HP may be retained as a normalized display value but cannot complete a target set');
     assert.deepEqual(coercedTargetHp.result.unresolvedInputs, ['targetSideLifeState']);
   }
+  for (const [aliveSourceState, label] of [
+    ['nonempty_string', 'truthy string alive flag'],
+    ['number_other', 'numeric alive flag other than zero or one'],
+    ['absent', 'absent alive flag'],
+    ['null', 'null alive flag']
+  ]) {
+    const malformedAliveTarget = makeTargetDomainFixture({
+      enemyHpState: 'number_positive',
+      enemyHp: 100,
+      enemyAlive: true,
+      enemyAliveSourceState: aliveSourceState
+    });
+    assert.equal(malformedAliveTarget.result.status, 'unresolved',
+      label + ' cannot establish a complete target-side domain');
+    assert.deepEqual(malformedAliveTarget.result.unresolvedInputs, ['targetSideLifeState']);
+  }
+  const numericOneAliveTarget = makeTargetDomainFixture({
+    enemyAlive: true, enemyAliveSourceState: 'number_one'
+  });
+  assert.equal(numericOneAliveTarget.result.complete, true,
+    'an exact JSON-number one alive flag remains a supported positive representation');
+  const numericZeroAliveRevive = makeTargetDomainFixture({
+    allyExtraHpState: 'number_zero',
+    allyExtraHp: 0,
+    allyExtraAlive: false,
+    allyExtraAliveSourceState: 'number_zero',
+    skillKind: 'revive'
+  });
+  assert.equal(numericZeroAliveRevive.result.complete, true,
+    'an exact JSON-number zero alive flag remains a supported defeated-target representation');
+  assert.deepEqual(numericZeroAliveRevive.result.targets, [{ targetId: 'native-ally-two' }]);
+
   const selfHealWithBooleanActorHp = makeTargetDomainFixture({
     actorHpState: 'boolean_true', actorHp: 1, skillKind: 'heal'
   });

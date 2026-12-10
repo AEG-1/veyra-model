@@ -63,6 +63,16 @@ function sourceFieldState(source, field) {
   return 'malformed_type';
 }
 
+function sourceAliveFlagState(source, field) {
+  const state = sourceFieldState(source, field);
+  // The current page consumes alive by JavaScript truthiness, and the
+  // established wire contract allows native JSON booleans or numeric 0/1.
+  // Preserve the projection for diagnostics, but do not let strings or
+  // arbitrary truthy numbers establish a complete legal-target domain.
+  if (state === 'number_positive') return source[field] === 1 ? 'number_one' : 'number_other';
+  return state;
+}
+
 function observeEffectMemberFields(effect) {
   const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
     field, sourceFieldState(effect, field)
@@ -291,6 +301,7 @@ function normalizeClientUnitMap(rawMap, side) {
       // backend serializes PHP booleans instead of 0/1 numeric flags.
       alive: Boolean(raw.alive),
       aliveSourceType: typeof raw.alive,
+      aliveSourceState: sourceAliveFlagState(raw, 'alive'),
       username: raw.username == null ? null : String(raw.username),
       role: raw.role == null ? null : String(raw.role),
       hp: raw.hp == null ? null : finiteNumber(raw.hp, `${side}.${slot}.hp`, { min: 0 }),
@@ -770,6 +781,7 @@ function buildGameClientNativeEngineInputResearch244({
             : rawRow[rawField] === undefined ? 'undefined'
               : rawRow[rawField] === null ? 'null' : 'present'
       ]));
+      sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
         side,

@@ -162,7 +162,12 @@ function createCurrentViewerR244TargetProviderR423({
     const incompleteTargetDomain = targetDomain.some(unit => {
       const hpSourceState = unit?.sourceFieldStates?.hp;
       const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
+      const aliveSourceState = unit?.sourceFieldStates?.alive;
+      const aliveHasSupportedJsonType = [
+        'boolean_true', 'boolean_false', 'number_zero', 'number_one'
+      ].includes(aliveSourceState);
       return !hpHasNumericJsonType
+        || !aliveHasSupportedJsonType
         || typeof unit.alive !== 'boolean'
         || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
         || unit.alive !== (unit.hp > 0);
