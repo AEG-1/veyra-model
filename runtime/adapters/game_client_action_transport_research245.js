@@ -333,6 +333,9 @@ function requireContiguousResponseLogCursorResearch245(payload, { matchId, since
   }
   return Object.freeze({
     matchId: batch.matchId == null ? null : String(batch.matchId),
+    // Bind the cursor receipt to the exact response turn, so a prior-turn
+    // contiguous cursor cannot be paired with a separately observed new turn.
+    turnNo: batch.turnNo,
     cursor: Object.freeze({ ...batch.cursor }),
     lastLogId: batch.lastLogId
   });
