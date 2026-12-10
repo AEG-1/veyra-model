@@ -104,14 +104,18 @@ async function main() {
   let timers=0;
   const timerFn=()=>++timers;
   const clearTimer=()=>{};
+  let receivedStartOptions = null;
   const host = createVeyraBrowserShadowHost({
     engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async(url,options)=>{
       runtimeRequests.push({url,options});
       return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
     },
-    getStartContext:()=>{
+    getStartContext:startOptions=>{
       contextCalls+=1;
+      receivedStartOptions = startOptions;
+      assert.deepEqual(startOptions,{pageUserId:'u-1',myBattleSide:'ally'},
+        'explicit panel pin values are forwarded without a hidden account lookup');
       return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
         engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
     },
@@ -122,8 +126,10 @@ async function main() {
   assert.equal(runtimeRequests.length,0,'host construction never makes a network request');
   assert.equal(host.getStatus().shadowAvailable,true);
   assert.equal(host.getStatus().productionSubmissionEnabled,false);
-  assert.equal(host.startShadow(),true,'explicit Start shadow starts the observation loop');
+  assert.equal(host.startShadow({pageUserId:'u-1',myBattleSide:'ally'}),true,
+    'explicit Start shadow starts the observation loop');
   assert.equal(contextCalls,1,'start context is read exactly at explicit user start');
+  assert.deepEqual(receivedStartOptions,{pageUserId:'u-1',myBattleSide:'ally'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(runtimeRequests.length,1,'one poll produces one state GET');
   assert.equal(runtimeRequests[0].options.method,'GET');
