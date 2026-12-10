@@ -252,6 +252,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             {"id": 5, "details": {"kind": "passive", "formula": {"tick_damage_preview": 5}}},
             {"id": 6, "details": {"kind": "status", "skill": {"name": 404, "id": "embedded-id-type", "cost": "5"}, "formula": {"raw_tick_damage": 9}}},
             {"id": 7, "details": {"kind": "status", "formula": {"raw_tick_damage": 1}}},
+            {"id": 8, "details": {"kind": "status", "skill": {"name": "505"}, "formula": {"raw_tick_damage": 2}}},
         ]}}}]
         logs = [{"d": {"matchId": "skill-relation-match", "logId": 1, "kind": "passive", "details": {"kind": "passive", "skill": {"name": "shared-skill-name", "id": 101, "cost": 3}, "formula": {"power23_proc_bonus": 0.1}}}},
             {"d": {"matchId": "skill-relation-match", "logId": 2, "kind": "status", "details": {"kind": "status", "skill": {"name": "different-skill-name", "id": 203, "cost": 1}, "formula": {"raw_tick_damage": 12}}}},
@@ -260,8 +261,9 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             {"d": {"matchId": "skill-relation-match", "logId": 5, "kind": "passive", "details": {"kind": "passive", "formula": {"tick_damage_preview": 5}}}},
             {"d": {"matchId": "skill-relation-match", "logId": 6, "kind": "status", "details": {"kind": "status", "skill": {"name": 404, "id": 404, "cost": 5}, "formula": {"raw_tick_damage": 9}}}},
             {"d": {"matchId": "skill-relation-match", "logId": 7, "kind": "status", "details": {"kind": "status", "formula": {"raw_tick_damage": 1}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 8, "kind": "status", "details": {"kind": "status", "skill": {"name": 505}, "formula": {"raw_tick_damage": 2}}}},
         ]
-        report = summarize_raw_linked_mechanics(raw, logs, expected_raw_rows=1, expected_log_rows=7)
+        report = summarize_raw_linked_mechanics(raw, logs, expected_raw_rows=1, expected_log_rows=8)
         name = report["signals"]["raw_tick_damage"]["skill_descriptor_value_relation_counts"]["name"]
         skill_id = report["signals"]["raw_tick_damage"]["skill_descriptor_value_relation_counts"]["id"]
         cost = report["signals"]["raw_tick_damage"]["skill_descriptor_value_relation_counts"]["cost"]
@@ -283,7 +285,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(token["name"]["standalone_unavailable"], 1)
         self.assertEqual(token["name"]["embedded_unavailable"], 1)
         for descriptor in ("name", "id", "cost"):
-            self.assertEqual(sum(name.values()) if descriptor == "name" else sum(skill_id.values()) if descriptor == "id" else sum(cost.values()), 3)
+            self.assertEqual(sum(name.values()) if descriptor == "name" else sum(skill_id.values()) if descriptor == "id" else sum(cost.values()), 4)
         self.assertFalse(report["scope"]["skill_descriptor_values_emitted"])
         self.assertTrue(report["scope"]["skill_descriptor_value_relation_categories_emitted"])
         self.assertFalse(report["scope"]["skill_descriptor_relation_establishes_skill_identity_or_cost_semantics"])
