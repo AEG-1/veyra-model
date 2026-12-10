@@ -171,7 +171,7 @@ function manualLoggedInDevToolsObservation() {
   ), 'utf8'));
 }
 
-function verifiedManualDevToolsAlternative(approvalReference = 'https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7777777777') {
+function verifiedManualDevToolsAlternative(approvalReference = 'https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7574598486') {
   const sourceIdentity = {
     reference: 'https://github.com/AEG-1/veyra-model/blob/main/docs/evidence/current-client/manual-devtools-2026-12-08.json',
     path: 'docs/evidence/current-client/manual-devtools-2026-12-08.json',
@@ -191,7 +191,7 @@ function verifiedManualDevToolsAlternative(approvalReference = 'https://github.c
         approved: true,
         approverLogin: 'AEG-1',
         approvalReference,
-        approvedAt: '2026-12-10T04:00:00.000Z'
+        approvedAt: '2026-12-10T04:04:00.000Z'
       },
       sourceIdentity,
       evidence
