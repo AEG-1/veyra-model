@@ -91,6 +91,38 @@ function isCloudflareChallengeResource({ origin, pathname, method, resourceType,
   );
 }
 
+export function classifyPreAuthChallengeNavigation({
+  origin,
+  pathname,
+  method,
+  resourceType = 'other',
+  isMainFrameNavigation = false
+}) {
+  const normalizedMethod = String(method || '').toUpperCase();
+
+  // Cloudflare challenge-platform frame navigations are part of the browser's
+  // normal verification flow. Keep this exception before the pre-auth
+  // non-lobby navigation guard, which otherwise rejects every iframe document.
+  if (origin === ORIGIN && isCloudflareChallengePath(pathname)) {
+    if (['GET', 'HEAD', 'POST', 'OPTIONS'].includes(normalizedMethod)) {
+      return { allow: true, reason: 'cloudflare_challenge_verification' };
+    }
+    return { allow: false, reason: 'challenge_method_not_allowed' };
+  }
+
+  if (isCloudflareChallengeResource({
+    origin,
+    pathname,
+    method: normalizedMethod,
+    resourceType,
+    isMainFrameNavigation
+  })) {
+    return { allow: true, reason: 'cloudflare_challenge_resource' };
+  }
+
+  return { allow: false, reason: 'pre_auth_non_lobby_navigation_blocked' };
+}
+
 export function isBlockedMutationPath(pathname, searchParams = new URLSearchParams()) {
   // Cloudflare's official challenge platform uses a same-origin /cdn-cgi/
   // endpoint. It is verification traffic, not a gameplay action.
@@ -2320,6 +2352,60 @@ async function runSelfTest() {
   assert.equal(challengeMainFrameNavigation.allow, false,
     'external challenge assets must not become arbitrary top-level redirects');
 
+  const sameOriginChallengeFrame = classifyPreAuthChallengeNavigation({
+    origin: ORIGIN,
+    method: 'GET',
+    pathname: CLOUDFLARE_CHALLENGE_PATH_PREFIX + 'orchestrate/chl_page/v1',
+    resourceType: 'document',
+    isMainFrameNavigation: false
+  });
+  assert.deepEqual(sameOriginChallengeFrame, {
+    allow: true,
+    reason: 'cloudflare_challenge_verification'
+  }, 'same-origin Cloudflare challenge iframe navigations must pass the early pre-auth guard');
+
+  const sameOriginChallengeForm = classifyPreAuthChallengeNavigation({
+    origin: ORIGIN,
+    method: 'POST',
+    pathname: CLOUDFLARE_CHALLENGE_PATH_PREFIX + 'solve',
+    resourceType: 'document',
+    isMainFrameNavigation: false
+  });
+  assert.equal(sameOriginChallengeForm.allow, true,
+    'same-origin Cloudflare challenge form navigations must pass without consuming the sign-in POST');
+
+  const externalChallengeFrame = classifyPreAuthChallengeNavigation({
+    origin: CLOUDFLARE_CHALLENGE_ORIGIN,
+    method: 'GET',
+    pathname: '/turnstile/v0/api.js',
+    resourceType: 'document',
+    isMainFrameNavigation: false
+  });
+  assert.deepEqual(externalChallengeFrame, {
+    allow: true,
+    reason: 'cloudflare_challenge_resource'
+  }, 'Cloudflare Turnstile child-frame documents must pass the early pre-auth guard');
+
+  const unrelatedExternalFrame = classifyPreAuthChallengeNavigation({
+    origin: 'https://untrusted.example',
+    method: 'GET',
+    pathname: '/frame',
+    resourceType: 'document',
+    isMainFrameNavigation: false
+  });
+  assert.equal(unrelatedExternalFrame.allow, false,
+    'unrelated external frames must remain blocked before authentication');
+
+  const externalChallengeTopFrame = classifyPreAuthChallengeNavigation({
+    origin: CLOUDFLARE_CHALLENGE_ORIGIN,
+    method: 'GET',
+    pathname: '/turnstile/v0/api.js',
+    resourceType: 'document',
+    isMainFrameNavigation: true
+  });
+  assert.equal(externalChallengeTopFrame.allow, false,
+    'Cloudflare challenge resources must not take over the main browser frame');
+
   const firstSignInPost = classifyRequestPolicy({
     origin: ORIGIN, method: 'POST', pathname: SIGN_IN_PATH,
     searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
@@ -2855,6 +2941,23 @@ async function runCapture() {
       }
 
       if (preAuthLobbyProbeActive && request.isNavigationRequest()) {
+        const challengeNavigation = classifyPreAuthChallengeNavigation({
+          origin: requestUrl.origin,
+          pathname: requestUrl.pathname,
+          method,
+          resourceType,
+          isMainFrameNavigation
+        });
+        if (challengeNavigation.allow) {
+          if (challengeNavigation.reason === 'cloudflare_challenge_verification') {
+            requestTrace.challengePlatformRequestsAllowed += 1;
+          } else if (challengeNavigation.reason === 'cloudflare_challenge_resource') {
+            requestTrace.challengeResourcesAllowed += 1;
+          }
+          await route.continue();
+          return;
+        }
+
         if (requestUrl.origin !== ORIGIN || requestUrl.pathname !== PVP_PATH
             || method !== 'GET' || preAuthLobbyProbeConsumed) {
           requestTrace.preAuthNonLobbyNavigationsBlocked += 1;
