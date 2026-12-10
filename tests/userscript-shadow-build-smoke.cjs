@@ -31,6 +31,7 @@ assert.match(bundle, /productionSubmissionEnabled:\s*false/);
 assert.match(bundle, /activationAuthorized:\s*false/);
 assert.ok(!bundle.includes('GM_xmlhttpRequest'));
 assert.ok(!bundle.includes('unsafeWindow'));
+assert.ok(!bundle.includes('root.prompt'), 'the installable shadow UI does not invoke native browser prompts');
 assert.ok(!bundle.includes('https://outside.example'));
 assert.equal(fs.existsSync(path.join(root, 'dist/veyra-player-userscript-r508.js')), false,
   'the shadow build is not the production userscript release artifact');
@@ -43,6 +44,7 @@ class Element {
     this.attrs = {};
     this.disabled = false;
     this.textContent = '';
+    this.value = '';
     this.removed = false;
   }
   setAttribute(key, value) { this.attrs[key] = String(value); }
@@ -127,7 +129,7 @@ function makeBattlePayload({
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamMode = false,
+async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSide, teamMode = false,
   expectedStatus = 'not_ready', expectedEligibilityReason = null, seedSyntheticProfile = true }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
@@ -163,8 +165,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
     },
     prompt: message => {
       prompts.push(String(message));
-      const answer = promptValues.shift() ?? null;
-      return answer;
+      throw new Error('native browser prompts are not part of the VEYRA Start flow');
     },
     setTimeout: callback => {
       const id = ++timerSequence;
@@ -257,15 +258,23 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
   const panelHost = body.children[0].children[0];
-  const controls = panelHost.children[3];
+  const pinControls = panelHost.children[2];
+  const accountInput = pinControls.children[0].children[0];
+  const sideSelect = pinControls.children[1].children[0];
+  const controls = panelHost.children[4];
   const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
   const productionStart = controls.children.find(button => button.textContent === 'Start');
   assert.ok(startShadow && productionStart);
   assert.equal(productionStart.disabled, true, 'production Start remains disabled');
-  assert.equal(startShadow.disabled, false, 'only the shadow start is available');
-
+  assert.equal(startShadow.disabled, true, 'shadow Start requires an explicit account and side pin');
+  accountInput.value = String(pinAccountId ?? '');
+  sideSelect.value = String(pinSide ?? '');
+  installed.refresh();
+  assert.equal(startShadow.disabled, false, 'valid in-panel pins enable shadow Start');
   startShadow.click();
-  assert.equal(prompts.length, 2, 'both account and side are explicitly pinned at Start');
+  assert.equal(prompts.length, 0, 'native browser prompts are never used for identity pinning');
+  assert.equal(accountInput.value, '', 'successful Start clears the account ID from the UI');
+  assert.equal(sideSelect.value, '', 'successful Start clears the side pin from the UI');
   let observedStatus = installed.getStatus();
   for (let attempt = 0; attempt < 20
       && !observedStatus.lastResult && !observedStatus.lastError; attempt += 1) {
@@ -409,26 +418,29 @@ async function main() {
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['different-user', 'ally']
+    pinAccountId: 'different-user',
+    pinSide: 'ally'
   });
-  assert.equal(accountMismatch.prompts.length, 2);
+  assert.equal(accountMismatch.prompts.length, 0);
 
   const sideMismatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'enemy',
-    promptValues: ['authenticated-user', 'ally']
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally'
   });
-  assert.equal(sideMismatch.prompts.length, 2);
+  assert.equal(sideMismatch.prompts.length, 0);
 
   const numericAccountMatch = await runScenario({
     meUserId: 42,
     turnUserId: 42,
     turnSide: 'ally',
-    promptValues: ['42', 'ally'],
+    pinAccountId: '42',
+    pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
-  assert.equal(numericAccountMatch.prompts.length, 2);
+  assert.equal(numericAccountMatch.prompts.length, 0);
   assert.ok(numericAccountMatch.enginePageUserIdTypes.includes('number'),
     'a canonical numeric account pin reaches the maintained R244/R245 path as a number');
 
@@ -436,15 +448,17 @@ async function main() {
     meUserId: 42,
     turnUserId: 42,
     turnSide: 'ally',
-    promptValues: ['43', 'ally']
+    pinAccountId: '43',
+    pinSide: 'ally'
   });
-  assert.equal(wrongNumericAccount.prompts.length, 2);
+  assert.equal(wrongNumericAccount.prompts.length, 0);
 
   const maximumSafeNumericAccount = await runScenario({
     meUserId: Number.MAX_SAFE_INTEGER,
     turnUserId: Number.MAX_SAFE_INTEGER,
     turnSide: 'ally',
-    promptValues: [String(Number.MAX_SAFE_INTEGER), 'ally'],
+    pinAccountId: String(Number.MAX_SAFE_INTEGER),
+    pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
   assert.ok(maximumSafeNumericAccount.enginePageUserIdTypes.includes('number'),
@@ -454,38 +468,42 @@ async function main() {
     meUserId: 9007199254740992,
     turnUserId: 9007199254740992,
     turnSide: 'ally',
-    promptValues: ['9007199254740992', 'ally'],
+    pinAccountId: '9007199254740992',
+    pinSide: 'ally',
     expectedEligibilityReason: 'not_viewer_user_turn_strict_identity'
   });
-  assert.equal(unsafeNumericAccount.prompts.length, 2);
+  assert.equal(unsafeNumericAccount.prompts.length, 0);
 
   const nonCanonicalNumericAccount = await runScenario({
     meUserId: 42,
     turnUserId: 42,
     turnSide: 'ally',
-    promptValues: ['042', 'ally']
+    pinAccountId: '042',
+    pinSide: 'ally'
   });
-  assert.equal(nonCanonicalNumericAccount.prompts.length, 2);
+  assert.equal(nonCanonicalNumericAccount.prompts.length, 0);
 
   const profilelessMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['authenticated-user', 'ally'],
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
     seedSyntheticProfile: false,
     expectedStatus: 'missing_profile'
   });
-  assert.equal(profilelessMatch.prompts.length, 2);
+  assert.equal(profilelessMatch.prompts.length, 0);
 
   const teamMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['authenticated-user', 'ally'],
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
     teamMode: true,
     expectedStatus: 'team_shadow_only'
   });
-  assert.equal(teamMatch.prompts.length, 2);
+  assert.equal(teamMatch.prompts.length, 0);
   assert.ok(teamMatch.engineModes.includes('team'),
     'the installed userscript reaches the maintained R245 path with exact R244 team mode');
 
@@ -493,12 +511,14 @@ async function main() {
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['authenticated-user', 'ally'],
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
-  assert.equal(positiveMatch.prompts.length, 2);
+  assert.equal(positiveMatch.prompts.length, 0);
 
-  console.log('Shadow userscript build smoke passed: positive synthetic solo, 5v5 team, numeric-account and max-safe-integer R455 decisions, wrong/noncanonical/unsafe numeric identity gates, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: in-panel numeric/string identity pin, explicit ally/enemy pin, no native prompts, successful pin clearing, positive synthetic solo and 5v5 team, wrong/noncanonical/unsafe numeric identity gates, profileless matched-turn fail-closed diagnostics, same-origin GET-only, production lock, duplicate guard and teardown');
+
 }
 
 main().catch(error => {
