@@ -53,8 +53,8 @@ The frozen #494 lock must bind the exact candidate manifest, per-cell candidate 
 
 Proposed data boundary and bounded compute cap (must be explicitly ratified in the #494 lock; this draft does not authorize execution):
 
-- exactly **2 candidate-policy bundles per cell**, 12 R557.3 `model_selection` source-root clusters per cell and 6 cells;
-- one shared action-oracle evidence generation per root/cell, reused by both candidate models and the named baselines; this is at most **72 root/cell oracle packets** and **144 candidate × root scoring records**;
+- exactly **2 candidate-policy bundles per cell**, using the **12 R557.3 `model_selection` source-root clusters total**; those same 12 independent clusters are projected into all 6 population×mode cells and are not multiplied by six for uncertainty;
+- one shared action-oracle evidence generation per source-root × cell projection, reused by both candidate models and the named baselines; this is at most **72 root/cell oracle packets** (12 shared source roots × 6 cell projections) and **144 candidate × root/cell scoring records** (2 candidates × 12 roots × 6 cells); these projections do not create additional independent source roots;
 - per root/cell oracle packet: `maxPlies=120`, `searchPlies=4`, `nodeBudget=1,500`, `maxCandidates=128`; the resulting ceiling is **108,000 action-oracle search nodes** across 72 packets;
 - one model-scoring pass per candidate over its 12 roots; at most **12 candidate/cell root-cluster bootstrap reports**, each with **2,000** completed replicates;
 - no extra candidate, second oracle generation, root replacement, post-hoc seed addition, candidate insertion, feature change, hyperparameter change, adaptive sweep, or retry selected because of its score. A blocked/invalid packet consumes its slot and remains in the receipt;
