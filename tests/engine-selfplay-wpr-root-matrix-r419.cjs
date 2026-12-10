@@ -425,6 +425,45 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     method: 'platt',
     trainingOptions: { epochs: 500 }
   });
+  // R419 wraps the raw R369 calibrator for population binding. The R369
+  // evaluator consumes the nested immutable artifact, not that outer wrapper.
+  const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({
+    model,
+    calibration: calibration.calibration,
+    rollouts: makeEvaluationRows(false)
+  });
+  assert.notEqual(rawCalibratedEvaluation.rawMetrics, rawCalibratedEvaluation.calibratedMetrics,
+    'R369 retains separate raw and calibrated metric objects');
+  assert.equal(rawCalibratedEvaluation.rawMetrics.count, rawCalibratedEvaluation.calibratedMetrics.count);
+  assert.equal(rawCalibratedEvaluation.raw.logLoss, rawCalibratedEvaluation.rawMetrics.logLoss);
+  assert.equal(rawCalibratedEvaluation.logLoss, rawCalibratedEvaluation.calibratedMetrics.logLoss);
+  assert.equal(rawCalibratedEvaluation.calibration.foldCount, calibration.calibration.foldCount,
+    'R369 evaluates the nested raw calibrator artifact carried by the R419 population binding');
+  assert.throws(() => Pipeline.evaluateCalibratedWpr({
+    model,
+    calibration: calibration.calibration,
+    rollouts: trainingRollouts
+  }), error => error?.code === 'SELFPLAY_EVALUATION_LEAKAGE',
+  'calibration and model development roots cannot be reused for evaluation');
+
+  const changedModel = Learning.trainWpr({
+    rollouts: trainingRollouts,
+    featureNames: ['signal'],
+    policyVersion,
+    policyId,
+    policyConfigSha256,
+    epochs: 50,
+    learningRate: 0.01
+  });
+  assert.notEqual(changedModel.modelSha256, model.modelSha256);
+  assert.throws(() => R419.bindWprModelToPopulation({
+    model: changedModel,
+    trainingRollouts,
+    domainContract,
+    calibration
+  }), error => error?.code === 'WPR_CALIBRATION_PROVENANCE_MISMATCH',
+  'a calibration binding cannot be reused against a different frozen model identity');
+
   const boundModel = R419.bindWprModelToPopulation({
     model,
     trainingRollouts,
