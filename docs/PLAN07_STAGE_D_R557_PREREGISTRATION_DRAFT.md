@@ -1,4 +1,4 @@
-# Stage D R557 pilot preregistration — decision draft
+# Stage D R557 staged development, selection, calibration and confirmation protocol — decision draft
 
 **Disposition: `DRAFT_NOT_PREREGISTERED`.** This document is a proposal for independent review, not a frozen protocol, pilot report, qualification, or production authorization. No simulator matches, model fitting, calibration fitting, or final-test access are performed by this draft.
 
@@ -14,10 +14,22 @@ The Stage D work is staged. The first permitted gate is **training-only developm
 | Stage | Permitted partition and purpose | Entry gate | Current disposition |
 |---|---|---|---|
 | Gate 0 — training-run authorization | R557 v2 `training` only: the 12 named training seed IDs, projected into the six fixed population×mode cells. | Exact training-only run identity, code/provider/budget bindings and this protocol digest; lock must be `status=frozen`, `executionAuthorized=true`, and carry an independent #488 approval comment bound to the exact identity and protocol SHA. | **DRAFT / NOT AUTHORIZED.** The runner's generated lock proposal is `draft_pending_issue_488_approval`; it is not permission to generate roots or execute. |
-| Stage 1 — development training | Training roots only. Produce initial R273 paired matches/rollouts and R369 action-value/WPR development artifacts or exact NOT_RUN/NOT_QUALIFIED blockers. | Gate 0 approved lock; exact-head source/build/tests; no model-selection, calibration or final-test descendants. | Ready for the #487 runner once Gate 0 is independently approved and the runner/lock CI contract is green. |
+| Stage 1 — development training | Training roots only. Produce initial R273 paired matches/rollouts and R369 action-value/WPR development artifacts or exact NOT_RUN/NOT_QUALIFIED blockers. | Gate 0 approved lock; exact-head source/build/tests; no model-selection, calibration or final-test descendants. | **BLOCKED.** No training root has been materialized and no match/rollout/fit is claimed. #487 may proceed only after the approved lock and exact-head runner validation. |
 | Stage 2 — model selection | R557 v2 `model_selection` only, once, for a finite candidate/config shortlist. | Separate #494 preregistration/lock freezes candidate IDs/configs, feature/calibration choices, scoring rule, tie-break, compute budget, exclusions and analysis code before any selection root/hash/outcome is read. | **LOCKED.** No selection access or root generation authorized by the training lock. |
 | Stage 3 — calibration development | R557 v2 `calibration` plus training roots only, after selection is complete and the chosen candidate is frozen. | Separate #495 protocol/lock binds the selected candidate, R369 cross-fit assignment, fold complements, calibration method/config, feature/model identities, row/root lineage and fit/evaluation rules. Calibration roots join development fitting; they are not a second independent holdout. | **LOCKED.** No calibration access or fit is authorized by the training lock. |
 | Stage 4 — untouched confirmation | R557 v2 `final_test` only, one time. | Separate #496 confirmation lock approved before any final-test root/hash/outcome is read or generated. It binds the exact candidate and baselines, per-axis metrics, denominators/floors, practical-effect and non-inferiority margins, uncertainty/multiplicity rules, subgroup/exclusion scope, analysis code, and independent reviewers. | **LOCKED.** Final-test is untouched and prohibited under every earlier-stage lock. |
+
+### Ownership and approval register
+
+| Gate / deliverable | Execution owner | Protocol/independent reviewer | Current disposition |
+|---|---|---|---|
+| Gate 0 protocol and training-only lock (#488) | Issue #488 remains assigned to `dusk-wolf`; this continuity work is being covered by `replithater` at management request. Runner integration is maintained in PR #508 by `AEG-1`. | A separate contributor must approve the exact protocol and identity on #488. The runner explicitly excludes `AEG-1`, `WerewuIf` and `replithater` from this approval. | **PENDING.** The staged protocol and package lock from PR #512 are integrated into the #508 feature branch; the run lock remains draft-only and unapproved. |
+| Stage 1 training (#487) | `WerewuIf` | Gate 0 independent approval plus exact-head Engine validation; record actual run receipt. | **BLOCKED by Gate 0.** |
+| Stage 2 model selection (#494) | `dusk-wolf` | Separate independent review of shortlist, metrics, tie rule, budgets and one-shot lock. | **LOCKED / NOT RUN.** |
+| Stage 3 calibration (#495) | `WerewuIf` | Separate independent review of candidate identity, fold assignment, fit/evaluation floors and calibration lock. | **LOCKED / NOT RUN.** |
+| Stage 4 confirmation (#496) | `AEG-1` | Independent review of every Plan §10 criterion, practical-effect/non-inferiority margins, analysis code and one-shot lock. | **LOCKED / NOT RUN.** |
+
+No reviewer disposition is inferred from code merge, a CI pass, an issue assignment or a draft digest. Each approval must be recorded against the exact stage/identity/protocol and must be independent of the work it authorizes.
 
 The training lock must be an allowlist, not a general run manifest: `dataAccess.training=true`; `modelSelection=false`; `calibration=false`; `finalTest=false`; `qualification=false`; `productionSubmission=false`; `productionActivation=false`. No later-partition root IDs, hashes or outcomes are accepted by the Stage 1 training interface. The exact R557 v2 manifest may describe the four split identities as static manifest metadata, but the training runner must select and materialize only the 12 training IDs. A shared source root projected into six cells or deterministic branches remains one independent source-root cluster.
 
