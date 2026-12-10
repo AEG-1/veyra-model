@@ -149,7 +149,31 @@ async function main() {
     'numeric roster slots become explicit native side-local positions');
   assert.equal(bridgedActor.alive, true);
   assert.equal(bridgedActor.hp, 100);
+  assert.equal(bridgedActor.sourceFieldStates.hp, 'number_positive',
+    'R244 preserves the JSON-number type of HP instead of collapsing it to present');
   assert.equal(bridgedActor.maxHP, 100);
+
+  const numericStringHpPayload = battlePayload();
+  numericStringHpPayload.teams.enemy.players_by_num['1'].hp = '100';
+  const numericStringHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: numericStringHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const numericStringHpEnemy = numericStringHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(numericStringHpEnemy.hp, 100,
+    'R244 may retain the normalized display value of a numeric-string HP observation');
+  assert.equal(numericStringHpEnemy.sourceFieldStates.hp, 'nonempty_string',
+    'the normalized value must not erase the original HP wire type');
+
+  const booleanHpPayload = battlePayload();
+  booleanHpPayload.teams.enemy.players_by_num['1'].hp = true;
+  const booleanHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: booleanHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const booleanHpEnemy = booleanHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(booleanHpEnemy.hp, 1,
+    'the legacy normalized projection remains available for diagnostic comparison');
+  assert.equal(booleanHpEnemy.sourceFieldStates.hp, 'boolean_true',
+    'a coercible boolean HP value must remain distinguishable from a JSON number');
   assert.equal(bridgedActor.class, 'Warrior');
 
   // The historical raw inventory contains a numeric roster-object .slot leaf
@@ -1268,22 +1292,25 @@ async function main() {
   // R423 must keep the native/source roster mapping intact while quarantining
   // only candidate domains whose full same-response life state is unresolved.
   function makeTargetDomainFixture({
-    enemyHpState = 'present', allyExtraHpState = null, skillKind = 'atk'
+    enemyHpState = 'number_positive', enemyHp = 100,
+    allyExtraHpState = null, actorHpState = 'number_positive', actorHp = 100,
+    skillKind = 'atk'
   } = {}) {
     const sourceUnit = (id, side, key, hpState, hp) => {
       const unit = { id, side, alive: true, sourceFieldStates: { hp: hpState } };
       if (hpState !== 'absent') {
         unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
       }
-      return { native: unit, live: { key, side, alive: true, hp: hpState === 'present' ? hp : null } };
+      const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
+      return { native: unit, live: { key, side, alive: true, hp: liveHp } };
     };
     const targetType = skillKind === 'heal' ? 'self' : 'enemy';
     const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' } : { name: 'Slash', kind: 'atk' };
     const rows = [
-      sourceUnit('native-ally', 'ally', 'ally:1', 'present', 100)
+      sourceUnit('native-ally', 'ally', 'ally:1', actorHpState, actorHp)
     ];
     if (allyExtraHpState) rows.push(sourceUnit('native-ally-two', 'ally', 'ally:2', allyExtraHpState, 100));
-    rows.push(sourceUnit('native-enemy', 'enemy', 'enemy:1', enemyHpState, 100));
+    rows.push(sourceUnit('native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp));
     const roster = rows.map(row => row.native);
     const teams = {
       ally: rows.filter(row => row.live.side === 'ally').map(row => row.live),
@@ -1330,6 +1357,24 @@ async function main() {
       unknownState + ' target HP must not be converted into a complete empty target set');
     assert.deepEqual(unknownTarget.result.unresolvedInputs, ['targetSideLifeState']);
   }
+  for (const [wireState, normalizedHp] of [
+    ['nonempty_string', 100],
+    ['boolean_true', 1]
+  ]) {
+    const coercedTargetHp = makeTargetDomainFixture({
+      enemyHpState: wireState,
+      enemyHp: normalizedHp
+    });
+    assert.equal(coercedTargetHp.result.status, 'unresolved',
+      wireState + ' HP may be retained as a normalized display value but cannot complete a target set');
+    assert.deepEqual(coercedTargetHp.result.unresolvedInputs, ['targetSideLifeState']);
+  }
+  const selfHealWithBooleanActorHp = makeTargetDomainFixture({
+    actorHpState: 'boolean_true', actorHp: 1, skillKind: 'heal'
+  });
+  assert.equal(selfHealWithBooleanActorHp.result.status, 'unresolved',
+    'a coercible non-number HP value on the self-heal actor cannot establish its target state');
+  assert.deepEqual(selfHealWithBooleanActorHp.result.unresolvedInputs, ['targetSideLifeState']);
   for (const unknownState of ['absent', 'undefined']) {
     const irrelevantUnknownAlly = makeTargetDomainFixture({ allyExtraHpState: unknownState });
     assert.equal(irrelevantUnknownAlly.result.complete, true,
