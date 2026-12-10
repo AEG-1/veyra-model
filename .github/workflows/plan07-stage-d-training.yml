@@ -71,8 +71,10 @@ jobs:
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Verify registered source and deterministic headless build
-        run: npm run build:verify
+      - name: Rebuild registered source manifests and deterministic targets
+        run: |
+          npm run build:refresh
+          git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Exercise R550, R273, R369 and explicit not-run lock path
         run: npm run test:training-evaluation
 
