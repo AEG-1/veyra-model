@@ -24,6 +24,7 @@ on:
       - 'package.json'
       - 'scripts/build-headless-runtime.js'
       - 'scripts/build-userscript.js'
+      - 'SHA256SUMS_SOURCE.txt'
       - 'src/**'
       - 'tests/userscript-shadow-build-smoke.cjs'
       - 'ui/**'
