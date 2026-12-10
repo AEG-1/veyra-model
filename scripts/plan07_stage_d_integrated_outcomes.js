@@ -2,7 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 
 if (typeof global.__nativeRequire !== 'function') global.__nativeRequire = require;
 if (typeof global.nativeRequire !== 'function') global.nativeRequire = require;
@@ -292,7 +291,7 @@ function validatePair(pair, cell, rawManifestSha256, globalPairIds, cellPolicySt
   });
 }
 
-function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, {
+function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, globalPairIds, {
   bootstrapReplicates, bootstrapSeed
 }) {
   const cellKey = cell.populationId + '::' + cell.matchMode;
@@ -333,8 +332,22 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, {
   }
   const metadataPolicyA = policyIdentity(tournament.metadata.policies?.A, 'tournament.metadata.policies.A');
   const metadataPolicyB = policyIdentity(tournament.metadata.policies?.B, 'tournament.metadata.policies.B');
-  const cellPolicyState = { policyA: null, policyB: null };
-  const globalPairIds = summarizeCell.globalPairIds;
+  const cellPolicyState = { policyA: metadataPolicyA, policyB: metadataPolicyB };
+  const contract = cell.populationContract;
+  const expectedPolicyA = {
+    id: contract.policyId,
+    version: contract.policyVersion,
+    configSha256: contract.policyConfigSha256
+  };
+  const expectedPolicyB = {
+    id: contract.opponentPolicyId,
+    version: contract.opponentPolicyVersion,
+    configSha256: contract.opponentPolicyConfigSha256
+  };
+  if (!samePolicy(metadataPolicyA, expectedPolicyA) || !samePolicy(metadataPolicyB, expectedPolicyB)) {
+    fail('INTEGRATED_OUTCOME_TOURNAMENT_POLICY_MISMATCH',
+      'tournament policy metadata must match the R557 candidate/opponent identities even when no pair completed');
+  }
   const rootSamples = new Map();
   let policyAWins = 0, policyBWins = 0, draws = 0;
   let completedPairCount = 0;
@@ -398,7 +411,7 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, {
   const pairedScoreDifference = rootRows.length
     ? rootRows.reduce((sum, root) => sum + root.pairedScoreDifference, 0) / rootRows.length
     : null;
-  const rootClusterBootstrap = rootClusterBootstrap(rootRows, {
+  const bootstrapReport = rootClusterBootstrap(rootRows, {
     replicates: bootstrapReplicates,
     seedText: bootstrapSeed,
     cellKey
@@ -432,7 +445,7 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, {
     draws,
     policyAScoreRate,
     pairedScoreDifference,
-    rootClusterBootstrap
+    rootClusterBootstrap: bootstrapReport
   });
 }
 
@@ -469,15 +482,14 @@ function summarizeIntegratedOutcomeMatrix({
   }
   const orderedCells = validated.cells.map(cell => cellRegistry.get(cell.populationId + '::' + cell.matchMode));
   const sharedPairIds = { };
-  const cells = orderedCells.map(cell => {
-    summarizeCell.globalPairIds = sharedPairIds;
-    try {
-      return summarizeCell(cell, runsByCell.get(cell.populationId + '::' + cell.matchMode) || null,
-        validated.manifestSha256, validated, { bootstrapReplicates, bootstrapSeed });
-    } finally {
-      delete summarizeCell.globalPairIds;
-    }
-  });
+  const cells = orderedCells.map(cell => summarizeCell(
+    cell,
+    runsByCell.get(cell.populationId + '::' + cell.matchMode) || null,
+    validated.manifestSha256,
+    validated,
+    sharedPairIds,
+    { bootstrapReplicates, bootstrapSeed }
+  ));
   const completeCells = cells.filter(cell => cell.disposition === 'complete_descriptive_only').length;
   return Object.freeze({
     schema: SCHEMA,
