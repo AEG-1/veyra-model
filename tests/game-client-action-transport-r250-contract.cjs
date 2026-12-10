@@ -306,7 +306,7 @@ async function main() {
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
   const responseWithNewLogs = battlePayload({
-    turnNo: 5,
+    match: { match_id: 7001, turn_no: 5, ended: false },
     last_log_id: 14,
     new_logs: [{ id: 13 }, { id: 14 }]
   });
@@ -1006,11 +1006,11 @@ async function main() {
   ledger.markUnknown('7001', 4, 12);
   assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
   assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
-  const staleReconciliationState = battlePayload({ turnNo: 4, last_log_id: 12, new_logs: [] });
+  const staleReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 4, ended: false }, last_log_id: 12, new_logs: [] });
   const staleReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
     staleReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
-  const completeReconciliationState = battlePayload({ turnNo: 5, last_log_id: 12, new_logs: [] });
+  const completeReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 5, ended: false }, last_log_id: 12, new_logs: [] });
   const completeReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
     completeReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
@@ -1070,7 +1070,7 @@ async function main() {
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
   const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ turnNo: 6, last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
+    battlePayload({ match: { match_id: 7001, turn_no: 6, ended: false }, last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 6).reconciliationBlocked, true);
   assert.equal(ledger.reconcileFreshState('7001', 6, rejectedEvidence).rejectedTurnNo, null);
@@ -1079,7 +1079,7 @@ async function main() {
   ledger.markAccepted('7001', 6, 14);
   assert.equal(ledger.blockStatus('7001', 6), 'already_accepted_this_turn');
   const acceptedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ turnNo: 7, last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
+    battlePayload({ match: { match_id: 7001, turn_no: 7, ended: false }, last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 7, acceptedEvidence).acceptedTurnNo, null);
   assert.equal(ledger.blockStatus('7001', 7), null);
