@@ -155,6 +155,46 @@ function makeCellPolicies(populationId, matchMode) {
   }
   return { policyA: engineA, policyB: engineB, teammatePolicy: null };
 }
+function makeActorObservableSelectionCallback(policy) {
+  const callback = input => policy.selectAction(input);
+  if (typeof policy.snapshotState === 'function') {
+    callback.snapshotState = () => policy.snapshotState();
+    callback.restoreState = state => policy.restoreState(state);
+  }
+  return callback;
+}
+
+function makeActionOracleOpponentPolicy(policy) {
+  const callback = (actions, context = {}) => {
+    const input = context?.actorObservableInput;
+    if (!input || input.schema !== 'r266_actor_observable_selector_input_v1'
+        || !Array.isArray(input.candidates) || input.candidates.length !== actions.length) {
+      const error = new Error('action-oracle opponent requires the exact actor-observable candidate projection');
+      error.code = 'STAGE_D_OPPONENT_INPUT_INVALID';
+      throw error;
+    }
+    const handle = policy.selectAction(input);
+    if (typeof handle !== 'string' || !/^candidate:\\d+$/.test(handle)) {
+      const error = new Error('action-oracle opponent must return a structural candidate handle');
+      error.code = 'STAGE_D_OPPONENT_HANDLE_INVALID';
+      throw error;
+    }
+    const index = Number(handle.slice('candidate:'.length));
+    if (!Number.isSafeInteger(index) || index < 0 || index >= actions.length
+        || input.candidates[index]?.handle !== handle) {
+      const error = new Error('action-oracle opponent selected outside the current legal candidate list');
+      error.code = 'STAGE_D_OPPONENT_HANDLE_INVALID';
+      throw error;
+    }
+    return actions[index];
+  };
+  if (typeof policy.snapshotState === 'function') {
+    callback.snapshotState = () => policy.snapshotState();
+    callback.restoreState = state => policy.restoreState(state);
+  }
+  return callback;
+}
+
 function makePopulationContract(populationId, matchMode, policies) {
   const Stack = trainingModules();
   const slots = matchMode === '1v1' ? 1 : 5;
@@ -656,9 +696,13 @@ function runPreparedCell(api, cell, options) {
       });
       wpr[policyKey] = {
         disposition: 'trained_development_only_uncalibrated',
-        metricsScope: 'training_partition_in_sample_diagnostic_only',
+        metricsScope: 'training_partition_in_sample_fit_summary_only',
         model,
-        metrics: Learning.evaluateWpr({ model, rollouts: rows }),
+        // R369's evaluateWpr() is a held-out evaluator and correctly rejects
+        // any root cluster used to fit this model. Do not call it on the same
+        // rows or discard a successful training artifact as "leakage".
+        metrics: { status: 'NOT_RUN_TRAINING_ONLY',
+          reason: 'No disjoint evaluation partition is authorized at the initial training stage.' },
         denominators: {
           rolloutCount: rows.length,
           decisiveRolloutCount: rows.filter(row => row.outcome !== 'draw').length,
@@ -701,12 +745,12 @@ function runPreparedCell(api, cell, options) {
         legalActionsProvider: cell.legalActionsProvider,
         legalActionProviderId: cell.offlineProvider.providerId,
         legalActionProviderConfigHash: cell.offlineProvider.providerConfigSha256,
-        opponentPolicy: input => cell.policies.policyB.selectAction(input),
+        opponentPolicy: makeActionOracleOpponentPolicy(cell.policies.policyB),
         opponentPolicyId: cell.policies.policyB.id,
         opponentPolicyVersion: cell.policies.policyB.version,
         opponentPolicyConfigHash: cell.policies.policyB.configSha256,
         continuationPolicy: 'actor_observable_policy',
-        actorObservablePolicy: input => cell.policies.policyA.selectAction(input),
+        actorObservablePolicy: makeActorObservableSelectionCallback(cell.policies.policyA),
         actorObservablePolicyId: cell.policies.policyA.id,
         actorObservablePolicyVersion: cell.policies.policyA.version,
         actorObservablePolicyConfigHash: cell.policies.policyA.configSha256,
