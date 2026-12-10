@@ -26,13 +26,13 @@ const UNKNOWN_ATTACK_OUTCOMES = Object.freeze({});
 const COMMON_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true });
 const FULL_METER_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true });
 
-function exactActorLedger(actor) {
+function exactActorLedger(actor, context = {}) {
   const inputs = [];
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return ['nativeActorState'];
   if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
   if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
       || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
-  inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor));
+  inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
   return inputs;
 }
 
@@ -108,8 +108,8 @@ function resolveAttackResourceTransition(args, canonical) {
 }
 
 function buildHealEnvelope(args, binding, canonical) {
-  const { actor, skill } = args;
-  const inputs = exactActorLedger(actor);
+  const { actor, skill, context = {} } = args;
+  const inputs = exactActorLedger(actor, context);
   if (skill.kind !== 'heal' || canonical.kind !== 'heal') inputs.push('canonicalHealKind');
   if (!actor || !classesForSkill('Heal').includes(actor.class)) inputs.push('canonicalHealClassMembership');
   if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) inputs.push('canonicalHealTokenCost');
@@ -141,7 +141,7 @@ function buildHealEnvelope(args, binding, canonical) {
 
 function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, context = {} } = args;
-  const inputs = exactActorLedger(actor);
+  const inputs = exactActorLedger(actor, context);
   if (skill.kind !== 'atk' || canonical.kind !== 'atk') inputs.push('canonicalAttackKind');
   if (!actor || !classesForSkill(skill.name).includes(actor.class)) inputs.push('canonicalClassKitMembership');
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
