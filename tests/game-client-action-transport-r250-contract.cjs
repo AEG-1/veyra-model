@@ -1293,23 +1293,28 @@ async function main() {
   // only candidate domains whose full same-response life state is unresolved.
   function makeTargetDomainFixture({
     enemyHpState = 'number_positive', enemyHp = 100,
-    allyExtraHpState = null, actorHpState = 'number_positive', actorHp = 100,
+    allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true,
+    actorHpState = 'number_positive', actorHp = 100,
     skillKind = 'atk'
   } = {}) {
-    const sourceUnit = (id, side, key, hpState, hp) => {
-      const unit = { id, side, alive: true, sourceFieldStates: { hp: hpState } };
+    const sourceUnit = (id, side, key, hpState, hp, alive = true) => {
+      const unit = { id, side, alive, sourceFieldStates: { hp: hpState } };
       if (hpState !== 'absent') {
         unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
       }
       const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
-      return { native: unit, live: { key, side, alive: true, hp: liveHp } };
+      return { native: unit, live: { key, side, alive, hp: liveHp } };
     };
-    const targetType = skillKind === 'heal' ? 'self' : 'enemy';
-    const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' } : { name: 'Slash', kind: 'atk' };
+    const targetType = skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
+    const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' }
+      : skillKind === 'revive' ? { name: 'Revive', kind: 'revive' }
+        : { name: 'Slash', kind: 'atk' };
     const rows = [
       sourceUnit('native-ally', 'ally', 'ally:1', actorHpState, actorHp)
     ];
-    if (allyExtraHpState) rows.push(sourceUnit('native-ally-two', 'ally', 'ally:2', allyExtraHpState, 100));
+    if (allyExtraHpState) {
+      rows.push(sourceUnit('native-ally-two', 'ally', 'ally:2', allyExtraHpState, allyExtraHp, allyExtraAlive));
+    }
     rows.push(sourceUnit('native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp));
     const roster = rows.map(row => row.native);
     const teams = {
@@ -1359,7 +1364,8 @@ async function main() {
   }
   for (const [wireState, normalizedHp] of [
     ['nonempty_string', 100],
-    ['boolean_true', 1]
+    ['boolean_true', 1],
+    ['present', 100]
   ]) {
     const coercedTargetHp = makeTargetDomainFixture({
       enemyHpState: wireState,
@@ -1382,7 +1388,7 @@ async function main() {
     assert.deepEqual(irrelevantUnknownAlly.result.targets, [{ targetId: 'native-enemy' }]);
   }
   const selfHealWithLivingAlly = makeTargetDomainFixture({
-    allyExtraHpState: 'present', skillKind: 'heal'
+    allyExtraHpState: 'number_positive', skillKind: 'heal'
   });
   assert.equal(selfHealWithLivingAlly.result.complete, true);
   assert.deepEqual(selfHealWithLivingAlly.result.targets, [{ targetId: 'native-ally' }]);
@@ -1391,6 +1397,18 @@ async function main() {
     'not_self_target',
     'living same-side allies excluded by self-heal must not be mislabeled as not living'
   );
+  const reviveWithNumericZeroHp = makeTargetDomainFixture({
+    allyExtraHpState: 'number_zero', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
+  });
+  assert.equal(reviveWithNumericZeroHp.result.complete, true,
+    'a JSON-number zero HP observation remains a valid defeated-target boundary for Revive');
+  assert.deepEqual(reviveWithNumericZeroHp.result.targets, [{ targetId: 'native-ally-two' }]);
+  const reviveWithBooleanZeroHp = makeTargetDomainFixture({
+    allyExtraHpState: 'boolean_false', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
+  });
+  assert.equal(reviveWithBooleanZeroHp.result.status, 'unresolved',
+    'a false boolean coerced to zero cannot establish a defeated Revive target');
+  assert.deepEqual(reviveWithBooleanZeroHp.result.unresolvedInputs, ['targetSideLifeState']);
   const selfHealWithUnknownUnrelatedAlly = makeTargetDomainFixture({
     allyExtraHpState: 'undefined', skillKind: 'heal'
   });
