@@ -559,7 +559,7 @@ function auditRepository(root = ROOT) {
       repositoryRole: role.repositoryRole,
       responsibility: role.responsibility,
       authorityScope: role.authorityScope,
-      dynamicConsumerAssessment: /\\.(?:js|cjs|mjs)$/i.test(file)
+      dynamicConsumerAssessment: /\.(?:js|cjs|mjs)$/i.test(file)
         ? 'dynamic_or_external_use_not_excluded_by_static_scan' : 'static_path_scan_only',
       bundleTargets: Object.keys(targetMembership).filter(target => targetMembership[target]).sort(),
       directImportPaths: directImports,

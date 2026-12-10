@@ -84,9 +84,13 @@ assert.deepEqual(r553.directImportPaths, [
   'src/actions/native_availability_evidence_adapter_r385.js'
 ]);
 assert.ok(r553.consumerEvidence.some(row =>
-  row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'builder_require'));
+  row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'path_literal'),
+  'the headless entrypoint has an explicit literal R553 provider reference');
 assert.ok(r553.consumerEvidence.some(row =>
-  row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'builder_require'));
+  row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'path_literal'),
+  'the browser decision entrypoint has an explicit literal R553 provider reference');
+assert.deepEqual(r553.bundleTargets, ['decision', 'headless'],
+  'R553 is reachable from both maintained product build targets');
 assert.ok(report.classifications.find(item =>
   item.path === 'src/actions/current_viewer_action_envelope_provider_r442.js')
   .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r443.js'));
