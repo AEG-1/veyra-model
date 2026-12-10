@@ -119,7 +119,7 @@ assert.equal(zeroFeatures.skill_slash, 1);
 const unknownFeatures = Runner.buildActionFeatures({
   perspective: { actorRef: 'self:1' },
   units: [{ ref: 'self:1', side: 'self', public: { alive: true } }]
-}, { skill: 'Slash', kind: 'attack' }, '1v1', featureNames, skillNames);
+}, { skill: 'Slash' }, '1v1', featureNames, skillNames);
 assert.equal(unknownFeatures.actor_hp_known, 0, 'missing HP must remain unknown, not a fabricated zero');
 assert.equal(unknownFeatures.actor_shield_known, 0, 'missing shield must remain unknown');
 assert.equal(unknownFeatures.actor_tokens_known, 0, 'missing tokens must remain unknown');
