@@ -1,0 +1,175 @@
+name: VEYRA Plan 07 Stage D training-root development
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - tests/offline-candidate-bridge-r550.cjs
+      - tests/plan07-stage-d-training-runner-contract.cjs
+      - tests/plan07-stage-d-one-cell-integration.cjs
+      - scripts/test-groups.js
+      - data/plan07_stage_d_training_run_lock_r557_v3.json
+      - scripts/build-headless-runtime.js
+      - src/entry/headless_automator_entry.js
+      - training/pipeline/**
+      - training/wpr/**
+      - training/opponents/**
+      - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/skill_book.json
+      - data/skill_riders.json
+      - data/nonultimate_*readiness_rules*.json
+      - src/core/**
+      - src/strategy/**
+      - PLAN.md
+      - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - package.json
+      - package-lock.json
+      - .github/workflows/plan07-stage-d-training.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - tests/offline-candidate-bridge-r550.cjs
+      - tests/plan07-stage-d-training-runner-contract.cjs
+      - tests/plan07-stage-d-one-cell-integration.cjs
+      - scripts/test-groups.js
+      - data/plan07_stage_d_training_run_lock_r557_v3.json
+      - scripts/build-headless-runtime.js
+      - src/entry/headless_automator_entry.js
+      - training/pipeline/**
+      - training/wpr/**
+      - training/opponents/**
+      - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/skill_book.json
+      - data/skill_riders.json
+      - data/nonultimate_*readiness_rules*.json
+      - src/core/**
+      - src/strategy/**
+      - PLAN.md
+      - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - package.json
+      - package-lock.json
+      - .github/workflows/plan07-stage-d-training.yml
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  training-evaluation-validation:
+    name: R550/R273/R369 training-evaluation and lock-gate contracts
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact package dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rebuild registered source manifests and deterministic targets
+        run: |
+          npm run build:refresh
+          git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+      - name: Exercise R550, R273, R369 and explicit not-run lock path
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run test:training-evaluation
+      - name: Emit exact v3 Gate 0 draft lock proposal (does not create roots)
+        env:
+          DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+        run: |
+          node scripts/plan07_stage_d_training_run.js --write-lock "$DRAFT_LOCK_PATH"
+          node -e "
+            const fs = require('node:fs');
+            const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
+            if (lock.status !== 'draft_pending_issue_488_approval'
+                || lock.executionAuthorized !== false
+                || lock.frozenScope !== 'training_only_development'
+                || lock.r557.rootGeneratorVersion !== 'r557.3'
+                || lock.dataAccess.training !== true
+                || lock.dataAccess.modelSelection !== false
+                || lock.dataAccess.calibration !== false
+                || lock.dataAccess.finalTest !== false
+                || lock.dataAccess.productionSubmission !== false
+                || lock.dataAccess.productionActivation !== false) {
+              throw new Error('draft Gate 0 lock is not the exact unapproved training-only proposal');
+            }
+            process.stdout.write(JSON.stringify({
+              status: lock.status,
+              executionAuthorized: lock.executionAuthorized,
+              identitySha256: lock.identitySha256,
+              stageDProtocolSha256: lock.protocolIdentity.stageDProtocolSha256,
+              lockSha256: lock.lockSha256,
+              rootGeneratorVersion: lock.r557.rootGeneratorVersion,
+              trainingSeedCount: lock.r557.trainingSeedIds.length,
+              cellCount: lock.cells.length,
+              dataAccess: lock.dataAccess
+            }, null, 2) + '\\n');
+          "
+      - name: Upload the exact draft lock for independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-gate0-draft-lock-${{ github.sha }}
+          path: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+          if-no-files-found: error
+          retention-days: 30
+
+  training-lock-presence:
+    name: Check whether the approved Gate 0 lock has been published
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      lock_present: ${{ steps.presence.outputs.lock_present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: presence
+        name: Detect the committed training lock
+        shell: bash
+        run: |
+          if test -s data/plan07_stage_d_training_run_lock_r557_v3.json; then
+            echo "lock_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "lock_present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  training-root-development:
+    name: R557 v3 training roots → R273 self-play → R369 initial fits
+    if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' }}
+    needs: [training-evaluation-validation, training-lock-presence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact package dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify registered source and deterministic headless build
+        run: npm run build:verify
+      - name: Validate independent #488 approval and exact frozen training-only run lock
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/plan07_stage_d_training_run.js --check-lock
+      - name: Run the training partition only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p training/generated-training-data
+          node scripts/plan07_stage_d_training_run.js \
+            --output training/generated-training-data/plan07-r557-v3-training-run.json
+      - name: Upload immutable training development receipt and model artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-training-${{ github.sha }}
+          path: training/generated-training-data/plan07-r557-v3-training-run.json
+          if-no-files-found: ignore
+          retention-days: 90

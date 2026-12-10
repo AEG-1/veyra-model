@@ -1,17 +1,44 @@
-# Stage D R557 pilot preregistration — decision draft
+# Stage D R557 staged development, selection, calibration and confirmation protocol — decision draft
 
 **Disposition: `DRAFT_NOT_PREREGISTERED`.** This document is a proposal for independent review, not a frozen protocol, pilot report, qualification, or production authorization. No simulator matches, model fitting, calibration fitting, or final-test access are performed by this draft.
 
 **Authority:** [PLAN.md](../PLAN.md), Stage D  
 **Coordination:** [Issue #492](https://github.com/AEG-1/veyra-model/issues/492)  
 **Technical owner:** [Issue #488](https://github.com/AEG-1/veyra-model/issues/488)  
-**Evidence basis:** current protected-main R557 v1 root manifest and [#429 split-feasibility audit](PLAN07_STAGE_D_R557_SPLIT_FEASIBILITY.md), plus the maintained R369/R408/R419/R273 paths.
-
+**Evidence basis:** merged R557 v3 48-root manifest (PR #525, current protected main), merged public-state WPR feature provider (PR #470), merged R550 R511/R514→R173 candidate bridge (PR #509), and the maintained R273/R369/R419 paths. No run outcome or model artifact is implied by these code/contract receipts.
 ## 0. Match-start token baseline correction
 
 The owner reports from a direct match survey on [#489](https://github.com/AEG-1/veyra-model/issues/489) that every character starts with **40 tokens** and the token balance is capped at **40**. R557 v1/v2 currently synthesize 35–100 starting tokens with a 100-token maximum; those versions are retained unchanged for reproducibility but are not appropriate as match-start baselines under this observation. R557 v3 adds a separate, versioned synthetic match-start policy with `tokens: 40` and `tokensMax: 40` for every generated combatant.
 
 This owner-reported match-start rule is distinct from the rest of the token lifecycle. The match census must still establish skill debit, refunds/gains, free-token procs, cap behavior after gains, and turn/death boundaries, using representative skills and both sides. The sanitized historical receipt does not retain exact numeric balances or a per-action transition trace, so R557 v3 is a corrected synthetic baseline, not a claim that every token transition has been independently observed. Do not freeze Gate 0 until the owner-reported baseline and the broader mechanics census have been reviewed against the permitted match evidence.
+
+## Execution order and one-way data-access gates
+
+The Stage D work is staged. The first permitted gate is **training-only development**, not a blanket preregistration of every later split. Each later stage requires its own frozen identity and approval before its partition can be read or generated.
+
+| Stage | Permitted partition and purpose | Entry gate | Current disposition |
+|---|---|---|---|
+| Gate 0 — training-run authorization | R557 v3 `training` only: the 12 named training seed IDs, projected into the six fixed population×mode cells. | Exact training-only run identity, code/provider/budget bindings and this protocol digest; lock must be `status=frozen`, `executionAuthorized=true`, and carry an independent #488 approval comment bound to the exact identity and protocol SHA. | **DRAFT / NOT AUTHORIZED.** The runner's generated lock proposal is `draft_pending_issue_488_approval`; it is not permission to generate roots or execute. |
+| Stage 1 — development training | Training roots only. Produce initial R273 paired matches/rollouts and R369 action-value/WPR development artifacts or exact NOT_RUN/NOT_QUALIFIED blockers. | Gate 0 approved lock; exact-head source/build/tests; no model-selection, calibration or final-test descendants. | **BLOCKED.** No training root has been materialized and no match/rollout/fit is claimed. #487 may proceed only after the approved lock and exact-head runner validation. |
+| Stage 2 — model selection | R557 v3 `model_selection` only, once, for a finite candidate/config shortlist. | Separate #494 preregistration/lock freezes candidate IDs/configs, feature/calibration choices, scoring rule, tie-break, compute budget, exclusions and analysis code before any selection root/hash/outcome is read. | **LOCKED.** No selection access or root generation authorized by the training lock. |
+| Stage 3 — calibration development | R557 v3 `calibration` plus training roots only, after selection is complete and the chosen candidate is frozen. | Separate #495 protocol/lock binds the selected candidate, R369 cross-fit assignment, fold complements, calibration method/config, feature/model identities, row/root lineage and fit/evaluation rules. Calibration roots join development fitting; they are not a second independent holdout. | **LOCKED.** No calibration access or fit is authorized by the training lock. |
+| Stage 4 — untouched confirmation | R557 v3 `final_test` only, one time. | Separate #496 confirmation lock approved before any final-test root/hash/outcome is read or generated. It binds the exact candidate and baselines, per-axis metrics, denominators/floors, practical-effect and non-inferiority margins, uncertainty/multiplicity rules, subgroup/exclusion scope, analysis code, and independent reviewers. | **LOCKED.** Final-test is untouched and prohibited under every earlier-stage lock. |
+
+### Ownership and approval register
+
+| Gate / deliverable | Execution owner | Protocol/independent reviewer | Current disposition |
+|---|---|---|---|
+| Gate 0 protocol and training-only lock (#488) | Issue #488 remains assigned to `dusk-wolf`; this continuity work is being covered by `replithater` at management request. Runner integration is maintained in PR #508 by `AEG-1`. | A separate contributor must approve the exact protocol and identity on #488. The runner explicitly excludes `AEG-1`, `WerewuIf` and `replithater` from this approval. | **PENDING.** The staged protocol and package lock from PR #512 are integrated into the #508 feature branch; the run lock remains draft-only and unapproved. |
+| Stage 1 training (#487) | `WerewuIf` | Gate 0 independent approval plus exact-head Engine validation; record actual run receipt. | **BLOCKED by Gate 0.** |
+| Stage 2 model selection (#494) | `dusk-wolf` | Separate independent review of shortlist, metrics, tie rule, budgets and one-shot lock. | **LOCKED / NOT RUN.** |
+| Stage 3 calibration (#495) | `WerewuIf` | Separate independent review of candidate identity, fold assignment, fit/evaluation floors and calibration lock. | **LOCKED / NOT RUN.** |
+| Stage 4 confirmation (#496) | `AEG-1` | Independent review of every Plan §10 criterion, practical-effect/non-inferiority margins, analysis code and one-shot lock. | **LOCKED / NOT RUN.** |
+
+No reviewer disposition is inferred from code merge, a CI pass, an issue assignment or a draft digest. Each approval must be recorded against the exact stage/identity/protocol and must be independent of the work it authorizes.
+
+The training lock must be an allowlist, not a general run manifest: `dataAccess.training=true`; `modelSelection=false`; `calibration=false`; `finalTest=false`; `qualification=false`; `productionSubmission=false`; `productionActivation=false`. No later-partition root IDs, hashes or outcomes are accepted by the Stage 1 training interface. The exact R557 v3 manifest may describe the four split identities as static manifest metadata, but the training runner must select and materialize only the 12 training IDs. A shared source root projected into six cells or deterministic branches remains one independent source-root cluster.
+
+A draft identity/lock file is never frozen by writing a digest. The independent #488 reviewer must approve the exact `identitySha256` and protocol source digest in an issue comment, and the lock must preserve that comment URL, reviewer, decision, scope and approval time. The Stage D runner rejects missing, stale, mismatched, draft or self-approved locks before calling any R557 root producer. The authors of the runner/protocol and the Tech Lead are not the independent approver for this gate.
 
 ## 1. Questions and separate result axes
 
@@ -37,24 +64,24 @@ Keep the six canonical R419/R557 cells separate. Each cell has its own populatio
 
 The six-cell matrix is a scope list, not six independent root sets. Each source root projects into the cells; each projected population descendant and all no-luck branches remain attached to the same source-root cluster. Do not multiply the independent-root denominator by six or by the number of deterministic branches. The canonical R557 fixtures use no player-controlled slots.
 
-## 3. Candidate root split — R557 v2 proposal, still draft
+## 3. Versioned R557 source-root split — R557 v3 mainline
 
-R557 v1 remains immutable at 32 source-root clusters with its original 8/8/8/8 allocation and no-argument API. Its eight-root final partition remains below the R419 v1 default of ten decisive evaluation clusters; do not use it for confirmation under that floor.
+R557 v1 remains immutable at 32 source-root clusters with its original 8/8/8/8 allocation and no-argument API. Its eight-root final partition remains below the R419 v1 default of ten decisive evaluation clusters and is not the Stage D confirmation source.
 
-**Current versioned candidate:** R557 v2 is implemented on feature branch `stage-d/r557-v2-root-capacity-48-20261209` and proposed for protected-main integration in [PR #468](https://github.com/AEG-1/veyra-model/pull/468). Its exact-head Engine [#48408212231](https://github.com/AEG-1/veyra-model/actions/runs/48408212231) passed repository preflight, registered source/data integrity, deterministic builds, generated-output integrity/syntax, modular smoke/equivalence and release-fail-closed. The retained R508 syntax/legacy job was skipped by path scope, not passed. Independent review remains pending; this is not yet an approved or preregistered allocation.
+**Current versioned source:** R557 v3 is integrated on protected main by commit `0e0be18d1950f753bbb8f9babc7d155ccc0b9d6a` (source reviewed in [PR #525](https://github.com/AEG-1/veyra-model/pull/525)). The canonical input is `data/plan07_simulator_root_seed_manifest_r557_v3.json`; version `r557.3` pins 48 source-root seed IDs/values with 12 per partition and its own root-generator config, split protocol and producer/receipt schemas. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged. The manifest is source/provenance capacity, not observed outcomes, an approval to read later partitions, or qualification evidence.
 
-| Role | R557 v2 source roots | Count | Use |
+| Role | R557 v3 source roots | Count | Use |
 |---|---|---:|---|
-| Training | `plan07-r557-v2-root-001`–`012` | 12 | Initial candidate fitting |
-| Model selection | `plan07-r557-v2-root-013`–`024` | 12 | Candidate/configuration selection only |
-| Calibration development | `plan07-r557-v2-root-025`–`036` | 12 | Joined to training only after model selection freezes; cross-fit calibration/development fit |
-| Untouched final test | `plan07-r557-v2-root-037`–`048` | 12 | One-time confirmatory evaluation after all choices and thresholds are frozen |
+| Training | `plan07-r557-v3-root-001`–`012` | 12 | Initial candidate fitting |
+| Model selection | `plan07-r557-v3-root-013`–`024` | 12 | Candidate/configuration selection only |
+| Calibration development | `plan07-r557-v3-root-025`–`036` | 12 | Joined to training only after model selection freezes; cross-fit calibration/development fit |
+| Untouched final test | `plan07-r557-v3-root-037`–`048` | 12 | One-time confirmatory evaluation after all choices and thresholds are frozen |
 
-The v2 manifest has its own schema/version (`r557.2`), split protocol, config identity and producer/source/population/root-cluster/cell-receipt schemas. It pins 48 unique seed IDs/values with 12 per partition. The same 48 source-root identities are reused across all six population×mode cells; the six projections and no-luck descendants do not multiply the independent-root denominator. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged.
+The v3 manifest has its own schema/version (`r557.3`), split protocol, config identity and producer/source/population/root-cluster/cell-receipt schemas. It pins 48 unique seed IDs/values with 12 per partition. The same 48 source-root identities are reused across all six population×mode cells; the six projections and no-luck descendants do not multiply the independent-root denominator. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged.
 
 After model-selection choices are fixed, training plus calibration provides **24 development clusters** for final fitting and cross-fit calibration. R369's deterministic fold rule gives `min(5, floor(24/5)) = 4` folds: six held-out roots per fold and an 18-root fit complement per fold. For training-only development before model-selection freeze, 12 roots give two folds, six held out and six in each fit complement. Both configurations are structurally above the ten-root cross-fit floor; actual decisive-root, row and class sufficiency remains empirical and must pass in every fold/cell. The 12 model-selection roots exceed the existing two-root scenario evaluation floor but do not establish adequate search power. The 12 final-test roots exceed the ten-root structural minimum but do not guarantee ten **decisive** final roots in every cell.
 
-If PR #468 is rejected or the allocation is revised, do not use its v2 receipt under a different split. Version, manifest, producer and every descendant receipt must agree exactly. Do not generate confirmation matches until this draft is reviewed and all split/label/evaluation decisions are frozen.
+The R557 v3 split is now the maintained mainline source. Any allocation change requires a new versioned manifest/producer/receipt contract; do not reinterpret or edit the v1/v2 allocation in place. The existence of the four-way manifest does not authorize selection, calibration or confirmation work: those partitions remain gated as shown above.
 
 ## 4. WPR target, decision time and denominators
 
@@ -65,7 +92,7 @@ If PR #468 is rejected or the allocation is revised, do not use its v2 receipt u
 - **Label:** every decision-state observation from a match receives that match's eventual terminal result relative to the same policy seat. Multiple rows from one match are correlated forecasts, not independent matches. They remain nested under the original source-root cluster for uncertainty estimation.
 - **Perspective/features:** the maintained R173 path records one `veyra_public_state_value_observation_v3` projection per actual decision for the acting policy side. The new candidate provider in `training/wpr/policy_win_features.js::buildPublicStateWinFeatures` consumes only this side-relative public projection and emits the frozen numeric schema `veyra.plan07.public_state_win_features.r557.v1`: HP/alive summaries, normalized shield/token/resource values, public damage and status-counter summaries, with known-fraction features for optional values. It excludes IDs, actor-private fields, static skill/build inventories, class/role vocabularies, effect labels, action/search outputs, turn/history/cursor values and timestamps. Missing optional data is represented by a zero placeholder only alongside an explicit known-fraction feature; it is not asserted to be zero. The existing `buildPolicyWinFeatures({allyPolicy,enemyPolicy})` remains a separate policy-delta feature contract and is not this state provider.
   
-  R273 already binds an injected provider's explicit ID/version/config/source identity into its paired-run identity and rollout rows; the maintained learner checks identity consistency through training and evaluation. The new provider identity helper uses the module-registry source SHA supplied by the run harness and the canonical feature-config digest. This is a caller-declared identity, not independent proof that arbitrary callback code matches the declaration: the harness must resolve the source SHA from the exact registered module and preserve the full provider identity through model/calibration/evaluation receipts. The provider and focused tests are on the unmerged feature PR; no pilot run or fit has used it yet. Do not treat the feature implementation or identity binding alone as WPR validation or qualification.
+  R273 binds the injected public-state provider's ID/version/config/source identity into paired-run identity and rollout rows; the maintained learner checks identity consistency through training and evaluation. The public-state feature provider was merged in PR #470 (`b864955bd7cf99bcb6ad3e218cd50a481d6a792a`). Its identity binding is still a caller/source declaration, not independent proof that arbitrary callback code matches the declaration: the run harness must resolve the source SHA from the exact registered module and preserve the full provider identity in model/calibration/evaluation receipts. Provider implementation and identity binding alone are not WPR validation or qualification.
 
 ### Count and publish each denominator separately
 
@@ -92,7 +119,7 @@ Candidate floors, to be accepted or revised before freeze:
 | Final evaluation | At least 10 distinct final-test root clusters contributing decisive rows, at least 100 decisive decision-state observation rows and both classes | R419 v1 defaults and its fail-closed gate |
 | Uncertainty | 2,000 completed source-root cluster-bootstrap replicates, 95% percentile intervals | Candidate proposal; R419 v1 supports 200–2,000 and defaults to 200 |
 
-The maintained R369 assignment uses `foldCount = min(5, floor(developmentRootClusterCount / 5))`, hashes/sorts root-cluster IDs deterministically, and distributes them round-robin across folds. Under the current R557 v2 proposal, training plus calibration provides 24 development roots after model selection freezes, yielding **four folds** (six held-out roots and an 18-root fit complement per fold). Before model-selection freeze, the 12 training roots alone yield **two folds** (six held-out and a six-root fit complement). Each fold's held-out clusters are excluded from fitting; every complementary training subset must independently retain at least five decisive roots, at least 20 decisive non-draw rows and both policy-side classes before `Learning.trainWpr()` can run. The combined held-out out-of-fold predictions must separately retain at least 20 decisive observations and both classes before a calibrator can be fit. These root counts describe structural capacity only: decisive rows/classes may be concentrated in individual roots or folds and leave a complement below its floor. Record each fold's held/fit roots and decisive class/row counts in the development receipt. If any complement or the combined OOF set fails, that cell is `NOT_QUALIFIED`/`NOT_RUN`; do not inspect final-test data, rebalance outcomes, change folds post hoc, or move roots to rescue it.
+The maintained R369 assignment uses `foldCount = min(5, floor(developmentRootClusterCount / 5))`, hashes/sorts root-cluster IDs deterministically, and distributes them round-robin across folds. Under the current R557 v3 proposal, training plus calibration provides 24 development roots after model selection freezes, yielding **four folds** (six held-out roots and an 18-root fit complement per fold). Before model-selection freeze, the 12 training roots alone yield **two folds** (six held-out and a six-root fit complement). Each fold's held-out clusters are excluded from fitting; every complementary training subset must independently retain at least five decisive roots, at least 20 decisive non-draw rows and both policy-side classes before `Learning.trainWpr()` can run. The combined held-out out-of-fold predictions must separately retain at least 20 decisive observations and both classes before a calibrator can be fit. These root counts describe structural capacity only: decisive rows/classes may be concentrated in individual roots or folds and leave a complement below its floor. Record each fold's held/fit roots and decisive class/row counts in the development receipt. If any complement or the combined OOF set fails, that cell is `NOT_QUALIFIED`/`NOT_RUN`; do not inspect final-test data, rebalance outcomes, change folds post hoc, or move roots to rescue it.
 
 A cell that misses any required floor is `NOT_QUALIFIED`; do not pool it with another population/mode, substitute draws for decisive rows, or add post-hoc roots to secure a pass. The 2,000-replicate proposal is a computational precision choice, not 2,000 independent samples. Resampling keeps every row from a selected source-root cluster together.
 
@@ -169,27 +196,41 @@ If a rated comparison is later admitted, contestants must be immutable policy ID
 
 The current source-qualified admission registry in `strategic_move_elo.js` is empty. R557 simulator-root provenance alone does not populate that registry or qualify real-source contest admission. Until a separately reviewed admission receipt exists, do not run or publish a rated leaderboard; Elo remains unqualified and cannot satisfy any WPR, decision-policy or integrated-outcome criterion.
 
-## 9. Identity, leakage and execution freeze
+## 9. Stage-specific identity, leakage and execution locks
 
-Before any training, scoring or final-test generation, the preregistration receipt must bind at least:
+### Gate 0 — training-only development identity (#488 → #487)
 
-- versioned root seed/split manifest, root generator ID/version/config digest, simulator version and source-root receipts;
-- exact six population/mode contracts and controller/starting-alive allocations;
-- policy, opponent and teammate IDs, versions and config digests;
-- legal-action provider and complete-candidate-set contract;
-- WPR rollout feature-provider ID/version/config digest, feature schema/names, observation perspective and code/source hash;
-- model/training-data digest, cross-fit fold/assignment protocol and calibration artifact digest;
-- primary and independent terminal-utility evaluator IDs/versions/methods/source hashes, final-trace binding contract and attempted/matched/rejected/unresolved comparison receipt, alongside other evaluator implementation/source digests, metric definitions, ECE bin definitions and bootstrap seed/protocol;
-- action-reference evaluator identities, named policy baselines, compute/information parity contract;
-- thresholds, multiplicity rule, all sample floors, exclusions and analysis code digest.
+The only lock being prepared for the first development run is a training-only lock. It binds, before root generation:
 
-All descendants of one root, including population projections, seat-swapped matches and deterministic no-luck branches, stay in the same split. Verify no root/hash overlap between model-development and final-test. Freeze the candidate list after model selection, then fit on training + calibration development. Final-test roots may not be used for debugging, feature selection, calibration-method choice, hyperparameter selection, threshold selection or repeated submissions. One failed or insufficient final-test run remains failed/insufficient; do not tune and rerun the same holdout.
+- exact R557 v3 manifest digest, root generator ID/version/config, simulator version and the 12 training seed IDs; no model-selection/calibration/final-test IDs or derived receipts;
+- all six canonical R419 population/mode contracts, controller/starting-alive allocations, source-root and population-root receipt contracts;
+- exact Engine source/build identity, R173/R273/R369/R419 versions, and code/source digests for the root producer, R550 bridge, native provider, turn scheduler, trainer and evaluator;
+- policy A/B and any teammate/opponent IDs, versions and config digests for each cell;
+- native legal-action provider ID/config, R550 bridge contract, Tier-1 evidence tier and `known_subset_diagnostic` candidate-set mode; unresolved/unsupported domains remain visible and cannot become global-complete labels;
+- registered WPR feature provider ID/version/config/source/schema/feature names and the actor-observable boundary, plus the action-feature schema/names/digest;
+- self-play/action-oracle budgets, max plies/pairs, search/node/candidate budgets, WPR/action-value fit settings and actual R369 sample floors;
+- failure handling: no fabricated/repeated rows, preserve blocked/invalid/incomplete pairs, exact NOT_RUN/NOT_QUALIFIED reasons, no held-out evaluator on training rows;
+- exact lock schema/version, protocol SHA, identity digest and explicit data-access flags.
 
-## 10. Decisions required before this can become preregistered
+The Stage D runner may generate a **draft proposal** from the checked-in current source, but `status=draft_pending_issue_488_approval` and `executionAuthorized=false` are never runnable. Before the file can become `status=frozen`, an independent reviewer must post an explicit `APPROVED` decision on #488, naming the exact identity/protocol digests and training-only scope. The lock records the reviewer login, issue-comment URL and timestamp; the reviewer must not be the protocol/runner authors or Tech Lead. The exact lock file must then validate byte-for-byte against the current source/providers/budgets. Missing/stale/mismatched/self-approved lock state blocks before `prepareTrainingRunInputs()` calls R557.
+
+The first permitted execution is #487's training-only R557 v3 → R550/R173 → R273 → R369 path. It may fit development action-value/WPR artifacts and record actual per-cell denominators or exact blockers. It does not select a final candidate, calibrate a final candidate, evaluate a holdout, qualify a policy, or authorize production.
+
+### Later locks — no authority inherited from Gate 0
+
+- **Model selection (#494):** before reading/generating any model-selection roots, freeze a finite candidate/config shortlist; exact model and feature identities; selection metrics/scoring; tie-breaking; resource budgets; exclusions; one-use analysis and reporting code. Use the 12 model-selection roots once for the declared selection purpose. No adaptive sweeps, repeated score-driven tuning or confirmation claims.
+- **Calibration (#495):** only after candidate selection is frozen, freeze the training+calibration cross-fit plan, root/fold assignment, per-fold fit complements, feature/calibrator identities, class/row floors and evaluation rules. Use calibration roots only as part of this declared development/cross-fit procedure; do not present them as an independent holdout after fitting.
+- **Untouched confirmation (#496):** before any final-test root/hash/outcome is read/generated, freeze the chosen candidate/baselines, all per-axis metrics and denominators, sample floors, practical-effect/non-inferiority margins, uncertainty/multiplicity and subgroup/exclusion scope, exact analysis/source identity, and required independent reviews. A failed/insufficient one-shot final-test remains failed/insufficient; no tuning or rerun against the same roots.
+
+### Leakage and receipt lineage
+
+All descendants of one source root, including six population projections, seat-swapped matches and deterministic no-luck branches, remain in that source-root split. Track source-root and cluster identity through every branch, match, decision-state row, model, calibrator and report. Never count six cells or multiple branches as independent roots. Verify no training/model-selection/calibration/final-test root overlap across stages. Training-only artifacts/locks must explicitly mark every later-stage data-access flag false; a later-stage lock cannot retroactively authorize an earlier access.
+
+## 10. Fixed decisions, candidate rules and approvals still open
 
 | Decision | Candidate in this draft | Required disposition |
 |---|---|---|
-| Root allocation | R557 v2 12/12/12/12, same 48 roots reused across six cells; 24 train+calibration roots after model-selection freeze | Independently review the v2 producer/split receipts; approve or revise before any matches |
+| Root allocation | R557 v3 12/12/12/12 is integrated on protected main; same 48 source roots are projected into the six cells; 24 training+calibration roots exist only after selection freeze | **Fixed source contract.** Gate 0 independently approves only use of the 12 training roots. Separate #494/#495/#496 locks are still required for later partitions. |
 | Model-selection adequacy | 12 independent roots | Limit this to one predeclared, bounded selection step over a finite frozen shortlist. Freeze candidate identities/configs, feature schema, calibration choice, scoring criterion and compute budget before reading this split. No broad hyperparameter/feature sweep, adaptive repeated tuning or reuse for confirmation. If broader search is necessary, create a new independently versioned manifest with more selection roots before any matches. |
 | Final-test WPR floors | Per cell: ≥10 decisive root clusters, ≥100 non-draw decision-state rows and both classes | Adopt as R419 v1 candidate floors; every cell must pass independently |
 | Bootstrap | 2,000 requested **and completed valid** root-cluster replicates per cell; calibrated-path 95% percentile intervals only | Adopt as the Plan 07 run override; R419 v1 defaults to 200 and supports at most 2,000 |
@@ -199,15 +240,31 @@ All descendants of one root, including population projections, seat-swapped matc
 | Six-cell matrix | Global WPR result is an all-six intersection-union conjunction; no pooling. Separate inferential cross-cell/baseline comparisons use Holm at 0.05 | Adopt this multiplicity rule; do not make six separate unadjusted qualification claims |
 | Decision-policy thresholds | Coverage 100%, illegal selections 0; numeric ranking/regret limits unset | Set numeric limits and reference evaluator(s) |
 | Integrated outcomes | Matched root comparison; positive practical improvement and no material regression | Set minimum effect size, confidence rule and non-inferiority margins |
-| Feature provider binding | Candidate public-state provider schema/config and module-registry source digest; R273/R408 identity binding | Independently review features/leakage and verify the run harness passes the exact registered ID/version/config/source identity before pilot data generation |
+| Feature provider binding | Merged R419 public-state WPR feature provider and source identity; R273/R408 identity binding | **Implementation fixed.** The exact run lock must still bind its registered ID/version/config/source/schema and preserve the identity through training receipts; this is not model-quality evidence. |
 | Terminal outcome/utility integrity | Strict R173 tuple; R273 row/trace/hash binding and independent elimination-only final-roster recount for every candidate × paired scenario; explicit draw tuple retained but not independently utility-qualified | **Implemented for current elimination-only action-policy scope:** PR #437 merged, exact-head Engine #48397155619 green, independent reviews complete. Any future draw-capable action-utility source still requires a separate independent draw receipt; whole-root quarantine on any unresolved/mismatch. |
 | Strategic Move Elo | No ratings until source admission registry has a reviewed entry | Confirm blocked/diagnostic-only status |
 
-Each decision must have an approving reviewer, timestamp and rationale. A decision with no explicit approval remains open.
+Each candidate threshold/rule in this table remains **proposed, not approved**, unless marked fixed by an integrated source contract. Record one explicit approving reviewer, UTC timestamp, rationale and exact protocol/identity digest for every approval. A proposed metric gate does not become a pilot/qualification gate merely because its implementation exists. The Gate 0 training-only permission is separately approvable on #488 and does not approve any of the model-selection, calibration or confirmation decisions below.
+
+### Fixed by merged source contracts
+
+- R557 v3 48-root manifest/version and 12/12/12/12 partition identities; six population×mode cells share the same source roots.
+- R550 joins existing R501/R511 candidate enumeration and R514 independent sibling audit to R173. Only exact independently audited skill domains are promoted; unknown/partial domains stay unresolved and force diagnostic-only candidate-set disposition.
+- R273 preserves seat-swapped pair/rollout lineage; R369 WPR uses policy-side terminal outcomes, excludes draws from binary fit/scoring while retaining them in overall accounting, and enforces its learner floors.
+- The Stage D execution path must remain training-only at Gate 0, Tier-1 synthetic assumptions/nonqualification only, and keep the live R553 current-viewer authorization path unchanged.
+
+### Open approvals
+
+- Numeric action-policy ranking/regret limits, reference convergence criteria and baseline comparison practical margins.
+- Whether the proposed R419 v1 WPR per-cell gates/floors and 2,000 completed bootstrap override are adequate for the stated claim; any change requires reviewed evaluator/protocol identity.
+- The exact finite model-selection shortlist, score/tie rule and resource budget (#494).
+- The final selected model's cross-fit calibration method, folds and calibration-specific gates (#495).
+- Integrated W/D/L practical effect and non-inferiority margins, confirmation subgroup scope and exclusions (#496).
+- Any Strategic Move Elo source admission; the current registry is empty, so Elo remains blocked/diagnostic-only.
 
 ## 11. Go/no-go before untouched confirmation
 
-The final-test run is permitted only after all of the following are true:
+The final-test run is permitted only after Gate 0 training and Gate 1 model selection have completed, the selected candidate is frozen, Gate 3 calibration is complete, and every confirmation condition below is approved. These are not prerequisites to the earlier training-only development run:
 
 1. The versioned split/producer receipt is integrated and independently checked; R557 v1 remains unchanged.
 2. The feature-provider identity and all policy/simulator/evaluator/baseline identities are bound into the run/model receipts; primary and independent terminal-utility evaluators agree on every candidate × paired scenario, with explicit confirmed-draw handling, exact final-trace binding and whole-root quarantine on unknown/malformed/mismatched outcomes.
