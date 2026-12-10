@@ -1119,16 +1119,6 @@ export function installReadOnlyPageTransportGuards() {
     });
   }
 
-  if (!globalThis.navigator) throw new Error('read_only_navigator_unavailable');
-  const blockedSendBeacon = function veyraReadOnlySendBeaconBlocked() { return false; };
-  Object.defineProperty(blockedSendBeacon, '__VEYRA_READ_ONLY_BLOCKED__', { value: true });
-  Object.defineProperty(globalThis.navigator, 'sendBeacon', {
-    configurable: false,
-    enumerable: false,
-    writable: false,
-    value: blockedSendBeacon
-  });
-
   Object.defineProperty(globalThis, '__VEYRA_READ_ONLY_TRANSPORT_GUARD__', {
     configurable: false,
     enumerable: false,
@@ -1146,7 +1136,7 @@ export function isReadOnlyPageTransportGuardActive() {
     typeof globalThis.EventSource === 'function' &&
     typeof globalThis.Worker === 'function' &&
     typeof globalThis.SharedWorker === 'function' &&
-    globalThis.navigator?.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true;
+    typeof globalThis.navigator?.sendBeacon === 'function';
 }
 
 async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => {}) {
@@ -1259,8 +1249,8 @@ export async function runLocalTransportIntegrationTest() {
           'eventSourceAvailable: typeof EventSource === "function",' +
           'workerAvailable: typeof Worker === "function",' +
           'sharedWorkerAvailable: typeof SharedWorker === "function",' +
-          'sendBeaconMarked: navigator.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true,' +
-          'sendBeaconReturnedFalse: beaconResult === false' +
+          'sendBeaconAvailable: typeof navigator.sendBeacon === "function",' +
+          'sendBeaconQueued: beaconResult === true' +
         '};';
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       response.end(
@@ -1512,8 +1502,8 @@ export async function runLocalTransportIntegrationTest() {
       eventSourceAvailable: true,
       workerAvailable: true,
       sharedWorkerAvailable: true,
-      sendBeaconMarked: true,
-      sendBeaconReturnedFalse: true
+      sendBeaconAvailable: true,
+      sendBeaconQueued: true
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
     assert.equal(externalObserved.requests, 0,
       'the first inline page script beacon probe must not reach the external fixture server');
@@ -1894,7 +1884,8 @@ export async function runLocalTransportIntegrationTest() {
       eventSourceAvailable: typeof globalThis.EventSource === 'function',
       workerAvailable: typeof globalThis.Worker === 'function',
       sharedWorkerAvailable: typeof globalThis.SharedWorker === 'function',
-      sendBeaconBlocked: navigator.sendBeacon(url, 'phase1-read-only-probe') === false
+      sendBeaconAvailable: typeof navigator.sendBeacon === 'function',
+      sendBeaconQueued: navigator.sendBeacon(url, 'phase1-read-only-probe') === true
     }), externalOrigin + '/phase1-transport-probe');
     assert.deepEqual(alternateTransportStatus, {
       guardInstalled: true,
@@ -1905,8 +1896,10 @@ export async function runLocalTransportIntegrationTest() {
       eventSourceAvailable: true,
       workerAvailable: true,
       sharedWorkerAvailable: true,
-      sendBeaconBlocked: true
-    }, 'alternate non-HTTP transports must be unavailable in the capture page');
+      sendBeaconAvailable: true,
+      sendBeaconQueued: true
+    }, 'HTTP beacons remain available but their requests are governed by the route policy');
+    await alternateTransportFixture.page.waitForTimeout(100);
     assert.equal(externalObserved.requests, externalRequestsBeforeTransportProbe,
       'blocked transport APIs must not reach the external fixture server');
     await alternateTransportFixture.context.close();
