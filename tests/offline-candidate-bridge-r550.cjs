@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const {
+  adaptR501ActionForR173,
   createR173LegalActionsProvider,
   createR173LegalActionSetFromR514,
   hashOfflineSelfPlayValueR500
@@ -10,24 +11,75 @@ const {
 
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const runner = api.strategicCounterfactualRunnerResearch173;
+const actionIdentity = {
+  decisionStateSha256: 'a'.repeat(64),
+  scenarioId: 'r550-adapter-contract',
+  initialStateCluster: 'r550-adapter-cluster',
+  seed: 55000,
+  mode: '5v5',
+  actorId: 'ally-paladin'
+};
+const zeroCostSource = {
+  skill: { name: 'Slash', kind: 'atk', cost: 0 },
+  actorId: actionIdentity.actorId,
+  tokenTransition: { cost: 0, gain: 0, max: 100 },
+  tokenTransitionEvidence: 'no-op-evidence',
+  legalityEvidence: { tokenTransition: 'R501 exact source receipt' }
+};
+const zeroCostProjected = adaptR501ActionForR173(zeroCostSource, {
+  hashJson: runner.hashJson, ...actionIdentity
+});
+assert.equal(zeroCostProjected.tokenTransition, undefined);
+assert.equal(zeroCostProjected.tokenTransitionEvidence, undefined);
+assert.equal(zeroCostSource.tokenTransition.cost, 0, 'adapter does not mutate the R501 source candidate');
+assert.match(zeroCostProjected.actionId, /^r550:[a-f0-9]{64}$/);
+assert.throws(() => adaptR501ActionForR173({
+  ...zeroCostSource, tokenTransition: { cost: 5, gain: 0, max: 100 }
+}, { hashJson: runner.hashJson, ...actionIdentity }),
+error => error?.code === 'R550_ACTION_TOKEN_LEDGER_MISMATCH');
+
+const positiveCostSource = {
+  skill: { name: 'Judgment Bash', kind: 'atk', cost: 5 },
+  actorId: actionIdentity.actorId,
+  tokenTransition: { cost: 5, gain: 0, max: 100 },
+  legalityEvidence: { tokenTransition: 'exact positive-cost R501 envelope evidence' }
+};
+const positiveCostProjected = adaptR501ActionForR173(positiveCostSource, {
+  hashJson: runner.hashJson, ...actionIdentity
+});
+assert.equal(positiveCostProjected.tokenTransition.cost, 5);
+assert.equal(positiveCostProjected.tokenTransitionEvidence,
+  positiveCostSource.legalityEvidence.tokenTransition);
+assert.throws(() => adaptR501ActionForR173({
+  ...positiveCostSource, tokenTransition: { cost: 0, gain: 0, max: 100 }
+}, { hashJson: runner.hashJson, ...actionIdentity }),
+error => error?.code === 'R550_ACTION_TOKEN_LEDGER_MISSING');
 assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
 assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
 assert.equal(typeof runner.hashJson, 'function');
 
 function makeRoot({ scenarioId, cluster, seed, allySkills }) {
   const roster = [
-    {
+    api.effects.makeCombatant({
       id: 'ally-paladin', side: 'ally', class: 'Paladin', position: 1,
-      alive: true, hp: 100, maxHP: 100, shield: 0,
+      hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
-      resource: 0, resourceMax: 100, stunTurns: 0
-    },
-    {
+      resource: 0, resourceMax: 100, armorPenBuff: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+      attackCore: 80, attackEquipment: 0, petAttackContribution: 0,
+      defenseCore: 80, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+    }),
+    api.effects.makeCombatant({
       id: 'enemy-paladin', side: 'enemy', class: 'Paladin', position: 1,
-      alive: true, hp: 100, maxHP: 100, shield: 0,
+      hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
-      resource: 0, resourceMax: 100, stunTurns: 0
-    }
+      resource: 0, resourceMax: 100, armorPenBuff: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+      attackCore: 80, attackEquipment: 0, petAttackContribution: 0,
+      defenseCore: 80, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+    })
   ];
   const identity = { scenarioId, initialStateCluster: cluster, seed };
   const manifests = [
@@ -77,7 +129,19 @@ assert.equal(complete.coverage.actionSetCompleteness, 'complete');
 assert.equal(complete.coverage.unresolvedSkills.length, 0);
 assert.equal(complete.coverage.unresolvedNativeActions.length, 0);
 assert.equal(complete.actions.length, 1);
+assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
+assert.equal(
+  runner.validateActionSet(completeRoot.roster, 'ally-paladin', complete).length,
+  complete.actions.length,
+  'the complete bridge result must pass the maintained R173 candidate contract'
+);
+assert.ok(complete.actions.every(action => action.tokenTransition == null
+  || (typeof action.tokenTransitionEvidence === 'string'
+    && action.tokenTransitionEvidence === action.legalityEvidence?.tokenTransition)),
+  'positive-cost candidates pass through the exact validated R501 token-transition evidence string');
+
+assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
 assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
 assert.deepEqual(complete.coverage.excludedUnits.map(row => row.unitId), ['ally-paladin']);
 assert.equal(complete.coverage.trainingEligible, false);
@@ -119,7 +183,15 @@ assert.equal(partial.coverage.excludedSkills.every(row =>
   typeof row.reason === 'string' && row.reason.length > 0
   && typeof row.evidence === 'string' && row.evidence.length > 0), true);
 assert.equal(partial.actions.length, 1);
+assert.match(partial.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
+assert.equal(new Set(partial.actions.map(action => action.actionId)).size, partial.actions.length);
 assert.equal(partial.actions.some(row => row.skill.name === 'Slash'), false);
+assert.equal(
+  runner.validateActionSet(partialRoot.roster, 'ally-paladin', partial).length,
+  partial.actions.length,
+  'the known-subset bridge result must pass R173 while retaining unresolved siblings'
+);
+
 assert.equal(partial.coverage.trainingEligible, false);
 assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
 
@@ -130,12 +202,11 @@ function makeClericTeamRoot() {
   const roster = [];
   for (const side of ['ally', 'enemy']) {
     for (let position = 1; position <= 5; position += 1) {
-      roster.push({
+      roster.push(api.effects.makeCombatant({
         id: side + '-cleric-' + position,
         side,
         class: 'Cleric',
         position,
-        alive: true,
         hp: 100,
         maxHP: 100,
         shield: 0,
@@ -144,10 +215,24 @@ function makeClericTeamRoot() {
         advancedResourceName: 'Grace',
         resource: 100,
         resourceMax: 100,
+        chaosMarks: 0,
+        armorPenBuff: 0,
+        critChance: 0,
+        critMultiplier: 1,
+        retaliationCritChance: 0,
+        retaliationCritMultiplier: 1,
+        evadeChance: 0,
+        attackCore: 80,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 80,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
         stunTurns: 0,
         poisonTurns: 0,
         oathShieldCooldown: 0
-      });
+      }));
     }
   }
   const identity = {
@@ -205,6 +290,21 @@ assert.equal(nativeExcludedHeal?.status, 'unresolved');
 assert.equal(nativeExcludedHeal?.reasonCode, 'target_set_input_unknown');
 assert.equal(nativeResult.coverage.trainingEligible, false);
 assert.equal(nativeResult.coverage.winProbabilityEligible, false);
+assert.equal(
+  runner.validateActionSet(nativeRoot.roster, 'ally-cleric-1', nativeResult).length,
+  nativeResult.actions.length,
+  'R550 native candidate subset must pass the maintained R173 action envelope validator'
+);
+for (const action of nativeResult.actions) {
+  if (action.tokenTransition && Number(action.tokenTransition.cost) > 0) {
+    assert.equal(typeof action.tokenTransitionEvidence, 'string');
+    assert.ok(action.tokenTransitionEvidence.length > 0);
+  }
+  if (action.resourceTransition != null) {
+    assert.equal(typeof action.resourceTransitionEvidence, 'string');
+    assert.ok(action.resourceTransitionEvidence.length > 0);
+  }
+}
 
 // Missing-sibling canary: even after the receipt is re-addressed, R514 detects
 // the omission and the bridge rejects the root rather than emitting a partial set.
@@ -263,6 +363,28 @@ const validAudit = offlineProvider.legalSiblingAuditFactory({
   mode: '1v1',
   offlineActorLoadoutManifests: completeRoot.manifests
 });
+const bridgeArgs = {
+  runtimeApi: api,
+  roster: completeRoot.roster,
+  actorId: 'ally-paladin',
+  mode: '1v1',
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  receipt: rawReceipt,
+  audit: validAudit,
+  offlineActorLoadoutManifests: completeRoot.manifests
+};
+const firstSameReceiptSet = createR173LegalActionSetFromR514(bridgeArgs);
+const secondSameReceiptSet = createR173LegalActionSetFromR514(bridgeArgs);
+assert.deepEqual(
+  secondSameReceiptSet.actions.map(action => action.actionId),
+  firstSameReceiptSet.actions.map(action => action.actionId),
+  'R550 action IDs must be deterministic for the exact same immutable R511 receipt and R514 signature'
+);
+assert.equal(new Set(firstSameReceiptSet.actions.map(action => action.actionId)).size,
+  firstSameReceiptSet.actions.length);
+
 assert.throws(() => createR173LegalActionSetFromR514({
   runtimeApi: api,
   roster: completeRoot.roster,
@@ -282,5 +404,119 @@ assert.throws(() => createR173LegalActionsProvider({
   scenarioId: completeRoot.binding.scenarioId,
   phase: 'counterfactual_root_preflight'
 }), error => error?.code === 'R550_SCENARIO_BINDING_MISSING');
+
+// Current-decision cycle snapshot regression. R273's match simulator does
+// not expose its internal cursor through legalActionsProvider context, so R550
+// must re-root each R511 decision receipt from that exact supplied roster and
+// must never reuse the root's original living set after an actor is defeated.
+const fiveRoster = [];
+for (const side of ['ally', 'enemy']) {
+  for (let position = 1; position <= 5; position += 1) {
+    fiveRoster.push({
+      id: side + '-paladin-' + position, side, class: 'Paladin', position,
+      alive: true, hp: 100, maxHP: 100, shield: 0,
+      tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+      resource: 100, resourceMax: 100, stunTurns: 0
+    });
+  }
+}
+const fiveIdentity = {
+  scenarioId: 'r550-five-v-five-cycle-snapshot',
+  initialStateCluster: 'r550-five-v-five-cycle-snapshot-cluster',
+  seed: 55005
+};
+const fiveManifests = fiveRoster.map(unit => offlineProvider.actorLoadoutManifestFactory({
+  actorId: unit.id, className: unit.class, side: unit.side, mode: '5v5',
+  ...fiveIdentity, skillNames: ['Judgment Bash'],
+  assumption: 'Tier 1 synthetic R550 5v5 per-actor loadout; not an authenticated live loadout'
+}));
+const fiveBinding = {
+  ...fiveIdentity, mode: '5v5', sideOrder: ['ally', 'enemy'],
+  initialCycleEligibleActorIds: fiveRoster.map(unit => unit.id),
+  offlineActorLoadoutManifests: fiveManifests
+};
+const fiveProvider = createR173LegalActionsProvider({
+  runtimeApi: api, offlineProvider,
+  scenarioBindings: { [fiveIdentity.scenarioId]: fiveBinding }
+});
+const firstFiveDecision = fiveProvider(fiveRoster, 'ally-paladin-1', {
+  scenarioId: fiveIdentity.scenarioId,
+  phase: 'engine_self_play', ply: 0,
+  branchId: fiveIdentity.scenarioId + ':seat-A-ally:fixture'
+});
+assert.equal(firstFiveDecision.complete, true);
+assert.equal(firstFiveDecision.actions.length, 5);
+assert.equal(firstFiveDecision.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
+
+const laterFiveRoster = structuredClone(fiveRoster);
+const defeatedEnemy = laterFiveRoster.find(unit => unit.id === 'enemy-paladin-1');
+defeatedEnemy.alive = false;
+defeatedEnemy.hp = 0;
+const laterFiveDecision = fiveProvider(laterFiveRoster, 'ally-paladin-1', {
+  scenarioId: fiveIdentity.scenarioId,
+  phase: 'engine_self_play', ply: 8,
+  branchId: fiveIdentity.scenarioId + ':seat-A-ally:fixture'
+});
+assert.equal(laterFiveDecision.complete, true);
+assert.equal(laterFiveDecision.actions.length, 4);
+const laterBoundary = laterFiveDecision.coverage.candidateAudit.schedulerBoundary;
+assert.equal(laterBoundary.ply, 8);
+assert.equal(laterBoundary.matchSchedulerCursorConsumed, false);
+assert.equal(laterBoundary.matchSchedulerCursorParityEstablished, false);
+assert.equal(laterBoundary.decisionCycleEligibleActorIds.includes('enemy-paladin-1'), false);
+assert.equal(laterBoundary.decisionCycleEligibleActorIds.length, 9);
+assert.ok(laterFiveDecision.coverage.candidateAudit.rootIdentity.decisionPhase.includes(':ply:8'));
+
+// Native-action regression: the independently exact Revive sibling is
+// retained while Heal remains a skill-local unresolved native action because
+// this fixture deliberately supplies no Heal target-type evidence.
+const clericRoster = [];
+for (const side of ['ally', 'enemy']) {
+  for (let position = 1; position <= 5; position += 1) {
+    const isDefeatedAlly = side === 'ally' && position === 2;
+    clericRoster.push({
+      id: side + '-cleric-' + position, side, class: 'Cleric', position,
+      alive: !isDefeatedAlly, hp: isDefeatedAlly ? 0 : 100,
+      maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
+      advancedResourceName: 'Grace', resource: 100, resourceMax: 100,
+      stunTurns: 0
+    });
+  }
+}
+const clericIdentity = {
+  scenarioId: 'r550-native-revive-heal-unresolved',
+  initialStateCluster: 'r550-native-revive-heal-unresolved-cluster',
+  seed: 55006
+};
+const clericManifests = clericRoster.map(unit => offlineProvider.actorLoadoutManifestFactory({
+  actorId: unit.id, className: unit.class, side: unit.side, mode: '5v5',
+  ...clericIdentity,
+  skillNames: unit.id === 'ally-cleric-1' ? ['Revive', 'Heal'] : ['Slash'],
+  assumption: 'Tier 1 synthetic Cleric per-actor inventory for R550 native-action regression'
+}));
+const clericBinding = {
+  ...clericIdentity, mode: '5v5', sideOrder: ['ally', 'enemy'],
+  initialCycleEligibleActorIds: clericRoster.filter(unit => unit.alive).map(unit => unit.id),
+  offlineActorLoadoutManifests: clericManifests
+};
+const clericProvider = createR173LegalActionsProvider({
+  runtimeApi: api, offlineProvider,
+  scenarioBindings: { [clericIdentity.scenarioId]: clericBinding }
+});
+const clericCandidates = clericProvider(clericRoster, 'ally-cleric-1', {
+  scenarioId: clericIdentity.scenarioId,
+  phase: 'engine_self_play', ply: 4,
+  branchId: clericIdentity.scenarioId + ':seat-A-ally:native'
+});
+assert.equal(clericCandidates.complete, true);
+assert.deepEqual(clericCandidates.actions.map(row =>
+  typeof row.skill === 'string' ? row.skill : row.skill?.name), ['Revive']);
+assert.ok(clericCandidates.coverage.nativeActionNames.includes('Revive'));
+const unresolvedHeal = clericCandidates.coverage.unresolvedNativeActions.find(row => row.skillName === 'Heal');
+assert.ok(unresolvedHeal, 'unsupported Heal target semantics must remain explicitly unresolved');
+assert.equal(unresolvedHeal.reasonCode, 'target_set_input_unknown');
+assert.equal(unresolvedHeal.targetSetProbe, true);
+assert.equal(unresolvedHeal.targetCandidateCountKnown, false);
+assert.equal(clericCandidates.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
 
 console.log('R550 candidate bridge passed: exact Judgment Bash promoted; unresolved Slash quarantined; missing sibling, tampered receipt and missing scenario binding fail closed; Tier-1 only');

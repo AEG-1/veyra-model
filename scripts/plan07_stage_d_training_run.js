@@ -1,0 +1,1416 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const ROOT = path.resolve(__dirname, '..');
+const BUNDLE_PATH = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
+const ROOT_GENERATOR_VERSION = 'r557.3';
+const TRAINING_SPLIT = 'training';
+const POPULATIONS = Object.freeze([
+  'engine_vs_defense_ai',
+  'engine_plus_game_ai_teammates_vs_defense_ai',
+  'engine_vs_engine'
+]);
+const MODES = Object.freeze(['1v1', '5v5']);
+const WPR_FEATURE_PROVIDER_ID = 'veyra-public-state-win-features';
+const GAME_AI_VERSION = 'stage-d-game-ai-r376-rotation-with-legal-fallback-v1';
+const ENGINE_FIRST_VERSION = 'stage-d-engine-first-legal-baseline-v1';
+const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
+const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v1';
+
+let STACK = null;
+function trainingModules() {
+  if (STACK) return STACK;
+  global.nativeRequire = require;
+  global.__nativeRequire = require;
+  global.__require = moduleId => require(path.resolve(ROOT, moduleId));
+  const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
+  const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population_r419.js'));
+  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
+  const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner_research273.js'));
+  const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
+  const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
+  const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
+  const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
+  const R550 = require(path.join(ROOT, 'scripts/plan07_candidate_coverage_bridge_r550.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
+  return STACK;
+}
+
+
+function fail(message, code = 'STAGE_D_TRAINING_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+function digest(value) {
+  return crypto.createHash('sha256').update(stable(value), 'utf8').digest('hex');
+}
+function stable(value) {
+  if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key =>
+      JSON.stringify(key) + ':' + stable(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+function safeCode(error, fallback = 'STAGE_D_TRAINING_ERROR') {
+  return typeof error?.code === 'string' && /^[A-Z0-9_]{1,100}$/.test(error.code)
+    ? error.code : fallback;
+}
+function policyIdentity(policy) {
+  return {
+    id: policy.id,
+    version: policy.version,
+    configSha256: policy.configSha256
+  };
+}
+function makeEnginePolicy({ id, version, choice }) {
+  const config = Object.freeze({
+    schema: 'veyra.stage_d.engine_baseline_policy.v1',
+    id,
+    version,
+    choice,
+    legalActionBoundary: 'select_only_from_current_engine_candidates'
+  });
+  return Object.freeze({
+    id,
+    version,
+    configSha256: digest(config),
+    selectAction(input) {
+      const candidates = input?.candidates;
+      if (!Array.isArray(candidates) || candidates.length === 0) {
+        throw new TypeError('Engine baseline requires a nonempty current legal-action list');
+      }
+      const selected = choice === 'last' ? candidates[candidates.length - 1] : candidates[0];
+      if (typeof selected?.handle !== 'string') {
+        throw new TypeError('Engine baseline candidate is missing its structural handle');
+      }
+      return selected.handle;
+    }
+  });
+}
+function makeGameAiBaseline(GameAI, Learning, { id, seed }) {
+  const base = GameAI.createGameAiBehaviorPolicy({
+    id: id + '.r376',
+    version: 'r376-user-rotation-sticky-target-v1',
+    seed,
+    defaultProfile: { rotationSlots: ['Slash', 'Power Slash'] },
+    configuration: { tauntAwareTargetPreference: true }
+  });
+  const version = GAME_AI_VERSION;
+  const config = {
+    schema: 'veyra.stage_d.game_ai_baseline_wrapper.v1',
+    id,
+    version,
+    rotationPolicy: policyIdentity(base),
+    fallback: 'first_current_legal_candidate_when_neither_slash_rotation_slot_is_legal',
+    candidateAuthority: 'current_R501_native_candidates_only'
+  };
+  return Object.freeze({
+    id,
+    version,
+    configSha256: Learning.digest(config),
+    selectAction(input) {
+      const candidates = input?.candidates;
+      if (!Array.isArray(candidates) || candidates.length === 0) {
+        throw new TypeError('game-AI baseline requires a nonempty current legal-action list');
+      }
+      const hasRotationChoice = candidates.some(row =>
+        row?.skill === 'Slash' || row?.skill === 'Power Slash');
+      if (hasRotationChoice) return base.selectAction(input);
+      // R376's explicit rotation model falls back only to Slash. This wrapper
+      // supplies a deterministic first-legal fallback for synthetic domains
+      // where the supported native subset contains no configured rotation slot.
+      return candidates[0].handle;
+    },
+    snapshotState() { return base.snapshotState(); },
+    restoreState(snapshot) { return base.restoreState(snapshot); },
+    describe() { return { ...config, scope: 'synthetic simulator baseline, not server AI parity' }; }
+  });
+}
+function makeCellPolicies(populationId, matchMode) {
+  const Stack = trainingModules();
+  const slots = matchMode === '1v1' ? 1 : 5;
+  const prefix = 'veyra.stage-d.' + populationId + '.' + matchMode;
+  const engineA = makeEnginePolicy({ id: prefix + '.engine-first', version: ENGINE_FIRST_VERSION, choice: 'first' });
+  const engineB = makeEnginePolicy({ id: prefix + '.engine-last', version: ENGINE_LAST_VERSION, choice: 'last' });
+  const gameAiB = makeGameAiBaseline(Stack.GameAI, Stack.Learning, { id: prefix + '.defense-ai', seed: 3760101 });
+  if (populationId === 'engine_vs_defense_ai') {
+    return { policyA: engineA, policyB: gameAiB, teammatePolicy: null };
+  }
+  if (populationId === 'engine_plus_game_ai_teammates_vs_defense_ai') {
+    const teammatePolicy = makeGameAiBaseline(Stack.GameAI, Stack.Learning,
+      { id: prefix + '.game-ai-teammates', seed: 3760102 });
+    const policyA = Stack.Hybrid.createEnginePlusGameManagedSidePolicy({
+      id: prefix + '.engine-plus-game-ai-teammates',
+      version: 'r377-engine-plus-game-managed-side-v1',
+      engineActorRef: 'self:1',
+      rosterSize: slots,
+      enginePolicy: engineA,
+      gameManagedPolicy: teammatePolicy
+    });
+    return { policyA, policyB: gameAiB, teammatePolicy };
+  }
+  return { policyA: engineA, policyB: engineB, teammatePolicy: null };
+}
+function makeActorObservableSelectionCallback(policy) {
+  const callback = input => policy.selectAction(input);
+  if (typeof policy.snapshotState === 'function') {
+    callback.snapshotState = () => policy.snapshotState();
+    callback.restoreState = state => policy.restoreState(state);
+  }
+  return callback;
+}
+
+function makeActionOracleOpponentPolicy(policy) {
+  const callback = (actions, context = {}) => {
+    const input = context?.actorObservableInput;
+    if (!input || input.schema !== 'r266_actor_observable_selector_input_v1'
+        || !Array.isArray(input.candidates) || input.candidates.length !== actions.length) {
+      const error = new Error('action-oracle opponent requires the exact actor-observable candidate projection');
+      error.code = 'STAGE_D_OPPONENT_INPUT_INVALID';
+      throw error;
+    }
+    const handle = policy.selectAction(input);
+    if (typeof handle !== 'string' || !/^candidate:\d+$/.test(handle)) {
+      const error = new Error('action-oracle opponent must return a structural candidate handle');
+      error.code = 'STAGE_D_OPPONENT_HANDLE_INVALID';
+      throw error;
+    }
+    const index = Number(handle.slice('candidate:'.length));
+    if (!Number.isSafeInteger(index) || index < 0 || index >= actions.length
+        || input.candidates[index]?.handle !== handle) {
+      const error = new Error('action-oracle opponent selected outside the current legal candidate list');
+      error.code = 'STAGE_D_OPPONENT_HANDLE_INVALID';
+      throw error;
+    }
+    return actions[index];
+  };
+  if (typeof policy.snapshotState === 'function') {
+    callback.snapshotState = () => policy.snapshotState();
+    callback.restoreState = state => policy.restoreState(state);
+  }
+  return callback;
+}
+
+function makePopulationContract(populationId, matchMode, policies) {
+  const Stack = trainingModules();
+  const slots = matchMode === '1v1' ? 1 : 5;
+  let controllerCounts;
+  if (populationId === 'engine_vs_defense_ai') {
+    controllerCounts = {
+      ally: { engine: slots, gameAi: 0, player: 0 },
+      enemy: { engine: 0, gameAi: slots, player: 0 }
+    };
+  } else if (populationId === 'engine_plus_game_ai_teammates_vs_defense_ai') {
+    controllerCounts = {
+      ally: { engine: 1, gameAi: slots - 1, player: 0 },
+      enemy: { engine: 0, gameAi: slots, player: 0 }
+    };
+  } else {
+    controllerCounts = {
+      ally: { engine: slots, gameAi: 0, player: 0 },
+      enemy: { engine: slots, gameAi: 0, player: 0 }
+    };
+  }
+  const contract = {
+    schema: 'veyra.wpr.population_domain.r419.v1',
+    populationId,
+    matchMode,
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId: policies.policyA.id,
+    policyVersion: policies.policyA.version,
+    policyConfigSha256: policies.policyA.configSha256,
+    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
+    opponentPolicyId: policies.policyB.id,
+    opponentPolicyVersion: policies.policyB.version,
+    opponentPolicyConfigSha256: policies.policyB.configSha256,
+    ...(policies.teammatePolicy ? {
+      teammatePolicyId: policies.teammatePolicy.id,
+      teammatePolicyVersion: policies.teammatePolicy.version,
+      teammatePolicyConfigSha256: policies.teammatePolicy.configSha256
+    } : {}),
+    controllerCounts,
+    startingAliveCounts: { ally: slots, enemy: slots }
+  };
+  return Stack.R419.validatePopulationDomain(contract);
+}
+const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
+const LOCKED_SOURCE_PATHS = Object.freeze([
+  'PLAN.md',
+  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
+  'scripts/plan07_stage_d_training_run.js',
+  'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'tests/plan07-stage-d-one-cell-integration.cjs',
+  'src/entry/headless_automator_entry.js',
+  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/core/turn_scheduler.js',
+  'training/pipeline/engine_simulator_root_source_r557.js',
+  'training/pipeline/engine_selfplay_runner_research273.js',
+  'training/pipeline/engine_selfplay_learning.js',
+  'training/wpr/engine_selfplay_wpr_population_r419.js',
+  'training/wpr/policy_win_features.js',
+  'training/opponents/game_ai_behavior_policy_r376.js',
+  'training/opponents/engine_hybrid_policy_r377.js',
+  'data/plan07_simulator_root_seed_manifest_r557_v3.json',
+  'data/skill_book.json',
+  'build/module-registry.json',
+  'dist/veyra-headless-runtime-r508.cjs',
+  'scripts/build-headless-runtime.js',
+  'scripts/test-groups.js',
+  'package.json',
+  'package-lock.json',
+  '.github/workflows/plan07-stage-d-training.yml'
+]);
+function sha256File(relativePath) {
+  const absolutePath = path.resolve(ROOT, relativePath);
+  if (!fs.existsSync(absolutePath)) fail('locked source file is missing: ' + relativePath, 'STAGE_D_LOCK_SOURCE_MISSING');
+  return crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
+}
+function createTrainingRunLock(api = require(BUNDLE_PATH)) {
+  const Stack = trainingModules();
+  const RootSource = Stack.RootSource;
+  const rootGeneratorConfig = RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
+  const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
+  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  if (trainingSeeds.length !== 12) {
+    fail('training lock requires exactly 12 pinned R557 v3 training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
+  }
+  const cells = [];
+  for (const populationId of POPULATIONS) {
+    for (const matchMode of MODES) {
+      const policies = makeCellPolicies(populationId, matchMode);
+      const population = makePopulationContract(populationId, matchMode, policies);
+      cells.push({
+        cellKey: populationId + '::' + matchMode,
+        populationContract: population.contract,
+        populationContractSha256: population.sha256,
+        policies: {
+          A: policyIdentity(policies.policyA),
+          B: policyIdentity(policies.policyB),
+          teammate: policies.teammatePolicy ? policyIdentity(policies.teammatePolicy) : null
+        }
+      });
+    }
+  }
+  const legalProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
+    unresolvedAvailabilityPolicy: 'exclude_skill'
+  });
+  const featureProvider = Stack.SelfPlay.resolveRegisteredRolloutFeatureProvider(WPR_FEATURE_PROVIDER_ID);
+  if (!featureProvider) fail('registered WPR public-state feature provider is unavailable for lock', 'STAGE_D_LOCK_WPR_PROVIDER_MISSING');
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const skillNames = Object.keys(skillBook.skills || {}).sort();
+  const actionFeatureNames = createFeatureSchema(skillNames);
+  if (new Set(actionFeatureNames).size !== actionFeatureNames.length) {
+    fail('action feature schema has colliding feature names', 'STAGE_D_LOCK_ACTION_FEATURE_COLLISION');
+  }
+  const sourceSha256 = Object.fromEntries(LOCKED_SOURCE_PATHS.map(relativePath => [
+    relativePath, sha256File(relativePath)
+  ]));
+  const lockIdentityCore = {
+    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v3.v1',
+    version: 1,
+    frozenScope: 'training_only_development',
+    protocolIdentity: {
+      issueNumber: 488,
+      planSha256: sourceSha256['PLAN.md'],
+      stageDProtocolSha256: sourceSha256['docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md']
+    },
+    r557: {
+      rootGeneratorId: rootGeneratorConfig.rootGeneratorId,
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+      rootGeneratorConfigSha256: RootSource.getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION),
+      seedManifestSha256: RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION),
+      trainingSeedIds: trainingSeeds.map(row => row.seedId),
+      trainingRootCount: trainingSeeds.length
+    },
+    cells: cells.sort((a, b) => a.cellKey.localeCompare(b.cellKey)),
+    providers: {
+      legalAction: {
+        id: legalProvider.providerId,
+        configSha256: legalProvider.providerConfigSha256,
+        evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+        actorLoadoutAuthenticated: false,
+        tier0Eligible: false,
+        candidateBridge: 'R550_R511_R514_to_R173',
+        candidateCompletenessMode: 'known_subset_diagnostic'
+      },
+      rolloutFeatures: {
+        schema: featureProvider.schema ?? null,
+        id: featureProvider.id,
+        version: featureProvider.version,
+        configSha256: featureProvider.configSha256,
+        sourceSha256: featureProvider.sourceSha256,
+        featureNames: featureProvider.featureNames
+      },
+      actionFeatures: {
+        schema: ACTION_FEATURE_SCHEMA,
+        featureNames: actionFeatureNames,
+        featureNamesSha256: Stack.Learning.digest(actionFeatureNames),
+        skillInventorySource: 'data/skill_book.json'
+      }
+    },
+    budgets: {
+      selfPlay: {
+        maxPairs: 12,
+        maxPlies: 160,
+        seatSwapped: true
+      },
+      actionValue: {
+        maxPlies: 120,
+        searchPlies: 4,
+        nodeBudget: 1500,
+        maxCandidates: 128,
+        candidateSetMode: 'known_subset_diagnostic'
+      },
+      wprFit: { epochs: 1200, learningRate: 0.05, lambda: 0.01 },
+      actionValueFit: { lambda: 1 },
+      floors: {
+        wpr: {
+          completeRollouts: 20,
+          decisiveRollouts: 20,
+          independentTrainingClusters: 5,
+          decisiveClusters: 5,
+          bothPolicySideOutcomesRequired: true
+        },
+        actionValue: {
+          independentTrainingClusters: 5,
+          nonTiedWithinStateComparisons: 1,
+          candidateSetMode: 'known_subset_diagnostic'
+        }
+      },
+      ciIntegration: {
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '5v5',
+        trainingRootCount: 11,
+        maxPlies: 160,
+        disposition: 'test_only_not_candidate_selection_or_qualification'
+      }
+    },
+    failureHandling: {
+      noFabricatedRows: true,
+      noRepeatedRootsToSatisfyFloors: true,
+      preserveBlockedAndInvalidPairs: true,
+      persistExactNotRunAndNotQualifiedBlockers: true,
+      doNotCallHeldOutEvaluatorOnTrainingRows: true,
+      unknownCandidateDomainsFailClosed: true
+    },
+    dataAccess: {
+      training: true,
+      modelSelection: false,
+      calibration: false,
+      finalTest: false,
+      qualification: false,
+      productionSubmission: false,
+      productionActivation: false
+    },
+    sourceSha256
+  };
+  const identitySha256 = Stack.Learning.digest(lockIdentityCore);
+  const draftCore = {
+    ...lockIdentityCore,
+    identitySha256,
+    status: 'draft_pending_issue_488_approval',
+    executionAuthorized: false
+  };
+  return Object.freeze({ ...draftCore, lockSha256: Stack.Learning.digest(draftCore) });
+}
+const NON_INDEPENDENT_REVIEWER_LOGINS = new Set([
+  'aeg-1',       // Tech Lead / runner PR author
+  'werewuif',    // Stage D runner owner and implementation contributor
+  'replithater', // protocol revision contributor
+  'dusk-wolf'    // staged protocol owner/author
+]);
+function isIndependentTrainingLockReviewer(login) {
+  return typeof login === 'string'
+    && login.length > 0
+    && login.trim() === login
+    && !NON_INDEPENDENT_REVIEWER_LOGINS.has(login.toLowerCase());
+}
+
+async function verifyTrainingRunApprovalEvidence(approval, expected, {
+  fetchImpl = globalThis.fetch,
+  githubToken = process.env.GITHUB_TOKEN
+} = {}) {
+  const urlMatch = typeof approval?.evidenceUrl === 'string'
+    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\d+)$/)
+    : null;
+  const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
+  if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
+      || typeof githubToken !== 'string' || !githubToken
+      || typeof fetchImpl !== 'function') {
+    fail('independent Gate 0 approval cannot be verified without an exact #488 comment ID and read-only GitHub token',
+      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+  }
+  let response;
+  let comment;
+  try {
+    response = await fetchImpl('https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + githubToken,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+    if (!response || response.ok !== true || typeof response.json !== 'function') {
+      fail('GitHub did not return the referenced #488 approval comment',
+        'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+    }
+    comment = await response.json();
+  } catch (error) {
+    if (error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED') throw error;
+    fail('the referenced #488 approval comment could not be read from GitHub',
+      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+  }
+  const body = typeof comment?.body === 'string' ? comment.body : '';
+  const fieldValues = label => body.split(/\r?\n/).flatMap(line => {
+    const normalized = line.trim().replace(/^[-*]\s*/, '');
+    const separator = normalized.indexOf(':');
+    if (separator < 0 || normalized.slice(0, separator).trim().toLowerCase() !== label.toLowerCase()) return [];
+    return [normalized.slice(separator + 1).trim()];
+  });
+  const uniqueFieldEquals = (label, value) => {
+    const values = fieldValues(label);
+    return values.length === 1 && typeof value === 'string' && values[0] === value;
+  };
+  const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
+  const approvedAt = typeof approval?.approvedAt === 'string' ? Date.parse(approval.approvedAt) : NaN;
+  const protocolDigest = expected.protocolIdentity?.stageDProtocolSha256;
+  if (!comment || comment.id !== commentId
+      || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
+      || comment.html_url !== approval.evidenceUrl
+      || comment.user?.login !== approval.reviewerLogin
+      || !isIndependentTrainingLockReviewer(comment.user?.login)
+      || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
+      || !uniqueFieldEquals('Decision', 'APPROVED')
+      || !uniqueFieldEquals('Scope', 'training_only_development')
+      || !uniqueFieldEquals('Reviewed Identity SHA-256', expected.identitySha256)
+      || !uniqueFieldEquals('Reviewed Stage D Protocol SHA-256', protocolDigest)
+      || !Number.isFinite(createdAt) || !Number.isFinite(approvedAt) || createdAt !== approvedAt) {
+    fail('the referenced #488 comment does not prove an independent approval of the exact training-only protocol and identity',
+      'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
+  }
+  return Object.freeze({
+    commentId,
+    reviewerLogin: comment.user.login,
+    approvedAt: comment.created_at,
+    evidenceUrl: comment.html_url
+  });
+}
+
+async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+  if (!fs.existsSync(lockPath)) {
+    fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
+  }
+  let lock;
+  try {
+    lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  } catch {
+    fail('training-run lock is not valid JSON', 'STAGE_D_LOCK_INVALID_JSON');
+  }
+  const expected = createTrainingRunLock(api);
+  if (!lock || lock.schema !== expected.schema || lock.version !== expected.version
+      || lock.status !== 'frozen' || lock.executionAuthorized !== true
+      || lock.frozenScope !== 'training_only_development') {
+    fail('training-run lock is a draft or does not explicitly authorize the training-only stage',
+      'STAGE_D_LOCK_NOT_APPROVED');
+  }
+  const approval = lock.approval;
+  if (!approval || approval.issueNumber !== 488 || approval.decision !== 'APPROVED'
+      || approval.scope !== 'training_only_development'
+      || !isIndependentTrainingLockReviewer(approval.reviewerLogin)
+      || typeof approval.evidenceUrl !== 'string'
+      || !/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-\d+$/.test(approval.evidenceUrl)
+      || approval.reviewedIdentitySha256 !== expected.identitySha256
+      || approval.reviewedProtocolSha256 !== expected.protocolIdentity?.stageDProtocolSha256
+      || typeof approval.approvedAt !== 'string' || !Number.isFinite(Date.parse(approval.approvedAt))) {
+    fail('training-run lock lacks independent #488 approval bound to this exact protocol and identity',
+      'STAGE_D_LOCK_APPROVAL_MISSING');
+  }
+  await verifyTrainingRunApprovalEvidence(approval, expected);
+  const normalizedLock = { ...lock };
+  for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
+  const normalizedExpected = { ...expected };
+  for (const key of ['status', 'executionAuthorized', 'lockSha256']) delete normalizedExpected[key];
+  if (stable(normalizedLock) !== stable(normalizedExpected)) {
+    fail('training-run lock is stale or differs from the exact current R557, six-cell, provider, source and budget identity',
+      'STAGE_D_LOCK_IDENTITY_MISMATCH');
+  }
+  const lockBody = { ...lock };
+  delete lockBody.lockSha256;
+  if (StackDigest(api, lockBody) !== lock.lockSha256) {
+    fail('training-run lock digest does not match its approved contents', 'STAGE_D_LOCK_DIGEST_MISMATCH');
+  }
+  return lock;
+}
+function StackDigest(api, value) {
+  return trainingModules().Learning.digest(value);
+}
+
+function buildTrainingOnlyRootBundle(populationContracts) {
+  const Stack = trainingModules();
+  const RootSource = Stack.RootSource;
+  const version = ROOT_GENERATOR_VERSION;
+  const config = RootSource.getRootGeneratorConfig(version);
+  const configSha256 = RootSource.getRootGeneratorConfigSha256(version);
+  const seedManifest = RootSource.getSeedManifest(version);
+  const seedManifestSha256 = RootSource.getSeedManifestSha256(version);
+  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  if (trainingSeeds.length !== 12) fail('Pinned R557 v3 manifest must contain exactly 12 training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
+  const expectedKeys = POPULATIONS.flatMap(populationId => MODES.map(matchMode => populationId + '::' + matchMode));
+  const contractsByCell = new Map(populationContracts.map(descriptor => [
+    descriptor.contract.populationId + '::' + descriptor.contract.matchMode, descriptor
+  ]));
+  if (contractsByCell.size !== expectedKeys.length || expectedKeys.some(key => !contractsByCell.has(key))) {
+    fail('R419 population/mode contract matrix is incomplete or duplicated', 'STAGE_D_R419_CELL_MATRIX_INVALID');
+  }
+
+  // R557 owns seed, source-root and population-root generation. Its all-splits
+  // manifest builder has no partition filter, so compose the same canonical
+  // receipt envelope from the existing R557 APIs over training seeds only.
+  const sourceRoots = trainingSeeds.map(seed => RootSource.generateSourceRoot(seed.seedId, { rootGeneratorVersion: version }));
+  if (sourceRoots.some(root => root.seedEntry.splitPartition !== TRAINING_SPLIT)) {
+    fail('R557 source generator returned a root outside training', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
+  }
+
+  const cellScenarios = {};
+  const cells = [];
+  for (const key of expectedKeys) {
+    const descriptor = contractsByCell.get(key);
+    const scenarios = sourceRoots.map(root => RootSource.generatePopulationRoot({
+      seedId: root.seedEntry.seedId,
+      populationContract: descriptor,
+      rootGeneratorVersion: version
+    }));
+    if (scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT)) {
+      fail('R557 population projection returned a root outside training', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
+    }
+    cellScenarios[key] = scenarios;
+    const roots = scenarios.map(scenario => ({
+      sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+      clusterId: scenario.initialStateCluster,
+      initialStateSha256: scenario.initialStateSha256,
+      sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+      populationRootReceiptSha256: scenario.populationRootReceiptSha256,
+      sourceRootReceipt: scenario.sourceRootReceipt,
+      populationRootReceipt: scenario.populationRootReceipt
+    })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+    cells.push({
+      populationId: descriptor.contract.populationId,
+      matchMode: descriptor.contract.matchMode,
+      populationContractSha256: descriptor.sha256,
+      roots
+    });
+  }
+
+  const splitCore = {
+    trainingClusters: sourceRoots.map(root => root.clusterId).sort(),
+    modelSelectionClusters: [],
+    calibrationClusters: [],
+    finalTestClusters: []
+  };
+  const splitManifest = Object.freeze({ ...splitCore, sha256: LearningDigest(Stack, splitCore) });
+  const sourceRootRegistry = sourceRoots.map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    clusterId: root.clusterId,
+    sourceRootReceiptSha256: root.sourceRootReceipt.sha256
+  })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  const sourceRootReceiptRegistrySha256 = LearningDigest(Stack, sourceRootRegistry);
+  const populationRootReceiptRegistry = cells.flatMap(cell => cell.roots.map(root => ({
+    cellKey: cell.populationId + '::' + cell.matchMode,
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    populationRootReceiptSha256: root.populationRootReceiptSha256,
+    initialStateSha256: root.initialStateSha256
+  }))).sort((a, b) => (a.cellKey + '::' + a.sourceRootIdentitySha256)
+    .localeCompare(b.cellKey + '::' + b.sourceRootIdentitySha256));
+  const populationRootReceiptRegistrySha256 = LearningDigest(Stack, populationRootReceiptRegistry);
+  const sortedCells = cells.sort((a, b) =>
+    (a.populationId + '::' + a.matchMode).localeCompare(b.populationId + '::' + b.matchMode));
+  const populationMatrixSha256 = LearningDigest(Stack, sortedCells.map(cell => ({
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    populationContractSha256: cell.populationContractSha256
+  })));
+  const source = {
+    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
+    rootGeneratorId: config.rootGeneratorId,
+    rootGeneratorVersion: config.rootGeneratorVersion,
+    rootGeneratorConfigSha256: configSha256,
+    seedManifestSha256,
+    sourceRootRegistrySha256: sourceRootReceiptRegistrySha256
+  };
+  const manifestCore = {
+    schema: RootSource.ROOT_CLUSTER_MANIFEST_SCHEMA,
+    splitPartitionScope: TRAINING_SPLIT,
+    source: { ...source, splitPartitionScope: TRAINING_SPLIT },
+    populationMatrixSha256,
+    cells: sortedCells,
+    splitManifest
+  };
+  const rootClusterManifest = Object.freeze({
+    ...manifestCore,
+    sha256: LearningDigest(Stack, manifestCore)
+  });
+  for (const key of Object.keys(cellScenarios)) {
+    cellScenarios[key] = cellScenarios[key].map(scenario => Object.freeze({
+      ...scenario,
+      rootClusterManifestSha256: rootClusterManifest.sha256
+    }));
+  }
+  const summary = Object.freeze({
+    sourceRootCount: sourceRoots.length,
+    populationCellCount: sortedCells.length,
+    populationScenarioCount: sortedCells.length * sourceRoots.length,
+    rootsPerSplit: { training: 12, modelSelection: 0, calibration: 0, finalTest: 0 },
+    rootGeneratorVersion: version,
+    splitPartitionScope: TRAINING_SPLIT,
+    sourceDomain: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    sourceDomainAuthenticated: false,
+    qualificationEligible: false,
+    productionSubmissionQualified: false
+  });
+  return {
+    rootClusterManifest,
+    seedManifestSha256,
+    sourceRootRegistry,
+    sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistry,
+    populationRootReceiptRegistrySha256,
+    cellScenarios,
+    trainingSeeds: trainingSeeds.map(row => ({ seedId: row.seedId, seed: row.seed })),
+    summary
+  };
+}
+function createFeatureSchema(skillNames) {
+  const names = [
+    'self_alive_true_count', 'self_alive_false_count', 'self_alive_unknown_count',
+    'opponent_alive_true_count', 'opponent_alive_false_count', 'opponent_alive_unknown_count',
+    'self_hp_fraction_mean', 'self_hp_fraction_known_count',
+    'opponent_hp_fraction_mean', 'opponent_hp_fraction_known_count',
+    'actor_hp_known', 'actor_hp_fraction',
+    'actor_shield_known', 'actor_shield',
+    'actor_tokens_known', 'actor_tokens',
+    'actor_resource_known', 'actor_resource_fraction',
+    'candidate_cost_known', 'candidate_cost',
+    'candidate_resource_cost_known', 'candidate_resource_cost',
+    'candidate_target_known', 'candidate_target_count_known', 'candidate_kind_known',
+    'candidate_target_count',
+    'candidate_target_is_self', 'candidate_target_is_opponent',
+    'candidate_kind_attack', 'candidate_kind_heal',
+    'candidate_kind_revive', 'candidate_kind_support', 'candidate_kind_other',
+    'mode_1v1', 'mode_5v5'
+  ];
+  for (const skill of skillNames) names.push('skill_' + skill.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  return Object.freeze(names);
+}
+function numeric(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+function buildActionFeatures(observation, candidate, mode, featureNames, skillNames) {
+  if (!observation || !Array.isArray(observation.units) || !candidate) {
+    throw new TypeError('actor-observable state and candidate are required');
+  }
+  const values = Object.fromEntries(featureNames.map(name => [name, 0]));
+  const sideStats = {
+    self: { aliveKnown: 0, aliveUnknown: 0, hpFractions: [] },
+    opponent: { aliveKnown: 0, aliveUnknown: 0, hpFractions: [] }
+  };
+  for (const unit of observation.units) {
+    if (!['self', 'opponent'].includes(unit.side)) continue;
+    const alive = unit.public?.alive;
+    if (typeof alive === 'boolean') {
+      sideStats[unit.side].aliveKnown += 1;
+      if (alive) values[unit.side + '_alive_true_count'] += 1;
+      else values[unit.side + '_alive_false_count'] += 1;
+    } else {
+      sideStats[unit.side].aliveUnknown += 1;
+    }
+    const hp = numeric(unit.public?.hp);
+    const maxHp = numeric(unit.public?.maxHP);
+    if (hp !== null && maxHp !== null && maxHp > 0) {
+      sideStats[unit.side].hpFractions.push(Math.max(0, Math.min(1, hp / maxHp)));
+    }
+  }
+  values.self_alive_unknown_count = sideStats.self.aliveUnknown;
+  values.opponent_alive_unknown_count = sideStats.opponent.aliveUnknown;
+  values.self_hp_fraction_known_count = sideStats.self.hpFractions.length;
+  values.opponent_hp_fraction_known_count = sideStats.opponent.hpFractions.length;
+  values.self_hp_fraction_mean = sideStats.self.hpFractions.length
+    ? sideStats.self.hpFractions.reduce((sum, row) => sum + row, 0) / sideStats.self.hpFractions.length : 0;
+  values.opponent_hp_fraction_mean = sideStats.opponent.hpFractions.length
+    ? sideStats.opponent.hpFractions.reduce((sum, row) => sum + row, 0) / sideStats.opponent.hpFractions.length : 0;
+  const actorRef = observation.perspective?.actorRef;
+  const actor = observation.units.find(unit => unit.ref === actorRef);
+  if (actor && actor.side === 'self') {
+    const hp = numeric(actor.public?.hp);
+    const maxHp = numeric(actor.public?.maxHP);
+    const shield = numeric(actor.public?.shield);
+    const tokens = numeric(actor.public?.tokens);
+    const resource = numeric(actor.public?.resource ?? actor.public?.advancedResource);
+    const resourceMax = numeric(actor.public?.resourceMax ?? actor.public?.advancedResourceMax);
+    if (hp !== null && maxHp !== null && maxHp > 0) {
+      values.actor_hp_known = 1;
+      values.actor_hp_fraction = Math.max(0, Math.min(1, hp / maxHp));
+    }
+    if (shield !== null) {
+      values.actor_shield_known = 1;
+      values.actor_shield = shield;
+    }
+    if (tokens !== null) {
+      values.actor_tokens_known = 1;
+      values.actor_tokens = tokens;
+    }
+    if (resource !== null && resourceMax !== null && resourceMax > 0) {
+      values.actor_resource_known = 1;
+      values.actor_resource_fraction = Math.max(0, Math.min(1, resource / resourceMax));
+    }
+  }
+  const tokenCost = numeric(candidate.tokenCost ?? candidate.cost);
+  const resourceCost = numeric(candidate.resourceCost);
+  if (tokenCost !== null) {
+    values.candidate_cost_known = 1;
+    values.candidate_cost = tokenCost;
+  }
+  if (resourceCost !== null) {
+    values.candidate_resource_cost_known = 1;
+    values.candidate_resource_cost = resourceCost;
+  }
+  const targets = [];
+  if (typeof candidate.target === 'string') targets.push(candidate.target);
+  if (Array.isArray(candidate.targets)) targets.push(...candidate.targets.filter(value => typeof value === 'string'));
+  const hasTargetEvidence = typeof candidate.target === 'string'
+    || Array.isArray(candidate.targets)
+    || Number.isSafeInteger(candidate.targetCount);
+  values.candidate_target_known = hasTargetEvidence ? 1 : 0;
+  const explicitTargetCount = numeric(candidate.targetCount);
+  values.candidate_target_count_known = explicitTargetCount !== null || targets.length > 0 ? 1 : 0;
+  values.candidate_target_count = explicitTargetCount ?? targets.length;
+  values.candidate_target_is_self = targets.some(ref => ref.startsWith('self:')) ? 1 : 0;
+  values.candidate_target_is_opponent = targets.some(ref => ref.startsWith('opponent:')) ? 1 : 0;
+  const kindKnown = typeof candidate.kind === 'string' && candidate.kind.trim() !== '';
+  values.candidate_kind_known = kindKnown ? 1 : 0;
+  const kind = kindKnown ? candidate.kind.toLowerCase() : '';
+  values.candidate_kind_attack = ['attack', 'atk', 'skill'].includes(kind) ? 1 : 0;
+  values.candidate_kind_heal = kind === 'heal' ? 1 : 0;
+  values.candidate_kind_revive = kind === 'revive' ? 1 : 0;
+  values.candidate_kind_support = kind === 'support' ? 1 : 0;
+  values.candidate_kind_other = kindKnown && values.candidate_kind_attack + values.candidate_kind_heal
+      + values.candidate_kind_revive + values.candidate_kind_support === 0 ? 1 : 0;
+  values.mode_1v1 = mode === '1v1' ? 1 : 0;
+  values.mode_5v5 = mode === '5v5' ? 1 : 0;
+  const chosenSkill = String(candidate.skill ?? '');
+  if (skillNames.includes(chosenSkill)) {
+    const key = 'skill_' + chosenSkill.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    values[key] = 1;
+  }
+  return values;
+}
+function errorReceipt(error) {
+  return { code: safeCode(error), disposition: 'not_run' };
+}
+function buildLoadoutManifests(api, provider, scenario) {
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const factory = provider.actorLoadoutManifestFactory;
+  return scenario.initialState.map(unit => {
+    const skillNames = skillBook.kits?.[unit.class];
+    if (!Array.isArray(skillNames) || skillNames.length === 0) {
+      fail('R557 roster class has no canonical reference kit', 'STAGE_D_LOADOUT_KIT_MISSING');
+    }
+    return factory({
+      actorId: String(unit.id),
+      className: String(unit.class),
+      side: String(unit.side),
+      mode: scenario.matchMode,
+      scenarioId: scenario.scenarioId,
+      initialStateCluster: scenario.initialStateCluster,
+      seed: scenario.randomSeed,
+      skillNames: skillNames.slice(),
+      assumption: 'Tier 1 synthetic simulator loadout assumption from the canonical class reference kit; not an authenticated current-player inventory or equipped skill set.'
+    });
+  });
+}
+function createCellLegalProvider(api, provider, mode, manifestsByScenarioId) {
+  return (roster, actorId, context = {}) => {
+    const scenarioId = String(context.scenarioId ?? '');
+    const baseId = scenarioId.replace(/:branch-\d+$/, '');
+    const manifests = manifestsByScenarioId.get(scenarioId) || manifestsByScenarioId.get(baseId);
+    if (!manifests) {
+      const error = new Error('no R510 actor-loadout manifest set is bound to this R557 training scenario');
+      error.code = 'STAGE_D_LOADOUT_SCENARIO_BINDING_MISSING';
+      throw error;
+    }
+    return provider(roster, actorId, {
+      ...context,
+      mode,
+      gameMode: mode,
+      offlineActorLoadoutManifests: manifests
+    });
+  };
+}
+function makeScenarioBinding(Stack, scenario, mode, manifests) {
+  const initialActor = scenario.initialState.find(unit =>
+    String(unit.id) === String(scenario.initialActorId));
+  if (!initialActor) fail('R557 scenario initial actor is missing from its roster', 'STAGE_D_INITIAL_ACTOR_MISSING');
+  const sideOrder = String(initialActor.side) === 'ally'
+    ? ['ally', 'enemy'] : ['enemy', 'ally'];
+  const initialTurnOrder = Stack.TurnScheduler.buildInterleavedTurnOrder(
+    scenario.initialState,
+    { sideOrder, positionField: 'position' }
+  );
+  const initialCycleEligibleActorIds = initialTurnOrder.filter(actorId => {
+    const unit = scenario.initialState.find(row => String(row.id) === String(actorId));
+    return unit?.alive === true && Number(unit.hp) > 0;
+  }).map(String);
+  return Object.freeze({
+    scenarioId: String(scenario.scenarioId),
+    initialStateCluster: String(scenario.initialStateCluster),
+    seed: scenario.randomSeed,
+    mode,
+    sideOrder,
+    initialCycleEligibleActorIds,
+    positionField: 'position',
+    offlineActorLoadoutManifests: manifests
+  });
+}
+
+function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
+  const Stack = trainingModules();
+  const RootSource = Stack.RootSource;
+  const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
+  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  const contracts = [];
+  const policyByCell = new Map();
+  for (const populationId of POPULATIONS) {
+    for (const matchMode of MODES) {
+      const key = populationId + '::' + matchMode;
+      const policies = makeCellPolicies(populationId, matchMode);
+      const descriptor = makePopulationContract(populationId, matchMode, policies);
+      contracts.push(descriptor);
+      policyByCell.set(key, policies);
+    }
+  }
+  const bundle = buildTrainingOnlyRootBundle(contracts);
+  const rootsPerSplit = bundle.rootClusterManifest.splitManifest;
+  if (bundle.summary.sourceRootCount !== 12
+      || bundle.summary.rootsPerSplit.training !== 12
+      || bundle.summary.rootsPerSplit.modelSelection !== 0
+      || bundle.summary.rootsPerSplit.calibration !== 0
+      || bundle.summary.rootsPerSplit.finalTest !== 0
+      || rootsPerSplit.trainingClusters.length !== 12
+      || rootsPerSplit.modelSelectionClusters.length !== 0
+      || rootsPerSplit.calibrationClusters.length !== 0
+      || rootsPerSplit.finalTestClusters.length !== 0) {
+    fail('Training-only R557 manifest unexpectedly materialized a later split root', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
+  }
+  const preparedCells = [];
+  for (const populationId of POPULATIONS) {
+    for (const matchMode of MODES) {
+      const key = populationId + '::' + matchMode;
+      const scenarios = bundle.cellScenarios[key];
+      if (!Array.isArray(scenarios) || scenarios.length !== 12
+          || scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
+            || scenario.rootClusterManifestSha256 !== bundle.rootClusterManifest.sha256)) {
+        fail('R557 cell scenario list is not exactly training-only and bound to the training manifest', 'STAGE_D_TRAINING_CELL_ROOT_MISMATCH');
+      }
+      const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
+        unresolvedAvailabilityPolicy: 'exclude_skill'
+      });
+      const manifestsByScenarioId = new Map();
+      const scenarioBindingsByScenarioId = new Map();
+      const rootDecisionReceipts = [];
+      const actionOracleScenarios = [];
+      for (const scenario of scenarios) {
+        const manifests = buildLoadoutManifests(api, offlineProvider, scenario);
+        manifestsByScenarioId.set(scenario.scenarioId, manifests);
+        const scenarioBinding = makeScenarioBinding(Stack, scenario, matchMode, manifests);
+        scenarioBindingsByScenarioId.set(scenario.scenarioId, scenarioBinding);
+        // The setup receipt is a root-level diagnostic from the original R501
+        // provider. R273 decisions below use R550's R511+R514 -> R173 bridge.
+        const rawLegalActionsProvider = createCellLegalProvider(api, offlineProvider, matchMode, manifestsByScenarioId);
+        const rootReceipt = offlineProvider.decisionRootReceiptFactory({
+          legalActionsProvider: rawLegalActionsProvider,
+          roster: scenario.initialState,
+          mode: matchMode,
+          sideOrder: scenarioBinding.sideOrder,
+          actorId: scenario.initialActorId,
+          phase: 'root_before_action',
+          scenarioId: scenario.scenarioId,
+          initialStateCluster: scenario.initialStateCluster,
+          seed: scenario.randomSeed,
+          offlineActorLoadoutManifests: manifests,
+          initialCycleEligibleActorIds: scenarioBinding.initialCycleEligibleActorIds
+        });
+        rootDecisionReceipts.push({
+          scenarioId: scenario.scenarioId,
+          seed: scenario.randomSeed,
+          initialStateCluster: scenario.initialStateCluster,
+          receipt: rootReceipt
+        });
+        const branches = RootSource.createDeterministicNoLuckBranchesR557(scenario, 2);
+        for (const branchScenario of branches) {
+          // R510 manifests and R550 scheduler bindings are scoped to the exact
+          // no-luck branch identity; no base-root aliasing is permitted.
+          const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario);
+          manifestsByScenarioId.set(branchScenario.scenarioId, branchManifests);
+          scenarioBindingsByScenarioId.set(
+            branchScenario.scenarioId,
+            makeScenarioBinding(Stack, branchScenario, matchMode, branchManifests)
+          );
+          actionOracleScenarios.push(branchScenario);
+        }
+      }
+      const legalActionsProvider = Stack.R550.createR173LegalActionsProvider({
+        runtimeApi: api,
+        offlineProvider,
+        scenarioBindings: scenarioBindingsByScenarioId
+      });
+      preparedCells.push({
+        key,
+        populationId,
+        matchMode,
+        contract: contracts.find(row => row.contract.populationId === populationId && row.contract.matchMode === matchMode),
+        policies: policyByCell.get(key),
+        offlineProvider,
+        legalActionsProvider,
+        scenarios,
+        actionOracleScenarios,
+        rootDecisionReceipts,
+        scenarioBindingsByScenarioId,
+        actorLoadoutManifestsByScenarioId: manifestsByScenarioId
+      });
+    }
+  }
+  return {
+    runScope: TRAINING_SPLIT,
+    seedManifestSha256: bundle.seedManifestSha256,
+    rootClusterManifest: bundle.rootClusterManifest,
+    sourceRootRegistry: bundle.sourceRootRegistry,
+    sourceRootReceiptRegistrySha256: bundle.sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistry: bundle.populationRootReceiptRegistry,
+    populationRootReceiptRegistrySha256: bundle.populationRootReceiptRegistrySha256,
+    trainingSeeds: trainingSeeds.map(row => ({ seedId: row.seedId, seed: row.seed })),
+    preparedCells,
+    summary: bundle.summary
+  };
+}
+/** Production preparation is always behind the independently approved #488 lock. */
+async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+  await validateTrainingRunLock(api, lockPath);
+  return prepareTrainingRunInputsInternal(api);
+}
+
+/**
+ * The bounded one-cell integration test may exercise only R557 training roots
+ * in pull-request CI. This path is not exported as a production execution
+ * command, cannot run on workflow_dispatch/main, and never persists artifacts.
+ */
+function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) {
+  if (process.env.GITHUB_ACTIONS !== 'true'
+      || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+    fail('test-only R557 root preparation is restricted to pull-request CI',
+      'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
+  }
+  return prepareTrainingRunInputsInternal(api);
+}
+
+function runPreparedCell(api, cell, options) {
+  const Stack = trainingModules();
+  const Learning = Stack.Learning;
+  const SelfPlay = Stack.SelfPlay;
+  const featureProvider = SelfPlay.resolveRegisteredRolloutFeatureProvider(WPR_FEATURE_PROVIDER_ID);
+  if (!featureProvider) fail('Registered WPR public-state feature provider is unavailable', 'STAGE_D_WPR_FEATURE_PROVIDER_MISSING');
+  const featureIdentity = {
+    schema: featureProvider.schema,
+    id: featureProvider.id,
+    version: featureProvider.version,
+    configSha256: featureProvider.configSha256,
+    sourceSha256: featureProvider.sourceSha256
+  };
+  const tournament = SelfPlay.runSelfPlayTournament({
+    scenarios: cell.scenarios,
+    policies: { A: cell.policies.policyA, B: cell.policies.policyB },
+    legalActionsProvider: cell.legalActionsProvider,
+    legalActionProviderId: cell.offlineProvider.providerId,
+    legalActionProviderConfigHash: cell.offlineProvider.providerConfigSha256,
+    rolloutFeatureProvider: featureProvider.provider,
+    rolloutFeatureProviderIdentity: featureIdentity,
+    maxPlies: options.maxPlies,
+    maxPairs: Number.isSafeInteger(options.maxPairs) ? options.maxPairs : 12
+  });
+  const wpr = {};
+  for (const [policyKey, rows] of Object.entries(tournament.rolloutsByPolicy || {})) {
+    const first = rows[0];
+    try {
+      const model = Learning.trainWpr({
+        rollouts: rows,
+        featureNames: featureProvider.featureNames,
+        policyVersion: first.policyVersion,
+        policyId: first.policyId,
+        policyConfigSha256: first.policyConfigSha256
+      });
+      wpr[policyKey] = {
+        disposition: 'trained_development_only_uncalibrated',
+        metricsScope: 'training_partition_in_sample_fit_summary_only',
+        model,
+        // R369's evaluateWpr() is a held-out evaluator and correctly rejects
+        // any root cluster used to fit this model. Do not call it on the same
+        // rows or discard a successful training artifact as "leakage".
+        metrics: { status: 'NOT_RUN_TRAINING_ONLY',
+          reason: 'No disjoint evaluation partition is authorized at the initial training stage.' },
+        denominators: {
+          rolloutCount: rows.length,
+          decisiveRolloutCount: rows.filter(row => row.outcome !== 'draw').length,
+          drawRolloutCount: rows.filter(row => row.outcome === 'draw').length,
+          trainingRootCount: new Set(rows.map(row => row.initialStateCluster)).size,
+          outcomeCounts: rows.reduce((counts, row) => {
+            if (row.outcome === 'ally') counts.policySideWins += 1;
+            else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+            else if (row.outcome === 'draw') counts.draws += 1;
+            return counts;
+          }, { policySideWins: 0, opponentSideWins: 0, draws: 0 })
+        },
+        rollouts: rows
+      };
+    } catch (error) {
+      wpr[policyKey] = {
+        disposition: 'NOT_QUALIFIED',
+        blocker: errorReceipt(error),
+        rolloutCount: rows.length,
+        decisiveCount: rows.filter(row => row.outcome !== 'draw').length,
+        rootClusterCount: new Set(rows.map(row => row.initialStateCluster)).size
+      };
+    }
+  }
+  const rolloutSummary = Object.fromEntries(Object.entries(tournament.rolloutsByPolicy || {}).map(([policyKey, rows]) => [
+    policyKey,
+    {
+      rolloutCount: rows.length,
+      decisiveRolloutCount: rows.filter(row => row.outcome !== 'draw').length,
+      drawRolloutCount: rows.filter(row => row.outcome === 'draw').length,
+      trainingRootCount: new Set(rows.map(row => row.initialStateCluster)).size,
+      outcomeCounts: rows.reduce((counts, row) => {
+        if (row.outcome === 'ally') counts.policySideWins += 1;
+        else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+        else if (row.outcome === 'draw') counts.draws += 1;
+        return counts;
+      }, { policySideWins: 0, opponentSideWins: 0, draws: 0 })
+    }
+  ]));
+  const actionOracleEligibleScenarios = cell.actionOracleScenarios.filter(branchScenario => {
+    const rootActor = branchScenario.initialState.find(unit =>
+      String(unit.id) === String(branchScenario.initialActorId));
+    return rootActor?.side === 'ally';
+  });
+  const actionOracle = { disposition: 'NOT_RUN', eligibleRootCount: 0, rowCount: 0 };
+  let actionRows = [];
+  let actionModel = null;
+  const featureNames = options.actionFeatureNames;
+  const rootCount = new Set(actionOracleEligibleScenarios.map(scenario => scenario.initialStateCluster)).size;
+  actionOracle.eligibleRootCount = rootCount;
+  if (rootCount >= 5) {
+    try {
+      const generated = SelfPlay.generateActionValueRows({
+        scenarios: actionOracleEligibleScenarios,
+        legalActionsProvider: cell.legalActionsProvider,
+        legalActionProviderId: cell.offlineProvider.providerId,
+        legalActionProviderConfigHash: cell.offlineProvider.providerConfigSha256,
+        opponentPolicy: makeActionOracleOpponentPolicy(cell.policies.policyB),
+        opponentPolicyId: cell.policies.policyB.id,
+        opponentPolicyVersion: cell.policies.policyB.version,
+        opponentPolicyConfigHash: cell.policies.policyB.configSha256,
+        continuationPolicy: 'actor_observable_policy',
+        actorObservablePolicy: makeActorObservableSelectionCallback(cell.policies.policyA),
+        actorObservablePolicyId: cell.policies.policyA.id,
+        actorObservablePolicyVersion: cell.policies.policyA.version,
+        actorObservablePolicyConfigHash: cell.policies.policyA.configSha256,
+        actionFeatureProvider: (observation, candidate) =>
+          buildActionFeatures(observation, candidate, cell.matchMode, featureNames, options.skillNames),
+        perspectiveSide: 'ally',
+        maxPlies: Math.min(options.maxPlies, 120),
+        searchPlies: 4,
+        nodeBudget: 1500,
+        maxCandidates: 128
+      });
+      actionRows = generated.rows;
+      actionOracle.rowCount = generated.rows.length;
+      actionOracle.blockedRootCount = generated.blocked.length;
+      actionOracle.disposition = generated.blocked.length === 0 && generated.rows.length > 0
+        ? 'generated_known_subset_diagnostic_rows' : 'generated_with_blocked_roots';
+      actionOracle.candidateCoverage = {
+        generatedRows: generated.rows.length,
+        completeCatalogRows: generated.rows.filter(row => row.candidateSetComplete === true).length,
+        knownSubsetRows: generated.rows.filter(row => row.candidateSetComplete !== true).length,
+        qualificationEligibleRows: generated.rows.filter(row => row.globalOptimalActionLabelEligible === true).length
+      };
+      actionOracle.generation = {
+        metadata: generated.metadata,
+        blocked: generated.blocked.map(row => ({
+          scenarioId: row.scenarioId ?? null,
+          initialStateCluster: row.initialStateCluster ?? null,
+          stateHash: row.stateHash ?? null,
+          code: safeCode(row, 'ACTION_ORACLE_BLOCKED'),
+          message: String(row.message || '').slice(0, 400),
+          terminalUtilityAudit: row.terminalUtilityAudit ? {
+            expectedComparisonCount: row.terminalUtilityAudit.expectedComparisonCount,
+            comparisonsAttempted: row.terminalUtilityAudit.comparisonsAttempted,
+            matchedCount: row.terminalUtilityAudit.matchedCount,
+            rejectedCount: row.terminalUtilityAudit.rejectedCount,
+            unresolvedCount: row.terminalUtilityAudit.unresolvedCount,
+            disposition: row.terminalUtilityAudit.disposition,
+            primaryEvaluator: row.terminalUtilityAudit.primaryEvaluator?.id ?? null,
+            independentEvaluator: row.terminalUtilityAudit.independentEvaluator?.id ?? null
+          } : null
+        })),
+        terminalUtilityRunAudit: generated.terminalUtilityRunAudit
+      };
+      if (generated.rows.length > 0) {
+        try {
+          actionModel = Learning.trainActionValueModel({
+            rows: generated.rows,
+            featureNames,
+            policyVersion: cell.policies.policyA.version,
+            continuationPolicyId: cell.policies.policyA.id,
+            continuationPolicyConfigSha256: cell.policies.policyA.configSha256,
+            candidateSetMode: 'known_subset_diagnostic'
+          });
+          actionOracle.modelDisposition = 'trained_known_subset_diagnostic_only';
+          actionOracle.candidateSetQualificationEligible = actionModel.candidateSetQualificationEligible;
+        } catch (error) {
+          actionOracle.modelDisposition = 'NOT_QUALIFIED';
+          actionOracle.modelBlocker = errorReceipt(error);
+        }
+      } else {
+        actionOracle.modelDisposition = 'NOT_RUN';
+      }
+    } catch (error) {
+      actionOracle.disposition = 'NOT_RUN';
+      actionOracle.blocker = errorReceipt(error);
+    }
+  } else {
+    actionOracle.blocker = { code: 'ACTION_VALUE_REQUIRES_FIVE_INDEPENDENT_TRAINING_ROOTS', disposition: 'not_run' };
+  }
+  const pairResults = tournament.pairs.map(row => ({
+    pair: row.pair,
+    results: row.results,
+    games: row.games
+  }));
+  return {
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    populationContract: cell.contract,
+    legalActionProvider: {
+      id: cell.offlineProvider.providerId,
+      configSha256: cell.offlineProvider.providerConfigSha256,
+      evidenceScope: cell.offlineProvider.inventoryEvidenceScope,
+      actorLoadoutAuthenticated: false,
+      tier0Eligible: false
+    },
+    policyIdentities: {
+      policyA: policyIdentity(cell.policies.policyA),
+      policyB: policyIdentity(cell.policies.policyB),
+      teammatePolicy: cell.policies.teammatePolicy ? policyIdentity(cell.policies.teammatePolicy) : null
+    },
+    sourceRootCount: cell.scenarios.length,
+    rootDecisionReceipts: cell.rootDecisionReceipts,
+    tournament: {
+      metadata: tournament.metadata,
+      scheduledPairCount: cell.scenarios.length,
+      completedPairCount: pairResults.length,
+      blockedPairCount: tournament.blockedMatches.length,
+      pairResults,
+      blockedMatches: tournament.blockedMatches.map(row => ({
+        scenarioId: row.scenarioId,
+        initialStateCluster: row.initialStateCluster,
+        code: safeCode(row, 'SELFPLAY_BLOCKED'),
+        message: String(row.message || '').slice(0, 400)
+      })),
+      terminalOutcomeCounts: pairResults.reduce((counts, row) => {
+        for (const result of row.results || []) {
+          if (result.winner === 'A') counts.policyAWins += 1;
+          else if (result.winner === 'B') counts.policyBWins += 1;
+          else if (result.winner === 'draw') counts.draws += 1;
+          else counts.unclassified += 1;
+        }
+        return counts;
+      }, { policyAWins: 0, policyBWins: 0, draws: 0, unclassified: 0 }),
+      elo: tournament.elo
+    },
+    rolloutSummary,
+    wpr,
+    actionOracle: {
+      ...actionOracle,
+      model: actionModel,
+      rows: actionRows
+    }
+  };
+}
+function parseArgs(argv) {
+  const options = { output: null, writeLock: null, checkLock: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--check-lock') {
+      options.checkLock = true;
+    } else if (arg === '--write-lock') {
+      options.writeLock = argv[++index];
+      if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
+    } else if (arg === '--output') {
+      options.output = argv[++index];
+      if (!options.output) fail('--output requires a path', 'STAGE_D_ARGUMENT_INVALID');
+    } else {
+      fail('unsupported command-line option: ' + arg, 'STAGE_D_ARGUMENT_INVALID');
+    }
+  }
+  return options;
+}
+async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
+  // The frozen identity is checked before any R557 root or R273 match is created.
+  // Execution budgets come only from the approved lock; CLI overrides are not accepted.
+  const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
+  const options = {
+    maxPlies: trainingLock.budgets.selfPlay.maxPlies,
+    maxPairs: trainingLock.budgets.selfPlay.maxPairs,
+    actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
+    actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
+    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
+    actionFeatureNames: null,
+    skillNames: null
+  };
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const skillNames = Object.keys(skillBook.skills || {}).sort();
+  const featureNames = createFeatureSchema(skillNames);
+  if (new Set(featureNames).size !== featureNames.length) {
+    fail('Actor-observable action feature names must be unique after canonical skill slugging', 'STAGE_D_FEATURE_NAME_COLLISION');
+  }
+  options.actionFeatureNames = featureNames;
+  options.skillNames = skillNames;
+  const prepared = prepareTrainingRunInputsInternal(api);
+  const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
+  const receiptCore = {
+    schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
+    trainingLockSha256: trainingLock.lockSha256,
+    trainingLockIdentitySha256: trainingLock.identitySha256,
+    trainingLockApproval: structuredClone(trainingLock.approval),
+    createdAt: new Date().toISOString(),
+    runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
+    sourceCommit: process.env.GITHUB_SHA || null,
+    runScope: 'r557_v3_training_partition_only',
+    evidenceClassification: 'engine_simulator_self_play_development',
+    qualificationEligible: false,
+    finalTestAccessed: false,
+    calibrationAccessed: false,
+    modelSelectionAccessed: false,
+    actionSubmissionEnabled: false,
+    productionActivationEnabled: false,
+    source: {
+      seedManifestSha256: prepared.seedManifestSha256,
+      rootClusterManifest: prepared.rootClusterManifest,
+      sourceRootRegistrySha256: prepared.sourceRootReceiptRegistrySha256,
+      populationRootReceiptRegistrySha256: prepared.populationRootReceiptRegistrySha256,
+      rootCount: prepared.trainingSeeds.length,
+      trainingSeeds: prepared.trainingSeeds,
+      simulatorVersion: trainingModules().Counterfactual.SIMULATION_VERSION,
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION
+    },
+    providers: {
+      legalActionProvider: {
+        ids: [...new Set(cells.map(cell => cell.legalActionProvider.id))].sort(),
+        configSha256s: [...new Set(cells.map(cell => cell.legalActionProvider.configSha256))].sort(),
+        evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+        actorLoadoutAuthenticated: false,
+        tier0Eligible: false
+      },
+      rolloutFeatureProvider: WPR_FEATURE_PROVIDER_ID,
+      actionFeatureProvider: {
+        schema: ACTION_FEATURE_SCHEMA,
+        featureNames,
+        featureNamesSha256: LearningDigest(trainingModules(), featureNames),
+        sourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
+        informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
+      }
+    },
+    cells
+  };
+  const receipt = { ...receiptCore, receiptSha256: digest(receiptCore) };
+  if (rawOptions.output) {
+    const output = path.resolve(ROOT, rawOptions.output);
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    fs.writeFileSync(output, JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
+  }
+  return receipt;
+}
+function LearningDigest(Stack, value) {
+  return Stack.Learning.digest(value);
+}
+async function main(argv = process.argv.slice(2)) {
+  const options = parseArgs(argv);
+  if (options.checkLock) {
+    const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
+    process.stdout.write(JSON.stringify({
+      status: lock.status,
+      schema: lock.schema,
+      lockSha256: lock.lockSha256,
+      frozenScope: lock.frozenScope
+    }, null, 2) + '\n');
+    return 0;
+  }
+  if (options.writeLock) {
+    const lock = createTrainingRunLock(require(BUNDLE_PATH));
+    const output = path.resolve(ROOT, options.writeLock);
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    fs.writeFileSync(output, JSON.stringify(lock, null, 2) + '\n', { mode: 0o600 });
+    process.stdout.write(JSON.stringify({ status: lock.status, schema: lock.schema, lockSha256: lock.lockSha256, output: options.writeLock }) + '\n');
+    return 0;
+  }
+  const receipt = await runTrainingRun(require(BUNDLE_PATH), options);
+  const counts = {
+    cells: receipt.cells.length,
+    trainingRoots: receipt.source.rootCount,
+    selfPlayPairs: receipt.cells.reduce((sum, cell) => sum + cell.tournament.pairResults.length, 0),
+    blockedPairs: receipt.cells.reduce((sum, cell) => sum + cell.tournament.blockedMatches.length, 0),
+    trainedWprModels: receipt.cells.reduce((sum, cell) =>
+      sum + Object.values(cell.wpr).filter(row => row.disposition === 'trained_development_only_uncalibrated').length, 0),
+    trainedActionModels: receipt.cells.filter(cell => cell.actionOracle.modelDisposition === 'trained_known_subset_diagnostic_only').length
+  };
+  process.stdout.write(JSON.stringify({
+    schema: receipt.schema,
+    receiptSha256: receipt.receiptSha256,
+    counts,
+    output: parseArgs(argv).output || 'stdout_only'
+  }, null, 2) + '\n');
+  return 0;
+}
+if (require.main === module) {
+  main().then(code => {
+    process.exitCode = code;
+  }).catch(error => {
+    process.stderr.write(JSON.stringify({
+      code: safeCode(error),
+      message: String(error?.message || error).slice(0, 500)
+    }) + '\n');
+    process.exitCode = 1;
+  });
+}
+module.exports = Object.freeze({
+  ACTION_FEATURE_SCHEMA,
+  createFeatureSchema,
+  buildActionFeatures,
+  makeActorObservableSelectionCallback,
+  makeActionOracleOpponentPolicy,
+  createTrainingRunLock,
+  isIndependentTrainingLockReviewer,
+  verifyTrainingRunApprovalEvidence,
+  validateTrainingRunLock,
+  prepareTrainingRunInputs,
+  prepareTrainingRunInputsForIntegrationTest,
+  runPreparedCell,
+  runTrainingRun,
+  parseArgs
+});

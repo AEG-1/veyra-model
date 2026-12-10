@@ -123,6 +123,71 @@ function makeCatalogInventoryExclusion(name, disposition) {
   };
 }
 
+function adaptR501ActionForR173(action, {
+  hashJson,
+  decisionStateSha256,
+  scenarioId,
+  initialStateCluster,
+  seed,
+  mode,
+  actorId
+} = {}) {
+  if (typeof hashJson !== 'function') {
+    fail('R173 hashJson dependency is required for stable action IDs', 'R550_ACTION_HASHER_MISSING');
+  }
+  if (!isRecord(action) || !isRecord(action.skill)) {
+    fail('R501 candidate must include its canonical skill descriptor', 'R550_ACTION_SKILL_DESCRIPTOR_MISSING');
+  }
+  const skillName = actionSkillName(action);
+  const skillCost = action.skill.cost;
+  if (!Number.isSafeInteger(skillCost) || skillCost < 0) {
+    fail('R501 candidate must expose the canonical nonnegative skill token cost',
+      'R550_ACTION_SKILL_COST_MISSING');
+  }
+  const candidate = structuredClone(action);
+  if (skillCost === 0) {
+    if (candidate.tokenTransition != null
+        && (!isRecord(candidate.tokenTransition) || candidate.tokenTransition.cost !== 0)) {
+      fail('zero-cost canonical skill has a contradictory R501 token ledger',
+        'R550_ACTION_TOKEN_LEDGER_MISMATCH');
+    }
+    delete candidate.tokenTransition;
+    delete candidate.tokenTransitionEvidence;
+  }
+  const executionIdentity = structuredClone(candidate);
+  delete executionIdentity.actionId;
+  delete executionIdentity.legalityEvidence;
+  delete executionIdentity.tokenTransitionEvidence;
+  executionIdentity.skill = skillName;
+  const actionId = 'r550:' + hashJson({
+    decisionStateSha256,
+    rootIdentity: { scenarioId, initialStateCluster, seed, mode, actorId },
+    executionIdentity
+  });
+  const projected = { ...candidate, actionId };
+  if (skillCost > 0) {
+    if (!isRecord(candidate.tokenTransition) || candidate.tokenTransition.cost !== skillCost) {
+      fail('positive-cost R501 action must preserve its exact token-transition ledger',
+        'R550_ACTION_TOKEN_LEDGER_MISSING');
+    }
+    const evidence = candidate.legalityEvidence?.tokenTransition;
+    if (typeof evidence !== 'string' || !evidence.trim()) {
+      fail('positive-cost R501 action is missing its validated token-transition evidence',
+        'R550_ACTION_TOKEN_EVIDENCE_MISSING');
+    }
+    projected.tokenTransitionEvidence = evidence;
+  }
+  if (candidate.resourceTransition != null) {
+    const evidence = candidate.legalityEvidence?.resourceTransition;
+    if (typeof evidence !== 'string' || !evidence.trim()) {
+      fail('R501 action with a resource ledger is missing its validated resource-transition evidence',
+        'R550_ACTION_RESOURCE_EVIDENCE_MISSING');
+    }
+    projected.resourceTransitionEvidence = evidence;
+  }
+  return projected;
+}
+
 function createR173LegalActionSetFromR514({
   runtimeApi,
   roster,
@@ -133,7 +198,8 @@ function createR173LegalActionSetFromR514({
   seed,
   receipt,
   audit,
-  offlineActorLoadoutManifests
+  offlineActorLoadoutManifests,
+  schedulerBoundary = null
 } = {}) {
   const runner = runtimeApi?.strategicCounterfactualRunnerResearch173;
   if (!runner || typeof runner.hashJson !== 'function'
@@ -422,8 +488,24 @@ function createR173LegalActionSetFromR514({
       ? 'known_candidates_with_unresolved_skill_and_native_action_exclusions'
       : unresolvedSkills.length ? 'known_candidates_with_unresolved_skill_exclusions'
         : 'known_candidates_with_unresolved_native_action_exclusions';
-  const candidateActions = receipt.legalActions.filter(action => promotedNames.has(actionSkillName(action)))
-    .map(action => structuredClone(action));
+  // Adapt each signed R501 candidate to R173's canonical action envelope.
+  // This helper enforces the class-catalog token cost before constructing the
+  // selector-visible object; evidence-only text never changes action identity.
+  const candidateActions = receipt.legalActions
+    .filter(action => promotedNames.has(actionSkillName(action)))
+    .map(action => adaptR501ActionForR173(action, {
+      hashJson: runner.hashJson,
+      decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+      scenarioId: receipt.rootIdentity.scenarioId,
+      initialStateCluster: receipt.rootIdentity.initialStateCluster,
+      seed: receipt.rootIdentity.seed,
+      mode: receipt.rootIdentity.mode,
+      actorId: actorKey
+    }));
+  const actionIds = candidateActions.map(action => action.actionId);
+  if (new Set(actionIds).size !== actionIds.length) {
+    fail('R550 generated duplicate decision-bound action IDs', 'R550_ACTION_ID_COLLISION');
+  }
   if (!candidateActions.length) {
     fail('no independently exact supported candidate remains for this actor decision',
       'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');
@@ -451,6 +533,7 @@ function createR173LegalActionSetFromR514({
     rootReceiptSha256: receiptSha256,
     independentAuditSha256: auditSha256,
     rootIdentity: structuredClone(receipt.rootIdentity),
+    schedulerBoundary: schedulerBoundary == null ? null : structuredClone(schedulerBoundary),
     actorLoadoutAuthenticated: false,
     backendLegalityAuthenticated: false,
     tier0Eligible: false,
@@ -520,19 +603,52 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
         || !['string', 'number'].includes(typeof binding.seed)
         || !Array.isArray(binding.sideOrder) || !Array.isArray(binding.initialCycleEligibleActorIds)
         || !Array.isArray(binding.offlineActorLoadoutManifests)) {
-      fail('scenario binding must provide mode, cluster, seed, side order, cycle snapshot and every actor manifest');
+      fail('scenario binding must provide mode, cluster, seed, side order, root cycle snapshot and every actor manifest');
     }
+    if (!Array.isArray(roster)) fail('current decision roster is required');
+    const currentActorId = String(actorId);
+    const decisionCycleEligibleActorIds = roster.filter(unit => unit
+      && unit.slotVacant !== true && unit.alive === true
+      && typeof unit.hp === 'number' && Number.isFinite(unit.hp) && unit.hp > 0)
+      .map(unit => String(unit.id));
+    if (!decisionCycleEligibleActorIds.includes(currentActorId)) {
+      fail('current Engine decision actor is not in the live roster cycle snapshot',
+        'R550_DECISION_ACTOR_OUTSIDE_CYCLE_SNAPSHOT');
+    }
+    const sourcePhase = requireText(context.phase, 'context.phase');
+    const ply = Number.isSafeInteger(context.ply) ? context.ply : null;
+    const branchId = typeof context.branchId === 'string' && context.branchId.trim()
+      ? context.branchId.trim() : null;
+    const decisionPhase = branchId == null
+      ? sourcePhase
+      : sourcePhase + ':branch:' + branchId + (ply == null ? '' : ':ply:' + ply);
+    const schedulerBoundary = {
+      schema: 'veyra.r550.r273_decision_root_scheduler_boundary.v1',
+      sourcePhase,
+      branchId,
+      ply,
+      rootCycleEligibleActorIds: binding.initialCycleEligibleActorIds.slice(),
+      decisionCycleEligibleActorIds: decisionCycleEligibleActorIds.slice(),
+      cycleSnapshotSource: 'explicit_living_occupied_actor_projection_of_exact_R273_decision_roster',
+      receiptSchedulerMode: 'per_decision_cycle_frozen_root_reinitialization',
+      matchSchedulerCursorConsumed: false,
+      matchSchedulerCursorParityEstablished: false,
+      qualificationEligible: false
+    };
     const receipt = offlineProvider.decisionRootReceiptFactory({
       roster,
       mode: binding.mode,
       sideOrder: binding.sideOrder,
-      actorId: String(actorId),
-      phase: requireText(context.phase, 'context.phase'),
+      actorId: currentActorId,
+      phase: decisionPhase,
       scenarioId,
       initialStateCluster: binding.initialStateCluster,
       seed: binding.seed,
       offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests,
-      initialCycleEligibleActorIds: binding.initialCycleEligibleActorIds,
+      // R511 binds this isolated decision root. It is intentionally not
+      // represented as the R273 match's cursor state; the latter is not
+      // exposed by this simulator callback contract.
+      initialCycleEligibleActorIds: decisionCycleEligibleActorIds,
       ...(binding.positionField ? { positionField: binding.positionField } : {})
     });
     const audit = offlineProvider.legalSiblingAuditFactory({
@@ -540,14 +656,16 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
       offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests
     });
     return createR173LegalActionSetFromR514({
-      runtimeApi, roster, actorId, mode: binding.mode,
+      runtimeApi, roster, actorId: currentActorId, mode: binding.mode,
       scenarioId, initialStateCluster: binding.initialStateCluster, seed: binding.seed,
-      receipt, audit, offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests
+      receipt, audit, offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests,
+      schedulerBoundary
     });
   };
 }
 
 module.exports = Object.freeze({
+  adaptR501ActionForR173,
   createR173LegalActionSetFromR514,
   createR173LegalActionsProvider,
   hashOfflineSelfPlayValueR500
