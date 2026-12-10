@@ -1,0 +1,191 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const {
+  createR173LegalActionsProvider,
+  createR173LegalActionSetFromR514
+} = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
+
+const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const runner = api.strategicCounterfactualRunnerResearch173;
+assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
+assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
+assert.equal(typeof runner.hashJson, 'function');
+
+function makeRoot({ scenarioId, cluster, seed, allySkills }) {
+  const roster = [
+    {
+      id: 'ally-paladin', side: 'ally', class: 'Paladin', position: 1,
+      alive: true, hp: 100, maxHP: 100, shield: 0,
+      tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+      resource: 0, resourceMax: 100, stunTurns: 0
+    },
+    {
+      id: 'enemy-paladin', side: 'enemy', class: 'Paladin', position: 1,
+      alive: true, hp: 100, maxHP: 100, shield: 0,
+      tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+      resource: 0, resourceMax: 100, stunTurns: 0
+    }
+  ];
+  const identity = { scenarioId, initialStateCluster: cluster, seed };
+  const manifests = [
+    offlineProvider.actorLoadoutManifestFactory({
+      actorId: 'ally-paladin', className: 'Paladin', side: 'ally', mode: '1v1',
+      ...identity, skillNames: allySkills,
+      assumption: 'Tier 1 synthetic R550 actor manifest; not an authenticated live loadout'
+    }),
+    offlineProvider.actorLoadoutManifestFactory({
+      actorId: 'enemy-paladin', className: 'Paladin', side: 'enemy', mode: '1v1',
+      ...identity, skillNames: ['Judgment Bash'],
+      assumption: 'Tier 1 synthetic R550 opponent manifest; not an authenticated live loadout'
+    })
+  ];
+  const binding = {
+    scenarioId, initialStateCluster: cluster, seed, mode: '1v1',
+    sideOrder: ['ally', 'enemy'],
+    initialCycleEligibleActorIds: ['ally-paladin', 'enemy-paladin'],
+    offlineActorLoadoutManifests: manifests
+  };
+  return { roster, manifests, binding };
+}
+
+function makeProvider(root) {
+  return createR173LegalActionsProvider({
+    runtimeApi: api,
+    offlineProvider,
+    scenarioBindings: { [root.binding.scenarioId]: root.binding }
+  });
+}
+
+const completeRoot = makeRoot({
+  scenarioId: 'r550-complete-domain',
+  cluster: 'r550-complete-domain-cluster',
+  seed: 55001,
+  allySkills: ['Judgment Bash']
+});
+const completeProvider = makeProvider(completeRoot);
+const complete = completeProvider(completeRoot.roster, 'ally-paladin', {
+  scenarioId: completeRoot.binding.scenarioId,
+  phase: 'counterfactual_root_preflight'
+});
+assert.equal(complete.complete, true);
+assert.ok(complete.evidence.includes('R511/R514'));
+assert.deepEqual(complete.coverage.skillNames, ['Judgment Bash']);
+assert.equal(complete.coverage.actionSetCompleteness, 'complete');
+assert.equal(complete.coverage.unresolvedSkills.length, 0);
+assert.equal(complete.coverage.unresolvedNativeActions.length, 0);
+assert.equal(complete.actions.length, 1);
+assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
+assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
+assert.deepEqual(complete.coverage.excludedUnits.map(row => row.unitId), ['ally-paladin']);
+assert.equal(complete.coverage.trainingEligible, false);
+assert.equal(complete.coverage.winProbabilityEligible, false);
+assert.equal(complete.coverage.candidateAudit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(complete.coverage.candidateAudit.actorLoadoutAuthenticated, false);
+assert.equal(complete.coverage.candidateAudit.backendLegalityAuthenticated, false);
+assert.equal(complete.coverage.candidateAudit.allLegalSiblingsProven, false);
+assert.equal(complete.coverage.candidateAudit.candidateActionCount, 1);
+assert.match(complete.coverage.candidateAudit.rootReceiptSha256, /^[a-f0-9]{64}$/);
+assert.match(complete.coverage.candidateAudit.independentAuditSha256, /^[a-f0-9]{64}$/);
+
+// The reference-kit Slash entry is in the declared actor manifest, but its
+// resource/mode pairing is not independently established. Keep the exact
+// Judgment Bash sibling and expose Slash as unresolved, never as complete.
+const partialRoot = makeRoot({
+  scenarioId: 'r550-partial-domain',
+  cluster: 'r550-partial-domain-cluster',
+  seed: 55002,
+  allySkills: ['Judgment Bash', 'Slash']
+});
+const partialProvider = makeProvider(partialRoot);
+const partial = partialProvider(partialRoot.roster, 'ally-paladin', {
+  scenarioId: partialRoot.binding.scenarioId,
+  phase: 'counterfactual_root_preflight'
+});
+assert.equal(partial.complete, true);
+assert.deepEqual(partial.coverage.skillNames, ['Judgment Bash']);
+assert.equal(partial.coverage.actionSetCompleteness, 'known_candidates_with_unresolved_skill_exclusions');
+assert.deepEqual(partial.coverage.unresolvedSkills.map(row => row.skillName), ['Slash']);
+assert.equal(partial.coverage.unresolvedSkills[0].reasonCode, 'target_set_input_unknown');
+assert.equal(partial.coverage.unresolvedSkills[0].targetSetProbe, true);
+assert.equal(partial.coverage.unresolvedSkills[0].targetCandidateCountKnown, false);
+assert.deepEqual(
+  partial.coverage.excludedSkills.find(row => row.skillName === 'Slash').unresolvedInputs,
+  ['independentSiblingAudit']
+);
+assert.equal(partial.coverage.excludedSkills.every(row =>
+  typeof row.reason === 'string' && row.reason.length > 0
+  && typeof row.evidence === 'string' && row.evidence.length > 0), true);
+assert.equal(partial.actions.length, 1);
+assert.equal(partial.actions.some(row => row.skill.name === 'Slash'), false);
+assert.equal(partial.coverage.trainingEligible, false);
+assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
+
+// Missing-sibling canary: even after the receipt is re-addressed, R514 detects
+// the omission and the bridge rejects the root rather than emitting a partial set.
+const rawReceipt = offlineProvider.decisionRootReceiptFactory({
+  roster: completeRoot.roster,
+  mode: '1v1',
+  sideOrder: completeRoot.binding.sideOrder,
+  actorId: 'ally-paladin',
+  phase: 'counterfactual_root_preflight',
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  offlineActorLoadoutManifests: completeRoot.manifests,
+  initialCycleEligibleActorIds: completeRoot.binding.initialCycleEligibleActorIds
+});
+const missingReceipt = structuredClone(rawReceipt);
+missingReceipt.legalActions = [];
+delete missingReceipt.receiptSha256;
+missingReceipt.receiptSha256 = runner.hashJson(missingReceipt);
+const missingAudit = offlineProvider.legalSiblingAuditFactory({
+  receipt: missingReceipt,
+  roster: completeRoot.roster,
+  mode: '1v1',
+  offlineActorLoadoutManifests: completeRoot.manifests
+});
+assert.equal(missingAudit.summary.missingCandidateCount, 1);
+assert.throws(() => createR173LegalActionSetFromR514({
+  runtimeApi: api,
+  roster: completeRoot.roster,
+  actorId: 'ally-paladin',
+  mode: '1v1',
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  receipt: missingReceipt,
+  audit: missingAudit,
+  offlineActorLoadoutManifests: completeRoot.manifests
+}), error => error?.code === 'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');
+
+const wrongDigest = structuredClone(rawReceipt);
+wrongDigest.receiptSha256 = '0'.repeat(64);
+const validAudit = offlineProvider.legalSiblingAuditFactory({
+  receipt: rawReceipt,
+  roster: completeRoot.roster,
+  mode: '1v1',
+  offlineActorLoadoutManifests: completeRoot.manifests
+});
+assert.throws(() => createR173LegalActionSetFromR514({
+  runtimeApi: api,
+  roster: completeRoot.roster,
+  actorId: 'ally-paladin',
+  mode: '1v1',
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  receipt: wrongDigest,
+  audit: validAudit,
+  offlineActorLoadoutManifests: completeRoot.manifests
+}), error => error?.code === 'R550_RECEIPT_DIGEST_MISMATCH');
+
+assert.throws(() => createR173LegalActionsProvider({
+  runtimeApi: api, offlineProvider, scenarioBindings: {}
+})(completeRoot.roster, 'ally-paladin', {
+  scenarioId: completeRoot.binding.scenarioId,
+  phase: 'counterfactual_root_preflight'
+}), error => error?.code === 'R550_SCENARIO_BINDING_MISSING');
+
+console.log('R550 candidate bridge passed: exact Judgment Bash promoted; unresolved Slash quarantined; missing sibling, tampered receipt and missing scenario binding fail closed; Tier-1 only');
