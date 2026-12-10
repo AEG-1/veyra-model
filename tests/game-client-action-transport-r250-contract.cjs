@@ -1573,7 +1573,7 @@ async function main() {
     enemyHpState = 'number_positive', enemyHp = 100, enemyAlive = true, enemyAliveSourceState = null,
     allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true, allyExtraAliveSourceState = null,
     actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
-    skillKind = 'atk'
+    skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
   } = {}) {
     const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
       const unit = {
@@ -1589,10 +1589,12 @@ async function main() {
       const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
       return { native: unit, live: { key, side, alive, hp: liveHp } };
     };
-    const targetType = skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
-    const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' }
+    const targetType = targetTypeOverride !== undefined ? targetTypeOverride
+      : skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
+    const defaultSkill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' }
       : skillKind === 'revive' ? { name: 'Revive', kind: 'revive' }
-        : { name: 'Slash', kind: 'atk' };
+        : { name: 'Slash', kind: skillKind };
+    const skill = requestedSkillName ? { ...defaultSkill, name: requestedSkillName } : defaultSkill;
     const rows = [
       sourceUnit('native-ally', 'ally', 'ally:1', actorHpState, actorHp, true, actorAliveSourceState)
     ];
@@ -1645,6 +1647,34 @@ async function main() {
     });
     return { result, roster };
   }
+
+  // Unsupported current-viewer families must remain explicit unresolved
+  // evidence, not complete-but-empty candidate sets. These descriptors are
+  // synthetic fixtures with a missing target type; they do not claim that the
+  // live page exposes a particular Support or Aegis target mapping.
+  const unsupportedSupport = makeTargetDomainFixture({
+    skillKind: 'support',
+    skillName: 'Sanctified Breach',
+    targetTypeOverride: null
+  });
+  assert.equal(unsupportedSupport.result.complete, false,
+    'Support must not become a complete current-viewer target domain without native target semantics');
+  assert.equal(unsupportedSupport.result.status, 'unresolved');
+  assert.deepEqual(unsupportedSupport.result.unresolvedInputs, ['nativeSkillTargetSemantics']);
+  assert.equal(Object.hasOwn(unsupportedSupport.result, 'targets'), false,
+    'unsupported Support must not be represented as an empty complete target list');
+
+  const unsupportedAegis = makeTargetDomainFixture({
+    skillKind: 'atk',
+    skillName: 'Aegis Intervention',
+    targetTypeOverride: null
+  });
+  assert.equal(unsupportedAegis.result.complete, false,
+    'Aegis must not become a complete current-viewer target domain without a recipient ledger');
+  assert.equal(unsupportedAegis.result.status, 'unresolved');
+  assert.deepEqual(unsupportedAegis.result.unresolvedInputs, ['aegisRecipientSet', 'targetTransport']);
+  assert.equal(Object.hasOwn(unsupportedAegis.result, 'targets'), false,
+    'Aegis must not be represented as an empty complete target list without recipient linkage');
 
   for (const unknownState of ['null', 'absent', 'undefined']) {
     const unknownTarget = makeTargetDomainFixture({ enemyHpState: unknownState });
