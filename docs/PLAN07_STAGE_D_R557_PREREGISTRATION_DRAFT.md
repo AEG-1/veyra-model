@@ -33,7 +33,16 @@ No reviewer disposition is inferred from code merge, a CI pass, an issue assignm
 
 The training lock must be an allowlist, not a general run manifest: `dataAccess.training=true`; `modelSelection=false`; `calibration=false`; `finalTest=false`; `qualification=false`; `productionSubmission=false`; `productionActivation=false`. No later-partition root IDs, hashes or outcomes are accepted by the Stage 1 training interface. The exact R557 v2 manifest may describe the four split identities as static manifest metadata, but the training runner must select and materialize only the 12 training IDs. A shared source root projected into six cells or deterministic branches remains one independent source-root cluster.
 
-A draft identity/lock file is never frozen by writing a digest. The independent #488 reviewer must approve the exact `identitySha256` and protocol source digest in an issue comment, and the lock must preserve that comment URL, reviewer, decision, scope and approval time. The Stage D runner rejects missing, stale, mismatched, draft or self-approved locks before calling any R557 root producer. The authors of the runner/protocol and the Tech Lead are not the independent approver for this gate.
+A draft identity/lock file is never frozen by writing a digest. The independent #488 reviewer must approve the exact `identitySha256` and protocol source digest in an issue comment, and the lock must preserve that comment URL, reviewer, decision, scope and approval time. The approval comment must use each of the following fields exactly once; the two digests must be the exact 64-character lowercase SHA-256 values from the current proposal:
+
+```text
+DECISION: APPROVED
+SCOPE: training_only_development
+IDENTITY_SHA256: <exact identitySha256>
+PROTOCOL_SHA256: <exact stageDProtocolSha256>
+```
+
+The comment must remain unedited after creation: the runner binds `approvedAt` to GitHub's `created_at` and requires `updated_at === created_at`. It verifies the actual issue-comment ID, issue #488, canonical URL and authenticated author through the read-only GitHub Issues API; copied lock metadata alone is not proof. The Stage D runner rejects missing, stale, mismatched, draft or self-approved locks before calling any R557 root producer. The authors of the runner/protocol and the Tech Lead are not the independent approver for this gate.
 
 ## 1. Questions and separate result axes
 
