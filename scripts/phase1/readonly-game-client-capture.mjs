@@ -2521,8 +2521,8 @@ async function runCapture() {
         const retrySignInNavigation = requestUrl.origin === ORIGIN && isMainFrameNavigation
           && requestUrl.pathname.toLowerCase() === SIGN_IN_PATH && method === 'GET' && clearancePresent;
         if (challengeResource || sameOriginChallenge || sameOriginPageAsset || retrySignInNavigation) {
-          if (challengeResource || sameOriginChallenge) challengePlatformRequestsAllowed += 1;
-          else if (challengeResource) challengeResourcesAllowed += 1;
+          if (challengeResource) challengeResourcesAllowed += 1;
+          if (sameOriginChallenge) challengePlatformRequestsAllowed += 1;
           await route.continue();
           return;
         }
@@ -2587,7 +2587,13 @@ async function runCapture() {
             }
           }
 
-          if (inspected.summary.httpSuccess) {
+          const anonymousAccessDenied = [401, 403].includes(inspected.summary.httpStatus)
+            && inspected.summary.contentTypeCategory === 'html'
+            && inspected.summary.redirectPresent === false;
+          if (inspected.summary.httpSuccess || anonymousAccessDenied) {
+            // A 401/403 HTML page may be the site's Cloudflare challenge. Let the
+            // browser render it, execute its challenge resources, and receive
+            // normal session/clearance cookies instead of replacing it with a blank page.
             await route.fulfill({ response: inspected.response });
           } else {
             blocked.push({
