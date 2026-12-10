@@ -70,6 +70,10 @@ const candidateDomainDiagnostics = selectedRoots.map(scenario => {
     seed: scenario.randomSeed,
     actorId,
     actorClass: actor?.class ?? null,
+    actorResourceName: actor?.advancedResourceName ?? null,
+    actorResource: actor?.resource ?? null,
+    actorTokens: actor?.tokens ?? null,
+    actorStunTurns: actor?.stunTurns ?? null,
     manifestSkillNames: manifests?.find(row => row.actorId === actorId)?.skillNames ?? []
   };
   try {
@@ -103,6 +107,10 @@ const candidateDomainDiagnostics = selectedRoots.map(scenario => {
             status: row.status ?? row.disposition ?? null,
             matched: row.matched ?? null,
             reasonCode: row.reasonCode ?? null,
+            reason: row.reason ?? null,
+            targetDomain: row.targetDomain ?? null,
+            expectedCandidateCount: Array.isArray(row.expected) ? row.expected.length : null,
+            actualCandidateCount: Array.isArray(row.actual) ? row.actual.length : null,
             candidateActionCount: row.candidateActionCount ?? row.actionCount ?? null
           }))
         };
@@ -121,7 +129,15 @@ const candidateDomainDiagnostics = selectedRoots.map(scenario => {
       r511Dispositions: (rootRecord?.receipt?.skillDispositionReport || []).map(row => ({
         skillName: row.skillName,
         status: row.status,
-        reasonCode: row.reasonCode ?? null
+        reasonCode: row.reasonCode ?? null,
+        reason: row.reason ?? null,
+        unresolvedGates: row.unresolvedGates ?? [],
+        unresolvedInputs: row.unresolvedInputs ?? [],
+        unresolvedGateDetails: Array.isArray(row.evidence?.unresolvedGateDetails)
+          ? row.evidence.unresolvedGateDetails.map(gate => ({
+            gateName: gate.gateName,
+            reason: gate.reason
+          })) : []
       })),
       r514: auditSummary
     };
