@@ -2374,7 +2374,8 @@ async function runSelfTest() {
   const mutationQueryRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/pvp.php?mode=joinGame', 'GET', SIGN_IN_PATH
   );
-  assert.equal(mutationQueryRedirect.allow, false);
+  assert.equal(mutationQueryRedirect.allow, true,
+    'a read-mode query value such as mode=joinGame must remain available for endpoint discovery');
 
   const redirectMethods = [];
   const safePostRedirect = await followRedirectsWithPolicy(
