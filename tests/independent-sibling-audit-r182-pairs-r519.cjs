@@ -35,6 +35,7 @@ function makeRoster({ actorId, actorClass, resourceName, resource, variant }) {
       shield: enemy ? variant + index : index,
       tokens: 100,
       tokensMax: 100,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
       advancedResourceName: selectedActor ? resourceName : 'Oath',
       resource: selectedActor ? resource : 0,
       resourceMax: 100,
