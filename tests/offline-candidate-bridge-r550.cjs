@@ -94,6 +94,15 @@ assert.equal(
   complete.actions[0].legalityEvidence.tokenTransition,
   'R550 forwards the exact R501 envelope token-transition evidence required by R173'
 );
+for (const action of complete.actions) {
+  if (action.resourceTransition != null) {
+    assert.equal(
+      action.resourceTransitionEvidence,
+      action.legalityEvidence.resourceTransition,
+      'R550 forwards the exact R501 envelope resource-transition evidence required by R173'
+    );
+  }
+}
 const repeatedComplete = completeProvider(completeRoot.roster, 'ally-paladin', {
   scenarioId: completeRoot.binding.scenarioId,
   phase: 'counterfactual_root_preflight'

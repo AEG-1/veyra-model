@@ -457,6 +457,14 @@ function createR173LegalActionSetFromR514({
         // This is a pass-through of that exact source string, not a new rule.
         projected.tokenTransitionEvidence = evidence;
       }
+      if (candidate.resourceTransition != null) {
+        const evidence = candidate.legalityEvidence?.resourceTransition;
+        if (typeof evidence !== 'string' || !evidence.trim()) {
+          fail('R501 action with a resource ledger is missing its validated resource-transition evidence',
+            'R550_ACTION_RESOURCE_EVIDENCE_MISSING');
+        }
+        projected.resourceTransitionEvidence = evidence;
+      }
       return projected;
     });
   const actionIds = candidateActions.map(action => action.actionId);
