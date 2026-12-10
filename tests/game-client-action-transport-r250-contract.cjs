@@ -22,6 +22,20 @@ const EnvelopeR445 = require('../src/actions/current_viewer_action_envelope_prov
 const EnvelopeSharedR445 = require('../src/actions/current_viewer_action_envelope_shared_r445.js');
 const { skillBook } = require('../src/core/skill_rules.js');
 
+// Keep the existing R459 control self-test suite on the registered action-runtime
+// path. The suite is an exported diagnostic, so without this call its readiness,
+// irreversible kill-switch, rollback-manifest, response-classification and
+// offline-health assertions can silently remain unexecuted.
+const r459ControlSelfTest = R459.runControlSelfTestsR459();
+assert.equal(r459ControlSelfTest.schema, 'veyra.r459_control_self_test.v1');
+assert.equal(r459ControlSelfTest.passed, true,
+  'R459 control self-tests must all pass: ' + JSON.stringify(r459ControlSelfTest.checks));
+assert.equal(r459ControlSelfTest.checkCount, r459ControlSelfTest.passedCount);
+assert.ok(r459ControlSelfTest.checkCount >= 10,
+  'the full R459 control suite must exercise the staged-safe controls');
+assert.equal(r459ControlSelfTest.productionSubmissionEnabled, false);
+assert.equal(r459ControlSelfTest.activationAuthorized, false);
+
 // The token-rule detector consumes canonical skill/rider metadata only.
 // The two historical log fields are distinct: a boolean proc outcome is not a
 // numeric chance path, and neither raw log marginal is passed as a rule here.
@@ -118,10 +132,6 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0)
 }
 
 async function main() {
-  const r459ControlSelfTest = R459.runControlSelfTestsR459();
-  assert.equal(r459ControlSelfTest.passed, true,
-    'R459 offline control self-tests must pass: ' +
-      JSON.stringify(r459ControlSelfTest.checks.filter(row => !row.passed)));
   const resolve = R245.resolveGameClientResponseMatchIdentityResearch250;
 
   // R244 builds a stable Engine-local ID bridge from the complete same-response
