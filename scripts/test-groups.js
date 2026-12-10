@@ -47,7 +47,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-killer-instinct-r182-r543.cjs',
     'tests/independent-sibling-audit-venom-rend-r182-r544.cjs',
     'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
-    'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs'
+    'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs',
+    'tests/judgment-seal-source-action-clock-r551.cjs'
   ]),
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
