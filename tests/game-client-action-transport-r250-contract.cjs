@@ -1694,7 +1694,7 @@ async function main() {
     }, { resource: coercedResource, resourceMax: 100 });
     assert.equal(result.gates.resourceReadiness.status, 'unknown',
       label + ' current resource must not become readiness evidence through Number() coercion');
-    assert.equal(result.unresolvedGates.includes('resourceReadiness'), true);
+    assert.match(result.gates.resourceReadiness.reason, /non-number wire value/);
   }
   const coercedResourceMaximum = assessR385Resource({
     resource_cost: 0,
