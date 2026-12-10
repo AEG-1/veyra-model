@@ -433,6 +433,16 @@ function isIndependentTrainingLockReviewer(login) {
     && !NON_INDEPENDENT_REVIEWER_LOGINS.has(login.toLowerCase());
 }
 
+function approvalCommentFieldValues(body, fieldName) {
+  if (typeof body !== 'string') return [];
+  const values = [];
+  for (const line of body.split(/\r?\n/)) {
+    const match = /^\s*([A-Z][A-Z0-9_]*)\s*:\s*(.*?)\s*$/.exec(line);
+    if (match && match[1] === fieldName) values.push(match[2]);
+  }
+  return values;
+}
+
 async function verifyTrainingRunApprovalEvidence(approval, expected, {
   fetchImpl = globalThis.fetch,
   githubToken = process.env.GITHUB_TOKEN
@@ -471,18 +481,26 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
   const body = typeof comment?.body === 'string' ? comment.body : '';
   const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
   const approvedAt = typeof approval?.approvedAt === 'string' ? Date.parse(approval.approvedAt) : NaN;
-  const identityDigestNamed = /(?:\bidentity(?:Sha256)?\b|\breviewedIdentitySha256\b)/i.test(body)
-    && body.includes(expected.identitySha256);
   const protocolDigest = expected.protocolIdentity?.stageDProtocolSha256;
-  const protocolDigestNamed = /(?:\bprotocol(?:Sha256)?\b|\bstageDProtocolSha256\b|\breviewedProtocolSha256\b)/i.test(body)
-    && typeof protocolDigest === 'string' && body.includes(protocolDigest);
+  const requiredFields = {
+    DECISION: 'APPROVED',
+    SCOPE: 'training_only_development',
+    IDENTITY_SHA256: expected.identitySha256,
+    PROTOCOL_SHA256: protocolDigest
+  };
+  const fieldsValid = Object.entries(requiredFields).every(([field, value]) => {
+    const values = approvalCommentFieldValues(body, field);
+    const digestField = field === 'IDENTITY_SHA256' || field === 'PROTOCOL_SHA256';
+    return typeof value === 'string'
+      && (!digestField || /^[a-f0-9]{64}$/.test(value))
+      && values.length === 1 && values[0] === value;
+  });
   if (!comment || comment.id !== commentId
       || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
       || comment.html_url !== approval.evidenceUrl
       || comment.user?.login !== approval.reviewerLogin
-      || !/\bAPPROVED\b/.test(body)
-      || !body.includes('training_only_development')
-      || !identityDigestNamed || !protocolDigestNamed
+      || !fieldsValid
+      || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
       || !Number.isFinite(createdAt) || !Number.isFinite(approvedAt) || createdAt !== approvedAt) {
     fail('the referenced #488 comment does not prove an independent approval of the exact training-only protocol and identity',
       'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
