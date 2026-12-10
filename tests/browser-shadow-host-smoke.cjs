@@ -866,6 +866,67 @@ async function main() {
   assert.equal(navigationProviderHost.getStatus().requestSent, false);
   assert.equal(navigationProviderHost.stop(), false);
 
+  // The host revalidates its exact page/match pin at the transport boundary,
+  // independently of the poller's Stop generation and R245's own-turn checks.
+  // This synthetic transport never sends a request; it proves stale page state
+  // cannot reach the delegated submit implementation.
+  {
+    const submitGuardLocation = { href: pageHref };
+    const submitGuardErrors = [];
+    let delegatedSubmitCalls = 0;
+    let guardedTransport = null;
+    const submitGuardEngineApi = Object.assign({}, engineApi, {
+      createGameClientActionTransport() {
+        return {
+          readBattleState() { throw new Error('the submit-boundary fixture does not poll'); },
+          reconcileFreshState() { return { reconciliationBlocked: false }; },
+          submit() {
+            delegatedSubmitCalls += 1;
+            return { status: 'synthetic_delegation' };
+          }
+        };
+      },
+      createGameClientAutoPlayer({ transport }) {
+        guardedTransport = transport;
+        return {
+          start() { return true; },
+          stop() { return true; },
+          tickNow() { return true; },
+          getStatus() { return { running: false, inFlight: false }; }
+        };
+      }
+    });
+    const submitGuardHost = createVeyraBrowserShadowHost({
+      engineApi: submitGuardEngineApi,
+      locationRef: submitGuardLocation,
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async () => { throw new Error('no state request is expected in this fixture'); },
+      getStartContext: () => ({
+        matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12
+      }),
+      setTimeoutImpl: timerFn,
+      clearTimeoutImpl: clearTimer,
+      onError: error => submitGuardErrors.push(error)
+    });
+    assert.equal(submitGuardHost.startShadow(), true);
+    assert.ok(guardedTransport, 'the host binds its wrapper transport into the poller');
+    submitGuardLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+    assert.throws(
+      () => guardedTransport.submit({ action: { type: 'synthetic-only' } }),
+      error => error?.code === 'VEYRA_BROWSER_RUN_STOPPED',
+      'a changed page/match context is invalidated before delegated submission'
+    );
+    assert.equal(delegatedSubmitCalls, 0,
+      'stale page context never reaches the underlying transport submit method');
+    assert.equal(submitGuardHost.getStatus().shadowRunning, false,
+      'a page-context mismatch stops the pinned browser session');
+    assert.equal(submitGuardHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(submitGuardErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(submitGuardHost.getStatus().productionSubmissionEnabled, false);
+    assert.equal(submitGuardHost.getStatus().activationAuthorized, false);
+  }
+
   assert.equal(pageUrl.origin,'https://game.example');
   console.log('browser shadow host smoke passed; explicit start, same-origin GET-only, stop-generation invalidation and submission lock verified');
 }
