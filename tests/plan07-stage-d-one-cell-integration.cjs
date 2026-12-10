@@ -84,6 +84,14 @@ const candidateDomainDiagnostics = selectedRoots.map(scenario => {
     assert.equal(actionSet.complete, true);
     assert.equal(actionSet.coverage.candidateAudit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
     assert.equal(actionSet.coverage.trainingEligible, false);
+    for (const action of actionSet.actions) {
+      const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
+      if (skillName === 'Slash') {
+        assert.equal(action.tokenTransition, undefined,
+          'zero-cost Slash must not carry the R501 no-op token ledger into R173');
+        assert.equal(action.tokenTransitionEvidence, undefined);
+      }
+    }
     return {
       ...base,
       disposition: 'supported_tier1_diagnostic',
