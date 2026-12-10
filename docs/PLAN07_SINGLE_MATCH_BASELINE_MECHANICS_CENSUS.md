@@ -37,7 +37,7 @@ For **each skill, rider, passive/status, target rule and lifecycle rule**, the a
 6. **State mutation:** which actor/target fields change, effect owner/applier/recipient, stack/refresh/clear behavior, amount, duration unit and expiry clock; distinguish action-turn, owner-turn, round and wall-clock timing.
 7. **Boundaries and negatives:** naturally observed zero/missing/null/empty states, cap reached/not reached, invalid targets, wrong actor/side/turn, unavailable skill, death/revive, match end and any counterexample. If the match did not contain a boundary, mark it NOT_OBSERVED; do not create a synthetic event and call it discovery.
 8. **Implementation and tests:** one canonical maintained Engine consumer, exact function/file and input schema, a positive test, negative test, boundary test and interaction test. State which tests are live-evidence-backed versus synthetic contract tests.
-9. **Disposition:** CORROBORATED_SUPPORTED, OBSERVED_BOUNDED, HISTORICAL_COHORT_ONLY, ENGINE_ASSUMPTION_ONLY, SYNTHETIC_CONTRACT_ONLY, INFERRED_NOT_SUPPORTED, or UNKNOWN_FAIL_CLOSED, with an explicit reason and next evidence needed.
+9. **Disposition:** CORROBORATED_SUPPORTED, OBSERVED_BOUNDED, HISTORICAL_COHORT_ONLY, HISTORICAL_SOURCE_TRANSCRIPTION_ONLY, IMPLEMENTATION_CONTRACT_ONLY, ENGINE_ASSUMPTION_ONLY, SYNTHETIC_CONTRACT_ONLY, INFERRED_NOT_SUPPORTED, or UNKNOWN_FAIL_CLOSED, with an explicit reason and next evidence needed.
 
 A row can be promoted to CORROBORATED_SUPPORTED only when its semantics are corroborated for the stated scope, the exact maintained path consumes those semantics, and positive/negative/boundary/interaction tests exercise the contract. A source formula plus a synthetic test is still SYNTHETIC_CONTRACT_ONLY; a historical cost plus a skill name is still HISTORICAL_COHORT_ONLY. A bounded owner-reported fact remains bounded to what was actually reported. If evidence conflicts, stop promotion, record both sources and their scope/version, and resolve the conflict without rewriting old artifacts or silently changing a prior identity.
 
@@ -227,7 +227,7 @@ The generic attack list above includes the named attack skills from §4, includi
 
 ### All 20 skill riders — formula inventory is not trigger discovery
 
-Every row in §5 is presently SYNTHETIC_CONTRACT_ONLY or ENGINE_ASSUMPTION_ONLY for live-rule purposes unless a separate accepted crosswalk supplies stronger scope-specific evidence. The data file is an independent v4 transcription of captured v2.5–v2.9.21 rider fields; it is not a current server event trace. In particular:
+Every row in §5 is HISTORICAL_SOURCE_TRANSCRIPTION_ONLY for the listed formula fields; none is a complete live-rule discovery. The data file is an independent v4 transcription of captured v2.5–v2.9.21 rider fields; it is not a current server event trace. A separate synthetic test can establish a tested Engine contract, but it does not upgrade the live trigger/owner/expiry disposition. In particular:
 
 - Astral Cataclysm, Back Stab, Black Sky Volley, Brand of Guilt, Deadeye Release, Death Mark, Eclipse Sever, Final Sentence, Final Wish, Fireball, Killer Instinct, Mana Collapse, Piercing Starshot, Poison Bloom, Purifying Flame, Ragnarok Cleave, Runebound Slash, Skullsplitter and Venom Rend each have listed formula/rider fields, but the exact live trigger, eligibility, owner/target, effect order and expiry still require their own evidence-to-rule cards.
 - Spellbreaker Cut explicitly has triggerStatus: unknown_trigger_eligibility; do not sample its buff-removal bonus as an unconditional rider.
@@ -251,7 +251,7 @@ Every row in §5 is presently SYNTHETIC_CONTRACT_ONLY or ENGINE_ASSUMPTION_ONLY 
 | Poison | 1% max-HP tick, three owner turns, healing multiplier 0.5 | ENGINE_ASSUMPTION_ONLY; application/stack/refresh, owner/recipient, tick clock and clear/death behavior need proof |
 | Varkhoryn crit curse | 0.7 crit-rate multiplier and one owner turn | UNKNOWN_FAIL_CLOSED for trigger; source marks trigger unknown. Application, owner/recipient, exact crit basis and expiry need proof |
 
-The labels above are intentionally conservative: transcribed numeric fields are not silently promoted to supported mechanics. The separate crosswalks may establish a bounded formula or structural field mapping, but that does not fill the missing trigger, owner, timing, interaction or server-authority fields.
+The labels above are intentionally conservative: transcribed numeric fields are not silently promoted to supported mechanics. HISTORICAL_SOURCE_TRANSCRIPTION_ONLY identifies the recorded source transcription, not a verified current-game trigger or transition. The separate crosswalks may establish a bounded formula or structural field mapping, but that does not fill the missing trigger, owner, timing, interaction or server-authority fields.
 
 ### Cross-surface rule audit
 
@@ -259,7 +259,7 @@ The labels above are intentionally conservative: transcribed numeric fields are 
 |---|---|---|
 | Match-start token balance/max | Owner-reported 40/40; versioned R557.3 generator and seed manifest | OBSERVED_BOUNDED for the reported match-start rule; R557.3 is an Engine baseline representation, not an independently retained per-combatant capture |
 | Token cap arithmetic | R526 and R557.3 synthetic transition fixtures | SYNTHETIC_CONTRACT_ONLY; not proof of live gain/refund/proc application |
-| Token field type/presence | R244/R246 same-response diagnostics; R442/R443/R445 source-number action gate; R250 regressions | CORROBORATED_SUPPORTED as a repository fail-closed authorization contract only; not a live token lifecycle rule |
+| Token field type/presence | R244/R246 same-response diagnostics; R442/R443/R445 source-number action gate; R250 regressions | IMPLEMENTATION_CONTRACT_ONLY: the tested Engine gate requires numeric source tokens and a positive numeric max. This is not a discovered token debit/refund/cap lifecycle rule |
 | Advanced resource | Separate descriptor/catalog and R445 transition | ENGINE_ASSUMPTION_ONLY for per-skill gain/consume/full-bar lifecycle pending joined action transitions |
 | Skill costs | 43 rows from parts 18–20; current response may expose descriptor cost | HISTORICAL_COHORT_ONLY unless same-action evidence validates the specific actor/descriptor/event |
 | Skill inventory and identity | R244 same-response me.skills; R245 exact descriptor resolution; skill-book reference kits | OBSERVED_BOUNDED for the exact current response; no universal class-kit or historical-ID join |
