@@ -420,6 +420,19 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   };
   return Object.freeze({ ...draftCore, lockSha256: Stack.Learning.digest(draftCore) });
 }
+const NON_INDEPENDENT_REVIEWER_LOGINS = new Set([
+  'aeg-1',       // Tech Lead / runner PR author
+  'werewuif',    // Stage D runner owner and implementation contributor
+  'replithater', // protocol revision contributor
+  'dusk-wolf'    // staged protocol owner/author
+]);
+function isIndependentTrainingLockReviewer(login) {
+  return typeof login === 'string'
+    && login.length > 0
+    && login.trim() === login
+    && !NON_INDEPENDENT_REVIEWER_LOGINS.has(login.toLowerCase());
+}
+
 function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
   if (!fs.existsSync(lockPath)) {
     fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
@@ -438,11 +451,9 @@ function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_
       'STAGE_D_LOCK_NOT_APPROVED');
   }
   const approval = lock.approval;
-  const excludedReviewers = new Set(['AEG-1', 'WerewuIf', 'replithater']);
   if (!approval || approval.issueNumber !== 488 || approval.decision !== 'APPROVED'
       || approval.scope !== 'training_only_development'
-      || typeof approval.reviewerLogin !== 'string' || !approval.reviewerLogin.trim()
-      || excludedReviewers.has(approval.reviewerLogin)
+      || !isIndependentTrainingLockReviewer(approval.reviewerLogin)
       || typeof approval.evidenceUrl !== 'string'
       || !/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-\d+$/.test(approval.evidenceUrl)
       || approval.reviewedIdentitySha256 !== expected.identitySha256
@@ -1322,6 +1333,7 @@ module.exports = Object.freeze({
   makeActorObservableSelectionCallback,
   makeActionOracleOpponentPolicy,
   createTrainingRunLock,
+  isIndependentTrainingLockReviewer,
   validateTrainingRunLock,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
