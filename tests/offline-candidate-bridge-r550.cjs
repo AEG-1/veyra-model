@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const {
+  adaptR501ActionForR173,
   createR173LegalActionsProvider,
   createR173LegalActionSetFromR514,
   hashOfflineSelfPlayValueR500
@@ -10,6 +11,49 @@ const {
 
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const runner = api.strategicCounterfactualRunnerResearch173;
+const actionIdentity = {
+  decisionStateSha256: 'a'.repeat(64),
+  scenarioId: 'r550-adapter-contract',
+  initialStateCluster: 'r550-adapter-cluster',
+  seed: 55000,
+  mode: '5v5',
+  actorId: 'ally-paladin'
+};
+const zeroCostSource = {
+  skill: { name: 'Slash', kind: 'atk', cost: 0 },
+  actorId: actionIdentity.actorId,
+  tokenTransition: { cost: 0, gain: 0, max: 100 },
+  tokenTransitionEvidence: 'no-op-evidence',
+  legalityEvidence: { tokenTransition: 'R501 exact source receipt' }
+};
+const zeroCostProjected = adaptR501ActionForR173(zeroCostSource, {
+  hashJson: runner.hashJson, ...actionIdentity
+});
+assert.equal(zeroCostProjected.tokenTransition, undefined);
+assert.equal(zeroCostProjected.tokenTransitionEvidence, undefined);
+assert.equal(zeroCostSource.tokenTransition.cost, 0, 'adapter does not mutate the R501 source candidate');
+assert.match(zeroCostProjected.actionId, /^r550:[a-f0-9]{64}$/);
+assert.throws(() => adaptR501ActionForR173({
+  ...zeroCostSource, tokenTransition: { cost: 5, gain: 0, max: 100 }
+}, { hashJson: runner.hashJson, ...actionIdentity }),
+error => error?.code === 'R550_ACTION_TOKEN_LEDGER_MISMATCH');
+
+const positiveCostSource = {
+  skill: { name: 'Judgment Bash', kind: 'atk', cost: 5 },
+  actorId: actionIdentity.actorId,
+  tokenTransition: { cost: 5, gain: 0, max: 100 },
+  legalityEvidence: { tokenTransition: 'exact positive-cost R501 envelope evidence' }
+};
+const positiveCostProjected = adaptR501ActionForR173(positiveCostSource, {
+  hashJson: runner.hashJson, ...actionIdentity
+});
+assert.equal(positiveCostProjected.tokenTransition.cost, 5);
+assert.equal(positiveCostProjected.tokenTransitionEvidence,
+  positiveCostSource.legalityEvidence.tokenTransition);
+assert.throws(() => adaptR501ActionForR173({
+  ...positiveCostSource, tokenTransition: { cost: 0, gain: 0, max: 100 }
+}, { hashJson: runner.hashJson, ...actionIdentity }),
+error => error?.code === 'R550_ACTION_TOKEN_LEDGER_MISSING');
 assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
 assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
 assert.equal(typeof runner.hashJson, 'function');
