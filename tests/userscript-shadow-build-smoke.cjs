@@ -37,7 +37,7 @@ assert.equal(metadataValues('name').length, 1);
 assert.equal(metadataValues('version').length, 1);
 assert.equal(metadataLines.filter(line => line === '// @noframes').length, 1);
 assert.equal(metadataLines.filter(line => line === '// ==UserScript==').length, 1);
-assert.doesNotMatch(metadataBlock, /^\\/\\/ @(?:require|resource|include|exclude|downloadURL|updateURL)\\b/m,
+assert.doesNotMatch(metadataBlock, /^\/\/ @(?:require|resource|include|exclude|downloadURL|updateURL)\b/m,
   'the shadow artifact has no external script, resource, broad include or auto-update source');
 
 
