@@ -1,6 +1,6 @@
 # Repository cleanup review — current consumer-backed disposition
 
-**Reviewed baseline:** `main` at `34911e73511fbba94915451a7c152a45ff6f5946` (R550 integration), 302 tracked paths in the Git tree. This replaces the old manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` and 179 tracked text files. The current inventory is generated from `git ls-files`; it is not inferred from the older path count.
+**Reviewed baseline:** protected `main` at `fd526bba09dcf12cc4c6224e82d38c50a58a446c` (Judgment Seal lifecycle trace), 308 tracked blobs in the Git tree (`dd717df7131e36ad25a40fd6a3463e8b12d7d815`). This replaces the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946` and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
 
 ## Reproducible inventory
 
@@ -24,27 +24,41 @@ The map deliberately separates three questions: whether a file is tracked, wheth
 
 ## Current tracked-tree taxonomy
 
-The 302-path mainline baseline groups as follows. These are Git tree counts, not semantic claims about how many modules are runtime-loaded.
+The 308-path current-main tree groups as follows. These are Git tree counts, not semantic claims about how many modules are runtime-loaded.
 
 | Path area | Tracked paths | Role |
 |---|---:|---|
-| `.github/` | 10 | CI workflows, issue/PR templates and repository automation |
+| `.github/` | 11 | CI workflows, issue/PR templates and repository automation |
 | `build/` | 8 | Module registry, generated build receipts/checksums and validation evidence |
-| `data/` | 11 | Rule tables, skill catalog/riders, readiness inputs and pinned R557 seed manifests |
-| `docs/` | 48 | Product/architecture contracts, mechanics crosswalks, evidence analysis and operator guidance |
+| `data/` | 12 | Rule tables, skill catalog/riders, readiness inputs and pinned R557 seed manifests |
+| `docs/` | 51 | Product/architecture contracts, mechanics crosswalks, evidence analysis and operator guidance |
 | `history/` | 3 | Superseded plans and prior engine-state records retained for provenance |
 | `qualification/` | 2 | Qualification/release gate state and guidance |
 | `research/` | 4 | Capture and counterfactual research adapters |
 | `runtime/` | 7 | Game-client adapters and runtime safety controls |
 | `scripts/` | 37 | Build/verification/audit tools, evidence workflows and historical/Phase 1 tooling |
 | `src/` | 44 | Maintained Engine core, action domain, strategy and runtime entrypoints |
-| `tests/` | 99 | Mechanics, provider, browser, training, privacy, provenance and build contracts |
+| `tests/` | 100 | Mechanics, provider, browser, training, privacy, provenance and build contracts |
 | `training/` | 15 | Self-play, WPR, simulator roots, opponent baselines, evaluation and model support |
 | `ui/` | 4 | Browser panel implementation and package/documentation support |
+| `work/` | 2 | Current Engine manifest and operational status snapshot |
 | Root files | 8 | Plan, agent/contribution/security guidance, package metadata and source checksum |
-| **Total** | **302** | **Every tracked path is included in the generated inventory** |
+| **Total** | **308** | **Every tracked path is included in the generated inventory** |
 
 The generated inventory is the authoritative per-file list. This table is a concise directory summary, not a substitute for the individual path/consumer rows.
+
+## Change since the 302-path baseline
+
+The protected-main comparison from `34911e73511fbba94915451a7c152a45ff6f5946` to `fd526bba09dcf12cc4c6224e82d38c50a58a446c` adds six tracked paths and deletes none:
+
+- `.github/workflows/shadow-userscript-artifact.yml` — read-only installable shadow artifact/provenance workflow.
+- `data/plan07_simulator_root_seed_manifest_r557_v3.json` — versioned R557.3 match-start root manifest.
+- `docs/PLAN07_SINGLE_MATCH_BASELINE_MECHANICS_CENSUS.md` — corrective evidence-connected mechanics audit.
+- `docs/REPOSITORY_LAYOUT.md` — repository responsibilities and conservative migration policy.
+- `docs/SHADOW_USERSCRIPT_INSTALL.md` — install/update/rollback guidance for the shadow artifact.
+- `tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs` — synthetic Engine interaction regression registered in the mechanics group.
+
+The current `work/` directory contains two tracked files and is included explicitly in the 308-path area table; the older 302-path summary's area rows omitted this directory even though its total included those paths. The additional six paths above are all tied to an execution, data, documentation or test consumer and are not orphan candidates.
 
 ## Reviewed implementation and duplicate boundaries
 
