@@ -33,7 +33,8 @@ function trainingModules() {
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid });
+  const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid, TurnScheduler });
   return STACK;
 }
 
@@ -556,7 +557,7 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         const sideOrder = scenario.initialState.find(unit =>
           String(unit.id) === String(scenario.initialActorId)).side === 'ally'
           ? ['ally', 'enemy'] : ['enemy', 'ally'];
-        const rootInitiativeOrder = Stack.turnScheduler?.buildInterleavedTurnOrder
+        const rootInitiativeOrder = Stack.TurnScheduler.buildInterleavedTurnOrder
           ? Stack.turnScheduler.buildInterleavedTurnOrder(scenario.initialState, { sideOrder, positionField: 'position' })
           : scenario.initialState.map(unit => String(unit.id));
         const initialCycleEligibleActorIds = rootInitiativeOrder.filter(actorId => {
