@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const { URL, URLSearchParams } = require('node:url');
 const { TextEncoder } = require('node:util');
 const { execFileSync } = require('node:child_process');
@@ -13,8 +14,47 @@ global.__require = id => require(path.join(root, id));
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
+const manifestPath = outputPath + '.manifest.json';
 execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
 const bundle = fs.readFileSync(outputPath, 'utf8');
+
+const manifestText = fs.readFileSync(manifestPath, 'utf8');
+const manifest = JSON.parse(manifestText);
+const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+assert.equal(manifest.schema, 'veyra.browser_userscript_build_manifest.v1');
+assert.equal(manifest.artifactStatus, 'development_shadow_only_not_release');
+assert.equal(manifest.userscript.output, 'dist/veyra-shadow-controller-r508.user.js');
+assert.equal(manifest.userscript.version, '0.0.0-r508-shadow');
+assert.equal(manifest.userscript.bytes, Buffer.byteLength(bundle, 'utf8'));
+assert.equal(manifest.userscript.sha256, sha256(Buffer.from(bundle, 'utf8')),
+  'the provenance manifest binds the exact installable userscript bytes');
+assert.equal(manifest.userscript.match, 'https://demonicscans.org/pvp_battle.php*');
+assert.equal(manifest.engine.decisionBundle, 'dist/veyra-player-decision-kernel-r508.js');
+assert.equal(manifest.engine.bytes, fs.statSync(path.join(root, manifest.engine.decisionBundle)).size);
+assert.equal(manifest.engine.sha256, sha256(fs.readFileSync(path.join(root, manifest.engine.decisionBundle))));
+assert.equal(manifest.engine.moduleRegistrySha256,
+  sha256(fs.readFileSync(path.join(root, 'build/module-registry.json'))));
+assert.equal(manifest.engine.sourceChecksumsSha256,
+  sha256(fs.readFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'))));
+assert.deepEqual(manifest.safety, {
+  mode: 'shadow_only',
+  allowedRequestMethods: ['GET'],
+  productionSubmissionEnabled: false,
+  productionActivationEnabled: false
+});
+assert.deepEqual(manifest.sources.map(row => row.path), [
+  'package.json',
+  'scripts/build-headless-runtime.js',
+  'scripts/build-userscript.js',
+  'src/userscript/entry.js',
+  'ui/src/browser-shadow-host.mjs',
+  'ui/src/panel.mjs'
+]);
+for (const source of manifest.sources) {
+  const bytes = fs.readFileSync(path.join(root, source.path));
+  assert.equal(source.bytes, bytes.byteLength, source.path + ' byte count is exact');
+  assert.equal(source.sha256, sha256(bytes), source.path + ' source digest is exact');
+}
 
 for (const marker of [
   '// ==UserScript==',
