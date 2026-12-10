@@ -1072,7 +1072,8 @@ function runPreparedCell(api, cell, options) {
         blocked: generated.blocked.map(row => ({
           scenarioId: row.scenarioId,
           initialStateCluster: row.initialStateCluster,
-          code: safeCode(row, 'ACTION_ORACLE_BLOCKED')
+          code: safeCode(row, 'ACTION_ORACLE_BLOCKED'),
+          message: String(row.message || '').slice(0, 400)
         })),
         terminalUtilityRunAudit: generated.terminalUtilityRunAudit
       };
@@ -1134,7 +1135,8 @@ function runPreparedCell(api, cell, options) {
       blockedMatches: tournament.blockedMatches.map(row => ({
         scenarioId: row.scenarioId,
         initialStateCluster: row.initialStateCluster,
-        code: safeCode(row, 'SELFPLAY_BLOCKED')
+        code: safeCode(row, 'SELFPLAY_BLOCKED'),
+        message: String(row.message || '').slice(0, 400)
       })),
       terminalOutcomeCounts: pairResults.reduce((counts, row) => {
         for (const result of row.results || []) {
