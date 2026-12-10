@@ -158,10 +158,7 @@ def _relation(actor_side: str, target_side: str) -> str:
 
 
 def _signal_is_present(state: str) -> bool:
-    return state not in {
-        "missing", "parent_missing", "parent_null", "parent_not_object",
-        "parent_malformed_type",
-    }
+    return state != "missing" and not state.startswith("parent_")
 
 
 def summarize_event_linked_mechanics(
@@ -420,19 +417,22 @@ def render_markdown(report: dict[str, Any]) -> str:
         )
     lines.extend([
         "",
-        "## Context for fields when present",
+        "## Highest-count same-event context signatures",
         "",
-        "| Field | Event kind bucket | Details kind bucket | Actor → target | Rows |",
-        "|---|---|---|---|---:|",
+        "The table uses fixed event/side/object-shape buckets. It does not expose skill names, IDs, values or event identifiers.",
+        "",
+        "| Field | Event kind | Details kind | Actor → target | Skill object | Signal value shape | Rows |",
+        "|---|---|---|---|---|---|---:|",
     ])
     for field in SIGNAL_FIELDS:
-        item = report["signals"][field]
-        for event_kind, event_rows in item["same_event_event_kind_counts"].items():
-            details_counts = item["same_event_details_kind_counts"]
-            relation_counts = item["same_event_actor_target_relation_counts"]
+        signatures = report["signals"][field]["same_event_context_signatures"]
+        top = sorted(signatures, key=lambda item: (-item["rows"], item["event_kind"],
+                     item["details_kind"], item["actor_target_relation"]))[:8]
+        for item in top:
             lines.append(
-                f"| {field} | {event_kind} | all details kinds: {len(details_counts)} buckets | "
-                f"all side relations: {len(relation_counts)} buckets | {event_rows:,} |"
+                f"| {field} | {item['event_kind']} | {item['details_kind']} | "
+                f"{item['actor_target_relation']} | {item['skill_shape']} | "
+                f"{item['signal_value_shape']} | {item['rows']:,} |"
             )
     lines.extend([
         "",
