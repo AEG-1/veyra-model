@@ -2684,7 +2684,7 @@ async function main() {
   currentGetHealRow.advanced_class_name = 'Cleric';
   currentGetHealRow.tokens = 40;
   currentGetHealRow.tokens_max = 40;
-  currentGetHealRow.effects = [{ key: 'synthetic-page-effect', kind: 'status', label: 'Poison', turns: 2, value: 'synthetic-only' }];
+  currentGetHealRow.effects = [{ key: 'synthetic-page-effect', kind: 'opaque', label: 'synthetic display marker', value: 'opaque' }];
   const currentGetHealDescriptor = R420.normalizeDescriptorMetadata(
     currentGetHealPayload.me.skills[0], 0
   );
