@@ -16,7 +16,7 @@ This is an attributable owner-reported direct-match observation, and is sufficie
 | Start balance is 40 for each character | Owner-reported match survey, #489 comment 7586092012; accepted/corrected in 7586302451 | **Owner-reported observation**; no retained per-unit receipt yet |
 | Maximum is 40 | Same owner-reported survey and correction | **Owner-reported observation**; per-unit tokens_max has not been retained in the sanitized client receipt |
 | R557 v1/v2 synthetic roots | training/pipeline/engine_simulator_root_source_r557.js | Existing generator samples 35–100 and sets max 100; this conflicts with the owner-reported match-start prior |
-| R557 v3 proposal | Draft [PR #525](https://github.com/AEG-1/veyra-model/pull/525) | Separately versioned fixed 40/40 baseline proposal; still needs RNG compatibility correction and maintained build refresh / exact-head tests |
+| R557 v3 proposal | Draft [PR #525](https://github.com/AEG-1/veyra-model/pull/525) | Separately versioned fixed 40/40 baseline; historical RNG draw order is restored and the pre-v3 seed-5571001 tuple is pinned (`Saint`, HP 632, shield 36, resource 99, tokens 86, Arcane Charge); maintained build refresh and exact-head tests remain outstanding |
 | Skill token debit and any gain/refund | R445 action envelope / native transition | Existing current-viewer envelope emits actor-specific source-backed max and currently models zero token gain for the represented action path; no complete same-match lifecycle proof |
 | Advanced resource | R445 resource transition and catalog | Separate ledger from skill tokens; do not interpret the common +25 / max-100 resource transition as token gain |
 | Death / turn / round boundary | No source-linked sequence currently retained | **Unresolved** |
@@ -187,7 +187,7 @@ These entries are also from data/skill_riders.json. The census needs to determin
 ## 8. Implementation and release boundaries
 
 1. Keep R557 v1/v2 deterministic and reproducible. Do not rewrite old manifests or identities to hide the prior 35–100/max-100 synthetic prior.
-2. R557.3 may represent the owner-reported match-start 40/40 rule as a new generator version only. Its RNG consumption must preserve the old v1/v2 random-draw order; test a pre-change compatibility canary rather than comparing two paths through the same changed generator.
+2. R557.3 may represent the owner-reported match-start 40/40 rule as a new generator version only. Preserve the v1/v2 random-draw order and pin the pre-v3 seed-5571001 field tuple; the current #525 draft has both protections. Do not merge or consume roots until the maintained generated build refresh and exact-head provenance/cost tests pass.
 3. Do not update the Stage D lock, root manifest identity or protocol digest until the independent #488 reviewer approves the exact new identity and protocol using the actual issue-comment evidence contract.
 4. Do not run the six-cell training pipeline, model selection, calibration, final-test, qualification or production activation from this census.
 5. A future same-response capture can update the per-field disposition, but must retain the exact source, response context, absent/null/zero state and actor/event join while redacting participant identifiers.
