@@ -5,6 +5,7 @@ import unittest
 
 from scripts.historical_pvp_corpus.summarize_raw_linked_mechanics import (
     RawLinkedMechanicsError,
+    render_markdown,
     summarize_raw_linked_mechanics,
 )
 
@@ -342,8 +343,13 @@ class RawLinkedMechanicsTests(unittest.TestCase):
              "both_unavailable", "embedded_unavailable", "standalone_unavailable"},
         )
         emitted = json.dumps(report, sort_keys=True)
+        markdown = render_markdown(report)
         for forbidden in ("shared-actor", "shared-target", "raw-target", "standalone-actor"):
             self.assertNotIn(forbidden, emitted)
+            self.assertNotIn(forbidden, markdown)
+        self.assertIn("same_value", markdown)
+        self.assertIn("type_mismatch", markdown)
+        self.assertIn("actor_key_value_relation", markdown)
 
     def test_identifiers_skill_names_and_formula_values_are_never_emitted(self) -> None:
         report = summarize_raw_linked_mechanics(
