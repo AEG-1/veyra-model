@@ -23,6 +23,9 @@ for (const marker of [
   'VEYRA_DECISION_KERNEL_R508',
   'createVeyraBrowserShadowHost',
   'mountVeyraStatusPanel',
+  'data-veyra-account-pin',
+  'data-veyra-side-pin',
+  'Read-only shadow mode',
   '__VEYRA_SHADOW_CONTROLLER_R508__'
 ]) {
   assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
