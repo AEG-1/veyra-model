@@ -251,7 +251,7 @@ for (const cell of report.cells) {
 const markdown = renderIntegratedOutcomeMarkdown(report);
 assert.match(markdown, /not_qualification/);
 assert.match(markdown, /no WPR decision-state rows are counted as matches/);
-assert.match(markdown, /branches\/pairs remain nested under the original source-root/);
+assert.match(markdown, /A branch never increases the independent-root denominator/);
 
 // Missing cell-run data is retained as an explicit not-run cell, not dropped.
 {
