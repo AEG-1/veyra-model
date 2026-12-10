@@ -126,8 +126,8 @@
       "id": "runtime/adapters/game_client_action_transport_research245.js",
       "oldId": "src/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 76462,
-      "sha256": "deb776fef4fbdc9bf6835ee8a0c40d3af21dc18f4e4d762bce1cbb35a49846e4"
+      "bytes": 77075,
+      "sha256": "690dbb985074abcd94cf4bf7c67d17f8f439460d8137346ffcda3d927e90b80c"
     },
     {
       "id": "runtime/adapters/game_client_log_observation_research246.js",
@@ -154,8 +154,8 @@
       "id": "runtime/adapters/live_combat_stat_observation_research246.js",
       "oldId": "src/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 30888,
-      "sha256": "d3e820c4875c874c0d84f6dce3cc9da4afa9375eead368bc4a70038879900669"
+      "bytes": 31417,
+      "sha256": "0b7855d29cc6f947ac384156d5742d782db2288c31aa76e427bc8739f534deb9"
     },
     {
       "id": "runtime/adapters/live_decision_observation_research248.js",
@@ -168,8 +168,8 @@
       "id": "runtime/safety/production_runtime_controls_r459.js",
       "oldId": "src/production_runtime_controls_r459.js",
       "type": "js",
-      "bytes": 33187,
-      "sha256": "6d256f50de564f6f9f29d7997a6959ee9fe84583e81c653bdd5da1d3c914a793"
+      "bytes": 36179,
+      "sha256": "b28fda9ffc333fb0382fc6b6a10671fe834c07e7147c0387e12a1123e03bffe1"
     },
     {
       "id": "src/actions/aegis_recipient_sets_shared_r448.js",
