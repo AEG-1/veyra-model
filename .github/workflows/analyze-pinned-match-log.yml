@@ -154,10 +154,12 @@ jobs:
 
   analyze-pinned-artifact:
     # Focused tests stay automatic; full Parquet analysis is an explicit exact-ref dispatch.
+    # Reuses the pinned 7M-row logs artifact across multiple aggregate scans; leave
+    # time for the final raw-linked mechanics join without truncating earlier receipts.
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     name: Analyze existing pinned Parquet artifact (no conversion)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
