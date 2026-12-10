@@ -51,15 +51,16 @@ This ordering is a **selection rule**, not an acceptance threshold. It does not 
 
 The frozen #494 lock must bind the exact candidate manifest, per-cell candidate count, R557.3 manifest identity, analysis/evaluator source, named baselines, feature/action-provider identities, and complete execution budgets before any model-selection root is materialized.
 
-Proposed data boundary:
+Proposed data boundary and bounded compute cap (must be explicitly ratified in the #494 lock; this draft does not authorize execution):
 
-- one pass over the 12 R557.3 `model_selection` source-root clusters per cell;
-- the same source roots and deterministic branches are reused for every candidate in that cell; they remain one shared root-cluster denominator, not independent samples;
-- each candidate receives the same root, mode, seat-swap, simulator and compute treatment;
-- no root replacement, post-hoc seed addition, candidate insertion, feature change, hyperparameter change, adaptive sweep, or repeat selected because of its score;
-- the total work ceiling is `12 source roots × frozen candidate count × 6 cells`, with all per-candidate match/ply/search/bootstrap limits frozen numerically in the final lock. The current Stage 1 limits are not silently inherited as a Stage 2 budget.
+- exactly **2 candidate-policy bundles per cell**, 12 R557.3 `model_selection` source-root clusters per cell and 6 cells;
+- one shared action-oracle evidence generation per root/cell, reused by both candidate models and the named baselines; this is at most **72 root/cell oracle packets** and **144 candidate × root scoring records**;
+- per root/cell oracle packet: `maxPlies=120`, `searchPlies=4`, `nodeBudget=1,500`, `maxCandidates=128`; the resulting ceiling is **108,000 action-oracle search nodes** across 72 packets;
+- one model-scoring pass per candidate over its 12 roots; at most **12 candidate/cell root-cluster bootstrap reports**, each with **2,000** completed replicates;
+- no extra candidate, second oracle generation, root replacement, post-hoc seed addition, candidate insertion, feature change, hyperparameter change, adaptive sweep, or retry selected because of its score. A blocked/invalid packet consumes its slot and remains in the receipt;
+- the two named reference baselines are scored on the same oracle records, not on extra roots. WPR calibration or raw-WPR ranking is not part of this action-policy selection score; it remains separately handled under #495.
 
-The current source does not yet define the candidate count or candidate-variant execution path. Consequently, the total compute budget and exact shortlist cannot be frozen honestly today. Do not execute a partial model-selection run to discover those values.
+The numeric cap bounds the proposed evaluation work, but it does **not** create candidate identities or an executable shortlist. The current Stage 1 source does not emit two comparable candidate-policy bundles or a candidate-variant execution path. The actual candidate IDs/config digests must come from authorized Stage 1 artifacts and be frozen before any selection root/hash/outcome is read. If Stage 1 cannot supply exactly two comparable bundles per cell, the cell is `NOT_SELECTABLE`; do not increase the candidate count or change this budget after seeing selection data.
 
 ## 5. Exclusions and failure handling
 
