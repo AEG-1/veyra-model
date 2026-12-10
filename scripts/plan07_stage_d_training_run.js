@@ -386,9 +386,9 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
       },
       ciIntegration: {
         populationId: 'engine_vs_defense_ai',
-        matchMode: '1v1',
+        matchMode: '5v5',
         trainingRootCount: 11,
-        maxPlies: 80,
+        maxPlies: 160,
         disposition: 'test_only_not_candidate_selection_or_qualification'
       }
     },
