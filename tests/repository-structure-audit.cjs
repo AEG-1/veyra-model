@@ -16,6 +16,9 @@ assert.ok(agentInstructions.includes('[Issue #492]') && agentInstructions.includ
 assert.ok(agentInstructions.includes('`work/STATUS.md` is a milestone snapshot, not another queue'));
 assert.ok(agentInstructions.includes('Do not create a parallel dispatch queue'));
 assert.ok(agentInstructions.includes('If #492 ever needs replacement, migrate its contents and links as one coordinated change'));
+assert.ok(agentInstructions.includes('At 100 comments on an active work issue'));
+assert.ok(agentInstructions.includes('Treat 100 comments as a review trigger, not an issue-creation quota'));
+assert.ok(agentInstructions.includes('Never close an issue whose ID/state is consumed by a workflow'));
 assert.ok(agentInstructions.includes('exactly one canonical live queue'));
 assert.ok(!agentInstructions.includes('Tech lead can start a new dispatch queue to replace 148'));
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
