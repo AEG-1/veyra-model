@@ -1556,12 +1556,15 @@ async function main() {
           gainPhase: 'after_action',
           gainOnlyIfActorAlive: true
         },
+        ...(skill.name === 'Revive' ? { expiryClock: 'recipient_owner_turn' } : {}),
         procConfig: [],
         ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
         evidence: {
           turnBonus: 'synthetic owner-turn cadence fixture',
           resourceTransition: 'synthetic no advanced-resource transition fixture',
-          tokenTransition: 'canonical skill-book cost with synthetic actor ledger fixture'
+          tokenTransition: 'canonical skill-book cost with synthetic actor ledger fixture',
+          ...(skill.name === 'Revive'
+            ? { expiryClock: 'synthetic R517 recipient-owner-turn expiry contract' } : {})
         }
       };
     }
