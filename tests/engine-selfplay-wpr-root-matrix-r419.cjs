@@ -691,6 +691,28 @@ test('R369 cross-fit rejects fewer than ten development clusters before model fi
   );
 });
 
+test('R369 cross-fit rejects fit complements below the twenty-decisive-row floor', () => {
+  const clusterIds = Array.from({ length: 14 }, (_, index) =>
+    'r369-cross-fit-root-' + String(index).padStart(2, '0'));
+  const outcomeByCluster = {};
+  for (const cluster of clusterIds) {
+    outcomeByCluster[cluster] = ['ally', 'enemy', 'draw', 'draw', 'draw',
+      'draw', 'draw', 'draw', 'draw', 'draw'];
+  }
+  const fixture = makeCrossFitFixtureRollouts({ outcomeByCluster });
+  assert.throws(
+    () => Pipeline.fitCrossFittedWprCalibration({
+      rollouts: fixture.rows,
+      featureNames: ['signal', 'rootOffset'],
+      policy: fixture.policy,
+      method: 'platt'
+    }),
+    error => error?.code === 'SELFPLAY_DATA_INVALID'
+      && /at least 20 decisive non-draw outcomes/.test(error.message),
+    'each fold-fit complement must independently retain at least twenty decisive observations'
+  );
+});
+
 test('R369 cross-fit rejects one initial-state hash assigned to multiple clusters', () => {
   const fixture = makeCrossFitFixtureRollouts();
   const duplicate = structuredClone(fixture.rows[0]);
