@@ -259,6 +259,15 @@
     return 'ambiguous';
   }
   
+  function exactReconciliationTurnR459(value, name) {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      const error = new TypeError(`${name} must be a nonnegative JSON-number safe integer`);
+      error.code = 'R459_RECONCILIATION_INPUT_INVALID';
+      throw error;
+    }
+    return value;
+  }
+
   function createSubmissionLedgerR459() {
     const acceptedTurnByMatch = new Map();
     const rejectedTurnByMatch = new Map();
@@ -267,11 +276,20 @@
     const pendingMatches = new Set();
     function recordOutcomeCursor(matchId, sinceLogId) {
       const key = String(matchId);
-      const cursor = sinceLogId == null ? NaN : Number(sinceLogId);
-      outcomeCursorByMatch.set(key, Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null);
+      let cursor = null;
+      if (typeof sinceLogId === 'number' && Number.isSafeInteger(sinceLogId) && sinceLogId >= 0) {
+        cursor = sinceLogId;
+      } else if (typeof sinceLogId === 'string' && /^(0|[1-9][0-9]*)$/.test(sinceLogId)) {
+        const parsed = Number(sinceLogId);
+        if (Number.isSafeInteger(parsed)) cursor = parsed;
+      }
+      // R245 requests serialize the validated numeric cursor as canonical
+      // decimal text. Preserve that exact representation only; never let
+      // null, booleans, blanks, arrays or objects become cursor zero.
+      outcomeCursorByMatch.set(key, cursor);
     }
     function blockStatus(matchId, turnNo, reconciliationEvidence = null) {
-      const key = String(matchId), turn = Number(turnNo);
+      const key = String(matchId), turn = exactReconciliationTurnR459(turnNo, 'turnNo');
       if (pendingMatches.has(key)) return 'already_pending';
 
       // Enforce reconciliation at the ledger boundary, not only in the
@@ -288,23 +306,22 @@
       return null;
     }
     function reconcileFreshState(matchId, currentTurnNo, evidence = null) {
-      const key = String(matchId), turn = Number(currentTurnNo);
+      const key = String(matchId), turn = exactReconciliationTurnR459(currentTurnNo, 'currentTurnNo');
       const unknownTurn = unknownOutcomeByMatch.get(key);
       const acceptedTurn = acceptedTurnByMatch.get(key);
       const rejectedTurn = rejectedTurnByMatch.get(key);
       const outcomeTurns = [unknownTurn, acceptedTurn, rejectedTurn].filter(value => value != null);
       const hasPendingOutcome = outcomeTurns.length > 0;
       const expectedCursor = outcomeCursorByMatch.get(key);
-      const evidenceCursor = Number(evidence?.cursor?.sinceLogId);
+      const evidenceCursor = evidence?.cursor?.sinceLogId;
       const evidenceTurn = evidence?.turnNo;
       const evidenceValid = isRecord(evidence)
-        && Number.isSafeInteger(turn) && turn >= 0
-        && String(evidence.matchId) === key
-        && Number.isSafeInteger(evidenceTurn) && evidenceTurn === turn
+        && evidence.matchId === key
+        && Number.isSafeInteger(evidenceTurn) && evidenceTurn >= 0 && evidenceTurn === turn
         && evidence.cursor?.assessed === true
         && evidence.cursor?.status === 'contiguous_response_batch_only'
         && expectedCursor != null
-        && Number.isSafeInteger(evidenceCursor)
+        && Number.isSafeInteger(evidenceCursor) && evidenceCursor >= 0
         && evidenceCursor === expectedCursor;
       // A state from an older turn is not advancement. Reconciliation requires
       // every still-recorded outcome turn to be strictly behind this snapshot.
@@ -335,7 +352,7 @@
       begin: matchId => pendingMatches.add(String(matchId)),
       finish: matchId => pendingMatches.delete(String(matchId)),
       markAccepted: (matchId, turnNo, sinceLogId = null) => {
-        const key = String(matchId), turn = Number(turnNo);
+        const key = String(matchId), turn = exactReconciliationTurnR459(turnNo, 'turnNo');
         acceptedTurnByMatch.set(key, turn); rejectedTurnByMatch.delete(key); unknownOutcomeByMatch.delete(key);
         recordOutcomeCursor(key, sinceLogId);
       },
@@ -343,14 +360,14 @@
         const key = String(matchId);
         acceptedTurnByMatch.delete(key);
         unknownOutcomeByMatch.delete(key);
-        rejectedTurnByMatch.set(key, Number(turnNo));
+        rejectedTurnByMatch.set(key, exactReconciliationTurnR459(turnNo, 'turnNo'));
         recordOutcomeCursor(key, sinceLogId);
       },
       markUnknown: (matchId, turnNo, sinceLogId = null) => {
         const key = String(matchId);
         acceptedTurnByMatch.delete(key);
         rejectedTurnByMatch.delete(key);
-        unknownOutcomeByMatch.set(key, Number(turnNo));
+        unknownOutcomeByMatch.set(key, exactReconciliationTurnR459(turnNo, 'turnNo'));
         recordOutcomeCursor(key, sinceLogId);
       },
       reconcileFreshState
