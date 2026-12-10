@@ -80,6 +80,11 @@ assert.equal(complete.actions.length, 1);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
 assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
+assert.equal(
+  complete.actions[0].tokenTransitionEvidence,
+  complete.actions[0].legalityEvidence.tokenTransition,
+  'R550 forwards the exact R501 envelope token-transition evidence required by R173'
+);
 const repeatedComplete = completeProvider(completeRoot.roster, 'ally-paladin', {
   scenarioId: completeRoot.binding.scenarioId,
   phase: 'counterfactual_root_preflight'

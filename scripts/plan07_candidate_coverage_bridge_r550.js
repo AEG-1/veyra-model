@@ -446,7 +446,18 @@ function createR173LegalActionSetFromR514({
         },
         executionIdentity
       });
-      return { ...candidate, actionId };
+      const projected = { ...candidate, actionId };
+      if (candidate.tokenTransition && Number(candidate.tokenTransition.cost) > 0) {
+        const evidence = candidate.legalityEvidence?.tokenTransition;
+        if (typeof evidence !== 'string' || !evidence.trim()) {
+          fail('positive-cost R501 action is missing its validated token-transition evidence',
+            'R550_ACTION_TOKEN_EVIDENCE_MISSING');
+        }
+        // R173 has a dedicated field for the existing R501 envelope evidence.
+        // This is a pass-through of that exact source string, not a new rule.
+        projected.tokenTransitionEvidence = evidence;
+      }
+      return projected;
     });
   const actionIds = candidateActions.map(action => action.actionId);
   if (new Set(actionIds).size !== actionIds.length) {
