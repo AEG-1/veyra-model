@@ -133,7 +133,8 @@ function createR173LegalActionSetFromR514({
   seed,
   receipt,
   audit,
-  offlineActorLoadoutManifests
+  offlineActorLoadoutManifests,
+  schedulerBoundary = null
 } = {}) {
   const runner = runtimeApi?.strategicCounterfactualRunnerResearch173;
   if (!runner || typeof runner.hashJson !== 'function'
@@ -451,6 +452,7 @@ function createR173LegalActionSetFromR514({
     rootReceiptSha256: receiptSha256,
     independentAuditSha256: auditSha256,
     rootIdentity: structuredClone(receipt.rootIdentity),
+    schedulerBoundary: schedulerBoundary == null ? null : structuredClone(schedulerBoundary),
     actorLoadoutAuthenticated: false,
     backendLegalityAuthenticated: false,
     tier0Eligible: false,
@@ -520,19 +522,52 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
         || !['string', 'number'].includes(typeof binding.seed)
         || !Array.isArray(binding.sideOrder) || !Array.isArray(binding.initialCycleEligibleActorIds)
         || !Array.isArray(binding.offlineActorLoadoutManifests)) {
-      fail('scenario binding must provide mode, cluster, seed, side order, cycle snapshot and every actor manifest');
+      fail('scenario binding must provide mode, cluster, seed, side order, root cycle snapshot and every actor manifest');
     }
+    if (!Array.isArray(roster)) fail('current decision roster is required');
+    const currentActorId = String(actorId);
+    const decisionCycleEligibleActorIds = roster.filter(unit => unit
+      && unit.slotVacant !== true && unit.alive === true
+      && typeof unit.hp === 'number' && Number.isFinite(unit.hp) && unit.hp > 0)
+      .map(unit => String(unit.id));
+    if (!decisionCycleEligibleActorIds.includes(currentActorId)) {
+      fail('current Engine decision actor is not in the live roster cycle snapshot',
+        'R550_DECISION_ACTOR_OUTSIDE_CYCLE_SNAPSHOT');
+    }
+    const sourcePhase = requireText(context.phase, 'context.phase');
+    const ply = Number.isSafeInteger(context.ply) ? context.ply : null;
+    const branchId = typeof context.branchId === 'string' && context.branchId.trim()
+      ? context.branchId.trim() : null;
+    const decisionPhase = branchId == null
+      ? sourcePhase
+      : sourcePhase + ':branch:' + branchId + (ply == null ? '' : ':ply:' + ply);
+    const schedulerBoundary = {
+      schema: 'veyra.r550.r273_decision_root_scheduler_boundary.v1',
+      sourcePhase,
+      branchId,
+      ply,
+      rootCycleEligibleActorIds: binding.initialCycleEligibleActorIds.slice(),
+      decisionCycleEligibleActorIds: decisionCycleEligibleActorIds.slice(),
+      cycleSnapshotSource: 'explicit_living_occupied_actor_projection_of_exact_R273_decision_roster',
+      receiptSchedulerMode: 'per_decision_cycle_frozen_root_reinitialization',
+      matchSchedulerCursorConsumed: false,
+      matchSchedulerCursorParityEstablished: false,
+      qualificationEligible: false
+    };
     const receipt = offlineProvider.decisionRootReceiptFactory({
       roster,
       mode: binding.mode,
       sideOrder: binding.sideOrder,
-      actorId: String(actorId),
-      phase: requireText(context.phase, 'context.phase'),
+      actorId: currentActorId,
+      phase: decisionPhase,
       scenarioId,
       initialStateCluster: binding.initialStateCluster,
       seed: binding.seed,
       offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests,
-      initialCycleEligibleActorIds: binding.initialCycleEligibleActorIds,
+      // R511 binds this isolated decision root. It is intentionally not
+      // represented as the R273 match's cursor state; the latter is not
+      // exposed by this simulator callback contract.
+      initialCycleEligibleActorIds: decisionCycleEligibleActorIds,
       ...(binding.positionField ? { positionField: binding.positionField } : {})
     });
     const audit = offlineProvider.legalSiblingAuditFactory({
@@ -540,9 +575,10 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
       offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests
     });
     return createR173LegalActionSetFromR514({
-      runtimeApi, roster, actorId, mode: binding.mode,
+      runtimeApi, roster, actorId: currentActorId, mode: binding.mode,
       scenarioId, initialStateCluster: binding.initialStateCluster, seed: binding.seed,
-      receipt, audit, offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests
+      receipt, audit, offlineActorLoadoutManifests: binding.offlineActorLoadoutManifests,
+      schedulerBoundary
     });
   };
 }
