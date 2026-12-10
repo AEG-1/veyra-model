@@ -279,7 +279,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 
 // Cross-cell receipt reuse cannot disguise a different population projection.
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const otherCell = cellFixtures.find(other =>
     other.populationId !== cell.populationId || other.matchMode !== cell.matchMode);
   const invalidRun = fullSyntheticCellRun(cell);
@@ -295,7 +295,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 
 // Seat swaps, result completeness and fixed policy identities are hard checks.
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
   malformed.tournament.pairs[0].results[1].policyASeat = 'ally';
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
@@ -304,7 +304,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
   }), error => error && error.code === 'INTEGRATED_OUTCOME_SEAT_SWAP_INVALID');
 }
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
   malformed.tournament.pairs[0].results[0].complete = false;
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
@@ -313,7 +313,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
   }), error => error && error.code === 'INTEGRATED_OUTCOME_RESULT_INCOMPLETE');
 }
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
   malformed.tournament.pairs[0].policyA.configSha256 = digest('policy drift');
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
@@ -324,7 +324,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 
 // Duplicate pairs cannot increase terminal-match or root denominators.
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
   malformed.tournament.pairs[1].pairId = malformed.tournament.pairs[0].pairId;
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
@@ -336,7 +336,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 // Blocked attempts remain visible; missing/unclassified evidence is not silently
 // counted as complete. A known non-final blocked-root hint is rejected.
 {
-  const cell = validated.cells[0];
+  const cell = cellFixtures[0];
   const blockedRun = fullSyntheticCellRun(cell);
   const finalRoot = cell.roots.find(root => validated.splitManifest.finalTestClusters.includes(root.clusterId));
   blockedRun.tournament.blockedMatches.push({
