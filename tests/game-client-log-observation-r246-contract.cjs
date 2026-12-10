@@ -131,9 +131,11 @@ function assertCode(fn, code, label) {
       makePayload({ last_log_id: value })
     ), 'GAME_CLIENT_LOG_INTEGER_INVALID', 'malformed response watermark: ' + String(value));
 
-    assertCode(() => extractGameClientLogObservationsResearch246(
-      makePayload(), { afterLogId: value }
-    ), 'GAME_CLIENT_LOG_INTEGER_INVALID', 'malformed request cursor: ' + String(value));
+    if (value !== null) {
+      assertCode(() => extractGameClientLogObservationsResearch246(
+        makePayload(), { afterLogId: value }
+      ), 'GAME_CLIENT_LOG_INTEGER_INVALID', 'malformed request cursor: ' + String(value));
+    }
 
     assertCode(() => extractGameClientLogObservationsResearch246(
       makePayload({ season_match: { id: value } })
@@ -143,6 +145,11 @@ function assertCode(fn, code, label) {
       makePayload({ last_log_id: 1, new_logs: [makeLog(value)] })
     ), 'GAME_CLIENT_LOG_INTEGER_INVALID', 'malformed log ID: ' + String(value));
   }
+  const nullCursor = extractGameClientLogObservationsResearch246(makePayload(), {
+    afterLogId: null
+  });
+  assert.equal(nullCursor.coverageKnown, false, 'null means no request cursor was supplied');
+
   assertCode(() => extractGameClientLogObservationsResearch246(
     makePayload({ last_log_id: 1, new_logs: [makeLog('0')] })
   ), 'GAME_CLIENT_LOG_ID_INVALID', 'zero log ID is not a valid event row');
