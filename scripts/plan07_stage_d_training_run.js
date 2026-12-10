@@ -601,7 +601,8 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         legalActionsProvider,
         scenarios,
         actionOracleScenarios,
-        rootDecisionReceipts
+        rootDecisionReceipts,
+        actorLoadoutManifestsByScenarioId: manifestsByScenarioId
       });
     }
   }
