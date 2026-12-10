@@ -22,7 +22,7 @@ assert.ok(bundle.startsWith('// ==UserScript==\n') && metadataEnd > 0,
 const metadataBlock = bundle.slice(0, metadataEnd + '// ==/UserScript=='.length);
 const metadataLines = metadataBlock.split('\n');
 const metadataValues = name => metadataLines
-  .filter(line => line.startsWith('// @' + name))
+  .filter(line => line.startsWith('// @' + name + ' '))
   .map(line => line.slice(('// @' + name).length).trim());
 assert.deepEqual(metadataValues('match'), ['https://demonicscans.org/pvp_battle.php*'],
   'the development userscript is scoped to exactly the supported battle page');
