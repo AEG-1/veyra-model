@@ -1,0 +1,79 @@
+name: VEYRA Stage D branch generated-source refresh handoff
+
+on:
+  push:
+    branches:
+      - feat/plan07-stage-d-training-runner-techlead-20261210
+
+permissions:
+  contents: write
+
+concurrency:
+  group: veyra-stage-d-generated-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-validate:
+    name: Refresh this Stage D branch and validate the no-run gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact lockfile dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the maintained generated-source refresher
+        run: npm run build:refresh
+      - name: Verify refreshed registered sources and generated outputs
+        run: npm run build:verify
+      - name: Run Stage D training-evaluation and fail-closed lock contracts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run test:training-evaluation
+      - name: Run current-viewer action/runtime contracts
+        run: npm run test:action-runtime
+      - name: Run all maintained smoke/equivalence groups
+        run: npm run test:smoke
+      - name: Assert production release remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          test "$status" -eq 2
+          test ! -e dist/veyra-player-userscript-r508.js
+      - name: Commit only generator-produced registry and checksum files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh generated sources for R557 v3 Stage D runner"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+      - name: Capture generator outputs and no-run gate status
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt > "$RUNNER_TEMP/generated-paths.txt"
+          git status --short > "$RUNNER_TEMP/generated-status.txt"
+          tar -czf "$RUNNER_TEMP/stage-d-generated-refresh.tar.gz" SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          cat "$RUNNER_TEMP/generated-status.txt"
+      - name: Upload exact generated outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-stage-d-generated-refresh-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/stage-d-generated-refresh.tar.gz
+            ${{ runner.temp }}/generated-paths.txt
+            ${{ runner.temp }}/generated-status.txt
+          if-no-files-found: error
+          retention-days: 3
