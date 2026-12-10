@@ -307,9 +307,12 @@ async function main() {
   assert.equal(runtimeSkillInventory.complete, true,
     'R244 can bind the current viewer inventory from the exact state response');
   assert.deepEqual(runtimeSkillInventory.skillNames, ['Slash']);
-  assert.match(runtimeSkillInventory.evidence, /pvp_battle_state\\.php me\\.skills/);
+  assert.match(runtimeSkillInventory.evidence, /pvp_battle_state\.php me\.skills/);
+  assert.match(runtimeSkillInventory.evidence,
+    /does not establish an action request or pvp_battle_action\.php acceptance/i,
+    'the state/inventory read must explicitly disclaim action submission/acceptance');
   assert.doesNotMatch(runtimeSkillInventory.evidence,
-    /pvp_battle_action\\.php|request acceptance|accepted action/i,
+    /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
 
   // The historical raw inventory contains a numeric roster-object .slot leaf
