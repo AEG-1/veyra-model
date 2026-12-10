@@ -557,7 +557,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
 
   const evaluation = R369.evaluateCalibratedWpr({
     model,
-    calibration,
+    calibration: calibration.calibration,
     rollouts: makeEvaluationRows(false)
   });
   assert.notEqual(evaluation.rawMetrics, evaluation.calibratedMetrics,
@@ -568,7 +568,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(evaluation.calibration.foldCount, calibration.foldCount);
   assert.throws(() => R369.evaluateCalibratedWpr({
     model,
-    calibration,
+    calibration: calibration.calibration,
     rollouts: trainingRollouts
   }), error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE',
   'model/calibration training roots cannot be reused as evaluation roots');
