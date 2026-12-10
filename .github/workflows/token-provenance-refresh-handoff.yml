@@ -1,0 +1,54 @@
+name: Token provenance maintained source refresh handoff
+
+on:
+  push:
+    branches:
+      - feature/plan07-single-match-token-census
+
+permissions:
+  contents: write
+
+concurrency:
+  group: token-provenance-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-test:
+    name: Refresh source registry and run token action-runtime regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies without creating a lockfile
+        run: npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+      - name: Run maintained generated source refresher
+        run: npm run build:refresh
+      - name: Verify source registry and deterministic build outputs
+        run: npm run build:verify
+      - name: Run the registered action-runtime group
+        run: npm run test:action-runtime
+      - name: Confirm production release remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          test "$status" -eq 2
+          test ! -e dist/veyra-player-userscript-r508.js
+      - name: Commit only maintained generated outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh generated outputs for token provenance"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+      - name: Confirm generated outputs are clean
+        run: git status --short
