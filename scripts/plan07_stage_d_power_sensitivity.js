@@ -13,21 +13,21 @@ function fail(message) {
 
 function finitePositive(value, label) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    fail(\`${label} must be a finite number greater than zero\`);
+    fail(`${label} must be a finite number greater than zero`);
   }
   return value;
 }
 
 function integerInRange(value, label, minimum, maximum) {
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
-    fail(\`${label} must be an integer from ${minimum} through ${maximum}\`);
+    fail(`${label} must be an integer from ${minimum} through ${maximum}`);
   }
   return value;
 }
 
 function probability(value, label) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
-    fail(\`${label} must be a finite probability from zero through one\`);
+    fail(`${label} must be a finite probability from zero through one`);
   }
   return value;
 }
@@ -76,7 +76,7 @@ function makeNormalRandom(seed) {
 }
 
 function deriveSeed(baseSeed, rootCount, rootSd, improvementAboveMargin) {
-  const text = \`${baseSeed}|${rootCount}|${rootSd}|${improvementAboveMargin}\`;
+  const text = `${baseSeed}|${rootCount}|${rootSd}|${improvementAboveMargin}`;
   let hash = 2166136261;
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index);
@@ -235,5 +235,5 @@ module.exports = Object.freeze({
 });
 
 if (require.main === module) {
-  process.stdout.write(\`${JSON.stringify(buildSensitivityReport(), null, 2)}\\n\`);
+  process.stdout.write(`${JSON.stringify(buildSensitivityReport(), null, 2)}\n`);
 }
