@@ -40,7 +40,7 @@ assert.equal(prepared.rootClusterManifest.splitManifest.modelSelectionClusters.l
 assert.equal(prepared.rootClusterManifest.splitManifest.calibrationClusters.length, 0);
 assert.equal(prepared.rootClusterManifest.splitManifest.finalTestClusters.length, 0);
 
-const sourceCell = prepared.preparedCells.find(cell => cell.key === 'engine_vs_defense_ai::1v1');
+const sourceCell = prepared.preparedCells.find(cell => cell.key === 'engine_vs_defense_ai::5v5');
 assert.ok(sourceCell, 'the bounded integration cell must exist');
 const selectedRoots = sourceCell.scenarios.slice(0, 11);
 assert.equal(selectedRoots.length, 11);
@@ -94,7 +94,7 @@ const candidateDomainDiagnostics = selectedRoots.map(scenario => {
         const audit = sourceCell.offlineProvider.legalSiblingAuditFactory({
           receipt: rootRecord.receipt,
           roster: scenario.initialState,
-          mode: '1v1',
+          mode: sourceCell.matchMode,
           offlineActorLoadoutManifests: manifests
         });
         auditSummary = {
@@ -137,13 +137,13 @@ assert.ok(supportedScenarioIds.size > 0,
 const skillNames = Object.keys(skillBook.skills).sort();
 const actionFeatureNames = Runner.createFeatureSchema(skillNames);
 const result = Runner.runPreparedCell(api, testCell, {
-  maxPlies: 80,
+  maxPlies: 160,
   actionFeatureNames,
   skillNames
 });
 
 assert.equal(result.populationId, 'engine_vs_defense_ai');
-assert.equal(result.matchMode, '1v1');
+assert.equal(result.matchMode, '5v5');
 assert.equal(result.sourceRootCount, 11);
 assert.equal(result.tournament.scheduledPairCount, 11);
 assert.equal(
