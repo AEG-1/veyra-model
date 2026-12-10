@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 22
       - name: Run the maintained generated-source refresher
-        run: npm run build:refresh
+        run: npm run build:refresh -- --add data/plan07_simulator_root_seed_manifest_r557_v3.json
       - name: Verify source registry, deterministic builds and generated checksums
         run: npm run build:verify
       - name: Run R557 provenance and token-ledger contracts
