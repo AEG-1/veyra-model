@@ -394,14 +394,16 @@ async function main() {
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
 
+  const cursorOnlyLedger = R459.createSubmissionLedgerR459();
+  cursorOnlyLedger.markUnknown('7001', 4, 12);
+  assert.equal(cursorOnlyLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: responseBatchEvidence.cursor
+  }), 'reconciliation_blocked', 'cursor-only evidence cannot be separated from its response turn');
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
   assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
     matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: responseBatchEvidence.cursor
   }), null, 'the original GET cursor plus its same-response advanced turn can reconcile the previously ambiguous outcome');
-  assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
-    matchId: '7001', cursor: responseBatchEvidence.cursor
-  }), 'reconciliation_blocked', 'cursor-only evidence cannot be separated from its response turn');
   assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
     responseWithNewLogs, { matchId: 7001, sinceLogId: 14 }
   ), error => error && error.code === 'R246_LOG_ORDER_INVALID',
