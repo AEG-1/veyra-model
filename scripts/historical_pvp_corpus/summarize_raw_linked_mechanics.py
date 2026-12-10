@@ -365,7 +365,8 @@ def summarize_raw_linked_mechanics(
                 skill_descriptor_relation_counts[field]["id"][skill_id_relation] += count
                 skill_descriptor_relation_counts[field]["cost"][skill_cost_relation] += count
                 context_signature = raw_context + log_context + (
-                    raw_state, log_state, actor_key_relation, target_key_relation
+                    raw_state, log_state, actor_key_relation, target_key_relation,
+                    skill_name_relation, skill_id_relation, skill_cost_relation,
                 )
                 signal_context_occurrences[field][context_signature] += count
                 pair_context_signatures[field].add(context_signature)
@@ -422,6 +423,7 @@ def summarize_raw_linked_mechanics(
         fields = RAW_CONTEXT_FIELDS + LOG_CONTEXT_FIELDS + (
             "embedded_signal_state", "standalone_signal_state",
             "actor_key_value_relation", "target_key_value_relation",
+            "skill_name_value_relation", "skill_id_value_relation", "skill_cost_value_relation",
         )
         for key, count in sorted(signal_context_occurrences[field].items()):
             item = dict(zip(fields, key))
@@ -617,8 +619,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         "Signatures contain only fixed event-kind, object-shape and source-state categories. "
         "A standalone row may be repeated when multiple embedded occurrences share one candidate pair.",
         "",
-        "| Signal | Embedded kind | Embedded actor key state | Embedded target key state | Embedded skill name state | Standalone top kind | Standalone actor key state | Standalone target key state | Actor key relation | Target key relation | Signal source states | Occurrences | Candidate-pair memberships |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---:|---:|",
+        "| Signal | Embedded kind | Embedded actor key state | Embedded target key state | Embedded skill name state | Standalone top kind | Standalone actor key state | Standalone target key state | Actor key relation | Target key relation | Skill name relation | Skill ID relation | Skill cost relation | Signal source states | Occurrences | Candidate-pair memberships |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---:|---:|",
     ])
     for field in SIGNAL_FIELDS:
         signatures = report["signals"][field]["context_signatures"]
@@ -633,7 +635,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"{row['embedded_target_key_state']} | {row['embedded_skill_name_state']} | "
                 f"{row['standalone_top_level_kind']} | {row['standalone_actor_key_state']} | "
                 f"{row['standalone_target_key_state']} | {row['actor_key_value_relation']} | "
-                f"{row['target_key_value_relation']} | {row['embedded_signal_state']} / "
+                f"{row['target_key_value_relation']} | {row['skill_name_value_relation']} | "
+                f"{row['skill_id_value_relation']} | {row['skill_cost_value_relation']} | "
+                f"{row['embedded_signal_state']} / "
                 f"{row['standalone_signal_state']} | {row['embedded_event_occurrences']:,} | "
                 f"{row['candidate_pair_signature_memberships']:,} |"
             )
