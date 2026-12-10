@@ -1242,8 +1242,9 @@ export async function runLocalTransportIntegrationTest() {
           'guardInstalled: globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true,' +
           'webTransportBlocked: typeof WebTransport === "undefined",' +
           'peerConnectionBlocked: typeof RTCPeerConnection === "undefined",' +
-          'eventSourceBlocked: typeof EventSource === "undefined",' +
-          'workerBlocked: typeof Worker === "undefined",' +
+          'eventSourceAvailable: typeof EventSource === "function",' +
+          'workerAvailable: typeof Worker === "function",' +
+          'sharedWorkerAvailable: typeof SharedWorker === "function",' +
           'sendBeaconMarked: navigator.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true,' +
           'sendBeaconReturnedFalse: beaconResult === false' +
         '};';
@@ -1494,8 +1495,9 @@ export async function runLocalTransportIntegrationTest() {
       guardInstalled: true,
       webTransportBlocked: true,
       peerConnectionBlocked: true,
-      eventSourceBlocked: true,
-      workerBlocked: true,
+      eventSourceAvailable: true,
+      workerAvailable: true,
+      sharedWorkerAvailable: true,
       sendBeaconMarked: true,
       sendBeaconReturnedFalse: true
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
@@ -1572,6 +1574,12 @@ export async function runLocalTransportIntegrationTest() {
     assert.ok(fixtureCookie, 'Set-Cookie from route.fetch must update the browser context cookie jar');
     assert.equal(fixtureCookie.value, 'local-only');
     assert.equal(fixtureCookie.httpOnly, true);
+    assert.equal(observed.csrfFieldSubmitted, true, 'the native form submission must include its hidden CSRF field');
+    const cookieMetadata = await summarizeSessionCookies(normal.context, allowedOrigin);
+    assert.ok(cookieMetadata.cookieNames.includes('phase1_fixture_session'));
+    assert.equal(cookieMetadata.valuesRetained, false);
+    assert.equal(JSON.stringify(cookieMetadata).includes('local-only'), false, 'cookie values must never enter the receipt');
+    assert.equal(JSON.stringify(cookieMetadata).includes('fixture-csrf-secret'), false);
     assert.deepEqual(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), { finalUrl: allowedOrigin + '/game_dash.php', status: 200 });
     await normal.context.close();
 
@@ -1583,22 +1591,24 @@ export async function runLocalTransportIntegrationTest() {
       { waitUntil: 'domcontentloaded' }
     );
     await badInitialSignIn.page.waitForTimeout(100);
-    assert.equal(safeInitialResponse.status(), 200,
-      'an unexpected sign-in GET response must be replaced with an inert document');
+    assert.equal(safeInitialResponse.status(), 503,
+      'the original upstream non-2xx document must be rendered so its challenge/error scripts can run');
     assert.deepEqual(badInitialSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
       finalUrl: allowedOrigin + SIGN_IN_PATH,
-      status: 503,
-      responseBodySuppressed: true
+      status: 503
     });
+    assert.ok(await badInitialSignIn.page.locator('script').count() > 0,
+      'the original upstream script must remain visible to the browser');
     assert.equal(await badInitialSignIn.page.locator('form').count(), 0,
-      'the upstream non-2xx sign-in GET body must not be exposed to the page');
+      'the error fixture intentionally has no sign-in form');
     assert.equal(observed.stateReads, stateReadsBeforeBadGet,
       'the non-2xx sign-in GET script/meta-refresh must not trigger a state read');
-    assert.deepEqual(badInitialSignIn.getStopState(), {
-      signInStopEnforced: true,
-      blockedAfterSignInStop: 0,
-      followUpStateReadsAfterSignInStop: 0
-    });
+    const badGetStopState = badInitialSignIn.getStopState();
+    assert.equal(badGetStopState.signInStopEnforced, true);
+    assert.ok(badGetStopState.blockedAfterSignInStop > 0,
+      'post-failure page-initiated state requests must be intercepted');
+    assert.ok(badGetStopState.followUpStateReadsAfterSignInStop > 0,
+      'the test page must attempt a state read that is then blocked');
     await badInitialSignIn.context.close();
     signInGetStatusOverride = null;
 
@@ -1622,16 +1632,16 @@ export async function runLocalTransportIntegrationTest() {
     await badPostSignIn.page.waitForTimeout(100);
     assert.deepEqual(badPostSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
       finalUrl: allowedOrigin + SIGN_IN_PATH,
-      status: 503,
-      responseBodySuppressed: true
+      status: 503
     });
+    assert.ok(await badPostSignIn.page.locator('script').count() > 0,
+      'the original failed sign-in POST response should be rendered');
     assert.equal(observed.stateReads, stateReadsBeforeBadPost,
       'the non-2xx sign-in POST script/meta-refresh must not trigger a state read');
-    assert.deepEqual(badPostSignIn.getStopState(), {
-      signInStopEnforced: true,
-      blockedAfterSignInStop: 0,
-      followUpStateReadsAfterSignInStop: 0
-    });
+    const badPostStopState = badPostSignIn.getStopState();
+    assert.equal(badPostStopState.signInStopEnforced, true);
+    assert.ok(badPostStopState.blockedAfterSignInStop > 0);
+    assert.ok(badPostStopState.followUpStateReadsAfterSignInStop > 0);
     await badPostSignIn.context.close();
     signInPostStatusOverride = null;
 
@@ -1840,9 +1850,9 @@ export async function runLocalTransportIntegrationTest() {
       peerConnectionBlocked: typeof globalThis.RTCPeerConnection === 'undefined',
       webkitPeerConnectionBlocked: typeof globalThis.webkitRTCPeerConnection === 'undefined',
       mozPeerConnectionBlocked: typeof globalThis.mozRTCPeerConnection === 'undefined',
-      eventSourceBlocked: typeof globalThis.EventSource === 'undefined',
-      workerBlocked: typeof globalThis.Worker === 'undefined',
-      sharedWorkerBlocked: typeof globalThis.SharedWorker === 'undefined',
+      eventSourceAvailable: typeof globalThis.EventSource === 'function',
+      workerAvailable: typeof globalThis.Worker === 'function',
+      sharedWorkerAvailable: typeof globalThis.SharedWorker === 'function',
       sendBeaconBlocked: navigator.sendBeacon(url, 'phase1-read-only-probe') === false
     }), externalOrigin + '/phase1-transport-probe');
     assert.deepEqual(alternateTransportStatus, {
@@ -1851,9 +1861,9 @@ export async function runLocalTransportIntegrationTest() {
       peerConnectionBlocked: true,
       webkitPeerConnectionBlocked: true,
       mozPeerConnectionBlocked: true,
-      eventSourceBlocked: true,
-      workerBlocked: true,
-      sharedWorkerBlocked: true,
+      eventSourceAvailable: true,
+      workerAvailable: true,
+      sharedWorkerAvailable: true,
       sendBeaconBlocked: true
     }, 'alternate non-HTTP transports must be unavailable in the capture page');
     assert.equal(externalObserved.requests, externalRequestsBeforeTransportProbe,
