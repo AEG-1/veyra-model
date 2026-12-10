@@ -232,6 +232,11 @@ assert.throws(
   error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID',
   'negative observed token maxima remain malformed'
 );
+assert.throws(
+  () => normalizeTokenFields({ tokens_max: 40.5 }),
+  error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID',
+  'fractional token maxima remain malformed rather than being rounded'
+);
 
 // Member-level field states must retain absent vs null, empty vs nonempty,
 // explicit numeric zero vs string "0", false booleans and unmodeled key counts.
