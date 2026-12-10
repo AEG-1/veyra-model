@@ -80,6 +80,45 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:training-evaluation
+      - name: Emit exact v3 Gate 0 draft lock proposal (does not create roots)
+        env:
+          DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+        run: |
+          node scripts/plan07_stage_d_training_run.js --write-lock "$DRAFT_LOCK_PATH"
+          node -e "
+            const fs = require('node:fs');
+            const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
+            if (lock.status !== 'draft_pending_issue_488_approval'
+                || lock.executionAuthorized !== false
+                || lock.frozenScope !== 'training_only_development'
+                || lock.r557.rootGeneratorVersion !== 'r557.3'
+                || lock.dataAccess.training !== true
+                || lock.dataAccess.modelSelection !== false
+                || lock.dataAccess.calibration !== false
+                || lock.dataAccess.finalTest !== false
+                || lock.dataAccess.productionSubmission !== false
+                || lock.dataAccess.productionActivation !== false) {
+              throw new Error('draft Gate 0 lock is not the exact unapproved training-only proposal');
+            }
+            process.stdout.write(JSON.stringify({
+              status: lock.status,
+              executionAuthorized: lock.executionAuthorized,
+              identitySha256: lock.identitySha256,
+              stageDProtocolSha256: lock.protocolIdentity.stageDProtocolSha256,
+              lockSha256: lock.lockSha256,
+              rootGeneratorVersion: lock.r557.rootGeneratorVersion,
+              trainingSeedCount: lock.r557.trainingSeedIds.length,
+              cellCount: lock.cells.length,
+              dataAccess: lock.dataAccess
+            }, null, 2) + '\\n');
+          "
+      - name: Upload the exact draft lock for independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-gate0-draft-lock-${{ github.sha }}
+          path: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+          if-no-files-found: error
+          retention-days: 30
 
   training-lock-presence:
     name: Check whether the approved Gate 0 lock has been published
