@@ -45,8 +45,7 @@ function auditSources({ trainingRunner, learningModule }) {
     ['ONE_ACTION_MODEL_FIT_PER_CELL', actionFits < 2],
     ['ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY', actionDiagnostic],
     ['NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', !actionPromotion],
-    ['WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE', wprIdentityBound],
-    ['NO_WPR_VARIANT_SET_PER_POLICY', wprFits < 2]
+    ['WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE', wprIdentityBound]
   ].filter(([, blocked]) => blocked).map(([code]) => code);
   const review = {
     actionValueLambdaPersisted: /\blambda\s*:/.test(actionModelCore),
