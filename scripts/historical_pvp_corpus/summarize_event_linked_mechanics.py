@@ -72,6 +72,7 @@ PAIR_FIELDS = (
     "tick_damage_preview",
     "tick_max_hp_rate",
 )
+ROW_CONTEXT_FIELDS = ("logId", "id", "turnNo", "matchId")
 
 EVENT_KIND_MAP = {
     "attack": "attack", "damage": "damage", "heal": "heal",
@@ -179,6 +180,10 @@ def summarize_event_linked_mechanics(
     by_details_kind: dict[str, Counter[str]] = {name: Counter() for name in SIGNAL_FIELDS}
     by_relation: dict[str, Counter[str]] = {name: Counter() for name in SIGNAL_FIELDS}
     by_skill_shape: dict[str, Counter[str]] = {name: Counter() for name in SIGNAL_FIELDS}
+    by_row_context: dict[str, dict[str, Counter[str]]] = {
+        name: {field: Counter() for field in ROW_CONTEXT_FIELDS}
+        for name in SIGNAL_FIELDS
+    }
     context_signatures: dict[str, Counter[tuple[str, ...]]] = {
         name: Counter() for name in SIGNAL_FIELDS
     }
@@ -222,6 +227,11 @@ def summarize_event_linked_mechanics(
         skill_name_state = _path_state(details, "skill.name")
         skill_id_state = _path_state(details, "skill.id")
         skill_cost_state = _path_state(details, "skill.cost")
+        # Source-state only: keep standalone row identity/cursor/turn shape
+        # visible without serializing any row ID, match ID or turn value.
+        row_context_states = {
+            field: _path_state(data, field) for field in ROW_CONTEXT_FIELDS
+        }
         match_key = _ident(data.get("matchId")) if "matchId" in data else None
         actor_key = _ident(actor.get("key")) if isinstance(actor, dict) and "key" in actor else None
         target_key = _ident(target.get("key")) if isinstance(target, dict) and "key" in target else None
@@ -240,10 +250,14 @@ def summarize_event_linked_mechanics(
             by_details_kind[signal][details_kind] += 1
             by_relation[signal][relation] += 1
             by_skill_shape[signal][skill_shape] += 1
+            for field_name, field_state in row_context_states.items():
+                by_row_context[signal][field_name][field_state] += 1
             signature = (
                 event_kind, details_kind, actor_shape, actor_side,
                 target_shape, target_side, relation, skill_shape,
-                skill_name_state, skill_id_state, skill_cost_state, state,
+                skill_name_state, skill_id_state, skill_cost_state,
+                row_context_states["logId"], row_context_states["id"],
+                row_context_states["turnNo"], row_context_states["matchId"], state,
             )
             context_signatures[signal][signature] += 1
             if len(context_signatures[signal]) > max_context_signatures:
@@ -277,6 +291,9 @@ def summarize_event_linked_mechanics(
             raise EventLinkedMechanicsError("Actor/target relation counts do not reconcile")
         if sum(context_signatures[signal].values()) != present_rows[signal]:
             raise EventLinkedMechanicsError("Same-event context signature counts do not reconcile")
+        for field_name in ROW_CONTEXT_FIELDS:
+            if sum(by_row_context[signal][field_name].values()) != present_rows[signal]:
+                raise EventLinkedMechanicsError("Same-event row-context source states do not reconcile")
     for pair, counts in pairwise.items():
         if sum(counts.values()) != pairwise_rows[pair]:
             raise EventLinkedMechanicsError("Pairwise same-event co-occurrence counts do not reconcile")
@@ -289,7 +306,8 @@ def summarize_event_linked_mechanics(
                 "event_kind", "details_kind", "actor_shape", "actor_side",
                 "target_shape", "target_side", "actor_target_relation",
                 "skill_shape", "skill_name_state", "skill_id_state",
-                "skill_cost_state", "signal_value_shape",
+                "skill_cost_state", "log_id_state", "event_id_state",
+                "turn_no_state", "match_id_state", "signal_value_shape",
             )
             item = dict(zip(fields, key))
             item["rows"] = int(count)
@@ -303,6 +321,10 @@ def summarize_event_linked_mechanics(
             "same_event_details_kind_counts": {key: int(value) for key, value in sorted(by_details_kind[signal].items())},
             "same_event_actor_target_relation_counts": {key: int(value) for key, value in sorted(by_relation[signal].items())},
             "same_event_skill_object_shape_counts": {key: int(value) for key, value in sorted(by_skill_shape[signal].items())},
+            "same_event_row_context_state_counts": {
+                field: {key: int(value) for key, value in sorted(by_row_context[signal][field].items())}
+                for field in ROW_CONTEXT_FIELDS
+            },
             "distinct_matches_with_field": len(signal_matches[signal]),
             "distinct_match_actor_keys_with_field": len(signal_actors[signal]),
             "distinct_match_target_keys_with_field": len(signal_targets[signal]),
@@ -422,8 +444,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "The table uses fixed event/side/object-shape buckets. It does not expose skill names, IDs, values or event identifiers.",
         "",
-        "| Field | Event kind | Details kind | Actor → target | Skill object | Signal value shape | Rows |",
-        "|---|---|---|---|---|---|---:|",
+        "| Field | Event kind | Details kind | Actor → target | Skill object | logId state | id state | turnNo state | matchId state | Signal shape | Rows |",
+        "|---|---|---|---|---|---|---|---|---|---|---:|",
     ])
     for field in SIGNAL_FIELDS:
         signatures = report["signals"][field]["same_event_context_signatures"]
@@ -433,6 +455,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(
                 f"| {field} | {item['event_kind']} | {item['details_kind']} | "
                 f"{item['actor_target_relation']} | {item['skill_shape']} | "
+                f"{item['log_id_state']} | {item['event_id_state']} | "
+                f"{item['turn_no_state']} | {item['match_id_state']} | "
                 f"{item['signal_value_shape']} | {item['rows']:,} |"
             )
     lines.extend([
