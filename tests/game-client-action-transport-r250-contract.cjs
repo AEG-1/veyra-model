@@ -2009,6 +2009,18 @@ async function main() {
     'numeric-string ledger values remain visible but do not authorize an action envelope');
   assert.ok(numericStringEnvelope.unresolvedInputs.includes('actor.tokensMaxSourceType'));
 
+  const fractionalBalanceSourceActor = nativeActorFromRosterTokenFields(40.5, 40);
+  assert.equal(fractionalBalanceSourceActor.tokens, 40.5);
+  assert.equal(fractionalBalanceSourceActor.sourceFieldStates.tokens, 'number_positive');
+  const fractionalBalanceEnvelope = reviveProvider({
+    actor: fractionalBalanceSourceActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(fractionalBalanceEnvelope.status, 'unresolved',
+    'a fractional numeric balance remains visible but cannot become a whole-token action ledger');
+  assert.ok(fractionalBalanceEnvelope.unresolvedInputs.includes('actor.tokens'));
+
   const zeroMaximumSourceActor = nativeActorFromRosterTokenFields(0, 0);
   const zeroMaximumEnvelope = reviveProvider({
     actor: zeroMaximumSourceActor,
