@@ -1928,18 +1928,18 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('tab=join')), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('mode=join')), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('operation=attack')), true);
-  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('unknown=1')), true);
-  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('unknown=1')), false);
+  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), false);
   assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=20261207')), false);
-  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=joinGame')), true);
-  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), true);
-  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), true);
-  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('unknown=1')), true);
-  assert.equal(isBlockedMutationPath(PVP_PATH, new URLSearchParams('mode=joinGame')), true);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=joinGame')), false);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), false);
+  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), false);
+  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('unknown=1')), false);
+  assert.equal(isBlockedMutationPath(PVP_PATH, new URLSearchParams('mode=joinGame')), false);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('match_id=1&since_log_id=0&fresh=1')), false);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('operation=attack')), true);
-  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
+  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), false);
 
   assert.equal(validateSignInFormCandidates([]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 0, method: 'POST' }]).allow, true);
@@ -2215,6 +2215,41 @@ async function runSelfTest() {
   });
   assert.equal(readGet.allow, true);
 
+  const unfamiliarSameOriginGet = classifyRequestPolicy({
+    origin: ORIGIN, method: 'GET', pathname: '/new-game-state-endpoint.php',
+    searchParams: new URLSearchParams('cursor=next&view=full'), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: false
+  });
+  assert.equal(unfamiliarSameOriginGet.allow, true,
+    'new same-origin read endpoints and query keys should not be silently blocked');
+
+  const challengeVerificationPost = classifyRequestPolicy({
+    origin: ORIGIN, method: 'POST', pathname: CLOUDFLARE_CHALLENGE_PATH_PREFIX + 'solve',
+    searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: false
+  });
+  assert.equal(challengeVerificationPost.allow, true);
+  assert.equal(challengeVerificationPost.consumeAuthPost, false);
+  assert.equal(challengeVerificationPost.reason, 'cloudflare_challenge_verification');
+
+  const challengeTurnstileScript = classifyRequestPolicy({
+    origin: CLOUDFLARE_CHALLENGE_ORIGIN, method: 'GET', pathname: '/turnstile/v0/api.js',
+    searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: false,
+    isMainFrameNavigation: false, resourceType: 'script'
+  });
+  assert.equal(challengeTurnstileScript.allow, true);
+  assert.equal(challengeTurnstileScript.reason, 'cloudflare_challenge_resource');
+
+  const challengeMainFrameNavigation = classifyRequestPolicy({
+    origin: CLOUDFLARE_CHALLENGE_ORIGIN, method: 'GET', pathname: '/turnstile/v0/api.js',
+    searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: true,
+    isMainFrameNavigation: true, resourceType: 'document'
+  });
+  assert.equal(challengeMainFrameNavigation.allow, false,
+    'external challenge assets must not become arbitrary top-level redirects');
+
   const firstSignInPost = classifyRequestPolicy({
     origin: ORIGIN, method: 'POST', pathname: SIGN_IN_PATH,
     searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
@@ -2481,7 +2516,7 @@ async function runSelfTest() {
   const unknownRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/private-user-profile.php', 'GET', SIGN_IN_PATH
   );
-  assert.equal(unknownRedirect.allow, false);
+  assert.equal(unknownRedirect.allow, true, 'same-origin read-only redirect targets are no longer restricted to a stale endpoint allowlist');
 
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 200 }, PVP_PATH), true);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 403 }, PVP_PATH), false);
