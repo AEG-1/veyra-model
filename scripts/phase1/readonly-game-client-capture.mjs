@@ -42,6 +42,7 @@ const MUTATING_PATH = /(?:^|\/)(?:submit|auto.?play|queue|join|create|start|leav
 const MUTATING_QUERY_KEY = /^(?:action|operation|do|cmd|command|submit|execute|perform|start|leave|cancel|toggle|purchase|buy|equip|upgrade|delete|claim|accept|decline|join|invite|auto_?play|queue)$/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
+const MAX_JSON_RESPONSES = 80;
 const MAX_SHAPE_PATHS = 500;
 const MAX_ARRAY_ITEMS = 100;
 const MAX_SHAPE_NODES = 2000;
@@ -914,7 +915,12 @@ export function summarizeJsonShape(value) {
         }
         nodesVisited += 1;
         const child = current[rawKey];
-        const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
+        const normalizedKey = normalizedFieldKey(rawKey);
+        const key = SENSITIVE_GAMEPLAY_KEY.test(normalizedKey)
+          ? '[redacted]'
+          : /^\d+$/.test(rawKey) || /^[0-9a-f-]{24,}$/i.test(rawKey)
+            ? '*'
+            : rawKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || '*';
         const childPath = currentPath ? currentPath + '.' + key : key;
         addPath(childPath + ':' + typeName(child));
         if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) addPath(childPath + ':class=' + costClass(child));
@@ -933,11 +939,12 @@ export function summarizeJsonShape(value) {
   visit(value, '$', 6);
   return [...paths];
 }
-const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|ip|username|accountid|avatar|message|chat|comment|biography|description|profileurl|signature)/i;
+const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|ip|username|accountid|avatar|chat|comment|biography|profileurl|signature)/i;
 const SAFE_GAMEPLAY_ENUM_KEYS = new Set([
   'side', 'team', 'class', 'kind', 'type', 'status', 'skill', 'skillname',
   'action', 'actionname', 'effect', 'effectname', 'targettype', 'resource',
-  'resourcetype', 'slot', 'category', 'phase', 'turnstate'
+  'resourcetype', 'slot', 'category', 'phase', 'turnstate', 'name',
+  'message', 'description', 'label', 'title', 'text', 'eventname'
 ]);
 
 function normalizedFieldKey(value) {
@@ -948,17 +955,11 @@ function isSensitiveGameField(key, parents) {
   const normalized = normalizedFieldKey(key);
   if (SENSITIVE_GAMEPLAY_KEY.test(normalized)) return true;
   if (/id$/.test(normalized)) {
-    const gameIdentityContexts = new Set([
-      'me', 'viewer', 'player', 'players', 'roster', 'member', 'members',
-      'match', 'turn', 'target', 'targets', 'skill', 'skills', 'action',
-      'actions', 'effect', 'effects', 'item', 'items', 'ability',
-      'abilities', 'character', 'characters', 'party', 'team', 'teams',
-      'opponents', 'allies'
-    ]);
-    return !parents.some(parent => gameIdentityContexts.has(normalizedFieldKey(parent)));
-  }
-  if (normalized === 'name') {
-    return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities|class|classes|status|statuses)$/.test(normalizedFieldKey(parent)));
+    if (new Set([
+      'id', 'matchid', 'turnid', 'turnuserid', 'userid', 'playerid',
+      'targetid', 'skillid', 'actionid', 'effectid', 'itemid', 'abilityid'
+    ]).has(normalized)) return false;
+    return !parents.some(parent => /^(?:me|viewer|player|players|roster|member|members|match|turn|target|targets|skill|skills|action|actions|effect|effects|item|items|ability|abilities|character|characters|party|team|teams|opponents|allies)$/.test(normalizedFieldKey(parent)));
   }
   return false;
 }
@@ -1007,12 +1008,9 @@ export function summarizeGameplayValues(value) {
     }
     if (typeof current === 'string') {
       const normalized = normalizedFieldKey(key);
-      const parentsNormalized = parents.map(normalizedFieldKey);
-      const namedMechanic = normalized === 'name' && parentsNormalized.some(parent =>
-        /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities)$/.test(parent)
-      );
-      if (SAFE_GAMEPLAY_ENUM_KEYS.has(normalized) || namedMechanic) {
-        add({ path: currentPath, type: 'string', value: current.slice(0, 80), truncated: current.length > 80 });
+      if (SAFE_GAMEPLAY_ENUM_KEYS.has(normalized)) {
+        const maxLength = ['message', 'description', 'text'].includes(normalized) ? 240 : 120;
+        add({ path: currentPath, type: 'string', value: current.slice(0, maxLength), truncated: current.length > maxLength });
       } else {
         add({ path: currentPath, type: 'string', valueState: 'text_redacted', length: current.length });
       }
@@ -2659,7 +2657,7 @@ async function runCapture() {
   let secrets = [];
 
   const report = {
-    schema: 'veyra.phase1.readonly_capture.v3',
+    schema: 'veyra.phase1.readonly_capture.v4',
     generatedAt: new Date().toISOString(),
     repositoryCommit: process.env.GITHUB_SHA,
     workflowRunId: process.env.GITHUB_RUN_ID || null,
@@ -2708,7 +2706,9 @@ async function runCapture() {
       screenshots: false,
       sourceExcerpts: false,
       externalAssetPaths: false,
-      accountOrMatchIdentifiers: false
+      accountIdentifiers: false,
+      gameMatchAndPlayerIdentifiers: true,
+      boundedGameplayLabelsAndLogs: true
     }
   };
 
