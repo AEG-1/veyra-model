@@ -1,0 +1,134 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
+assert.ok(require('node:fs').existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
+
+const api = require(apiPath);
+const Runner = require('../scripts/plan07_stage_d_training_run.js');
+const prepared = Runner.prepareTrainingRunInputs(api);
+
+assert.equal(prepared.rootClusterManifest.splitPartitionScope, 'training');
+assert.equal(prepared.rootClusterManifest.source.rootGeneratorVersion, 'r557.2');
+assert.equal(prepared.rootClusterManifest.splitManifest.trainingClusters.length, 12);
+assert.equal(prepared.rootClusterManifest.splitManifest.modelSelectionClusters.length, 0);
+assert.equal(prepared.rootClusterManifest.splitManifest.calibrationClusters.length, 0);
+assert.equal(prepared.rootClusterManifest.splitManifest.finalTestClusters.length, 0);
+assert.equal(prepared.trainingSeeds.length, 12);
+assert.equal(prepared.preparedCells.length, 6);
+assert.equal(prepared.rootClusterManifest.cells.length, 6);
+
+const expectedCells = new Set([
+  'engine_vs_defense_ai::1v1',
+  'engine_vs_defense_ai::5v5',
+  'engine_plus_game_ai_teammates_vs_defense_ai::1v1',
+  'engine_plus_game_ai_teammates_vs_defense_ai::5v5',
+  'engine_vs_engine::1v1',
+  'engine_vs_engine::5v5'
+]);
+assert.deepEqual(new Set(prepared.preparedCells.map(cell => cell.key)), expectedCells);
+
+for (const cell of prepared.preparedCells) {
+  assert.equal(cell.scenarios.length, 12, cell.key + ' training roots');
+  assert.equal(cell.actionOracleScenarios.length, 24, cell.key + ' two no-luck branches per training root');
+  assert.equal(cell.rootDecisionReceipts.length, 12, cell.key + ' scheduler-bound root receipts');
+  assert.equal(cell.offlineProvider.providerId, 'veyra-r504-offline-selfplay-native-inventory-provider-v1');
+  assert.match(cell.offlineProvider.providerConfigSha256, /^[a-f0-9]{64}$/);
+  assert.equal(cell.contract.contract.populationId, cell.populationId);
+  assert.equal(cell.contract.contract.matchMode, cell.matchMode);
+  assert.equal(cell.contract.contract.seedProtocol, 'deterministic_no_luck');
+
+  const clusters = new Set(cell.scenarios.map(scenario => scenario.initialStateCluster));
+  assert.equal(clusters.size, 12, cell.key + ' independent source-root clusters');
+  for (const scenario of cell.scenarios) {
+    assert.equal(scenario.splitPartition, 'training');
+    assert.equal(scenario.rootGeneratorVersion, 'r557.2');
+    assert.equal(scenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
+    assert.ok(scenario.sourceRootReceiptSha256);
+    assert.ok(scenario.populationRootReceiptSha256);
+    assert.equal(scenario.qualificationEligible, false);
+  }
+
+  for (const root of cell.rootDecisionReceipts) {
+    const receipt = root.receipt;
+    assert.equal(receipt.schema, 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1');
+    assert.equal(receipt.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+    assert.equal(receipt.qualificationEligible, false);
+    assert.equal(receipt.rootAdmissionEnabled, false);
+    assert.equal(receipt.tier0Eligible, false);
+    assert.equal(receipt.inventory.actorLoadoutAuthenticated, false);
+    assert.equal(receipt.inventory.tier0Eligible, false);
+    assert.equal(receipt.siblingEnumeration.allLegalSiblingsProven, false);
+    assert.equal(receipt.siblingEnumeration.independentAuditRequired, true);
+    assert.equal(receipt.rootIdentity.scenarioId, root.scenarioId);
+    assert.equal(receipt.rootIdentity.initialStateCluster, root.initialStateCluster);
+    assert.equal(receipt.rootIdentity.seed, root.seed);
+    assert.match(receipt.receiptSha256, /^[a-f0-9]{64}$/);
+  }
+
+  for (const branchScenario of cell.actionOracleScenarios) {
+    assert.equal(branchScenario.splitPartition, 'training');
+    assert.equal(branchScenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
+    assert.equal(branchScenario.scenarioBranch.branchCount, 2);
+    assert.ok(clusters.has(branchScenario.initialStateCluster));
+  }
+}
+
+const skillBook = require('../data/skill_book.json');
+const featureNames = Runner.createFeatureSchema(Object.keys(skillBook.skills).sort());
+assert.equal(new Set(featureNames).size, featureNames.length);
+const publicObservation = {
+  schema: 'r266_actor_observable_selector_input_v1',
+  observation: {
+    perspective: { actorRef: 'self:1' },
+    units: [
+      { ref: 'self:1', side: 'self', public: {
+        alive: true, hp: 0, maxHP: 100, shield: 0, tokens: 0, resource: 0, resourceMax: 100
+      } },
+      { ref: 'opponent:1', side: 'opponent', public: {
+        alive: false, hp: 0, maxHP: 100, shield: 0
+      } }
+    ]
+  },
+  candidates: []
+};
+const zeroCandidate = {
+  skill: 'Slash', kind: 'attack', target: 'opponent:1',
+  tokenCost: 0, resourceCost: 0
+};
+const zeroFeatures = Runner.buildActionFeatures(
+  publicObservation.observation, zeroCandidate, '1v1', featureNames, Object.keys(skillBook.skills)
+);
+assert.equal(zeroFeatures.actor_hp_known, 1);
+assert.equal(zeroFeatures.actor_hp_fraction, 0);
+assert.equal(zeroFeatures.actor_shield_known, 1);
+assert.equal(zeroFeatures.actor_shield, 0);
+assert.equal(zeroFeatures.actor_tokens_known, 1);
+assert.equal(zeroFeatures.actor_tokens, 0);
+assert.equal(zeroFeatures.actor_resource_known, 1);
+assert.equal(zeroFeatures.actor_resource_fraction, 0);
+assert.equal(zeroFeatures.candidate_cost_known, 1);
+assert.equal(zeroFeatures.candidate_cost, 0);
+assert.equal(zeroFeatures.candidate_resource_cost_known, 1);
+assert.equal(zeroFeatures.candidate_resource_cost, 0);
+assert.equal(zeroFeatures.candidate_target_is_opponent, 1);
+assert.equal(zeroFeatures.skill_slash, 1);
+
+const unknownFeatures = Runner.buildActionFeatures({
+  perspective: { actorRef: 'self:1' },
+  units: [{ ref: 'self:1', side: 'self', public: { alive: true } }]
+}, { skill: 'Slash', kind: 'attack' }, '1v1', featureNames, Object.keys(skillBook.skills));
+assert.equal(unknownFeatures.actor_hp_known, 0, 'missing HP must remain unknown, not a fabricated zero');
+assert.equal(unknownFeatures.actor_shield_known, 0, 'missing shield must remain unknown');
+assert.equal(unknownFeatures.actor_tokens_known, 0, 'missing tokens must remain unknown');
+assert.equal(unknownFeatures.actor_resource_known, 0, 'missing resource must remain unknown');
+assert.equal(unknownFeatures.candidate_cost_known, 0, 'missing cost must remain unknown');
+assert.equal(unknownFeatures.candidate_resource_cost_known, 0, 'missing resource cost must remain unknown');
+
+assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-line option/,
+  'the training runner must not expose an option to inspect or materialize a later partition');
+
+console.log('Stage D training-runner contract passed: R557 v2 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
