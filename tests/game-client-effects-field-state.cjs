@@ -118,6 +118,121 @@ for (const entry of cases) {
   }
 }
 
+// Token observations retain absent/null/undefined/zero/positive distinctions.
+// A null normalized number alone is not sufficient provenance for a match census.
+function normalizeTokenFields(fields) {
+  const payload = battlePayload([]);
+  Object.assign(payload.teams.ally.players_by_num['1'], fields);
+  return normalize(payload);
+}
+
+const tokenFieldCases = [
+  {
+    name: 'absent',
+    fields: {},
+    tokens: null,
+    tokensPresent: false,
+    tokensState: 'absent',
+    tokensMax: null,
+    tokensMaxPresent: false,
+    tokensMaxState: 'absent'
+  },
+  {
+    name: 'explicit null',
+    fields: { tokens: null, tokens_max: null },
+    tokens: null,
+    tokensPresent: true,
+    tokensState: 'null',
+    tokensMax: null,
+    tokensMaxPresent: true,
+    tokensMaxState: 'null'
+  },
+  {
+    name: 'explicit zero',
+    fields: { tokens: 0, tokens_max: 0 },
+    tokens: 0,
+    tokensPresent: true,
+    tokensState: 'number_zero',
+    tokensMax: 0,
+    tokensMaxPresent: true,
+    tokensMaxState: 'number_zero'
+  },
+  {
+    name: 'positive 40',
+    fields: { tokens: 40, tokens_max: 40 },
+    tokens: 40,
+    tokensPresent: true,
+    tokensState: 'number_positive',
+    tokensMax: 40,
+    tokensMaxPresent: true,
+    tokensMaxState: 'number_positive'
+  },
+  {
+    name: 'own undefined',
+    fields: { tokens: undefined, tokens_max: undefined },
+    tokens: null,
+    tokensPresent: true,
+    tokensState: 'undefined',
+    tokensMax: null,
+    tokensMaxPresent: true,
+    tokensMaxState: 'undefined'
+  },
+  {
+    name: 'numeric string',
+    fields: { tokens: '40', tokens_max: '40' },
+    tokens: 40,
+    tokensPresent: true,
+    tokensState: 'nonempty_string',
+    tokensMax: 40,
+    tokensMaxPresent: true,
+    tokensMaxState: 'nonempty_string'
+  }
+];
+
+for (const entry of tokenFieldCases) {
+  const unit = normalizeTokenFields(entry.fields);
+  assert.equal(unit.tokens, entry.tokens, entry.name + ' normalized token balance');
+  assert.equal(unit.tokensFieldPresent, entry.tokensPresent, entry.name + ' token presence');
+  assert.equal(unit.tokensFieldState, entry.tokensState, entry.name + ' token source state');
+  assert.equal(unit.tokensMax, entry.tokensMax, entry.name + ' normalized token maximum');
+  assert.equal(unit.tokensMaxFieldPresent, entry.tokensMaxPresent, entry.name + ' maximum presence');
+  assert.equal(unit.tokensMaxFieldState, entry.tokensMaxState, entry.name + ' maximum source state');
+}
+
+{
+  const absentPayload = battlePayload([]);
+  const absentNative = buildGameClientNativeEngineInputResearch244({
+    payload: absentPayload, pageUserId: 'viewer-1', myBattleSide: 'ally'
+  });
+  const absentActor = absentNative.roster.find(unit => unit.side === 'ally');
+  assert.equal(absentActor.sourceFieldStates.tokens, 'absent');
+  assert.equal(absentActor.sourceFieldStates.tokens_max, 'absent');
+  assert.equal(Object.prototype.hasOwnProperty.call(absentActor, 'tokens'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(absentActor, 'tokensMax'), false);
+
+  const zeroPayload = battlePayload([]);
+  Object.assign(zeroPayload.teams.ally.players_by_num['1'], { tokens: 0, tokens_max: 0 });
+  const zeroNative = buildGameClientNativeEngineInputResearch244({
+    payload: zeroPayload, pageUserId: 'viewer-1', myBattleSide: 'ally'
+  });
+  const zeroActor = zeroNative.roster.find(unit => unit.side === 'ally');
+  assert.equal(zeroActor.tokens, 0);
+  assert.equal(zeroActor.tokensMax, 0);
+  assert.equal(zeroActor.sourceFieldStates.tokens, 'number_zero');
+  assert.equal(zeroActor.sourceFieldStates.tokens_max, 'number_zero');
+}
+
+assert.throws(
+  () => normalizeTokenFields({ tokens: -1 }),
+  error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID',
+  'negative observed token balances remain malformed'
+);
+assert.throws(
+  () => normalizeTokenFields({ tokens_max: -1 }),
+  error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID',
+  'negative observed token maxima remain malformed'
+);
+
 // Member-level field states must retain absent vs null, empty vs nonempty,
 // explicit numeric zero vs string "0", false booleans and unmodeled key counts.
 const memberStatePayload = battlePayload([
