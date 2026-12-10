@@ -1416,6 +1416,7 @@ module.exports = Object.freeze({
   makeActionOracleOpponentPolicy,
   createTrainingRunLock,
   isIndependentTrainingLockReviewer,
+  validateTrainingApprovalComment,
   validateTrainingRunLock,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
