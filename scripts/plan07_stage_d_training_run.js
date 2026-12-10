@@ -272,7 +272,7 @@ function sha256File(relativePath) {
   if (!fs.existsSync(absolutePath)) fail('locked source file is missing: ' + relativePath, 'STAGE_D_LOCK_SOURCE_MISSING');
   return crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
 }
-function createTrainingRunLock(api = require(BUNDLE_PATH), options = {}) {
+function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const rootGeneratorConfig = RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
@@ -357,15 +357,15 @@ function createTrainingRunLock(api = require(BUNDLE_PATH), options = {}) {
     },
     budgets: {
       selfPlay: {
-        maxPairs: Number.isSafeInteger(options.maxPairs) ? options.maxPairs : 12,
-        maxPlies: Number.isSafeInteger(options.maxPlies) ? options.maxPlies : 160,
+        maxPairs: 12,
+        maxPlies: 160,
         seatSwapped: true
       },
       actionValue: {
         maxPlies: 120,
-        searchPlies: Number.isSafeInteger(options.actionOracleSearchPlies) ? options.actionOracleSearchPlies : 4,
-        nodeBudget: Number.isSafeInteger(options.actionOracleNodeBudget) ? options.actionOracleNodeBudget : 1500,
-        maxCandidates: Number.isSafeInteger(options.actionOracleMaxCandidates) ? options.actionOracleMaxCandidates : 128,
+        searchPlies: 4,
+        nodeBudget: 1500,
+        maxCandidates: 128,
         candidateSetMode: 'known_subset_diagnostic'
       },
       wprFit: { epochs: 1200, learningRate: 0.05, lambda: 0.01 },
@@ -1138,7 +1138,7 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, checkLock: false, maxPlies: 160 };
+  const options = { output: null, writeLock: null, checkLock: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--check-lock') {
@@ -1149,16 +1149,6 @@ function parseArgs(argv) {
     } else if (arg === '--output') {
       options.output = argv[++index];
       if (!options.output) fail('--output requires a path', 'STAGE_D_ARGUMENT_INVALID');
-    } else if (arg === '--max-pairs') {
-      const value = Number(argv[++index]);
-      if (!Number.isSafeInteger(value) || value < 1 || value > 12) fail('--max-pairs must be an integer from 1 through 12', 'STAGE_D_ARGUMENT_INVALID');
-      options.maxPairs = value;
-    } else if (arg === '--max-plies') {
-      const value = Number(argv[++index]);
-      if (!Number.isSafeInteger(value) || value < 10 || value > 1000) {
-        fail('--max-plies must be an integer from 10 through 1000', 'STAGE_D_ARGUMENT_INVALID');
-      }
-      options.maxPlies = value;
     } else {
       fail('unsupported command-line option: ' + arg, 'STAGE_D_ARGUMENT_INVALID');
     }
@@ -1166,12 +1156,15 @@ function parseArgs(argv) {
   return options;
 }
 function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
+  // The frozen identity is checked before any R557 root or R273 match is created.
+  // Execution budgets come only from the approved lock; CLI overrides are not accepted.
+  const trainingLock = validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
   const options = {
-    maxPlies: Number.isSafeInteger(rawOptions.maxPlies) ? rawOptions.maxPlies : 160,
-    maxPairs: Number.isSafeInteger(rawOptions.maxPairs) ? rawOptions.maxPairs : 12,
-    actionOracleSearchPlies: Number.isSafeInteger(rawOptions.actionOracleSearchPlies) ? rawOptions.actionOracleSearchPlies : 4,
-    actionOracleNodeBudget: Number.isSafeInteger(rawOptions.actionOracleNodeBudget) ? rawOptions.actionOracleNodeBudget : 1500,
-    actionOracleMaxCandidates: Number.isSafeInteger(rawOptions.actionOracleMaxCandidates) ? rawOptions.actionOracleMaxCandidates : 128,
+    maxPlies: trainingLock.budgets.selfPlay.maxPlies,
+    maxPairs: trainingLock.budgets.selfPlay.maxPairs,
+    actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
+    actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
+    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
     actionFeatureNames: null,
     skillNames: null
   };
@@ -1183,7 +1176,6 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   }
   options.actionFeatureNames = featureNames;
   options.skillNames = skillNames;
-  const trainingLock = validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
   const prepared = prepareTrainingRunInputs(api, { lockValidated: true });
   const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
   const receiptCore = {
