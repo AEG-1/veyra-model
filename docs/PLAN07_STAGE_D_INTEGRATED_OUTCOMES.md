@@ -50,7 +50,7 @@ The report always sets qualificationEligible, thresholdsApplied and finalTestAcc
 
 ## Privacy and evidence limits
 
-The JSON/Markdown outputs contain aggregate counts, population/mode labels, frozen policy descriptors, the source-root manifest digest and aggregate interval summaries. They do not emit per-root identities, per-pair IDs, seeds, terminal-state hashes, initial-state data, raw roster data, player/account identities or match traces.
+The JSON receipt contains aggregate counts, population/mode labels, frozen policy descriptors, the source-root manifest digest and aggregate interval summaries. The Markdown rendering contains only population/mode aggregates and interval summaries. Neither output emits per-root identities, per-pair IDs, seeds, terminal-state hashes, initial-state data, raw roster data, player/account identities or match traces.
 
 The evidence class remains engine_simulator_terminal_outcome. It is not observed-game/current-client evidence, complete-ruleset authentication, production readiness or Strategic Move Elo. The tool does not change the draft's DRAFT_NOT_PREREGISTERED disposition, approve final-test access, or choose thresholds.
 
