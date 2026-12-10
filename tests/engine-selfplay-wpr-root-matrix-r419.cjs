@@ -461,10 +461,10 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   }
   assert.equal(repeatedCalibration.calibrationSha256, calibration.calibrationSha256,
     'cross-fit artifact identity is deterministic for fixed roots, rows, provider and settings');
-  assert.equal(repeatedCalibration.foldCount, 2,
+  assert.equal(repeatedCalibration.calibration.foldCount, 2,
     'ten independent roots produce the maintained two-fold minimum');
-  assert.equal(repeatedCalibration.trainingClusters.length, 10);
-  assert.equal(repeatedCalibration.outOfFoldCount, 90,
+  assert.equal(repeatedCalibration.trainingInitialStateClusters.length, 10);
+  assert.equal(repeatedCalibration.calibration.outOfFoldCount, 90,
     'draw rows remain in the source denominator but are excluded from binary calibration');
   assert.equal(observedFitCalls.length, 2, 'the maintained fitter trains one model per held-out fold');
   observedFitCalls.forEach((fitRows, foldIndex) => {
