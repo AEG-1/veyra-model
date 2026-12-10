@@ -56,6 +56,8 @@ export function mountVeyraStatusPanel({
     sideSelect.appendChild(option);
   }
   sideLabel.appendChild(sideSelect);
+  accountInput.addEventListener('input', render);
+  sideSelect.addEventListener('change', render);
   const readOnlyNote = doc.createElement('p');
   readOnlyNote.textContent = 'Read-only shadow mode: VEYRA reads battle state and previews decisions. It does not submit actions.';
   pinControls.append(accountLabel, sideLabel, readOnlyNote);
