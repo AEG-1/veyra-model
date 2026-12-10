@@ -13,6 +13,7 @@ on:
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
+      - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
       - training/pipeline/**
@@ -40,6 +41,7 @@ on:
       - tests/plan07-stage-d-one-cell-integration.cjs
       - scripts/test-groups.js
       - data/plan07_stage_d_training_run_lock_r557_v3.json
+      - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
