@@ -76,10 +76,28 @@ jobs:
       - name: Exercise R550, R273, R369 and explicit not-run lock path
         run: npm run test:training-evaluation
 
+  training-lock-presence:
+    name: Check whether the approved Gate 0 lock has been published
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      lock_present: ${{ steps.presence.outputs.lock_present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: presence
+        name: Detect the committed training lock
+        shell: bash
+        run: |
+          if test -s data/plan07_stage_d_training_run_lock_r557_v2.json; then
+            echo "lock_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "lock_present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   training-root-development:
     name: R557 v2 training roots → R273 self-play → R369 initial fits
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('data/plan07_stage_d_training_run_lock_r557_v2.json') != '' }}
-    needs: [training-evaluation-validation]
+    if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' }}
+    needs: [training-evaluation-validation, training-lock-presence]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
