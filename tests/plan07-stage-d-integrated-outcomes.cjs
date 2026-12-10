@@ -171,7 +171,7 @@ function tournamentFor(cell, pairRows, blockedMatches = []) {
         }
       }
     },
-    pairs: pairRows.map(row => row.pair),
+    pairs: pairRows,
     blockedMatches
   };
 }
@@ -286,7 +286,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
   const otherRoot = otherCell.roots.find(root =>
     root.sourceRootIdentitySha256 === invalidRun.tournament.pairs[0].sourceRootIdentitySha256);
   const malformed = structuredClone(invalidRun);
-  malformed.tournament.pairs[0].populationRootReceiptSha256 = otherRoot.populationRootReceiptSha256;
+  malformed.tournament.pairs[0].pair.populationRootReceiptSha256 = otherRoot.populationRootReceiptSha256;
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
     ...input,
     cellRuns: [malformed, ...fullRuns.slice(1)]
@@ -315,7 +315,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 {
   const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
-  malformed.tournament.pairs[0].policyA.configSha256 = digest('policy drift');
+  malformed.tournament.pairs[0].pair.policyA.configSha256 = digest('policy drift');
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
     ...input,
     cellRuns: [malformed, ...fullRuns.slice(1)]
@@ -326,7 +326,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
 {
   const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
-  malformed.tournament.pairs[1].pairId = malformed.tournament.pairs[0].pairId;
+  malformed.tournament.pairs[1].pair.pairId = malformed.tournament.pairs[0].pair.pairId;
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
     ...input,
     cellRuns: [malformed, ...fullRuns.slice(1)]
