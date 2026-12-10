@@ -79,6 +79,16 @@ assert.equal(complete.coverage.unresolvedNativeActions.length, 0);
 assert.equal(complete.actions.length, 1);
 assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
+assert.equal(
+  runner.validateActionSet(completeRoot.roster, 'ally-paladin', complete).length,
+  complete.actions.length,
+  'the complete bridge result must pass the maintained R173 candidate contract'
+);
+assert.ok(complete.actions.every(action => action.tokenTransition == null
+  || (typeof action.tokenTransitionEvidence === 'string'
+    && action.tokenTransitionEvidence.includes('R501 Engine-native tokenTransition'))),
+  'positive-cost R501 candidates retain source-bound token-transition evidence');
+
 assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
 assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
 assert.deepEqual(complete.coverage.excludedUnits.map(row => row.unitId), ['ally-paladin']);
@@ -124,6 +134,12 @@ assert.equal(partial.actions.length, 1);
 assert.match(partial.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(new Set(partial.actions.map(action => action.actionId)).size, partial.actions.length);
 assert.equal(partial.actions.some(row => row.skill.name === 'Slash'), false);
+assert.equal(
+  runner.validateActionSet(partialRoot.roster, 'ally-paladin', partial).length,
+  partial.actions.length,
+  'the known-subset bridge result must pass R173 while retaining unresolved siblings'
+);
+
 assert.equal(partial.coverage.trainingEligible, false);
 assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
 
