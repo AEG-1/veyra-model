@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+async function main() {
+
 const ROOT = path.resolve(__dirname, '..');
 const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
 assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
@@ -12,6 +14,75 @@ const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
 const proposedLock = Runner.createTrainingRunLock(api);
+
+// Gate 0 approval is the actual #488 comment, not metadata copied into the lock.
+const evidenceCommentId = 488123456;
+const evidenceUrl = 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-' + evidenceCommentId;
+const evidenceCreatedAt = '2026-12-10T12:00:00Z';
+const evidenceBody = [
+  'APPROVED',
+  'Scope: training_only_development',
+  'reviewedIdentitySha256: ' + proposedLock.identitySha256,
+  'reviewedProtocolSha256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
+].join('\\n');
+const validEvidenceComment = {
+  id: evidenceCommentId,
+  issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/488',
+  html_url: evidenceUrl,
+  user: { login: 'independent-reviewer' },
+  body: evidenceBody,
+  created_at: evidenceCreatedAt
+};
+const validApproval = {
+  issueNumber: 488,
+  decision: 'APPROVED',
+  scope: 'training_only_development',
+  reviewerLogin: 'independent-reviewer',
+  evidenceUrl,
+  reviewedIdentitySha256: proposedLock.identitySha256,
+  reviewedProtocolSha256: proposedLock.protocolIdentity.stageDProtocolSha256,
+  approvedAt: evidenceCreatedAt
+};
+const makeEvidenceFetch = comment => async (url, options) => {
+  assert.equal(url, 'https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + evidenceCommentId);
+  assert.equal(options.method, 'GET');
+  assert.equal(options.headers.Authorization, 'Bearer test-read-only-token');
+  assert.equal(options.headers.Accept, 'application/vnd.github+json');
+  return { ok: true, json: async () => structuredClone(comment) };
+};
+const evidenceVerified = await Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
+  fetchImpl: makeEvidenceFetch(validEvidenceComment),
+  githubToken: 'test-read-only-token'
+});
+assert.equal(evidenceVerified.commentId, evidenceCommentId);
+assert.equal(evidenceVerified.reviewerLogin, 'independent-reviewer');
+await assert.rejects(
+  Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
+    fetchImpl: makeEvidenceFetch(validEvidenceComment), githubToken: ''
+  }),
+  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
+  'approval verification requires a read-only GitHub token'
+);
+for (const [label, mutate] of [
+  ['missing comment', comment => ({ ...comment, id: evidenceCommentId + 1 })],
+  ['wrong issue', comment => ({ ...comment, issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/489' })],
+  ['wrong comment URL', comment => ({ ...comment, html_url: 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-999' })],
+  ['mismatched author', comment => ({ ...comment, user: { login: 'someone-else' } })],
+  ['no explicit approval', comment => ({ ...comment, body: comment.body.replace('APPROVED', 'REVIEWED') })],
+  ['wrong scope', comment => ({ ...comment, body: comment.body.replace('training_only_development', 'all_stages') })],
+  ['missing identity digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.identitySha256, '0'.repeat(64)) })],
+  ['missing protocol digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.protocolIdentity.stageDProtocolSha256, '0'.repeat(64)) })],
+  ['timestamp mismatch', comment => ({ ...comment, created_at: '2026-12-10T12:00:01Z' })]
+]) {
+  await assert.rejects(
+    Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
+      fetchImpl: makeEvidenceFetch(mutate(validEvidenceComment)),
+      githubToken: 'test-read-only-token'
+    }),
+    error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
+    label + ' must not authorize the training run'
+  );
+}
 assert.equal(proposedLock.status, 'draft_pending_issue_488_approval');
 assert.equal(proposedLock.executionAuthorized, false);
 assert.equal(proposedLock.approval, undefined);
@@ -46,22 +117,22 @@ assert.throws(() => Runner.parseArgs(['--max-plies', '80']),
   'runtime ply-budget overrides must not diverge from the frozen lock');
 
 if (!fs.existsSync(lockPath)) {
-  assert.throws(() => Runner.validateTrainingRunLock(api),
+  await assert.rejects(Runner.validateTrainingRunLock(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
     'the identity proposal must not authorize training by itself');
-  assert.throws(() => Runner.prepareTrainingRunInputs(api),
+  await assert.rejects(Runner.prepareTrainingRunInputs(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
     'root production must fail closed until the frozen identity lock is committed');
   console.log('VEYRA_TRAINING_LOCK_BEGIN');
   console.log(JSON.stringify(proposedLock));
   console.log('VEYRA_TRAINING_LOCK_END');
 } else {
-  const approvedLock = Runner.validateTrainingRunLock(api);
+  const approvedLock = await Runner.validateTrainingRunLock(api);
   assert.equal(approvedLock.status, 'frozen');
   assert.equal(approvedLock.executionAuthorized, true);
   assert.equal(approvedLock.approval.issueNumber, 488);
   assert.equal(approvedLock.approval.reviewedIdentitySha256, proposedLock.identitySha256);
-  const prepared = Runner.prepareTrainingRunInputs(api);
+  const prepared = await Runner.prepareTrainingRunInputs(api);
 
 // R173 invokes opponentPolicy(actions, context), not opponentPolicy(selectorInput).
 // Prove the maintained adapter selects only within that exact current action list
@@ -266,3 +337,10 @@ assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-lin
 console.log('Stage D training-runner contract passed: R557 v2 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
 
 }
+
+}
+
+main().catch(error => {
+  process.stderr.write(String(error?.stack || error) + '\\n');
+  process.exitCode = 1;
+});
