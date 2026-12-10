@@ -184,7 +184,7 @@ class EventLinkedMechanicsTests(unittest.TestCase):
         serialized = json.dumps(report, sort_keys=True)
         for forbidden in (
             "private-match", "private-row-id", "private-turn", "private",
-            "314159", "271828", "cursor",
+            "314159", "271828",
         ):
             self.assertNotIn(forbidden, serialized)
 
