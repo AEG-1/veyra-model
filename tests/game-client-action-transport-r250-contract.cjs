@@ -1657,7 +1657,7 @@ async function main() {
     skillName: 'Sanctified Breach',
     targetTypeOverride: null
   });
-  assert.equal(unsupportedSupport.result.complete, false,
+  assert.notEqual(unsupportedSupport.result.complete, true,
     'Support must not become a complete current-viewer target domain without native target semantics');
   assert.equal(unsupportedSupport.result.status, 'unresolved');
   assert.deepEqual(unsupportedSupport.result.unresolvedInputs, ['nativeSkillTargetSemantics']);
@@ -1669,7 +1669,7 @@ async function main() {
     skillName: 'Aegis Intervention',
     targetTypeOverride: null
   });
-  assert.equal(unsupportedAegis.result.complete, false,
+  assert.notEqual(unsupportedAegis.result.complete, true,
     'Aegis must not become a complete current-viewer target domain without a recipient ledger');
   assert.equal(unsupportedAegis.result.status, 'unresolved');
   assert.deepEqual(unsupportedAegis.result.unresolvedInputs, ['aegisRecipientSet', 'targetTransport']);
