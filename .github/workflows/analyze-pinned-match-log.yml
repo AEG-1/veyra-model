@@ -324,6 +324,29 @@ jobs:
             --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
             --output-json "${{ runner.temp }}/event-linked-mechanics.json" \
             --markdown "${{ runner.temp }}/event-linked-mechanics.md"
+      - name: Print privacy-safe event-linked mechanics summary
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('${{ runner.temp }}/event-linked-mechanics.json').read_text())
+          print('schema:', report['schema'])
+          print('logs_rows:', report['logs_rows'])
+          for field, item in report['signals'].items():
+              kinds = sorted(item['same_event_event_kind_counts'].items(), key=lambda pair: (-pair[1], pair[0]))[:4]
+              relations = sorted(item['same_event_actor_target_relation_counts'].items(), key=lambda pair: (-pair[1], pair[0]))
+              print(field, 'rows_with_field=', item['rows_with_field'],
+                    'distinct_matches=', item['distinct_matches_with_field'],
+                    'distinct_actor_target_pairs=', item['distinct_match_actor_target_pairs_with_field'],
+                    'top_event_kinds=', kinds, 'actor_target_relations=', relations)
+          for pair in report['same_event_signal_pairs']:
+              if pair['rows_with_both_fields']:
+                  print('same_event_pair', pair['left_field'], pair['right_field'],
+                        'rows=', pair['rows_with_both_fields'],
+                        'shapes=', pair['same_event_value_shape_pairs'])
+          print('raw_values_emitted:', report['scope']['raw_values_emitted'])
+          print('chronology_inferred:', report['scope']['chronology_or_turn_order_inferred'])
+          PY
       - name: Upload aggregate-only same-event mechanics receipt
         uses: actions/upload-artifact@v4
         with:
