@@ -526,8 +526,8 @@
       "id": "training/pipeline/engine_selfplay_runner_research273.js",
       "oldId": "src/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 72480,
-      "sha256": "470fdfac93a5eb88fffd1ead23f88987eeee335c1245e833e8fa570ef70a2db4"
+      "bytes": 72282,
+      "sha256": "792dbc415fc7783e56217fca1defc98a8f6e09bc09c43f3aff0809f493903c4e"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source_r557.js",
