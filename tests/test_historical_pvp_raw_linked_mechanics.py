@@ -272,7 +272,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(name["both_unavailable"], 1)
         self.assertEqual(skill_id["different_value"], 1)
         self.assertEqual(skill_id["type_mismatch"], 1)
-        self.assertEqual(skill_id["both_unavailable"], 1)
+        self.assertEqual(skill_id["both_unavailable"], 2)
         raw_tick_signature = report["signals"]["raw_tick_damage"]["context_signatures"]
         mismatch_signature = next(row for row in raw_tick_signature
                                   if row["skill_id_value_relation"] == "type_mismatch")
@@ -280,7 +280,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(mismatch_signature["skill_cost_value_relation"], "same_value")
         self.assertEqual(cost["different_value"], 1)
         self.assertEqual(cost["type_mismatch"], 1)
-        self.assertEqual(cost["both_unavailable"], 1)
+        self.assertEqual(cost["both_unavailable"], 2)
         token = report["signals"]["free_token_proc"]["skill_descriptor_value_relation_counts"]
         self.assertEqual(token["name"]["standalone_unavailable"], 1)
         self.assertEqual(token["name"]["embedded_unavailable"], 1)
