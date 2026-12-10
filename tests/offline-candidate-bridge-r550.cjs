@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const {
   createR173LegalActionsProvider,
-  createR173LegalActionSetFromR514
+  createR173LegalActionSetFromR514,
+  hashOfflineSelfPlayValueR500
 } = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
 
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
@@ -124,6 +125,17 @@ assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
 
 // Missing-sibling canary: even after the receipt is re-addressed, R514 detects
 // the omission and the bridge rejects the root rather than emitting a partial set.
+assert.equal(runner.hashJson({ presentUndefined: undefined }), runner.hashJson({}),
+  'R173 hash omits undefined object members');
+assert.notEqual(hashOfflineSelfPlayValueR500({ presentUndefined: undefined }),
+  hashOfflineSelfPlayValueR500({}),
+  'R500 hash distinguishes explicit undefined from an absent member');
+assert.notEqual(
+  hashOfflineSelfPlayValueR500([undefined]),
+  hashOfflineSelfPlayValueR500([null]),
+  'R500 hash distinguishes undefined array slots from explicit null'
+);
+
 const rawReceipt = offlineProvider.decisionRootReceiptFactory({
   roster: completeRoot.roster,
   mode: '1v1',
@@ -139,7 +151,7 @@ const rawReceipt = offlineProvider.decisionRootReceiptFactory({
 const missingReceipt = structuredClone(rawReceipt);
 missingReceipt.legalActions = [];
 delete missingReceipt.receiptSha256;
-missingReceipt.receiptSha256 = runner.hashJson(missingReceipt);
+missingReceipt.receiptSha256 = hashOfflineSelfPlayValueR500(missingReceipt);
 const missingAudit = offlineProvider.legalSiblingAuditFactory({
   receipt: missingReceipt,
   roster: completeRoot.roster,
