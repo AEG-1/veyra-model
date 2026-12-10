@@ -6,7 +6,7 @@ on:
       - feature/r448-require-explicit-aegis-ledger-replithater
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: veyra-generated-refresh-${{ github.ref }}
@@ -42,6 +42,28 @@ jobs:
           fi
           cat "$RUNNER_TEMP/generated-status.txt"
           cat "$RUNNER_TEMP/generated-paths.txt"
+      - name: Run all registered smoke and equivalence groups
+        run: npm run test:smoke
+      - name: Confirm production release remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          test "$status" -eq 2
+          test ! -e dist/veyra-player-userscript-r508.js
+      - name: Commit only tool-generated registry and checksum outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh generated source registry and checksums"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
       - name: Upload generated outputs for exact-head integration
         if: always()
         uses: actions/upload-artifact@v4
