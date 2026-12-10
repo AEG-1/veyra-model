@@ -2891,6 +2891,7 @@ async function runCapture() {
     const writeSanitizedStopAndThrow = async (reason, diagnostics, reportField) => {
       report.authentication.stopReason = reason;
       if (diagnostics) report.authentication[reportField] = diagnostics;
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN).catch(() => report.sessionCookies);
       report.securitySummary = {
         requestsObserved: requestTrace.requestsObserved,
         signInPostsAllowed: requestTrace.signInPostsAllowed,
@@ -3013,6 +3014,7 @@ async function runCapture() {
       report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
       report.stateResponses = stateResponses.slice(0, 20);
       report.blockedNonReadRequests = summarizeBlocked(blocked);
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN).catch(() => report.sessionCookies);
       report.securitySummary = {
         requestsObserved: requestTrace.requestsObserved,
         preAuthLobbyGets: requestTrace.preAuthLobbyGets,
@@ -3028,7 +3030,8 @@ async function runCapture() {
         crossOriginRequestsDenied: requestTrace.crossOriginDenied,
         crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
         webSocketConnectionsBlocked,
-        pageNonHttpTransportApisDisabled: true,
+        webTransportAndWebRtcDisabled: true,
+        eventSourceAndWorkersAvailable: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
         redirectsInspected: requestTrace.redirectsInspected,
         redirectsDenied: requestTrace.redirectsDenied,
@@ -3080,6 +3083,8 @@ async function runCapture() {
     // or populated challenge response is evidence that the browser completed it.
     if (initialStopReason === 'sign_in_http_403' || initialStopReason === 'captcha_challenge_detected') {
       await page.waitForTimeout(5000);
+      signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || signInNavigationOutcome;
+      initialSignInDiagnostics = await inspectCurrentSignIn();
       report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
       const challengeProofPresent = await hasChallengeProof(page);
       const challengeDocument = initialSignInDiagnostics.document || {};
@@ -3149,6 +3154,14 @@ async function runCapture() {
       await writeReport(report, outputDir);
       throw safeFailure(formGate.reason);
     }
+
+    const signInFormStructure = await inspectSignInFormStructure(page);
+    report.authentication.signInForm = {
+      csrfFieldNames: signInFormStructure.csrfFieldNames,
+      csrfFieldCount: signInFormStructure.csrfFieldCount,
+      hiddenFieldValuesRetained: false
+    };
+    report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
 
     const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
     if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
@@ -3270,6 +3283,7 @@ async function runCapture() {
     }
 
     await Promise.allSettled(responseTasks);
+    report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
     report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
     report.stateResponses = stateResponses.slice(0, 20);
     report.blockedNonReadRequests = summarizeBlocked(blocked);
