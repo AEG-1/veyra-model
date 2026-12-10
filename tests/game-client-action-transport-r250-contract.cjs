@@ -156,6 +156,10 @@ async function main() {
   assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent',
     'the shared baseline payload has no advanced-resource maximum');
   assert.equal(bridgedActor.maxHP, 100);
+  assert.equal(bridgedActor.sourceFieldStates.hp_max, 'number_positive',
+    'R244 preserves the JSON-number type of Revive recipient maximum HP');
+  assert.equal(bridgedActor.sourceFieldStates.shield, 'absent',
+    'a missing aggregate shield value remains distinct from numeric zero');
 
   const typedResourcePayload = battlePayload();
   typedResourcePayload.teams.ally.players_by_num['1'].advanced_resource = 0;
@@ -170,6 +174,23 @@ async function main() {
     'R244 preserves an explicit JSON-number zero resource balance');
   assert.equal(typedResourceActor.sourceFieldStates.advanced_resource_max, 'number_positive',
     'R244 preserves an explicit JSON-number positive resource maximum');
+
+  const typedRevivePayload = battlePayload();
+  typedRevivePayload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: false, hp: 0, hp_max: '100', shield: false, role: 'Paladin'
+  };
+  const typedReviveBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: typedRevivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const typedReviveRecipient = typedReviveBridge.roster.find(unit => unit.position === 2);
+  assert.equal(typedReviveRecipient.maxHP, 100,
+    'R244 may retain the normalized compatibility projection for HP maximum');
+  assert.equal(typedReviveRecipient.shield, 0,
+    'R244 may retain the normalized compatibility projection for aggregate shield');
+  assert.equal(typedReviveRecipient.sourceFieldStates.hp_max, 'nonempty_string',
+    'a numeric-string maximum HP must not be mistaken for a JSON number');
+  assert.equal(typedReviveRecipient.sourceFieldStates.shield, 'boolean_false',
+    'a Boolean shield must not be mistaken for JSON-number zero');
 
   const numericStringHpPayload = battlePayload();
   numericStringHpPayload.teams.enemy.players_by_num['1'].hp = '100';
@@ -1498,13 +1519,18 @@ async function main() {
       };
     },
     targetProvider({ roster, skill }) {
-      assert.equal(skill.name, 'Slash', 'Revive with incomplete target state must not reach target enumeration');
-      const eligibleUnitIds = ['enemy-1'];
-      const evidence = 'synthetic complete opponent partition for the Slash sibling regression';
+      const isRevive = skill.name === 'Revive';
+      if (!isRevive) {
+        assert.equal(skill.name, 'Slash', 'only independently valid Slash siblings may reach this path in incomplete Revive fixtures');
+      }
+      const eligibleUnitIds = isRevive ? ['ally-2'] : ['enemy-1'];
+      const evidence = isRevive
+        ? 'synthetic complete defeated same-side partition for the exact-number Revive positive control'
+        : 'synthetic complete opponent partition for the Slash sibling regression';
       return {
         complete: true,
         evidence,
-        targets: [{ targetId: 'enemy-1' }],
+        targets: [{ targetId: eligibleUnitIds[0] }],
         coverage: {
           evaluatedUnitIds: roster.map(unit => String(unit.id)),
           eligibleUnitIds,
@@ -1558,7 +1584,19 @@ async function main() {
   for (const [label, overrides, expectedInputs] of [
     ['unknown HP', { hp: null }, ['sameSideRoster.alive', 'sameSideRoster.hp']],
     ['missing maximum HP', { maxHP: undefined }, ['sameSideRoster.maxHP']],
-    ['missing shield', { shield: undefined }, ['sameSideRoster.shield']]
+    ['missing shield', { shield: undefined }, ['sameSideRoster.shield']],
+    ['numeric-string maximum HP', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'nonempty_string', shield: 'number_zero' }
+    }, ['sameSideRoster.maxHP']],
+    ['Boolean maximum HP', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'boolean_true', shield: 'number_zero' }
+    }, ['sameSideRoster.maxHP']],
+    ['numeric-string shield', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'number_positive', shield: 'nonempty_string' }
+    }, ['sameSideRoster.shield']],
+    ['empty-array shield', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'number_positive', shield: 'empty_array' }
+    }, ['sameSideRoster.shield']]
   ]) {
     const roster = reviveRoster(overrides);
     if (Object.hasOwn(overrides, 'maxHP') && overrides.maxHP === undefined) delete roster[1].maxHP;
@@ -1572,6 +1610,13 @@ async function main() {
       ? 'revive_target_life_state_unknown' : 'revive_target_state_unknown');
     assert.deepEqual(revive.unresolvedInputs, expectedInputs);
   }
+  const exactNumericRevive = makeNativeProvider()(
+    reviveRoster({
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'number_positive', shield: 'number_zero' }
+    }), 'ally-1'
+  );
+  assert.ok(exactNumericRevive.some(action => action.skill.name === 'Revive'),
+    'explicit JSON-number HP maximum and shield source states retain the supported Revive candidate path');
 
 
   // R385 is the resource-readiness evidence adapter composed into the

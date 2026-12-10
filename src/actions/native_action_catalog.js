@@ -124,6 +124,17 @@ function fail(code, message, details = {}) {
   throw error;
 }
 
+function sourceNumericStateAllows(unit, field, allowedStates) {
+  // R244 current-viewer rows carry original JSON wire types alongside
+  // normalized numeric projections. Offline/simulator actors without this
+  // provenance object retain their established in-memory numeric contract.
+  if (!Object.prototype.hasOwnProperty.call(unit || {}, 'sourceFieldStates')) return true;
+  const states = unit.sourceFieldStates;
+  return !!states && typeof states === 'object' && !Array.isArray(states)
+    && Object.prototype.hasOwnProperty.call(states, field)
+    && allowedStates.includes(states[field]);
+}
+
 function unitMap(roster) {
   const map = new Map();
   for (const [index, unit] of roster.entries()) {
@@ -1551,16 +1562,24 @@ function createNativeLegalActionProvider({
           continue;
         }
         const deadAllies = sameSideRoster.filter(unit => unit.alive === false && unit.hp === 0);
+        const validReviveMaxHpWireType = unit => sourceNumericStateAllows(
+          unit, 'hp_max', ['number_positive']);
+        const validReviveShieldWireType = unit => sourceNumericStateAllows(
+          unit, 'shield', ['number_zero', 'number_positive']);
         const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
           || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
+          || !validReviveMaxHpWireType(unit)
           || typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+          || !validReviveShieldWireType(unit)
           || (unit.reviveShieldAmount != null && (typeof unit.reviveShieldAmount !== 'number'
             || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0)));
         if (invalidDeadTargetState.length) {
           const unresolvedInputs = [
-            ...(deadAllies.some(unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0)
+            ...(deadAllies.some(unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
+              || !validReviveMaxHpWireType(unit))
               ? ['sameSideRoster.maxHP'] : []),
-            ...(deadAllies.some(unit => typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0)
+            ...(deadAllies.some(unit => typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+              || !validReviveShieldWireType(unit))
               ? ['sameSideRoster.shield'] : []),
             ...(deadAllies.some(unit => unit.reviveShieldAmount != null
               && (typeof unit.reviveShieldAmount !== 'number' || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
@@ -1569,14 +1588,14 @@ function createNativeLegalActionProvider({
           skillDispositionByName.set(skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: 'revive_target_state_unknown',
-            reason: 'Revive recipients are identifiable, but the complete defeated-target HP-maximum/shield state is not established; independently validated sibling actions remain available',
+            reason: 'Revive recipients are identifiable, but the defeated-target HP-maximum/shield values lack complete finite numeric state and (for R244 rows) explicit JSON-number source provenance; independently validated sibling actions remain available',
             unresolvedInputs,
             legalActionCount: 0,
             targetCandidateCount: 0,
             targetCandidateCountKnown: false,
             evidence: {
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
-              requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; a supplied reviveShieldAmount must also be finite and nonnegative'
+              requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; R244 current-viewer rows additionally require number_positive hp_max and number_zero/number_positive shield source states; offline/simulator rows without sourceFieldStates retain the numeric contract; a supplied reviveShieldAmount must also be finite and nonnegative'
             },
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
               availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
