@@ -345,4 +345,56 @@ assert.equal(laterBoundary.decisionCycleEligibleActorIds.includes('enemy-paladin
 assert.equal(laterBoundary.decisionCycleEligibleActorIds.length, 9);
 assert.ok(laterFiveDecision.coverage.candidateAudit.rootIdentity.decisionPhase.includes(':ply:8'));
 
+// Native-action regression: the independently exact Revive sibling is
+// retained while Heal remains a skill-local unresolved native action because
+// this fixture deliberately supplies no Heal target-type evidence.
+const clericRoster = [];
+for (const side of ['ally', 'enemy']) {
+  for (let position = 1; position <= 5; position += 1) {
+    const isDefeatedAlly = side === 'ally' && position === 2;
+    clericRoster.push({
+      id: side + '-cleric-' + position, side, class: 'Cleric', position,
+      alive: !isDefeatedAlly, hp: isDefeatedAlly ? 0 : 100,
+      maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
+      advancedResourceName: 'Grace', resource: 100, resourceMax: 100,
+      stunTurns: 0
+    });
+  }
+}
+const clericIdentity = {
+  scenarioId: 'r550-native-revive-heal-unresolved',
+  initialStateCluster: 'r550-native-revive-heal-unresolved-cluster',
+  seed: 55006
+};
+const clericManifests = clericRoster.map(unit => offlineProvider.actorLoadoutManifestFactory({
+  actorId: unit.id, className: unit.class, side: unit.side, mode: '5v5',
+  ...clericIdentity,
+  skillNames: unit.id === 'ally-cleric-1' ? ['Revive', 'Heal'] : ['Slash'],
+  assumption: 'Tier 1 synthetic Cleric per-actor inventory for R550 native-action regression'
+}));
+const clericBinding = {
+  ...clericIdentity, mode: '5v5', sideOrder: ['ally', 'enemy'],
+  initialCycleEligibleActorIds: clericRoster.filter(unit => unit.alive).map(unit => unit.id),
+  offlineActorLoadoutManifests: clericManifests
+};
+const clericProvider = createR173LegalActionsProvider({
+  runtimeApi: api, offlineProvider,
+  scenarioBindings: { [clericIdentity.scenarioId]: clericBinding }
+});
+const clericCandidates = clericProvider(clericRoster, 'ally-cleric-1', {
+  scenarioId: clericIdentity.scenarioId,
+  phase: 'engine_self_play', ply: 4,
+  branchId: clericIdentity.scenarioId + ':seat-A-ally:native'
+});
+assert.equal(clericCandidates.complete, true);
+assert.deepEqual(clericCandidates.actions.map(row =>
+  typeof row.skill === 'string' ? row.skill : row.skill?.name), ['Revive']);
+assert.ok(clericCandidates.coverage.nativeActionNames.includes('Revive'));
+const unresolvedHeal = clericCandidates.coverage.unresolvedNativeActions.find(row => row.skillName === 'Heal');
+assert.ok(unresolvedHeal, 'unsupported Heal target semantics must remain explicitly unresolved');
+assert.equal(unresolvedHeal.reasonCode, 'target_set_input_unknown');
+assert.equal(unresolvedHeal.targetSetProbe, true);
+assert.equal(unresolvedHeal.targetCandidateCountKnown, false);
+assert.equal(clericCandidates.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
+
 console.log('R550 candidate bridge passed: exact Judgment Bash promoted; unresolved Slash quarantined; missing sibling, tampered receipt and missing scenario binding fail closed; Tier-1 only');
