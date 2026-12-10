@@ -158,12 +158,11 @@ function makeClericTeamRoot() {
   const roster = [];
   for (const side of ['ally', 'enemy']) {
     for (let position = 1; position <= 5; position += 1) {
-      roster.push({
+      roster.push(api.effects.makeCombatant({
         id: side + '-cleric-' + position,
         side,
         class: 'Cleric',
         position,
-        alive: true,
         hp: 100,
         maxHP: 100,
         shield: 0,
@@ -172,10 +171,23 @@ function makeClericTeamRoot() {
         advancedResourceName: 'Grace',
         resource: 100,
         resourceMax: 100,
+        armorPenBuff: 0,
+        critChance: 0,
+        critMultiplier: 1,
+        retaliationCritChance: 0,
+        retaliationCritMultiplier: 1,
+        evadeChance: 0,
+        attackCore: 80,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 80,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
         stunTurns: 0,
         poisonTurns: 0,
         oathShieldCooldown: 0
-      });
+      }));
     }
   }
   const identity = {
