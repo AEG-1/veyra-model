@@ -454,7 +454,8 @@ async function main() {
     'R244 does not invent the Engine-only Chaos Eruption counter from a current page snapshot');
   assert.equal(Object.hasOwn(bridgedActor, 'attackCore'), false,
     'R244 does not invent the synthetic combat-profile values required by deterministic forecasting');
-  assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'present');
+  assert.equal(bridgedActor.sourceFieldStates.tokens_max, 'number_positive',
+    'R244 preserves the explicit positive numeric wire type for tokens_max');
 
   const absentMaximumPayload = structuredClone(matchedPayload);
   delete absentMaximumPayload.teams.ally.players_by_num['1'].tokens_max;
