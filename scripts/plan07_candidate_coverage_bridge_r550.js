@@ -454,9 +454,16 @@ function createR173LegalActionSetFromR514({
           fail('positive-cost R501 action is missing its validated token-transition evidence',
             'R550_ACTION_TOKEN_EVIDENCE_MISSING');
         }
-        // R173 has a dedicated field for the existing R501 envelope evidence.
-        // This is a pass-through of that exact source string, not a new rule.
+        // R173 has a dedicated field for this exact R501 envelope evidence.
         projected.tokenTransitionEvidence = evidence;
+      }
+      if (candidate.resourceTransition != null) {
+        const evidence = candidate.legalityEvidence?.resourceTransition;
+        if (typeof evidence !== 'string' || !evidence.trim()) {
+          fail('R501 action with a resource ledger is missing its validated resource-transition evidence',
+            'R550_ACTION_RESOURCE_EVIDENCE_MISSING');
+        }
+        projected.resourceTransitionEvidence = evidence;
       }
       return projected;
     });
