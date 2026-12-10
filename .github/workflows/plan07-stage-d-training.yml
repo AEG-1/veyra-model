@@ -43,6 +43,8 @@ jobs:
         run: npm ci
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
+      - name: Validate the frozen training-only run lock before root generation
+        run: node scripts/plan07_stage_d_training_run.js --check-lock
       - name: Run the training partition only
         run: |
           mkdir -p training/generated-training-data
