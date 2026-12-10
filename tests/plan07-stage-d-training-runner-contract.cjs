@@ -1,11 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
-assert.ok(require('node:fs').existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
+assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
 
 const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
@@ -78,29 +79,26 @@ for (const cell of prepared.preparedCells) {
 }
 
 const skillBook = require('../data/skill_book.json');
-const featureNames = Runner.createFeatureSchema(Object.keys(skillBook.skills).sort());
+const skillNames = Object.keys(skillBook.skills).sort();
+const featureNames = Runner.createFeatureSchema(skillNames);
 assert.equal(new Set(featureNames).size, featureNames.length);
 const publicObservation = {
-  schema: 'r266_actor_observable_selector_input_v1',
-  observation: {
-    perspective: { actorRef: 'self:1' },
-    units: [
-      { ref: 'self:1', side: 'self', public: {
-        alive: true, hp: 0, maxHP: 100, shield: 0, tokens: 0, resource: 0, resourceMax: 100
-      } },
-      { ref: 'opponent:1', side: 'opponent', public: {
-        alive: false, hp: 0, maxHP: 100, shield: 0
-      } }
-    ]
-  },
-  candidates: []
+  perspective: { actorRef: 'self:1' },
+  units: [
+    { ref: 'self:1', side: 'self', public: {
+      alive: true, hp: 0, maxHP: 100, shield: 0, tokens: 0, resource: 0, resourceMax: 100
+    } },
+    { ref: 'opponent:1', side: 'opponent', public: {
+      alive: false, hp: 0, maxHP: 100, shield: 0
+    } }
+  ]
 };
 const zeroCandidate = {
   skill: 'Slash', kind: 'attack', target: 'opponent:1',
   tokenCost: 0, resourceCost: 0
 };
 const zeroFeatures = Runner.buildActionFeatures(
-  publicObservation.observation, zeroCandidate, '1v1', featureNames, Object.keys(skillBook.skills)
+  publicObservation, zeroCandidate, '1v1', featureNames, skillNames
 );
 assert.equal(zeroFeatures.actor_hp_known, 1);
 assert.equal(zeroFeatures.actor_hp_fraction, 0);
@@ -120,7 +118,7 @@ assert.equal(zeroFeatures.skill_slash, 1);
 const unknownFeatures = Runner.buildActionFeatures({
   perspective: { actorRef: 'self:1' },
   units: [{ ref: 'self:1', side: 'self', public: { alive: true } }]
-}, { skill: 'Slash', kind: 'attack' }, '1v1', featureNames, Object.keys(skillBook.skills));
+}, { skill: 'Slash', kind: 'attack' }, '1v1', featureNames, skillNames);
 assert.equal(unknownFeatures.actor_hp_known, 0, 'missing HP must remain unknown, not a fabricated zero');
 assert.equal(unknownFeatures.actor_shield_known, 0, 'missing shield must remain unknown');
 assert.equal(unknownFeatures.actor_tokens_known, 0, 'missing tokens must remain unknown');
