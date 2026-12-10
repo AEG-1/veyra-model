@@ -972,7 +972,7 @@ function isSensitiveGameField(key, parents) {
       'id', 'matchid', 'turnid', 'turnuserid', 'userid', 'playerid',
       'targetid', 'skillid', 'actionid', 'effectid', 'itemid', 'abilityid'
     ]).has(normalized)) return false;
-    return !parents.some(parent => /^(?:me|viewer|player|players|roster|member|members|match|turn|target|targets|skill|skills|action|actions|effect|effects|item|items|ability|abilities|character|characters|party|team|teams|opponents|allies)$/.test(normalizedFieldKey(parent)));
+    return !parents.some(parent => /^(?:me|viewer|player|players|roster|member|members|match|turn|target|targets|skill|skills|action|actions|effect|effects|item|items|ability|abilities|character|characters|party|team|teams|opponents|allies|equipment|loadout|gear)$/.test(normalizedFieldKey(parent)));
   }
   return false;
 }
