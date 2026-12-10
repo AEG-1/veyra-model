@@ -91,6 +91,8 @@ assert.ok(r553.consumerEvidence.some(row =>
   'the browser decision entrypoint has an explicit literal R553 provider reference');
 assert.deepEqual(r553.bundleTargets, ['decision', 'headless'],
   'R553 is reachable from both maintained product build targets');
+assert.equal(r553.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
+  'JavaScript provider source must not be classified as dynamically unused by a static scan');
 assert.ok(report.classifications.find(item =>
   item.path === 'src/actions/current_viewer_action_envelope_provider_r442.js')
   .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r443.js'));
@@ -170,6 +172,9 @@ const pipePathMarkdown = renderMarkdown({
     {
       path: 'tests/path|with-pipe.cjs',
       classification: 'test_or_regression_consumer',
+      repositoryRole: 'test_or_regression_contract',
+      authorityScope: 'test_only',
+      bundleTargets: [],
       registryMember: false,
       reachableFromBuild: false,
       staticConsumerCount: 0
