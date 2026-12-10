@@ -236,7 +236,7 @@ const trackedGameAiDescriptor = {
               outcomeKnown: eventOutcomeKnown
             }]
           });
-          return {
+          const rankedRow = {
             ...candidate,
             branchId,
             traceIndex,
@@ -249,6 +249,12 @@ const trackedGameAiDescriptor = {
             outcomeKnown: rowOutcomeKnown,
             terminalUtility: unresolved ? null : (primaryWinnerSide === 'ally' ? 1 : 0)
           };
+          // These fixtures model genuinely omitted summary properties, not
+          // own properties whose value is undefined. R273 preserves the
+          // missing-versus-malformed distinction when validating the trace.
+          if (fixtureOutcomeMode === 'row_missing_draw') delete rankedRow.draw;
+          if (fixtureOutcomeMode === 'row_missing_outcome_known') delete rankedRow.outcomeKnown;
+          return rankedRow;
         });
         return {
           scenarioId: String(scenario.scenarioId),
