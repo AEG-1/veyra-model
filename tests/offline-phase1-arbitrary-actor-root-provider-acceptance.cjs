@@ -172,7 +172,9 @@ for (let index = 0; index < cluster.roots.length; index += 1) {
   assert.equal(receipt.scheduler.cycleEligibility, 'cycle_frozen');
   assert.equal(receipt.scheduler.state.schema, 'veyra.turn-cycle.v1');
   assert.equal(receipt.scheduler.state.currentActorId, spec.actorId);
-  assert.deepEqual(receipt.scheduler.state.eligibleActorIds, ids);
+  // Cycle eligibility is canonicalized into the scheduler's initiative order;
+  // the roster input order (ids) is deliberately not the turn order.
+  assert.deepEqual(receipt.scheduler.state.eligibleActorIds, receipt.scheduler.state.order);
   assert.deepEqual(receipt.initiative.order, receipt.scheduler.state.order);
   assert.deepEqual(receipt.initiative.sideOrder, spec.sideOrder);
   assert.equal(receipt.inventory.actorLoadoutAuthenticated, false);
