@@ -203,6 +203,15 @@ function finiteInteger(value, path, min = 0) {
   return number;
 }
 
+// A turn number participates in the reconciliation proof. Accept only a
+// source JSON number, not values coerced by Number() (true/null/blank strings).
+function exactTurnNumber(value, path, min = 0) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) {
+    fail('GAME_CLIENT_ACTION_INTEGER_INVALID', `${path} must be a JSON-number safe integer >= ${min}`, { path, value });
+  }
+  return value;
+}
+
 function explicitRequestLogCursorResearch245(value) {
   const valid = typeof value === 'number'
     ? Number.isSafeInteger(value) && value >= 0
@@ -333,6 +342,9 @@ function requireContiguousResponseLogCursorResearch245(payload, { matchId, since
   }
   return Object.freeze({
     matchId: batch.matchId == null ? null : String(batch.matchId),
+    // Bind the cursor receipt to the exact response turn, so a prior-turn
+    // contiguous cursor cannot be paired with a separately observed new turn.
+    turnNo: batch.turnNo,
     cursor: Object.freeze({ ...batch.cursor }),
     lastLogId: batch.lastLogId
   });
@@ -357,7 +369,7 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     fail('GAME_CLIENT_ACTION_PAGE_USER_ID_REQUIRED', 'page-injected USER_ID is required; the game page compares turn.user_id with strict equality');
   }
   if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
-  const turnNo = finiteInteger(match.turn_no, 'match.turn_no', 0);
+  const turnNo = exactTurnNumber(match.turn_no, 'match.turn_no', 0);
   const turnKey = nonEmptyString(turn.key, 'turn.key');
   const teams = objectAt(payload.teams, 'teams');
   const teamCounts = ['ally', 'enemy'].map(side => {
@@ -1366,7 +1378,7 @@ function createGameClientAutoPlayerResearch245({
       // Stop may occur while the state GET/body is pending. Its eventual
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
-      const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
+      const turnNo = exactTurnNumber(payload.match.turn_no, 'match.turn_no', 0);
       const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
         matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
       });

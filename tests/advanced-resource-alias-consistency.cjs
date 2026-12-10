@@ -126,7 +126,8 @@ for (const key of MAX_KEYS) {
   }
 }
 
-// Only genuinely absent fields retain the legacy synthetic-caller defaults.
+// Only genuinely absent fields retain the legacy synthetic-caller defaults
+// when no browser source-state contract is present.
 assert.deepEqual(readAdvancedResource({}), {
   value: 0, max: 100, sourceKey: 'resource'
 });
@@ -134,4 +135,46 @@ assert.deepEqual(readAdvancedResource({ resource: 25 }), {
   value: 25, max: 100, sourceKey: 'resource'
 });
 
-console.log('advanced-resource maximum alias consistency guard passed');
+// R244 current-viewer actors preserve the original JSON wire type separately
+// from their Number()-normalized display projection. Resource consumption must
+// not accept a Boolean/string/array merely because its projection is numeric.
+assert.deepEqual(readAdvancedResource({
+  resource: 25,
+  resourceMax: 100,
+  sourceFieldStates: {
+    advanced_resource: 'number_positive',
+    advanced_resource_max: 'number_positive'
+  }
+}), { value: 25, max: 100, sourceKey: 'resource' });
+for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_string',
+  'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array', 'empty_object', 'nonempty_object']) {
+  assert.throws(
+    () => readAdvancedResource({
+      resource: 25,
+      resourceMax: 100,
+      sourceFieldStates: {
+        advanced_resource: state,
+        advanced_resource_max: 'number_positive'
+      }
+    }),
+    error => error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceFields.includes('resource')
+  );
+}
+for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_string',
+  'number_zero', 'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array', 'empty_object', 'nonempty_object']) {
+  assert.throws(
+    () => readAdvancedResource({
+      resource: 25,
+      resourceMax: 100,
+      sourceFieldStates: {
+        advanced_resource: 'number_positive',
+        advanced_resource_max: state
+      }
+    }),
+    error => error.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceMaxFields.includes('resourceMax')
+  );
+}
+
+console.log('advanced-resource alias and source-wire-type consistency guard passed');

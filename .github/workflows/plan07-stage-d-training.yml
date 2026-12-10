@@ -22,6 +22,7 @@ on:
       - data/nonultimate_*readiness_rules*.json
       - src/core/**
       - src/strategy/**
+      - runtime/**
       - PLAN.md
       - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
       - package.json
@@ -48,6 +49,7 @@ on:
       - data/nonultimate_*readiness_rules*.json
       - src/core/**
       - src/strategy/**
+      - runtime/**
       - PLAN.md
       - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
       - package.json

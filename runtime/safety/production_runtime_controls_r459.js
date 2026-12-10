@@ -8,6 +8,14 @@
   const CONFIG_SCHEMA = 'veyra.r459_production_runtime_config.v1';
   const READINESS_SCHEMA = 'veyra.r459_production_readiness.v1';
   const ROLLBACK_SCHEMA = 'veyra.r459_rollback_manifest.v1';
+  const REQUIRED_ROLLBACK_PROCEDURE = Object.freeze([
+    'engage_kill_switch',
+    'stop_current_pollers',
+    'restore_previous_engine_policy_wpr_and_config_hash_set',
+    'verify_previous_hashes',
+    'run_offline_health_and_shadow_smoke_tests',
+    'keep_live_action_submission_disabled_pending_R461_authorization'
+  ]);
   const SHA256_RE = /^[a-f0-9]{64}$/i;
   const ENDPOINTS = Object.freeze({
     state: 'pvp_battle_state.php',
@@ -191,14 +199,7 @@
       candidate: current,
       rollbackTarget,
       activationEnabled: false,
-      rollbackProcedure: [
-        'engage_kill_switch',
-        'stop_current_pollers',
-        'restore_previous_engine_policy_wpr_and_config_hash_set',
-        'verify_previous_hashes',
-        'run_offline_health_and_shadow_smoke_tests',
-        'keep_live_action_submission_disabled_pending_R461_authorization'
-      ]
+      rollbackProcedure: [...REQUIRED_ROLLBACK_PROCEDURE]
     });
   }
   
@@ -207,13 +208,28 @@
       assertRecord(manifest, 'rollbackManifest');
       if (manifest.schema !== ROLLBACK_SCHEMA || manifest.status !== 'rollback_target_pinned'
           || manifest.activationEnabled !== false || !Array.isArray(manifest.rollbackProcedure)
-          || manifest.rollbackProcedure.length !== 6) return false;
-      for (const [name, row] of [['candidate', manifest.candidate], ['rollbackTarget', manifest.rollbackTarget]]) {
-        assertRecord(row, name);
-        if (!String(row.version || '')) return false;
-        for (const field of ['engineSha256', 'policySha256', 'wprSha256', 'configSha256']) assertSha(row[field], `${name}.${field}`);
+          || manifest.rollbackProcedure.length !== REQUIRED_ROLLBACK_PROCEDURE.length
+          || !manifest.rollbackProcedure.every((step, index) => step === REQUIRED_ROLLBACK_PROCEDURE[index])) {
+        return false;
       }
-      return JSON.stringify(manifest.candidate) !== JSON.stringify(manifest.rollbackTarget);
+      const normalizeIdentity = (row, name) => {
+        assertRecord(row, name);
+        const version = typeof row.version === 'string' ? row.version : '';
+        if (!version.trim()) throw new TypeError(`${name}.version is required`);
+        return {
+          version,
+          engineSha256: assertSha(row.engineSha256, `${name}.engineSha256`),
+          policySha256: assertSha(row.policySha256, `${name}.policySha256`),
+          wprSha256: assertSha(row.wprSha256, `${name}.wprSha256`),
+          configSha256: assertSha(row.configSha256, `${name}.configSha256`)
+        };
+      };
+      const candidate = normalizeIdentity(manifest.candidate, 'candidate');
+      const rollbackTarget = normalizeIdentity(manifest.rollbackTarget, 'rollbackTarget');
+      // Compare canonical fields rather than serialized object layout. Key
+      // insertion order must never turn an identical release into a rollback.
+      return !['version', 'engineSha256', 'policySha256', 'wprSha256', 'configSha256']
+        .every(field => candidate[field] === rollbackTarget[field]);
     } catch (_) { return false; }
   }
   
@@ -243,6 +259,15 @@
     return 'ambiguous';
   }
   
+  function exactReconciliationTurnR459(value, name) {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      const error = new TypeError(`${name} must be a nonnegative JSON-number safe integer`);
+      error.code = 'R459_RECONCILIATION_INPUT_INVALID';
+      throw error;
+    }
+    return value;
+  }
+
   function createSubmissionLedgerR459() {
     const acceptedTurnByMatch = new Map();
     const rejectedTurnByMatch = new Map();
@@ -251,11 +276,20 @@
     const pendingMatches = new Set();
     function recordOutcomeCursor(matchId, sinceLogId) {
       const key = String(matchId);
-      const cursor = sinceLogId == null ? NaN : Number(sinceLogId);
-      outcomeCursorByMatch.set(key, Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null);
+      let cursor = null;
+      if (typeof sinceLogId === 'number' && Number.isSafeInteger(sinceLogId) && sinceLogId >= 0) {
+        cursor = sinceLogId;
+      } else if (typeof sinceLogId === 'string' && /^(0|[1-9][0-9]*)$/.test(sinceLogId)) {
+        const parsed = Number(sinceLogId);
+        if (Number.isSafeInteger(parsed)) cursor = parsed;
+      }
+      // R245 requests serialize the validated numeric cursor as canonical
+      // decimal text. Preserve that exact representation only; never let
+      // null, booleans, blanks, arrays or objects become cursor zero.
+      outcomeCursorByMatch.set(key, cursor);
     }
     function blockStatus(matchId, turnNo, reconciliationEvidence = null) {
-      const key = String(matchId), turn = Number(turnNo);
+      const key = String(matchId), turn = exactReconciliationTurnR459(turnNo, 'turnNo');
       if (pendingMatches.has(key)) return 'already_pending';
 
       // Enforce reconciliation at the ledger boundary, not only in the
@@ -272,20 +306,22 @@
       return null;
     }
     function reconcileFreshState(matchId, currentTurnNo, evidence = null) {
-      const key = String(matchId), turn = Number(currentTurnNo);
+      const key = String(matchId), turn = exactReconciliationTurnR459(currentTurnNo, 'currentTurnNo');
       const unknownTurn = unknownOutcomeByMatch.get(key);
       const acceptedTurn = acceptedTurnByMatch.get(key);
       const rejectedTurn = rejectedTurnByMatch.get(key);
       const outcomeTurns = [unknownTurn, acceptedTurn, rejectedTurn].filter(value => value != null);
       const hasPendingOutcome = outcomeTurns.length > 0;
       const expectedCursor = outcomeCursorByMatch.get(key);
-      const evidenceCursor = Number(evidence?.cursor?.sinceLogId);
+      const evidenceCursor = evidence?.cursor?.sinceLogId;
+      const evidenceTurn = evidence?.turnNo;
       const evidenceValid = isRecord(evidence)
-        && String(evidence.matchId) === key
+        && evidence.matchId === key
+        && Number.isSafeInteger(evidenceTurn) && evidenceTurn >= 0 && evidenceTurn === turn
         && evidence.cursor?.assessed === true
         && evidence.cursor?.status === 'contiguous_response_batch_only'
         && expectedCursor != null
-        && Number.isSafeInteger(evidenceCursor)
+        && Number.isSafeInteger(evidenceCursor) && evidenceCursor >= 0
         && evidenceCursor === expectedCursor;
       // A state from an older turn is not advancement. Reconciliation requires
       // every still-recorded outcome turn to be strictly behind this snapshot.
@@ -316,7 +352,7 @@
       begin: matchId => pendingMatches.add(String(matchId)),
       finish: matchId => pendingMatches.delete(String(matchId)),
       markAccepted: (matchId, turnNo, sinceLogId = null) => {
-        const key = String(matchId), turn = Number(turnNo);
+        const key = String(matchId), turn = exactReconciliationTurnR459(turnNo, 'turnNo');
         acceptedTurnByMatch.set(key, turn); rejectedTurnByMatch.delete(key); unknownOutcomeByMatch.delete(key);
         recordOutcomeCursor(key, sinceLogId);
       },
@@ -324,14 +360,14 @@
         const key = String(matchId);
         acceptedTurnByMatch.delete(key);
         unknownOutcomeByMatch.delete(key);
-        rejectedTurnByMatch.set(key, Number(turnNo));
+        rejectedTurnByMatch.set(key, exactReconciliationTurnR459(turnNo, 'turnNo'));
         recordOutcomeCursor(key, sinceLogId);
       },
       markUnknown: (matchId, turnNo, sinceLogId = null) => {
         const key = String(matchId);
         acceptedTurnByMatch.delete(key);
         rejectedTurnByMatch.delete(key);
-        unknownOutcomeByMatch.set(key, Number(turnNo));
+        unknownOutcomeByMatch.set(key, exactReconciliationTurnR459(turnNo, 'turnNo'));
         recordOutcomeCursor(key, sinceLogId);
       },
       reconcileFreshState
@@ -491,26 +527,26 @@
       assert(ledger.reconcileFreshState('123', 9).clearedUnknownOutcome === false, 'same turn does not clear ambiguity');
       assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state', 'same-turn reconciliation cannot unlock retry');
 
-      const wrongCursor = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 3 } };
+      const wrongCursor = { matchId: '123', turnNo: 10, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 3 } };
       assert(ledger.blockStatus('123', 10, wrongCursor) === 'reconciliation_blocked', 'wrong cursor cannot authorize a later-turn submission');
       assert(ledger.blockStatus('123', 10) === 'reconciliation_blocked', 'missing evidence cannot authorize a later-turn submission');
-      const matchingCursor = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 4 } };
+      const matchingCursor = { matchId: '123', turnNo: 10, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 4 } };
       assert(ledger.blockStatus('123', 10, matchingCursor) === null, 'later turn plus exact contiguous cursor evidence clears ambiguity');
 
       ledger.markRejected('123', 10, 5);
       assert(ledger.blockStatus('123', 10) === 'server_rejected_this_turn', 'explicit rejection blocks same-turn retry');
       assert(ledger.blockStatus('123', 11) === 'reconciliation_blocked', 'later turn still requires exact cursor evidence');
-      const rejectionEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 5 } };
+      const rejectionEvidence = { matchId: '123', turnNo: 11, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 5 } };
       assert(ledger.blockStatus('123', 11, rejectionEvidence) === null, 'exact later-turn cursor evidence clears rejection guard');
 
       ledger.markAccepted('123', 11, 6);
       assert(ledger.blockStatus('123', 11) === 'already_accepted_this_turn', 'accepted action cannot be duplicated in the same turn');
       assert(ledger.blockStatus('123', 12) === 'reconciliation_blocked', 'accepted prior turn cannot be skipped without reconciliation');
-      const acceptedEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 6 } };
+      const acceptedEvidence = { matchId: '123', turnNo: 12, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 6 } };
       assert(ledger.blockStatus('123', 12, acceptedEvidence) === null, 'exact later-turn cursor evidence clears accepted guard');
 
       ledger.markUnknown('123', 12);
-      const missingCursorEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 0 } };
+      const missingCursorEvidence = { matchId: '123', turnNo: 13, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 0 } };
       assert(ledger.blockStatus('123', 13, missingCursorEvidence) === 'reconciliation_blocked',
         'an outcome recorded without its original cursor cannot be reconciled using an arbitrary cursor');
     });
@@ -523,6 +559,18 @@
       assert(verifyRollbackManifestR459(manifest), 'valid rollback manifest should verify');
       const forged = structuredClone(manifest); forged.rollbackTarget.engineSha256 = 'not-a-sha256';
       assert(!verifyRollbackManifestR459(forged), 'malformed rollback target hash must be rejected');
+      const missingKillSwitch = structuredClone(manifest);
+      missingKillSwitch.rollbackProcedure[0] = 'skip_kill_switch';
+      assert(!verifyRollbackManifestR459(missingKillSwitch), 'rollback must reject a procedure that omits kill-switch engagement');
+      const reorderedProcedure = structuredClone(manifest);
+      [reorderedProcedure.rollbackProcedure[0], reorderedProcedure.rollbackProcedure[1]] =
+        [reorderedProcedure.rollbackProcedure[1], reorderedProcedure.rollbackProcedure[0]];
+      assert(!verifyRollbackManifestR459(reorderedProcedure), 'rollback must preserve the exact safe step order');
+      const sameReleaseDifferentKeyOrder = structuredClone(manifest);
+      sameReleaseDifferentKeyOrder.rollbackTarget =
+        Object.fromEntries(Object.entries(manifest.candidate).reverse());
+      assert(!verifyRollbackManifestR459(sameReleaseDifferentKeyOrder),
+        'identical release identities must remain identical regardless of object key insertion order');
     });
     run('readiness can stage a package but never authorize activation', () => {
       const hash = char => char.repeat(64);

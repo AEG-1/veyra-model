@@ -43,7 +43,7 @@ function auditSources({ trainingRunner, learningModule }) {
   const wprFits = count(cell, 'Learning.trainWpr({');
   const review = {
     actionValueLambdaPersisted: /\blambda\s*:/.test(actionModelCore),
-    wprTrainerOptionsPersisted: /\b(?:epochs|learningRate|lambda)\s*:/.test(wprModelCore)
+    wprTrainerOptionsPersisted: ['epochs', 'learningRate', 'lambda'].every(field => new RegExp('\\b' + field + '\\s*:').test(wprModelCore))
   };
   const blockers = [
     ['ONE_ACTION_MODEL_FIT_PER_CELL', actionFits < 2],

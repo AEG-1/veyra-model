@@ -148,9 +148,172 @@ async function main() {
   assert.equal(bridgedActor.position, 1,
     'numeric roster slots become explicit native side-local positions');
   assert.equal(bridgedActor.alive, true);
+  assert.equal(bridgedActor.sourceFieldStates.alive, 'boolean_true',
+    'R244 carries the raw alive flag representation into the native target contract');
+
+  const numericAliveZeroPayload = battlePayload();
+  numericAliveZeroPayload.teams.enemy.players_by_num['1'].alive = 0;
+  const numericAliveZeroBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: numericAliveZeroPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const numericAliveZeroEnemy = numericAliveZeroBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(numericAliveZeroEnemy.alive, false);
+  assert.equal(numericAliveZeroEnemy.sourceFieldStates.alive, 'number_zero',
+    'a numeric zero flag is preserved as the supported false alive encoding');
+
+  const numericAliveOnePayload = battlePayload();
+  numericAliveOnePayload.teams.enemy.players_by_num['1'].alive = 1;
+  const numericAliveOneBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: numericAliveOnePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const numericAliveOneEnemy = numericAliveOneBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(numericAliveOneEnemy.alive, true);
+  assert.equal(numericAliveOneEnemy.sourceFieldStates.alive, 'number_one',
+    'a numeric one flag is preserved as the supported true alive encoding');
+
+  const stringAlivePayload = battlePayload();
+  stringAlivePayload.teams.enemy.players_by_num['1'].alive = 'false';
+  const stringAliveBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: stringAlivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const stringAliveEnemy = stringAliveBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(stringAliveEnemy.alive, true,
+    'R244 retains the page-compatible truthiness projection for diagnostics');
+  assert.equal(stringAliveEnemy.sourceFieldStates.alive, 'nonempty_string',
+    'a truthy string cannot be promoted to a typed alive flag');
+
+  const nonCanonicalNumericAlivePayload = battlePayload();
+  nonCanonicalNumericAlivePayload.teams.enemy.players_by_num['1'].alive = 2;
+  const nonCanonicalNumericAliveBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: nonCanonicalNumericAlivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  assert.equal(nonCanonicalNumericAliveBridge.roster.find(unit => unit.side === 'enemy').sourceFieldStates.alive, 'number_other',
+    'numbers other than exactly zero or one are not canonical alive flags');
+
   assert.equal(bridgedActor.hp, 100);
+  assert.equal(bridgedActor.sourceFieldStates.hp, 'number_positive',
+    'R244 preserves the JSON-number type of HP instead of collapsing it to present');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource, 'absent',
+    'the shared baseline payload has no current advanced-resource field');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent',
+    'the shared baseline payload has no advanced-resource maximum');
   assert.equal(bridgedActor.maxHP, 100);
+  assert.equal(bridgedActor.sourceFieldStates.hp_max, 'number_positive',
+    'R244 preserves the JSON-number type of Revive recipient maximum HP');
+  assert.equal(bridgedActor.sourceFieldStates.shield, 'absent',
+    'a missing aggregate shield value remains distinct from numeric zero');
+
+  const typedResourcePayload = battlePayload();
+  typedResourcePayload.teams.ally.players_by_num['1'].advanced_resource = 0;
+  typedResourcePayload.teams.ally.players_by_num['1'].advanced_resource_max = 100;
+  typedResourcePayload.me.advanced_resource = 0;
+  typedResourcePayload.me.advanced_resource_max = 100;
+  const typedResourceBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: typedResourcePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const typedResourceActor = typedResourceBridge.roster.find(unit => unit.id === typedResourceBridge.actorId);
+  assert.equal(typedResourceActor.sourceFieldStates.advanced_resource, 'number_zero',
+    'R244 preserves an explicit JSON-number zero resource balance');
+  assert.equal(typedResourceActor.sourceFieldStates.advanced_resource_max, 'number_positive',
+    'R244 preserves an explicit JSON-number positive resource maximum');
+
+  const typedRevivePayload = battlePayload();
+  typedRevivePayload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: false, hp: 0, hp_max: '100', shield: false, role: 'Paladin'
+  };
+  const typedReviveBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: typedRevivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const typedReviveRecipient = typedReviveBridge.roster.find(unit => unit.position === 2);
+  assert.equal(typedReviveRecipient.maxHP, 100,
+    'R244 may retain the normalized compatibility projection for HP maximum');
+  assert.equal(typedReviveRecipient.shield, 0,
+    'R244 may retain the normalized compatibility projection for aggregate shield');
+  assert.equal(typedReviveRecipient.sourceFieldStates.hp_max, 'nonempty_string',
+    'a numeric-string maximum HP must not be mistaken for a JSON number');
+  assert.equal(typedReviveRecipient.sourceFieldStates.shield, 'boolean_false',
+    'a Boolean shield must not be mistaken for JSON-number zero');
+
+  const numericStringHpPayload = battlePayload();
+  numericStringHpPayload.teams.enemy.players_by_num['1'].hp = '100';
+  const numericStringHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: numericStringHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const numericStringHpEnemy = numericStringHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(numericStringHpEnemy.hp, 100,
+    'R244 may retain the normalized display value of a numeric-string HP observation');
+  assert.equal(numericStringHpEnemy.sourceFieldStates.hp, 'nonempty_string',
+    'the normalized value must not erase the original HP wire type');
+
+  const booleanHpPayload = battlePayload();
+  booleanHpPayload.teams.enemy.players_by_num['1'].hp = true;
+  const booleanHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: booleanHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const booleanHpEnemy = booleanHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(booleanHpEnemy.hp, 1,
+    'the legacy normalized projection remains available for diagnostic comparison');
+  assert.equal(booleanHpEnemy.sourceFieldStates.hp, 'boolean_true',
+    'a coercible boolean HP value must remain distinguishable from a JSON number');
+
+  const emptyStringHpPayload = battlePayload();
+  emptyStringHpPayload.teams.enemy.players_by_num['1'].hp = '';
+  const emptyStringHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: emptyStringHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const emptyStringHpEnemy = emptyStringHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(emptyStringHpEnemy.hp, 0,
+    'the legacy numeric projection may coerce an empty HP string to zero for diagnostics');
+  assert.equal(emptyStringHpEnemy.sourceFieldStates.hp, 'empty_string',
+    'an empty string must not be mistaken for a JSON-number zero');
+
+  const emptyArrayHpPayload = battlePayload();
+  emptyArrayHpPayload.teams.enemy.players_by_num['1'].hp = [];
+  const emptyArrayHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: emptyArrayHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const emptyArrayHpEnemy = emptyArrayHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(emptyArrayHpEnemy.hp, 0,
+    'the legacy numeric projection may coerce an empty HP array to zero for diagnostics');
+  assert.equal(emptyArrayHpEnemy.sourceFieldStates.hp, 'empty_array',
+    'an empty array must remain distinct from an empty string and a JSON-number zero');
+
+  const arrayHpPayload = battlePayload();
+  arrayHpPayload.teams.enemy.players_by_num['1'].hp = [100];
+  const arrayHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: arrayHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const arrayHpEnemy = arrayHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(arrayHpEnemy.hp, 100,
+    'the legacy normalized projection may coerce a singleton array to a number for diagnostics');
+  assert.equal(arrayHpEnemy.sourceFieldStates.hp, 'nonempty_array',
+    'an array containing a numeric string must not be mistaken for a JSON number');
   assert.equal(bridgedActor.class, 'Warrior');
+
+  // The R244 inventory receipt is scoped to the state GET and actor binding.
+  // It must never claim that the later action POST was submitted or accepted.
+  const runtimeSkillInventoryProvider = R244.createGameClientRuntimeSkillInventoryProvider();
+  const runtimeSkillInventory = runtimeSkillInventoryProvider({
+    actorId: bridged.actorId,
+    context: {
+      gameClientState: battlePayload(),
+      gameClientActorId: bridged.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1'
+    }
+  });
+  assert.equal(runtimeSkillInventory.complete, true,
+    'R244 can bind the current viewer inventory from the exact state response');
+  assert.deepEqual(runtimeSkillInventory.skillNames, ['Slash']);
+  assert.match(runtimeSkillInventory.evidence, /pvp_battle_state\.php me\.skills/);
+  assert.match(runtimeSkillInventory.evidence,
+    /does not establish an action request or pvp_battle_action\.php acceptance/i,
+    'the state/inventory read must explicitly disclaim action submission/acceptance');
+  assert.doesNotMatch(runtimeSkillInventory.evidence,
+    /response confirms request acceptance|accepted action/i,
+    'a state/inventory read cannot claim a later action POST was accepted');
 
   // The historical raw inventory contains a numeric roster-object .slot leaf
   // separately from the parent players_by_num map key. R244 deliberately uses
@@ -319,7 +482,42 @@ async function main() {
 
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
+  // Both R245 eligibility and the R245→R246 cursor receipt must reject
+  // turn values that Number() would coerce into a safe integer.
+  const strictTurnValid = battlePayload({
+    match: { match_id: 7001, turn_no: 5, ended: false }
+  });
+  assert.equal(R245.currentManualTurn(strictTurnValid, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  }).turnNo, 5);
+  assert.equal(R245.requireContiguousResponseLogCursorResearch245(
+    strictTurnValid, { matchId: 7001, sinceLogId: 12 }
+  ).turnNo, 5);
+  for (const invalidTurnNo of [
+    true, false, null, undefined, '', ' ', '5', ' 5', '5.0', 5.5,
+    [], {}, NaN, Infinity, -1
+  ]) {
+    const malformedTurnPayload = battlePayload({
+      match: { match_id: 7001, turn_no: invalidTurnNo, ended: false }
+    });
+    assert.throws(
+      () => R245.currentManualTurn(malformedTurnPayload, {
+        pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+      }),
+      error => error?.code === 'GAME_CLIENT_ACTION_INTEGER_INVALID',
+      `R245 current-turn assessment rejects: ${String(invalidTurnNo)}`
+    );
+    assert.throws(
+      () => R245.requireContiguousResponseLogCursorResearch245(
+        malformedTurnPayload, { matchId: 7001, sinceLogId: 12 }
+      ),
+      error => error?.code === 'R246_INTEGER_INVALID',
+      `R245 cursor evidence rejects malformed source turn: ${String(invalidTurnNo)}`
+    );
+  }
+
   const responseWithNewLogs = battlePayload({
+    match: { match_id: 7001, turn_no: 5, ended: false },
     last_log_id: 14,
     new_logs: [{ id: 13 }, { id: 14 }]
   });
@@ -407,11 +605,104 @@ async function main() {
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
 
+  // The ledger is the final retry guard as well as an adapter consumer.
+  // Malformed caller turn/cursor primitives must not be coerced into proof.
+  for (const invalidLedgerTurn of [true, false, null, undefined, '', '5', 5.5, -1, [], {}, NaN, Infinity]) {
+    const invalidTurnLedger = R459.createSubmissionLedgerR459();
+    invalidTurnLedger.markUnknown('7001', 4, '12');
+    const validEvidence = {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: responseBatchEvidence.cursor
+    };
+    assert.throws(
+      () => invalidTurnLedger.blockStatus('7001', invalidLedgerTurn, validEvidence),
+      error => error?.code === 'R459_RECONCILIATION_INPUT_INVALID',
+      `R459 blockStatus rejects malformed turn: ${String(invalidLedgerTurn)}`
+    );
+    assert.throws(
+      () => invalidTurnLedger.reconcileFreshState('7001', invalidLedgerTurn, validEvidence),
+      error => error?.code === 'R459_RECONCILIATION_INPUT_INVALID',
+      `R459 reconcileFreshState rejects malformed turn: ${String(invalidLedgerTurn)}`
+    );
+  }
+
+  for (const invalidEvidenceCursor of [true, false, null, undefined, '', '12', 12.5, -1, [], {}, NaN, Infinity]) {
+    const invalidCursorLedger = R459.createSubmissionLedgerR459();
+    invalidCursorLedger.markUnknown('7001', 4, '12');
+    const malformedEvidence = {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: { ...responseBatchEvidence.cursor, sinceLogId: invalidEvidenceCursor }
+    };
+    assert.equal(
+      invalidCursorLedger.blockStatus('7001', 5, malformedEvidence),
+      'reconciliation_blocked',
+      `R459 evidence requires a numeric cursor: ${String(invalidEvidenceCursor)}`
+    );
+  }
+
+  // The evidence-side turn is a separate untrusted field at the
+  // ledger boundary. It must be an exact JSON-number safe integer and must
+  // equal currentTurnNo; no caller/coercion convention may turn an invalid
+  // source value into evidence that clears the pending outcome.
+  for (const invalidEvidenceTurn of [true, false, null, undefined, '', '5', 5.5, -1, [], {}, NaN, Infinity]) {
+    const invalidEvidenceTurnLedger = R459.createSubmissionLedgerR459();
+    invalidEvidenceTurnLedger.markUnknown('7001', 4, '12');
+    const malformedEvidence = {
+      matchId: '7001',
+      turnNo: invalidEvidenceTurn,
+      cursor: responseBatchEvidence.cursor
+    };
+    assert.equal(
+      invalidEvidenceTurnLedger.blockStatus('7001', 5, malformedEvidence),
+      'reconciliation_blocked',
+      `R459 evidence turn must be an exact numeric response value: ${String(invalidEvidenceTurn)}`
+    );
+    assert.equal(
+      invalidEvidenceTurnLedger.reconcileFreshState('7001', 5, malformedEvidence).reconciliationBlocked,
+      true,
+      `R459 direct reconciliation rejects malformed evidence turn: ${String(invalidEvidenceTurn)}`
+    );
+  }
+
+  const coercedMatchEvidenceLedger = R459.createSubmissionLedgerR459();
+  coercedMatchEvidenceLedger.markUnknown('7001', 4, '12');
+  assert.equal(coercedMatchEvidenceLedger.blockStatus('7001', 5, {
+    matchId: 7001,
+    turnNo: 5,
+    cursor: responseBatchEvidence.cursor
+  }), 'reconciliation_blocked', 'R459 evidence must carry the normalized match ID string');
+
+  for (const invalidRecordedCursor of [true, false, null, undefined, '', ' ', '012', '12x', 12.5, -1, [], {}, NaN, Infinity]) {
+    const missingOriginalCursorLedger = R459.createSubmissionLedgerR459();
+    missingOriginalCursorLedger.markUnknown('7001', 4, invalidRecordedCursor);
+    assert.equal(missingOriginalCursorLedger.blockStatus('7001', 5, {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: { ...responseBatchEvidence.cursor, sinceLogId: 0 }
+    }), 'reconciliation_blocked',
+    `R459 cannot reconcile when the original request cursor is malformed: ${String(invalidRecordedCursor)}`);
+  }
+
+  const canonicalRequestCursorLedger = R459.createSubmissionLedgerR459();
+  canonicalRequestCursorLedger.markUnknown('7001', 4, '12');
+  assert.equal(canonicalRequestCursorLedger.blockStatus('7001', 5, {
+    matchId: '7001',
+    turnNo: 5,
+    cursor: responseBatchEvidence.cursor
+  }), null, 'the canonical numeric request-cursor string is retained as the exact original cursor');
+
+  const cursorOnlyLedger = R459.createSubmissionLedgerR459();
+  cursorOnlyLedger.markUnknown('7001', 4, 12);
+  assert.equal(cursorOnlyLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: responseBatchEvidence.cursor
+  }), 'reconciliation_blocked', 'cursor-only evidence cannot be separated from its response turn');
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
   assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
-    matchId: '7001', cursor: responseBatchEvidence.cursor
-  }), null, 'the original GET cursor can reconcile the previously ambiguous outcome');
+    matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: responseBatchEvidence.cursor
+  }), null, 'the original GET cursor plus its same-response advanced turn can reconcile the previously ambiguous outcome');
   assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
     responseWithNewLogs, { matchId: 7001, sinceLogId: 14 }
   ), error => error && error.code === 'R246_LOG_ORDER_INVALID',
@@ -424,7 +715,7 @@ async function main() {
   const wrongCursorLedger = R459.createSubmissionLedgerR459();
   wrongCursorLedger.markUnknown('7001', 4, 12);
   assert.equal(wrongCursorLedger.blockStatus('7001', 5, {
-    matchId: '7001', cursor: wrongResponseEndCursor
+    matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: wrongResponseEndCursor
   }), 'reconciliation_blocked',
   'even a zero-length response-end cursor cannot masquerade as proof from the original GET cursor');
 
@@ -1016,13 +1307,24 @@ async function main() {
   ledger.markUnknown('7001', 4, 12);
   assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
   assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
-  const completeReconciliationState = battlePayload({ last_log_id: 12, new_logs: [] });
+  const staleReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 4, ended: false }, last_log_id: 12, new_logs: [] });
+  const staleReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    staleReconciliationState, { matchId: 7001, sinceLogId: 12 }
+  );
+  const completeReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 5, ended: false }, last_log_id: 12, new_logs: [] });
   const completeReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
     completeReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
   assert.equal(completeReconciliationEvidence.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(completeReconciliationEvidence.turnNo, 5,
+    'the cursor receipt retains the turn observed in the same battle-state response');
   assert.equal(ledger.reconcileFreshState('7001', 5).clearedUnknownOutcome, false,
     'turn advancement alone cannot clear an ambiguous outcome');
+  const staleTurnReconciliation = ledger.reconcileFreshState('7001', 5, staleReconciliationEvidence);
+  assert.equal(staleTurnReconciliation.reconciliationBlocked, true,
+    'a contiguous cursor receipt from the prior turn cannot be relabeled as fresh advanced-turn evidence');
+  assert.equal(staleTurnReconciliation.unknownOutcomeTurnNo, 4,
+    'stale-turn evidence must retain the original ambiguous outcome');
   assert.equal(ledger.reconcileFreshState('7001', 5, {
     ...completeReconciliationEvidence, matchId: '7002'
   }).clearedUnknownOutcome, false, 'cross-match cursor evidence cannot clear an ambiguous outcome');
@@ -1069,7 +1371,7 @@ async function main() {
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
   const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
+    battlePayload({ match: { match_id: 7001, turn_no: 6, ended: false }, last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 6).reconciliationBlocked, true);
   assert.equal(ledger.reconcileFreshState('7001', 6, rejectedEvidence).rejectedTurnNo, null);
@@ -1078,7 +1380,7 @@ async function main() {
   ledger.markAccepted('7001', 6, 14);
   assert.equal(ledger.blockStatus('7001', 6), 'already_accepted_this_turn');
   const acceptedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
+    battlePayload({ match: { match_id: 7001, turn_no: 7, ended: false }, last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 7, acceptedEvidence).acceptedTurnNo, null);
   assert.equal(ledger.blockStatus('7001', 7), null);
@@ -1268,22 +1570,42 @@ async function main() {
   // R423 must keep the native/source roster mapping intact while quarantining
   // only candidate domains whose full same-response life state is unresolved.
   function makeTargetDomainFixture({
-    enemyHpState = 'present', allyExtraHpState = null, skillKind = 'atk'
+    enemyHpState = 'number_positive', enemyHp = 100, enemyAlive = true, enemyAliveSourceState = null,
+    allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true, allyExtraAliveSourceState = null,
+    actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
+    skillKind = 'atk'
   } = {}) {
-    const sourceUnit = (id, side, key, hpState, hp) => {
-      const unit = { id, side, alive: true, sourceFieldStates: { hp: hpState } };
+    const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
+      const unit = {
+        id, side, alive,
+        sourceFieldStates: {
+          hp: hpState,
+          alive: aliveSourceState || (alive ? 'boolean_true' : 'boolean_false')
+        }
+      };
       if (hpState !== 'absent') {
         unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
       }
-      return { native: unit, live: { key, side, alive: true, hp: hpState === 'present' ? hp : null } };
+      const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
+      return { native: unit, live: { key, side, alive, hp: liveHp } };
     };
-    const targetType = skillKind === 'heal' ? 'self' : 'enemy';
-    const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' } : { name: 'Slash', kind: 'atk' };
+    const targetType = skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
+    const skill = skillKind === 'heal' ? { name: 'Heal', kind: 'heal' }
+      : skillKind === 'revive' ? { name: 'Revive', kind: 'revive' }
+        : { name: 'Slash', kind: 'atk' };
     const rows = [
-      sourceUnit('native-ally', 'ally', 'ally:1', 'present', 100)
+      sourceUnit('native-ally', 'ally', 'ally:1', actorHpState, actorHp, true, actorAliveSourceState)
     ];
-    if (allyExtraHpState) rows.push(sourceUnit('native-ally-two', 'ally', 'ally:2', allyExtraHpState, 100));
-    rows.push(sourceUnit('native-enemy', 'enemy', 'enemy:1', enemyHpState, 100));
+    if (allyExtraHpState) {
+      rows.push(sourceUnit(
+        'native-ally-two', 'ally', 'ally:2', allyExtraHpState, allyExtraHp,
+        allyExtraAlive, allyExtraAliveSourceState
+      ));
+    }
+    rows.push(sourceUnit(
+      'native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp,
+      enemyAlive, enemyAliveSourceState
+    ));
     const roster = rows.map(row => row.native);
     const teams = {
       ally: rows.filter(row => row.live.side === 'ally').map(row => row.live),
@@ -1330,6 +1652,62 @@ async function main() {
       unknownState + ' target HP must not be converted into a complete empty target set');
     assert.deepEqual(unknownTarget.result.unresolvedInputs, ['targetSideLifeState']);
   }
+  for (const [wireState, normalizedHp, alive] of [
+    ['nonempty_string', 100, true],
+    ['boolean_true', 1, true],
+    ['empty_string', 0, false],
+    ['empty_array', 0, false],
+    ['nonempty_array', 100, true],
+    ['number_negative', -1, false],
+    ['present', 100, true]
+  ]) {
+    const coercedTargetHp = makeTargetDomainFixture({
+      enemyHpState: wireState,
+      enemyHp: normalizedHp,
+      enemyAlive: alive
+    });
+    assert.equal(coercedTargetHp.result.status, 'unresolved',
+      wireState + ' HP may be retained as a normalized display value but cannot complete a target set');
+    assert.deepEqual(coercedTargetHp.result.unresolvedInputs, ['targetSideLifeState']);
+  }
+  for (const [aliveSourceState, label] of [
+    ['nonempty_string', 'truthy string alive flag'],
+    ['number_other', 'numeric alive flag other than zero or one'],
+    ['absent', 'absent alive flag'],
+    ['null', 'null alive flag']
+  ]) {
+    const malformedAliveTarget = makeTargetDomainFixture({
+      enemyHpState: 'number_positive',
+      enemyHp: 100,
+      enemyAlive: true,
+      enemyAliveSourceState: aliveSourceState
+    });
+    assert.equal(malformedAliveTarget.result.status, 'unresolved',
+      label + ' cannot establish a complete target-side domain');
+    assert.deepEqual(malformedAliveTarget.result.unresolvedInputs, ['targetSideLifeState']);
+  }
+  const numericOneAliveTarget = makeTargetDomainFixture({
+    enemyAlive: true, enemyAliveSourceState: 'number_one'
+  });
+  assert.equal(numericOneAliveTarget.result.complete, true,
+    'an exact JSON-number one alive flag remains a supported positive representation');
+  const numericZeroAliveRevive = makeTargetDomainFixture({
+    allyExtraHpState: 'number_zero',
+    allyExtraHp: 0,
+    allyExtraAlive: false,
+    allyExtraAliveSourceState: 'number_zero',
+    skillKind: 'revive'
+  });
+  assert.equal(numericZeroAliveRevive.result.complete, true,
+    'an exact JSON-number zero alive flag remains a supported defeated-target representation');
+  assert.deepEqual(numericZeroAliveRevive.result.targets, [{ targetId: 'native-ally-two' }]);
+
+  const selfHealWithBooleanActorHp = makeTargetDomainFixture({
+    actorHpState: 'boolean_true', actorHp: 1, skillKind: 'heal'
+  });
+  assert.equal(selfHealWithBooleanActorHp.result.status, 'unresolved',
+    'a coercible non-number HP value on the self-heal actor cannot establish its target state');
+  assert.deepEqual(selfHealWithBooleanActorHp.result.unresolvedInputs, ['targetSideLifeState']);
   for (const unknownState of ['absent', 'undefined']) {
     const irrelevantUnknownAlly = makeTargetDomainFixture({ allyExtraHpState: unknownState });
     assert.equal(irrelevantUnknownAlly.result.complete, true,
@@ -1337,7 +1715,7 @@ async function main() {
     assert.deepEqual(irrelevantUnknownAlly.result.targets, [{ targetId: 'native-enemy' }]);
   }
   const selfHealWithLivingAlly = makeTargetDomainFixture({
-    allyExtraHpState: 'present', skillKind: 'heal'
+    allyExtraHpState: 'number_positive', skillKind: 'heal'
   });
   assert.equal(selfHealWithLivingAlly.result.complete, true);
   assert.deepEqual(selfHealWithLivingAlly.result.targets, [{ targetId: 'native-ally' }]);
@@ -1346,6 +1724,18 @@ async function main() {
     'not_self_target',
     'living same-side allies excluded by self-heal must not be mislabeled as not living'
   );
+  const reviveWithNumericZeroHp = makeTargetDomainFixture({
+    allyExtraHpState: 'number_zero', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
+  });
+  assert.equal(reviveWithNumericZeroHp.result.complete, true,
+    'a JSON-number zero HP observation remains a valid defeated-target boundary for Revive');
+  assert.deepEqual(reviveWithNumericZeroHp.result.targets, [{ targetId: 'native-ally-two' }]);
+  const reviveWithBooleanZeroHp = makeTargetDomainFixture({
+    allyExtraHpState: 'boolean_false', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
+  });
+  assert.equal(reviveWithBooleanZeroHp.result.status, 'unresolved',
+    'a false boolean coerced to zero cannot establish a defeated Revive target');
+  assert.deepEqual(reviveWithBooleanZeroHp.result.unresolvedInputs, ['targetSideLifeState']);
   const selfHealWithUnknownUnrelatedAlly = makeTargetDomainFixture({
     allyExtraHpState: 'undefined', skillKind: 'heal'
   });
@@ -1379,19 +1769,26 @@ async function main() {
       };
     },
     targetProvider({ roster, skill }) {
-      assert.equal(skill.name, 'Slash', 'Revive with incomplete target state must not reach target enumeration');
-      const eligibleUnitIds = ['enemy-1'];
-      const evidence = 'synthetic complete opponent partition for the Slash sibling regression';
+      const isRevive = skill.name === 'Revive';
+      if (!isRevive) {
+        assert.equal(skill.name, 'Slash', 'only independently valid Slash siblings may reach this path in incomplete Revive fixtures');
+      }
+      const eligibleUnitIds = isRevive ? ['ally-2'] : ['enemy-1'];
+      const evidence = isRevive
+        ? 'synthetic complete defeated same-side partition for the exact-number Revive positive control'
+        : 'synthetic complete opponent partition for the Slash sibling regression';
       return {
         complete: true,
         evidence,
-        targets: [{ targetId: 'enemy-1' }],
+        targets: [{ targetId: eligibleUnitIds[0] }],
         coverage: {
           evaluatedUnitIds: roster.map(unit => String(unit.id)),
           eligibleUnitIds,
           excludedUnits: roster.filter(unit => !eligibleUnitIds.includes(String(unit.id))).map(unit => ({
             unitId: String(unit.id),
-            reason: 'not the explicit living opponent candidate',
+            reason: isRevive
+              ? 'not the explicit defeated same-side Revive candidate'
+              : 'not the explicit living opponent candidate',
             evidence
           }))
         }
@@ -1409,12 +1806,15 @@ async function main() {
           gainPhase: 'after_action',
           gainOnlyIfActorAlive: true
         },
+        ...(skill.name === 'Revive' ? { expiryClock: 'recipient_owner_turn' } : {}),
         procConfig: [],
         ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
         evidence: {
           turnBonus: 'synthetic owner-turn cadence fixture',
           resourceTransition: 'synthetic no advanced-resource transition fixture',
-          tokenTransition: 'canonical skill-book cost with synthetic actor ledger fixture'
+          tokenTransition: 'canonical skill-book cost with synthetic actor ledger fixture',
+          ...(skill.name === 'Revive'
+            ? { expiryClock: 'synthetic R517 recipient-owner-turn expiry contract' } : {})
         }
       };
     }
@@ -1439,7 +1839,19 @@ async function main() {
   for (const [label, overrides, expectedInputs] of [
     ['unknown HP', { hp: null }, ['sameSideRoster.alive', 'sameSideRoster.hp']],
     ['missing maximum HP', { maxHP: undefined }, ['sameSideRoster.maxHP']],
-    ['missing shield', { shield: undefined }, ['sameSideRoster.shield']]
+    ['missing shield', { shield: undefined }, ['sameSideRoster.shield']],
+    ['numeric-string maximum HP', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'nonempty_string', shield: 'number_zero' }
+    }, ['sameSideRoster.maxHP']],
+    ['Boolean maximum HP', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'boolean_true', shield: 'number_zero' }
+    }, ['sameSideRoster.maxHP']],
+    ['numeric-string shield', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'number_positive', shield: 'nonempty_string' }
+    }, ['sameSideRoster.shield']],
+    ['empty-array shield', {
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'number_positive', shield: 'empty_array' }
+    }, ['sameSideRoster.shield']]
   ]) {
     const roster = reviveRoster(overrides);
     if (Object.hasOwn(overrides, 'maxHP') && overrides.maxHP === undefined) delete roster[1].maxHP;
@@ -1453,6 +1865,22 @@ async function main() {
       ? 'revive_target_life_state_unknown' : 'revive_target_state_unknown');
     assert.deepEqual(revive.unresolvedInputs, expectedInputs);
   }
+  const exactNumericRevive = makeNativeProvider()(
+    reviveRoster({
+      sourceFieldStates: { hp: 'number_zero', hp_max: 'number_positive', shield: 'number_zero' }
+    }), 'ally-1'
+  );
+  assert.ok(exactNumericRevive.some(action => action.skill.name === 'Revive'),
+    'explicit JSON-number HP maximum and shield source states retain the supported Revive candidate path');
+  const simulatorNumericRevive = makeNativeProvider()(reviveRoster(), 'ally-1');
+  assert.ok(simulatorNumericRevive.some(action => action.skill.name === 'Revive'),
+    'offline/simulator rows without browser sourceFieldStates retain the numeric Revive contract');
+  const offlineTokenTrackedRevive = makeNativeProvider()(
+    reviveRoster({ sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' } }),
+    'ally-1'
+  );
+  assert.ok(offlineTokenTrackedRevive.some(action => action.skill.name === 'Revive'),
+    'offline token-only sourceFieldStates must not be mistaken for R244 browser roster provenance');
 
 
   // R385 is the resource-readiness evidence adapter composed into the
@@ -1467,11 +1895,11 @@ async function main() {
     providerId: 'r385-test-provider',
     providerConfigSha256: 'b'.repeat(64)
   };
-  function assessR385Resource(descriptorFields = {}, actorFields = {}) {
+  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash') {
     const payload = battlePayload();
     payload.me.skills = [{
       id: 'r385-skill-0',
-      name: 'Slash',
+      name: skillName,
       target: 'enemy',
       cost: 0,
       ...descriptorFields
@@ -1482,6 +1910,8 @@ async function main() {
     // matching same-response teams.*.players_by_num row. Keep the viewer
     // summary and roster row aligned, then consume only the bridge output.
     const rawActor = payload.teams.ally.players_by_num['1'];
+    payload.me.advanced_resource_name = 'Rage';
+    rawActor.advanced_resource_name = 'Rage';
     const resource = Object.prototype.hasOwnProperty.call(actorFields, 'resource')
       ? actorFields.resource : 0;
     payload.me.advanced_resource = resource;
@@ -1507,19 +1937,29 @@ async function main() {
     const enemy = bridged.roster.find(unit => unit.side === 'enemy');
     assert.ok(actor, 'R244 must produce the current-viewer native actor');
     assert.ok(enemy, 'R244 must preserve the opposing roster member');
-    assert.equal(actor.resource, resource,
-      'native actor resource must originate from the same-response team row');
-    assert.equal(payload.me.advanced_resource, actor.resource,
-      'same-response viewer and roster resource values must agree');
+    // R244 deliberately retains a normalized numeric projection for
+    // diagnostics/reconciliation while sourceFieldStates preserves the raw
+    // JSON wire type. Compare normalized values here; the R385 assertions
+    // below separately ensure coercible wire values cannot authorize readiness.
+    const normalizedResource = resource == null ? resource : Number(resource);
+    assert.equal(actor.resource, normalizedResource,
+      'native actor resource must be normalized from the same-response team row');
+    const normalizedViewerResource = payload.me.advanced_resource == null
+      ? payload.me.advanced_resource : Number(payload.me.advanced_resource);
+    assert.equal(normalizedViewerResource, actor.resource,
+      'same-response viewer and roster resource values must agree after normalization');
     if (omitResourceMaximum) {
       assert.equal(Object.hasOwn(actor, 'resourceMax'), false,
         'a genuinely absent team-row maximum must stay absent in the native actor');
       assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
     } else {
-      assert.equal(actor.resourceMax, resourceMax,
-        'native actor maximum must originate from the same-response team row');
-      assert.equal(payload.me.advanced_resource_max, actor.resourceMax,
-        'same-response viewer and roster resource maximums must agree');
+      const normalizedResourceMax = resourceMax == null ? resourceMax : Number(resourceMax);
+      assert.equal(actor.resourceMax, normalizedResourceMax,
+        'native actor maximum must be normalized from the same-response team row');
+      const normalizedViewerResourceMax = payload.me.advanced_resource_max == null
+        ? payload.me.advanced_resource_max : Number(payload.me.advanced_resource_max);
+      assert.equal(normalizedViewerResourceMax, actor.resourceMax,
+        'same-response viewer and roster resource maximums must agree after normalization');
     }
 
     const context = {
@@ -1539,12 +1979,13 @@ async function main() {
         requestSha256: 'c'.repeat(64)
       }
     };
-    return R385.assessSkillAvailabilityR385({
+    const result = R385.assessSkillAvailabilityR385({
       roster: bridged.roster,
       actor,
-      skill: { ...skillBook().skills.Slash, name: 'Slash' },
+      skill: { ...skillBook().skills[skillName], name: skillName },
       context
     });
+    return { ...result, actor };
   }
 
   const absentResourceFields = assessR385Resource();
@@ -1577,6 +2018,40 @@ async function main() {
     requires_full_resource: 0
   }, { resource: 5, resourceMax: 100 });
   assert.equal(sufficientCost.gates.resourceReadiness.status, 'satisfied');
+
+  for (const [label, coercedResource, sourceState, normalizedValue] of [
+    ['numeric string', '1', 'nonempty_string', 1],
+    ['Boolean true', true, 'boolean_true', 1],
+    ['singleton array', [1], 'nonempty_array', 1]
+  ]) {
+    const result = assessR385Resource({
+      resource_cost: 1,
+      requires_full_resource: 0
+    }, { resource: coercedResource, resourceMax: 100 });
+    assert.equal(result.actor.resource, normalizedValue,
+      label + ' retains the compatibility numeric projection');
+    assert.equal(result.actor.sourceFieldStates.advanced_resource, sourceState,
+      label + ' retains the original JSON wire type separately from the projection');
+    assert.equal(result.gates.resourceReadiness.status, 'unknown',
+      label + ' current resource must not become readiness evidence through Number() coercion');
+    assert.match(result.gates.resourceReadiness.reason, /non-number wire value/);
+  }
+  const coercedResourceMaximum = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 1
+  }, { resource: 100, resourceMax: '100' });
+  assert.equal(coercedResourceMaximum.actor.resourceMax, 100,
+    'a numeric-string maximum retains only its compatibility numeric projection');
+  assert.equal(coercedResourceMaximum.actor.sourceFieldStates.advanced_resource_max, 'nonempty_string',
+    'the maximum wire type remains distinct from a JSON-number maximum');
+  assert.equal(coercedResourceMaximum.gates.resourceReadiness.status, 'unknown',
+    'a numeric-string maximum must not establish full-resource readiness through Number() coercion');
+  const noResourceGateDoesNotNeedMeter = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0
+  }, { resource: true, resourceMax: 100 });
+  assert.equal(noResourceGateDoesNotNeedMeter.gates.resourceReadiness.status, 'not_applicable',
+    'explicit zero-cost / false-full skills remain independent of an unused resource meter');
 
   const missingResourceMaximum = assessR385Resource({
     resource_cost: 0,
@@ -2193,6 +2668,44 @@ async function main() {
   const attackValid = attackProvider(attackArgs);
   assert.equal(attackValid.tokenTransition.max, 40,
     'an exact 5v5 Power Slash pair accepts an explicit numeric 40/40 token ledger');
+
+  // R385 may correctly mark an explicit zero-cost/non-full descriptor as
+  // not_applicable because readiness does not consume the meter. R445 must
+  // independently preserve the R182 transition boundary: when that same
+  // Power Slash/Rage decision carries a coercible R244 meter projection, the
+  // envelope is unresolved and cannot claim a resource transition.
+  for (const [label, actorFields] of [
+    ['numeric-string current balance', { resource: '0', resourceMax: 100 }],
+    ['numeric-string maximum', { resource: 0, resourceMax: '100' }]
+  ]) {
+    const readiness = assessR385Resource({
+      resource_cost: 0,
+      requires_full_resource: 0
+    }, actorFields, 'Power Slash');
+    assert.equal(readiness.gates.resourceReadiness.status, 'not_applicable',
+      label + ': the explicit zero-cost/non-full descriptor does not require meter readiness');
+
+    const browserActor = {
+      ...attackActor,
+      resource: readiness.actor.resource,
+      resourceMax: readiness.actor.resourceMax,
+      advancedResourceName: readiness.actor.advancedResourceName,
+      sourceFieldStates: {
+        ...attackActor.sourceFieldStates,
+        advanced_resource: readiness.actor.sourceFieldStates.advanced_resource,
+        advanced_resource_max: readiness.actor.sourceFieldStates.advanced_resource_max
+      }
+    };
+    const envelope = attackProvider({
+      ...attackArgs,
+      actor: browserActor,
+      roster: [browserActor, ...attackRoster.slice(1)]
+    });
+    assert.equal(envelope.status, 'unresolved',
+      label + ': R445 must reject the normalized projection without JSON-number provenance');
+    assert.equal(envelope.resourceTransition, undefined,
+      label + ': unresolved R182-backed envelope must not emit a resource transition');
+  }
   const attackStringMaximum = attackProvider({
     ...attackArgs,
     actor: {

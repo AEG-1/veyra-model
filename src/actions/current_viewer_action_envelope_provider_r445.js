@@ -14,6 +14,7 @@ const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules
 const R182 = __require('data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const R188 = __require('data/nonultimate_advanced_resource_readiness_rules_research188.json');
 const R190 = __require('data/nonultimate_advanced_resource_readiness_rules_research190.json');
+const { readAdvancedResource } = __require('src/core/advanced_resource.js');
 
 const SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r447.v1';
 const FULL_METER_ULTIMATES = new Set([
@@ -53,9 +54,20 @@ function skillCostIsCanonical(skill, canonical) {
 }
 
 function isResourceState(actor) {
-  return typeof actor.advancedResourceName === 'string' && actor.advancedResourceName.trim().length > 0
-    && Number.isSafeInteger(actor.resource) && actor.resource >= 0 && actor.resource <= 100
-    && Number.isSafeInteger(actor.resourceMax) && actor.resourceMax === 100;
+  if (typeof actor.advancedResourceName !== 'string' || !actor.advancedResourceName.trim()
+      || !Number.isSafeInteger(actor.resource) || actor.resource < 0 || actor.resource > 100
+      || !Number.isSafeInteger(actor.resourceMax) || actor.resourceMax !== 100) return false;
+  // R244 actors carry original wire states alongside their normalized numeric
+  // projections. Reuse the Engine's canonical reader so an R182 envelope
+  // cannot emit a resource transition from a coercible string/Boolean/array.
+  // Simulator actors without browser resource provenance retain the existing
+  // in-memory numeric contract enforced by readAdvancedResource().
+  try {
+    const state = readAdvancedResource(actor);
+    return state.value === actor.resource && state.max === actor.resourceMax;
+  } catch {
+    return false;
+  }
 }
 
 function judgmentBashScope(args) {
