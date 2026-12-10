@@ -71,11 +71,32 @@ for (const cell of prepared.preparedCells) {
     assert.match(receipt.receiptSha256, /^[a-f0-9]{64}$/);
   }
 
+  for (const scenario of cell.scenarios) {
+    const manifests = cell.actorLoadoutManifestsByScenarioId.get(scenario.scenarioId);
+    assert.equal(manifests.length, scenario.initialState.length);
+    for (const manifest of manifests) {
+      assert.equal(manifest.scenarioId, scenario.scenarioId);
+      assert.equal(manifest.initialStateCluster, scenario.initialStateCluster);
+      assert.equal(manifest.seed, scenario.randomSeed);
+      assert.equal(manifest.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+      assert.equal(manifest.actorLoadoutAuthenticated, false);
+    }
+  }
   for (const branchScenario of cell.actionOracleScenarios) {
     assert.equal(branchScenario.splitPartition, 'training');
     assert.equal(branchScenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
     assert.equal(branchScenario.scenarioBranch.branchCount, 2);
     assert.ok(clusters.has(branchScenario.initialStateCluster));
+    const manifests = cell.actorLoadoutManifestsByScenarioId.get(branchScenario.scenarioId);
+    assert.equal(manifests.length, branchScenario.initialState.length);
+    for (const manifest of manifests) {
+      assert.equal(manifest.scenarioId, branchScenario.scenarioId,
+        'each no-luck branch needs a branch-identity-bound R510 manifest');
+      assert.equal(manifest.initialStateCluster, branchScenario.initialStateCluster);
+      assert.equal(manifest.seed, branchScenario.randomSeed);
+      assert.equal(manifest.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+      assert.equal(manifest.actorLoadoutAuthenticated, false);
+    }
   }
 }
 
