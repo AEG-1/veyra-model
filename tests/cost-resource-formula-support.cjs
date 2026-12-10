@@ -321,6 +321,36 @@ async function main() {
     error => error?.code === 'STRATEGY_TOKEN_MAX_MISMATCH',
     'the action ledger cannot silently replace a conflicting actor tokensMax'
   );
+  const exactFortyAfterCost = runTokenAction({
+    tokens: 40, tokensMax: 40, ledgerMax: 40, cost: 10, gain: 25,
+    costPhase: 'before_action'
+  });
+  assert.equal(exactFortyAfterCost.afterState[0].tokens, 40);
+  assert.equal(exactFortyAfterCost.events[0].tokenCost, 10);
+  assert.equal(exactFortyAfterCost.events[0].tokenGain, 10,
+    'a 40-token start spends ten then applies only the ten-token cap headroom');
+
+  const oneTokenHeadroom = runTokenAction({
+    tokens: 39, tokensMax: 40, ledgerMax: 40, cost: 0, gain: 25
+  });
+  assert.equal(oneTokenHeadroom.afterState[0].tokens, 40);
+  assert.equal(oneTokenHeadroom.events[0].tokenGain, 1,
+    'only the single remaining token of headroom is credited');
+
+  assert.throws(
+    () => runTokenAction({ tokens: 41, tokensMax: 40, ledgerMax: 40 }),
+    /requires a valid tokens value within tokenTransition.max/,
+    'an over-cap starting balance is rejected before action execution'
+  );
+
+  const deadActorAtFortyCap = runTokenAction({
+    tokens: 40, tokensMax: 40, ledgerMax: 40, cost: 10, gain: 25,
+    costPhase: 'after_action', killActor: true
+  });
+  assert.equal(deadActorAtFortyCap.afterState[0].tokens, 30);
+  assert.equal(deadActorAtFortyCap.events[0].tokenGain, 0,
+    'a dead actor receives no post-action gain at the 40-token cap');
+
 
   const afterActionCost = runTokenAction({ tokens: 40, cost: 10, costPhase: 'after_action' });
   assert.equal(afterActionCost.afterState[0].tokens, 55);

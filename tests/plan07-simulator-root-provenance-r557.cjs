@@ -10,6 +10,7 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const SeedManifest = require('../data/plan07_simulator_root_seed_manifest_r557.json');
 const SeedManifestV2 = require('../data/plan07_simulator_root_seed_manifest_r557_v2.json');
+const SeedManifestV3 = require('../data/plan07_simulator_root_seed_manifest_r557_v3.json');
 
 // Exercise the actual R419 -> learning pipeline -> R273 -> RootSource load
 // order before requiring the maintained counterfactual module directly.
@@ -1063,6 +1064,35 @@ function verifyVersionedRootSourceV2() {
   assert.equal(firstV2Root.sourceRootReceipt.identity.rootGeneratorVersion, versionV2);
   assert.equal(firstV2Root.sourceRootReceipt.identity.seedManifestSha256,
     RootSource.getSeedManifestSha256(versionV2));
+  assert.equal(SeedManifestV2.seeds[0].seed, 5571001);
+  const firstV2Combatant = firstV2Root.initialState[0];
+  assert.deepEqual({
+    class: firstV2Combatant.class,
+    hp: firstV2Combatant.hp,
+    shield: firstV2Combatant.shield,
+    resource: firstV2Combatant.resource,
+    tokens: firstV2Combatant.tokens,
+    advancedResourceName: firstV2Combatant.advancedResourceName,
+    attackCore: firstV2Combatant.attackCore,
+    attackEquipment: firstV2Combatant.attackEquipment,
+    petAttackContribution: firstV2Combatant.petAttackContribution,
+    defenseCore: firstV2Combatant.defenseCore,
+    defenseEquipment: firstV2Combatant.defenseEquipment,
+    petDefenseContribution: firstV2Combatant.petDefenseContribution
+  }, {
+    class: 'Saint',
+    hp: 632,
+    shield: 36,
+    resource: 99,
+    tokens: 86,
+    advancedResourceName: 'Arcane Charge',
+    attackCore: 122,
+    attackEquipment: 5,
+    petAttackContribution: 11,
+    defenseCore: 114,
+    defenseEquipment: 16,
+    petDefenseContribution: 4
+  }, 'the pre-v3 R557.2 seed-5571001 field tuple must remain byte-for-byte reproducible');
   assert.throws(() => RootSource.generateSourceRoot(SeedManifestV2.seeds[0].seedId),
     error => error && error.code === 'R557_SEED_NOT_IN_MANIFEST');
 
@@ -1242,9 +1272,98 @@ function verifyVersionedRootSourceV2() {
   process.stdout.write('R557 v2 versioned seed, six-cell identity and receipt provenance checks passed\\n');
 }
 
+
+function verifyVersionedRootSourceV3() {
+  const versionV2 = 'r557.2';
+  const versionV3 = 'r557.3';
+  assert.deepEqual(RootSource.getSeedManifest(versionV3), SeedManifestV3);
+  assert.deepEqual(RootSource.validatePinnedSeedManifest(SeedManifestV3), SeedManifestV3);
+  assert.equal(SeedManifestV3.rootGeneratorVersion, versionV3);
+  assert.equal(SeedManifestV3.schema, 'veyra.plan07.simulator_root_seed_manifest.r557.v3');
+  assert.equal(SeedManifestV3.seeds.length, 48);
+
+  const splitCounts = Object.fromEntries(['training', 'model_selection', 'calibration', 'final_test']
+    .map(partition => [partition, 0]));
+  assert.equal(new Set(SeedManifestV3.seeds.map(row => row.seedId)).size, 48);
+  assert.equal(new Set(SeedManifestV3.seeds.map(row => row.seed)).size, 48);
+  for (const row of SeedManifestV3.seeds) {
+    assert.ok(Object.prototype.hasOwnProperty.call(splitCounts, row.splitPartition));
+    splitCounts[row.splitPartition]++;
+  }
+  assert.deepEqual(splitCounts, {
+    training: 12, model_selection: 12, calibration: 12, final_test: 12
+  });
+
+  const v3SourceRoots = SeedManifestV3.seeds.map(row =>
+    RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: versionV3 }));
+  assert.equal(v3SourceRoots.length, 48);
+  for (const root of v3SourceRoots) {
+    assert.equal(root.initialState.length, 10);
+    for (const unit of root.initialState) {
+      assert.equal(unit.tokens, 40, unit.id + ' must start at the owner-observed 40-token baseline');
+      assert.equal(unit.tokensMax, 40, unit.id + ' must carry the 40-token maximum');
+    }
+    assert.equal(root.sourceRootReceipt.identity.rootGeneratorVersion, versionV3);
+    assert.equal(root.sourceRootReceipt.identity.rootGeneratorConfigSha256,
+      RootSource.getRootGeneratorConfigSha256(versionV3));
+  }
+
+  // Same seed, same random draw consumption: R557.3 changes only the token
+  // start/cap policy relative to R557.2, leaving other synthetic fields stable.
+  const v2Seed = SeedManifestV2.seeds[0];
+  const v3Seed = SeedManifestV3.seeds.find(row => row.seed === v2Seed.seed);
+  assert.ok(v3Seed);
+  const oldRoot = RootSource.generateSourceRoot(v2Seed.seedId, { rootGeneratorVersion: versionV2 });
+  const newRoot = RootSource.generateSourceRoot(v3Seed.seedId, { rootGeneratorVersion: versionV3 });
+  const withoutTokenFields = state => state.map(unit => {
+    const { tokens, tokensMax, ...rest } = unit;
+    return rest;
+  });
+  assert.deepEqual(withoutTokenFields(newRoot.initialState), withoutTokenFields(oldRoot.initialState),
+    'R557.3 must preserve non-token initial state draws for a matched seed');
+  assert.equal(oldRoot.initialState.every(unit => unit.tokensMax === 100), true,
+    'R557.2 remains unchanged for historical reproducibility');
+
+  const contracts = POPULATIONS.flatMap(populationId =>
+    MODES.map(matchMode => contractFor(populationId, matchMode)));
+  const bundle = R419.generateSourceBackedRootMatrixR557({
+    populationContracts: contracts,
+    rootGeneratorVersion: versionV3
+  });
+  assert.equal(bundle.summary.rootGeneratorVersion, versionV3);
+  assert.equal(bundle.summary.sourceRootCount, 48);
+  assert.equal(bundle.summary.populationCellCount, 6);
+  assert.equal(bundle.summary.populationScenarioCount, 288);
+  assert.deepEqual(bundle.summary.rootsPerSplit, {
+    training: 12, modelSelection: 12, calibration: 12, finalTest: 12
+  });
+  assert.equal(bundle.rootClusterManifest.source.rootGeneratorVersion, versionV3);
+  assert.equal(bundle.rootClusterManifest.source.rootGeneratorConfigSha256,
+    RootSource.getRootGeneratorConfigSha256(versionV3));
+  assert.equal(bundle.validatedRootClusterManifest.sourceRootReceiptMode, true);
+  for (const [cellKey, scenarios] of Object.entries(bundle.cellScenarios)) {
+    assert.equal(scenarios.length, 48, cellKey);
+    for (const scenario of scenarios) {
+      assert.equal(scenario.rootGeneratorVersion, versionV3);
+      assert.ok(scenario.initialState.every(unit => unit.tokens === 40 && unit.tokensMax === 40),
+        cellKey + ' must use the fixed 40/40 match-start baseline');
+      assert.equal(scenario.sourceRootReceipt.identity.rootGeneratorVersion, versionV3);
+      assert.equal(scenario.populationRootReceipt.rootGeneratorVersion, versionV3);
+      assert.equal(RootSource.verifyPopulationScenario(scenario).rootGeneratorVersion, versionV3);
+    }
+  }
+
+  assert.deepEqual(RootSource.getSeedManifest(versionV2), SeedManifestV2,
+    'adding v3 must not change the pinned v2 manifest');
+  assert.deepEqual(RootSource.getSeedManifest(), SeedManifest,
+    'adding v3 must not change the default v1 manifest');
+  process.stdout.write('R557 v3 fixed 40/40 match-start token and six-cell provenance checks passed\n');
+}
+
 try {
   main();
   verifyVersionedRootSourceV2();
+  verifyVersionedRootSourceV3();
 } catch (error) {
   process.stderr.write((error.stack || String(error)) + '\n');
   process.exitCode = 1;
