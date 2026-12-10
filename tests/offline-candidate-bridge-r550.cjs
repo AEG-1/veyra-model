@@ -80,6 +80,15 @@ assert.equal(complete.actions.length, 1);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
 assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
+const repeatedComplete = completeProvider(completeRoot.roster, 'ally-paladin', {
+  scenarioId: completeRoot.binding.scenarioId,
+  phase: 'counterfactual_root_preflight'
+});
+assert.deepEqual(
+  repeatedComplete.actions.map(action => action.actionId),
+  complete.actions.map(action => action.actionId),
+  'R550 action identities are stable for the same decision-state fingerprint and R514 signature'
+);
 assert.equal(
   runner.validateActionSet(completeRoot.roster, 'ally-paladin', complete).length,
   complete.actions.length,

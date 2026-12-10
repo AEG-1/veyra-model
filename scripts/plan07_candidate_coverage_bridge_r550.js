@@ -436,9 +436,14 @@ function createR173LegalActionSetFromR514({
       delete executionIdentity.tokenTransitionEvidence;
       executionIdentity.skill = actionSkillName(candidate);
       const actionId = 'r550:' + runner.hashJson({
-        decisionKey: receipt.decisionBinding.decisionKey,
         decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
-        actorId: actorKey,
+        rootIdentity: {
+          scenarioId: receipt.rootIdentity.scenarioId,
+          initialStateCluster: receipt.rootIdentity.initialStateCluster,
+          seed: receipt.rootIdentity.seed,
+          mode: receipt.rootIdentity.mode,
+          actorId: actorKey
+        },
         executionIdentity
       });
       return { ...candidate, actionId };
