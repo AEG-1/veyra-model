@@ -59,6 +59,17 @@ const testCell = {
 assert.equal(testCell.rootDecisionReceipts.length, 11);
 assert.equal(testCell.actionOracleScenarios.length, 22);
 
+const rootScenario = selectedRoots[0];
+const rootActorId = String(rootScenario.initialActorId);
+const directActionSet = testCell.legalActionsProvider(rootScenario.initialState, rootActorId, {
+  scenarioId: rootScenario.scenarioId,
+  phase: 'counterfactual_root_preflight'
+});
+assert.equal(directActionSet.complete, true, 'R550/R173 must admit the exact scheduler-bound training decision root');
+assert.ok(Array.isArray(directActionSet.actions));
+assert.equal(directActionSet.coverage.candidateAudit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(directActionSet.coverage.trainingEligible, false);
+
 const skillNames = Object.keys(skillBook.skills).sort();
 const actionFeatureNames = Runner.createFeatureSchema(skillNames);
 const result = Runner.runPreparedCell(api, testCell, {
@@ -78,7 +89,8 @@ assert.equal(
 );
 assert.ok(
   result.tournament.completedPairCount > 0,
-  'the integration test must complete at least one paired terminal match'
+  'the integration test must complete at least one paired terminal match; blocked='
+    + JSON.stringify(result.tournament.blockedMatches.slice(0, 3))
 );
 assert.ok(Array.isArray(result.tournament.pairResults));
 assert.ok(Array.isArray(result.tournament.blockedMatches));
