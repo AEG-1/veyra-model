@@ -152,6 +152,8 @@ const skillBook = require('../data/skill_book.json');
 const candidateBinding = Runner.createCandidateCoverageBinding(api);
 assert.equal(candidateBinding.classSkillDomains.length, 87,
   'R489 must bind all 87 canonical class::skill memberships');
+assert.deepEqual(Runner.candidateCoverageFieldValues('- Decision: ACCEPTED\n- Scope: r557_v3_training_only_candidate_coverage', 'Decision'), ['ACCEPTED'],
+  'receipt approval parsing must handle Markdown bullets without accepting duplicate fields');
 assert.equal(candidateBinding.cellKeys.length, 6,
   'R489 must bind all six population/mode cells');
 assert.equal(candidateBinding.classSkillDomainInventorySha256,
@@ -224,6 +226,16 @@ function makeReviveRecipientStateCoverage(domain, targetKey) {
     targetKey,
     hpSourceState: 'number_zero',
     aliveSourceState: 'boolean_false',
+    maxHpSourceState: 'number_positive',
+    shieldSourceState: 'number_zero',
+    descriptorBindingSha256: domain.skillDescriptorSha256,
+    responseIdentitySha256,
+    turnIdentitySha256,
+    actorIdentitySha256
+  }, {
+    targetKey: targetKey + ':live-control',
+    hpSourceState: 'number_positive',
+    aliveSourceState: 'boolean_true',
     maxHpSourceState: 'number_positive',
     shieldSourceState: 'number_zero',
     descriptorBindingSha256: domain.skillDescriptorSha256,
@@ -412,6 +424,26 @@ if (aegis) {
     { cells: promotedAegis }, candidateBinding, skillBook),
   error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED',
   'Aegis cannot be promoted because its descriptor kind happens to be atk');
+}
+
+for (const domainName of ['Heal', 'Sanctified Breach']) {
+  const promoted = structuredClone(coverageCells);
+  const domain = promoted[0].domains.find(row =>
+    row.skillName === domainName || (domainName === 'Heal' && row.descriptorKind === 'heal')
+      || (domainName === 'Sanctified Breach' && row.descriptorKind === 'support'));
+  if (domain) {
+    domain.disposition = 'supported_complete';
+    domain.reasonCode = null;
+    domain.reason = null;
+    domain.candidateCompleteness = 'complete';
+    domain.candidateSet = [makeCandidate(domain, promoted[0].cellKey, 'target:unsupported')];
+    domain.candidateCount = 1;
+    domain.candidateSetSha256 = Runner.digest(domain.candidateSet);
+    assert.throws(() => Runner.validateCandidateCoverageDomains(
+      { cells: promoted }, candidateBinding, skillBook),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED',
+    domainName + ' cannot be promoted by generic action-kind evidence');
+  }
 }
 
 const tamperedCandidateCells = structuredClone(coverageCells);
@@ -649,8 +681,6 @@ assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-lin
   'the training runner must not expose an option to inspect or materialize a later partition');
 
 console.log('Stage D training-runner contract passed: R557 v3 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
-
-}
 
 }
 
