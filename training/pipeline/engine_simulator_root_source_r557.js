@@ -238,7 +238,8 @@ function makeBaseRootState(seedEntry, rootGeneratorVersion = ROOT_GENERATOR_VERS
   for (const side of ['ally','enemy']) for (let position=1;position<=5;position++) {
     const className=CLASS_NAMES[randomInt(stream,0,CLASS_NAMES.length-1)];
     const maxHP=1000, hp=randomInt(stream,620,maxHP);
-    // Preserve v1/v2 same-seed RNG alignment so v3 changes only the token policy.\n    const sampledLegacyTokens=randomInt(stream,35,100);
+    // Preserve v1/v2 same-seed RNG alignment so v3 changes only the token policy.
+    const sampledLegacyTokens=randomInt(stream,35,100);
     const matchStartBaseline = rootGeneratorVersion === ROOT_GENERATOR_VERSION_V3;
     roster.push(Effects.makeCombatant({
       id:side+'-'+position,side,maxHP,hp,
