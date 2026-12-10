@@ -371,6 +371,26 @@ The independently reconstructed R509 class × skill × mode matrix covers 174 ro
 4. For token lifecycle, a same-match event sequence with explicit before/action/after token values and event identity is still required. R557.3 proves the corrected synthetic start; it does not prove the rest of the ledger.
 
 
+### Worked lifecycle trace: Judgment Seal and applier death
+
+This is a concrete boundary found while reviewing the Stage D R557.3 5v5 integration test. It is intentionally recorded as an unresolved lifecycle, not converted into a new expiry rule.
+
+**What is established at each layer:**
+
+- **Historical action/resource evidence:** R182 records 29 five-v-five Judgment Seal skill/resource pairs across 27 unique matches. Its pair definition is an attack with the resource before action at 0, no consumed-before-gain flag, resource after action 25, and max 100. This is evidence about that skill's advanced-resource readiness/gain in the stated capture cohort. It does not carry effect application, owner, target, action-after, death or expiry semantics.
+- **Catalog:** `skill_book.json` records Judgment Seal as a non-ultimate attack with fixed token cost 3 and base multiplier 4. `skill_riders.json` has no Judgment Seal rider row. Neither file establishes a live one-turn status clock.
+- **Maintained Engine:** the attack path applies `damage_taken × 1.32` to a living defender, stored as a generic timed modifier with `source='Judgment Seal'`, `turns=1`, and `applierId=attacker.id`. `advanceApplierAction(units, applierId)` decrements and removes these effects when the matching applier next acts. The recipient's generic owner-turn advancement does not decrement this `effects[]` entry. This is the Engine's current source-action clock, not a discovered live-game rule.
+- **Training-root interaction:** the PR-only 5v5 R557.3 integration test produced one action-oracle quarantine when an Inquisitor applying Judgment Seal was defeated before its next action while the target still carried the timed effect. R173's `validateRosterEffectOwnership` rejects a cross-unit timed effect whose applier is dead, with `owner-expiry is unresolved`. This was one synthetic root disposition; it is not evidence that the live game retains or clears the effect on applier death. The PR-only test did not execute the protected Stage D run.
+
+**Exact missing rule:** when a status is applied to another unit and its applier is defeated before the applier's next action, does the status (a) clear immediately, (b) continue until the recipient's next owner-turn/action, (c) continue for a fixed number of global turns, or (d) follow another source-specific expiry rule? Existing R182 pairs, skill-book cost fields, generic effect-object signatures and the Engine's own source-action clock do not distinguish these alternatives.
+
+**Disposition:**
+- Judgment Seal's 3-token cost and R182 Grace/Zeal resource pair remain their separately scoped historical evidence.
+- The 1.32 damage-taken multiplier and applier-action countdown are `ENGINE_ASSUMPTION_ONLY` outside the exact synthetic Engine contract.
+- The applier-death-before-next-applier-action boundary is `UNKNOWN_FAIL_CLOSED`. Keep only the affected action-oracle root quarantined; do not globally suppress Judgment Seal, transfer the effect clock to the recipient, or silently clear the effect on source death.
+
+**Evidence needed to close the boundary:** one permitted same-match event sequence binding the cast/action ID, applier and recipient identities, effect application/state, applier death, the recipient's next owner-turn/action, and the observed effect/damage-taken state at each cursor. A matched no-applier-death control is needed to separate ordinary one-turn expiry from the death boundary. Until that join exists, retain the precise root-level blocker and continue unaffected roots/cells.
+
 ## 8. Basic state and lifecycle crosswalk
 
 | Surface | Existing evidence / implementation | Required same-match evidence still missing |
