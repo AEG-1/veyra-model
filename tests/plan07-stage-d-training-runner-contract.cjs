@@ -12,7 +12,7 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
-const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
+const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const proposedLock = Runner.createTrainingRunLock(api);
 
 // Gate 0 approval is the actual #488 comment, not metadata copied into the lock.
@@ -190,7 +190,7 @@ assert.equal(statelessActor(selectorInput), 'candidate:0');
 
 assert.equal(prepared.runScope, 'training');
 assert.equal(prepared.summary.splitPartitionScope, 'training');
-assert.equal(prepared.rootClusterManifest.source.rootGeneratorVersion, 'r557.2');
+assert.equal(prepared.rootClusterManifest.source.rootGeneratorVersion, 'r557.3');
 assert.equal(prepared.rootClusterManifest.splitManifest.trainingClusters.length, 12);
 assert.equal(prepared.rootClusterManifest.splitManifest.modelSelectionClusters.length, 0);
 assert.equal(prepared.rootClusterManifest.splitManifest.calibrationClusters.length, 0);
@@ -227,7 +227,7 @@ for (const cell of prepared.preparedCells) {
   assert.equal(clusters.size, 12, cell.key + ' independent source-root clusters');
   for (const scenario of cell.scenarios) {
     assert.equal(scenario.splitPartition, 'training');
-    assert.equal(scenario.rootGeneratorVersion, 'r557.2');
+    assert.equal(scenario.rootGeneratorVersion, 'r557.3');
     assert.equal(scenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
     const baseBinding = cell.scenarioBindingsByScenarioId.get(scenario.scenarioId);
     assert.ok(baseBinding, 'base R557 scenario must have an exact R550 binding');
@@ -353,7 +353,7 @@ assert.throws(() => Runner.parseArgs(['--max-pairs', '1']), /unsupported command
 assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-line option/,
   'the training runner must not expose an option to inspect or materialize a later partition');
 
-console.log('Stage D training-runner contract passed: R557 v2 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
+console.log('Stage D training-runner contract passed: R557 v3 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
 
 }
 
