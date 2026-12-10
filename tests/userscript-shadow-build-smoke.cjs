@@ -46,6 +46,12 @@ const manifest = JSON.parse(manifestText);
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 assert.equal(manifest.schema, 'veyra.browser_userscript_build_manifest.v1');
 assert.equal(manifest.artifactStatus, 'development_shadow_only_not_release');
+assert.deepEqual(manifest.build, {
+  commitSha: process.env.GITHUB_SHA || null,
+  sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
+  ref: process.env.GITHUB_REF || null,
+  event: process.env.GITHUB_EVENT_NAME || null
+}, 'the manifest identifies the exact tested workflow tree and PR source head');
 assert.equal(manifest.userscript.output, 'dist/veyra-shadow-controller-r508.user.js');
 assert.equal(manifest.userscript.version, '0.0.0-r508-shadow');
 assert.equal(manifest.userscript.bytes, Buffer.byteLength(bundle, 'utf8'));
