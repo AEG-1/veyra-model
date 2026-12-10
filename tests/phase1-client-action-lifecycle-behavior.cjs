@@ -186,6 +186,14 @@ async function main() {
     assert.equal(sameTurnResult.clearedUnknownOutcome, false);
     assert.equal(ledger.blockStatus(MATCH_ID, 4), scenario.expectedBlock);
 
+    // A matching cursor from turn 4 is still stale when paired with a caller
+    // claim that the snapshot is now turn 5. The turn comes from the same
+    // response as the cursor; it cannot be supplied independently.
+    const staleTurnEvidence = cursorEvidence(battlePayload({ turnNo: 4 }));
+    const staleTurnResult = ledger.reconcileFreshState(MATCH_ID, 5, staleTurnEvidence);
+    assert.equal(staleTurnResult.reconciliationBlocked, true);
+    assert.equal(staleTurnResult.clearedUnknownOutcome, false);
+
     // Only a fresh, same-match, contiguous cursor response on an advanced turn
     // clears the outcome guard (including ambiguity).
     const freshPayload = battlePayload({ turnNo: 5 });
