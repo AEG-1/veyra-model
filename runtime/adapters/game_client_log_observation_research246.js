@@ -29,9 +29,13 @@ function requireRecord(value, path) {
 }
 
 function safeNonNegativeInteger(value, path) {
-  const number = Number(value);
+  // Accept JSON integer numbers and decimal digit strings, but never coerce
+  // booleans, null, empty strings or arbitrary objects into cursor/log IDs.
+  const isDecimalString = typeof value === 'string' && /^[0-9]+$/.test(value);
+  const isNumber = typeof value === 'number';
+  const number = isNumber || isDecimalString ? Number(value) : NaN;
   if (!Number.isSafeInteger(number) || number < 0) {
-    fail('GAME_CLIENT_LOG_INTEGER_INVALID', `${path} must be a safe integer >= 0`, { path, value });
+    fail('GAME_CLIENT_LOG_INTEGER_INVALID', `${path} must be a nonnegative safe integer or decimal digit string`, { path, value });
   }
   return number;
 }
