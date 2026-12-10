@@ -595,6 +595,15 @@ function StackDigest(api, value) {
   return trainingModules().Learning.digest(value);
 }
 
+function candidateCoverageTargetSemantics(skillName, descriptor) {
+  if (skillName === 'Aegis Intervention') return 'unsupported_aegis_target_rule';
+  if (skillName === 'Sanctified Breach' || descriptor.kind === 'support') return 'support_party_recipient_set_unverified';
+  if (descriptor.kind === 'heal') return 'ally_alive_or_self_requires_event_time_pre_poison_multiplier';
+  if (descriptor.kind === 'revive') return 'ally_dead_requires_typed_recipient_state';
+  if (descriptor.kind === 'atk') return 'enemy';
+  return 'unsupported_native_target_semantics';
+}
+
 function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
   const expected = createTrainingRunLock(api);
   const providerSources = Object.fromEntries(CANDIDATE_COVERAGE_SOURCE_PATHS.map(relativePath => [
@@ -610,6 +619,41 @@ function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
     fail('candidate-coverage source and test identities are not fully bound by the Stage D lock',
       'STAGE_D_CANDIDATE_COVERAGE_BINDING_INCOMPLETE');
   }
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  if (!skillBook.kits || !skillBook.skills || typeof skillBook.kits !== 'object'
+      || typeof skillBook.skills !== 'object') {
+    fail('canonical class kits and skill descriptors are required to bind candidate coverage',
+      'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+  }
+  const classSkillDomains = [];
+  for (const [className, skillNames] of Object.entries(skillBook.kits).sort(([a], [b]) => a.localeCompare(b))) {
+    if (!Array.isArray(skillNames) || skillNames.length === 0
+        || new Set(skillNames).size !== skillNames.length) {
+      fail('canonical class kit is empty or contains duplicate skills: ' + className,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+    }
+    for (const skillName of skillNames) {
+      const descriptor = skillBook.skills[skillName];
+      if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
+        fail('canonical class kit references a missing skill descriptor: ' + className + '::' + skillName,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+      }
+      classSkillDomains.push({
+        domainId: className + '::' + skillName,
+        skillId: className + '::' + skillName,
+        className,
+        skillName,
+        skillDescriptorSha256: digest(descriptor),
+        descriptorKind: typeof descriptor.kind === 'string' ? descriptor.kind : null,
+        targetSemantics: candidateCoverageTargetSemantics(skillName, descriptor)
+      });
+    }
+  }
+  if (!classSkillDomains.length) {
+    fail('canonical class-skill domain manifest is empty',
+      'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+  }
+  classSkillDomains.sort((a, b) => a.domainId.localeCompare(b.domainId));
   const cellKeys = expected.cells.map(cell => cell.cellKey).sort();
   return Object.freeze({
     schema: 'veyra.plan07.stage_d.candidate_coverage_binding.r489.v1',
@@ -632,6 +676,8 @@ function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
       provider: providerSources,
       independentTests: coverageTests
     },
+    classSkillDomains,
+    classSkillDomainInventorySha256: digest(classSkillDomains),
     cellKeys
   });
 }
