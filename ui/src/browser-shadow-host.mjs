@@ -403,13 +403,13 @@ export function createVeyraBrowserShadowHost({
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
-  function startShadow() {
+  function startShadow(startOptions = null) {
     if (running) return false;
     const currentSessionGeneration = ++sessionGeneration;
     const isCurrentSession = () => running && sessionGeneration === currentSessionGeneration;
     let context;
     try {
-      context = normalizeStartContext(getStartContext());
+      context = normalizeStartContext(getStartContext(startOptions));
       let startPageUrl;
       try {
         startPageUrl = new URLCtor(locationRef.href);
