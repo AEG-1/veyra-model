@@ -1750,6 +1750,188 @@ async function main() {
     }
   }
 
+  // Stop while a state GET is pending. The late response must not advance
+  // into reconciliation, Engine evaluation, action construction or submit.
+  {
+    let resolveState;
+    const stateRead = new Promise(resolve => { resolveState = resolve; });
+    let stateReadCalls = 0;
+    let engineInputCalls = 0;
+    let legalActionCalls = 0;
+    let reconcileCalls = 0;
+    let submitCalls = 0;
+    let resultCalls = 0;
+    let errorCalls = 0;
+    const scheduledPolls = [];
+    const stoppedBeforeReadPoller = R245.createGameClientAutoPlayerResearch245({
+      matchId: 7001,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      initialSinceLogId: 12,
+      engineInputProvider() { engineInputCalls += 1; return {}; },
+      legalActionsProvider() { legalActionCalls += 1; return []; },
+      transport: {
+        readBattleState() { stateReadCalls += 1; return stateRead; },
+        reconcileFreshState() { reconcileCalls += 1; return { reconciliationBlocked: false }; },
+        submit() { submitCalls += 1; return { status: 'accepted' }; }
+      },
+      onResult() { resultCalls += 1; },
+      onError() { errorCalls += 1; },
+      setTimeoutImpl(callback, delay) {
+        const handle = { callback, delay, cleared: false };
+        scheduledPolls.push(handle);
+        return handle;
+      },
+      clearTimeoutImpl(handle) { if (handle) handle.cleared = true; }
+    });
+    assert.equal(stoppedBeforeReadPoller.start(), true);
+    assert.equal(stateReadCalls, 1, 'Start invokes exactly one state read');
+    assert.equal(stoppedBeforeReadPoller.stop(), true,
+      'Stop invalidates the active state-read generation');
+    resolveState(battlePayload());
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(engineInputCalls, 0,
+      'a late state response must not begin native Engine input after Stop');
+    assert.equal(legalActionCalls, 0,
+      'a late state response must not reach legal-action evaluation after Stop');
+    assert.equal(reconcileCalls, 0,
+      'a stale state response must not mutate submission reconciliation state');
+    assert.equal(submitCalls, 0, 'a stale state response must never submit');
+    assert.equal(resultCalls, 0, 'a stale state response must not publish a decision');
+    assert.equal(errorCalls, 0, 'normal Stop must not be surfaced as an operational error');
+    assert.equal(stoppedBeforeReadPoller.getStatus().running, false);
+    assert.equal(stoppedBeforeReadPoller.getStatus().inFlight, false);
+    assert.equal(scheduledPolls.length, 0, 'a stopped generation must not schedule another poll');
+  }
+
+  // Stop during the asynchronous Engine-input build. The provider may finish,
+  // but downstream legal-action, policy and transport work must not continue.
+  {
+    let resolveEngineInput;
+    const engineInputPending = new Promise(resolve => { resolveEngineInput = resolve; });
+    let engineInputCalls = 0;
+    let legalActionCalls = 0;
+    let submitCalls = 0;
+    let resultCalls = 0;
+    let errorCalls = 0;
+    const scheduledPolls = [];
+    const stoppedDuringEnginePoller = R245.createGameClientAutoPlayerResearch245({
+      matchId: 7001,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      initialSinceLogId: 12,
+      engineInputProvider() {
+        engineInputCalls += 1;
+        return engineInputPending;
+      },
+      legalActionsProvider() { legalActionCalls += 1; return []; },
+      transport: {
+        async readBattleState() { return battlePayload(); },
+        reconcileFreshState() { return { reconciliationBlocked: false }; },
+        submit() { submitCalls += 1; return { status: 'accepted' }; }
+      },
+      onResult() { resultCalls += 1; },
+      onError() { errorCalls += 1; },
+      setTimeoutImpl(callback, delay) {
+        const handle = { callback, delay, cleared: false };
+        scheduledPolls.push(handle);
+        return handle;
+      },
+      clearTimeoutImpl(handle) { if (handle) handle.cleared = true; }
+    });
+    assert.equal(stoppedDuringEnginePoller.start(), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(engineInputCalls, 1, 'the synthetic Engine-input provider began once');
+    assert.equal(stoppedDuringEnginePoller.getStatus().inFlight, true);
+    assert.equal(stoppedDuringEnginePoller.stop(), true);
+    resolveEngineInput({});
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(legalActionCalls, 0,
+      'a completed native input build from a stopped generation must not reach the legal-action provider');
+    assert.equal(submitCalls, 0, 'a stopped generation must not reach transport.submit');
+    assert.equal(resultCalls, 0, 'a stopped generation must not publish a stale shadow decision');
+    assert.equal(errorCalls, 0, 'the internal cancellation sentinel must not be exposed as an error');
+    assert.equal(stoppedDuringEnginePoller.getStatus().running, false);
+    assert.equal(stoppedDuringEnginePoller.getStatus().inFlight, false);
+    assert.equal(scheduledPolls.length, 0, 'a stopped Engine generation must not schedule another poll');
+  }
+
+  // A new explicit Start while the previous generation is draining a GET
+  // must not overlap reads or revive stale work. The old generation drains,
+  // then schedules exactly one poll for the new generation.
+  {
+    const pendingReads = [];
+    const pollTimers = [];
+    let readCalls = 0;
+    let reconciliationCalls = 0;
+    let engineInputCalls = 0;
+    let legalActionCalls = 0;
+    let submitCalls = 0;
+    const handoffPoller = R245.createGameClientAutoPlayerResearch245({
+      matchId: 7001,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      initialSinceLogId: 12,
+      engineInputProvider() { engineInputCalls += 1; return {}; },
+      legalActionsProvider() { legalActionCalls += 1; return []; },
+      transport: {
+        readBattleState() {
+          readCalls += 1;
+          let resolve;
+          const promise = new Promise(done => { resolve = done; });
+          pendingReads.push({ promise, resolve });
+          return promise;
+        },
+        reconcileFreshState() {
+          reconciliationCalls += 1;
+          return { reconciliationBlocked: false };
+        },
+        submit() { submitCalls += 1; return { status: 'accepted' }; }
+      },
+      setTimeoutImpl(callback, delay) {
+        const handle = { callback, delay, cleared: false };
+        pollTimers.push(handle);
+        return handle;
+      },
+      clearTimeoutImpl(handle) { if (handle) handle.cleared = true; }
+    });
+    assert.equal(handoffPoller.start(), true);
+    assert.equal(readCalls, 1);
+    assert.equal(handoffPoller.stop(), true);
+    assert.equal(handoffPoller.start(), true,
+      'a new Start is accepted while the old state read is still in flight');
+    assert.equal(readCalls, 1,
+      'the new generation does not overlap the old in-flight state read');
+
+    pendingReads[0].resolve(battlePayload());
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reconciliationCalls, 0,
+      'the previous generation is discarded after its read completes');
+    assert.equal(engineInputCalls, 0);
+    assert.equal(pollTimers.length, 1,
+      'the drained old tick schedules one poll under the current generation');
+    assert.equal(pollTimers[0].cleared, false);
+    pollTimers[0].callback();
+    assert.equal(readCalls, 2,
+      'the replacement generation proceeds with its first state read');
+
+    assert.equal(handoffPoller.stop(), true);
+    pendingReads[1].resolve(battlePayload());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reconciliationCalls, 0,
+      'stopping the replacement generation also discards its late response');
+    assert.equal(engineInputCalls, 0);
+    assert.equal(legalActionCalls, 0);
+    assert.equal(submitCalls, 0);
+    assert.equal(handoffPoller.getStatus().running, false);
+    assert.equal(handoffPoller.getStatus().inFlight, false);
+    assert.equal(pollTimers.length, 1,
+      'the replacement generation does not leave a subsequent poll after Stop');
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
