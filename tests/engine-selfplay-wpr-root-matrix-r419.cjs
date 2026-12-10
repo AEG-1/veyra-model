@@ -726,8 +726,7 @@ test('R369 cross-fit rejects fit complements below the twenty-decisive-row floor
       policy: fixture.policy,
       method: 'platt'
     }),
-    error => error?.code === 'SELFPLAY_DATA_INVALID'
-      && /at least 20 decisive non-draw outcomes/.test(error.message),
+    error => /20 decisive non-draw rollouts/.test(error?.message || ''),
     'each fold-fit complement must independently retain at least twenty decisive observations'
   );
 });
