@@ -1310,7 +1310,46 @@ function verifyVersionedRootSourceV3() {
 
   // Same seed, same random draw consumption: R557.3 changes only the token
   // start/cap policy relative to R557.2, leaving other synthetic fields stable.
+  const v1Seed = SeedManifest.seeds[0];
   const v2Seed = SeedManifestV2.seeds[0];
+  const legacyTuple = root => {
+    const unit = root.initialState[0];
+    return {
+      class: unit.class,
+      hp: unit.hp,
+      shield: unit.shield,
+      resource: unit.resource,
+      tokens: unit.tokens,
+      tokensMax: unit.tokensMax,
+      advancedResourceName: unit.advancedResourceName,
+      attackCore: unit.attackCore,
+      attackEquipment: unit.attackEquipment,
+      petAttackContribution: unit.petAttackContribution,
+      defenseCore: unit.defenseCore,
+      defenseEquipment: unit.defenseEquipment,
+      petDefenseContribution: unit.petDefenseContribution
+    };
+  };
+  assert.deepEqual(
+    legacyTuple(RootSource.generateSourceRoot(v1Seed.seedId, { rootGeneratorVersion: 'r557.1' })),
+    {
+      class: 'Paladin', hp: 712, shield: 51, resource: 42, tokens: 36, tokensMax: 100,
+      advancedResourceName: 'Oath', attackCore: 100, attackEquipment: 11,
+      petAttackContribution: 8, defenseCore: 142, defenseEquipment: 16,
+      petDefenseContribution: 1
+    },
+    'R557.1 preserves the pre-v3 seeded field tuple'
+  );
+  assert.deepEqual(
+    legacyTuple(RootSource.generateSourceRoot(v2Seed.seedId, { rootGeneratorVersion: 'r557.2' })),
+    {
+      class: 'Saint', hp: 632, shield: 36, resource: 99, tokens: 86, tokensMax: 100,
+      advancedResourceName: 'Arcane Charge', attackCore: 122, attackEquipment: 5,
+      petAttackContribution: 11, defenseCore: 114, defenseEquipment: 16,
+      petDefenseContribution: 4
+    },
+    'R557.2 preserves the pre-v3 seeded field tuple'
+  );
   const v3Seed = SeedManifestV3.seeds.find(row => row.seed === v2Seed.seed);
   assert.ok(v3Seed);
   const oldRoot = RootSource.generateSourceRoot(v2Seed.seedId, { rootGeneratorVersion: versionV2 });
