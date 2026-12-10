@@ -1139,7 +1139,7 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
     receiptSha256: receipt.receiptSha256,
     binding,
     approval: verifiedApproval,
-    cells: cellSummary
+    cells: cellSummary.map(cell => ({ ...cell, receiptSha256: receipt.receiptSha256 }))
   });
 }
 
@@ -1912,6 +1912,23 @@ function runPreparedCell(api, cell, options) {
       ...actionOracle,
       model: actionModel,
       rows: actionRows
+    },
+    actionFeatureProvider: {
+      schema: ACTION_FEATURE_SCHEMA,
+      featureNames: options.actionFeatureNames.slice(),
+      featureNamesSha256: LearningDigest(Stack, options.actionFeatureNames),
+      supportedSkillNames: options.skillNames.slice(),
+      candidateCoverageReceiptSha256: cell.candidateCoverage?.receiptSha256 ?? null,
+      candidateCoverageCellKey: cell.key ?? null,
+      informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
+    },
+    candidateCoverage: {
+      scope: cell.candidateCoverage?.scope ?? 'known_subset_diagnostic',
+      receiptSha256: cell.candidateCoverage?.receiptSha256 ?? null,
+      cellKey: cell.candidateCoverage?.cellKey ?? cell.key,
+      completeness: cell.candidateCoverage ? 'accepted_declared_domain_scope' : 'not_established',
+      supportedDomains: cell.candidateCoverage?.supportedDomains ?? [],
+      supportedSkillNamesByClass: cell.candidateCoverage?.supportedSkillNamesByClass ?? {}
     }
   };
 }
@@ -1943,25 +1960,38 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     api, rawOptions.candidateCoverageReceiptPath || DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH,
     rawOptions.candidateCoverageVerificationOptions || {}
   );
-  const options = {
+  const baseOptions = {
     maxPlies: trainingLock.budgets.selfPlay.maxPlies,
     maxPairs: trainingLock.budgets.selfPlay.maxPairs,
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
-    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
-    actionFeatureNames: null,
-    skillNames: null
+    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates
   };
-  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
-  const skillNames = Object.keys(skillBook.skills || {}).sort();
-  const featureNames = createFeatureSchema(skillNames);
-  if (new Set(featureNames).size !== featureNames.length) {
-    fail('Actor-observable action feature names must be unique after canonical skill slugging', 'STAGE_D_FEATURE_NAME_COLLISION');
-  }
-  options.actionFeatureNames = featureNames;
-  options.skillNames = skillNames;
-  const prepared = prepareTrainingRunInputsInternal(api);
-  const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
+  const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage);
+  const coverageByCell = new Map(candidateCoverage.cells.map(cell => [cell.cellKey, cell]));
+  const cells = prepared.preparedCells.map(cell => {
+    const coverageCell = coverageByCell.get(cell.key);
+    if (!coverageCell || !cell.candidateCoverage
+        || cell.candidateCoverage.receiptSha256 !== candidateCoverage.receiptSha256) {
+      fail('prepared R557 cell is not bound to the accepted R489 receipt',
+        'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+    }
+    const skillNames = [...new Set(Object.values(coverageCell.supportedSkillNamesByClass).flat())].sort();
+    if (skillNames.length === 0) {
+      fail('R489 cell yields no action-feature skills; refusing a vacuous feature schema',
+        'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED');
+    }
+    const actionFeatureNames = createFeatureSchema(skillNames);
+    if (new Set(actionFeatureNames).size !== actionFeatureNames.length) {
+      fail('Actor-observable action feature names must be unique after canonical skill slugging',
+        'STAGE_D_FEATURE_NAME_COLLISION');
+    }
+    return runPreparedCell(api, cell, {
+      ...baseOptions,
+      skillNames,
+      actionFeatureNames
+    });
+  });
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
     trainingLockSha256: trainingLock.lockSha256,
@@ -2006,8 +2036,14 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
       rolloutFeatureProvider: WPR_FEATURE_PROVIDER_ID,
       actionFeatureProvider: {
         schema: ACTION_FEATURE_SCHEMA,
-        featureNames,
-        featureNamesSha256: LearningDigest(trainingModules(), featureNames),
+        perCell: cells.map(cell => ({
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          featureNames: cell.actionFeatureProvider.featureNames,
+          featureNamesSha256: cell.actionFeatureProvider.featureNamesSha256,
+          supportedSkillNames: cell.actionFeatureProvider.supportedSkillNames,
+          candidateCoverageReceiptSha256: cell.actionFeatureProvider.candidateCoverageReceiptSha256
+        })),
         sourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
         informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
       }
