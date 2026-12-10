@@ -94,8 +94,8 @@ assert.equal(
 );
 assert.ok(complete.actions.every(action => action.tokenTransition == null
   || (typeof action.tokenTransitionEvidence === 'string'
-    && action.tokenTransitionEvidence.includes('R501 Engine-native tokenTransition'))),
-  'positive-cost R501 candidates retain source-bound token-transition evidence');
+    && action.tokenTransitionEvidence === action.legalityEvidence?.tokenTransition)),
+  'positive-cost candidates pass through the exact validated R501 token-transition evidence string');
 
 assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
 assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
