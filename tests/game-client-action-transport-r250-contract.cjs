@@ -2684,6 +2684,7 @@ async function main() {
   currentGetHealRow.advanced_class_name = 'Cleric';
   currentGetHealRow.tokens = 40;
   currentGetHealRow.tokens_max = 40;
+  currentGetHealRow.effects = [{ key: 'synthetic-page-effect', kind: 'status', label: 'Poison', turns: 2, value: 'synthetic-only' }];
   const currentGetHealDescriptor = R420.normalizeDescriptorMetadata(
     currentGetHealPayload.me.skills[0], 0
   );
@@ -2711,6 +2712,10 @@ async function main() {
     assert.equal(Object.hasOwn(currentGetHealActor, field), false,
       'R244 must not synthesize ' + field + ' from roster or GET-only descriptor observations');
   }
+  assert.equal(currentGetHealActor.effectsFieldPresent, true,
+    'R244 must retain the page effects member as diagnostic presence evidence');
+  assert.equal(currentGetHealActor.effectsFieldState, 'nonempty_array',
+    'the synthetic nonempty page effects array must remain distinguishable from missing state');
   assert.deepEqual(currentGetHealActor.effects, [],
     'page effect display is not copied into the Engine modifier ledger as Heal evidence');
   const currentGetHealEnvelope = healProvider({
