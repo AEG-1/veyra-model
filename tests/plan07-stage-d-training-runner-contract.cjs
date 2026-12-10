@@ -202,7 +202,7 @@ function coverageEvidence(domain) {
 }
 
 function makeCandidate(domain, cellKey, targetKey) {
-  return {
+  const candidate = {
     candidateId: cellKey + '::' + domain.domainId + '::candidate-0',
     domainId: domain.domainId,
     className: domain.className,
@@ -216,6 +216,34 @@ function makeCandidate(domain, cellKey, targetKey) {
     sourceActionId: 'source-action:' + cellKey + ':' + domain.domainId,
     sourceReceiptSha256: 'b'.repeat(64)
   };
+  if (domain.descriptorKind === 'revive') {
+    candidate.descriptorBindingSha256 = domain.skillDescriptorSha256;
+    candidate.responseIdentitySha256 = 'c'.repeat(64);
+    candidate.turnIdentitySha256 = 'd'.repeat(64);
+    candidate.actorIdentitySha256 = 'e'.repeat(64);
+    candidate.recipientSetSha256 = Runner.digest([{
+      targetKey,
+      hpSourceState: 'number_zero',
+      aliveSourceState: 'boolean_false',
+      maxHpSourceState: 'number_positive',
+      shieldSourceState: 'number_zero',
+      descriptorBindingSha256: domain.skillDescriptorSha256,
+      responseIdentitySha256: 'c'.repeat(64),
+      turnIdentitySha256: 'd'.repeat(64),
+      actorIdentitySha256: 'e'.repeat(64)
+    }, {
+      targetKey: targetKey + ':live-control',
+      hpSourceState: 'number_positive',
+      aliveSourceState: 'boolean_true',
+      maxHpSourceState: 'number_positive',
+      shieldSourceState: 'number_zero',
+      descriptorBindingSha256: domain.skillDescriptorSha256,
+      responseIdentitySha256: 'c'.repeat(64),
+      turnIdentitySha256: 'd'.repeat(64),
+      actorIdentitySha256: 'e'.repeat(64)
+    }]);
+  }
+  return candidate;
 }
 
 function makeReviveRecipientStateCoverage(domain, targetKey) {
