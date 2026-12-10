@@ -1204,7 +1204,10 @@ export async function runLocalTransportIntegrationTest() {
     externalRedirectPosts: 0,
     actionEndpointPosts: 0,
     webSocketConnectionsBlocked: 0,
-    cookieOnFollowupGet: false
+    cookieOnFollowupGet: false,
+    csrfFieldSubmitted: false,
+    challengePlatformPosts: 0,
+    challengeCookieOnRetry: false
   };
 
   let externalOrigin = null;
@@ -1214,6 +1217,10 @@ export async function runLocalTransportIntegrationTest() {
     '<meta http-equiv="refresh" content="0;url=' + STATE_PATH + '?match_id=stop-fixture">' +
     '</head><body><script>fetch(' + JSON.stringify(STATE_PATH + '?match_id=stop-fixture') +
     ')</script></body></html>';
+  const signInChallengeDocument = '<!doctype html><html><head></head><body>' +
+    '<script>fetch(' + JSON.stringify('/cdn-cgi/challenge-platform/solve') +
+    ', { method: "POST", credentials: "same-origin" }).then(() => location.replace(' +
+    JSON.stringify(SIGN_IN_PATH) + '))</script></body></html>';
   const externalObserved = { requests: 0, postRequests: 0, webSocketUpgrades: 0 };
   const server = http.createServer(async (request, response) => {
     const chunks = [];
@@ -1221,9 +1228,11 @@ export async function runLocalTransportIntegrationTest() {
     const body = Buffer.concat(chunks).toString('utf8');
 
     if (request.method === 'GET' && request.url === SIGN_IN_PATH) {
-      if (signInGetStatusOverride !== null) {
+      const clearancePresent = /(?:^|;\\s*)cf_clearance=local-clearance(?:;|$)/.test(request.headers.cookie || '');
+      if (clearancePresent) observed.challengeCookieOnRetry = true;
+      if (signInGetStatusOverride !== null && !clearancePresent) {
         response.writeHead(signInGetStatusOverride, { 'content-type': 'text/html; charset=utf-8' });
-        response.end(signInStopAttackDocument);
+        response.end(signInGetStatusOverride === 403 ? signInChallengeDocument : signInStopAttackDocument);
         return;
       }
       const beaconTarget = JSON.stringify(externalOrigin + '/phase1-init-script-beacon');
@@ -1246,12 +1255,23 @@ export async function runLocalTransportIntegrationTest() {
         '<div style="opacity:0"><form method="post" action="/signin.php">' +
         '<input name="username"><input type="password" name="password"></form></div>' +
         '<form method="post" action="/signin.php"><input name="scenario" value="normal">' +
+        '<input type="hidden" name="csrf_token" value="fixture-csrf-secret">' +
         '<div style="opacity:0"><input name="username"></div><input name="username">' +
         '<div style="opacity:0"><input type="password" name="password"></div>' +
         '<input type="password" name="password"><div style="opacity:0">' +
         '<button type="submit">Transparent submit decoy</button></div>' +
         '<button type="submit">Sign in</button></form></body></html>'
       );
+      return;
+    }
+
+    if (request.method === 'POST' && request.url.startsWith('/cdn-cgi/challenge-platform/')) {
+      observed.challengePlatformPosts += 1;
+      response.writeHead(200, {
+        'content-type': 'text/plain',
+        'set-cookie': 'cf_clearance=local-clearance; HttpOnly; Path=/; SameSite=Lax'
+      });
+      response.end('verified');
       return;
     }
 
@@ -1282,6 +1302,7 @@ export async function runLocalTransportIntegrationTest() {
       }
 
       observed.normalLoginPosts += 1;
+      observed.csrfFieldSubmitted = body.includes('csrf_token=fixture-csrf-secret');
       response.writeHead(302, {
         location: '/game_dash.php',
         'set-cookie': 'phase1_fixture_session=local-only; HttpOnly; Path=/; SameSite=Lax'
@@ -1367,10 +1388,32 @@ export async function runLocalTransportIntegrationTest() {
         ['/signin.php', '/login.php'].includes(requestUrl.pathname.toLowerCase()) &&
         (method === 'GET' || method === 'POST');
       if (signInStopEnforced) {
-        blockedAfterSignInStop += 1;
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-        await route.abort('blockedbyclient').catch(() => {});
-        return;
+        const sameOriginChallenge = requestUrl.origin === allowedOrigin
+          && isCloudflareChallengePath(requestUrl.pathname)
+          && ['GET', 'HEAD', 'POST', 'OPTIONS'].includes(method);
+        const sameOriginPageAsset = requestUrl.origin === allowedOrigin
+          && !request.isNavigationRequest()
+          && ['GET', 'HEAD'].includes(method)
+          && ['script', 'stylesheet', 'image', 'font'].includes(request.resourceType());
+        const cookies = await context.cookies(allowedOrigin).catch(() => []);
+        const clearancePresent = cookies.some(cookie => cookie.name === 'cf_clearance' && cookie.value);
+        const retrySignInNavigation = requestUrl.origin === allowedOrigin
+          && request.isNavigationRequest()
+          && requestUrl.pathname === SIGN_IN_PATH
+          && method === 'GET'
+          && clearancePresent;
+        if (sameOriginChallenge || sameOriginPageAsset) {
+          await route.continue();
+          return;
+        }
+        if (retrySignInNavigation) {
+          signInStopEnforced = false;
+        } else {
+          blockedAfterSignInStop += 1;
+          if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
       }
       const decision = classifyRequestPolicy({
         origin: requestUrl.origin,
@@ -1380,6 +1423,8 @@ export async function runLocalTransportIntegrationTest() {
         authPostPath: SIGN_IN_PATH,
         authPostConsumed,
         isNavigationRequest: request.isNavigationRequest(),
+        isMainFrameNavigation: request.isNavigationRequest() && request.frame() === page.mainFrame(),
+        resourceType: request.resourceType(),
         allowedOrigin
       });
 
@@ -1423,20 +1468,8 @@ export async function runLocalTransportIntegrationTest() {
       }
 
       const responseStatus = chain.response.status();
-      if (isSignInNavigation && signInCaptureStopReason({ status: responseStatus }) !== null) {
-        signInStopEnforced = true;
-        navigationOutcomes.set(request.url(), {
-          finalUrl: chain.finalUrl,
-          status: responseStatus,
-          responseBodySuppressed: true
-        });
-        await route.fulfill({
-          status: 200,
-          contentType: 'text/html; charset=utf-8',
-          body: AUTH_STOP_DOCUMENT
-        }).catch(() => route.abort());
-        return;
-      }
+      if (isSignInNavigation && responseStatus >= 400) signInStopEnforced = true;
+      else if (isSignInNavigation && responseStatus >= 200 && responseStatus < 300) signInStopEnforced = false;
       if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: responseStatus });
       await route.fulfill({ response: chain.response });
     });
