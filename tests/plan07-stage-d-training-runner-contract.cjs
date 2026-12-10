@@ -101,6 +101,17 @@ for (const [label, mutate] of [
     label + ' must not authorize the training run'
   );
 }
+await assert.rejects(
+  Runner.verifyTrainingRunApprovalEvidence(
+    { ...validApproval, reviewerLogin: 'replithater' }, proposedLock, {
+      fetchImpl: makeEvidenceFetch({ ...validEvidenceComment, user: { login: 'replithater' } }),
+      githubToken: 'test-read-only-token'
+    }
+  ),
+  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
+  'the evidence verifier itself rejects a known contributor even when lock metadata matches'
+);
+
 assert.equal(proposedLock.status, 'draft_pending_issue_488_approval');
 assert.equal(proposedLock.executionAuthorized, false);
 assert.equal(proposedLock.approval, undefined);
