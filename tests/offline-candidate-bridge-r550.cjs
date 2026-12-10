@@ -31,7 +31,11 @@ function makeRoot({ scenarioId, cluster, seed, allySkills }) {
       id: 'enemy-paladin', side: 'enemy', class: 'Paladin', position: 1,
       hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
-      resource: 0, resourceMax: 100
+      resource: 0, resourceMax: 100, armorPenBuff: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+      attackCore: 80, attackEquipment: 0, petAttackContribution: 0,
+      defenseCore: 80, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
     })
   ];
   const identity = { scenarioId, initialStateCluster: cluster, seed };
