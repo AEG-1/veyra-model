@@ -47,8 +47,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build userscript and verify artifact provenance
-        run: node tests/userscript-shadow-build-smoke.cjs
+      - name: Verify source integrity and deterministic build artifacts
+        run: npm run build:verify
+      - name: Run the complete browser-userscript test group
+        env:
+          VEYRA_SOURCE_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: npm run test:browser-userscript
       - name: Retain installable userscript and provenance manifest
         uses: actions/upload-artifact@v4
         with:
