@@ -28,7 +28,7 @@ Treat this as a source-contract record to be rechecked against the supplied clie
 
 ## Actor and viewer perspective
 
-- In a player-side state response, `me` and `me.skills` refer to the authenticated current viewer/controlled actor for that decision.
+- In a player-side state response, `me` and `me.skills` refer to the authenticated current viewer/controlled actor for that decision. An R244 inventory-provider receipt with `complete: true` means only that this same-response inventory was bound to the current actor/account/turn; it does not establish a complete legal-candidate set, an action submission or action acceptance. The action endpoint's response is a separate subsequent fact, and no such response is available to the inventory read.
 - In spectator state, `me` is the spectator account. Participant private inventories are hidden; empty spectator `me.skills` must not be reinterpreted as a missing player read.
 - Never infer a teammate/opponent private inventory from class, role, historical skill use, a spectator record or an offline reference kit.
 - Public roster observations, aggregate shield display and effect labels may be useful inputs, but they do not automatically supply owner/layer/scheduler/expiry state.

@@ -703,7 +703,7 @@ function createGameClientRuntimeSkillInventoryProvider({
     }
     return {
       complete: true,
-      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; authoritative current-actor skill IDs/descriptors, combined with canonical Engine rules for action construction; pvp_battle_action.php response confirms request acceptance',
+      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors are same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
       skillNames
     };
   };

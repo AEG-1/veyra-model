@@ -290,6 +290,28 @@ async function main() {
     'an array containing a numeric string must not be mistaken for a JSON number');
   assert.equal(bridgedActor.class, 'Warrior');
 
+  // The R244 inventory receipt is scoped to the state GET and actor binding.
+  // It must never claim that the later action POST was submitted or accepted.
+  const runtimeSkillInventoryProvider = R244.createGameClientRuntimeSkillInventoryProvider();
+  const runtimeSkillInventory = runtimeSkillInventoryProvider({
+    actorId: bridged.actorId,
+    context: {
+      gameClientState: battlePayload(),
+      gameClientActorId: bridged.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1'
+    }
+  });
+  assert.equal(runtimeSkillInventory.complete, true,
+    'R244 can bind the current viewer inventory from the exact state response');
+  assert.deepEqual(runtimeSkillInventory.skillNames, ['Slash']);
+  assert.match(runtimeSkillInventory.evidence, /pvp_battle_state\\.php me\\.skills/);
+  assert.doesNotMatch(runtimeSkillInventory.evidence,
+    /pvp_battle_action\\.php|request acceptance|accepted action/i,
+    'a state/inventory read cannot claim a later action POST was accepted');
+
   // The historical raw inventory contains a numeric roster-object .slot leaf
   // separately from the parent players_by_num map key. R244 deliberately uses
   // the map key for native position/actor binding; neither a conflicting value
