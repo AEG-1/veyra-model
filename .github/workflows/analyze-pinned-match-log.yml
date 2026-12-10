@@ -24,6 +24,10 @@ on:
       - scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py
       - scripts/historical_pvp_corpus/summarize_counter_splash_cooccurrence.py
       - tests/test_historical_pvp_match_log_analysis.py
+      - scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py
+      - tests/test_historical_pvp_event_linked_mechanics.py
+      - scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py
+      - tests/test_historical_pvp_raw_linked_mechanics.py
       - .github/workflows/analyze-pinned-match-log.yml
   pull_request:
     branches:
@@ -46,6 +50,10 @@ on:
       - scripts/historical_pvp_corpus/summarize_raw_effect_object_signatures.py
       - tests/test_raw_cursor_log_links.py
       - tests/test_historical_pvp_raw_effect_object_signatures.py
+      - scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py
+      - tests/test_historical_pvp_event_linked_mechanics.py
+      - scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py
+      - tests/test_historical_pvp_raw_linked_mechanics.py
       - .github/workflows/analyze-pinned-match-log.yml
       - tests/test_historical_pvp_turns_same_row_control.py
       - scripts/historical_pvp_corpus/summarize_turn_chronology.py
@@ -108,7 +116,11 @@ jobs:
             scripts/historical_pvp_corpus/summarize_raw_roster_member_paths.py \
             tests/test_historical_pvp_raw_roster_member_paths.py \
             scripts/historical_pvp_corpus/analyze_raw_cursor_log_links.py \
-            tests/test_raw_cursor_log_links.py
+            tests/test_raw_cursor_log_links.py \
+            scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py \
+            tests/test_historical_pvp_event_linked_mechanics.py \
+            scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py \
+            tests/test_historical_pvp_raw_linked_mechanics.py
       - name: Run sanitized match/log analysis tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_match_log_analysis.py" -v
       - name: Run raw roster effect-object signature tests
@@ -135,6 +147,10 @@ jobs:
         run: python -m unittest tests/test_historical_pvp_raw_roster_member_paths.py -v
       - name: Run raw snapshot / log candidate-linkage tests
         run: python -m unittest tests/test_raw_cursor_log_links.py -v
+      - name: Run same-event mechanics field-join tests
+        run: python -m unittest tests/test_historical_pvp_event_linked_mechanics.py -v
+      - name: Run embedded/standalone raw-linked mechanics tests
+        run: python -m unittest tests/test_historical_pvp_raw_linked_mechanics.py -v
 
   analyze-pinned-artifact:
     # Focused tests stay automatic; full Parquet analysis is an explicit exact-ref dispatch.
@@ -307,6 +323,61 @@ jobs:
           path: |
             ${{ runner.temp }}/raw-cursor-log-linkage.json
             ${{ runner.temp }}/raw-cursor-log-linkage.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+      - name: Analyze same-event mechanics field co-occurrence
+        run: |
+          python scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output-json "${{ runner.temp }}/event-linked-mechanics.json" \
+            --markdown "${{ runner.temp }}/event-linked-mechanics.md"
+      - name: Print privacy-safe event-linked mechanics summary
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('${{ runner.temp }}/event-linked-mechanics.json').read_text())
+          print('schema:', report['schema'])
+          print('logs_rows:', report['logs_rows'])
+          for field, item in report['signals'].items():
+              kinds = sorted(item['same_event_event_kind_counts'].items(), key=lambda pair: (-pair[1], pair[0]))[:4]
+              relations = sorted(item['same_event_actor_target_relation_counts'].items(), key=lambda pair: (-pair[1], pair[0]))
+              print(field, 'rows_with_field=', item['rows_with_field'],
+                    'distinct_matches=', item['distinct_matches_with_field'],
+                    'distinct_actor_target_pairs=', item['distinct_match_actor_target_pairs_with_field'],
+                    'top_event_kinds=', kinds, 'actor_target_relations=', relations)
+          for pair in report['same_event_signal_pairs']:
+              if pair['rows_with_both_fields']:
+                  print('same_event_pair', pair['left_field'], pair['right_field'],
+                        'rows=', pair['rows_with_both_fields'],
+                        'shapes=', pair['same_event_value_shape_pairs'])
+          print('raw_values_emitted:', report['scope']['raw_values_emitted'])
+          print('chronology_inferred:', report['scope']['chronology_or_turn_order_inferred'])
+          PY
+      - name: Upload aggregate-only same-event mechanics receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-event-linked-mechanics
+          path: |
+            ${{ runner.temp }}/event-linked-mechanics.json
+            ${{ runner.temp }}/event-linked-mechanics.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+      - name: Analyze signal-specific embedded/standalone mechanics context
+        run: |
+          python scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py \
+            --artifact-dir "${{ runner.temp }}/veyra-historical-pvp-v1" \
+            --output-json "${{ runner.temp }}/raw-linked-mechanics.json" \
+            --markdown "${{ runner.temp }}/raw-linked-mechanics.md"
+      - name: Upload aggregate-only raw-linked mechanics receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-pinned-raw-linked-mechanics
+          path: |
+            ${{ runner.temp }}/raw-linked-mechanics.json
+            ${{ runner.temp }}/raw-linked-mechanics.md
           if-no-files-found: error
           retention-days: 30
           compression-level: 9
