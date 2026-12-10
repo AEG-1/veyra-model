@@ -270,7 +270,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
   const cell = cellFixtures[0];
   const nonFinalRoot = cell.roots.find(root => !validated.splitManifest.finalTestClusters.includes(root.clusterId));
   const invalidRun = fullSyntheticCellRun(cell);
-  invalidRun.tournament.pairs[0] = pairFixture(cell, nonFinalRoot, 777, ['A', 'B']).pair;
+  invalidRun.tournament.pairs[0] = pairFixture(cell, nonFinalRoot, 777, ['A', 'B']);
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
     ...input,
     cellRuns: [invalidRun, ...fullRuns.slice(1)]
@@ -284,7 +284,7 @@ assert.match(markdown, /branches\/pairs remain nested under the original source-
     other.populationId !== cell.populationId || other.matchMode !== cell.matchMode);
   const invalidRun = fullSyntheticCellRun(cell);
   const otherRoot = otherCell.roots.find(root =>
-    root.sourceRootIdentitySha256 === invalidRun.tournament.pairs[0].sourceRootIdentitySha256);
+    root.sourceRootIdentitySha256 === invalidRun.tournament.pairs[0].pair.sourceRootIdentitySha256);
   const malformed = structuredClone(invalidRun);
   malformed.tournament.pairs[0].pair.populationRootReceiptSha256 = otherRoot.populationRootReceiptSha256;
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
