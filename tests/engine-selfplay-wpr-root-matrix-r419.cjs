@@ -565,7 +565,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(evaluation.rawMetrics.count, evaluation.calibratedMetrics.count);
   assert.equal(evaluation.raw.logLoss, evaluation.rawMetrics.logLoss);
   assert.equal(evaluation.logLoss, evaluation.calibratedMetrics.logLoss);
-  assert.equal(evaluation.calibration.foldCount, calibration.foldCount);
+  assert.equal(evaluation.calibration.foldCount, calibration.calibration.foldCount);
   assert.throws(() => R369.evaluateCalibratedWpr({
     model,
     calibration: calibration.calibration,
