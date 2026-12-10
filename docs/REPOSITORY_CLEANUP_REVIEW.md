@@ -1,6 +1,6 @@
 # Repository cleanup review — current consumer-backed disposition
 
-**Reviewed baseline:** protected `main` at `b0af64e2ccee231c86e5ccaccfa1e08999c9efa1` (same-event mechanics evidence join), 310 tracked blobs in the Git tree. This replaces the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946` and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
+**Reviewed baseline:** protected `main` at `b0af64e2ccee231c86e5ccaccfa1e08999c9efa1` (same-event mechanics evidence join), 310 tracked blobs in the Git tree (`bcf5d008271aba07d908d72c4578b56ba00c019b`). This replaces the 308-path snapshot at `fd526bba09dcf12cc4c6224e82d38c50a58a446c`, the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946`, and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
 
 ## Reproducible inventory
 
@@ -43,7 +43,7 @@ The 310-path current-main tree groups as follows. These are Git tree counts, not
 | `ui/` | 4 | Browser panel implementation and package/documentation support |
 | `work/` | 2 | Current Engine manifest and operational status snapshot |
 | Root files | 8 | Plan, agent/contribution/security guidance, package metadata and source checksum |
-| **Total** | **308** | **Every tracked path is included in the generated inventory** |
+| **Total** | **310** | **Every tracked path is included in the generated inventory** |
 
 The generated inventory is the authoritative per-file list. This table is a concise directory summary, not a substitute for the individual path/consumer rows.
 
@@ -57,10 +57,10 @@ The protected-main comparison from `34911e73511fbba94915451a7c152a45ff6f5946` to
 - `docs/REPOSITORY_LAYOUT.md` — repository responsibilities and conservative migration policy.
 - `docs/SHADOW_USERSCRIPT_INSTALL.md` — install/update/rollback guidance for the shadow artifact.
 - `tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs` — synthetic Engine interaction regression registered in the mechanics group.
-- `scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py` — aggregate-only same-row join for rare proc, token, Poison/heal/tick and duration signals on the accepted pinned logs family.
-- `tests/test_historical_pvp_event_linked_mechanics.py` — synthetic denominator, source-shape, privacy, row-context and signature-cap tests for the same-event analyzer.
+- `scripts/historical_pvp_corpus/summarize_event_linked_mechanics.py` — aggregate-only same-row join of pinned standalone-log proc/token/Poison/heal/tick/duration signals to event, actor/target, skill and log cursor/turn type-shape context; it does not emit raw identifiers/values or infer chronology/causality.
+- `tests/test_historical_pvp_event_linked_mechanics.py` — synthetic denominator, privacy, source-shape and same-row cursor/turn contract tests for the mechanics analyzer.
 
-The current `work/` directory contains two tracked files and is included explicitly in the 308-path area table; the older 302-path summary's area rows omitted this directory even though its total included those paths. The workflow `.github/workflows/analyze-pinned-match-log.yml` was also extended to invoke the new analyzer on the already-pinned Parquet artifact; it is an existing tracked path, not a ninth addition. The two new source/test paths and the extended workflow are tied to an existing analysis workflow and test group and are not orphan candidates.
+The current `work/` directory contains two tracked files and is included explicitly in the 310-path area table; the older 302-path summary's area rows omitted this directory even though its total included those paths. All eight additions are tied to an execution, data, documentation or test consumer and are not orphan candidates.
 
 ## Reviewed implementation and duplicate boundaries
 
