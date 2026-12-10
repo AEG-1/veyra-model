@@ -209,16 +209,41 @@ assert.ok(totalRollouts > 0, 'at least one R273 rollout must be persisted');
 // The R550/R173 counterfactual path must execute and invoke the R369 action
 // trainer on generated rows. Output is known-subset diagnostic only.
 assert.ok(result.actionOracle.eligibleRootCount >= 5);
-assert.notEqual(result.actionOracle.disposition, 'NOT_RUN');
-assert.ok(result.actionOracle.rowCount > 0, 'action-oracle execution must produce rows');
+assert.notEqual(result.actionOracle.disposition, 'NOT_RUN',
+  'the R273 action-oracle generator itself must execute');
 assert.equal(result.actionOracle.rowCount, result.actionOracle.rows.length);
-assert.ok(['trained_known_subset_diagnostic_only', 'NOT_QUALIFIED']
-  .includes(result.actionOracle.modelDisposition));
-if (result.actionOracle.modelDisposition === 'trained_known_subset_diagnostic_only') {
-  assert.ok(result.actionOracle.model?.modelSha256);
-  assert.equal(result.actionOracle.model.candidateSetQualificationEligible, false);
+if (result.actionOracle.rowCount > 0) {
+  assert.ok(['trained_known_subset_diagnostic_only', 'NOT_QUALIFIED']
+    .includes(result.actionOracle.modelDisposition));
+  if (result.actionOracle.modelDisposition === 'trained_known_subset_diagnostic_only') {
+    assert.ok(result.actionOracle.model?.modelSha256);
+    assert.equal(result.actionOracle.model.candidateSetQualificationEligible, false);
+  } else {
+    assert.ok(result.actionOracle.modelBlocker?.code);
+  }
 } else {
-  assert.ok(result.actionOracle.modelBlocker?.code);
+  // No fabricated comparisons: an action model is NOT_RUN when every root is
+  // quarantined by the R273 independent terminal-utility audit. Preserve each
+  // exact root blocker and its attempted/matched/rejected/unresolved counts.
+  assert.ok(result.actionOracle.blockedRootCount > 0,
+    'zero action rows require explicit R273 blocked-root evidence: '
+      + JSON.stringify(result.actionOracle));
+  assert.equal(result.actionOracle.modelDisposition, 'NOT_RUN');
+  assert.equal(result.actionOracle.generation.blocked.length, result.actionOracle.blockedRootCount);
+  for (const blocked of result.actionOracle.generation.blocked) {
+    assert.ok(blocked.code);
+    assert.ok(blocked.message);
+    assert.ok(blocked.initialStateCluster || blocked.stateHash);
+    assert.ok(blocked.terminalUtilityAudit);
+    const audit = blocked.terminalUtilityAudit;
+    assert.ok(Number.isSafeInteger(audit.expectedComparisonCount));
+    assert.ok(Number.isSafeInteger(audit.comparisonsAttempted));
+    assert.ok(Number.isSafeInteger(audit.matchedCount));
+    assert.ok(Number.isSafeInteger(audit.rejectedCount));
+    assert.ok(Number.isSafeInteger(audit.unresolvedCount));
+    assert.equal(audit.comparisonsAttempted,
+      audit.matchedCount + audit.rejectedCount + audit.unresolvedCount);
+  }
 }
 
 for (const row of Object.values(result.wpr).flatMap(entry => entry.rollouts || [])) {
@@ -238,6 +263,14 @@ console.log(JSON.stringify({
   wprRollouts: totalRollouts,
   wprDispositions: Object.fromEntries(wprEntries.map(entry => [entry[0], entry[1].disposition])),
   actionOracleRows: result.actionOracle.rowCount,
+  actionOracleDisposition: result.actionOracle.disposition,
+  actionOracleBlockedRoots: result.actionOracle.blockedRootCount ?? 0,
+  actionOracleBlockers: (result.actionOracle.generation?.blocked || []).map(row => ({
+    code: row.code,
+    initialStateCluster: row.initialStateCluster,
+    message: row.message,
+    terminalUtilityAudit: row.terminalUtilityAudit
+  })),
   actionModelDisposition: result.actionOracle.modelDisposition,
   qualificationEligible: false
 }));
