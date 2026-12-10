@@ -95,16 +95,18 @@ function createCurrentViewerR244TargetProviderR423({
       const live = mappedKey ? liveByKey.get(mappedKey) : null;
       const hpSourceState = unit?.sourceFieldStates?.hp;
       const nativeHasHp = Object.prototype.hasOwnProperty.call(unit || {}, 'hp');
+      // R244 may retain a normalized numeric projection for display when the
+      // wire value is a numeric string, boolean or another coercible shape.
+      // Keep that projection comparable to the same-response roster, but do
+      // not let it establish a complete target domain below.
       const hpMatchesSource = hpSourceState === 'absent'
         ? !nativeHasHp && live?.hp === null
         : hpSourceState === 'undefined'
           ? nativeHasHp && unit.hp === undefined && live?.hp === null
           : hpSourceState === 'null'
             ? nativeHasHp && unit.hp === null && live?.hp === null
-            : hpSourceState === 'present'
-              ? nativeHasHp && typeof unit.hp === 'number' && Number.isFinite(unit.hp)
-                && unit.hp === live?.hp
-              : Number(unit?.hp) === Number(live?.hp);
+            : nativeHasHp && typeof unit.hp === 'number' && Number.isFinite(unit.hp)
+              && unit.hp === live?.hp;
       if (!id || !mappedKey || rosterById.has(id) || mappedBattleKeys.has(mappedKey)
           || !live || String(unit.side) !== String(live.side)
           || unit.alive !== live.alive || !hpMatchesSource) {
@@ -150,17 +152,26 @@ function createCurrentViewerR244TargetProviderR423({
 
     const targetSide = skill.kind === 'atk'
       ? (String(side) === 'ally' ? 'enemy' : 'ally') : String(side);
-    // Candidate completeness requires known life state for every combatant in
-    // the actual target partition. Null/absent HP is not zero and cannot be
-    // used to silently exclude a target from an otherwise complete set.
+    // Candidate completeness requires source-typed JSON-number life state for
+    // every combatant in the actual target partition. A normalized number from
+    // a string/boolean wire value is display evidence, not target eligibility.
     // A self-heal only depends on the acting unit, not unrelated allies.
     const targetDomain = selfHeal
       ? roster.filter(unit => String(unit.id) === actorId)
       : roster.filter(unit => String(unit.side) === targetSide && unit.slotVacant !== true);
-    const incompleteTargetDomain = targetDomain.some(unit =>
-      typeof unit.alive !== 'boolean'
-      || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
-      || unit.alive !== (unit.hp > 0));
+    const incompleteTargetDomain = targetDomain.some(unit => {
+      const hpSourceState = unit?.sourceFieldStates?.hp;
+      const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
+      const aliveSourceState = unit?.sourceFieldStates?.alive;
+      const aliveHasSupportedJsonType = [
+        'boolean_true', 'boolean_false', 'number_zero', 'number_one'
+      ].includes(aliveSourceState);
+      return !hpHasNumericJsonType
+        || !aliveHasSupportedJsonType
+        || typeof unit.alive !== 'boolean'
+        || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
+        || unit.alive !== (unit.hp > 0);
+    });
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
 
     const targetIds = selfHeal ? [actorId] : roster

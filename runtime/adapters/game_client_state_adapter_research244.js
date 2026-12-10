@@ -63,6 +63,16 @@ function sourceFieldState(source, field) {
   return 'malformed_type';
 }
 
+function sourceAliveFlagState(source, field) {
+  const state = sourceFieldState(source, field);
+  // The current page consumes alive by JavaScript truthiness, and the
+  // established wire contract allows native JSON booleans or numeric 0/1.
+  // Preserve the projection for diagnostics, but do not let strings or
+  // arbitrary truthy numbers establish a complete legal-target domain.
+  if (state === 'number_positive') return source[field] === 1 ? 'number_one' : 'number_other';
+  return state;
+}
+
 function observeEffectMemberFields(effect) {
   const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
     field, sourceFieldState(effect, field)
@@ -291,6 +301,7 @@ function normalizeClientUnitMap(rawMap, side) {
       // backend serializes PHP booleans instead of 0/1 numeric flags.
       alive: Boolean(raw.alive),
       aliveSourceType: typeof raw.alive,
+      aliveSourceState: sourceAliveFlagState(raw, 'alive'),
       username: raw.username == null ? null : String(raw.username),
       role: raw.role == null ? null : String(raw.role),
       hp: raw.hp == null ? null : finiteNumber(raw.hp, `${side}.${slot}.hp`, { min: 0 }),
@@ -692,7 +703,7 @@ function createGameClientRuntimeSkillInventoryProvider({
     }
     return {
       complete: true,
-      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; authoritative current-actor skill IDs/descriptors, combined with canonical Engine rules for action construction; pvp_battle_action.php response confirms request acceptance',
+      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors are same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
       skillNames
     };
   };
@@ -764,12 +775,13 @@ function buildGameClientNativeEngineInputResearch244({
 
       const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
         rawField,
-        rawField === 'tokens' || rawField === 'tokens_max'
+        ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
           ? sourceFieldState(rawRow, rawField)
           : !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
             : rawRow[rawField] === undefined ? 'undefined'
               : rawRow[rawField] === null ? 'null' : 'present'
       ]));
+      sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
         side,
