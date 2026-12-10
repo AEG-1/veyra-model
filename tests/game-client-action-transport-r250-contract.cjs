@@ -951,6 +951,31 @@ async function main() {
     && error.requestSent === false);
   assert.equal(postFetchCalls, 0);
 
+  // Per-match in-flight admission is the local at-most-one-attempt boundary.
+  // It must block a duplicate submit while the first call is awaiting CSRF/POST,
+  // without blocking a separate match or leaving the match blocked after finish.
+  const inFlightLedger = R459.createSubmissionLedgerR459();
+  assert.equal(inFlightLedger.blockStatus('7001', 4), null,
+    'a fresh match/turn is initially eligible for one local submission attempt');
+  inFlightLedger.begin('7001');
+  assert.equal(inFlightLedger.blockStatus('7001', 4), 'already_pending',
+    'a second submit for the same match is blocked while the first is in flight');
+  assert.equal(inFlightLedger.blockStatus('7001', 5), 'already_pending',
+    'a turn-number change cannot bypass an in-flight request for the same match');
+  assert.equal(inFlightLedger.blockStatus('7002', 4), null,
+    'an unrelated match has an independent in-flight admission slot');
+  inFlightLedger.begin('7002');
+  assert.equal(inFlightLedger.blockStatus('7002', 4), 'already_pending',
+    'the second match independently rejects its own concurrent duplicate');
+  inFlightLedger.finish('7001');
+  assert.equal(inFlightLedger.blockStatus('7001', 4), null,
+    'finishing a request releases only its own match admission slot');
+  assert.equal(inFlightLedger.blockStatus('7002', 4), 'already_pending',
+    'finishing one match does not release another match pending request');
+  inFlightLedger.finish('7002');
+  assert.equal(inFlightLedger.blockStatus('7002', 4), null,
+    'the second match becomes eligible only after its own request finishes');
+
   // Classification and turn reconciliation remain separate from identity proof.
   assert.equal(R459.classifyActionResponseR459({ httpOk: true, data: { ok: true, match: {} } }), 'accepted');
   assert.equal(R459.classifyActionResponseR459({ httpOk: false, data: { ok: false } }), 'rejected');
