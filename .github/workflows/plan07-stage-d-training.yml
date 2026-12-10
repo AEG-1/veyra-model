@@ -10,13 +10,13 @@ on:
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - scripts/test-groups.js
-      - data/plan07_stage_d_training_run_lock_r557_v2.json
+      - data/plan07_stage_d_training_run_lock_r557_v3.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
       - training/pipeline/**
       - training/wpr/**
       - training/opponents/**
-      - data/plan07_simulator_root_seed_manifest_r557_v2.json
+      - data/plan07_simulator_root_seed_manifest_r557_v3.json
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
@@ -36,13 +36,13 @@ on:
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - scripts/test-groups.js
-      - data/plan07_stage_d_training_run_lock_r557_v2.json
+      - data/plan07_stage_d_training_run_lock_r557_v3.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
       - training/pipeline/**
       - training/wpr/**
       - training/opponents/**
-      - data/plan07_simulator_root_seed_manifest_r557_v2.json
+      - data/plan07_simulator_root_seed_manifest_r557_v3.json
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
@@ -93,14 +93,14 @@ jobs:
         name: Detect the committed training lock
         shell: bash
         run: |
-          if test -s data/plan07_stage_d_training_run_lock_r557_v2.json; then
+          if test -s data/plan07_stage_d_training_run_lock_r557_v3.json; then
             echo "lock_present=true" >> "$GITHUB_OUTPUT"
           else
             echo "lock_present=false" >> "$GITHUB_OUTPUT"
           fi
 
   training-root-development:
-    name: R557 v2 training roots → R273 self-play → R369 initial fits
+    name: R557 v3 training roots → R273 self-play → R369 initial fits
     if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' }}
     needs: [training-evaluation-validation, training-lock-presence]
     runs-on: ubuntu-latest
@@ -125,12 +125,12 @@ jobs:
         run: |
           mkdir -p training/generated-training-data
           node scripts/plan07_stage_d_training_run.js \
-            --output training/generated-training-data/plan07-r557-v2-training-run.json
+            --output training/generated-training-data/plan07-r557-v3-training-run.json
       - name: Upload immutable training development receipt and model artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v2-training-${{ github.sha }}
-          path: training/generated-training-data/plan07-r557-v2-training-run.json
+          name: veyra-plan07-r557-v3-training-${{ github.sha }}
+          path: training/generated-training-data/plan07-r557-v3-training-run.json
           if-no-files-found: ignore
           retention-days: 90
