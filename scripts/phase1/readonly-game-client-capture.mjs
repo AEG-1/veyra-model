@@ -4,15 +4,18 @@
 /*
  * Plan 07 Phase 1 read-only capture.
  *
- * The only permitted write is one same-origin navigation POST to the sign-in
- * form. All other HTTP traffic must be GET/HEAD, same-origin, and free of
- * mutation path/query markers. WebSocket connections are blocked entirely.
+ * Authentication uses the browser's normal cookie jar and submits the complete
+ * same-origin POST form (including hidden CSRF/verification fields). The only
+ * credential-bearing write is that one sign-in POST. The site's Cloudflare
+ * challenge endpoints/resources are allowed to run in-browser; gameplay action
+ * endpoints and other application writes remain blocked. WebSockets remain
+ * blocked; ordinary workers and EventSource are available through routed HTTP.
  * Battle-page navigation is opt-in and defaults off.
  *
- * The report contains only allowlisted JSON property names/types, coarse cost
- * categories, static script hashes and boolean source indicators. It never
- * retains values, unknown property names, source excerpts, URLs, HTML, inline
- * scripts, cookies, headers, request bodies, raw responses, HAR or screenshots.
+ * The report retains useful game schema field names plus bounded numeric,
+ * boolean and selected enum values. Account/session identifiers, credentials,
+ * cookies and CSRF token values, free text, URLs, raw HTML/JS, raw response
+ * bodies, HAR and screenshots are not retained.
  */
 
 import assert from 'node:assert/strict';
@@ -28,23 +31,17 @@ const PVP_PATH = '/pvp.php';
 const BATTLE_PATH = '/pvp_battle.php';
 const ACTION_PATH = '/pvp_battle_action.php';
 const STATE_PATH = '/pvp_battle_state.php';
-const READ_ENDPOINT_QUERY_KEYS = new Map([
-  [SIGN_IN_PATH, new Set()],
-  ['/login.php', new Set()],
-  ['/game_dash.php', new Set()],
-  [PVP_PATH, new Set(['id', 'match_id', 'ladder', 'mode', 'tab'])],
-  [BATTLE_PATH, new Set(['id', 'match_id', 'mode'])],
-  [STATE_PATH, new Set(['match_id', 'since_log_id', 'fresh'])]
-]);
-const STATIC_ASSET_QUERY_KEYS = new Set(['v', 'ver', 'version', 'hash']);
+const CLOUDFLARE_CHALLENGE_ORIGIN = 'https://challenges.cloudflare.com';
+const CLOUDFLARE_CHALLENGE_PATH_PREFIX = '/cdn-cgi/challenge-platform/';
+const CLOUDFLARE_CHALLENGE_RESOURCE_PREFIXES = ['/turnstile/', CLOUDFLARE_CHALLENGE_PATH_PREFIX];
 const IDENTITY_INPUT_SELECTOR = 'input[type="email"], input[name="email"], input[name="username"], input[type="text"]';
 const PASSWORD_INPUT_SELECTOR = 'input[type="password"]';
 const SUBMIT_CONTROL_SELECTOR = 'button[type="submit"], input[type="submit"]';
 const MAX_REDIRECT_HOPS = 5;
 const AUTH_STOP_DOCUMENT = '<!doctype html><html><head></head><body></body></html>';
 const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
-const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
-const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
+const MUTATING_PATH = /(?:^|\/)(?:submit|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:\/|\.php(?:$|[?#])|$)/i;
+const MUTATION_TERM = /(?:^|[._-])(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:$|[._-])/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
 const MAX_SHAPE_PATHS = 500;
@@ -85,7 +82,25 @@ function hasMutationMarker(value) {
   return MUTATION_TERM.test(String(value || '').replace(/\+/g, ' '));
 }
 
+function isCloudflareChallengePath(pathname) {
+  return String(pathname || '').toLowerCase().startsWith(CLOUDFLARE_CHALLENGE_PATH_PREFIX);
+}
+
+function isCloudflareChallengeResource({ origin, pathname, method, resourceType, isMainFrameNavigation }) {
+  if (origin !== CLOUDFLARE_CHALLENGE_ORIGIN) return false;
+  if (!['GET', 'HEAD'].includes(String(method || '').toUpperCase())) return false;
+  if (isMainFrameNavigation === true) return false;
+  if (!['document', 'script', 'stylesheet', 'image', 'font', 'xhr', 'fetch', 'other'].includes(resourceType)) return false;
+  return CLOUDFLARE_CHALLENGE_RESOURCE_PREFIXES.some(prefix =>
+    String(pathname || '').toLowerCase().startsWith(prefix)
+  );
+}
+
 export function isBlockedMutationPath(pathname, searchParams = new URLSearchParams()) {
+  // Cloudflare's official challenge platform uses a same-origin /cdn-cgi/
+  // endpoint. It is verification traffic, not a gameplay action.
+  if (isCloudflareChallengePath(pathname)) return false;
+
   const params = searchParams instanceof URLSearchParams
     ? searchParams
     : new URLSearchParams(String(searchParams || '').replace(/^\?/, ''));
@@ -95,24 +110,7 @@ export function isBlockedMutationPath(pathname, searchParams = new URLSearchPara
   }
 
   if (pathname === ACTION_PATH) return true;
-
-  // Static assets are read-only, but their query strings are allowlisted too.
-  if (STATIC_ASSET_PATH.test(pathname)) {
-    for (const key of params.keys()) {
-      if (!STATIC_ASSET_QUERY_KEYS.has(key.toLowerCase())) return true;
-    }
-    return false;
-  }
-
-  if (MUTATING_PATH.test(pathname)) return true;
-
-  const allowedQueryKeys = READ_ENDPOINT_QUERY_KEYS.get(pathname);
-  if (!allowedQueryKeys) return true;
-
-  for (const key of params.keys()) {
-    if (!allowedQueryKeys.has(key.toLowerCase())) return true;
-  }
-  return false;
+  return MUTATING_PATH.test(pathname);
 }
 
 export function classifyRequestPolicy({
@@ -123,16 +121,44 @@ export function classifyRequestPolicy({
   authPostPath,
   authPostConsumed,
   isNavigationRequest,
+  isMainFrameNavigation = false,
+  resourceType = 'other',
   allowedOrigin = ORIGIN
 }) {
   const normalizedMethod = String(method || '').toUpperCase();
+
+  // Turnstile's public client assets and iframe are required for a legitimate
+  // browser challenge. Permit only GET/HEAD to Cloudflare's documented host
+  // and challenge paths; do not permit arbitrary third-party traffic.
+  if (isCloudflareChallengeResource({
+    origin, pathname, method: normalizedMethod, resourceType, isMainFrameNavigation
+  })) {
+    return { allow: true, consumeAuthPost: false, reason: 'cloudflare_challenge_resource' };
+  }
+
   if (origin !== allowedOrigin) return { allow: false, reason: 'cross_origin' };
+
+  // Cloudflare's same-origin challenge verification may use GET/POST/OPTIONS.
+  // It is narrowly limited to the challenge-platform namespace; game action
+  // routes are still denied below.
+  if (isCloudflareChallengePath(pathname)) {
+    if (['GET', 'HEAD', 'POST', 'OPTIONS'].includes(normalizedMethod)) {
+      return { allow: true, consumeAuthPost: false, reason: 'cloudflare_challenge_verification' };
+    }
+    return { allow: false, reason: 'challenge_method_not_allowed' };
+  }
+
   if (isBlockedMutationPath(pathname, searchParams)) {
     return { allow: false, reason: 'mutation_route_or_query' };
   }
+
+  // Allow ordinary same-origin reads across the maintained site instead of
+  // requiring a brittle endpoint/query-key inventory. Unknown writes remain
+  // denied; the explicit gameplay action endpoint is always blocked.
   if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
-    return { allow: true, consumeAuthPost: false, reason: 'read_only_method' };
+    return { allow: true, consumeAuthPost: false, reason: 'same_origin_read' };
   }
+
   if (
     normalizedMethod === 'POST' &&
     typeof authPostPath === 'string' &&
@@ -930,14 +956,14 @@ export function installReadOnlyPageTransportGuards() {
   // These browser APIs can create network paths that Playwright's HTTP request
   // routing cannot reliably mediate (notably WebTransport and WebRTC/ICE).
   // Workers are disabled too, so page code cannot move those APIs off-thread.
+  // Keep transports that can bypass Playwright's HTTP routing disabled.
+  // Workers, SharedWorkers and EventSource remain available because their
+  // ordinary HTTP traffic is still intercepted by the context route.
   for (const apiName of [
     'WebTransport',
     'RTCPeerConnection',
     'webkitRTCPeerConnection',
-    'mozRTCPeerConnection',
-    'EventSource',
-    'Worker',
-    'SharedWorker'
+    'mozRTCPeerConnection'
   ]) {
     Object.defineProperty(globalThis, apiName, {
       configurable: false,
@@ -971,9 +997,9 @@ export function isReadOnlyPageTransportGuardActive() {
     typeof globalThis.RTCPeerConnection === 'undefined' &&
     typeof globalThis.webkitRTCPeerConnection === 'undefined' &&
     typeof globalThis.mozRTCPeerConnection === 'undefined' &&
-    typeof globalThis.EventSource === 'undefined' &&
-    typeof globalThis.Worker === 'undefined' &&
-    typeof globalThis.SharedWorker === 'undefined' &&
+    typeof globalThis.EventSource === 'function' &&
+    typeof globalThis.Worker === 'function' &&
+    typeof globalThis.SharedWorker === 'function' &&
     globalThis.navigator?.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true;
 }
 
