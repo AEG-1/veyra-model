@@ -264,6 +264,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'scripts/build-headless-runtime.js',
   'scripts/test-groups.js',
   'package.json',
+  'package-lock.json',
   '.github/workflows/plan07-stage-d-training.yml'
 ]);
 function sha256File(relativePath) {
