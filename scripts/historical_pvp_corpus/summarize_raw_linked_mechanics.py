@@ -489,11 +489,11 @@ def render_markdown(report: dict[str, Any]) -> str:
     ])
     for field in SIGNAL_FIELDS:
         item = report["signals"][field]
-        patterns = item["signal_presence_pattern_counts"]
+        patterns = item["signal_path_presence_pattern_counts"]
         lines.append(
             f"| {field} | {patterns['both_present']:,} | {patterns['embedded_only']:,} | "
             f"{patterns['standalone_only']:,} | {patterns['neither_present']:,} | "
-            f"{item['candidate_pairs_with_either_signal_present']:,} | {item['context_signature_count']:,} |"
+            f"{item['candidate_pairs_with_either_signal_path_present']:,} | {item['context_signature_count']:,} |"
         )
     lines.extend(["", "## Highest-count signal-linked context signatures", ""])
     lines.extend([
