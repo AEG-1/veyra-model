@@ -111,15 +111,32 @@ jobs:
         run: |
           set -euo pipefail
           RESULT_PATH="$RUNNER_TEMP/cloudflare-route-probe.json"
-          HTTP_STATUS="$(curl --silent --show-error --max-time 30 \
-            -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" \
-            -H "Accept: application/json" \
-            "$WORKER_URL/probe" \
-            -o "$RESULT_PATH" \
-            -w '%{http_code}')"
+          HTTP_STATUS=""
+          for attempt in $(seq 1 20); do
+            HTTP_STATUS="$(curl --silent --show-error --max-time 30 \
+              -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" \
+              -H "Accept: application/json" \
+              "$WORKER_URL/probe" \
+              -o "$RESULT_PATH" \
+              -w '%{http_code}')"
+
+            if [ "$HTTP_STATUS" = "200" ]; then
+              break
+            fi
+
+            if [ "$HTTP_STATUS" = "404" ] && grep -Eq 'error code:[[:space:]]*1042' "$RESULT_PATH"; then
+              echo "Cloudflare workers.dev route is still propagating (attempt $attempt/20); retrying in 3 seconds."
+              sleep 3
+              continue
+            fi
+
+            echo "Worker diagnostic endpoint returned HTTP $HTTP_STATUS."
+            cat "$RESULT_PATH"
+            exit 1
+          done
 
           if [ "$HTTP_STATUS" != "200" ]; then
-            echo "Worker diagnostic endpoint returned HTTP $HTTP_STATUS."
+            echo "workers.dev route did not become available after 20 propagation checks."
             cat "$RESULT_PATH"
             exit 1
           fi
