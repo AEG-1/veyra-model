@@ -122,6 +122,12 @@ function buildUserscript() {
   const manifest = Object.freeze({
     schema: 'veyra.browser_userscript_build_manifest.v1',
     artifactStatus: 'development_shadow_only_not_release',
+    build: Object.freeze({
+      commitSha: process.env.GITHUB_SHA || null,
+      sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
+      ref: process.env.GITHUB_REF || null,
+      event: process.env.GITHUB_EVENT_NAME || null
+    }),
     userscript: {
       name: USERSCRIPT_NAME,
       version: USERSCRIPT_VERSION,
