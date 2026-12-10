@@ -1091,6 +1091,27 @@ export function detectScriptSignals(source) {
   };
 }
 
+export function createCaptureRequestTrace() {
+  return {
+    requestsObserved: 0,
+    preAuthLobbyGets: 0,
+    preAuthSignInRequestsBlocked: 0,
+    preAuthSignInRedirectsBlocked: 0,
+    preAuthNonLobbyNavigationsBlocked: 0,
+    signInPostsAllowed: 0,
+    otherWriteMethodsAllowed: 0,
+    policyDenied: 0,
+    crossOriginDenied: 0,
+    crossOriginRedirectsDenied: 0,
+    mutationOrUnknownDenied: 0,
+    redirectsInspected: 0,
+    redirectsDenied: 0,
+    webSocketConnectionsBlocked: 0,
+    challengePlatformRequestsAllowed: 0,
+    challengeResourcesAllowed: 0
+  };
+}
+
 function safeFailure(code) {
   const error = new Error(code);
   error.code = code;
@@ -1953,6 +1974,21 @@ export async function runLocalTransportIntegrationTest() {
 }
 
 async function runSelfTest() {
+  const liveCaptureTrace = createCaptureRequestTrace();
+  for (const counter of [
+    'webSocketConnectionsBlocked',
+    'challengePlatformRequestsAllowed',
+    'challengeResourcesAllowed'
+  ]) {
+    assert.equal(liveCaptureTrace[counter], 0, 'live capture request counter must be initialized: ' + counter);
+  }
+  liveCaptureTrace.challengePlatformRequestsAllowed += 1;
+  liveCaptureTrace.challengeResourcesAllowed += 1;
+  liveCaptureTrace.webSocketConnectionsBlocked += 1;
+  assert.equal(liveCaptureTrace.challengePlatformRequestsAllowed, 1);
+  assert.equal(liveCaptureTrace.challengeResourcesAllowed, 1);
+  assert.equal(liveCaptureTrace.webSocketConnectionsBlocked, 1);
+
   assert.equal(canonicalPath('https://demonicscans.org/pvp.php?id=123&token=secret'), PVP_PATH);
   assert.equal(canonicalPath('https://attacker.example/pvp.php'), null);
 
@@ -2748,21 +2784,7 @@ async function runCapture() {
     let authPostOutcome = null;
     let signInStopEnforced = false;
     const blocked = [];
-    const requestTrace = {
-      requestsObserved: 0,
-      preAuthLobbyGets: 0,
-      preAuthSignInRequestsBlocked: 0,
-      preAuthSignInRedirectsBlocked: 0,
-      preAuthNonLobbyNavigationsBlocked: 0,
-      signInPostsAllowed: 0,
-      otherWriteMethodsAllowed: 0,
-      policyDenied: 0,
-      crossOriginDenied: 0,
-      crossOriginRedirectsDenied: 0,
-      mutationOrUnknownDenied: 0,
-      redirectsInspected: 0,
-      redirectsDenied: 0
-    };
+    const requestTrace = createCaptureRequestTrace();
     const responseTasks = [];
     // route.fulfill() keeps the browser's intercepted URL;
     // route.fulfill() keeps the browser's intercepted URL; retain the validated
@@ -2771,7 +2793,7 @@ async function runCapture() {
     const scriptResponses = [];
     const stateResponses = [];
     context = await createReadOnlyBrowserContext(browser, () => {
-      webSocketConnectionsBlocked += 1;
+      requestTrace.webSocketConnectionsBlocked += 1;
     });
     const page = await context.newPage();
     await page.evaluate(installReadOnlyPageTransportGuards);
@@ -2804,8 +2826,8 @@ async function runCapture() {
         const retrySignInNavigation = requestUrl.origin === ORIGIN && isMainFrameNavigation
           && requestUrl.pathname.toLowerCase() === SIGN_IN_PATH && method === 'GET' && clearancePresent;
         if (challengeResource || sameOriginChallenge || sameOriginPageAsset) {
-          if (challengeResource) challengeResourcesAllowed += 1;
-          if (sameOriginChallenge) challengePlatformRequestsAllowed += 1;
+          if (challengeResource) requestTrace.challengeResourcesAllowed += 1;
+          if (sameOriginChallenge) requestTrace.challengePlatformRequestsAllowed += 1;
           await route.continue();
           return;
         }
@@ -2939,9 +2961,9 @@ async function runCapture() {
         authPostConsumed = true;
         requestTrace.signInPostsAllowed += 1;
       } else if (decision.reason === 'cloudflare_challenge_verification') {
-        challengePlatformRequestsAllowed += 1;
+        requestTrace.challengePlatformRequestsAllowed += 1;
       } else if (decision.reason === 'cloudflare_challenge_resource') {
-        challengeResourcesAllowed += 1;
+        requestTrace.challengeResourcesAllowed += 1;
         // Let the browser follow the approved Cloudflare resource's redirects;
         // each redirected request is re-routed and independently allowlisted.
         await route.continue();
@@ -3051,9 +3073,9 @@ async function runCapture() {
         policyDeniedRequests: requestTrace.policyDenied,
         crossOriginRequestsDenied: requestTrace.crossOriginDenied,
         crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
-        webSocketConnectionsBlocked,
-        challengePlatformRequestsAllowed,
-        challengeResourcesAllowed,
+        webSocketConnectionsBlocked: requestTrace.webSocketConnectionsBlocked,
+        challengePlatformRequestsAllowed: requestTrace.challengePlatformRequestsAllowed,
+        challengeResourcesAllowed: requestTrace.challengeResourcesAllowed,
         webTransportAndWebRtcDisabled: true,
         eventSourceAndWorkersAvailable: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
@@ -3182,7 +3204,7 @@ async function runCapture() {
         policyDeniedRequests: requestTrace.policyDenied,
         crossOriginRequestsDenied: requestTrace.crossOriginDenied,
         crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
-        webSocketConnectionsBlocked,
+        webSocketConnectionsBlocked: requestTrace.webSocketConnectionsBlocked,
         webTransportAndWebRtcDisabled: true,
         eventSourceAndWorkersAvailable: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
@@ -3463,7 +3485,7 @@ async function runCapture() {
       policyDeniedRequests: requestTrace.policyDenied,
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
       crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
-      webSocketConnectionsBlocked,
+      webSocketConnectionsBlocked: requestTrace.webSocketConnectionsBlocked,
       challengePlatformRequestsAllowed: requestTrace.challengePlatformRequestsAllowed,
       challengeResourcesAllowed: requestTrace.challengeResourcesAllowed,
       webTransportAndWebRtcDisabled: true,
