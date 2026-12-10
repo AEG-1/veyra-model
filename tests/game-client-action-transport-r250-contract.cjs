@@ -306,6 +306,7 @@ async function main() {
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
   const responseWithNewLogs = battlePayload({
+    turnNo: 5,
     last_log_id: 14,
     new_logs: [{ id: 13 }, { id: 14 }]
   });
@@ -396,8 +397,11 @@ async function main() {
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
   assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
+    matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: responseBatchEvidence.cursor
+  }), null, 'the original GET cursor plus its same-response advanced turn can reconcile the previously ambiguous outcome');
+  assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
     matchId: '7001', cursor: responseBatchEvidence.cursor
-  }), null, 'the original GET cursor can reconcile the previously ambiguous outcome');
+  }), 'reconciliation_blocked', 'cursor-only evidence cannot be separated from its response turn');
   assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
     responseWithNewLogs, { matchId: 7001, sinceLogId: 14 }
   ), error => error && error.code === 'R246_LOG_ORDER_INVALID',
@@ -410,7 +414,7 @@ async function main() {
   const wrongCursorLedger = R459.createSubmissionLedgerR459();
   wrongCursorLedger.markUnknown('7001', 4, 12);
   assert.equal(wrongCursorLedger.blockStatus('7001', 5, {
-    matchId: '7001', cursor: wrongResponseEndCursor
+    matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: wrongResponseEndCursor
   }), 'reconciliation_blocked',
   'even a zero-length response-end cursor cannot masquerade as proof from the original GET cursor');
 
