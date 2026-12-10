@@ -118,6 +118,10 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0)
 }
 
 async function main() {
+  const r459ControlSelfTest = R459.runControlSelfTestsR459();
+  assert.equal(r459ControlSelfTest.passed, true,
+    'R459 offline control self-tests must pass: ' +
+      JSON.stringify(r459ControlSelfTest.checks.filter(row => !row.passed)));
   const resolve = R245.resolveGameClientResponseMatchIdentityResearch250;
 
   // R244 builds a stable Engine-local ID bridge from the complete same-response
