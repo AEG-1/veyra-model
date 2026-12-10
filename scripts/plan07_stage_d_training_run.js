@@ -20,6 +20,40 @@ const ENGINE_FIRST_VERSION = 'stage-d-engine-first-legal-baseline-v1';
 const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
 const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v1';
 
+let STACK = null;
+function trainingModules() {
+  if (STACK) return STACK;
+  global.nativeRequire = require;
+  global.__nativeRequire = require;
+  global.__require = moduleId => require(path.resolve(ROOT, moduleId));
+  const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
+  const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population_r419.js'));
+  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
+  const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner_research273.js'));
+  const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
+  const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
+  const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid });
+  return STACK;
+}
+
+let STACK = null;
+function trainingModules() {
+  if (STACK) return STACK;
+  global.nativeRequire = require;
+  global.__nativeRequire = require;
+  global.__require = moduleId => require(path.resolve(ROOT, moduleId));
+  const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
+  const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population_r419.js'));
+  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
+  const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner_research273.js'));
+  const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
+  const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
+  const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid });
+  return STACK;
+}
+
 function fail(message, code = 'STAGE_D_TRAINING_INVALID') {
   const error = new Error(message);
   error.code = code;
@@ -111,28 +145,20 @@ function makeGameAiBaseline(GameAI, Learning, { id, seed }) {
     describe() { return { ...config, scope: 'synthetic simulator baseline, not server AI parity' }; }
   });
 }
-function makeCellPolicies(api, populationId, matchMode) {
+function makeCellPolicies(populationId, matchMode) {
+  const Stack = trainingModules();
   const slots = matchMode === '1v1' ? 1 : 5;
   const prefix = 'veyra.stage-d.' + populationId + '.' + matchMode;
-  const engineA = makeEnginePolicy({
-    id: prefix + '.engine-first',
-    version: ENGINE_FIRST_VERSION,
-    choice: 'first'
-  });
-  const engineB = makeEnginePolicy({
-    id: prefix + '.engine-last',
-    version: ENGINE_LAST_VERSION,
-    choice: 'last'
-  });
-  const gameAiB = makeGameAiBaseline(api.core.gameAiBehaviorPolicyR376,
-    api.core.engineSelfPlayLearning, { id: prefix + '.defense-ai', seed: 3760101 });
+  const engineA = makeEnginePolicy({ id: prefix + '.engine-first', version: ENGINE_FIRST_VERSION, choice: 'first' });
+  const engineB = makeEnginePolicy({ id: prefix + '.engine-last', version: ENGINE_LAST_VERSION, choice: 'last' });
+  const gameAiB = makeGameAiBaseline(Stack.GameAI, Stack.Learning, { id: prefix + '.defense-ai', seed: 3760101 });
   if (populationId === 'engine_vs_defense_ai') {
     return { policyA: engineA, policyB: gameAiB, teammatePolicy: null };
   }
   if (populationId === 'engine_plus_game_ai_teammates_vs_defense_ai') {
-    const teammatePolicy = makeGameAiBaseline(api.core.gameAiBehaviorPolicyR376,
-      api.core.engineSelfPlayLearning, { id: prefix + '.game-ai-teammates', seed: 3760102 });
-    const policyA = api.core.engineHybridPolicyR377.createEnginePlusGameManagedSidePolicy({
+    const teammatePolicy = makeGameAiBaseline(Stack.GameAI, Stack.Learning,
+      { id: prefix + '.game-ai-teammates', seed: 3760102 });
+    const policyA = Stack.Hybrid.createEnginePlusGameManagedSidePolicy({
       id: prefix + '.engine-plus-game-ai-teammates',
       version: 'r377-engine-plus-game-managed-side-v1',
       engineActorRef: 'self:1',
@@ -144,7 +170,8 @@ function makeCellPolicies(api, populationId, matchMode) {
   }
   return { policyA: engineA, policyB: engineB, teammatePolicy: null };
 }
-function makePopulationContract(api, populationId, matchMode, policies) {
+function makePopulationContract(populationId, matchMode, policies) {
+  const Stack = trainingModules();
   const slots = matchMode === '1v1' ? 1 : 5;
   let controllerCounts;
   if (populationId === 'engine_vs_defense_ai') {
@@ -173,7 +200,7 @@ function makePopulationContract(api, populationId, matchMode, policies) {
     policyId: policies.policyA.id,
     policyVersion: policies.policyA.version,
     policyConfigSha256: policies.policyA.configSha256,
-    simulatorVersion: api.core.strategicCounterfactualRunnerResearch173.SIMULATION_VERSION,
+    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
     opponentPolicyId: policies.policyB.id,
     opponentPolicyVersion: policies.policyB.version,
     opponentPolicyConfigSha256: policies.policyB.configSha256,
@@ -185,7 +212,141 @@ function makePopulationContract(api, populationId, matchMode, policies) {
     controllerCounts,
     startingAliveCounts: { ally: slots, enemy: slots }
   };
-  return { contract, sha256: api.core.engineSelfPlayLearning.digest(contract) };
+  return Stack.R419.validatePopulationDomain(contract);
+}
+function buildTrainingOnlyRootBundle(populationContracts) {
+  const Stack = trainingModules();
+  const RootSource = Stack.RootSource;
+  const version = ROOT_GENERATOR_VERSION;
+  const config = RootSource.getRootGeneratorConfig(version);
+  const configSha256 = RootSource.getRootGeneratorConfigSha256(version);
+  const seedManifest = RootSource.getSeedManifest(version);
+  const seedManifestSha256 = RootSource.getSeedManifestSha256(version);
+  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  if (trainingSeeds.length !== 12) fail('Pinned R557 v2 manifest must contain exactly 12 training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
+  const expectedKeys = POPULATIONS.flatMap(populationId => MODES.map(matchMode => populationId + '::' + matchMode));
+  const contractsByCell = new Map(populationContracts.map(descriptor => [
+    descriptor.contract.populationId + '::' + descriptor.contract.matchMode, descriptor
+  ]));
+  if (contractsByCell.size !== expectedKeys.length || expectedKeys.some(key => !contractsByCell.has(key))) {
+    fail('R419 population/mode contract matrix is incomplete or duplicated', 'STAGE_D_R419_CELL_MATRIX_INVALID');
+  }
+
+  // R557 owns seed, source-root and population-root generation. Its all-splits
+  // manifest builder has no partition filter, so compose the same canonical
+  // receipt envelope from the existing R557 APIs over training seeds only.
+  const sourceRoots = trainingSeeds.map(seed => RootSource.generateSourceRoot(seed.seedId, { rootGeneratorVersion: version }));
+  if (sourceRoots.some(root => root.seedEntry.splitPartition !== TRAINING_SPLIT)) {
+    fail('R557 source generator returned a root outside training', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
+  }
+
+  const cellScenarios = {};
+  const cells = [];
+  for (const key of expectedKeys) {
+    const descriptor = contractsByCell.get(key);
+    const scenarios = sourceRoots.map(root => RootSource.generatePopulationRoot({
+      seedId: root.seedEntry.seedId,
+      populationContract: descriptor,
+      rootGeneratorVersion: version
+    }));
+    if (scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT)) {
+      fail('R557 population projection returned a root outside training', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
+    }
+    cellScenarios[key] = scenarios;
+    const roots = scenarios.map(scenario => ({
+      sourceRootIdentitySha256: scenario.sourceRootIdentitySha256,
+      clusterId: scenario.initialStateCluster,
+      initialStateSha256: scenario.initialStateSha256,
+      sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
+      populationRootReceiptSha256: scenario.populationRootReceiptSha256,
+      sourceRootReceipt: scenario.sourceRootReceipt,
+      populationRootReceipt: scenario.populationRootReceipt
+    })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+    cells.push({
+      populationId: descriptor.contract.populationId,
+      matchMode: descriptor.contract.matchMode,
+      populationContractSha256: descriptor.sha256,
+      roots
+    });
+  }
+
+  const splitCore = {
+    trainingClusters: sourceRoots.map(root => root.clusterId).sort(),
+    modelSelectionClusters: [],
+    calibrationClusters: [],
+    finalTestClusters: []
+  };
+  const splitManifest = Object.freeze({ ...splitCore, sha256: LearningDigest(Stack, splitCore) });
+  const sourceRootRegistry = sourceRoots.map(root => ({
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    clusterId: root.clusterId,
+    sourceRootReceiptSha256: root.sourceRootReceipt.sha256
+  })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  const sourceRootReceiptRegistrySha256 = LearningDigest(Stack, sourceRootRegistry);
+  const populationRootReceiptRegistry = cells.flatMap(cell => cell.roots.map(root => ({
+    cellKey: cell.populationId + '::' + cell.matchMode,
+    sourceRootIdentitySha256: root.sourceRootIdentitySha256,
+    populationRootReceiptSha256: root.populationRootReceiptSha256,
+    initialStateSha256: root.initialStateSha256
+  }))).sort((a, b) => (a.cellKey + '::' + a.sourceRootIdentitySha256)
+    .localeCompare(b.cellKey + '::' + b.sourceRootIdentitySha256));
+  const populationRootReceiptRegistrySha256 = LearningDigest(Stack, populationRootReceiptRegistry);
+  const sortedCells = cells.sort((a, b) =>
+    (a.populationId + '::' + a.matchMode).localeCompare(b.populationId + '::' + b.matchMode));
+  const populationMatrixSha256 = LearningDigest(Stack, sortedCells.map(cell => ({
+    populationId: cell.populationId,
+    matchMode: cell.matchMode,
+    populationContractSha256: cell.populationContractSha256
+  })));
+  const source = {
+    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
+    rootGeneratorId: config.rootGeneratorId,
+    rootGeneratorVersion: config.rootGeneratorVersion,
+    rootGeneratorConfigSha256: configSha256,
+    seedManifestSha256,
+    sourceRootRegistrySha256: sourceRootReceiptRegistrySha256
+  };
+  const manifestCore = {
+    schema: RootSource.ROOT_CLUSTER_MANIFEST_SCHEMA,
+    source,
+    populationMatrixSha256,
+    cells: sortedCells,
+    splitManifest
+  };
+  const rootClusterManifest = Object.freeze({
+    ...manifestCore,
+    sha256: LearningDigest(Stack, manifestCore)
+  });
+  for (const key of Object.keys(cellScenarios)) {
+    cellScenarios[key] = cellScenarios[key].map(scenario => Object.freeze({
+      ...scenario,
+      rootClusterManifestSha256: rootClusterManifest.sha256
+    }));
+  }
+  const summary = Object.freeze({
+    sourceRootCount: sourceRoots.length,
+    populationCellCount: sortedCells.length,
+    populationScenarioCount: sortedCells.length * sourceRoots.length,
+    rootsPerSplit: { training: 12, modelSelection: 0, calibration: 0, finalTest: 0 },
+    splitPartitionScope: TRAINING_SPLIT,
+    sourceDomain: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    sourceDomainAuthenticated: false,
+    qualificationEligible: false,
+    productionSubmissionQualified: false
+  });
+  return {
+    rootClusterManifest,
+    seedManifestSha256,
+    sourceRootRegistry,
+    sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistry,
+    populationRootReceiptRegistrySha256,
+    cellScenarios,
+    trainingSeeds: trainingSeeds.map(row => ({ seedId: row.seedId, seed: row.seed })),
+    summary
+  };
 }
 function createFeatureSchema(skillNames) {
   const names = [
@@ -345,37 +506,22 @@ function createCellLegalProvider(api, provider, mode, manifestsByScenarioId) {
   };
 }
 function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
-  const RootSource = api.core?.engineSimulatorRootSourceR557;
-  const Learning = api.core?.engineSelfPlayLearning;
-  const SelfPlay = api.core?.engineSelfPlayRunnerResearch273;
-  const GameAI = api.core?.gameAiBehaviorPolicyR376;
-  const Hybrid = api.core?.engineHybridPolicyR377;
-  const Counterfactual = api.core?.strategicCounterfactualRunnerResearch173;
-  if (!RootSource || !Learning || !SelfPlay || !GameAI || !Hybrid || !Counterfactual) {
-    fail('Headless bundle does not expose the maintained Stage D R557/R273/R369/R376/R377 modules',
-      'STAGE_D_TRAINING_API_MISSING');
-  }
+  const Stack = trainingModules();
+  const RootSource = Stack.RootSource;
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
-  if (trainingSeeds.length !== 12) {
-    fail('Pinned R557 v2 manifest must declare exactly 12 training roots', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
-  }
   const contracts = [];
   const policyByCell = new Map();
   for (const populationId of POPULATIONS) {
     for (const matchMode of MODES) {
       const key = populationId + '::' + matchMode;
-      const policies = makeCellPolicies(api, populationId, matchMode);
-      const descriptor = makePopulationContract(api, populationId, matchMode, policies);
+      const policies = makeCellPolicies(populationId, matchMode);
+      const descriptor = makePopulationContract(populationId, matchMode, policies);
       contracts.push(descriptor);
       policyByCell.set(key, policies);
     }
   }
-  const bundle = RootSource.buildRootClusterManifest({
-    populationContracts: contracts,
-    rootGeneratorVersion: ROOT_GENERATOR_VERSION,
-    splitPartition: TRAINING_SPLIT
-  });
+  const bundle = buildTrainingOnlyRootBundle(contracts);
   const rootsPerSplit = bundle.rootClusterManifest.splitManifest;
   if (bundle.summary.sourceRootCount !== 12
       || bundle.summary.rootsPerSplit.training !== 12
@@ -386,8 +532,7 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
       || rootsPerSplit.modelSelectionClusters.length !== 0
       || rootsPerSplit.calibrationClusters.length !== 0
       || rootsPerSplit.finalTestClusters.length !== 0) {
-    fail('Training-only R557 manifest unexpectedly materialized a later split root',
-      'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
+    fail('Training-only R557 manifest unexpectedly materialized a later split root', 'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
   }
   const preparedCells = [];
   for (const populationId of POPULATIONS) {
@@ -397,8 +542,7 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
       if (!Array.isArray(scenarios) || scenarios.length !== 12
           || scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
             || scenario.rootClusterManifestSha256 !== bundle.rootClusterManifest.sha256)) {
-        fail('R557 cell scenario list is not exactly training-only and bound to the training manifest',
-          'STAGE_D_TRAINING_CELL_ROOT_MISMATCH');
+        fail('R557 cell scenario list is not exactly training-only and bound to the training manifest', 'STAGE_D_TRAINING_CELL_ROOT_MISMATCH');
       }
       const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
         unresolvedAvailabilityPolicy: 'exclude_skill'
@@ -412,10 +556,9 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         const sideOrder = scenario.initialState.find(unit =>
           String(unit.id) === String(scenario.initialActorId)).side === 'ally'
           ? ['ally', 'enemy'] : ['enemy', 'ally'];
-        const rootInitiativeOrder = api.core.turnScheduler.buildInterleavedTurnOrder(
-          scenario.initialState,
-          { sideOrder, positionField: 'position' }
-        );
+        const rootInitiativeOrder = Stack.turnScheduler?.buildInterleavedTurnOrder
+          ? Stack.turnScheduler.buildInterleavedTurnOrder(scenario.initialState, { sideOrder, positionField: 'position' })
+          : scenario.initialState.map(unit => String(unit.id));
         const initialCycleEligibleActorIds = rootInitiativeOrder.filter(actorId => {
           const unit = scenario.initialState.find(row => String(row.id) === String(actorId));
           return unit?.alive === true && Number(unit.hp) > 0;
@@ -451,8 +594,7 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         key,
         populationId,
         matchMode,
-        contract: contracts.find(row => row.contract.populationId === populationId
-          && row.contract.matchMode === matchMode),
+        contract: contracts.find(row => row.contract.populationId === populationId && row.contract.matchMode === matchMode),
         policies: policyByCell.get(key),
         offlineProvider,
         legalActionsProvider,
@@ -463,18 +605,22 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
     }
   }
   return {
+    runScope: TRAINING_SPLIT,
     seedManifestSha256: bundle.seedManifestSha256,
     rootClusterManifest: bundle.rootClusterManifest,
     sourceRootRegistry: bundle.sourceRootRegistry,
     sourceRootReceiptRegistrySha256: bundle.sourceRootReceiptRegistrySha256,
+    populationRootReceiptRegistry: bundle.populationRootReceiptRegistry,
     populationRootReceiptRegistrySha256: bundle.populationRootReceiptRegistrySha256,
     trainingSeeds: trainingSeeds.map(row => ({ seedId: row.seedId, seed: row.seed })),
-    preparedCells
+    preparedCells,
+    summary: bundle.summary
   };
 }
 function runPreparedCell(api, cell, options) {
-  const Learning = api.core.engineSelfPlayLearning;
-  const SelfPlay = api.core.engineSelfPlayRunnerResearch273;
+  const Stack = trainingModules();
+  const Learning = Stack.Learning;
+  const SelfPlay = Stack.SelfPlay;
   const featureProvider = SelfPlay.resolveRegisteredRolloutFeatureProvider(WPR_FEATURE_PROVIDER_ID);
   if (!featureProvider) fail('Registered WPR public-state feature provider is unavailable', 'STAGE_D_WPR_FEATURE_PROVIDER_MISSING');
   const featureIdentity = {
@@ -709,7 +855,7 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
       populationRootReceiptRegistrySha256: prepared.populationRootReceiptRegistrySha256,
       rootCount: prepared.trainingSeeds.length,
       trainingSeeds: prepared.trainingSeeds,
-      simulatorVersion: api.core.strategicCounterfactualRunnerResearch173.SIMULATION_VERSION,
+      simulatorVersion: trainingModules().Counterfactual.SIMULATION_VERSION,
       rootGeneratorVersion: ROOT_GENERATOR_VERSION
     },
     providers: {
@@ -739,8 +885,8 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   }
   return receipt;
 }
-function LearningDigest(api, value) {
-  return api.core.engineSelfPlayLearning.digest(value);
+function LearningDigest(Stack, value) {
+  return Stack.Learning.digest(value);
 }
 function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
