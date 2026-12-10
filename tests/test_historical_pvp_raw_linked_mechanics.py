@@ -277,7 +277,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         mismatch_signature = next(row for row in raw_tick_signature
                                   if row["skill_id_value_relation"] == "type_mismatch")
         self.assertEqual(mismatch_signature["skill_name_value_relation"], "same_value")
-        self.assertEqual(mismatch_signature["skill_cost_value_relation"], "same_value")
+        self.assertEqual(mismatch_signature["skill_cost_value_relation"], "type_mismatch")
         self.assertEqual(cost["different_value"], 1)
         self.assertEqual(cost["type_mismatch"], 1)
         self.assertEqual(cost["both_unavailable"], 2)
