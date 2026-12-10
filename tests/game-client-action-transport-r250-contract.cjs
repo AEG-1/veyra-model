@@ -1002,13 +1002,24 @@ async function main() {
   ledger.markUnknown('7001', 4, 12);
   assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
   assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
-  const completeReconciliationState = battlePayload({ last_log_id: 12, new_logs: [] });
+  const staleReconciliationState = battlePayload({ turnNo: 4, last_log_id: 12, new_logs: [] });
+  const staleReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    staleReconciliationState, { matchId: 7001, sinceLogId: 12 }
+  );
+  const completeReconciliationState = battlePayload({ turnNo: 5, last_log_id: 12, new_logs: [] });
   const completeReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
     completeReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
   assert.equal(completeReconciliationEvidence.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(completeReconciliationEvidence.turnNo, 5,
+    'the cursor receipt retains the turn observed in the same battle-state response');
   assert.equal(ledger.reconcileFreshState('7001', 5).clearedUnknownOutcome, false,
     'turn advancement alone cannot clear an ambiguous outcome');
+  const staleTurnReconciliation = ledger.reconcileFreshState('7001', 5, staleReconciliationEvidence);
+  assert.equal(staleTurnReconciliation.reconciliationBlocked, true,
+    'a contiguous cursor receipt from the prior turn cannot be relabeled as fresh advanced-turn evidence');
+  assert.equal(staleTurnReconciliation.unknownOutcomeTurnNo, 4,
+    'stale-turn evidence must retain the original ambiguous outcome');
   assert.equal(ledger.reconcileFreshState('7001', 5, {
     ...completeReconciliationEvidence, matchId: '7002'
   }).clearedUnknownOutcome, false, 'cross-match cursor evidence cannot clear an ambiguous outcome');
