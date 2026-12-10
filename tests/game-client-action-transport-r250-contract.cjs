@@ -2036,6 +2036,16 @@ async function main() {
   assert.equal(zeroBalance.tokenTransition.max, 40,
     'an explicit numeric zero balance is observed, while affordability remains a later transition check');
 
+  const zeroMaximumActor = tokenActor('number_zero', 'number_zero');
+  zeroMaximumActor.tokensMax = 0;
+  const zeroMaximum = reviveProvider({
+    actor: zeroMaximumActor,
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(zeroMaximum.status, 'unresolved',
+    'an explicit numeric zero maximum is observable but never an eligible action ledger');
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
