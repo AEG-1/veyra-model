@@ -690,6 +690,25 @@ test('R369 cross-fit rejects fewer than ten development clusters before model fi
     error => error?.code === 'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT'
   );
 });
+test('R369 cross-fit rejects a fold complement below the decisive-row floor while both classes remain', () => {
+  const outcomeByCluster = Object.fromEntries(Array.from({ length: 10 }, (_, index) => {
+    const cluster = 'r369-cross-fit-root-' + String(index).padStart(2, '0');
+    return [cluster, ['ally', 'enemy', ...Array(8).fill('draw')]];
+  }));
+  const fixture = makeCrossFitFixtureRollouts({ clusterCount: 10, outcomeByCluster });
+  assert.throws(
+    () => Pipeline.fitCrossFittedWprCalibration({
+      rollouts: fixture.rows,
+      featureNames: ['signal', 'rootOffset'],
+      policy: fixture.policy,
+      trainingOptions: { epochs: 100 },
+      method: 'platt'
+    }),
+    error => error?.code === 'SELFPLAY_DATA_INVALID'
+      && /at least 20 decisive non-draw rollouts/.test(error.message),
+    'the five-root fit complement has both classes but only ten decisive rows'
+  );
+});
 
 test('R369 cross-fit rejects fit complements below the twenty-decisive-row floor', () => {
   const clusterIds = Array.from({ length: 14 }, (_, index) =>
