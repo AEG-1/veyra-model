@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const CURRENT_ENGINE_MANIFEST = 'work/CURRENT_ENGINE.json';
@@ -12,6 +13,8 @@ const USER_SCRIPT_ASSEMBLER = 'scripts/build-userscript.js';
 const KILL_SWITCH_MODULE = 'runtime/safety/production_runtime_controls_r459.js';
 const APPROVED_CAPTURE_WORKFLOW = '.github/workflows/phase1-readonly-client-capture.yml';
 const APPROVED_CAPTURE_COLLECTOR = 'scripts/phase1/readonly-game-client-capture.mjs';
+const OWNER_APPROVED_MANUAL_RECEIPT_PATH = 'docs/evidence/current-client/manual-devtools-2026-12-08.json';
+const OWNER_APPROVED_MANUAL_RECEIPT_URL = 'https://github.com/AEG-1/veyra-model/blob/main/docs/evidence/current-client/manual-devtools-2026-12-08.json';
 const VERIFIED_CAPTURE_SCHEMA = 'veyra.phase1.readonly_capture.v3';
 const VERIFIED_CAPTURE_SCOPE = 'plan07_read_only_authenticated_capture_single_signin_post';
 const VERIFIED_CAPTURE_ORIGIN = 'https://demonicscans.org';
@@ -201,7 +204,82 @@ function isVerifiedCurrentClientCapture(capture) {
     && hasEquivalentReadOnlyCaptureEvidence(receipt);
 }
 
-function isApprovedAlternativeCaptureSource(capture) {
+function hasApprovedManualDevToolsEvidence(evidence) {
+  if (!isRecord(evidence)
+      || evidence.schema !== 'veyra.phase1.devtools_sanitized_capture.v1'
+      || evidence.generatedAt !== '2026-12-08T18:37:41.284Z'
+      || evidence.origin !== VERIFIED_CAPTURE_ORIGIN
+      || evidence.authorizationScope !== 'manual_logged_in_browser_devtools_get_only'
+      || evidence.matchContextFoundInMemory !== true
+      || !hasSafeRetainedDataFlags(evidence.retainedData)) return false;
+
+  if (!Array.isArray(evidence.pages) || evidence.pages.length !== 2) return false;
+  for (const kind of ['pvp_lobby', 'battle_page']) {
+    const rows = evidence.pages.filter(page => isRecord(page) && page.kind === kind);
+    if (rows.length !== 1) return false;
+    const page = rows[0];
+    if (page.reached !== true || page.httpStatus !== 200 || page.httpSuccess !== true
+        || page.finalPageKind !== kind || page.redirectedToSignIn !== false
+        || !isRecord(page.domCounts)
+        || !['forms', 'scripts', 'buttons', 'inputs'].every(key =>
+          Number.isSafeInteger(page.domCounts[key]) && page.domCounts[key] >= 0)) return false;
+  }
+
+  const battleSignals = evidence.inlineScriptSignals?.battle_page;
+  if (!isRecord(battleSignals)
+      || !['stateEndpoint', 'actionEndpoint', 'logCursor', 'turnUserIdentity',
+        'teamControlPermission', 'currentActorSkills', 'costDescriptor'].every(key =>
+        battleSignals[key] === true)
+      || battleSignals.partyLeaderFlag !== false) return false;
+
+  if (!hasExternalScriptFingerprints(evidence)
+      || !Array.isArray(evidence.stateResponses)
+      || evidence.stateResponses.length !== 1) return false;
+  const response = evidence.stateResponses[0];
+  const requiredShape = [
+    '$.me.user_id:number',
+    '$.me.skills:array',
+    '$.me.skills[].id:string',
+    '$.me.skills[].name:string',
+    '$.me.skills[].type:string',
+    '$.me.skills[].cost:number',
+    '$.me.skills[].target:string',
+    '$.me.skills[].resource_cost:number',
+    '$.turn.user_id:number',
+    '$.teams.*.*.*.effects:array',
+    '$.new_logs:array'
+  ];
+  return isRecord(response)
+    && response.method === 'GET'
+    && response.status === 200
+    && response.contentType === 'json'
+    && response.parseableJson === true
+    && Array.isArray(response.shape)
+    && requiredShape.every(path => response.shape.includes(path));
+}
+
+function hasImmutableManualReceiptFile(identity, evidence, root) {
+  if (identity.path !== OWNER_APPROVED_MANUAL_RECEIPT_PATH
+      || identity.reference !== OWNER_APPROVED_MANUAL_RECEIPT_URL) return false;
+  const filename = path.resolve(root, OWNER_APPROVED_MANUAL_RECEIPT_PATH);
+  const expectedPath = path.resolve(root, 'docs/evidence/current-client/manual-devtools-2026-12-08.json');
+  if (filename !== expectedPath) return false;
+  try {
+    const bytes = fs.readFileSync(filename);
+    const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+    if (actualSha256 !== identity.sha256) return false;
+    const committed = JSON.parse(bytes.toString('utf8'));
+    const evidenceReceipt = { ...evidence };
+    delete evidenceReceipt.sourceReference;
+    delete evidenceReceipt.sourceVersion;
+    delete evidenceReceipt.sourceSha256;
+    return JSON.stringify(committed) === JSON.stringify(evidenceReceipt);
+  } catch {
+    return false;
+  }
+}
+
+function isApprovedAlternativeCaptureSource(capture, { root = ROOT } = {}) {
   if (!isRecord(capture) || capture.status !== 'verified_alternative') return false;
   const alternative = capture.alternativeSource;
   const approval = alternative?.ownerApproval;
@@ -227,16 +305,25 @@ function isApprovedAlternativeCaptureSource(capture) {
     && sourceUrl.search === '' && sourceUrl.hash === ''
     && typeof identity.version === 'string' && identity.version.trim() !== ''
     && isSha256(identity.sha256);
-  return approval.approved === true
+  const approvalValid = approval.approved === true
     && approval.approverLogin === APPROVED_OWNER_LOGIN
     && durableOwnerReference
     && isIsoTimestamp(approval.approvedAt)
-    && immutableSourceIdentity
-    && evidence.schema === 'veyra.phase1.readonly_capture.equivalent.v1'
-    && evidence.sourceReference === identity.reference
-    && evidence.sourceVersion === identity.version
-    && evidence.sourceSha256 === identity.sha256
-    && hasEquivalentReadOnlyCaptureEvidence(evidence);
+    && immutableSourceIdentity;
+  if (!approvalValid
+      || evidence.sourceReference !== identity.reference
+      || evidence.sourceVersion !== identity.version
+      || evidence.sourceSha256 !== identity.sha256) return false;
+
+  if (evidence.schema === 'veyra.phase1.readonly_capture.equivalent.v1') {
+    return hasEquivalentReadOnlyCaptureEvidence(evidence);
+  }
+  if (evidence.schema === 'veyra.phase1.devtools_sanitized_capture.v1') {
+    return isIsoTimestamp(identity.version)
+      && hasApprovedManualDevToolsEvidence(evidence)
+      && hasImmutableManualReceiptFile(identity, evidence, root);
+  }
+  return false;
 }
 
 function readCurrentEngineManifest(root = ROOT) {
@@ -281,7 +368,7 @@ function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.e
 
   const capture = manifest.currentClientCapture;
   const captureStatus = typeof capture?.status === 'string' ? capture.status : '';
-  if (!isVerifiedCurrentClientCapture(capture) && !isApprovedAlternativeCaptureSource(capture)) {
+  if (!isVerifiedCurrentClientCapture(capture) && !isApprovedAlternativeCaptureSource(capture, { root })) {
     // Status text is diagnostic only. The approved collector writes a v3
     // receipt even when the sign-in GET stops with 403 and no source is read.
     if (/403|blocked|captcha|redirect|denied|forbidden|incomplete/i.test(captureStatus)) {
@@ -348,6 +435,7 @@ module.exports = Object.freeze({
   isVerifiedCurrentClientCapture,
   isApprovedAlternativeCaptureSource,
   hasEquivalentReadOnlyCaptureEvidence,
+  hasApprovedManualDevToolsEvidence,
   readCurrentEngineManifest,
   collectPlan07ReleaseBlockers,
   main

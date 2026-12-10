@@ -1,4 +1,4 @@
-name: Phase 1 read-only authenticated client capture
+name: Phase 1 capture contract checks (live capture retired)
 
 on:
   push:
@@ -11,27 +11,20 @@ on:
     paths:
       - .github/workflows/phase1-readonly-client-capture.yml
       - scripts/phase1/readonly-game-client-capture.mjs
-  workflow_dispatch:
-    inputs:
-      route_authorization_updated:
-        description: "Confirm the approved route or authorization evidence materially changed since the last sign-in 403; code-only changes do not qualify."
-        type: boolean
-        required: true
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: phase1-readonly-client-capture
+  group: phase1-capture-contract
   cancel-in-progress: false
 
 jobs:
   capture-safety:
-    name: Read-only capture safety checks
+    name: Read-only capture contract checks
     runs-on: ubuntu-latest
     steps:
-      - name: Check out reviewed default-branch source
+      - name: Check out the reviewed source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,43 +45,3 @@ jobs:
 
       - name: Verify request, redirect, form and privacy contract without credentials or network
         run: node scripts/phase1/readonly-game-client-capture.mjs --self-test
-
-  readonly-capture:
-    needs: capture-safety
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.route_authorization_updated == true
-    name: Read-only current-client evidence capture
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out the reviewed default branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Install reviewed Playwright version
-        run: npm install --no-save --no-package-lock playwright@1.65.2
-
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Capture minimized current-client evidence
-        env:
-          DEMONICSCANS_LOGIN_USER: ${{ secrets.DEMONICSCANS_LOGIN_USER }}
-          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}
-          VEYRA_CAPTURE_DIR: ${{ runner.temp }}/veyra-phase1-capture
-          VEYRA_CAPTURE_BATTLE_PAGE: "true"
-        run: node scripts/phase1/readonly-game-client-capture.mjs
-
-      - name: Upload sanitized evidence only
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: veyra-phase1-readonly-capture
-          path: ${{ runner.temp }}/veyra-phase1-capture/phase1-readonly-capture.json
-          if-no-files-found: ignore
-          retention-days: 1
