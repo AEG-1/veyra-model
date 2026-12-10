@@ -19,6 +19,8 @@ assert.ok(agentInstructions.includes('If #492 itself ever needs replacement, mig
 assert.ok(agentInstructions.includes('one canonical live queue'));
 assert.ok(agentInstructions.includes('When an active work issue reaches 100 comments'));
 assert.ok(agentInstructions.includes('Treat 100 comments as a review trigger, not an issue-creation quota'));
+assert.ok(agentInstructions.includes('issues/new?template=work-package-continuation.md'));
+assert.ok(fs.existsSync(path.join(repositoryRoot, '.github/ISSUE_TEMPLATE/work-package-continuation.md')));
 assert.ok(agentInstructions.includes('Never close an issue whose ID/state is consumed by a workflow'));
 assert.ok(agentInstructions.includes('NOT_DISPATCHED_TOOL_UNAVAILABLE'));
 assert.ok(agentInstructions.includes('A skipped job is not a pass'));
