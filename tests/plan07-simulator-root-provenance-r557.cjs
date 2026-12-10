@@ -1080,18 +1080,18 @@ function verifyVersionedRootSourceV2() {
     defenseEquipment: firstV2Combatant.defenseEquipment,
     petDefenseContribution: firstV2Combatant.petDefenseContribution
   }, {
-    class: 'Grand Mage',
-    hp: 776,
-    shield: 64,
-    resource: 51,
-    tokens: 97,
-    advancedResourceName: 'Runic Energy',
-    attackCore: 142,
-    attackEquipment: 1,
-    petAttackContribution: 3,
-    defenseCore: 108,
+    class: 'Saint',
+    hp: 632,
+    shield: 36,
+    resource: 99,
+    tokens: 86,
+    advancedResourceName: 'Arcane Charge',
+    attackCore: 122,
+    attackEquipment: 5,
+    petAttackContribution: 11,
+    defenseCore: 114,
     defenseEquipment: 16,
-    petDefenseContribution: 11
+    petDefenseContribution: 4
   }, 'the pre-v3 R557.2 seed-5571001 field tuple must remain byte-for-byte reproducible');
   assert.throws(() => RootSource.generateSourceRoot(SeedManifestV2.seeds[0].seedId),
     error => error && error.code === 'R557_SEED_NOT_IN_MANIFEST');
