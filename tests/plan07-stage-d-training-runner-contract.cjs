@@ -12,6 +12,41 @@ const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const prepared = Runner.prepareTrainingRunInputs(api);
 
+// R173 invokes opponentPolicy(actions, context), not opponentPolicy(selectorInput).
+// Prove the maintained adapter selects only within that exact current action list
+// and preserves mutable policy state across paired branches.
+const fakePolicyState = { calls: 0 };
+const fakeOpponent = {
+  selectAction(input) {
+    fakePolicyState.calls += 1;
+    return input.candidates[1].handle;
+  },
+  snapshotState() { return structuredClone(fakePolicyState); },
+  restoreState(snapshot) { fakePolicyState.calls = snapshot.calls; }
+};
+const opponentCallback = Runner.makeActionOracleOpponentPolicy(fakeOpponent);
+const actionRows = [{ id: 'first' }, { id: 'second' }];
+const selectorInput = {
+  schema: 'r266_actor_observable_selector_input_v1',
+  candidates: [{ handle: 'candidate:0' }, { handle: 'candidate:1' }]
+};
+assert.equal(opponentCallback(actionRows, { actorObservableInput: selectorInput }), actionRows[1]);
+assert.deepEqual(opponentCallback.snapshotState(), { calls: 1 });
+opponentCallback.restoreState({ calls: 0 });
+assert.deepEqual(opponentCallback.snapshotState(), { calls: 0 });
+assert.throws(() => opponentCallback(actionRows, { actorObservableInput: {
+  ...selectorInput, candidates: [{ handle: 'candidate:0' }]
+} }), /exact actor-observable candidate projection/);
+assert.throws(() => opponentCallback(actionRows, { actorObservableInput: {
+  ...selectorInput, candidates: [{ handle: 'candidate:0' }, { handle: 'candidate:9' }]
+} }), /selected outside the current legal candidate list/);
+
+const statelessActor = Runner.makeActorObservableSelectionCallback({
+  selectAction(input) { return input.candidates[0].handle; }
+});
+assert.equal(statelessActor(selectorInput), 'candidate:0');
+
+
 assert.equal(prepared.runScope, 'training');
 assert.equal(prepared.summary.splitPartitionScope, 'training');
 assert.equal(prepared.rootClusterManifest.source.rootGeneratorVersion, 'r557.2');
