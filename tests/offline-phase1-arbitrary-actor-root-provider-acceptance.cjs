@@ -251,7 +251,7 @@ assert.equal(exactSiblingCount, 15);
 
 // Manifest coverage is strict: missing, duplicate and root-mismatched sets
 // fail instead of borrowing the active actor's inventory for another unit.
-const baseSpec = rootSpecs[0];
+const baseSpec = { ...rootSpecs[0], ...identity };
 assert.throws(() => rootReceiptFactory({
   ...baseSpec, mode: '5v5',
   offlineActorLoadoutManifests: baseSpec.offlineActorLoadoutManifests.slice(1)
