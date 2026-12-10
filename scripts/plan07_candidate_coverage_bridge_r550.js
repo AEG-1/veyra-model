@@ -423,8 +423,33 @@ function createR173LegalActionSetFromR514({
       ? 'known_candidates_with_unresolved_skill_and_native_action_exclusions'
       : unresolvedSkills.length ? 'known_candidates_with_unresolved_skill_exclusions'
         : 'known_candidates_with_unresolved_native_action_exclusions';
-  const candidateActions = receipt.legalActions.filter(action => promotedNames.has(actionSkillName(action)))
-    .map(action => structuredClone(action));
+  // R501 receipt candidates are Engine envelopes, but R173 additionally
+  // requires a unique actionId at its selector/simulation boundary. Derive
+  // that adapter identity from the exact R511 receipt and the same structural
+  // action signature independently compared by R514. Do not mutate the
+  // underlying receipt or invent an action/target not present in that receipt.
+  const candidateActions = receipt.legalActions
+    .filter(action => promotedNames.has(actionSkillName(action)))
+    .map(action => {
+      const signature = {
+        actorId: String(action.actorId),
+        skillName: actionSkillName(action),
+        targetId: action.targetId == null ? null : String(action.targetId),
+        targetIds: Array.isArray(action.targetIds) ? action.targetIds.map(String).sort() : [],
+        targetCount: action.targetCount == null ? null : action.targetCount
+      };
+      const actionId = 'r550:' + hashOfflineSelfPlayValueR500({
+        rootReceiptSha256: receiptSha256,
+        actionSignature: signature
+      });
+      return { ...structuredClone(action), actionId };
+    });
+  const candidateActionIds = candidateActions.map(action => action.actionId);
+  if (candidateActionIds.some(id => typeof id !== 'string' || !/^r550:[a-f0-9]{64}$/.test(id))
+      || new Set(candidateActionIds).size !== candidateActionIds.length) {
+    fail('R550 adapter could not assign unique deterministic R173 action identities',
+      'R550_ACTION_IDENTITY_INVALID');
+  }
   if (!candidateActions.length) {
     fail('no independently exact supported candidate remains for this actor decision',
       'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');
