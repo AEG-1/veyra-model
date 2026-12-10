@@ -1,0 +1,58 @@
+name: VEYRA generated source refresh handoff
+
+on:
+  push:
+    branches:
+      - feature/r448-require-explicit-aegis-ledger-replithater
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-generated-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-verify:
+    name: Refresh generated outputs and run R448 Aegis ledger knownness
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact package dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the maintained generated-source refresher
+        run: npm run build:refresh
+      - name: Verify source registry, deterministic builds and generated checksums
+        run: npm run build:verify
+      - name: Run targeted mechanics contract group
+        run: npm run test:mechanics
+      - name: Capture exact generated refresh diff
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only > "$RUNNER_TEMP/generated-paths.txt"
+          git status --short > "$RUNNER_TEMP/generated-status.txt"
+          if [ -s "$RUNNER_TEMP/generated-paths.txt" ]; then
+            tar -czf "$RUNNER_TEMP/veyra-generated-refresh.tar.gz" -T "$RUNNER_TEMP/generated-paths.txt"
+          else
+            tar -czf "$RUNNER_TEMP/veyra-generated-refresh.tar.gz" --files-from /dev/null
+          fi
+          cat "$RUNNER_TEMP/generated-status.txt"
+          cat "$RUNNER_TEMP/generated-paths.txt"
+      - name: Upload generated outputs for exact-head integration
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-refresh-mechanics-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/veyra-generated-refresh.tar.gz
+            ${{ runner.temp }}/generated-paths.txt
+            ${{ runner.temp }}/generated-status.txt
+          if-no-files-found: error
+          retention-days: 3
