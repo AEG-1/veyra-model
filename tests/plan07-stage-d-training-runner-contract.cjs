@@ -64,7 +64,7 @@ const validApprovalComment = {
     'SCOPE: training_only_development',
     'IDENTITY_SHA256: ' + approvalIdentitySha256,
     'PROTOCOL_SHA256: ' + approvalProtocolSha256
-  ].join('\\n')
+  ].join('\n')
 };
 assert.equal(Runner.validateTrainingApprovalComment(
   approvalEvidence, expectedApprovalIdentity, validApprovalComment
