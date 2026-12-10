@@ -613,7 +613,7 @@ function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
 }
 
 function candidateCoverageFieldValues(body, label) {
-  return String(body || '').split(/\\r?\\n/).flatMap(line => {
+  return String(body || '').split(/\r?\n/).flatMap(line => {
     const normalized = line.trim().replace(/^[-*]\\s*/, '');
     const separator = normalized.indexOf(':');
     if (separator < 0 || normalized.slice(0, separator).trim().toLowerCase() !== label.toLowerCase()) return [];
