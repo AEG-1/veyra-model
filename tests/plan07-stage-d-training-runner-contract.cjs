@@ -84,6 +84,11 @@ assertInvalidApproval(
 );
 assertInvalidApproval(
   approvalEvidence,
+  { ...validApprovalComment, id: undefined },
+  'a resolved approval response without a numeric comment ID is rejected'
+);
+assertInvalidApproval(
+  approvalEvidence,
   { ...validApprovalComment, user: { login: 'different-reviewer' } },
   'the actual comment author must match the claimed independent reviewer'
 );
