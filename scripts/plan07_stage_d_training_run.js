@@ -240,6 +240,173 @@ function makePopulationContract(populationId, matchMode, policies) {
   };
   return Stack.R419.validatePopulationDomain(contract);
 }
+const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
+const LOCKED_SOURCE_PATHS = Object.freeze([
+  'scripts/plan07_stage_d_training_run.js',
+  'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'src/entry/headless_automator_entry.js',
+  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/core/turn_scheduler.js',
+  'training/pipeline/engine_simulator_root_source_r557.js',
+  'training/pipeline/engine_selfplay_runner_research273.js',
+  'training/pipeline/engine_selfplay_learning.js',
+  'training/wpr/engine_selfplay_wpr_population_r419.js',
+  'training/wpr/policy_win_features.js',
+  'training/opponents/game_ai_behavior_policy_r376.js',
+  'training/opponents/engine_hybrid_policy_r377.js',
+  'data/plan07_simulator_root_seed_manifest_r557_v2.json',
+  'data/skill_book.json'
+]);
+function sha256File(relativePath) {
+  const absolutePath = path.resolve(ROOT, relativePath);
+  if (!fs.existsSync(absolutePath)) fail('locked source file is missing: ' + relativePath, 'STAGE_D_LOCK_SOURCE_MISSING');
+  return crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
+}
+function createTrainingRunLock(api = require(BUNDLE_PATH)) {
+  const Stack = trainingModules();
+  const RootSource = Stack.RootSource;
+  const rootGeneratorConfig = RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
+  const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
+  const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
+  if (trainingSeeds.length !== 12) {
+    fail('training lock requires exactly 12 pinned R557 v2 training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
+  }
+  const cells = [];
+  for (const populationId of POPULATIONS) {
+    for (const matchMode of MODES) {
+      const policies = makeCellPolicies(populationId, matchMode);
+      const population = makePopulationContract(populationId, matchMode, policies);
+      cells.push({
+        cellKey: populationId + '::' + matchMode,
+        populationContract: population.contract,
+        populationContractSha256: population.sha256,
+        policies: {
+          A: policyIdentity(policies.policyA),
+          B: policyIdentity(policies.policyB),
+          teammate: policies.teammatePolicy ? policyIdentity(policies.teammatePolicy) : null
+        }
+      });
+    }
+  }
+  const legalProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
+    unresolvedAvailabilityPolicy: 'exclude_skill'
+  });
+  const featureProvider = Stack.SelfPlay.resolveRegisteredRolloutFeatureProvider(WPR_FEATURE_PROVIDER_ID);
+  if (!featureProvider) fail('registered WPR public-state feature provider is unavailable for lock', 'STAGE_D_LOCK_WPR_PROVIDER_MISSING');
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const skillNames = Object.keys(skillBook.skills || {}).sort();
+  const actionFeatureNames = createFeatureSchema(skillNames);
+  if (new Set(actionFeatureNames).size !== actionFeatureNames.length) {
+    fail('action feature schema has colliding feature names', 'STAGE_D_LOCK_ACTION_FEATURE_COLLISION');
+  }
+  const sourceSha256 = Object.fromEntries(LOCKED_SOURCE_PATHS.map(relativePath => [
+    relativePath, sha256File(relativePath)
+  ]));
+  const lockCore = {
+    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v2.v1',
+    version: 1,
+    status: 'frozen',
+    frozenScope: 'training_only_development',
+    r557: {
+      rootGeneratorId: rootGeneratorConfig.rootGeneratorId,
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+      rootGeneratorConfigSha256: RootSource.getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION),
+      seedManifestSha256: RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION),
+      trainingSeedIds: trainingSeeds.map(row => row.seedId),
+      trainingRootCount: trainingSeeds.length
+    },
+    cells: cells.sort((a, b) => a.cellKey.localeCompare(b.cellKey)),
+    providers: {
+      legalAction: {
+        id: legalProvider.providerId,
+        configSha256: legalProvider.providerConfigSha256,
+        evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+        actorLoadoutAuthenticated: false,
+        tier0Eligible: false,
+        candidateBridge: 'R550_R511_R514_to_R173',
+        candidateCompletenessMode: 'known_subset_diagnostic'
+      },
+      rolloutFeatures: {
+        schema: featureProvider.schema ?? null,
+        id: featureProvider.id,
+        version: featureProvider.version,
+        configSha256: featureProvider.configSha256,
+        sourceSha256: featureProvider.sourceSha256,
+        featureNames: featureProvider.featureNames
+      },
+      actionFeatures: {
+        schema: ACTION_FEATURE_SCHEMA,
+        featureNames: actionFeatureNames,
+        featureNamesSha256: Stack.Learning.digest(actionFeatureNames),
+        skillInventorySource: 'data/skill_book.json'
+      }
+    },
+    budgets: {
+      selfPlay: { maxPairs: 12, maxPlies: 160, seatSwapped: true },
+      actionValue: {
+        maxPlies: 120,
+        searchPlies: Number.isSafeInteger(options.actionOracleSearchPlies) ? options.actionOracleSearchPlies : 4,
+        nodeBudget: Number.isSafeInteger(options.actionOracleNodeBudget) ? options.actionOracleNodeBudget : 1500,
+        maxCandidates: Number.isSafeInteger(options.actionOracleMaxCandidates) ? options.actionOracleMaxCandidates : 128,
+        candidateSetMode: 'known_subset_diagnostic'
+      },
+      wprFit: { epochs: 1200, learningRate: 0.05, lambda: 0.01 },
+      actionValueFit: { lambda: 1 },
+      floors: {
+        wpr: {
+          completeRollouts: 20,
+          decisiveRollouts: 20,
+          independentTrainingClusters: 5,
+          decisiveClusters: 5,
+          bothPolicySideOutcomesRequired: true
+        },
+        actionValue: {
+          independentTrainingClusters: 5,
+          nonTiedWithinStateComparisons: 1,
+          candidateSetMode: 'known_subset_diagnostic'
+        }
+      }
+    },
+    failureHandling: {
+      noFabricatedRows: true,
+      noRepeatedRootsToSatisfyFloors: true,
+      preserveBlockedAndInvalidPairs: true,
+      persistExactNotRunAndNotQualifiedBlockers: true,
+      doNotCallHeldOutEvaluatorOnTrainingRows: true,
+      unknownCandidateDomainsFailClosed: true
+    },
+    dataAccess: {
+      training: true,
+      modelSelection: false,
+      calibration: false,
+      finalTest: false,
+      qualification: false,
+      productionSubmission: false,
+      productionActivation: false
+    },
+    sourceSha256
+  };
+  return Object.freeze({ ...lockCore, lockSha256: Stack.Learning.digest(lockCore) });
+}
+function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+  if (!fs.existsSync(lockPath)) {
+    fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
+  }
+  let lock;
+  try {
+    lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  } catch {
+    fail('training-run lock is not valid JSON', 'STAGE_D_LOCK_INVALID_JSON');
+  }
+  const expected = createTrainingRunLock(api);
+  if (!lock || lock.schema !== expected.schema || lock.version !== expected.version
+      || lock.status !== 'frozen' || lock.frozenScope !== 'training_only_development'
+      || lock.lockSha256 !== expected.lockSha256 || stable(lock) !== stable(expected)) {
+    fail('training-run lock is stale, incomplete or not the frozen current training-only identity', 'STAGE_D_LOCK_IDENTITY_MISMATCH');
+  }
+  return lock;
+}
+
 function buildTrainingOnlyRootBundle(populationContracts) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
@@ -569,6 +736,7 @@ function makeScenarioBinding(Stack, scenario, mode, manifests) {
 }
 
 function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
+  validateTrainingRunLock(api);
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
@@ -710,7 +878,7 @@ function runPreparedCell(api, cell, options) {
     rolloutFeatureProvider: featureProvider.provider,
     rolloutFeatureProviderIdentity: featureIdentity,
     maxPlies: options.maxPlies,
-    maxPairs: 12
+    maxPairs: Number.isSafeInteger(options.maxPairs) ? options.maxPairs : 12
   });
   const wpr = {};
   for (const [policyKey, rows] of Object.entries(tournament.rolloutsByPolicy || {})) {
@@ -744,7 +912,7 @@ function runPreparedCell(api, cell, options) {
             return counts;
           }, { policySideWins: 0, opponentSideWins: 0, draws: 0 })
         },
-        rollouts
+        rollouts: rows
       };
     } catch (error) {
       wpr[policyKey] = {
@@ -756,6 +924,21 @@ function runPreparedCell(api, cell, options) {
       };
     }
   }
+  const rolloutSummary = Object.fromEntries(Object.entries(tournament.rolloutsByPolicy || {}).map(([policyKey, rows]) => [
+    policyKey,
+    {
+      rolloutCount: rows.length,
+      decisiveRolloutCount: rows.filter(row => row.outcome !== 'draw').length,
+      drawRolloutCount: rows.filter(row => row.outcome === 'draw').length,
+      trainingRootCount: new Set(rows.map(row => row.initialStateCluster)).size,
+      outcomeCounts: rows.reduce((counts, row) => {
+        if (row.outcome === 'ally') counts.policySideWins += 1;
+        else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+        else if (row.outcome === 'draw') counts.draws += 1;
+        return counts;
+      }, { policySideWins: 0, opponentSideWins: 0, draws: 0 })
+    }
+  ]));
   const actionOracleEligibleScenarios = cell.actionOracleScenarios.filter(branchScenario => {
     const rootActor = branchScenario.initialState.find(unit =>
       String(unit.id) === String(branchScenario.initialActorId));
@@ -882,6 +1065,7 @@ function runPreparedCell(api, cell, options) {
       }, { policyAWins: 0, policyBWins: 0, draws: 0, unclassified: 0 }),
       elo: tournament.elo
     },
+    rolloutSummary,
     wpr,
     actionOracle: {
       ...actionOracle,
@@ -891,12 +1075,19 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, maxPlies: 160 };
+  const options = { output: null, writeLock: null, maxPlies: 160 };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--output') {
+    if (arg === '--write-lock') {
+      options.writeLock = argv[++index];
+      if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
+    } else if (arg === '--output') {
       options.output = argv[++index];
       if (!options.output) fail('--output requires a path', 'STAGE_D_ARGUMENT_INVALID');
+    } else if (arg === '--max-pairs') {
+      const value = Number(argv[++index]);
+      if (!Number.isSafeInteger(value) || value < 1 || value > 12) fail('--max-pairs must be an integer from 1 through 12', 'STAGE_D_ARGUMENT_INVALID');
+      options.maxPairs = value;
     } else if (arg === '--max-plies') {
       const value = Number(argv[++index]);
       if (!Number.isSafeInteger(value) || value < 10 || value > 1000) {
@@ -912,6 +1103,10 @@ function parseArgs(argv) {
 function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   const options = {
     maxPlies: Number.isSafeInteger(rawOptions.maxPlies) ? rawOptions.maxPlies : 160,
+    maxPairs: Number.isSafeInteger(rawOptions.maxPairs) ? rawOptions.maxPairs : 12,
+    actionOracleSearchPlies: Number.isSafeInteger(rawOptions.actionOracleSearchPlies) ? rawOptions.actionOracleSearchPlies : 4,
+    actionOracleNodeBudget: Number.isSafeInteger(rawOptions.actionOracleNodeBudget) ? rawOptions.actionOracleNodeBudget : 1500,
+    actionOracleMaxCandidates: Number.isSafeInteger(rawOptions.actionOracleMaxCandidates) ? rawOptions.actionOracleMaxCandidates : 128,
     actionFeatureNames: null,
     skillNames: null
   };
@@ -923,10 +1118,12 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   }
   options.actionFeatureNames = featureNames;
   options.skillNames = skillNames;
+  const trainingLock = validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
   const prepared = prepareTrainingRunInputs(api);
   const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v2.v1',
+    trainingLockSha256: trainingLock.lockSha256,
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
@@ -980,6 +1177,14 @@ function LearningDigest(Stack, value) {
 }
 function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  if (options.writeLock) {
+    const lock = createTrainingRunLock(require(BUNDLE_PATH));
+    const output = path.resolve(ROOT, options.writeLock);
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    fs.writeFileSync(output, JSON.stringify(lock, null, 2) + '\n', { mode: 0o600 });
+    process.stdout.write(JSON.stringify({ status: lock.status, schema: lock.schema, lockSha256: lock.lockSha256, output: options.writeLock }) + '\n');
+    return 0;
+  }
   const receipt = runTrainingRun(require(BUNDLE_PATH), options);
   const counts = {
     cells: receipt.cells.length,
@@ -1015,7 +1220,10 @@ module.exports = Object.freeze({
   buildActionFeatures,
   makeActorObservableSelectionCallback,
   makeActionOracleOpponentPolicy,
+  createTrainingRunLock,
+  validateTrainingRunLock,
   prepareTrainingRunInputs,
+  runPreparedCell,
   runPreparedCell,
   runTrainingRun,
   parseArgs
