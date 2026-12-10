@@ -1064,6 +1064,35 @@ function verifyVersionedRootSourceV2() {
   assert.equal(firstV2Root.sourceRootReceipt.identity.rootGeneratorVersion, versionV2);
   assert.equal(firstV2Root.sourceRootReceipt.identity.seedManifestSha256,
     RootSource.getSeedManifestSha256(versionV2));
+  assert.equal(SeedManifestV2.seeds[0].seed, 5571001);
+  const firstV2Combatant = firstV2Root.initialState[0];
+  assert.deepEqual({
+    class: firstV2Combatant.class,
+    hp: firstV2Combatant.hp,
+    shield: firstV2Combatant.shield,
+    resource: firstV2Combatant.resource,
+    tokens: firstV2Combatant.tokens,
+    advancedResourceName: firstV2Combatant.advancedResourceName,
+    attackCore: firstV2Combatant.attackCore,
+    attackEquipment: firstV2Combatant.attackEquipment,
+    petAttackContribution: firstV2Combatant.petAttackContribution,
+    defenseCore: firstV2Combatant.defenseCore,
+    defenseEquipment: firstV2Combatant.defenseEquipment,
+    petDefenseContribution: firstV2Combatant.petDefenseContribution
+  }, {
+    class: 'Grand Mage',
+    hp: 776,
+    shield: 64,
+    resource: 51,
+    tokens: 97,
+    advancedResourceName: 'Runic Energy',
+    attackCore: 142,
+    attackEquipment: 1,
+    petAttackContribution: 3,
+    defenseCore: 108,
+    defenseEquipment: 16,
+    petDefenseContribution: 11
+  }, 'the pre-v3 R557.2 seed-5571001 field tuple must remain byte-for-byte reproducible');
   assert.throws(() => RootSource.generateSourceRoot(SeedManifestV2.seeds[0].seedId),
     error => error && error.code === 'R557_SEED_NOT_IN_MANIFEST');
 
