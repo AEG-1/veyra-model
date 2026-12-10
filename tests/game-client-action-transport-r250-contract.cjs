@@ -151,11 +151,25 @@ async function main() {
   assert.equal(bridgedActor.hp, 100);
   assert.equal(bridgedActor.sourceFieldStates.hp, 'number_positive',
     'R244 preserves the JSON-number type of HP instead of collapsing it to present');
-  assert.equal(bridgedActor.sourceFieldStates.advanced_resource, 'number_zero',
-    'R244 preserves the JSON-number type of the current advanced-resource meter');
-  assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'number_positive',
-    'R244 preserves the JSON-number type of the advanced-resource maximum');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource, 'absent',
+    'the shared baseline payload has no current advanced-resource field');
+  assert.equal(bridgedActor.sourceFieldStates.advanced_resource_max, 'absent',
+    'the shared baseline payload has no advanced-resource maximum');
   assert.equal(bridgedActor.maxHP, 100);
+
+  const typedResourcePayload = battlePayload();
+  typedResourcePayload.teams.ally.players_by_num['1'].advanced_resource = 0;
+  typedResourcePayload.teams.ally.players_by_num['1'].advanced_resource_max = 100;
+  typedResourcePayload.me.advanced_resource = 0;
+  typedResourcePayload.me.advanced_resource_max = 100;
+  const typedResourceBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: typedResourcePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const typedResourceActor = typedResourceBridge.roster.find(unit => unit.id === typedResourceBridge.actorId);
+  assert.equal(typedResourceActor.sourceFieldStates.advanced_resource, 'number_zero',
+    'R244 preserves an explicit JSON-number zero resource balance');
+  assert.equal(typedResourceActor.sourceFieldStates.advanced_resource_max, 'number_positive',
+    'R244 preserves an explicit JSON-number positive resource maximum');
 
   const numericStringHpPayload = battlePayload();
   numericStringHpPayload.teams.enemy.players_by_num['1'].hp = '100';
