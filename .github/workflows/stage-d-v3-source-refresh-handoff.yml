@@ -1,0 +1,85 @@
+name: Stage D R557.3 generated-source refresh handoff
+
+on:
+  push:
+    branches:
+      - feat/plan07-stage-d-training-runner-techlead-20261210
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: stage-d-v3-source-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-verify:
+    name: Refresh R557.3 source registry and validate non-executing contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Refresh maintained source registry including R557.3 manifest
+        run: npm run build:refresh -- --add data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - name: Verify source registry, deterministic builds and generated checksums
+        run: npm run build:verify
+      - name: Run Stage D training-evaluation contract group
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run test:training-evaluation
+      - name: Run all registered smoke and equivalence groups
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run test:smoke
+      - name: Confirm production release remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          test "$status" -eq 2
+          test ! -e dist/veyra-player-userscript-r508.js
+      - name: Capture generated refresh diff
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only > "$RUNNER_TEMP/generated-paths.txt"
+          git status --short > "$RUNNER_TEMP/generated-status.txt"
+          if [ -s "$RUNNER_TEMP/generated-paths.txt" ]; then
+            tar -czf "$RUNNER_TEMP/stage-d-v3-generated-refresh.tar.gz" -T "$RUNNER_TEMP/generated-paths.txt"
+          else
+            tar -czf "$RUNNER_TEMP/stage-d-v3-generated-refresh.tar.gz" --files-from /dev/null
+          fi
+          cat "$RUNNER_TEMP/generated-status.txt"
+          cat "$RUNNER_TEMP/generated-paths.txt"
+      - name: Commit only maintained generator outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS_SOURCE.txt build/module-registry.json build/SHA256SUMS_DIST.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh generated source registry for R557.3 Stage D"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+      - name: Upload refresh provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-d-v3-generated-refresh-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/stage-d-v3-generated-refresh.tar.gz
+            ${{ runner.temp }}/generated-paths.txt
+            ${{ runner.temp }}/generated-status.txt
+          if-no-files-found: error
+          retention-days: 3
