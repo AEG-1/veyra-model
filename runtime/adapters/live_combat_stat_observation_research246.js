@@ -155,6 +155,17 @@ function integerAt(value, path, min = 0) {
   return number;
 }
 
+// Turn numbers are used as evidence to clear previously ambiguous submission
+// outcomes. Unlike legacy ID/cursor projections, a turn must be an actual
+// JSON-number safe integer; Number(true), Number(null) and Number('') are not
+// valid source evidence.
+function exactTurnNumberAt(value, path, min = 0) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) {
+    fail('R246_INTEGER_INVALID', `${path} must be a JSON-number safe integer >= ${min}`, { path, value });
+  }
+  return value;
+}
+
 function requiredText(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('R246_TEXT_REQUIRED', `${path} must be a nonempty value`, { path, value });
@@ -422,7 +433,7 @@ function extractLiveCombatStatObservationsResearch246(payload, { sinceLogId = nu
   const matchIdValue = seasonMatch && seasonMatch.id != null ? seasonMatch.id : (payload.match_id ?? payload.match?.match_id);
   const matchId = matchIdValue == null ? null : integerAt(matchIdValue, 'season_match.id', 1);
   const lastLogId = integerAt(payload.last_log_id, 'last_log_id', 0);
-  const turnNo = integerAt(match.turn_no, 'match.turn_no', 0);
+  const turnNo = exactTurnNumberAt(match.turn_no, 'match.turn_no', 0);
   if (!Array.isArray(payload.new_logs)) fail('R246_NEW_LOGS_REQUIRED', 'new_logs must be an array');
 
   const normalizedSinceLogId = sinceLogId == null ? null : integerAt(sinceLogId, 'sinceLogId', 0);
