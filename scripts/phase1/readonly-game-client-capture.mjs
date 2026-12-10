@@ -1503,6 +1503,10 @@ export async function runLocalTransportIntegrationTest() {
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
     assert.equal(externalObserved.requests, 0,
       'the first inline page script beacon probe must not reach the external fixture server');
+    const signInFormDiagnostics = await inspectSignInFormStructure(normal.page);
+    assert.deepEqual(signInFormDiagnostics.csrfFieldNames, ['csrf_token']);
+    assert.equal(JSON.stringify(signInFormDiagnostics).includes('fixture-csrf-secret'), false,
+      'the hidden CSRF field name may be recorded but its value must not be retained');
     const documentDiagnostics = await inspectSignInDocumentDiagnostics(normal.page, {
       responseStatus: normalNavigationResponse?.status() ?? null,
       contentType: normalNavigationResponse?.headers?.()['content-type'] || null,
@@ -1610,6 +1614,29 @@ export async function runLocalTransportIntegrationTest() {
     assert.ok(badGetStopState.followUpStateReadsAfterSignInStop > 0,
       'the test page must attempt a state read that is then blocked');
     await badInitialSignIn.context.close();
+    signInGetStatusOverride = null;
+
+    // A 403 challenge document may complete through its own browser-side code.
+    // Its same-origin verification POST may set an HttpOnly clearance cookie;
+    // a subsequent same-origin sign-in GET must receive that cookie automatically.
+    signInGetStatusOverride = 403;
+    const challengeFlow = await createFixtureContext();
+    await challengeFlow.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    await challengeFlow.page.waitForFunction(
+      () => Boolean(document.querySelector('input[type="password"]')),
+      null,
+      { timeout: 5000 }
+    );
+    assert.equal(observed.challengePlatformPosts, 1, 'the official challenge verification endpoint should be reached once');
+    assert.equal(observed.challengeCookieOnRetry, true, 'the browser must send its HttpOnly clearance cookie on the same-origin sign-in reload');
+    const challengeCookies = await summarizeSessionCookies(challengeFlow.context, allowedOrigin);
+    assert.equal(challengeCookies.cfClearancePresent, true);
+    assert.ok(challengeCookies.cookieNames.includes('cf_clearance'));
+    assert.equal(challengeCookies.valuesRetained, false);
+    assert.equal(JSON.stringify(challengeCookies).includes('local-clearance'), false);
+    assert.equal(observed.stateReads, stateReadsBeforeBadGet,
+      'challenge verification must not issue an unrelated game-state read');
+    await challengeFlow.context.close();
     signInGetStatusOverride = null;
 
     const stateReadsBeforeBadPost = observed.stateReads;
@@ -2523,6 +2550,23 @@ async function runSelfTest() {
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 500 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
+
+  const gameplayValues = summarizeGameplayValues({
+    me: { user_id: 12345, skills: [{ id: 7, name: 'Fire Bolt', cost: 20, ready: true }] },
+    players: [{ user_id: 67890, name: 'Private Player', side: 'red', hp: 99, alive: true }],
+    match_id: 'private-match-id',
+    csrf_token: 'never-retain-this',
+    message: 'private free text'
+  });
+  const gameplayValuesJson = JSON.stringify(gameplayValues);
+  assert.ok(gameplayValuesJson.includes('Fire Bolt'));
+  assert.ok(gameplayValuesJson.includes('"value":20'));
+  assert.ok(gameplayValuesJson.includes('"value":99'));
+  assert.ok(gameplayValuesJson.includes('"value":"red"'));
+  assert.ok(gameplayValuesJson.includes('"value":true'));
+  for (const forbidden of ['12345', '67890', 'Private Player', 'private-match-id', 'never-retain-this', 'private free text']) {
+    assert.equal(gameplayValuesJson.includes(forbidden), false, 'gameplay summary must not retain sensitive identifiers or free text');
+  }
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
