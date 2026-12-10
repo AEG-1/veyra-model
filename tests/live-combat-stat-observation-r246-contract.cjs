@@ -172,6 +172,26 @@ function makePayload(formula, kind = 'attack') {
   ), true, 'every roster row retains same-response token field provenance');
 }
 
+// Turn source evidence must remain an actual JSON number. Coercible
+// booleans/null/blank strings/arrays/objects are malformed turn state and
+// cannot become reconciliation authority.
+{
+  const valid = makePayload({});
+  assert.equal(extractLiveCombatStatObservationsResearch246(valid).turnNo, 17);
+  for (const invalidTurnNo of [
+    true, false, null, undefined, '', ' ', '17', '17.0', ' 17', 17.5,
+    [], {}, NaN, Infinity, -1
+  ]) {
+    const payload = makePayload({});
+    payload.match.turn_no = invalidTurnNo;
+    assert.throws(
+      () => extractLiveCombatStatObservationsResearch246(payload),
+      error => error?.code === 'R246_INTEGER_INVALID',
+      `R246 must reject malformed raw match.turn_no: ${String(invalidTurnNo)}`
+    );
+  }
+}
+
 const formula = Object.fromEntries(HISTORICAL_FIELDS.map((field, index) => [
   field,
   field === 'exchange_winner' ? 'synthetic-opaque-winner-marker' : 1001 + index

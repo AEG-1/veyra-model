@@ -319,7 +319,42 @@ async function main() {
 
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
+  // Both R245 eligibility and the R245→R246 cursor receipt must reject
+  // turn values that Number() would coerce into a safe integer.
+  const strictTurnValid = battlePayload({
+    match: { match_id: 7001, turn_no: 5, ended: false }
+  });
+  assert.equal(R245.currentManualTurn(strictTurnValid, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  }).turnNo, 5);
+  assert.equal(R245.requireContiguousResponseLogCursorResearch245(
+    strictTurnValid, { matchId: 7001, sinceLogId: 12 }
+  ).turnNo, 5);
+  for (const invalidTurnNo of [
+    true, false, null, undefined, '', ' ', '5', ' 5', '5.0', 5.5,
+    [], {}, NaN, Infinity, -1
+  ]) {
+    const malformedTurnPayload = battlePayload({
+      match: { match_id: 7001, turn_no: invalidTurnNo, ended: false }
+    });
+    assert.throws(
+      () => R245.currentManualTurn(malformedTurnPayload, {
+        pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+      }),
+      error => error?.code === 'GAME_CLIENT_ACTION_INTEGER_INVALID',
+      `R245 current-turn assessment rejects: ${String(invalidTurnNo)}`
+    );
+    assert.throws(
+      () => R245.requireContiguousResponseLogCursorResearch245(
+        malformedTurnPayload, { matchId: 7001, sinceLogId: 12 }
+      ),
+      error => error?.code === 'R246_INTEGER_INVALID',
+      `R245 cursor evidence rejects malformed source turn: ${String(invalidTurnNo)}`
+    );
+  }
+
   const responseWithNewLogs = battlePayload({
+    match: { match_id: 7001, turn_no: 5, ended: false },
     last_log_id: 14,
     new_logs: [{ id: 13 }, { id: 14 }]
   });
@@ -407,11 +442,104 @@ async function main() {
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
 
+  // The ledger is the final retry guard as well as an adapter consumer.
+  // Malformed caller turn/cursor primitives must not be coerced into proof.
+  for (const invalidLedgerTurn of [true, false, null, undefined, '', '5', 5.5, -1, [], {}, NaN, Infinity]) {
+    const invalidTurnLedger = R459.createSubmissionLedgerR459();
+    invalidTurnLedger.markUnknown('7001', 4, '12');
+    const validEvidence = {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: responseBatchEvidence.cursor
+    };
+    assert.throws(
+      () => invalidTurnLedger.blockStatus('7001', invalidLedgerTurn, validEvidence),
+      error => error?.code === 'R459_RECONCILIATION_INPUT_INVALID',
+      `R459 blockStatus rejects malformed turn: ${String(invalidLedgerTurn)}`
+    );
+    assert.throws(
+      () => invalidTurnLedger.reconcileFreshState('7001', invalidLedgerTurn, validEvidence),
+      error => error?.code === 'R459_RECONCILIATION_INPUT_INVALID',
+      `R459 reconcileFreshState rejects malformed turn: ${String(invalidLedgerTurn)}`
+    );
+  }
+
+  for (const invalidEvidenceCursor of [true, false, null, undefined, '', '12', 12.5, -1, [], {}, NaN, Infinity]) {
+    const invalidCursorLedger = R459.createSubmissionLedgerR459();
+    invalidCursorLedger.markUnknown('7001', 4, '12');
+    const malformedEvidence = {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: { ...responseBatchEvidence.cursor, sinceLogId: invalidEvidenceCursor }
+    };
+    assert.equal(
+      invalidCursorLedger.blockStatus('7001', 5, malformedEvidence),
+      'reconciliation_blocked',
+      `R459 evidence requires a numeric cursor: ${String(invalidEvidenceCursor)}`
+    );
+  }
+
+  // The evidence-side turn is a separate untrusted field at the
+  // ledger boundary. It must be an exact JSON-number safe integer and must
+  // equal currentTurnNo; no caller/coercion convention may turn an invalid
+  // source value into evidence that clears the pending outcome.
+  for (const invalidEvidenceTurn of [true, false, null, undefined, '', '5', 5.5, -1, [], {}, NaN, Infinity]) {
+    const invalidEvidenceTurnLedger = R459.createSubmissionLedgerR459();
+    invalidEvidenceTurnLedger.markUnknown('7001', 4, '12');
+    const malformedEvidence = {
+      matchId: '7001',
+      turnNo: invalidEvidenceTurn,
+      cursor: responseBatchEvidence.cursor
+    };
+    assert.equal(
+      invalidEvidenceTurnLedger.blockStatus('7001', 5, malformedEvidence),
+      'reconciliation_blocked',
+      `R459 evidence turn must be an exact numeric response value: ${String(invalidEvidenceTurn)}`
+    );
+    assert.equal(
+      invalidEvidenceTurnLedger.reconcileFreshState('7001', 5, malformedEvidence).reconciliationBlocked,
+      true,
+      `R459 direct reconciliation rejects malformed evidence turn: ${String(invalidEvidenceTurn)}`
+    );
+  }
+
+  const coercedMatchEvidenceLedger = R459.createSubmissionLedgerR459();
+  coercedMatchEvidenceLedger.markUnknown('7001', 4, '12');
+  assert.equal(coercedMatchEvidenceLedger.blockStatus('7001', 5, {
+    matchId: 7001,
+    turnNo: 5,
+    cursor: responseBatchEvidence.cursor
+  }), 'reconciliation_blocked', 'R459 evidence must carry the normalized match ID string');
+
+  for (const invalidRecordedCursor of [true, false, null, undefined, '', ' ', '012', '12x', 12.5, -1, [], {}, NaN, Infinity]) {
+    const missingOriginalCursorLedger = R459.createSubmissionLedgerR459();
+    missingOriginalCursorLedger.markUnknown('7001', 4, invalidRecordedCursor);
+    assert.equal(missingOriginalCursorLedger.blockStatus('7001', 5, {
+      matchId: '7001',
+      turnNo: 5,
+      cursor: { ...responseBatchEvidence.cursor, sinceLogId: 0 }
+    }), 'reconciliation_blocked',
+    `R459 cannot reconcile when the original request cursor is malformed: ${String(invalidRecordedCursor)}`);
+  }
+
+  const canonicalRequestCursorLedger = R459.createSubmissionLedgerR459();
+  canonicalRequestCursorLedger.markUnknown('7001', 4, '12');
+  assert.equal(canonicalRequestCursorLedger.blockStatus('7001', 5, {
+    matchId: '7001',
+    turnNo: 5,
+    cursor: responseBatchEvidence.cursor
+  }), null, 'the canonical numeric request-cursor string is retained as the exact original cursor');
+
+  const cursorOnlyLedger = R459.createSubmissionLedgerR459();
+  cursorOnlyLedger.markUnknown('7001', 4, 12);
+  assert.equal(cursorOnlyLedger.blockStatus('7001', 5, {
+    matchId: '7001', cursor: responseBatchEvidence.cursor
+  }), 'reconciliation_blocked', 'cursor-only evidence cannot be separated from its response turn');
   const cursorBoundLedger = R459.createSubmissionLedgerR459();
   cursorBoundLedger.markUnknown('7001', 4, 12);
   assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
-    matchId: '7001', cursor: responseBatchEvidence.cursor
-  }), null, 'the original GET cursor can reconcile the previously ambiguous outcome');
+    matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: responseBatchEvidence.cursor
+  }), null, 'the original GET cursor plus its same-response advanced turn can reconcile the previously ambiguous outcome');
   assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
     responseWithNewLogs, { matchId: 7001, sinceLogId: 14 }
   ), error => error && error.code === 'R246_LOG_ORDER_INVALID',
@@ -424,7 +552,7 @@ async function main() {
   const wrongCursorLedger = R459.createSubmissionLedgerR459();
   wrongCursorLedger.markUnknown('7001', 4, 12);
   assert.equal(wrongCursorLedger.blockStatus('7001', 5, {
-    matchId: '7001', cursor: wrongResponseEndCursor
+    matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: wrongResponseEndCursor
   }), 'reconciliation_blocked',
   'even a zero-length response-end cursor cannot masquerade as proof from the original GET cursor');
 
@@ -1016,13 +1144,24 @@ async function main() {
   ledger.markUnknown('7001', 4, 12);
   assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
   assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
-  const completeReconciliationState = battlePayload({ last_log_id: 12, new_logs: [] });
+  const staleReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 4, ended: false }, last_log_id: 12, new_logs: [] });
+  const staleReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
+    staleReconciliationState, { matchId: 7001, sinceLogId: 12 }
+  );
+  const completeReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 5, ended: false }, last_log_id: 12, new_logs: [] });
   const completeReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
     completeReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
   assert.equal(completeReconciliationEvidence.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(completeReconciliationEvidence.turnNo, 5,
+    'the cursor receipt retains the turn observed in the same battle-state response');
   assert.equal(ledger.reconcileFreshState('7001', 5).clearedUnknownOutcome, false,
     'turn advancement alone cannot clear an ambiguous outcome');
+  const staleTurnReconciliation = ledger.reconcileFreshState('7001', 5, staleReconciliationEvidence);
+  assert.equal(staleTurnReconciliation.reconciliationBlocked, true,
+    'a contiguous cursor receipt from the prior turn cannot be relabeled as fresh advanced-turn evidence');
+  assert.equal(staleTurnReconciliation.unknownOutcomeTurnNo, 4,
+    'stale-turn evidence must retain the original ambiguous outcome');
   assert.equal(ledger.reconcileFreshState('7001', 5, {
     ...completeReconciliationEvidence, matchId: '7002'
   }).clearedUnknownOutcome, false, 'cross-match cursor evidence cannot clear an ambiguous outcome');
@@ -1069,7 +1208,7 @@ async function main() {
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
   const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
+    battlePayload({ match: { match_id: 7001, turn_no: 6, ended: false }, last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 6).reconciliationBlocked, true);
   assert.equal(ledger.reconcileFreshState('7001', 6, rejectedEvidence).rejectedTurnNo, null);
@@ -1078,7 +1217,7 @@ async function main() {
   ledger.markAccepted('7001', 6, 14);
   assert.equal(ledger.blockStatus('7001', 6), 'already_accepted_this_turn');
   const acceptedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
+    battlePayload({ match: { match_id: 7001, turn_no: 7, ended: false }, last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 7, acceptedEvidence).acceptedTurnNo, null);
   assert.equal(ledger.blockStatus('7001', 7), null);
