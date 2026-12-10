@@ -126,6 +126,9 @@ assert.equal(unknownFeatures.actor_tokens_known, 0, 'missing tokens must remain 
 assert.equal(unknownFeatures.actor_resource_known, 0, 'missing resource must remain unknown');
 assert.equal(unknownFeatures.candidate_cost_known, 0, 'missing cost must remain unknown');
 assert.equal(unknownFeatures.candidate_resource_cost_known, 0, 'missing resource cost must remain unknown');
+assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain unknown');
+assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
+assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
 
 assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-line option/,
   'the training runner must not expose an option to inspect or materialize a later partition');
