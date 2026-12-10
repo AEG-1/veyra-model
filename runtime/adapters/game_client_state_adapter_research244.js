@@ -764,7 +764,7 @@ function buildGameClientNativeEngineInputResearch244({
 
       const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
         rawField,
-        rawField === 'tokens' || rawField === 'tokens_max'
+        rawField === 'hp' || rawField === 'tokens' || rawField === 'tokens_max'
           ? sourceFieldState(rawRow, rawField)
           : !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
             : rawRow[rawField] === undefined ? 'undefined'
