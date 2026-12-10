@@ -1070,10 +1070,21 @@ function runPreparedCell(api, cell, options) {
       actionOracle.generation = {
         metadata: generated.metadata,
         blocked: generated.blocked.map(row => ({
-          scenarioId: row.scenarioId,
-          initialStateCluster: row.initialStateCluster,
+          scenarioId: row.scenarioId ?? null,
+          initialStateCluster: row.initialStateCluster ?? null,
+          stateHash: row.stateHash ?? null,
           code: safeCode(row, 'ACTION_ORACLE_BLOCKED'),
-          message: String(row.message || '').slice(0, 400)
+          message: String(row.message || '').slice(0, 400),
+          terminalUtilityAudit: row.terminalUtilityAudit ? {
+            expectedComparisonCount: row.terminalUtilityAudit.expectedComparisonCount,
+            comparisonsAttempted: row.terminalUtilityAudit.comparisonsAttempted,
+            matchedCount: row.terminalUtilityAudit.matchedCount,
+            rejectedCount: row.terminalUtilityAudit.rejectedCount,
+            unresolvedCount: row.terminalUtilityAudit.unresolvedCount,
+            disposition: row.terminalUtilityAudit.disposition,
+            primaryEvaluator: row.terminalUtilityAudit.primaryEvaluator?.id ?? null,
+            independentEvaluator: row.terminalUtilityAudit.independentEvaluator?.id ?? null
+          } : null
         })),
         terminalUtilityRunAudit: generated.terminalUtilityRunAudit
       };
