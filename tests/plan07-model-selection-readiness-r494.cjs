@@ -1,0 +1,22 @@
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const Audit = require('../scripts/audit_plan07_model_selection_readiness_r494.js');
+const report = Audit.auditRepository(path.resolve(__dirname, '..'));
+assert.equal(report.schema, 'veyra.plan07.model_selection_readiness_audit.r494.v1');
+assert.equal(report.disposition, 'NOT_READY');
+assert.equal(report.evidenceType, 'repository_source_structure_only');
+assert.equal(report.selectionPartitionRead, false);
+assert.equal(report.selectionRootsGenerated, false);
+assert.equal(report.trainingRunExecuted, false);
+assert.equal(report.candidateGenerationExecuted, false);
+assert.equal(report.actionValueFitCallsPerCell, 1);
+assert.equal(report.wprFitCallSitesInsidePolicyLoop, 1);
+assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, false);
+assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
+for (const blocker of [
+  'ONE_ACTION_MODEL_FIT_PER_CELL', 'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
+  'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE',
+  'NO_WPR_VARIANT_SET_PER_POLICY'
+]) assert.ok(report.blockers.includes(blocker), `expected blocker ${blocker}`);
+console.log('PASS Stage D #494 source-only readiness audit; selection partition untouched.');
