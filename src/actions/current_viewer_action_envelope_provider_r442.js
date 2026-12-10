@@ -20,7 +20,8 @@ const REVIVE_EVIDENCE = Object.freeze({
   expiryClock: 'captured Revive shield contract: one full turn, expiring on the recipient owner turn'
 });
 
-const { unresolved, hasTokenGainRule } = __require("src/actions/current_viewer_action_envelope_shared_r445.js");
+const { unresolved, hasTokenGainRule, exactNumericTokenLedgerSourceIssues } =
+  __require("src/actions/current_viewer_action_envelope_shared_r445.js");
 
 function createCurrentViewerActionEnvelopeProviderR442() {
   return function currentViewerActionEnvelopeProviderR442({ actor, skill, context = {} } = {}) {
