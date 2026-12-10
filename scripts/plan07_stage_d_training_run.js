@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const BUNDLE_PATH = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
@@ -433,6 +434,85 @@ function isIndependentTrainingLockReviewer(login) {
     && !NON_INDEPENDENT_REVIEWER_LOGINS.has(login.toLowerCase());
 }
 
+function approvalCommentId(evidenceUrl) {
+  if (typeof evidenceUrl !== 'string') return null;
+  const match = /^https:\/\/github\\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\\d+)$/.exec(evidenceUrl);
+  if (!match) return null;
+  const commentId = Number(match[1]);
+  return Number.isSafeInteger(commentId) && commentId > 0 ? commentId : null;
+}
+
+function approvalFieldValues(body, fieldName) {
+  if (typeof body !== 'string') return [];
+  const values = [];
+  for (const line of body.split(/\\r?\\n/)) {
+    const match = /^\\s*([A-Z][A-Z0-9_]*)\\s*:\\s*(.*?)\\s*$/.exec(line);
+    if (match && match[1] === fieldName) values.push(match[2]);
+  }
+  return values;
+}
+
+/** Validate the actual immutable GitHub issue-comment evidence, not lock self-assertions. */
+function validateTrainingApprovalComment(approval, expected, comment) {
+  const reject = message => fail(message, 'STAGE_D_LOCK_APPROVAL_UNVERIFIED');
+  const id = approvalCommentId(approval?.evidenceUrl);
+  if (!id || comment?.id !== id
+      || comment?.html_url !== approval.evidenceUrl
+      || comment?.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488') {
+    reject('Gate 0 evidence URL does not resolve to the claimed comment on issue #488');
+  }
+  const author = comment?.user?.login;
+  if (typeof author !== 'string'
+      || author.toLowerCase() !== String(approval?.reviewerLogin || '').toLowerCase()
+      || !isIndependentTrainingLockReviewer(author)) {
+    reject('Gate 0 approval comment author is not the claimed independent reviewer');
+  }
+  if (typeof comment.created_at !== 'string'
+      || !Number.isFinite(Date.parse(comment.created_at))
+      || comment.updated_at !== comment.created_at
+      || approval.approvedAt !== comment.created_at) {
+    reject('Gate 0 approval timestamp does not match the unedited GitHub comment timestamp');
+  }
+  const requiredFields = {
+    DECISION: 'APPROVED',
+    SCOPE: 'training_only_development',
+    IDENTITY_SHA256: expected.identitySha256,
+    PROTOCOL_SHA256: expected.protocolIdentity?.stageDProtocolSha256
+  };
+  for (const [field, expectedValue] of Object.entries(requiredFields)) {
+    const values = approvalFieldValues(comment.body, field);
+    if (values.length !== 1 || values[0] !== expectedValue) {
+      reject('Gate 0 approval comment is missing one exact ' + field + ' field');
+    }
+  }
+  return true;
+}
+
+function fetchTrainingApprovalComment(evidenceUrl) {
+  const id = approvalCommentId(evidenceUrl);
+  if (!id) fail('Gate 0 approval evidence URL is invalid', 'STAGE_D_LOCK_APPROVAL_UNVERIFIED');
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (typeof token !== 'string' || token.length === 0) {
+    fail('GitHub read token is required to verify the #488 approval comment', 'STAGE_D_LOCK_APPROVAL_UNVERIFIED');
+  }
+  let response;
+  try {
+    response = execFileSync('gh', ['api', 'repos/AEG-1/veyra-model/issues/comments/' + id], {
+      encoding: 'utf8',
+      timeout: 15000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GH_TOKEN: token, GH_PROMPT_DISABLED: '1' }
+    });
+  } catch {
+    fail('GitHub could not verify the referenced #488 approval comment', 'STAGE_D_LOCK_APPROVAL_UNVERIFIED');
+  }
+  try {
+    return JSON.parse(response);
+  } catch {
+    fail('GitHub returned an invalid #488 approval-comment response', 'STAGE_D_LOCK_APPROVAL_UNVERIFIED');
+  }
+}
+
 function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
   if (!fs.existsSync(lockPath)) {
     fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
@@ -462,7 +542,9 @@ function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_
     fail('training-run lock lacks independent #488 approval bound to this exact protocol and identity',
       'STAGE_D_LOCK_APPROVAL_MISSING');
   }
-  const normalizedLock = { ...lock };
+  const approvalComment = fetchTrainingApprovalComment(approval.evidenceUrl);
+  validateTrainingApprovalComment(approval, expected, approvalComment);
+    const normalizedLock = { ...lock };
   for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
   const normalizedExpected = { ...expected };
   for (const key of ['status', 'executionAuthorized', 'lockSha256']) delete normalizedExpected[key];
