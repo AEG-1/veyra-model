@@ -920,8 +920,13 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
           if (recipientTargetByKey) {
             const target = recipientTargetByKey.get(candidate.targetKey);
             if (!target || target.hpSourceState !== 'number_zero'
-                || target.aliveSourceState !== 'boolean_false') {
-              fail('Revive candidate target is not bound to a typed dead recipient in the complete same-response set: '
+                || target.aliveSourceState !== 'boolean_false'
+                || candidate.descriptorBindingSha256 !== recipientCoverage.descriptorBindingSha256
+                || candidate.responseIdentitySha256 !== recipientCoverage.responseIdentitySha256
+                || candidate.turnIdentitySha256 !== recipientCoverage.turnIdentitySha256
+                || candidate.actorIdentitySha256 !== recipientCoverage.actorIdentitySha256
+                || candidate.recipientSetSha256 !== recipientCoverage.recipientSetSha256) {
+              fail('Revive candidate must bind the dead target to the same actor/turn/response and complete recipient set: '
                 + candidate.targetKey, 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
             }
           }
