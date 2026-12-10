@@ -380,7 +380,7 @@ The report emits only aggregate counts and fixed JSON type/presence categories. 
 | `ready_owner_turn` | 21,870 | other-kind / other-kind | undetermined | absent | 6,370 | 7,598 / 7,972 |
 | `shield_duration_full_turns` | 869 | revive / revive | undetermined | nonempty object | 417 | 539 / 554 |
 
-The two key count columns are distinct cardinalities within a match, not row counts or authenticated participant identities. The actor/target relation is classified only where the row carries recognized `ally`/`enemy` side strings; “undetermined” must not be read as same-side or opposing-side evidence.
+The two key count columns are distinct cardinalities across the corpus, with keys counted within their match, not row counts or authenticated participant identities. The actor/target relation is classified only where the row carries recognized `ally`/`enemy` side strings; “undetermined” must not be read as same-side or opposing-side evidence.
 
 **What the same-row pairs establish**
 
