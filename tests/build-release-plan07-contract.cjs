@@ -166,57 +166,36 @@ function verifiedAlternativeCapture(overrides = {}) {
 // observation in issue #329. It contains no response values, identifiers,
 // page source or request/session material.
 function manualLoggedInDevToolsObservation() {
+  return JSON.parse(fs.readFileSync(path.join(
+    repositoryRoot, 'docs/evidence/current-client/manual-devtools-2026-12-08.json'
+  ), 'utf8'));
+}
+
+function verifiedManualDevToolsAlternative(approvalReference = 'https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7777777777') {
+  const sourceIdentity = {
+    reference: 'https://github.com/AEG-1/veyra-model/blob/main/docs/evidence/current-client/manual-devtools-2026-12-08.json',
+    path: 'docs/evidence/current-client/manual-devtools-2026-12-08.json',
+    version: '2026-12-08T18:37:41.284Z',
+    sha256: '5092060c26ed362aba617894bd3528b1aba3aebcd83c28d5b6b5e3b547b5fc0a'
+  };
+  const evidence = {
+    ...manualLoggedInDevToolsObservation(),
+    sourceReference: sourceIdentity.reference,
+    sourceVersion: sourceIdentity.version,
+    sourceSha256: sourceIdentity.sha256
+  };
   return {
-    schema: 'veyra.phase1.devtools_sanitized_capture.v1',
-    generatedAt: '2026-12-08T18:37:41.284Z',
-    origin: 'https://demonicscans.org',
-    authorizationScope: 'manual_logged_in_browser_devtools_get_only',
-    matchContextFoundInMemory: true,
-    pages: [
-      { kind: 'pvp_lobby', reached: true, httpStatus: 200, httpSuccess: true,
-        finalPageKind: 'pvp_lobby', redirectedToSignIn: false },
-      { kind: 'battle_page', reached: true, httpStatus: 200, httpSuccess: true,
-        finalPageKind: 'battle_page', redirectedToSignIn: false }
-    ],
-    inlineScriptSignals: {
-      pvp_lobby: {
-        stateEndpoint: false, actionEndpoint: false, logCursor: false,
-        turnUserIdentity: false, partyLeaderFlag: false, teamControlPermission: false,
-        currentActorSkills: false, costDescriptor: true, webSocketApi: false,
-        webTransportApi: false, webRtcApi: false, eventSourceApi: false, sendBeaconApi: false
+    status: 'verified_alternative',
+    alternativeSource: {
+      ownerApproval: {
+        approved: true,
+        approverLogin: 'AEG-1',
+        approvalReference,
+        approvedAt: '2026-12-10T04:00:00.000Z'
       },
-      battle_page: {
-        stateEndpoint: true, actionEndpoint: true, logCursor: true,
-        turnUserIdentity: true, partyLeaderFlag: false, teamControlPermission: true,
-        currentActorSkills: true, costDescriptor: true, webSocketApi: false,
-        webTransportApi: false, webRtcApi: false, eventSourceApi: false, sendBeaconApi: false
-      }
-    },
-    scripts: [{
-      index: 1, contentType: 'javascript', bytes: 2819,
-      sha256: '2549ee5fc8e3143025cd77fd042efc02b5e5ffd3f5d62007114dad175b5ab9d1',
-      signals: {
-        stateEndpoint: false, actionEndpoint: false, logCursor: false,
-        turnUserIdentity: false, partyLeaderFlag: false, teamControlPermission: false,
-        currentActorSkills: false, costDescriptor: false, webSocketApi: false,
-        webTransportApi: false, webRtcApi: false, eventSourceApi: false, sendBeaconApi: false
-      }
-    }],
-    stateResponses: [{
-      method: 'GET', status: 200, contentType: 'json', parseableJson: true,
-      shape: [
-        '$.me.user_id:number', '$.me.alive:boolean', '$.me.skills:array',
-        '$.me.skills[].id:string', '$.me.skills[].name:string',
-        '$.me.skills[].type:string', '$.me.skills[].cost:number',
-        '$.me.skills[].cost:class=explicit_zero', '$.me.skills[].cost:class=nonzero_number',
-        '$.me.skills[].target:string', '$.me.skills[].resource_cost:number',
-        '$.me.skills[].resource_cost:class=explicit_zero',
-        '$.me.skills[].resource_cost:class=nonzero_number',
-        '$.turn.user_id:number', '$.turn.side:string',
-        '$.teams.*.*.*.effects:array', '$.new_logs:array'
-      ]
-    }],
-    retainedData: { ...retainedDataFalse }
+      sourceIdentity,
+      evidence
+    }
   };
 }
 
@@ -231,11 +210,14 @@ const actualCodes = actualBlockers.map(row => row.code);
 for (const expected of [
   'plan07AcceptanceIncomplete',
   'ownerActivationAuthorizationMissing',
-  'productionSubmissionDisabled',
-  'currentClientSourceBlocked'
+  'productionSubmissionDisabled'
 ]) {
   assert.ok(actualCodes.includes(expected), `current Plan 07 state must report ${expected}`);
 }
+assert.equal(actualCodes.includes('currentClientSourceBlocked'), false,
+  'the exact owner-approved manual receipt now satisfies the current-client source evidence requirement');
+assert.equal(actualCodes.includes('currentClientSourceUnverified'), false,
+  'the exact owner-approved manual receipt must not remain an unverified source blocker');
 
 // Source/bootstrap blockers must track real maintained paths, not a frozen
 // snapshot: the parallel shadow-only bootstrap can land independently.
@@ -273,6 +255,12 @@ assert.match(output.join(''), /No release artifact was written/);
 // entry/assembler paths, not the stale qualification file.
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-plan07-release-'));
 try {
+  const manualReceiptPath = 'docs/evidence/current-client/manual-devtools-2026-12-08.json';
+  fs.mkdirSync(path.dirname(path.join(tempRoot, manualReceiptPath)), { recursive: true });
+  fs.copyFileSync(
+    path.join(repositoryRoot, manualReceiptPath),
+    path.join(tempRoot, manualReceiptPath)
+  );
   fs.mkdirSync(path.join(tempRoot, 'work'), { recursive: true });
   fs.mkdirSync(path.join(tempRoot, 'qualification'), { recursive: true });
   fs.writeFileSync(path.join(tempRoot, 'qualification/production-release.json'), JSON.stringify({
@@ -493,24 +481,40 @@ try {
     ...readyShape, currentClientCapture: approvedAlternative
   }, { root: tempRoot }), []);
 
-  // The owner-supplied logged-in DevTools observation is supplemental
-  // current-page shape evidence only. It is deliberately GET-only and lacks
-  // the validated sign-in/pre-auth/security/approval/source-identity proof
-  // required for an equivalent capture source.
+  // The owner-approved manual GET-only receipt is accepted only for the
+  // bounded page/script/state-shape evidence it actually records. It remains
+  // explicitly non-equivalent to authenticated POST/CSRF/server-acceptance proof.
   const manualDevToolsObservation = manualLoggedInDevToolsObservation();
   assert.equal(hasEquivalentReadOnlyCaptureEvidence(manualDevToolsObservation), false,
-    'manual GET-only shape evidence is not equivalent to the approved authenticated capture');
+    'manual GET-only shape evidence is not equivalent to the live authenticated capture');
   assert.equal(Object.hasOwn(manualDevToolsObservation, 'authentication'), false);
   assert.equal(Object.hasOwn(manualDevToolsObservation, 'preAuthLobbyProbe'), false);
   assert.equal(Object.hasOwn(manualDevToolsObservation, 'securitySummary'), false);
-  const manualCaptureAlternative = {
-    status: 'verified_alternative',
-    alternativeSource: { evidence: manualDevToolsObservation }
-  };
-  assert.equal(isApprovedAlternativeCaptureSource(manualCaptureAlternative), false,
-    'a manual GET-only observation cannot become an approved alternative by status label');
-  expectCaptureBlocked({ ...readyShape, currentClientCapture: manualCaptureAlternative });
+  assert.equal(manualDevToolsObservation.stateResponses[0].method, 'GET');
+  assert.equal(manualDevToolsObservation.inlineScriptSignals.battle_page.actionEndpoint, true,
+    'static action endpoint signal is not an action request/response trace');
+  assert.equal(manualDevToolsObservation.inlineScriptSignals.battle_page.partyLeaderFlag, false,
+    'party-leader semantics remain unobserved');
 
+  const manualCaptureAlternative = verifiedManualDevToolsAlternative();
+  assert.equal(isApprovedAlternativeCaptureSource(manualCaptureAlternative, { root: tempRoot }), true,
+    'owner-approved, digest-bound manual receipt should satisfy the current-client source evidence branch');
+  assert.deepEqual(collectPlan07ReleaseBlockers({
+    ...readyShape, currentClientCapture: manualCaptureAlternative
+  }, { root: tempRoot }), [],
+  'the exact versioned owner-approved receipt clears only the current-client evidence blocker');
+
+  const invalidManualAlternatives = [
+    source => ({ ...source, sourceIdentity: { ...source.sourceIdentity, sha256: 'd'.repeat(64) } }),
+    source => ({ ...source, ownerApproval: { ...source.ownerApproval, approvalReference: 'https://github.com/AEG-1/veyra-model/pull/503' } }),
+    source => ({ ...source, evidence: { ...source.evidence, inlineScriptSignals: { ...source.evidence.inlineScriptSignals, battle_page: { ...source.evidence.inlineScriptSignals.battle_page, actionEndpoint: false } } } })
+  ];
+  for (const mutate of invalidManualAlternatives) {
+    const changed = verifiedManualDevToolsAlternative();
+    const invalid = { ...changed, alternativeSource: mutate(changed.alternativeSource) };
+    assert.equal(isApprovedAlternativeCaptureSource(invalid, { root: tempRoot }), false,
+      'manual alternative evidence must fail closed when provenance or required observed fields change');
+  }
 
   const invalidAlternativeMutations = [
     source => ({ ...source, ownerApproval: { ...source.ownerApproval, approved: false } }),
