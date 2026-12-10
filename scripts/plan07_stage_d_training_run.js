@@ -741,7 +741,11 @@ async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, rece
     ['Reviewed Legal Action Provider ID', binding.legalActionProvider.id],
     ['Reviewed Legal Action Provider Config SHA-256', binding.legalActionProvider.configSha256],
     ['Reviewed Provider Source Identity SHA-256', binding.legalActionProvider.sourceIdentitySha256],
-    ['Reviewed R557 Seed Manifest SHA-256', binding.r557.seedManifestSha256]
+    ['Reviewed R557 Seed Manifest SHA-256', binding.r557.seedManifestSha256],
+    ['Reviewed Class-skill Domain Inventory SHA-256', binding.classSkillDomainInventorySha256],
+    ['Reviewed Coverage Test Identity SHA-256', binding.coverageTestIdentitySha256],
+    ['Reviewed Cell Keys', binding.cellKeys.join(',')],
+    ['Reviewed Class-skill Domain Count', String(binding.classSkillDomains.length)]
   ];
   if (!comment || comment.id !== commentId
       || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/489'
@@ -1117,6 +1121,10 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
       || approval.reviewedLegalActionProviderConfigSha256 !== binding.legalActionProvider.configSha256
       || approval.reviewedProviderSourceIdentitySha256 !== binding.legalActionProvider.sourceIdentitySha256
       || approval.reviewedSeedManifestSha256 !== binding.r557.seedManifestSha256
+      || approval.reviewedClassSkillDomainInventorySha256 !== binding.classSkillDomainInventorySha256
+      || approval.reviewedCoverageTestIdentitySha256 !== binding.coverageTestIdentitySha256
+      || stable(approval.reviewedCellKeys) !== stable(binding.cellKeys)
+      || approval.reviewedClassSkillDomainCount !== binding.classSkillDomains.length
       || typeof approval.acceptedAt !== 'string' || !Number.isFinite(Date.parse(approval.acceptedAt))) {
     fail('candidate-coverage receipt lacks independent #489 acceptance bound to its exact digest and runner scope',
       'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_MISSING');
