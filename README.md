@@ -40,5 +40,6 @@ Character actions are limited to the authenticated account's own fresh turn. Tea
 - [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)
 - [Evidence and qualification](docs/EVIDENCE_AND_QUALIFICATION.md)
 - [Contributor rules](CONTRIBUTING.md)
+- [CI, test groups and reproducible builds](docs/CI_AND_TESTS.md)
 - [Engine and source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md)
 - [Current Engine manifest](work/CURRENT_ENGINE.json)
