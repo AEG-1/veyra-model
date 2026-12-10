@@ -79,15 +79,6 @@ assert.equal(complete.coverage.unresolvedNativeActions.length, 0);
 assert.equal(complete.actions.length, 1);
 assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
-const repeatedComplete = completeProvider(completeRoot.roster, 'ally-paladin', {
-  scenarioId: completeRoot.binding.scenarioId,
-  phase: 'counterfactual_root_preflight'
-});
-assert.deepEqual(
-  repeatedComplete.actions.map(action => action.actionId),
-  complete.actions.map(action => action.actionId),
-  'R550 action identities must be deterministic for the exact same root receipt and R514 signature'
-);
 assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
 assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
 assert.deepEqual(complete.coverage.excludedUnits.map(row => row.unitId), ['ally-paladin']);
@@ -276,6 +267,28 @@ const validAudit = offlineProvider.legalSiblingAuditFactory({
   mode: '1v1',
   offlineActorLoadoutManifests: completeRoot.manifests
 });
+const bridgeArgs = {
+  runtimeApi: api,
+  roster: completeRoot.roster,
+  actorId: 'ally-paladin',
+  mode: '1v1',
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  receipt: rawReceipt,
+  audit: validAudit,
+  offlineActorLoadoutManifests: completeRoot.manifests
+};
+const firstSameReceiptSet = createR173LegalActionSetFromR514(bridgeArgs);
+const secondSameReceiptSet = createR173LegalActionSetFromR514(bridgeArgs);
+assert.deepEqual(
+  secondSameReceiptSet.actions.map(action => action.actionId),
+  firstSameReceiptSet.actions.map(action => action.actionId),
+  'R550 action IDs must be deterministic for the exact same immutable R511 receipt and R514 signature'
+);
+assert.equal(new Set(firstSameReceiptSet.actions.map(action => action.actionId)).size,
+  firstSameReceiptSet.actions.length);
+
 assert.throws(() => createR173LegalActionSetFromR514({
   runtimeApi: api,
   roster: completeRoot.roster,
