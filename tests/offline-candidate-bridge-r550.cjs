@@ -171,6 +171,7 @@ function makeClericTeamRoot() {
         advancedResourceName: 'Grace',
         resource: 100,
         resourceMax: 100,
+        chaosMarks: 0,
         armorPenBuff: 0,
         critChance: 0,
         critMultiplier: 1,
