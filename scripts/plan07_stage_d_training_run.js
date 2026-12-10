@@ -241,12 +241,30 @@ function makePopulationContract(populationId, matchMode, policies) {
   return Stack.R419.validatePopulationDomain(contract);
 }
 const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
+const DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH = path.join(ROOT, 'data', 'plan07_stage_d_candidate_coverage_receipt_r489.json');
+const CANDIDATE_COVERAGE_SCHEMA = 'veyra.plan07.stage_d.candidate_coverage_receipt.r489.v1';
+const CANDIDATE_COVERAGE_SCOPE = 'r557_v3_training_only';
+const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
+  'src/entry/headless_automator_entry.js',
+  'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/core/turn_scheduler.js',
+  'data/skill_book.json',
+  'build/module-registry.json',
+  'dist/veyra-headless-runtime-r508.cjs'
+]);
+const CANDIDATE_COVERAGE_TEST_PATHS = Object.freeze([
+  'tests/offline-candidate-bridge-r550.cjs',
+  'tests/plan07-stage-d-training-runner-contract.cjs'
+]);
 const LOCKED_SOURCE_PATHS = Object.freeze([
   'PLAN.md',
   'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'scripts/plan07_stage_d_training_run.js',
   'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'tests/offline-candidate-bridge-r550.cjs',
   'tests/plan07-stage-d-one-cell-integration.cjs',
+  'tests/plan07-stage-d-training-runner-contract.cjs',
   'src/entry/headless_automator_entry.js',
   'src/strategy/strategic_counterfactual_runner_research173.js',
   'src/core/turn_scheduler.js',
@@ -551,6 +569,314 @@ async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DE
 }
 function StackDigest(api, value) {
   return trainingModules().Learning.digest(value);
+}
+
+function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
+  const expected = createTrainingRunLock(api);
+  const providerSources = Object.fromEntries(CANDIDATE_COVERAGE_SOURCE_PATHS.map(relativePath => [
+    relativePath,
+    expected.sourceSha256[relativePath]
+  ]));
+  const coverageTests = Object.fromEntries(CANDIDATE_COVERAGE_TEST_PATHS.map(relativePath => [
+    relativePath,
+    expected.sourceSha256[relativePath]
+  ]));
+  if (Object.values(providerSources).some(value => typeof value !== 'string')
+      || Object.values(coverageTests).some(value => typeof value !== 'string')) {
+    fail('candidate-coverage source and test identities are not fully bound by the Stage D lock',
+      'STAGE_D_CANDIDATE_COVERAGE_BINDING_INCOMPLETE');
+  }
+  const cellKeys = expected.cells.map(cell => cell.cellKey).sort();
+  return Object.freeze({
+    schema: 'veyra.plan07.stage_d.candidate_coverage_binding.r489.v1',
+    stageDLockIdentitySha256: expected.identitySha256,
+    stageDProtocolSha256: expected.protocolIdentity.stageDProtocolSha256,
+    r557: {
+      rootGeneratorId: expected.r557.rootGeneratorId,
+      rootGeneratorVersion: expected.r557.rootGeneratorVersion,
+      rootGeneratorConfigSha256: expected.r557.rootGeneratorConfigSha256,
+      seedManifestSha256: expected.r557.seedManifestSha256,
+      trainingSeedIdsSha256: digest(expected.r557.trainingSeedIds)
+    },
+    legalActionProvider: {
+      id: expected.providers.legalAction.id,
+      configSha256: expected.providers.legalAction.configSha256,
+      sourceIdentitySha256: digest(providerSources)
+    },
+    coverageTestIdentitySha256: digest(coverageTests),
+    sourceFiles: {
+      provider: providerSources,
+      independentTests: coverageTests
+    },
+    cellKeys
+  });
+}
+
+function candidateCoverageFieldValues(body, label) {
+  return String(body || '').split(/\r?\n/).flatMap(line => {
+    const normalized = line.trim().replace(/^[-*]\s*/, '');
+    const separator = normalized.indexOf(':');
+    if (separator < 0 || normalized.slice(0, separator).trim().toLowerCase() !== label.toLowerCase()) return [];
+    return [normalized.slice(separator + 1).trim()];
+  });
+}
+
+async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, receiptSha256, {
+  fetchImpl = globalThis.fetch,
+  githubToken = process.env.GITHUB_TOKEN
+} = {}) {
+  const urlMatch = typeof approval?.evidenceUrl === 'string'
+    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/489#issuecomment-(\d+)$/)
+    : null;
+  const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
+  if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
+      || typeof githubToken !== 'string' || !githubToken
+      || typeof fetchImpl !== 'function') {
+    fail('independent #489 coverage acceptance cannot be verified without an exact issue-comment ID and read-only GitHub token',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  let response;
+  let comment;
+  try {
+    response = await fetchImpl('https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + githubToken,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+    if (!response || response.ok !== true || typeof response.json !== 'function') {
+      fail('GitHub did not return the referenced #489 coverage acceptance comment',
+        'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+    }
+    comment = await response.json();
+  } catch (error) {
+    if (error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED') throw error;
+    fail('the referenced #489 coverage acceptance comment could not be read from GitHub',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  const uniqueFieldEquals = (label, expectedValue) => {
+    const values = candidateCoverageFieldValues(comment?.body, label);
+    return values.length === 1 && values[0] === expectedValue;
+  };
+  const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
+  const acceptedAt = typeof approval?.acceptedAt === 'string' ? Date.parse(approval.acceptedAt) : NaN;
+  const expectedFields = [
+    ['Decision', 'ACCEPTED'],
+    ['Scope', 'r557_v3_training_only_candidate_coverage'],
+    ['Receipt SHA-256', receiptSha256],
+    ['Reviewed Stage D Identity SHA-256', binding.stageDLockIdentitySha256],
+    ['Reviewed Stage D Protocol SHA-256', binding.stageDProtocolSha256],
+    ['Reviewed Legal Action Provider ID', binding.legalActionProvider.id],
+    ['Reviewed Legal Action Provider Config SHA-256', binding.legalActionProvider.configSha256],
+    ['Reviewed Provider Source Identity SHA-256', binding.legalActionProvider.sourceIdentitySha256],
+    ['Reviewed R557 Seed Manifest SHA-256', binding.r557.seedManifestSha256]
+  ];
+  if (!comment || comment.id !== commentId
+      || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/489'
+      || comment.html_url !== approval.evidenceUrl
+      || comment.user?.login !== approval.reviewerLogin
+      || !isIndependentTrainingLockReviewer(comment.user?.login)
+      || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
+      || !expectedFields.every(([label, value]) => uniqueFieldEquals(label, value))
+      || !Number.isFinite(createdAt) || !Number.isFinite(acceptedAt) || createdAt !== acceptedAt) {
+    fail('the referenced #489 comment does not prove independent acceptance of this exact bounded candidate-coverage receipt',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  return Object.freeze({
+    commentId,
+    reviewerLogin: comment.user.login,
+    acceptedAt: comment.created_at,
+    evidenceUrl: comment.html_url
+  });
+}
+
+function validateCandidateCoverageDomains(receipt, binding, expectedSkillNames) {
+  const expectedCells = binding.cellKeys;
+  if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedCells.length) {
+    fail('candidate-coverage receipt must disposition all six Stage D cells',
+      'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+  }
+  const byCell = new Map();
+  for (const cell of receipt.cells) {
+    if (!cell || typeof cell !== 'object' || Array.isArray(cell)
+        || typeof cell.cellKey !== 'string' || byCell.has(cell.cellKey)) {
+      fail('candidate-coverage receipt contains an invalid or duplicate cell disposition',
+        'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+    }
+    byCell.set(cell.cellKey, cell);
+  }
+  if (byCell.size !== expectedCells.length || expectedCells.some(key => !byCell.has(key))) {
+    fail('candidate-coverage receipt is missing or adds a Stage D population/mode cell',
+      'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+  }
+  const summary = [];
+  for (const cellKey of expectedCells) {
+    const cell = byCell.get(cellKey);
+    if (!Array.isArray(cell.domains) || cell.domains.length === 0
+        || cell.declaredDomainCount !== cell.domains.length) {
+      fail('every Stage D cell must declare a nonempty, fully counted candidate-domain inventory: ' + cellKey,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+    }
+    const domainIds = new Set();
+    const inventoryRows = [];
+    let completeCount = 0;
+    let excludedCount = 0;
+    for (const domain of cell.domains) {
+      if (!domain || typeof domain !== 'object' || Array.isArray(domain)
+          || typeof domain.domainId !== 'string' || !domain.domainId.trim()
+          || domainIds.has(domain.domainId)) {
+        fail('candidate-coverage domain IDs must be nonempty and unique within each cell: ' + cellKey,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+      domainIds.add(domain.domainId);
+      if (!Array.isArray(domain.skillNames) || domain.skillNames.length === 0) {
+        fail('candidate-coverage domain must declare its skill-name scope: ' + domain.domainId,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+      const skillNames = [...domain.skillNames];
+      if (skillNames.some(name => typeof name !== 'string' || !expectedSkillNames.has(name))
+          || new Set(skillNames).size !== skillNames.length) {
+        fail('candidate-coverage domain contains unknown or duplicate skill names: ' + domain.domainId,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+      inventoryRows.push({
+        domainId: domain.domainId,
+        skillNames: skillNames.sort()
+      });
+      const sourceEvidence = domain.evidence?.sourceContract;
+      const testEvidence = domain.evidence?.independentCoverageTest;
+      const validSourceEvidence = sourceEvidence && typeof sourceEvidence === 'object'
+        && Object.hasOwn(binding.sourceFiles.provider, sourceEvidence.sourcePath)
+        && sourceEvidence.sha256 === binding.sourceFiles.provider[sourceEvidence.sourcePath];
+      const validTestEvidence = testEvidence && typeof testEvidence === 'object'
+        && Object.hasOwn(binding.sourceFiles.independentTests, testEvidence.sourcePath)
+        && testEvidence.sha256 === binding.sourceFiles.independentTests[testEvidence.sourcePath];
+      if (!validSourceEvidence || !validTestEvidence) {
+        fail('every candidate domain must cite exact locked provider source and an independent locked coverage test: ' + domain.domainId,
+          'STAGE_D_CANDIDATE_COVERAGE_EVIDENCE_MISSING');
+      }
+      if (domain.disposition === 'supported_complete') {
+        if (domain.candidateCompleteness !== 'complete'
+            || !Number.isSafeInteger(domain.candidateCount) || domain.candidateCount <= 0
+            || typeof domain.candidateSetSha256 !== 'string'
+            || !/^[a-f0-9]{64}$/.test(domain.candidateSetSha256)
+            || domain.reasonCode != null || domain.reason != null) {
+          fail('supported candidate domain must prove a nonempty, digested complete candidate set: ' + domain.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+        }
+        completeCount += 1;
+      } else if (domain.disposition === 'excluded_incomplete'
+          || domain.disposition === 'excluded_unsupported') {
+        if (!['incomplete', 'unknown'].includes(domain.candidateCompleteness)
+            || (domain.candidateCount != null && (!Number.isSafeInteger(domain.candidateCount) || domain.candidateCount < 0))
+            || (domain.candidateSetSha256 != null && !/^[a-f0-9]{64}$/.test(domain.candidateSetSha256))
+            || typeof domain.reasonCode !== 'string' || !domain.reasonCode.trim()
+            || typeof domain.reason !== 'string' || !domain.reason.trim()) {
+          fail('excluded candidate domain must remain explicitly incomplete/unknown with a reason: ' + domain.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+        }
+        excludedCount += 1;
+      } else {
+        fail('candidate domain disposition must be supported_complete, excluded_incomplete or excluded_unsupported: ' + domain.domainId,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+    }
+    const inventoryDigest = digest(inventoryRows.sort((a, b) => a.domainId.localeCompare(b.domainId)));
+    if (cell.domainInventorySha256 !== inventoryDigest) {
+      fail('candidate-coverage domain inventory digest mismatch: ' + cellKey,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DIGEST_MISMATCH');
+    }
+    if (completeCount === 0) {
+      fail('each Stage D cell must contain at least one supported_complete candidate domain: ' + cellKey,
+        'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CELL');
+    }
+    const expectedDisposition = completeCount === cell.domains.length
+      ? 'all_declared_domains_supported_complete'
+      : 'complete_with_explicit_exclusions';
+    if (cell.disposition !== expectedDisposition
+        || cell.supportedDomainCount !== completeCount
+        || cell.excludedDomainCount !== excludedCount) {
+      fail('candidate-coverage cell disposition does not match its complete and explicitly excluded domains: ' + cellKey,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+    }
+    summary.push({
+      cellKey,
+      disposition: expectedDisposition,
+      declaredDomainCount: cell.domains.length,
+      supportedDomainCount: completeCount,
+      excludedDomainCount: excludedCount
+    });
+  }
+  return summary;
+}
+
+async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
+  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, {
+    fetchImpl = globalThis.fetch,
+    githubToken = process.env.GITHUB_TOKEN
+  } = {}) {
+  if (!fs.existsSync(receiptPath)) {
+    fail('independently accepted #489 candidate-coverage receipt is missing: '
+      + path.relative(ROOT, receiptPath), 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING');
+  }
+  let receipt;
+  try {
+    receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  } catch {
+    fail('candidate-coverage receipt is not valid JSON',
+      'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_INVALID_JSON');
+  }
+  const binding = createCandidateCoverageBinding(api);
+  if (!receipt || receipt.schema !== CANDIDATE_COVERAGE_SCHEMA || receipt.version !== 1
+      || receipt.status !== 'accepted'
+      || receipt.scope !== CANDIDATE_COVERAGE_SCOPE
+      || receipt.coverageMode !== 'complete_declared_domain_inventory_with_explicit_exclusions'
+      || receipt.candidateCompletenessMode === 'known_subset_diagnostic'
+      || receipt.claim !== 'complete_for_all_declared_training_domains'
+      || stable(receipt.binding) !== stable(binding)) {
+    fail('candidate-coverage receipt is draft, diagnostic-only, or bound to a different Stage D/provider/source identity',
+      'STAGE_D_CANDIDATE_COVERAGE_BINDING_MISMATCH');
+  }
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const expectedSkillNames = new Set(Object.keys(skillBook.skills || {}));
+  const cellSummary = validateCandidateCoverageDomains(receipt, binding, expectedSkillNames);
+  const receiptPayload = { ...receipt };
+  delete receiptPayload.receiptSha256;
+  delete receiptPayload.approval;
+  const computedReceiptSha256 = digest(receiptPayload);
+  if (receipt.receiptSha256 !== computedReceiptSha256) {
+    fail('candidate-coverage receipt digest does not match its immutable contents',
+      'STAGE_D_CANDIDATE_COVERAGE_DIGEST_MISMATCH');
+  }
+  const approval = receipt.approval;
+  if (!approval || approval.issueNumber !== 489 || approval.decision !== 'ACCEPTED'
+      || approval.scope !== 'r557_v3_training_only_candidate_coverage'
+      || !isIndependentTrainingLockReviewer(approval.reviewerLogin)
+      || approval.reviewedReceiptSha256 !== receipt.receiptSha256
+      || approval.reviewedStageDIdentitySha256 !== binding.stageDLockIdentitySha256
+      || approval.reviewedStageDProtocolSha256 !== binding.stageDProtocolSha256
+      || approval.reviewedLegalActionProviderId !== binding.legalActionProvider.id
+      || approval.reviewedLegalActionProviderConfigSha256 !== binding.legalActionProvider.configSha256
+      || approval.reviewedProviderSourceIdentitySha256 !== binding.legalActionProvider.sourceIdentitySha256
+      || approval.reviewedSeedManifestSha256 !== binding.r557.seedManifestSha256
+      || typeof approval.acceptedAt !== 'string' || !Number.isFinite(Date.parse(approval.acceptedAt))) {
+    fail('candidate-coverage receipt lacks independent #489 acceptance bound to its exact digest and runner scope',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_MISSING');
+  }
+  const verifiedApproval = await verifyCandidateCoverageAcceptanceEvidence(
+    approval, binding, receipt.receiptSha256, { fetchImpl, githubToken }
+  );
+  return Object.freeze({
+    schema: receipt.schema,
+    scope: receipt.scope,
+    coverageMode: receipt.coverageMode,
+    receiptSha256: receipt.receiptSha256,
+    binding,
+    approval: verifiedApproval,
+    cells: cellSummary
+  });
 }
 
 function buildTrainingOnlyRootBundle(populationContracts) {
@@ -1002,8 +1328,10 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
   };
 }
 /** Production preparation is always behind the independently approved #488 lock. */
-async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
+  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
   await validateTrainingRunLock(api, lockPath);
+  await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
   return prepareTrainingRunInputsInternal(api);
 }
 
@@ -1253,11 +1581,13 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, checkLock: false };
+  const options = { output: null, writeLock: null, checkLock: false, checkEntryGates: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--check-lock') {
       options.checkLock = true;
+    } else if (arg === '--check-entry-gates') {
+      options.checkEntryGates = true;
     } else if (arg === '--write-lock') {
       options.writeLock = argv[++index];
       if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
@@ -1274,6 +1604,10 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   // The frozen identity is checked before any R557 root or R273 match is created.
   // Execution budgets come only from the approved lock; CLI overrides are not accepted.
   const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
+  const candidateCoverage = await validateCandidateCoverageReceiptR489(
+    api, rawOptions.candidateCoverageReceiptPath || DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH,
+    rawOptions.candidateCoverageVerificationOptions || {}
+  );
   const options = {
     maxPlies: trainingLock.budgets.selfPlay.maxPlies,
     maxPairs: trainingLock.budgets.selfPlay.maxPairs,
@@ -1298,6 +1632,13 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     trainingLockSha256: trainingLock.lockSha256,
     trainingLockIdentitySha256: trainingLock.identitySha256,
     trainingLockApproval: structuredClone(trainingLock.approval),
+    candidateCoverage: {
+      receiptSha256: candidateCoverage.receiptSha256,
+      scope: candidateCoverage.scope,
+      coverageMode: candidateCoverage.coverageMode,
+      approval: structuredClone(candidateCoverage.approval),
+      cells: structuredClone(candidateCoverage.cells)
+    },
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
@@ -1351,6 +1692,19 @@ function LearningDigest(Stack, value) {
 }
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  if (options.checkEntryGates) {
+    const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
+    const coverage = await validateCandidateCoverageReceiptR489(require(BUNDLE_PATH));
+    process.stdout.write(JSON.stringify({
+      status: 'entry_gates_approved',
+      trainingLockSha256: lock.lockSha256,
+      trainingLockIdentitySha256: lock.identitySha256,
+      candidateCoverageReceiptSha256: coverage.receiptSha256,
+      candidateCoverageScope: coverage.scope,
+      candidateCoverageCells: coverage.cells
+    }, null, 2) + '\\n');
+    return 0;
+  }
   if (options.checkLock) {
     const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
     process.stdout.write(JSON.stringify({
@@ -1408,6 +1762,11 @@ module.exports = Object.freeze({
   isIndependentTrainingLockReviewer,
   verifyTrainingRunApprovalEvidence,
   validateTrainingRunLock,
+  createCandidateCoverageBinding,
+  candidateCoverageFieldValues,
+  validateCandidateCoverageDomains,
+  verifyCandidateCoverageAcceptanceEvidence,
+  validateCandidateCoverageReceiptR489,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
   runPreparedCell,
