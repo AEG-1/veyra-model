@@ -158,14 +158,20 @@ assert.equal(lowGlobal.result.damage.targetCrit.triggered, true);
 assert.ok(lowGlobal.result.damage.targetPostCrit > lowGlobal.result.damage.stages.preCritTarget,
   'the primary critical modifier increases the post-global primary damage above its pre-critical input');
 const lowSplash = splashEvents(lowGlobal.result);
-assert.equal(lowSplash.length, 7);
-const splashById = new Map(lowSplash.map(event => [String(event.targetId), event]));
+assert.equal(lowSplash.length, lowGlobal.secondary.length,
+  'one splash event is emitted for each living secondary enemy and no other roster row');
 const baseSplash = lowGlobal.result.damage.stages.afterSkill;
 assert.ok(baseSplash > 0);
 
-for (const unit of lowGlobal.secondary) {
-  const event = splashById.get(unit.id);
-  assert.ok(event, `living secondary enemy ${unit.id} receives one Astral splash event`);
+// applyDamage() returns source/tag/input/dealt but no targetId, matching the
+// existing Fireball splash event contract. The Engine traverses the eligible
+// secondary roster in order, so correlate each event with that exact ordered
+// fixture list and verify the recipient's resulting HP independently.
+for (let index = 0; index < lowGlobal.secondary.length; index += 1) {
+  const unit = lowGlobal.secondary[index];
+  const event = lowSplash[index];
+  assert.equal(event.source, SKILL);
+  assert.equal(event.tag, 'astral_splash');
   const expectsDebuff = [
     'secondary-poison',
     'secondary-bleed',
@@ -175,12 +181,14 @@ for (const unit of lowGlobal.secondary) {
   ].includes(unit.id);
   assert.equal(event.input, baseSplash * (expectsDebuff ? 1.5 : 1), unit.id);
   assert.ok(event.dealt > 0);
+  assert.equal(unit.hp, 100000000 - event.dealt, unit.id + ' receives exactly its corresponding splash event');
 }
-assert.equal(splashById.has(lowGlobal.primary.id), false, 'the primary target is not hit a second time');
-assert.equal(splashById.has(lowGlobal.attacker.id), false, 'the caster is not a splash target');
-assert.equal(splashById.has(lowGlobal.protector.id), false, 'allied characters are not splash targets');
-assert.equal(splashById.has(lowGlobal.deadSecondary.id), false, 'dead enemies are not splash targets');
-assert.equal(lowGlobal.deadSecondary.hp, 0);
+assert.equal(lowGlobal.primary.hp, 100000000 - lowGlobal.result.damage.target.dealt,
+  'the primary target receives only the primary critical hit');
+assert.equal(lowGlobal.attacker.hp, 100000000 - lowGlobal.result.damage.retaliation.dealt,
+  'the attacker receives only the exchange retaliation');
+assert.equal(lowGlobal.protector.hp, 100000000, 'an ally is not a splash target');
+assert.equal(lowGlobal.deadSecondary.hp, 0, 'a dead enemy is excluded');
 
 // 2. The special splash lane uses the pre-critical/pre-global skill stage.
 // Changing the global multiplier changes the primary hit but not secondary
