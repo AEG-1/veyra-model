@@ -762,8 +762,10 @@ async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, rece
   });
 }
 
-function validateCandidateCoverageDomains(receipt, binding, expectedSkillNames) {
+function validateCandidateCoverageDomains(receipt, binding, skillBook) {
   const expectedCells = binding.cellKeys;
+  const expectedDomains = binding.classSkillDomains;
+  const expectedById = new Map(expectedDomains.map(row => [row.domainId, row]));
   if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedCells.length) {
     fail('candidate-coverage receipt must disposition all six Stage D cells',
       'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
@@ -781,103 +783,283 @@ function validateCandidateCoverageDomains(receipt, binding, expectedSkillNames) 
     fail('candidate-coverage receipt is missing or adds a Stage D population/mode cell',
       'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
   }
+
   const summary = [];
   for (const cellKey of expectedCells) {
     const cell = byCell.get(cellKey);
-    if (!Array.isArray(cell.domains) || cell.domains.length === 0
-        || cell.declaredDomainCount !== cell.domains.length) {
-      fail('every Stage D cell must declare a nonempty, fully counted candidate-domain inventory: ' + cellKey,
+    if (!Array.isArray(cell.domains) || cell.domains.length !== expectedDomains.length
+        || cell.declaredDomainCount !== expectedDomains.length) {
+      fail('every cell must enumerate every canonical class::skill domain exactly once: ' + cellKey,
         'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
     }
-    const domainIds = new Set();
+    const seenDomainIds = new Set();
+    const seenClassSkillPairs = new Set();
+    const supportedSkillNamesByClass = Object.fromEntries(
+      Object.keys(skillBook.kits).map(className => [className, []])
+    );
+    const supportedDomains = [];
     const inventoryRows = [];
     let completeCount = 0;
     let excludedCount = 0;
+
     for (const domain of cell.domains) {
       if (!domain || typeof domain !== 'object' || Array.isArray(domain)
-          || typeof domain.domainId !== 'string' || !domain.domainId.trim()
-          || domainIds.has(domain.domainId)) {
-        fail('candidate-coverage domain IDs must be nonempty and unique within each cell: ' + cellKey,
+          || typeof domain.domainId !== 'string' || seenDomainIds.has(domain.domainId)) {
+        fail('candidate-coverage domain IDs must be unique within every cell: ' + cellKey,
           'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
       }
-      domainIds.add(domain.domainId);
-      if (!Array.isArray(domain.skillNames) || domain.skillNames.length === 0) {
-        fail('candidate-coverage domain must declare its skill-name scope: ' + domain.domainId,
-          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      const expected = expectedById.get(domain.domainId);
+      if (!expected || domain.className !== expected.className
+          || domain.skillName !== expected.skillName
+          || domain.skillId !== expected.skillId
+          || domain.skillDescriptorSha256 !== expected.skillDescriptorSha256
+          || domain.descriptorKind !== expected.descriptorKind
+          || domain.targetSemantics !== expected.targetSemantics) {
+        fail('candidate-coverage row does not match the exact canonical class-skill descriptor: '
+          + String(domain.domainId), 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_IDENTITY_MISMATCH');
       }
-      const skillNames = [...domain.skillNames];
-      if (skillNames.some(name => typeof name !== 'string' || !expectedSkillNames.has(name))
-          || new Set(skillNames).size !== skillNames.length) {
-        fail('candidate-coverage domain contains unknown or duplicate skill names: ' + domain.domainId,
-          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      const pairKey = domain.className + '::' + domain.skillName;
+      if (seenClassSkillPairs.has(pairKey)) {
+        fail('a canonical class-skill membership is duplicated under another domain identity: ' + pairKey,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DUPLICATE');
       }
-      inventoryRows.push({
-        domainId: domain.domainId,
-        skillNames: skillNames.sort()
-      });
+      seenDomainIds.add(domain.domainId);
+      seenClassSkillPairs.add(pairKey);
+      inventoryRows.push(expected);
+
       const sourceEvidence = domain.evidence?.sourceContract;
       const testEvidence = domain.evidence?.independentCoverageTest;
       const validSourceEvidence = sourceEvidence && typeof sourceEvidence === 'object'
         && Object.hasOwn(binding.sourceFiles.provider, sourceEvidence.sourcePath)
-        && sourceEvidence.sha256 === binding.sourceFiles.provider[sourceEvidence.sourcePath];
+        && sourceEvidence.sha256 === binding.sourceFiles.provider[sourceEvidence.sourcePath]
+        && sourceEvidence.domainId === expected.domainId
+        && sourceEvidence.className === expected.className
+        && sourceEvidence.skillName === expected.skillName
+        && typeof sourceEvidence.contractId === 'string' && sourceEvidence.contractId.trim()
+        && typeof sourceEvidence.sourceRef === 'string'
+        && sourceEvidence.sourceRef.startsWith(sourceEvidence.sourcePath + '#L');
       const validTestEvidence = testEvidence && typeof testEvidence === 'object'
         && Object.hasOwn(binding.sourceFiles.independentTests, testEvidence.sourcePath)
-        && testEvidence.sha256 === binding.sourceFiles.independentTests[testEvidence.sourcePath];
+        && testEvidence.sha256 === binding.sourceFiles.independentTests[testEvidence.sourcePath]
+        && testEvidence.domainId === expected.domainId
+        && testEvidence.className === expected.className
+        && testEvidence.skillName === expected.skillName
+        && typeof testEvidence.testId === 'string' && testEvidence.testId.trim()
+        && typeof testEvidence.testRef === 'string'
+        && testEvidence.testRef.startsWith(testEvidence.sourcePath + '#L')
+        && testEvidence.sourcePath !== sourceEvidence?.sourcePath;
       if (!validSourceEvidence || !validTestEvidence) {
-        fail('every candidate domain must cite exact locked provider source and an independent locked coverage test: ' + domain.domainId,
-          'STAGE_D_CANDIDATE_COVERAGE_EVIDENCE_MISSING');
+        fail('every domain must bind exact locked source and independent test evidence to its class-skill identity: '
+          + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_EVIDENCE_MISSING');
       }
+
+      const mandatoryExcluded =
+        expected.skillName === 'Aegis Intervention'
+          ? { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' }
+          : expected.skillName === 'Heal'
+            ? { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' }
+            : expected.skillName === 'Sanctified Breach' || expected.descriptorKind === 'support'
+              ? { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' }
+              : null;
+      if (mandatoryExcluded
+          && (domain.disposition !== mandatoryExcluded.disposition
+            || domain.reasonCode !== mandatoryExcluded.reasonCode)) {
+        fail('this skill-specific source gap cannot be promoted by an action-kind alias: ' + expected.domainId,
+          'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED');
+      }
+
       if (domain.disposition === 'supported_complete') {
+        if (expected.targetSemantics === 'unsupported_aegis_target_rule'
+            || expected.targetSemantics === 'support_party_recipient_set_unverified'
+            || expected.targetSemantics === 'ally_alive_or_self_requires_event_time_pre_poison_multiplier'
+            || expected.targetSemantics === 'unsupported_native_target_semantics') {
+          fail('skill target semantics are not complete enough to admit this candidate domain: ' + expected.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED');
+        }
         if (domain.candidateCompleteness !== 'complete'
-            || !Number.isSafeInteger(domain.candidateCount) || domain.candidateCount <= 0
+            || !Array.isArray(domain.candidateSet) || domain.candidateSet.length === 0
+            || !Number.isSafeInteger(domain.candidateCount)
+            || domain.candidateCount !== domain.candidateSet.length
             || typeof domain.candidateSetSha256 !== 'string'
             || !/^[a-f0-9]{64}$/.test(domain.candidateSetSha256)
             || domain.reasonCode != null || domain.reason != null) {
-          fail('supported candidate domain must prove a nonempty, digested complete candidate set: ' + domain.domainId,
+          fail('supported candidate domain must include its actual nonempty candidate rows and digest: ' + expected.domainId,
             'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
         }
+        const candidateIds = new Set();
+        const candidateRows = [];
+        const recipientCoverage = expected.skillName === 'Revive'
+          ? validateReviveRecipientStateCoverage(domain, expected)
+          : null;
+        const recipientKeys = recipientCoverage
+          ? new Set(recipientCoverage.targets.map(target => target.targetKey)) : null;
+        for (const candidate of domain.candidateSet) {
+          if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)
+              || candidate.domainId !== expected.domainId
+              || candidate.className !== expected.className
+              || candidate.skillName !== expected.skillName
+              || candidate.skillId !== expected.skillId
+              || candidate.skillDescriptorSha256 !== expected.skillDescriptorSha256
+              || candidate.descriptorKind !== expected.descriptorKind
+              || typeof candidate.candidateId !== 'string' || !candidate.candidateId.trim()
+              || candidateIds.has(candidate.candidateId)
+              || typeof candidate.targetKey !== 'string' || !candidate.targetKey.trim()
+              || candidate.targetType !== expected.targetSemantics
+              || typeof candidate.decisionStateSha256 !== 'string'
+              || !/^[a-f0-9]{64}$/.test(candidate.decisionStateSha256)
+              || typeof candidate.sourceActionId !== 'string' || !candidate.sourceActionId.trim()
+              || typeof candidate.sourceReceiptSha256 !== 'string'
+              || !/^[a-f0-9]{64}$/.test(candidate.sourceReceiptSha256)) {
+            fail('candidate rows must bind unique, typed source actions to the exact canonical domain: '
+              + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_CANDIDATE_IDENTITY_MISMATCH');
+          }
+          if (recipientKeys && !recipientKeys.has(candidate.targetKey)) {
+            fail('Revive candidate target is outside the complete typed recipient-state set: ' + candidate.targetKey,
+              'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
+          }
+          candidateIds.add(candidate.candidateId);
+          candidateRows.push(candidate);
+        }
+        candidateRows.sort((a, b) => a.candidateId.localeCompare(b.candidateId));
+        if (digest(candidateRows) !== domain.candidateSetSha256) {
+          fail('actual candidate row digest does not match the declared complete set: ' + expected.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_CANDIDATE_DIGEST_MISMATCH');
+        }
+        supportedSkillNamesByClass[expected.className].push(expected.skillName);
+        supportedDomains.push({
+          domainId: expected.domainId,
+          skillId: expected.skillId,
+          className: expected.className,
+          skillName: expected.skillName,
+          skillDescriptorSha256: expected.skillDescriptorSha256,
+          descriptorKind: expected.descriptorKind,
+          targetSemantics: expected.targetSemantics,
+          candidateCount: candidateRows.length,
+          candidateSetSha256: domain.candidateSetSha256,
+          ...(recipientCoverage ? { recipientStateCoverage: recipientCoverage } : {})
+        });
         completeCount += 1;
       } else if (domain.disposition === 'excluded_incomplete'
           || domain.disposition === 'excluded_unsupported') {
         if (!['incomplete', 'unknown'].includes(domain.candidateCompleteness)
-            || (domain.candidateCount != null && (!Number.isSafeInteger(domain.candidateCount) || domain.candidateCount < 0))
-            || (domain.candidateSetSha256 != null && !/^[a-f0-9]{64}$/.test(domain.candidateSetSha256))
+            || domain.candidateSet != null
+            || domain.candidateCount != null
+            || domain.candidateSetSha256 != null
             || typeof domain.reasonCode !== 'string' || !domain.reasonCode.trim()
             || typeof domain.reason !== 'string' || !domain.reason.trim()) {
-          fail('excluded candidate domain must remain explicitly incomplete/unknown with a reason: ' + domain.domainId,
-            'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+          fail('excluded domain must remain explicitly incomplete/unknown and cannot carry candidate rows: '
+            + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
         }
         excludedCount += 1;
       } else {
-        fail('candidate domain disposition must be supported_complete, excluded_incomplete or excluded_unsupported: ' + domain.domainId,
-          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+        fail('candidate domain disposition must be supported_complete, excluded_incomplete or excluded_unsupported: '
+          + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
       }
     }
-    const inventoryDigest = digest(inventoryRows.sort((a, b) => a.domainId.localeCompare(b.domainId)));
-    if (cell.domainInventorySha256 !== inventoryDigest) {
-      fail('candidate-coverage domain inventory digest mismatch: ' + cellKey,
-        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DIGEST_MISMATCH');
-    }
-    const expectedDisposition = completeCount === cell.domains.length
-      ? 'all_declared_domains_supported_complete'
-      : completeCount > 0
-        ? 'complete_with_explicit_exclusions'
-        : 'all_declared_domains_explicitly_excluded';
-    if (cell.disposition !== expectedDisposition
-        || cell.supportedDomainCount !== completeCount
-        || cell.excludedDomainCount !== excludedCount) {
-      fail('candidate-coverage cell disposition does not match its complete and explicitly excluded domains: ' + cellKey,
+
+    if (seenDomainIds.size !== expectedDomains.length
+        || expectedDomains.some(row => !seenDomainIds.has(row.domainId))) {
+      fail('cell candidate-coverage inventory omits or adds one or more canonical class-skill memberships: ' + cellKey,
         'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
     }
+    if (completeCount === 0) {
+      fail('every Stage D cell must support at least one complete candidate domain; all-excluded cells are not complete: '
+        + cellKey, 'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED');
+    }
+    for (const [className, names] of Object.entries(supportedSkillNamesByClass)) {
+      names.sort();
+      if (names.length === 0) {
+        fail('every R557 class must retain at least one explicitly supported skill; no full-kit fallback is allowed: '
+          + className, 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
+      }
+    }
+    const expectedDisposition = completeCount === cell.domains.length
+      ? 'all_declared_domains_supported_complete' : 'complete_with_explicit_exclusions';
+    const inventoryDigest = digest(expectedDomains);
+    if (cell.domainInventorySha256 !== inventoryDigest
+        || cell.classSkillDomainInventorySha256 !== binding.classSkillDomainInventorySha256
+        || cell.disposition !== expectedDisposition
+        || cell.supportedDomainCount !== completeCount
+        || cell.excludedDomainCount !== excludedCount) {
+      fail('candidate-coverage cell summary/digest does not match the exact canonical class-skill inventory: '
+        + cellKey, 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DIGEST_MISMATCH');
+    }
+    supportedDomains.sort((a, b) => a.domainId.localeCompare(b.domainId));
     summary.push({
       cellKey,
       disposition: expectedDisposition,
       declaredDomainCount: cell.domains.length,
       supportedDomainCount: completeCount,
-      excludedDomainCount: excludedCount
+      excludedDomainCount: excludedCount,
+      supportedDomains,
+      supportedSkillNamesByClass
     });
   }
   return summary;
+}
+
+function validateReviveRecipientStateCoverage(domain, expected) {
+  const coverage = domain.recipientStateCoverage;
+  const invalid = () => fail('Revive requires the exact same-response, typed recipient-state set and descriptor bindings',
+    'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
+  if (!coverage || coverage.schema !== 'veyra.r489.revive_recipient_state_coverage.v1'
+      || coverage.completeness !== 'complete'
+      || coverage.descriptorBindingSha256 !== expected.skillDescriptorSha256
+      || typeof coverage.responseIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.responseIdentitySha256)
+      || typeof coverage.turnIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.turnIdentitySha256)
+      || typeof coverage.actorIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.actorIdentitySha256)
+      || !Array.isArray(coverage.targets) || coverage.targets.length === 0
+      || coverage.targetCount !== coverage.targets.length
+      || typeof coverage.recipientSetSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.recipientSetSha256)) {
+    invalid();
+  }
+  const targetKeys = new Set();
+  const targetRows = [];
+  for (const target of coverage.targets) {
+    if (!target || typeof target !== 'object' || Array.isArray(target)
+        || typeof target.targetKey !== 'string' || !target.targetKey.trim()
+        || targetKeys.has(target.targetKey)
+        || !['number_zero', 'number_positive'].includes(target.hpSourceState)
+        || !['boolean_true', 'boolean_false'].includes(target.aliveSourceState)
+        || target.maxHpSourceState !== 'number_positive'
+        || !['number_zero', 'number_positive'].includes(target.shieldSourceState)
+        || target.descriptorBindingSha256 !== expected.skillDescriptorSha256
+        || target.responseIdentitySha256 !== coverage.responseIdentitySha256
+        || target.turnIdentitySha256 !== coverage.turnIdentitySha256
+        || target.actorIdentitySha256 !== coverage.actorIdentitySha256
+        || typeof target.recipientBindingSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/.test(target.recipientBindingSha256)) {
+      invalid();
+    }
+    targetKeys.add(target.targetKey);
+    targetRows.push({
+      targetKey: target.targetKey,
+      hpSourceState: target.hpSourceState,
+      aliveSourceState: target.aliveSourceState,
+      maxHpSourceState: target.maxHpSourceState,
+      shieldSourceState: target.shieldSourceState,
+      descriptorBindingSha256: target.descriptorBindingSha256,
+      responseIdentitySha256: target.responseIdentitySha256,
+      turnIdentitySha256: target.turnIdentitySha256,
+      actorIdentitySha256: target.actorIdentitySha256,
+      recipientBindingSha256: target.recipientBindingSha256
+    });
+  }
+  targetRows.sort((a, b) => a.targetKey.localeCompare(b.targetKey));
+  if (digest(targetRows) !== coverage.recipientSetSha256
+      || coverage.targets.some(target => target.recipientBindingSha256 !== coverage.recipientSetSha256)) {
+    invalid();
+  }
+  return {
+    schema: coverage.schema,
+    targetCount: coverage.targetCount,
+    recipientSetSha256: coverage.recipientSetSha256,
+    responseIdentitySha256: coverage.responseIdentitySha256,
+    turnIdentitySha256: coverage.turnIdentitySha256,
+    actorIdentitySha256: coverage.actorIdentitySha256,
+    descriptorBindingSha256: coverage.descriptorBindingSha256,
+    targets: targetRows
+  };
 }
 
 async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
@@ -908,8 +1090,7 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
       'STAGE_D_CANDIDATE_COVERAGE_BINDING_MISMATCH');
   }
   const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
-  const expectedSkillNames = new Set(Object.keys(skillBook.skills || {}));
-  const cellSummary = validateCandidateCoverageDomains(receipt, binding, expectedSkillNames);
+  const cellSummary = validateCandidateCoverageDomains(receipt, binding, skillBook);
   const receiptPayload = { ...receipt };
   delete receiptPayload.receiptSha256;
   delete receiptPayload.approval;
