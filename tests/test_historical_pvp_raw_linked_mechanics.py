@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+from scripts.historical_pvp_corpus.summarize_raw_linked_mechanics import (
+    RawLinkedMechanicsError,
+    summarize_raw_linked_mechanics,
+)
+
+
+class RawLinkedMechanicsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.raw = [
+            {
+                "d": {
+                    "matchId": "private-match-a",
+                    "state": {
+                        "new_logs": [
+                            {
+                                "id": 101,
+                                "details": {
+                                    "kind": "passive",
+                                    "actor": {"key": "private-raw-actor", "side": "ally"},
+                                    "target": {"key": "private-raw-target", "side": "enemy"},
+                                    "skill": {"name": "Private Skill", "id": 987654321},
+                                    "formula": {
+                                        "power23_proc_bonus": 0.25,
+                                        "tick_damage_preview": 123456789,
+                                    },
+                                },
+                            },
+                            # Same candidate ID: this is another embedded occurrence,
+                            # not evidence of a second standalone event.
+                            {
+                                "id": 101,
+                                "details": {
+                                    "kind": "passive",
+                                    "actor": {"key": "private-raw-actor", "side": "ally"},
+                                    "target": {"key": "private-raw-target", "side": "enemy"},
+                                    "skill": {"name": "Private Skill", "id": 987654321},
+                                    "formula": {"tick_damage_preview": 987654321},
+                                },
+                            },
+                            {
+                                "id": 102,
+                                "details": {
+                                    "kind": "status",
+                                    "actor": {"key": "private-status-actor"},
+                                    "formula": {"raw_tick_damage": 8, "turns_left": 1},
+                                },
+                            },
+                            {
+                                "id": 103,
+                                "details": {
+                                    "kind": "attack",
+                                    "actor": {"key": "private-ambiguous-actor"},
+                                    "target": {"key": "private-ambiguous-target"},
+                                    "formula": {"free_token_proc": False},
+                                },
+                            },
+                            {
+                                "id": 104,
+                                "details": {
+                                    "kind": "attack",
+                                    "actor": {"key": "private-unmatched-actor"},
+                                    "target": {"key": "private-unmatched-target"},
+                                    "formula": {"target_poisoned_before_exchange": True},
+                                },
+                            },
+                            {
+                                "id": "105",
+                                "details": {
+                                    "kind": "attack",
+                                    "actor": {"key": "private-typed-actor"},
+                                    "formula": {"poisoner_instinct_chance": 0.5},
+                                },
+                            },
+                        ]
+                    },
+                }
+            },
+            {
+                "d": {
+                    "state": {
+                        "new_logs": [
+                            {
+                                "id": 106,
+                                "details": {
+                                    "kind": "heal",
+                                    "formula": {"poison_healing_reduction_active": 0.5},
+                                },
+                            },
+                            {"details": {"kind": "status", "formula": {"raw_tick_damage": 77}}},
+                        ]
+                    }
+                }
+            },
+        ]
+        self.logs = [
+            {
+                "d": {
+                    "matchId": "private-match-a",
+                    "logId": 101,
+                    "id": 9001,
+                    "kind": "passive",
+                    "details": {
+                        "kind": "passive",
+                        "actor": {"key": "private-log-actor", "side": "ally"},
+                        "target": {"key": "private-log-target", "side": "enemy"},
+                        "skill": {"name": "Private Log Skill", "id": 123456},
+                        "formula": {
+                            "power23_proc_bonus": 0.2,
+                        },
+                    },
+                }
+            },
+            {
+                "d": {
+                    "matchId": "private-match-a",
+                    "logId": 102,
+                    "id": 9002,
+                    "kind": "status",
+                    "details": {
+                        "kind": "status",
+                        "actor": {"key": "private-log-status-actor"},
+                        "formula": {"raw_tick_damage": 9},
+                    },
+                }
+            },
+            # A duplicate standalone log makes candidate 103 ambiguous and excluded.
+            {
+                "d": {
+                    "matchId": "private-match-a",
+                    "logId": 103,
+                    "kind": "attack",
+                    "details": {"kind": "attack", "formula": {"free_token_proc": True}},
+                }
+            },
+            {
+                "d": {
+                    "matchId": "private-match-a",
+                    "logId": 103,
+                    "kind": "attack",
+                    "details": {"kind": "attack", "formula": {"free_token_proc": True}},
+                }
+            },
+            # Numeric 105 must not match the raw string ID "105".
+            {
+                "d": {
+                    "matchId": "private-match-a",
+                    "logId": 105,
+                    "kind": "attack",
+                    "details": {"kind": "attack", "formula": {"poisoner_instinct_chance": 0.5}},
+                }
+            },
+        ]
+
+    def test_signal_specific_context_is_joined_only_for_unique_typed_same_match_pairs(self) -> None:
+        report = summarize_raw_linked_mechanics(
+            self.raw,
+            self.logs,
+            expected_raw_rows=2,
+            expected_log_rows=5,
+        )
+        denominator = report["denominators"]
+        self.assertEqual(denominator["raw_nested_event_items"], 8)
+        self.assertEqual(denominator["raw_nested_event_objects"], 8)
+        self.assertEqual(denominator["raw_nested_event_objects_with_valid_typed_same_match_candidate"], 6)
+        self.assertEqual(denominator["raw_nested_event_objects_without_valid_id"], 1)
+        self.assertEqual(denominator["raw_nested_event_objects_with_valid_id_but_without_valid_match_id"], 1)
+        self.assertEqual(denominator["distinct_typed_same_match_candidate_pairs"], 5)
+        self.assertEqual(denominator["candidate_pairs_by_join_outcome"], {
+            "no_log_row": 2,
+            "one_log_row": 2,
+            "ambiguous_multiple_log_rows": 1,
+        })
+        self.assertEqual(denominator["embedded_event_occurrences_by_join_outcome"], {
+            "no_log_row": 2,
+            "one_log_row": 3,
+            "ambiguous_multiple_log_rows": 1,
+        })
+        self.assertEqual(denominator["uniquely_linked_candidate_pairs"], 2)
+        self.assertEqual(denominator["uniquely_linked_embedded_event_occurrences"], 3)
+
+        power = report["signals"]["power23_proc_bonus"]
+        self.assertEqual(power["linked_candidate_pair_denominator"], 1)
+        self.assertEqual(power["linked_embedded_event_occurrences"], 3)
+        self.assertEqual(power["signal_presence_pattern_counts"], {
+            "both_present": 1,
+            "embedded_only": 0,
+            "standalone_only": 1,
+            "neither_present": 1,
+        })
+        self.assertEqual(power["embedded_signal_source_state_counts"]["number_positive"], 1)
+        self.assertEqual(power["embedded_signal_source_state_counts"]["missing"], 2)
+        self.assertEqual(
+            power["standalone_signal_source_state_counts_repeated_per_embedded_candidate_occurrence"]["number_positive"],
+            2,
+        )
+        self.assertEqual(sum(
+            row["embedded_event_occurrences"] for row in power["context_signatures"]
+        ), 2)
+        self.assertEqual(sum(
+            row["candidate_pair_signature_memberships"] for row in power["context_signatures"]
+        ), 2)
+        self.assertEqual(
+            power["context_signatures"][0]["embedded_actor_key_state"],
+            "nonempty_string",
+        )
+
+        tick = report["signals"]["raw_tick_damage"]
+        self.assertEqual(tick["signal_presence_pattern_counts"]["both_present"], 1)
+        tick_context = tick["context_signatures"][0]
+        self.assertEqual(tick_context["embedded_event_kind"], "status")
+        self.assertEqual(tick_context["embedded_target_shape"], "absent")
+        self.assertEqual(tick_context["embedded_target_key_state"], "parent_missing")
+
+        # Fields on ambiguous, missing and typed-ID-mismatched candidates never
+        # leak into linked signal counts.
+        self.assertEqual(report["signals"]["free_token_proc"]["linked_candidate_pair_denominator"], 0)
+        self.assertEqual(report["signals"]["target_poisoned_before_exchange"]["linked_candidate_pair_denominator"], 0)
+        self.assertEqual(report["signals"]["poisoner_instinct_chance"]["linked_candidate_pair_denominator"], 0)
+        self.assertFalse(report["scope"]["candidate_link_proves_event_identity"])
+        self.assertFalse(report["scope"]["candidate_link_proves_chronology_or_turn_order"])
+
+    def test_identifiers_skill_names_and_formula_values_are_never_emitted(self) -> None:
+        report = summarize_raw_linked_mechanics(
+            self.raw,
+            self.logs,
+            expected_raw_rows=2,
+            expected_log_rows=5,
+        )
+        emitted = json.dumps(report, sort_keys=True)
+        for forbidden in (
+            "private-match-a",
+            "private-raw-actor",
+            "private-raw-target",
+            "private-log-actor",
+            "Private Skill",
+            "Private Log Skill",
+            "987654321",
+            "123456789",
+            "9001",
+            "datetime",
+        ):
+            self.assertNotIn(forbidden, emitted)
+        self.assertFalse(report["scope"]["raw_values_emitted"])
+        self.assertFalse(report["scope"]["actor_target_keys_emitted"])
+        self.assertFalse(report["scope"]["skill_names_or_ids_emitted"])
+
+    def test_bad_expected_denominator_fails_closed(self) -> None:
+        with self.assertRaisesRegex(RawLinkedMechanicsError, "raw row denominator"):
+            summarize_raw_linked_mechanics(
+                self.raw,
+                self.logs,
+                expected_raw_rows=3,
+                expected_log_rows=5,
+            )
+
+    def test_context_signature_limit_fails_closed(self) -> None:
+        rows = [
+            {
+                "d": {
+                    "matchId": "m",
+                    "state": {
+                        "new_logs": [
+                            {"id": 1, "details": {"kind": "attack", "formula": {"raw_tick_damage": 1}}},
+                            {"id": 2, "details": {"kind": "status", "formula": {"raw_tick_damage": 2}}},
+                        ]
+                    },
+                }
+            }
+        ]
+        logs = [
+            {"d": {"matchId": "m", "logId": 1, "kind": "attack", "details": {
+                "kind": "attack", "formula": {"raw_tick_damage": 3}
+            }}},
+            {"d": {"matchId": "m", "logId": 2, "kind": "status", "details": {
+                "kind": "status", "formula": {"raw_tick_damage": 4}
+            }}},
+        ]
+        with self.assertRaisesRegex(RawLinkedMechanicsError, "signature"):
+            summarize_raw_linked_mechanics(
+                rows, logs, expected_raw_rows=1, expected_log_rows=2,
+                max_context_signatures_per_signal=1,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
