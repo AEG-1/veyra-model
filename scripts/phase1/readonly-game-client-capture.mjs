@@ -4,15 +4,18 @@
 /*
  * Plan 07 Phase 1 read-only capture.
  *
- * The only permitted write is one same-origin navigation POST to the sign-in
- * form. All other HTTP traffic must be GET/HEAD, same-origin, and free of
- * mutation path/query markers. WebSocket connections are blocked entirely.
+ * Authentication uses the browser's normal cookie jar and submits the complete
+ * same-origin POST form (including hidden CSRF/verification fields). The only
+ * credential-bearing write is that one sign-in POST. The site's Cloudflare
+ * challenge endpoints/resources are allowed to run in-browser; gameplay action
+ * endpoints and other application writes remain blocked. WebSockets remain
+ * blocked; ordinary workers and EventSource are available through routed HTTP.
  * Battle-page navigation is opt-in and defaults off.
  *
- * The report contains only allowlisted JSON property names/types, coarse cost
- * categories, static script hashes and boolean source indicators. It never
- * retains values, unknown property names, source excerpts, URLs, HTML, inline
- * scripts, cookies, headers, request bodies, raw responses, HAR or screenshots.
+ * The report retains useful same-origin game schema fields, game identifiers,
+ * displayed names, numeric/boolean state and bounded gameplay descriptions/logs.
+ * Passwords, email/account credentials, session/cookie values, CSRF values,
+ * URLs, raw HTML/JS, raw response bodies, HAR and screenshots are not retained.
  */
 
 import assert from 'node:assert/strict';
@@ -28,25 +31,18 @@ const PVP_PATH = '/pvp.php';
 const BATTLE_PATH = '/pvp_battle.php';
 const ACTION_PATH = '/pvp_battle_action.php';
 const STATE_PATH = '/pvp_battle_state.php';
-const READ_ENDPOINT_QUERY_KEYS = new Map([
-  [SIGN_IN_PATH, new Set()],
-  ['/login.php', new Set()],
-  ['/game_dash.php', new Set()],
-  [PVP_PATH, new Set(['id', 'match_id', 'ladder', 'mode', 'tab'])],
-  [BATTLE_PATH, new Set(['id', 'match_id', 'mode'])],
-  [STATE_PATH, new Set(['match_id', 'since_log_id', 'fresh'])]
-]);
-const STATIC_ASSET_QUERY_KEYS = new Set(['v', 'ver', 'version', 'hash']);
+const CLOUDFLARE_CHALLENGE_ORIGIN = 'https://challenges.cloudflare.com';
+const CLOUDFLARE_CHALLENGE_PATH_PREFIX = '/cdn-cgi/challenge-platform/';
+const CLOUDFLARE_CHALLENGE_RESOURCE_PREFIXES = ['/turnstile/', CLOUDFLARE_CHALLENGE_PATH_PREFIX];
 const IDENTITY_INPUT_SELECTOR = 'input[type="email"], input[name="email"], input[name="username"], input[type="text"]';
 const PASSWORD_INPUT_SELECTOR = 'input[type="password"]';
 const SUBMIT_CONTROL_SELECTOR = 'button[type="submit"], input[type="submit"]';
 const MAX_REDIRECT_HOPS = 5;
-const AUTH_STOP_DOCUMENT = '<!doctype html><html><head></head><body></body></html>';
-const STATIC_ASSET_PATH = /\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|woff2?|ttf|ico|map)$/i;
-const MUTATING_PATH = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
-const MUTATION_TERM = /(?:action|submit|attack|skill|auto.?play|queue|join|create|start|leave|cancel|toggle|challenge|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)/i;
+const MUTATING_PATH = /(?:^|\/)(?:submit|auto.?play|queue|join|create|start|leave|cancel|toggle|invite|purchase|buy|equip|upgrade|delete|claim|accept|decline|execute|perform)(?:\/|\.php(?:$|[?#])|$)/i;
+const MUTATING_QUERY_KEY = /^(?:action|operation|do|cmd|command|submit|execute|perform|start|leave|cancel|toggle|purchase|buy|equip|upgrade|delete|claim|accept|decline|join|invite|auto_?play|queue)$/i;
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024;
 const MAX_SCRIPT_ASSETS = 60;
+const MAX_JSON_RESPONSES = 80;
 const MAX_SHAPE_PATHS = 500;
 const MAX_ARRAY_ITEMS = 100;
 const MAX_SHAPE_NODES = 2000;
@@ -81,38 +77,38 @@ export function canonicalPath(input) {
   }
 }
 
-function hasMutationMarker(value) {
-  return MUTATION_TERM.test(String(value || '').replace(/\+/g, ' '));
+function isCloudflareChallengePath(pathname) {
+  return String(pathname || '').toLowerCase().startsWith(CLOUDFLARE_CHALLENGE_PATH_PREFIX);
+}
+
+function isCloudflareChallengeResource({ origin, pathname, method, resourceType, isMainFrameNavigation }) {
+  if (origin !== CLOUDFLARE_CHALLENGE_ORIGIN) return false;
+  if (!['GET', 'HEAD'].includes(String(method || '').toUpperCase())) return false;
+  if (isMainFrameNavigation === true) return false;
+  if (!['document', 'script', 'stylesheet', 'image', 'font', 'xhr', 'fetch', 'other'].includes(resourceType)) return false;
+  return CLOUDFLARE_CHALLENGE_RESOURCE_PREFIXES.some(prefix =>
+    String(pathname || '').toLowerCase().startsWith(prefix)
+  );
 }
 
 export function isBlockedMutationPath(pathname, searchParams = new URLSearchParams()) {
+  // Cloudflare's official challenge platform uses a same-origin /cdn-cgi/
+  // endpoint. It is verification traffic, not a gameplay action.
+  if (isCloudflareChallengePath(pathname)) return false;
+
   const params = searchParams instanceof URLSearchParams
     ? searchParams
     : new URLSearchParams(String(searchParams || '').replace(/^\?/, ''));
 
   for (const [key, value] of params.entries()) {
-    if (hasMutationMarker(key) || hasMutationMarker(value)) return true;
+    // Do not reject ordinary read queries just because a value contains a game
+    // verb (e.g. mode=join or skill=attack). Only operation-shaped parameters
+    // are treated as a mutation marker.
+    if (MUTATING_QUERY_KEY.test(key.toLowerCase())) return true;
   }
 
   if (pathname === ACTION_PATH) return true;
-
-  // Static assets are read-only, but their query strings are allowlisted too.
-  if (STATIC_ASSET_PATH.test(pathname)) {
-    for (const key of params.keys()) {
-      if (!STATIC_ASSET_QUERY_KEYS.has(key.toLowerCase())) return true;
-    }
-    return false;
-  }
-
-  if (MUTATING_PATH.test(pathname)) return true;
-
-  const allowedQueryKeys = READ_ENDPOINT_QUERY_KEYS.get(pathname);
-  if (!allowedQueryKeys) return true;
-
-  for (const key of params.keys()) {
-    if (!allowedQueryKeys.has(key.toLowerCase())) return true;
-  }
-  return false;
+  return MUTATING_PATH.test(pathname);
 }
 
 export function classifyRequestPolicy({
@@ -123,16 +119,44 @@ export function classifyRequestPolicy({
   authPostPath,
   authPostConsumed,
   isNavigationRequest,
+  isMainFrameNavigation = false,
+  resourceType = 'other',
   allowedOrigin = ORIGIN
 }) {
   const normalizedMethod = String(method || '').toUpperCase();
+
+  // Turnstile's public client assets and iframe are required for a legitimate
+  // browser challenge. Permit only GET/HEAD to Cloudflare's documented host
+  // and challenge paths; do not permit arbitrary third-party traffic.
+  if (isCloudflareChallengeResource({
+    origin, pathname, method: normalizedMethod, resourceType, isMainFrameNavigation
+  })) {
+    return { allow: true, consumeAuthPost: false, reason: 'cloudflare_challenge_resource' };
+  }
+
   if (origin !== allowedOrigin) return { allow: false, reason: 'cross_origin' };
+
+  // Cloudflare's same-origin challenge verification may use GET/POST/OPTIONS.
+  // It is narrowly limited to the challenge-platform namespace; game action
+  // routes are still denied below.
+  if (isCloudflareChallengePath(pathname)) {
+    if (['GET', 'HEAD', 'POST', 'OPTIONS'].includes(normalizedMethod)) {
+      return { allow: true, consumeAuthPost: false, reason: 'cloudflare_challenge_verification' };
+    }
+    return { allow: false, reason: 'challenge_method_not_allowed' };
+  }
+
   if (isBlockedMutationPath(pathname, searchParams)) {
     return { allow: false, reason: 'mutation_route_or_query' };
   }
+
+  // Allow ordinary same-origin reads across the maintained site instead of
+  // requiring a brittle endpoint/query-key inventory. Unknown writes remain
+  // denied; the explicit gameplay action endpoint is always blocked.
   if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
-    return { allow: true, consumeAuthPost: false, reason: 'read_only_method' };
+    return { allow: true, consumeAuthPost: false, reason: 'same_origin_read' };
   }
+
   if (
     normalizedMethod === 'POST' &&
     typeof authPostPath === 'string' &&
@@ -203,6 +227,15 @@ export async function inspectSignInFormStructure(page) {
     }[normalized] || (normalized === '' ? 'MISSING' : 'OTHER');
     inputTypeCategories[category] += 1;
   }
+  const csrfFieldNames = [];
+  const hiddenInputs = page.locator('input[type="hidden"][name]');
+  const hiddenInputCount = await hiddenInputs.count();
+  for (let index = 0; index < hiddenInputCount; index += 1) {
+    const name = await hiddenInputs.nth(index).getAttribute('name');
+    if (typeof name === 'string' && /csrf|token|nonce|verify|authenticity|challenge/i.test(name)) {
+      csrfFieldNames.push(name.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80));
+    }
+  }
   const genericElementCounts = {
     buttons: await page.locator('button').count(),
     links: await page.locator('a').count(),
@@ -270,6 +303,8 @@ export async function inspectSignInFormStructure(page) {
     perceptiblyVisibleForms,
     inputCount,
     inputTypeCategories,
+    csrfFieldNames: [...new Set(csrfFieldNames)].sort(),
+    csrfFieldCount: csrfFieldNames.length,
     genericElementCounts,
     formsWithPasswordInputs,
     perceptiblyVisiblePasswordForms,
@@ -797,6 +832,17 @@ export function validateWorkflowGate(workflowText) {
   };
 }
 
+export function classifyJsonEndpoint(pathname) {
+  const normalized = String(pathname || '').toLowerCase();
+  if (normalized === STATE_PATH) return 'battle_state';
+  if (/(?:battle|combat|fight)/.test(normalized)) return 'battle_related';
+  if (/(?:match|pvp|lobby)/.test(normalized)) return 'match_or_lobby';
+  if (/(?:player|roster|team|party|character|member)/.test(normalized)) return 'player_or_roster';
+  if (/(?:skill|action|ability|resource|inventory|item|effect)/.test(normalized)) return 'mechanics';
+  if (/(?:turn|game|state|status)/.test(normalized)) return 'game_state';
+  return 'other_same_origin_json';
+}
+
 function typeName(value) {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
@@ -805,7 +851,7 @@ function typeName(value) {
 
 function safeMediaType(headerValue) {
   const value = String(headerValue || '').split(';')[0].trim().toLowerCase();
-  if (value === 'application/json' || value.endsWith('+json')) return 'json';
+  if (value === 'application/json' || value === 'text/json' || value.endsWith('+json')) return 'json';
   if (value === 'application/javascript' || value === 'text/javascript' || value === 'application/ecmascript') return 'javascript';
   if (value === 'text/html' || value === 'application/xhtml+xml') return 'html';
   if (value === 'text/css') return 'css';
@@ -880,7 +926,12 @@ export function summarizeJsonShape(value) {
         }
         nodesVisited += 1;
         const child = current[rawKey];
-        const key = SAFE_SCHEMA_KEYS.has(rawKey) ? rawKey : '*';
+        const normalizedKey = normalizedFieldKey(rawKey);
+        const key = SENSITIVE_GAMEPLAY_KEY.test(normalizedKey)
+          ? '[redacted]'
+          : /^\d+$/.test(rawKey) || /^[0-9a-f-]{24,}$/i.test(rawKey)
+            ? '*'
+            : rawKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || '*';
         const childPath = currentPath ? currentPath + '.' + key : key;
         addPath(childPath + ':' + typeName(child));
         if (/(?:^|_)(?:cost|mana|energy|resource)(?:$|_)/i.test(key)) addPath(childPath + ':class=' + costClass(child));
@@ -899,6 +950,128 @@ export function summarizeJsonShape(value) {
   visit(value, '$', 6);
   return [...paths];
 }
+const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|username|accountid|avatar|chat|comment|biography|profileurl|signature)/i;
+const RETAINED_GAMEPLAY_STRING_KEYS = new Set([
+  'side', 'team', 'class', 'kind', 'type', 'status', 'skill', 'skillname',
+  'action', 'actionname', 'effect', 'effectname', 'targettype', 'resource',
+  'resourcetype', 'slot', 'category', 'phase', 'turnstate', 'name', 'id',
+  'userid', 'playerid', 'turnuserid', 'matchid', 'turnid', 'targetid',
+  'skillid', 'actionid', 'effectid', 'itemid', 'abilityid', 'ship', 'equipment',
+  'message', 'description', 'label', 'title', 'text', 'eventname'
+]);
+
+function normalizedFieldKey(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function isSensitiveGameField(key, parents) {
+  const normalized = normalizedFieldKey(key);
+  if (SENSITIVE_GAMEPLAY_KEY.test(normalized) || ['ip', 'clientip', 'remoteip', 'ipaddress'].includes(normalized)) return true;
+  if (/id$/.test(normalized)) {
+    if (new Set([
+      'id', 'matchid', 'turnid', 'turnuserid', 'userid', 'playerid',
+      'targetid', 'skillid', 'actionid', 'effectid', 'itemid', 'abilityid'
+    ]).has(normalized)) return false;
+    return !parents.some(parent => /^(?:me|viewer|player|players|roster|member|members|match|turn|target|targets|skill|skills|action|actions|effect|effects|item|items|ability|abilities|character|characters|party|team|teams|opponents|allies|equipment|loadout|gear)$/.test(normalizedFieldKey(parent)));
+  }
+  return false;
+}
+
+/** Bounded mechanics values. Game IDs, names and capped log/description text are retained; auth secrets are redacted. */
+export function summarizeGameplayValues(value) {
+  const fields = [];
+  let visited = 0;
+  let truncated = false;
+  const add = entry => {
+    if (fields.length >= 500) { truncated = true; return; }
+    fields.push(entry);
+  };
+  function visit(current, currentPath, key, parents, depth) {
+    if (truncated) return;
+    if (++visited > 2500 || depth < 0) { truncated = true; return; }
+    if (isSensitiveGameField(key, parents)) {
+      add({ path: currentPath, valueState: 'sensitive_redacted' });
+      return;
+    }
+    if (Array.isArray(current)) {
+      add({ path: currentPath, type: 'array', itemCount: current.length });
+      const count = Math.min(current.length, 100);
+      const itemParents = key ? [...parents, key] : parents;
+      for (let i = 0; i < count && !truncated; i++) visit(current[i], currentPath + '[]', key, itemParents, depth - 1);
+      if (current.length > count) add({ path: currentPath, valueState: 'sample_truncated' });
+      return;
+    }
+    if (current !== null && typeof current === 'object') {
+      let count = 0;
+      for (const rawKey of Object.keys(current)) {
+        if (truncated) break;
+        if (++count > 100) { add({ path: currentPath, valueState: 'object_sample_truncated' }); break; }
+        const segment = isSensitiveGameField(rawKey, parents)
+          ? '[redacted]'
+          : /^\d+$/.test(rawKey) || /^[0-9a-f-]{24,}$/i.test(rawKey) ? '*' : rawKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
+        const childPath = currentPath ? currentPath + '.' + segment : segment;
+        if (isSensitiveGameField(rawKey, parents)) add({ path: childPath, valueState: 'sensitive_redacted' });
+        else visit(current[rawKey], childPath, rawKey, [...parents, rawKey], depth - 1);
+      }
+      return;
+    }
+    if (current === null || typeof current === 'boolean' || (typeof current === 'number' && Number.isFinite(current))) {
+      add({ path: currentPath, type: typeName(current), value: current });
+      return;
+    }
+    if (typeof current === 'string') {
+      const normalized = normalizedFieldKey(key);
+      if (RETAINED_GAMEPLAY_STRING_KEYS.has(normalized)) {
+        const maxLength = ['message', 'description', 'text'].includes(normalized) ? 240 : 120;
+        add({ path: currentPath, type: 'string', value: current.slice(0, maxLength), truncated: current.length > maxLength });
+      } else {
+        add({ path: currentPath, type: 'string', valueState: 'text_redacted', length: current.length });
+      }
+      return;
+    }
+    add({ path: currentPath, type: typeName(current) });
+  }
+  visit(value, '$', '', [], 8);
+  return { fields, nodesVisited: visited, truncated };
+}
+
+export async function summarizeSessionCookies(context, origin = ORIGIN) {
+  const cookies = await context.cookies(origin);
+  const metadata = cookies.map(cookie => ({
+    name: String(cookie.name || '').slice(0, 80),
+    httpOnly: cookie.httpOnly === true,
+    secure: cookie.secure === true,
+    sameSite: cookie.sameSite || 'unspecified',
+    persistent: Number.isFinite(cookie.expires) && cookie.expires > 0,
+    pathScope: cookie.path === '/' ? 'site' : String(cookie.path || '').startsWith('/cdn-cgi/') ? 'challenge' : 'scoped'
+  }));
+  return {
+    cookieCount: cookies.length,
+    cookieNames: metadata.map(item => item.name).sort(),
+    cfClearancePresent: cookies.some(cookie => cookie.name === 'cf_clearance' && Boolean(cookie.value)),
+    phpSessionCookiePresent: cookies.some(cookie => cookie.name.toUpperCase() === 'PHPSESSID' && Boolean(cookie.value)),
+    metadata,
+    valuesRetained: false
+  };
+}
+
+export async function hasChallengeProof(page) {
+  for (const selector of [
+    'input[name="cf-turnstile-response"]',
+    'input[name="g-recaptcha-response"]',
+    'input[name="h-captcha-response"]'
+  ]) {
+    const locator = page.locator(selector);
+    const count = await locator.count();
+    for (let index = 0; index < count; index += 1) {
+      if (await locator.nth(index).evaluate(element =>
+        typeof element.value === 'string' && element.value.trim().length > 0
+      )) return true;
+    }
+  }
+  return false;
+}
+
 export function detectScriptSignals(source) {
   const text = String(source);
   return {
@@ -929,15 +1102,14 @@ export function installReadOnlyPageTransportGuards() {
 
   // These browser APIs can create network paths that Playwright's HTTP request
   // routing cannot reliably mediate (notably WebTransport and WebRTC/ICE).
-  // Workers are disabled too, so page code cannot move those APIs off-thread.
+  // Keep transports that can bypass Playwright's HTTP routing disabled.
+  // Workers, SharedWorkers and EventSource remain available because their
+  // ordinary HTTP traffic is still intercepted by the context route.
   for (const apiName of [
     'WebTransport',
     'RTCPeerConnection',
     'webkitRTCPeerConnection',
-    'mozRTCPeerConnection',
-    'EventSource',
-    'Worker',
-    'SharedWorker'
+    'mozRTCPeerConnection'
   ]) {
     Object.defineProperty(globalThis, apiName, {
       configurable: false,
@@ -946,16 +1118,6 @@ export function installReadOnlyPageTransportGuards() {
       value: undefined
     });
   }
-
-  if (!globalThis.navigator) throw new Error('read_only_navigator_unavailable');
-  const blockedSendBeacon = function veyraReadOnlySendBeaconBlocked() { return false; };
-  Object.defineProperty(blockedSendBeacon, '__VEYRA_READ_ONLY_BLOCKED__', { value: true });
-  Object.defineProperty(globalThis.navigator, 'sendBeacon', {
-    configurable: false,
-    enumerable: false,
-    writable: false,
-    value: blockedSendBeacon
-  });
 
   Object.defineProperty(globalThis, '__VEYRA_READ_ONLY_TRANSPORT_GUARD__', {
     configurable: false,
@@ -971,10 +1133,10 @@ export function isReadOnlyPageTransportGuardActive() {
     typeof globalThis.RTCPeerConnection === 'undefined' &&
     typeof globalThis.webkitRTCPeerConnection === 'undefined' &&
     typeof globalThis.mozRTCPeerConnection === 'undefined' &&
-    typeof globalThis.EventSource === 'undefined' &&
-    typeof globalThis.Worker === 'undefined' &&
-    typeof globalThis.SharedWorker === 'undefined' &&
-    globalThis.navigator?.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true;
+    typeof globalThis.EventSource === 'function' &&
+    typeof globalThis.Worker === 'function' &&
+    typeof globalThis.SharedWorker === 'function' &&
+    typeof globalThis.navigator?.sendBeacon === 'function';
 }
 
 async function createReadOnlyBrowserContext(browser, onWebSocketBlocked = () => {}) {
@@ -1047,16 +1209,22 @@ export async function runLocalTransportIntegrationTest() {
     externalRedirectPosts: 0,
     actionEndpointPosts: 0,
     webSocketConnectionsBlocked: 0,
-    cookieOnFollowupGet: false
+    cookieOnFollowupGet: false,
+    csrfFieldSubmitted: false,
+    challengePlatformPosts: 0,
+    challengeCookieOnRetry: false
   };
 
   let externalOrigin = null;
   let signInGetStatusOverride = null;
   let signInPostStatusOverride = null;
-  const signInStopAttackDocument = '<!doctype html><html><head>' +
-    '<meta http-equiv="refresh" content="0;url=' + STATE_PATH + '?match_id=stop-fixture">' +
-    '</head><body><script>fetch(' + JSON.stringify(STATE_PATH + '?match_id=stop-fixture') +
+  const signInStopAttackDocument = '<!doctype html><html><head></head><body>' +
+    '<script>fetch(' + JSON.stringify(STATE_PATH + '?match_id=stop-fixture') +
     ')</script></body></html>';
+  const signInChallengeDocument = '<!doctype html><html><head></head><body>' +
+    '<script>fetch(' + JSON.stringify('/cdn-cgi/challenge-platform/solve') +
+    ', { method: "POST", credentials: "same-origin" }).then(() => location.replace(' +
+    JSON.stringify(SIGN_IN_PATH) + '))</script></body></html>';
   const externalObserved = { requests: 0, postRequests: 0, webSocketUpgrades: 0 };
   const server = http.createServer(async (request, response) => {
     const chunks = [];
@@ -1064,9 +1232,11 @@ export async function runLocalTransportIntegrationTest() {
     const body = Buffer.concat(chunks).toString('utf8');
 
     if (request.method === 'GET' && request.url === SIGN_IN_PATH) {
-      if (signInGetStatusOverride !== null) {
+      const clearancePresent = /(?:^|;\\s*)cf_clearance=local-clearance(?:;|$)/.test(request.headers.cookie || '');
+      if (clearancePresent) observed.challengeCookieOnRetry = true;
+      if (signInGetStatusOverride !== null && !clearancePresent) {
         response.writeHead(signInGetStatusOverride, { 'content-type': 'text/html; charset=utf-8' });
-        response.end(signInStopAttackDocument);
+        response.end(signInGetStatusOverride === 403 ? signInChallengeDocument : signInStopAttackDocument);
         return;
       }
       const beaconTarget = JSON.stringify(externalOrigin + '/phase1-init-script-beacon');
@@ -1076,10 +1246,11 @@ export async function runLocalTransportIntegrationTest() {
           'guardInstalled: globalThis.__VEYRA_READ_ONLY_TRANSPORT_GUARD__ === true,' +
           'webTransportBlocked: typeof WebTransport === "undefined",' +
           'peerConnectionBlocked: typeof RTCPeerConnection === "undefined",' +
-          'eventSourceBlocked: typeof EventSource === "undefined",' +
-          'workerBlocked: typeof Worker === "undefined",' +
-          'sendBeaconMarked: navigator.sendBeacon?.__VEYRA_READ_ONLY_BLOCKED__ === true,' +
-          'sendBeaconReturnedFalse: beaconResult === false' +
+          'eventSourceAvailable: typeof EventSource === "function",' +
+          'workerAvailable: typeof Worker === "function",' +
+          'sharedWorkerAvailable: typeof SharedWorker === "function",' +
+          'sendBeaconAvailable: typeof navigator.sendBeacon === "function",' +
+          'sendBeaconQueued: beaconResult === true' +
         '};';
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       response.end(
@@ -1089,12 +1260,23 @@ export async function runLocalTransportIntegrationTest() {
         '<div style="opacity:0"><form method="post" action="/signin.php">' +
         '<input name="username"><input type="password" name="password"></form></div>' +
         '<form method="post" action="/signin.php"><input name="scenario" value="normal">' +
+        '<input type="hidden" name="csrf_token" value="fixture-csrf-secret">' +
         '<div style="opacity:0"><input name="username"></div><input name="username">' +
         '<div style="opacity:0"><input type="password" name="password"></div>' +
         '<input type="password" name="password"><div style="opacity:0">' +
         '<button type="submit">Transparent submit decoy</button></div>' +
         '<button type="submit">Sign in</button></form></body></html>'
       );
+      return;
+    }
+
+    if (request.method === 'POST' && request.url.startsWith('/cdn-cgi/challenge-platform/')) {
+      observed.challengePlatformPosts += 1;
+      response.writeHead(200, {
+        'content-type': 'text/plain',
+        'set-cookie': 'cf_clearance=local-clearance; HttpOnly; Path=/; SameSite=Lax'
+      });
+      response.end('verified');
       return;
     }
 
@@ -1125,6 +1307,7 @@ export async function runLocalTransportIntegrationTest() {
       }
 
       observed.normalLoginPosts += 1;
+      observed.csrfFieldSubmitted = body.includes('csrf_token=fixture-csrf-secret');
       response.writeHead(302, {
         location: '/game_dash.php',
         'set-cookie': 'phase1_fixture_session=local-only; HttpOnly; Path=/; SameSite=Lax'
@@ -1210,10 +1393,32 @@ export async function runLocalTransportIntegrationTest() {
         ['/signin.php', '/login.php'].includes(requestUrl.pathname.toLowerCase()) &&
         (method === 'GET' || method === 'POST');
       if (signInStopEnforced) {
-        blockedAfterSignInStop += 1;
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-        await route.abort('blockedbyclient').catch(() => {});
-        return;
+        const sameOriginChallenge = requestUrl.origin === allowedOrigin
+          && isCloudflareChallengePath(requestUrl.pathname)
+          && ['GET', 'HEAD', 'POST', 'OPTIONS'].includes(method);
+        const sameOriginPageAsset = requestUrl.origin === allowedOrigin
+          && !request.isNavigationRequest()
+          && ['GET', 'HEAD'].includes(method)
+          && ['script', 'stylesheet', 'image', 'font'].includes(request.resourceType());
+        const cookies = await context.cookies(allowedOrigin).catch(() => []);
+        const clearancePresent = cookies.some(cookie => cookie.name === 'cf_clearance' && cookie.value);
+        const retrySignInNavigation = requestUrl.origin === allowedOrigin
+          && request.isNavigationRequest()
+          && requestUrl.pathname === SIGN_IN_PATH
+          && method === 'GET'
+          && clearancePresent;
+        if (sameOriginChallenge || sameOriginPageAsset) {
+          await route.continue();
+          return;
+        }
+        if (retrySignInNavigation) {
+          signInStopEnforced = false;
+        } else {
+          blockedAfterSignInStop += 1;
+          if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
       }
       const decision = classifyRequestPolicy({
         origin: requestUrl.origin,
@@ -1223,6 +1428,8 @@ export async function runLocalTransportIntegrationTest() {
         authPostPath: SIGN_IN_PATH,
         authPostConsumed,
         isNavigationRequest: request.isNavigationRequest(),
+        isMainFrameNavigation: request.isNavigationRequest() && request.frame() === page.mainFrame(),
+        resourceType: request.resourceType(),
         allowedOrigin
       });
 
@@ -1266,20 +1473,8 @@ export async function runLocalTransportIntegrationTest() {
       }
 
       const responseStatus = chain.response.status();
-      if (isSignInNavigation && signInCaptureStopReason({ status: responseStatus }) !== null) {
-        signInStopEnforced = true;
-        navigationOutcomes.set(request.url(), {
-          finalUrl: chain.finalUrl,
-          status: responseStatus,
-          responseBodySuppressed: true
-        });
-        await route.fulfill({
-          status: 200,
-          contentType: 'text/html; charset=utf-8',
-          body: AUTH_STOP_DOCUMENT
-        }).catch(() => route.abort());
-        return;
-      }
+      if (isSignInNavigation && responseStatus >= 400) signInStopEnforced = true;
+      else if (isSignInNavigation && responseStatus >= 200 && responseStatus < 300) signInStopEnforced = false;
       if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: responseStatus });
       await route.fulfill({ response: chain.response });
     });
@@ -1304,13 +1499,18 @@ export async function runLocalTransportIntegrationTest() {
       guardInstalled: true,
       webTransportBlocked: true,
       peerConnectionBlocked: true,
-      eventSourceBlocked: true,
-      workerBlocked: true,
-      sendBeaconMarked: true,
-      sendBeaconReturnedFalse: true
+      eventSourceAvailable: true,
+      workerAvailable: true,
+      sharedWorkerAvailable: true,
+      sendBeaconAvailable: true,
+      sendBeaconQueued: true
     }, 'context addInitScript must disable alternate transports before the first inline page script executes');
     assert.equal(externalObserved.requests, 0,
       'the first inline page script beacon probe must not reach the external fixture server');
+    const signInFormDiagnostics = await inspectSignInFormStructure(normal.page);
+    assert.deepEqual(signInFormDiagnostics.csrfFieldNames, ['csrf_token']);
+    assert.equal(JSON.stringify(signInFormDiagnostics).includes('fixture-csrf-secret'), false,
+      'the hidden CSRF field name may be recorded but its value must not be retained');
     const documentDiagnostics = await inspectSignInDocumentDiagnostics(normal.page, {
       responseStatus: normalNavigationResponse?.status() ?? null,
       contentType: normalNavigationResponse?.headers?.()['content-type'] || null,
@@ -1382,6 +1582,12 @@ export async function runLocalTransportIntegrationTest() {
     assert.ok(fixtureCookie, 'Set-Cookie from route.fetch must update the browser context cookie jar');
     assert.equal(fixtureCookie.value, 'local-only');
     assert.equal(fixtureCookie.httpOnly, true);
+    assert.equal(observed.csrfFieldSubmitted, true, 'the native form submission must include its hidden CSRF field');
+    const cookieMetadata = await summarizeSessionCookies(normal.context, allowedOrigin);
+    assert.ok(cookieMetadata.cookieNames.includes('phase1_fixture_session'));
+    assert.equal(cookieMetadata.valuesRetained, false);
+    assert.equal(JSON.stringify(cookieMetadata).includes('local-only'), false, 'cookie values must never enter the receipt');
+    assert.equal(JSON.stringify(cookieMetadata).includes('fixture-csrf-secret'), false);
     assert.deepEqual(normal.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), { finalUrl: allowedOrigin + '/game_dash.php', status: 200 });
     await normal.context.close();
 
@@ -1393,23 +1599,48 @@ export async function runLocalTransportIntegrationTest() {
       { waitUntil: 'domcontentloaded' }
     );
     await badInitialSignIn.page.waitForTimeout(100);
-    assert.equal(safeInitialResponse.status(), 200,
-      'an unexpected sign-in GET response must be replaced with an inert document');
+    assert.equal(safeInitialResponse.status(), 503,
+      'the original upstream non-2xx document must be rendered so its challenge/error scripts can run');
     assert.deepEqual(badInitialSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
       finalUrl: allowedOrigin + SIGN_IN_PATH,
-      status: 503,
-      responseBodySuppressed: true
+      status: 503
     });
+    assert.ok(await badInitialSignIn.page.locator('script').count() > 0,
+      'the original upstream script must remain visible to the browser');
     assert.equal(await badInitialSignIn.page.locator('form').count(), 0,
-      'the upstream non-2xx sign-in GET body must not be exposed to the page');
+      'the error fixture intentionally has no sign-in form');
     assert.equal(observed.stateReads, stateReadsBeforeBadGet,
-      'the non-2xx sign-in GET script/meta-refresh must not trigger a state read');
-    assert.deepEqual(badInitialSignIn.getStopState(), {
-      signInStopEnforced: true,
-      blockedAfterSignInStop: 0,
-      followUpStateReadsAfterSignInStop: 0
-    });
+      'the non-2xx sign-in GET script must not trigger a state read');
+    const badGetStopState = badInitialSignIn.getStopState();
+    assert.equal(badGetStopState.signInStopEnforced, true);
+    assert.ok(badGetStopState.blockedAfterSignInStop > 0,
+      'post-failure page-initiated state requests must be intercepted');
+    assert.ok(badGetStopState.followUpStateReadsAfterSignInStop > 0,
+      'the test page must attempt a state read that is then blocked');
     await badInitialSignIn.context.close();
+    signInGetStatusOverride = null;
+
+    // A 403 challenge document may complete through its own browser-side code.
+    // Its same-origin verification POST may set an HttpOnly clearance cookie;
+    // a subsequent same-origin sign-in GET must receive that cookie automatically.
+    signInGetStatusOverride = 403;
+    const challengeFlow = await createFixtureContext();
+    await challengeFlow.page.goto(allowedOrigin + SIGN_IN_PATH, { waitUntil: 'domcontentloaded' });
+    await challengeFlow.page.waitForFunction(
+      () => Boolean(document.querySelector('input[type="password"]')),
+      null,
+      { timeout: 5000 }
+    );
+    assert.equal(observed.challengePlatformPosts, 1, 'the official challenge verification endpoint should be reached once');
+    assert.equal(observed.challengeCookieOnRetry, true, 'the browser must send its HttpOnly clearance cookie on the same-origin sign-in reload');
+    const challengeCookies = await summarizeSessionCookies(challengeFlow.context, allowedOrigin);
+    assert.equal(challengeCookies.cfClearancePresent, true);
+    assert.ok(challengeCookies.cookieNames.includes('cf_clearance'));
+    assert.equal(challengeCookies.valuesRetained, false);
+    assert.equal(JSON.stringify(challengeCookies).includes('local-clearance'), false);
+    assert.equal(observed.stateReads, stateReadsBeforeBadGet,
+      'challenge verification must not issue an unrelated game-state read');
+    await challengeFlow.context.close();
     signInGetStatusOverride = null;
 
     const stateReadsBeforeBadPost = observed.stateReads;
@@ -1432,16 +1663,16 @@ export async function runLocalTransportIntegrationTest() {
     await badPostSignIn.page.waitForTimeout(100);
     assert.deepEqual(badPostSignIn.navigationOutcomes.get(allowedOrigin + SIGN_IN_PATH), {
       finalUrl: allowedOrigin + SIGN_IN_PATH,
-      status: 503,
-      responseBodySuppressed: true
+      status: 503
     });
+    assert.ok(await badPostSignIn.page.locator('script').count() > 0,
+      'the original failed sign-in POST response should be rendered');
     assert.equal(observed.stateReads, stateReadsBeforeBadPost,
-      'the non-2xx sign-in POST script/meta-refresh must not trigger a state read');
-    assert.deepEqual(badPostSignIn.getStopState(), {
-      signInStopEnforced: true,
-      blockedAfterSignInStop: 0,
-      followUpStateReadsAfterSignInStop: 0
-    });
+      'the non-2xx sign-in POST script must not trigger a state read');
+    const badPostStopState = badPostSignIn.getStopState();
+    assert.equal(badPostStopState.signInStopEnforced, true);
+    assert.ok(badPostStopState.blockedAfterSignInStop > 0);
+    assert.ok(badPostStopState.followUpStateReadsAfterSignInStop > 0);
     await badPostSignIn.context.close();
     signInPostStatusOverride = null;
 
@@ -1650,10 +1881,11 @@ export async function runLocalTransportIntegrationTest() {
       peerConnectionBlocked: typeof globalThis.RTCPeerConnection === 'undefined',
       webkitPeerConnectionBlocked: typeof globalThis.webkitRTCPeerConnection === 'undefined',
       mozPeerConnectionBlocked: typeof globalThis.mozRTCPeerConnection === 'undefined',
-      eventSourceBlocked: typeof globalThis.EventSource === 'undefined',
-      workerBlocked: typeof globalThis.Worker === 'undefined',
-      sharedWorkerBlocked: typeof globalThis.SharedWorker === 'undefined',
-      sendBeaconBlocked: navigator.sendBeacon(url, 'phase1-read-only-probe') === false
+      eventSourceAvailable: typeof globalThis.EventSource === 'function',
+      workerAvailable: typeof globalThis.Worker === 'function',
+      sharedWorkerAvailable: typeof globalThis.SharedWorker === 'function',
+      sendBeaconAvailable: typeof navigator.sendBeacon === 'function',
+      sendBeaconQueued: navigator.sendBeacon(url, 'phase1-read-only-probe') === true
     }), externalOrigin + '/phase1-transport-probe');
     assert.deepEqual(alternateTransportStatus, {
       guardInstalled: true,
@@ -1661,11 +1893,13 @@ export async function runLocalTransportIntegrationTest() {
       peerConnectionBlocked: true,
       webkitPeerConnectionBlocked: true,
       mozPeerConnectionBlocked: true,
-      eventSourceBlocked: true,
-      workerBlocked: true,
-      sharedWorkerBlocked: true,
-      sendBeaconBlocked: true
-    }, 'alternate non-HTTP transports must be unavailable in the capture page');
+      eventSourceAvailable: true,
+      workerAvailable: true,
+      sharedWorkerAvailable: true,
+      sendBeaconAvailable: true,
+      sendBeaconQueued: true
+    }, 'HTTP beacons remain available but their requests are governed by the route policy');
+    await alternateTransportFixture.page.waitForTimeout(100);
     assert.equal(externalObserved.requests, externalRequestsBeforeTransportProbe,
       'blocked transport APIs must not reach the external fixture server');
     await alternateTransportFixture.context.close();
@@ -1725,21 +1959,21 @@ async function runSelfTest() {
   assert.equal(isBlockedMutationPath(ACTION_PATH), true);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('action=join')), true);
   assert.equal(isBlockedMutationPath(BATTLE_PATH, new URLSearchParams('start=1')), true);
-  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('tab=join')), true);
-  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('mode=join')), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('tab=join')), false);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('mode=join')), false);
   assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('operation=attack')), true);
-  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('unknown=1')), true);
-  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
+  assert.equal(isBlockedMutationPath('/pvp.php', new URLSearchParams('unknown=1')), false);
+  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), false);
   assert.equal(isBlockedMutationPath('/assets/action-helper.js'), false);
   assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=20261207')), false);
-  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=joinGame')), true);
-  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), true);
-  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), true);
-  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('unknown=1')), true);
-  assert.equal(isBlockedMutationPath(PVP_PATH, new URLSearchParams('mode=joinGame')), true);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('v=joinGame')), false);
+  assert.equal(isBlockedMutationPath('/assets/app.js', new URLSearchParams('unknown=1')), false);
+  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('next=https://attacker.example')), false);
+  assert.equal(isBlockedMutationPath(SIGN_IN_PATH, new URLSearchParams('unknown=1')), false);
+  assert.equal(isBlockedMutationPath(PVP_PATH, new URLSearchParams('mode=joinGame')), false);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('match_id=1&since_log_id=0&fresh=1')), false);
   assert.equal(isBlockedMutationPath(STATE_PATH, new URLSearchParams('operation=attack')), true);
-  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), true);
+  assert.equal(isBlockedMutationPath('/unregistered-endpoint.php'), false);
 
   assert.equal(validateSignInFormCandidates([]).allow, false);
   assert.equal(validateSignInFormCandidates([{ passwordCount: 1, identityCount: 1, submitCount: 0, method: 'POST' }]).allow, true);
@@ -2015,6 +2249,41 @@ async function runSelfTest() {
   });
   assert.equal(readGet.allow, true);
 
+  const unfamiliarSameOriginGet = classifyRequestPolicy({
+    origin: ORIGIN, method: 'GET', pathname: '/new-game-state-endpoint.php',
+    searchParams: new URLSearchParams('cursor=next&view=full'), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: false
+  });
+  assert.equal(unfamiliarSameOriginGet.allow, true,
+    'new same-origin read endpoints and query keys should not be silently blocked');
+
+  const challengeVerificationPost = classifyRequestPolicy({
+    origin: ORIGIN, method: 'POST', pathname: CLOUDFLARE_CHALLENGE_PATH_PREFIX + 'solve',
+    searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: false
+  });
+  assert.equal(challengeVerificationPost.allow, true);
+  assert.equal(challengeVerificationPost.consumeAuthPost, false);
+  assert.equal(challengeVerificationPost.reason, 'cloudflare_challenge_verification');
+
+  const challengeTurnstileScript = classifyRequestPolicy({
+    origin: CLOUDFLARE_CHALLENGE_ORIGIN, method: 'GET', pathname: '/turnstile/v0/api.js',
+    searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: false,
+    isMainFrameNavigation: false, resourceType: 'script'
+  });
+  assert.equal(challengeTurnstileScript.allow, true);
+  assert.equal(challengeTurnstileScript.reason, 'cloudflare_challenge_resource');
+
+  const challengeMainFrameNavigation = classifyRequestPolicy({
+    origin: CLOUDFLARE_CHALLENGE_ORIGIN, method: 'GET', pathname: '/turnstile/v0/api.js',
+    searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
+    authPostConsumed: false, isNavigationRequest: true,
+    isMainFrameNavigation: true, resourceType: 'document'
+  });
+  assert.equal(challengeMainFrameNavigation.allow, false,
+    'external challenge assets must not become arbitrary top-level redirects');
+
   const firstSignInPost = classifyRequestPolicy({
     origin: ORIGIN, method: 'POST', pathname: SIGN_IN_PATH,
     searchParams: new URLSearchParams(), authPostPath: SIGN_IN_PATH,
@@ -2097,7 +2366,8 @@ async function runSelfTest() {
   const mutationQueryRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/pvp.php?mode=joinGame', 'GET', SIGN_IN_PATH
   );
-  assert.equal(mutationQueryRedirect.allow, false);
+  assert.equal(mutationQueryRedirect.allow, true,
+    'a read-mode query value such as mode=joinGame must remain available for endpoint discovery');
 
   const redirectMethods = [];
   const safePostRedirect = await followRedirectsWithPolicy(
@@ -2281,13 +2551,38 @@ async function runSelfTest() {
   const unknownRedirect = redirectTargetDecision(
     ORIGIN + PVP_PATH, 302, '/private-user-profile.php', 'GET', SIGN_IN_PATH
   );
-  assert.equal(unknownRedirect.allow, false);
+  assert.equal(unknownRedirect.allow, true, 'same-origin read-only redirect targets are no longer restricted to a stale endpoint allowlist');
 
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 200 }, PVP_PATH), true);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 403 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 500 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + SIGN_IN_PATH, status: 200 }, PVP_PATH), false);
   assert.equal(isSuccessfulNavigationOutcome({ finalUrl: ORIGIN + PVP_PATH, status: 302 }, PVP_PATH), false);
+
+  assert.equal(classifyJsonEndpoint(STATE_PATH), 'battle_state');
+  assert.equal(classifyJsonEndpoint('/api/pvp/match/current'), 'match_or_lobby');
+  assert.equal(classifyJsonEndpoint('/api/turn/next'), 'game_state');
+  assert.equal(classifyJsonEndpoint('/api/roster'), 'player_or_roster');
+  assert.equal(classifyJsonEndpoint('/api/skills'), 'mechanics');
+  assert.equal(classifyJsonEndpoint('/api/arbitrary-data'), 'other_same_origin_json');
+
+  const gameplayValues = summarizeGameplayValues({
+    me: { user_id: 12345, skills: [{ id: 7, name: 'Fire Bolt', cost: 20, ready: true }] },
+    players: [{ user_id: 67890, name: 'Private Player', side: 'red', hp: 99, alive: true }],
+    match_id: 'match-456',
+    ship: 'The ship has four slots',
+    equipment: [{ id: 'gear-22', name: 'Sword', durability: 75 }],
+    csrf_token: 'never-retain-this',
+    message: 'A battle event: target moved.'
+  });
+  const gameplayValuesJson = JSON.stringify(gameplayValues);
+  for (const expected of ['Fire Bolt', '12345', '67890', 'Private Player', 'match-456',
+    'The ship has four slots', 'gear-22', 'Sword', '"value":20', '"value":99',
+    '"value":"red"', '"value":true', 'A battle event: target moved.']) {
+    assert.ok(gameplayValuesJson.includes(expected), 'gameplay summary should retain ' + expected);
+  }
+  assert.equal(gameplayValuesJson.includes('never-retain-this'), false,
+    'CSRF values must not be retained even while useful game state is captured');
 
   const shape = summarizeJsonShape({
     me: { user_id: 12345, skills: [{ id: 99, name: 'private-name', cost: 0 }] },
@@ -2299,7 +2594,8 @@ async function runSelfTest() {
   assert.ok(shape.includes('$.me.skills[].cost:number'));
   assert.ok(shape.includes('$.me.skills[].cost:class=explicit_zero'));
   assert.ok(shape.includes('$.match.resource_cost:class=null'));
-  assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this|players_by_num/.test(entry)));
+  assert.ok(!shape.some((entry) => /12345|456|99|987654|private-name|private-player-name|never-retain-this/.test(entry)));
+  assert.ok(shape.some(entry => entry.includes('players_by_num')), 'shape discovery should retain unfamiliar non-sensitive schema keys');
   const mixedArrayShape = summarizeJsonShape({
     me: { skills: [{ id: 1, name: 'first-skill' }, { id: 2, cost: 0, target: 'second-target' }] },
     players: [{ user_id: 111, name: 'first-player' }, { user_id: 222, side: 'second-side', is_party_leader: true }]
@@ -2316,19 +2612,23 @@ async function runSelfTest() {
   assert.ok(boundedArrayShape.includes('$.players[]:sample_truncated_after_100'));
   assert.ok(!boundedArrayShape.includes('$.players[].side:string'));
 
-  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => ['unlisted_sensitive_field_' + index, 'private_value_' + index]));
+  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => ['unlisted_field_' + index, 'private_value_' + index]));
   const wideObjectShape = summarizeJsonShape(wideObject);
-  assert.ok(wideObjectShape.includes('$:node_sample_truncated'));
-  assert.ok(!wideObjectShape.some(entry => /unlisted_sensitive_field|private_value_/.test(entry)));
+  assert.ok(wideObjectShape.includes(PATH_SAMPLE_TRUNCATION_MARKER),
+    'a wide object should stop at the bounded path budget');
+  assert.ok(wideObjectShape.length <= MAX_SHAPE_PATHS);
+  assert.ok(wideObjectShape.some(entry => entry.includes('unlisted_field_0')),
+    'safe unfamiliar field names should remain discoverable');
+  assert.ok(!wideObjectShape.some(entry => /private_value_/.test(entry)));
 
   const boundaryBudgetObject = Object.fromEntries([
     ...Array.from({ length: 1998 }, (_, index) => ['unlisted_prefix_' + index, 'private_value']),
     ['unlisted_final_container', { side: 'not-scanned' }]
   ]);
   const boundaryBudgetShape = summarizeJsonShape(boundaryBudgetObject);
-  assert.ok(boundaryBudgetShape.includes('$:node_sample_truncated'));
-  assert.ok(!boundaryBudgetShape.includes('$.*.side:string'));
-  assert.ok(!boundaryBudgetShape.some(entry => /unlisted_prefix|unlisted_final_container|private_value|not-scanned/.test(entry)));
+  assert.ok(boundaryBudgetShape.includes(PATH_SAMPLE_TRUNCATION_MARKER));
+  assert.ok(boundaryBudgetShape.length <= MAX_SHAPE_PATHS);
+  assert.ok(!boundaryBudgetShape.includes('not-scanned'));
 
   const pathFixtureKeys = [...SAFE_SCHEMA_KEYS].slice(0, 24);
   const pathLimitObject = Object.fromEntries(pathFixtureKeys.map(parentKey => [
@@ -2376,7 +2676,7 @@ async function runCapture() {
   let secrets = [];
 
   const report = {
-    schema: 'veyra.phase1.readonly_capture.v3',
+    schema: 'veyra.phase1.readonly_capture.v4',
     generatedAt: new Date().toISOString(),
     repositoryCommit: process.env.GITHUB_SHA,
     workflowRunId: process.env.GITHUB_RUN_ID || null,
@@ -2399,7 +2699,8 @@ async function runCapture() {
       redirectedToSignIn: false,
       continueToAuthentication: false
     },
-    authentication: { attempted: false, succeeded: false, reason: null },
+    authentication: { attempted: false, succeeded: false, reason: null, challenge: null, signInForm: null },
+    sessionCookies: { cookieCount: 0, cookieNames: [], metadata: [], cfClearancePresent: false, phpSessionCookiePresent: false, valuesRetained: false },
     battlePageRequested: captureBattlePage,
     pages: [],
     scripts: [],
@@ -2410,15 +2711,23 @@ async function runCapture() {
       pageHtml: false,
       inlineScriptBodies: false,
       responseBodies: false,
-      cookies: false,
+      cookieMetadata: true,
+      cookieValues: false,
       authorizationHeaders: false,
+      csrfFieldNames: true,
       csrfValues: false,
+      gameplayFieldNames: true,
+      gameplayNumericBooleanValues: true,
+      gameplayEnumValues: true,
+      boundedGameplayTextValues: true,
       requestBodies: false,
       rawHar: false,
       screenshots: false,
       sourceExcerpts: false,
       externalAssetPaths: false,
-      accountOrMatchIdentifiers: false
+      accountIdentifiers: false,
+      gameMatchAndPlayerIdentifiers: true,
+      boundedGameplayLabelsAndLogs: true
     }
   };
 
@@ -2455,7 +2764,7 @@ async function runCapture() {
       redirectsDenied: 0
     };
     const responseTasks = [];
-    let webSocketConnectionsBlocked = 0;
+    // route.fulfill() keeps the browser's intercepted URL;
     // route.fulfill() keeps the browser's intercepted URL; retain the validated
     // redirect destination in memory so authentication status uses the true hop.
     const navigationOutcomes = new Map();
@@ -2474,16 +2783,43 @@ async function runCapture() {
       const request = route.request();
       const requestUrl = new URL(request.url());
       const method = request.method().toUpperCase();
+      const resourceType = request.resourceType();
+      let isMainFrameNavigation = false;
+      try { isMainFrameNavigation = request.isNavigationRequest() && request.frame() === page.mainFrame(); } catch {}
       requestTrace.requestsObserved += 1;
       const isSignInNavigation = request.isNavigationRequest() &&
         ['/signin.php', '/login.php'].includes(requestUrl.pathname.toLowerCase()) &&
         (method === 'GET' || method === 'POST');
       if (signInStopEnforced) {
-        requestTrace.policyDenied += 1;
-        blocked.push({ method, reason: 'sign_in_stop_enforced' });
-        if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
-        await route.abort('blockedbyclient').catch(() => {});
-        return;
+        const challengeResource = isCloudflareChallengeResource({
+          origin: requestUrl.origin, pathname: requestUrl.pathname, method, resourceType, isMainFrameNavigation
+        });
+        const sameOriginChallenge = requestUrl.origin === ORIGIN && isCloudflareChallengePath(requestUrl.pathname)
+          && ['GET', 'HEAD', 'POST', 'OPTIONS'].includes(method);
+        const sameOriginPageAsset = requestUrl.origin === ORIGIN && !isMainFrameNavigation
+          && ['GET', 'HEAD'].includes(method)
+          && ['script', 'stylesheet', 'image', 'font'].includes(resourceType);
+        const cookieJar = await context.cookies(ORIGIN).catch(() => []);
+        const clearancePresent = cookieJar.some(cookie => cookie.name === 'cf_clearance' && cookie.value);
+        const retrySignInNavigation = requestUrl.origin === ORIGIN && isMainFrameNavigation
+          && requestUrl.pathname.toLowerCase() === SIGN_IN_PATH && method === 'GET' && clearancePresent;
+        if (challengeResource || sameOriginChallenge || sameOriginPageAsset) {
+          if (challengeResource) challengeResourcesAllowed += 1;
+          if (sameOriginChallenge) challengePlatformRequestsAllowed += 1;
+          await route.continue();
+          return;
+        }
+        if (retrySignInNavigation) {
+          // A verified browser clearance cookie permits one ordinary sign-in
+          // document reload through the normal request policy.
+          signInStopEnforced = false;
+        } else {
+          requestTrace.policyDenied += 1;
+          blocked.push({ method, reason: 'sign_in_stop_enforced' });
+          if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
       }
 
       if (preAuthLobbyProbeActive && requestUrl.origin === ORIGIN
@@ -2540,7 +2876,13 @@ async function runCapture() {
             }
           }
 
-          if (inspected.summary.httpSuccess) {
+          const anonymousAccessDenied = [401, 403].includes(inspected.summary.httpStatus)
+            && inspected.summary.contentTypeCategory === 'html'
+            && inspected.summary.redirectPresent === false;
+          if (inspected.summary.httpSuccess || anonymousAccessDenied) {
+            // A 401/403 HTML page may be the site's Cloudflare challenge. Let the
+            // browser render it, execute its challenge resources, and receive
+            // normal session/clearance cookies instead of replacing it with a blank page.
             await route.fulfill({ response: inspected.response });
           } else {
             blocked.push({
@@ -2575,7 +2917,9 @@ async function runCapture() {
         searchParams: requestUrl.searchParams,
         authPostPath,
         authPostConsumed,
-        isNavigationRequest: request.isNavigationRequest()
+        isNavigationRequest: request.isNavigationRequest(),
+        isMainFrameNavigation,
+        resourceType
       });
 
       if (!decision.allow) {
@@ -2594,6 +2938,14 @@ async function runCapture() {
       if (isSignInPost) {
         authPostConsumed = true;
         requestTrace.signInPostsAllowed += 1;
+      } else if (decision.reason === 'cloudflare_challenge_verification') {
+        challengePlatformRequestsAllowed += 1;
+      } else if (decision.reason === 'cloudflare_challenge_resource') {
+        challengeResourcesAllowed += 1;
+        // Let the browser follow the approved Cloudflare resource's redirects;
+        // each redirected request is re-routed and independently allowlisted.
+        await route.continue();
+        return;
       } else if (method !== 'GET' && method !== 'HEAD') {
         requestTrace.otherWriteMethodsAllowed += 1;
       }
@@ -2673,21 +3025,13 @@ async function runCapture() {
           upstreamFailure: false
         };
       }
-      if (isSignInNavigation && signInCaptureStopReason({ status: responseStatus }) !== null) {
+      if (isSignInNavigation && responseStatus >= 400) {
+        // Render the site's actual error/challenge document so browser-side
+        // challenge JavaScript can execute and receive normal Set-Cookie updates.
+        // While stopped, only challenge traffic and page presentation assets pass.
         signInStopEnforced = true;
-        if (request.isNavigationRequest()) {
-          navigationOutcomes.set(request.url(), {
-            finalUrl: chain.finalUrl,
-            status: responseStatus,
-            responseBodySuppressed: true
-          });
-        }
-        await route.fulfill({
-          status: 200,
-          contentType: 'text/html; charset=utf-8',
-          body: AUTH_STOP_DOCUMENT
-        }).catch(() => route.abort());
-        return;
+      } else if (isSignInNavigation && responseStatus >= 200 && responseStatus < 300) {
+        signInStopEnforced = false;
       }
       if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: responseStatus });
       await route.fulfill({ response: chain.response });
@@ -2696,6 +3040,7 @@ async function runCapture() {
     const writeSanitizedStopAndThrow = async (reason, diagnostics, reportField) => {
       report.authentication.stopReason = reason;
       if (diagnostics) report.authentication[reportField] = diagnostics;
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN).catch(() => report.sessionCookies);
       report.securitySummary = {
         requestsObserved: requestTrace.requestsObserved,
         signInPostsAllowed: requestTrace.signInPostsAllowed,
@@ -2707,7 +3052,10 @@ async function runCapture() {
         crossOriginRequestsDenied: requestTrace.crossOriginDenied,
         crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
         webSocketConnectionsBlocked,
-        pageNonHttpTransportApisDisabled: true,
+        challengePlatformRequestsAllowed,
+        challengeResourcesAllowed,
+        webTransportAndWebRtcDisabled: true,
+        eventSourceAndWorkersAvailable: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
         redirectsInspected: requestTrace.redirectsInspected,
         redirectsDenied: requestTrace.redirectsDenied,
@@ -2726,33 +3074,37 @@ async function runCapture() {
         const pathname = canonicalPath(url.toString());
         if (!pathname) return;
 
-        if (pathname === STATE_PATH) {
+        const contentType = safeMediaType(response.headers()['content-type']);
+        if (contentType === 'json') {
+          if (stateResponses.length >= MAX_JSON_RESPONSES) return;
           let parsed;
           try {
             parsed = await response.json();
           } catch {
             stateResponses.push({
+              endpointCategory: classifyJsonEndpoint(pathname),
               method: 'GET',
               status: response.status(),
-              contentType: safeMediaType(response.headers()['content-type']),
+              contentType,
               parseableJson: false
             });
             return;
           }
 
           stateResponses.push({
+            endpointCategory: classifyJsonEndpoint(pathname),
             method: 'GET',
             status: response.status(),
-            contentType: safeMediaType(response.headers()['content-type']),
+            contentType,
             parseableJson: true,
-            shape: summarizeJsonShape(parsed)
+            shape: summarizeJsonShape(parsed),
+            gameplayValues: summarizeGameplayValues(parsed)
           });
           return;
         }
 
         if (!/\.m?js$/i.test(pathname)) return;
-        const contentType = safeMediaType(response.headers()['content-type']);
-        if (!/(?:javascript|ecmascript)/i.test(contentType)) return;
+        if (contentType !== 'javascript') return;
 
         const body = await response.body();
         const index = scriptResponses.length + 1;
@@ -2813,8 +3165,9 @@ async function runCapture() {
                   : 'lobby_preflight_navigation_unavailable';
       await Promise.allSettled(responseTasks);
       report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
-      report.stateResponses = stateResponses.slice(0, 20);
+      report.stateResponses = stateResponses.slice(0, MAX_JSON_RESPONSES);
       report.blockedNonReadRequests = summarizeBlocked(blocked);
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN).catch(() => report.sessionCookies);
       report.securitySummary = {
         requestsObserved: requestTrace.requestsObserved,
         preAuthLobbyGets: requestTrace.preAuthLobbyGets,
@@ -2830,7 +3183,8 @@ async function runCapture() {
         crossOriginRequestsDenied: requestTrace.crossOriginDenied,
         crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
         webSocketConnectionsBlocked,
-        pageNonHttpTransportApisDisabled: true,
+        webTransportAndWebRtcDisabled: true,
+        eventSourceAndWorkersAvailable: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
         redirectsInspected: requestTrace.redirectsInspected,
         redirectsDenied: requestTrace.redirectsDenied,
@@ -2844,36 +3198,106 @@ async function runCapture() {
     // The anonymous lobby status is diagnostic only. In particular, an HTML
     // 401/403 may simply require authentication; inspect the existing same-origin
     // sign-in page and its form before accessing credentials.
-    const signInNavigationResponse = await page.goto(
+    let signInNavigationResponse = await page.goto(
       ORIGIN + SIGN_IN_PATH,
       { waitUntil: 'domcontentloaded', timeout: 25000 }
     );
-    const signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
+    let signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || null;
     if (!await page.evaluate(isReadOnlyPageTransportGuardActive)) {
       throw safeFailure('page_transport_guard_not_active');
     }
 
     let initialSignInDiagnostics;
-    try {
-      const responseHeaders = signInNavigationResponse?.headers?.() || {};
-      initialSignInDiagnostics = await inspectSignInDocumentDiagnostics(page, {
-        responseStatus: signInNavigationOutcome?.status ?? signInNavigationResponse?.status?.() ?? null,
-        contentType: responseHeaders['content-type'] || null,
-        finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
-        navigationOutcomeAvailable: signInNavigationOutcome !== null
-      });
-    } catch {
-      initialSignInDiagnostics = { available: false };
-    }
-    const initialStopReason = signInCaptureStopReason({
+    const inspectCurrentSignIn = async () => {
+      try {
+        const responseHeaders = signInNavigationResponse?.headers?.() || {};
+        return await inspectSignInDocumentDiagnostics(page, {
+          responseStatus: signInNavigationOutcome?.status ?? signInNavigationResponse?.status?.() ?? null,
+          contentType: responseHeaders['content-type'] || null,
+          finalUrl: signInNavigationOutcome?.finalUrl || page.url(),
+          navigationOutcomeAvailable: signInNavigationOutcome !== null
+        });
+      } catch {
+        return { available: false };
+      }
+    };
+    initialSignInDiagnostics = await inspectCurrentSignIn();
+    report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+    let initialStopReason = signInCaptureStopReason({
       status: initialSignInDiagnostics.httpStatus ?? null,
       challengeDetected: hasSignInChallenge(initialSignInDiagnostics),
       externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
       outcomeAvailable: signInNavigationOutcome !== null,
       diagnosticsAvailable: initialSignInDiagnostics.available !== false
     });
+
+    // Give the site's own challenge code a chance to run in the browser. We do
+    // not solve CAPTCHAs, forge tokens, or bypass a challenge. A clearance cookie
+    // or populated challenge response is evidence that the browser completed it.
+    if (initialStopReason === 'sign_in_http_403' || initialStopReason === 'captcha_challenge_detected') {
+      await page.waitForTimeout(5000);
+      signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || signInNavigationOutcome;
+      initialSignInDiagnostics = await inspectCurrentSignIn();
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+      const challengeProofPresent = await hasChallengeProof(page);
+      const challengeDocument = initialSignInDiagnostics.document || {};
+      const interactiveWidgetPresent = challengeDocument.turnstilePresent === true
+        || challengeDocument.recaptchaPresent === true
+        || challengeDocument.hcaptchaPresent === true;
+      const challengeFormCandidates = await collectVisibleSignInFormCandidates(page);
+      const challengeFormReady = validateSignInFormCandidates(challengeFormCandidates).allow;
+      const challengeCompleted = challengeProofPresent && challengeFormReady
+        || (report.sessionCookies.cfClearancePresent && (!interactiveWidgetPresent || challengeFormReady));
+
+      report.authentication.challenge = {
+        challengeDetected: hasSignInChallenge(initialSignInDiagnostics),
+        challengeProofPresent,
+        interactiveWidgetPresent,
+        signInFormReady: challengeFormReady,
+        clearanceCookiePresent: report.sessionCookies.cfClearancePresent,
+        browserCookiesRetainedByContext: true,
+        cookieValuesExported: false,
+        outcome: challengeCompleted ? 'browser_challenge_completed' : 'challenge_not_completed'
+      };
+
+      if (challengeCompleted && report.sessionCookies.cfClearancePresent && !challengeProofPresent) {
+        // Re-fetch the same sign-in document once using the browser-managed
+        // clearance/session cookie jar. This is not a route or permission bypass.
+        signInNavigationResponse = await page.goto(
+          ORIGIN + SIGN_IN_PATH,
+          { waitUntil: 'domcontentloaded', timeout: 25000 }
+        );
+        signInNavigationOutcome = navigationOutcomes.get(ORIGIN + SIGN_IN_PATH) || {
+          finalUrl: page.url(),
+          status: signInNavigationResponse?.status?.() ?? null
+        };
+        await page.waitForTimeout(500);
+        initialSignInDiagnostics = await inspectCurrentSignIn();
+        report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+      } else if (challengeCompleted && challengeProofPresent) {
+        // A populated vendor challenge response is part of the original form
+        // submission. Allow that normal form POST; do not synthesize a token.
+        signInStopEnforced = false;
+      }
+
+      initialStopReason = challengeCompleted && challengeProofPresent
+        ? null
+        : signInCaptureStopReason({
+            status: initialSignInDiagnostics.httpStatus ?? null,
+            challengeDetected: challengeCompleted ? false : hasSignInChallenge(initialSignInDiagnostics),
+            externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
+            outcomeAvailable: signInNavigationOutcome !== null,
+            diagnosticsAvailable: initialSignInDiagnostics.available !== false
+          });
+
+      if (!challengeCompleted && initialStopReason === 'captcha_challenge_detected') {
+        initialStopReason = 'challenge_interaction_required';
+      }
+    }
+
     if (initialStopReason) {
       report.authentication.formSelectionResult = 'not_attempted_due_to_sign_in_stop';
+      report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
       await writeSanitizedStopAndThrow(initialStopReason, initialSignInDiagnostics, 'signInDocumentDiagnostics');
     }
 
@@ -2892,6 +3316,14 @@ async function runCapture() {
       await writeReport(report, outputDir);
       throw safeFailure(formGate.reason);
     }
+
+    const signInFormStructure = await inspectSignInFormStructure(page);
+    report.authentication.signInForm = {
+      csrfFieldNames: signInFormStructure.csrfFieldNames,
+      csrfFieldCount: signInFormStructure.csrfFieldCount,
+      hiddenFieldValuesRetained: false
+    };
+    report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
 
     const loginForm = page.locator('form').nth(formCandidates[0].formIndex);
     if (!(await isPerceptiblyVisible(loginForm))) throw safeFailure('sign_in_form_visibility_changed');
@@ -3013,8 +3445,9 @@ async function runCapture() {
     }
 
     await Promise.allSettled(responseTasks);
+    report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
     report.scripts = scriptResponses.slice(0, MAX_SCRIPT_ASSETS);
-    report.stateResponses = stateResponses.slice(0, 20);
+    report.stateResponses = stateResponses.slice(0, MAX_JSON_RESPONSES);
     report.blockedNonReadRequests = summarizeBlocked(blocked);
     report.securitySummary = {
       requestsObserved: requestTrace.requestsObserved,
@@ -3031,7 +3464,10 @@ async function runCapture() {
       crossOriginRequestsDenied: requestTrace.crossOriginDenied,
       crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
       webSocketConnectionsBlocked,
-      pageNonHttpTransportApisDisabled: true,
+      challengePlatformRequestsAllowed: requestTrace.challengePlatformRequestsAllowed,
+      challengeResourcesAllowed: requestTrace.challengeResourcesAllowed,
+      webTransportAndWebRtcDisabled: true,
+      eventSourceAndWorkersAvailable: true,
       mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
       redirectsInspected: requestTrace.redirectsInspected,
       redirectsDenied: requestTrace.redirectsDenied,
