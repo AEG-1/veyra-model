@@ -216,10 +216,12 @@ const trackedGameAiDescriptor = {
           const primaryWinnerSide = unresolved ? null
             : (fixtureOutcomeMode === 'mismatch' && candidate.candidateIndex === 0 ? 'enemy' : expectedWinner);
           const primaryDraw = unresolved ? null : false;
-          const rowOutcomeKnown = fixtureOutcomeMode === 'row_missing_outcome_known' ? undefined : !unresolved;
-          const rowDraw = fixtureOutcomeMode === 'row_missing_draw' ? undefined
-            : fixtureOutcomeMode === 'row_non_boolean_draw' ? 0
-              : fixtureOutcomeMode === 'row_contradictory_draw' ? true : primaryDraw;
+          const rowOutcomeKnown = fixtureOutcomeMode === 'row_undefined_outcome_known' ? undefined
+            : fixtureOutcomeMode === 'row_null_outcome_known' ? null : !unresolved;
+          const rowDraw = fixtureOutcomeMode === 'row_undefined_draw' ? undefined
+            : fixtureOutcomeMode === 'row_null_draw' ? null
+              : fixtureOutcomeMode === 'row_non_boolean_draw' ? 0
+                : fixtureOutcomeMode === 'row_contradictory_draw' ? true : primaryDraw;
           const eventOutcomeKnown = fixtureOutcomeMode === 'trace_missing_outcome_known' ? undefined : !unresolved;
           const eventDraw = fixtureOutcomeMode === 'trace_non_boolean_draw' ? 0
             : fixtureOutcomeMode === 'trace_draw_mismatch' ? true : primaryDraw;
@@ -245,8 +247,8 @@ const trackedGameAiDescriptor = {
             branchTraceComplete: true,
             terminalReason: unresolved ? 'simultaneous_elimination' : 'elimination',
             winnerSide: primaryWinnerSide,
-            draw: rowDraw,
-            outcomeKnown: rowOutcomeKnown,
+            ...(fixtureOutcomeMode === 'row_missing_draw' ? {} : { draw: rowDraw }),
+            ...(fixtureOutcomeMode === 'row_missing_outcome_known' ? {} : { outcomeKnown: rowOutcomeKnown }),
             terminalUtility: unresolved ? null : (primaryWinnerSide === 'ally' ? 1 : 0)
           };
           // These fixtures model genuinely omitted summary properties, not
@@ -446,6 +448,10 @@ const trackedGameAiDescriptor = {
     // quarantine the root; the trace is authoritative, not a normalization
     // source for conflicting or incomplete evidence.
     for (const malformedMode of [
+      'row_undefined_draw',
+      'row_undefined_outcome_known',
+      'row_null_draw',
+      'row_null_outcome_known',
       'row_non_boolean_draw',
       'row_contradictory_draw',
       'trace_missing_outcome_known',
