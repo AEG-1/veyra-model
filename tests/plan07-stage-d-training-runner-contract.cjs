@@ -20,10 +20,10 @@ const evidenceCommentId = 488123456;
 const evidenceUrl = 'https://github.com/AEG-1/veyra-model/issues/488#issuecomment-' + evidenceCommentId;
 const evidenceCreatedAt = '2026-12-10T12:00:00Z';
 const evidenceBody = [
-  'APPROVED',
-  'Scope: training_only_development',
-  'reviewedIdentitySha256: ' + proposedLock.identitySha256,
-  'reviewedProtocolSha256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
+  'DECISION: APPROVED',
+  'SCOPE: training_only_development',
+  'IDENTITY_SHA256: ' + proposedLock.identitySha256,
+  'PROTOCOL_SHA256: ' + proposedLock.protocolIdentity.stageDProtocolSha256
 ].join('\n');
 const validEvidenceComment = {
   id: evidenceCommentId,
@@ -31,7 +31,8 @@ const validEvidenceComment = {
   html_url: evidenceUrl,
   user: { login: 'independent-reviewer' },
   body: evidenceBody,
-  created_at: evidenceCreatedAt
+  created_at: evidenceCreatedAt,
+  updated_at: evidenceCreatedAt
 };
 const validApproval = {
   issueNumber: 488,
@@ -86,6 +87,9 @@ for (const [label, mutate] of [
   ['wrong scope', comment => ({ ...comment, body: comment.body.replace('training_only_development', 'all_stages') })],
   ['missing identity digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.identitySha256, '0'.repeat(64)) })],
   ['missing protocol digest', comment => ({ ...comment, body: comment.body.replace(proposedLock.protocolIdentity.stageDProtocolSha256, '0'.repeat(64)) })],
+  ['negated approval', comment => ({ ...comment, body: comment.body.replace('DECISION: APPROVED', 'DECISION: NOT APPROVED') })],
+  ['duplicate decision field', comment => ({ ...comment, body: comment.body + '\nDECISION: APPROVED' })],
+  ['edited approval comment', comment => ({ ...comment, updated_at: '2026-12-10T12:00:01Z' })],
   ['timestamp mismatch', comment => ({ ...comment, created_at: '2026-12-10T12:00:01Z' })]
 ]) {
   await assert.rejects(
