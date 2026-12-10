@@ -996,6 +996,15 @@ function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, la
  * current Strategic Move policy, and submit only a candidate from that exact
  * legal set. No legacy 2.9.21 policy or game-side legality is imported here.
  */
+function assertGameClientActionLifecycleActiveResearch245(shouldContinue) {
+  if (typeof shouldContinue === 'function' && shouldContinue() !== true) {
+    const error = new Error('the manual poller stopped before the next decision/submission boundary');
+    error.code = 'GAME_CLIENT_ACTION_POLL_STOPPED';
+    error.requestSent = false;
+    throw error;
+  }
+}
+
 async function runGameClientEngineTurnResearch245({
   payload,
   pageUserId,
@@ -1012,8 +1021,13 @@ async function runGameClientEngineTurnResearch245({
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
   transport,
-  requireDecisionBindingEcho = true
+  requireDecisionBindingEcho = true,
+  shouldContinue = null
 } = {}) {
+  if (shouldContinue != null && typeof shouldContinue !== 'function') {
+    throw new TypeError('shouldContinue must be a lifecycle predicate when supplied');
+  }
+  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
   const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
   const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, { matchId: matchIdentity.matchId, sinceLogId });
   const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo, expectedMatchId: matchIdentity.matchId });
@@ -1026,7 +1040,9 @@ async function runGameClientEngineTurnResearch245({
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
-  const engineInput = objectAt(await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity }), 'engineInput');
+  const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
+  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
+  objectAt(engineInput, 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
   const actorId = nonEmptyString(engineInput.actorId, 'engineInput.actorId');
   const actorBattleKey = nonEmptyString(engineInput.actorBattleKey, 'engineInput.actorBattleKey');
@@ -1213,6 +1229,7 @@ async function runGameClientEngineTurnResearch245({
     ...(Array.isArray(pageLayout?.enemy) ? { gameClientEnemyLayout: pageLayout.enemy.slice() } : {}),
     ...(typeof isSoloBattle === 'boolean' ? { gameClientIsSoloBattle: isSoloBattle } : {})
   };
+  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
   const decision = chooseMove({
@@ -1258,6 +1275,7 @@ async function runGameClientEngineTurnResearch245({
   const submissionCursors = resolveSubmissionCursorPairResearch245({
     payload, sinceLogId, lastLogId
   });
+  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
   const submission = await transport.submit({
     payload,
     action: candidateAction,
@@ -1329,18 +1347,25 @@ function createGameClientAutoPlayerResearch245({
   let running = false;
   let inFlight = false;
   let timer = null;
+  // A generation invalidates every continuation from a stopped run. It also
+  // prevents a quick stop/start from reviving the old in-flight tick.
+  let lifecycleGeneration = 0;
   let lastLogId = finiteInteger(initialSinceLogId, 'initialSinceLogId', 0);
   let blockedTurnNo = null;
   let lastResult = null;
   let lastError = null;
 
-  async function tick() {
-    if (!running || inFlight) return;
+  async function tick(expectedGeneration = lifecycleGeneration) {
+    if (!running || inFlight || expectedGeneration !== lifecycleGeneration) return;
+    const isActive = () => running && expectedGeneration === lifecycleGeneration;
     inFlight = true;
     let observedTurnNo = null;
     try {
       const requestedSinceLogId = lastLogId;
       const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
+      // Stop may occur while the state GET/body is pending. Its eventual
+      // response is observation-only and must not continue into a decision.
+      if (!isActive()) return;
       const turnNo = finiteInteger(payload.match.turn_no, 'match.turn_no', 0);
       const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
         matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
@@ -1390,14 +1415,16 @@ function createGameClientAutoPlayerResearch245({
         try { onResult(result); } catch (_) { /* observer errors must not break the loop */ }
         return;
       }
-      if (blockedTurnNo === turnNo) {
+      if (blockedTurnNo === turnNo || !isActive()) {
         return;
       }
       const result = await runGameClientEngineTurnResearch245({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
         matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
-        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport
+        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport,
+        shouldContinue: isActive
       });
+      if (!isActive()) return;
       lastResult = result;
       lastError = null;
       lastLogId = resolveGameClientAutoPlayerCursorResearch245({
@@ -1419,6 +1446,9 @@ function createGameClientAutoPlayerResearch245({
       }
       try { onResult(result); } catch (_) { /* observer errors must not break the action loop */ }
     } catch (error) {
+      // A stopped/stale generation is not a transport or decision failure and
+      // must not publish a stale error or block the next explicit Start.
+      if (!isActive() || error?.code === 'GAME_CLIENT_ACTION_POLL_STOPPED') return;
       lastError = error;
       try { onError(error); } catch (_) { /* observer errors must not break the loop */ }
       // Avoid recomputing the same bad decision every poll. It can be manually
@@ -1426,7 +1456,13 @@ function createGameClientAutoPlayerResearch245({
       if (Number.isInteger(observedTurnNo)) blockedTurnNo = observedTurnNo;
     } finally {
       inFlight = false;
-      if (running) timer = setTimeoutImpl(tick, pollIntervalMs);
+      if (running) {
+        const scheduledGeneration = lifecycleGeneration;
+        timer = setTimeoutImpl(() => {
+          timer = null;
+          void tick(scheduledGeneration);
+        }, pollIntervalMs);
+      }
     }
   }
 
@@ -1434,12 +1470,16 @@ function createGameClientAutoPlayerResearch245({
     start() {
       if (running) return false;
       running = true;
-      void tick();
+      lifecycleGeneration += 1;
+      if (!inFlight) void tick(lifecycleGeneration);
+      // If a previous generation is still completing an already-started GET,
+      // its finally block schedules this new generation after the read settles.
       return true;
     },
     stop() {
       if (!running && timer == null) return false;
       running = false;
+      lifecycleGeneration += 1;
       if (timer != null) clearTimeoutImpl(timer);
       timer = null;
       return true;
@@ -1448,7 +1488,7 @@ function createGameClientAutoPlayerResearch245({
       if (!running || inFlight) return false;
       if (timer != null) clearTimeoutImpl(timer);
       timer = null;
-      void tick();
+      void tick(lifecycleGeneration);
       return true;
     },
     retryCurrentTurn() {
