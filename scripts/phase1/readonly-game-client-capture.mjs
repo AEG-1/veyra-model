@@ -925,6 +925,126 @@ export function summarizeJsonShape(value) {
   visit(value, '$', 6);
   return [...paths];
 }
+const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|ip|username|accountid|userid|playerid|memberid|ownerid|actorid|recipientid|turnuserid|matchid|avatar|message|chat|comment|biography|description|profileurl|signature)/i;
+const SAFE_GAMEPLAY_ENUM_KEYS = new Set([
+  'side', 'team', 'class', 'kind', 'type', 'status', 'skill', 'skillname',
+  'action', 'actionname', 'effect', 'effectname', 'targettype', 'resource',
+  'resourcetype', 'slot', 'category', 'phase', 'turnstate'
+]);
+
+function normalizedFieldKey(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function isSensitiveGameField(key, parents) {
+  const normalized = normalizedFieldKey(key);
+  if (SENSITIVE_GAMEPLAY_KEY.test(normalized)) return true;
+  if (normalized === 'id') {
+    return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities|target|targets)$/.test(normalizedFieldKey(parent)));
+  }
+  if (normalized === 'name') {
+    return !parents.some(parent => /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities|class|classes|status|statuses)$/.test(normalizedFieldKey(parent)));
+  }
+  return false;
+}
+
+/** Bounded mechanics-oriented values. Numeric/boolean state is retained; identifiers and free text are not. */
+export function summarizeGameplayValues(value) {
+  const fields = [];
+  let visited = 0;
+  let truncated = false;
+  const add = entry => {
+    if (fields.length >= 500) { truncated = true; return; }
+    fields.push(entry);
+  };
+  function visit(current, currentPath, key, parents, depth) {
+    if (truncated) return;
+    if (++visited > 2500 || depth < 0) { truncated = true; return; }
+    if (isSensitiveGameField(key, parents)) {
+      add({ path: currentPath, valueState: 'sensitive_redacted' });
+      return;
+    }
+    if (Array.isArray(current)) {
+      add({ path: currentPath, type: 'array', itemCount: current.length });
+      const count = Math.min(current.length, 100);
+      for (let i = 0; i < count && !truncated; i++) visit(current[i], currentPath + '[]', key, parents, depth - 1);
+      if (current.length > count) add({ path: currentPath, valueState: 'sample_truncated' });
+      return;
+    }
+    if (current !== null && typeof current === 'object') {
+      let count = 0;
+      for (const rawKey of Object.keys(current)) {
+        if (truncated) break;
+        if (++count > 100) { add({ path: currentPath, valueState: 'object_sample_truncated' }); break; }
+        const segment = isSensitiveGameField(rawKey, parents)
+          ? '[redacted]'
+          : /^\d+$/.test(rawKey) || /^[0-9a-f-]{24,}$/i.test(rawKey) ? '*' : rawKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
+        const childPath = currentPath ? currentPath + '.' + segment : segment;
+        if (isSensitiveGameField(rawKey, parents)) add({ path: childPath, valueState: 'sensitive_redacted' });
+        else visit(current[rawKey], childPath, rawKey, [...parents, rawKey], depth - 1);
+      }
+      return;
+    }
+    if (current === null || typeof current === 'boolean' || (typeof current === 'number' && Number.isFinite(current))) {
+      add({ path: currentPath, type: typeName(current), value: current });
+      return;
+    }
+    if (typeof current === 'string') {
+      const normalized = normalizedFieldKey(key);
+      const parentsNormalized = parents.map(normalizedFieldKey);
+      const namedMechanic = normalized === 'name' && parentsNormalized.some(parent =>
+        /^(?:skill|skills|action|actions|effect|effects|item|items|ability|abilities)$/.test(parent)
+      );
+      if (SAFE_GAMEPLAY_ENUM_KEYS.has(normalized) || namedMechanic) {
+        add({ path: currentPath, type: 'string', value: current.slice(0, 80), truncated: current.length > 80 });
+      } else {
+        add({ path: currentPath, type: 'string', valueState: 'text_redacted', length: current.length });
+      }
+      return;
+    }
+    add({ path: currentPath, type: typeName(current) });
+  }
+  visit(value, '$', '', [], 8);
+  return { fields, nodesVisited: visited, truncated };
+}
+
+export async function summarizeSessionCookies(context, origin = ORIGIN) {
+  const cookies = await context.cookies(origin);
+  const metadata = cookies.map(cookie => ({
+    name: String(cookie.name || '').slice(0, 80),
+    httpOnly: cookie.httpOnly === true,
+    secure: cookie.secure === true,
+    sameSite: cookie.sameSite || 'unspecified',
+    persistent: Number.isFinite(cookie.expires) && cookie.expires > 0,
+    pathScope: cookie.path === '/' ? 'site' : String(cookie.path || '').startsWith('/cdn-cgi/') ? 'challenge' : 'scoped'
+  }));
+  return {
+    cookieCount: cookies.length,
+    cookieNames: metadata.map(item => item.name).sort(),
+    cfClearancePresent: cookies.some(cookie => cookie.name === 'cf_clearance' && Boolean(cookie.value)),
+    phpSessionCookiePresent: cookies.some(cookie => cookie.name.toUpperCase() === 'PHPSESSID' && Boolean(cookie.value)),
+    metadata,
+    valuesRetained: false
+  };
+}
+
+export async function hasChallengeProof(page) {
+  for (const selector of [
+    'input[name="cf-turnstile-response"]',
+    'input[name="g-recaptcha-response"]',
+    'input[name="h-captcha-response"]'
+  ]) {
+    const locator = page.locator(selector);
+    const count = await locator.count();
+    for (let index = 0; index < count; index += 1) {
+      if (await locator.nth(index).evaluate(element =>
+        typeof element.value === 'string' && element.value.trim().length > 0
+      )) return true;
+    }
+  }
+  return false;
+}
+
 export function detectScriptSignals(source) {
   const text = String(source);
   return {
