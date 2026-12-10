@@ -6,7 +6,8 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
 // The modular source helper uses the repository root-relative module resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
-const { applyAegisProtection } = require('../src/core/effects.js');
+const { makeCombatant, applyAegisProtection } = require('../src/core/effects.js');
+const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared_r448.js');
 const R182 = require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const skillBook = require('../data/skill_book.json');
 
@@ -132,6 +133,103 @@ function makeRoster(config, variant) {
     }
     return unit;
   });
+}
+
+function assertAegisLedgerFailure(roster, actor, label) {
+  assert.throws(
+    () => listAegisRecipientSets(roster, actor),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    label
+  );
+}
+
+// R448 must distinguish a known empty protection ledger from unknown state.
+// Validate every non-vacant roster record, not only the eventual recipient
+// subset, so a partial roster cannot silently shrink the legal cross-product.
+{
+  const roster = makeRoster(configurations[0], 0);
+  const actor = roster.find(unit => unit.id === 'ally-1');
+  const expected = listAegisRecipientSets(roster, actor);
+  assert.equal(expected.length, 10);
+  assert.deepEqual(expected.slice(0, 4), [['ally-2'], ['ally-3'], ['ally-4'], ['ally-5']]);
+  assert.ok(roster.every(unit => Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')
+    && Array.isArray(unit.aegisProtections)),
+  'explicit-empty raw fixture ledgers are known empty state');
+
+  const missing = makeRoster(configurations[0], 0);
+  const missingActor = missing.find(unit => unit.id === 'ally-1');
+  delete missing.find(unit => unit.id === 'ally-2').aegisProtections;
+  assertAegisLedgerFailure(missing, missingActor, 'a missing Aegis ledger must not become an empty ledger');
+
+  const nullLedger = makeRoster(configurations[0], 0);
+  const nullActor = nullLedger.find(unit => unit.id === 'ally-1');
+  nullLedger.find(unit => unit.id === 'ally-2').aegisProtections = null;
+  assertAegisLedgerFailure(nullLedger, nullActor, 'a null Aegis ledger must not become an empty ledger');
+
+  const inherited = makeRoster(configurations[0], 0);
+  const inheritedActor = inherited.find(unit => unit.id === 'ally-1');
+  const prior = inherited.find(unit => unit.id === 'ally-2');
+  const inheritedUnit = Object.create({ aegisProtections: [] });
+  for (const [key, value] of Object.entries(prior)) {
+    if (key !== 'aegisProtections') inheritedUnit[key] = value;
+  }
+  inherited[inherited.indexOf(prior)] = inheritedUnit;
+  assertAegisLedgerFailure(inherited, inheritedActor,
+    'an inherited Aegis ledger must not be trusted as same-response state');
+
+  const nonArray = makeRoster(configurations[0], 0);
+  const nonArrayActor = nonArray.find(unit => unit.id === 'ally-1');
+  nonArray.find(unit => unit.id === 'ally-2').aegisProtections = {};
+  assertAegisLedgerFailure(nonArray, nonArrayActor,
+    'a non-array Aegis ledger must not be interpreted as an empty ledger');
+
+  const malformedLink = makeRoster(configurations[0], 0);
+  const malformedActor = malformedLink.find(unit => unit.id === 'ally-1');
+  malformedLink.find(unit => unit.id === 'ally-2').aegisProtections = [{
+    protectorId: 'ally-3',
+    actionsRemaining: 3,
+    sacredOathExtended: false,
+    source: AEGIS
+  }];
+  assertAegisLedgerFailure(malformedLink, malformedActor,
+    'a malformed Aegis protection link must fail candidate enumeration');
+}
+
+// The trusted offline simulator constructor turns its default into an own,
+// explicit [] ledger. Keep this path usable for Tier-1 R557/R501 synthetic roots.
+{
+  const simulatorRoster = [
+    makeCombatant({ id: 'sim-actor', side: 'ally', maxHP: 100 }),
+    makeCombatant({ id: 'sim-ally-2', side: 'ally', maxHP: 100 }),
+    makeCombatant({ id: 'sim-ally-3', side: 'ally', maxHP: 100 }),
+    makeCombatant({ id: 'sim-enemy', side: 'enemy', maxHP: 100 })
+  ];
+  assert.ok(simulatorRoster.every(unit =>
+    Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')
+    && Array.isArray(unit.aegisProtections) && unit.aegisProtections.length === 0),
+  'Effects.makeCombatant must keep its implicit empty Aegis ledger explicit');
+  assert.deepEqual(
+    listAegisRecipientSets(simulatorRoster, simulatorRoster[0]),
+    [['sim-ally-2'], ['sim-ally-3'], ['sim-ally-2', 'sim-ally-3']]
+  );
+}
+
+// Existing lifecycle semantics remain exact: own-empty/same-protector links
+// remain eligible, while an active foreign protector excludes that recipient.
+{
+  const sameProtectorRoster = makeRoster(configurations[1], 0);
+  const sameProtectorActor = sameProtectorRoster.find(unit => unit.id === 'ally-1');
+  const sameProtectorSets = listAegisRecipientSets(sameProtectorRoster, sameProtectorActor);
+  assert.equal(sameProtectorSets.length, 10);
+  assert.equal(sameProtectorSets.some(ids => ids.includes('ally-2')), true,
+    'an active same-protector refresh remains a legal recipient');
+
+  const foreignProtectorRoster = makeRoster(configurations[2], 0);
+  const foreignProtectorActor = foreignProtectorRoster.find(unit => unit.id === 'ally-1');
+  const foreignProtectorSets = listAegisRecipientSets(foreignProtectorRoster, foreignProtectorActor);
+  assert.equal(foreignProtectorSets.length, 6);
+  assert.equal(foreignProtectorSets.some(ids => ids.includes('ally-2')), false,
+    'an active foreign protector remains excluded');
 }
 
 function makeManifests(roster, seed, actorId) {
