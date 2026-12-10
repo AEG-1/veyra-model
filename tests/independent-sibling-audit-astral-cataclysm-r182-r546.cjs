@@ -155,7 +155,8 @@ function splashEvents(result) {
 const lowGlobal = resolve({ globalDamageMultiplier: 0.25 });
 assert.equal(lowGlobal.result.damage.evasion.triggered, false);
 assert.equal(lowGlobal.result.damage.targetCrit.triggered, true);
-assert.ok(lowGlobal.result.damage.targetPostCrit > lowGlobal.result.damage.stages.afterSkill);
+assert.ok(lowGlobal.result.damage.targetPostCrit > lowGlobal.result.damage.stages.preCritTarget,
+  'the primary critical modifier increases the post-global primary damage above its pre-critical input');
 const lowSplash = splashEvents(lowGlobal.result);
 assert.equal(lowSplash.length, 7);
 const splashById = new Map(lowSplash.map(event => [String(event.targetId), event]));
