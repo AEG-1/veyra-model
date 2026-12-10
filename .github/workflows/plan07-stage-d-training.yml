@@ -56,6 +56,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 jobs:
   training-evaluation-validation:
@@ -113,8 +114,12 @@ jobs:
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
       - name: Validate independent #488 approval and exact frozen training-only run lock
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/plan07_stage_d_training_run.js --check-lock
       - name: Run the training partition only
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p training/generated-training-data
           node scripts/plan07_stage_d_training_run.js \
