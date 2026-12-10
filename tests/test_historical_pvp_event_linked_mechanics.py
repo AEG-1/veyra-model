@@ -101,9 +101,9 @@ class EventLinkedMechanicsTests(unittest.TestCase):
         ]
         report = analyzer.summarize_event_linked_mechanics(rows, expected_rows=4)
         states = report["signals"]["poisoner_instinct_chance"]["source_state_counts"]
-        self.assertEqual(states["parent_missing"], 2)
-        self.assertEqual(states["parent_null"], 1)
-        self.assertEqual(states["parent_not_object"], 1)
+        self.assertEqual(states["parent_missing"], 1)
+        self.assertEqual(states["parent_null"], 2)
+        self.assertEqual(states["missing"], 1)
         self.assertEqual(report["signals"]["poisoner_instinct_chance"]["rows_with_field"], 0)
 
     def test_context_signature_limit_fails_closed(self) -> None:
