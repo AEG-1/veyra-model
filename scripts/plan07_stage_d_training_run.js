@@ -582,7 +582,11 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
         });
         const branches = RootSource.createDeterministicNoLuckBranchesR557(scenario, 2);
         for (const branchScenario of branches) {
-          manifestsByScenarioId.set(branchScenario.scenarioId, manifests);
+          // R510 manifests are bound to the exact scenario ID and seed. The
+          // no-luck branch inherits its root cluster but has its own scenario
+          // identity, so create a fresh Tier-1 assumption receipt per branch.
+          const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario);
+          manifestsByScenarioId.set(branchScenario.scenarioId, branchManifests);
           actionOracleScenarios.push(branchScenario);
         }
       }
