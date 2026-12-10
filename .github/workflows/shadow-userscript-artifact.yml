@@ -1,0 +1,60 @@
+name: VEYRA shadow userscript artifact
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/shadow-userscript-artifact.yml'
+      - 'build/**'
+      - 'data/**'
+      - 'package.json'
+      - 'scripts/build-headless-runtime.js'
+      - 'scripts/build-userscript.js'
+      - 'SHA256SUMS_SOURCE.txt'
+      - 'src/**'
+      - 'tests/userscript-shadow-build-smoke.cjs'
+      - 'ui/**'
+      - 'runtime/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/shadow-userscript-artifact.yml'
+      - 'build/**'
+      - 'data/**'
+      - 'package.json'
+      - 'scripts/build-headless-runtime.js'
+      - 'scripts/build-userscript.js'
+      - 'SHA256SUMS_SOURCE.txt'
+      - 'src/**'
+      - 'tests/userscript-shadow-build-smoke.cjs'
+      - 'ui/**'
+      - 'runtime/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-shadow-userscript-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-shadow-userscript:
+    name: Build and verify read-only shadow userscript
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build userscript and verify artifact provenance
+        run: node tests/userscript-shadow-build-smoke.cjs
+      - name: Retain installable userscript and provenance manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-shadow-userscript-${{ github.sha }}
+          path: |
+            dist/veyra-shadow-controller-r508.user.js
+            dist/veyra-shadow-controller-r508.user.js.manifest.json
+          if-no-files-found: error
+          retention-days: 90
