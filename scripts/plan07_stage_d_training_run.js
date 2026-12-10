@@ -481,9 +481,10 @@ function validateTrainingApprovalComment(approval, expected, comment) {
   };
   for (const [field, expectedValue] of Object.entries(requiredFields)) {
     const values = approvalFieldValues(comment.body, field);
-    if (typeof expectedValue !== 'string' || !/^[a-f0-9]{64}$/.test(
-      field === 'IDENTITY_SHA256' || field === 'PROTOCOL_SHA256' ? expectedValue : 'a'.repeat(64)
-    ) || values.length !== 1 || values[0] !== expectedValue) {
+    const digestField = field === 'IDENTITY_SHA256' || field === 'PROTOCOL_SHA256';
+    if (typeof expectedValue !== 'string'
+        || (digestField && !/^[a-f0-9]{64}$/.test(expectedValue))
+        || values.length !== 1 || values[0] !== expectedValue) {
       reject('Gate 0 approval comment is missing one exact ' + field + ' field');
     }
   }
