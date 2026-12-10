@@ -21,6 +21,28 @@ function hasTokenGainRule(skillRow, riderRow) {
     || Object.prototype.hasOwnProperty.call(riderRow || {}, key));
 }
 
+function exactNumericTokenLedgerSourceIssues(actor) {
+  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return [];
+  const sourceFieldStates = Object.prototype.hasOwnProperty.call(actor, 'sourceFieldStates')
+    && actor.sourceFieldStates && typeof actor.sourceFieldStates === 'object'
+    && !Array.isArray(actor.sourceFieldStates)
+    ? actor.sourceFieldStates : null;
+  const tokensState = sourceFieldStates
+    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens')
+    ? sourceFieldStates.tokens : null;
+  const tokensMaxState = sourceFieldStates
+    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens_max')
+    ? sourceFieldStates.tokens_max : null;
+  const issues = [];
+  if (!['number_zero', 'number_positive'].includes(tokensState)) {
+    issues.push('actor.tokensSourceType');
+  }
+  if (tokensMaxState !== 'number_positive') {
+    issues.push('actor.tokensMaxSourceType');
+  }
+  return issues;
+}
+
 function isExactFiveVFive(roster) {
   if (!Array.isArray(roster) || roster.length !== 10) return false;
   const ally = roster.filter(unit => String(unit.side) === 'ally');
@@ -35,5 +57,5 @@ function isExactSolo(roster) {
   return ally.length === 1 && enemy.length === 1;
 }
 
-module.exports = Object.freeze({ unresolved, hasTokenGainRule, isExactFiveVFive, isExactSolo });
+module.exports = Object.freeze({ unresolved, hasTokenGainRule, exactNumericTokenLedgerSourceIssues, isExactFiveVFive, isExactSolo });
 
