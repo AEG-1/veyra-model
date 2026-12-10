@@ -123,15 +123,16 @@ jobs:
           retention-days: 30
 
   training-lock-presence:
-    name: Check whether the approved Gate 0 lock has been published
+    name: Check whether both independent Stage D entry receipts have been published
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     outputs:
       lock_present: ${{ steps.presence.outputs.lock_present }}
+      coverage_receipt_present: ${{ steps.presence.outputs.coverage_receipt_present }}
     steps:
       - uses: actions/checkout@v4
       - id: presence
-        name: Detect the committed training lock
+        name: Detect the committed Gate 0 lock and R489 candidate-coverage receipt
         shell: bash
         run: |
           if test -s data/plan07_stage_d_training_run_lock_r557_v3.json; then
@@ -139,10 +140,15 @@ jobs:
           else
             echo "lock_present=false" >> "$GITHUB_OUTPUT"
           fi
+          if test -s data/plan07_stage_d_candidate_coverage_receipt_r489.json; then
+            echo "coverage_receipt_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "coverage_receipt_present=false" >> "$GITHUB_OUTPUT"
+          fi
 
   training-root-development:
     name: R557 v3 training roots → R273 self-play → R369 initial fits
-    if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' }}
+    if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' && needs.training-lock-presence.outputs.coverage_receipt_present == 'true' }}
     needs: [training-evaluation-validation, training-lock-presence]
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -156,10 +162,10 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
-      - name: Validate independent #488 approval and exact frozen training-only run lock
+      - name: Validate independent #488 Gate 0 and #489 candidate-coverage approvals before roots
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/plan07_stage_d_training_run.js --check-lock
+        run: node scripts/plan07_stage_d_training_run.js --check-entry-gates
       - name: Run the training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
