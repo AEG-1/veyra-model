@@ -16,6 +16,9 @@ const R246 = require('../runtime/adapters/live_combat_stat_observation_research2
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const EnvelopeR442 = require('../src/actions/current_viewer_action_envelope_provider_r442.js');
+const EnvelopeR443 = require('../src/actions/current_viewer_action_envelope_provider_r443.js');
+const EnvelopeR445 = require('../src/actions/current_viewer_action_envelope_provider_r445.js');
 const { skillBook } = require('../src/core/skill_rules.js');
 
 function battlePayload(overrides = {}) {
@@ -1931,6 +1934,107 @@ async function main() {
     assert.equal(pollTimers.length, 1,
       'the replacement generation does not leave a subsequent poll after Stop');
   }
+
+  // Action envelopes may consume only a token ledger that originated as
+  // JSON numbers in this exact same response. R244 preserves the normalized
+  // numeric value for compatibility, but its sourceFieldStates must remain
+  // authoritative for action eligibility.
+  const tokenEnvelopeBinding = {
+    callbackKind: 'actionEnvelopeProvider',
+    schema: 'synthetic-test-action-envelope-binding-v1'
+  };
+  const tokenActor = (tokenState = 'number_positive', tokenMaxState = 'number_positive') => ({
+    id: 'ally:1',
+    side: 'ally',
+    class: 'Cleric',
+    alive: true,
+    hp: 100,
+    tokens: 40,
+    tokensMax: 40,
+    resource: 0,
+    resourceMax: 100,
+    advancedResourceName: 'Grace',
+    healMultiplier: 1,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison',
+    healMultiplierEvidence: 'synthetic same-response event-time test evidence',
+    sourceFieldStates: { tokens: tokenState, tokens_max: tokenMaxState }
+  });
+
+  const reviveProvider = EnvelopeR442.createCurrentViewerActionEnvelopeProviderR442();
+  const reviveSkill = { name: 'Revive', kind: 'revive', cost: 10 };
+  const reviveValid = reviveProvider({
+    actor: tokenActor(),
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(reviveValid.tokenTransition.max, 40,
+    'a positive numeric JSON token maximum remains eligible for the fixed Revive envelope');
+  for (const [tokenState, tokenMaxState, label] of [
+    ['nonempty_string', 'number_positive', 'numeric-string token balance'],
+    ['number_positive', 'nonempty_string', 'numeric-string token maximum'],
+    ['number_positive', 'null', 'null token maximum'],
+    ['number_positive', 'absent', 'absent token maximum']
+  ]) {
+    const result = reviveProvider({
+      actor: tokenActor(tokenState, tokenMaxState),
+      skill: reviveSkill,
+      context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+    });
+    assert.equal(result.status, 'unresolved', label + ' must not authorize Revive');
+    assert.ok(result.unresolvedInputs.includes(tokenState === 'number_positive'
+      ? 'actor.tokensMaxSourceType' : 'actor.tokensSourceType'), label + ' source-state reason');
+  }
+
+  const breachRoster = Array.from({ length: 10 }, (_, index) => ({
+    id: index === 0 ? 'ally:1' : (index < 5 ? 'ally:' : 'enemy:') + String(index < 5 ? index + 1 : index - 4),
+    side: index < 5 ? 'ally' : 'enemy',
+    alive: true,
+    hp: 100,
+    partyArmorPenTurns: 0,
+    partyArmorPenBuff: 0,
+    partyArmorPenApplierId: null,
+    partyArmorPenSkipNextOwnerEnd: false
+  }));
+  const breachProvider = EnvelopeR443.createCurrentViewerActionEnvelopeProviderR443();
+  const breachArgs = {
+    actor: tokenActor(),
+    skill: { name: 'Sanctified Breach', kind: 'support', cost: 3 },
+    roster: breachRoster,
+    targetSpec: { targetId: null, targetIds: [], targetCount: 5 },
+    context: { mode: 'team', runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  };
+  assert.equal(breachProvider(breachArgs).tokenTransition.max, 40,
+    'a numeric token ledger can be consumed by the exact R187 support envelope');
+  const breachStringMax = breachProvider({
+    ...breachArgs,
+    actor: tokenActor('number_positive', 'nonempty_string')
+  });
+  assert.equal(breachStringMax.status, 'unresolved');
+  assert.ok(breachStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  const healProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+  const healArgs = {
+    actor: tokenActor(),
+    skill: { name: 'Heal', kind: 'heal', cost: 5 },
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  };
+  assert.equal(healProvider(healArgs).tokenTransition.max, 40,
+    'a numeric token ledger remains eligible for the fixed Heal envelope');
+  const healStringMax = healProvider({
+    ...healArgs,
+    actor: tokenActor('number_positive', 'nonempty_string')
+  });
+  assert.equal(healStringMax.status, 'unresolved');
+  assert.ok(healStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  const zeroBalance = reviveProvider({
+    actor: tokenActor('number_zero', 'number_positive'),
+    skill: reviveSkill,
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(zeroBalance.tokenTransition.max, 40,
+    'an explicit numeric zero balance is observed, while affordability remains a later transition check');
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
