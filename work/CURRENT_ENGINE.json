@@ -92,8 +92,8 @@
       "ownerApproval": {
         "approved": true,
         "approverLogin": "AEG-1",
-        "approvalReference": "https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7777777777",
-        "approvedAt": "2026-12-10T04:00:00.000Z"
+        "approvalReference": "https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7574598486",
+        "approvedAt": "2026-12-10T04:04:00.000Z"
       },
       "sourceIdentity": {
         "reference": "https://github.com/AEG-1/veyra-model/blob/main/docs/evidence/current-client/manual-devtools-2026-12-08.json",
