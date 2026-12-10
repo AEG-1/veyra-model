@@ -20,9 +20,8 @@ const BREACH_EVIDENCE = Object.freeze({
 });
 
 
-const { unresolved, hasTokenGainRule } = __require("src/actions/current_viewer_action_envelope_shared_r445.js");
-
-const { isExactFiveVFive } = __require("src/actions/current_viewer_action_envelope_shared_r445.js");
+const { unresolved, hasTokenGainRule, isExactFiveVFive, exactNumericTokenLedgerSourceIssues } =
+  __require("src/actions/current_viewer_action_envelope_shared_r445.js");
 
 function createCurrentViewerActionEnvelopeProviderR443() {
   const prior = R442.createCurrentViewerActionEnvelopeProviderR442();
@@ -48,6 +47,7 @@ function createCurrentViewerActionEnvelopeProviderR443() {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
     if (hasTokenGainRule(skillRow, riderRow)) inputs.push('SanctifiedBreachTokenGainRule');
+    inputs.push(...exactNumericTokenLedgerSourceIssues(actor));
     if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
