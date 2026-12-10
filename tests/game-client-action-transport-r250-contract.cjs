@@ -305,6 +305,40 @@ async function main() {
 
   // A GET can return rows after its request cursor. Preserve the original GET
   // cursor for reconciliation while retaining the newest log ID for the POST.
+  // Both R245 eligibility and the R245→R246 cursor receipt must reject
+  // turn values that Number() would coerce into a safe integer.
+  const strictTurnValid = battlePayload({
+    match: { match_id: 7001, turn_no: 5, ended: false }
+  });
+  assert.equal(R245.currentManualTurn(strictTurnValid, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  }).turnNo, 5);
+  assert.equal(R245.requireContiguousResponseLogCursorResearch245(
+    strictTurnValid, { matchId: 7001, sinceLogId: 12 }
+  ).turnNo, 5);
+  for (const invalidTurnNo of [
+    true, false, null, undefined, '', ' ', '5', ' 5', '5.0', 5.5,
+    [], {}, NaN, Infinity, -1
+  ]) {
+    const malformedTurnPayload = battlePayload({
+      match: { match_id: 7001, turn_no: invalidTurnNo, ended: false }
+    });
+    assert.throws(
+      () => R245.currentManualTurn(malformedTurnPayload, {
+        pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+      }),
+      error => error?.code === 'GAME_CLIENT_ACTION_INTEGER_INVALID',
+      `R245 current-turn assessment rejects: ${String(invalidTurnNo)}`
+    );
+    assert.throws(
+      () => R245.requireContiguousResponseLogCursorResearch245(
+        malformedTurnPayload, { matchId: 7001, sinceLogId: 12 }
+      ),
+      error => error?.code === 'R246_INTEGER_INVALID',
+      `R245 cursor evidence rejects malformed source turn: ${String(invalidTurnNo)}`
+    );
+  }
+
   const responseWithNewLogs = battlePayload({
     match: { match_id: 7001, turn_no: 5, ended: false },
     last_log_id: 14,
