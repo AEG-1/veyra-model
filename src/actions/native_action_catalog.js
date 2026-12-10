@@ -125,13 +125,14 @@ function fail(code, message, details = {}) {
 }
 
 function sourceNumericStateAllows(unit, field, allowedStates) {
-  // R244 current-viewer rows carry original JSON wire types alongside
-  // normalized numeric projections. Offline/simulator actors without this
-  // provenance object retain their established in-memory numeric contract.
-  if (!Object.prototype.hasOwnProperty.call(unit || {}, 'sourceFieldStates')) return true;
-  const states = unit.sourceFieldStates;
-  return !!states && typeof states === 'object' && !Array.isArray(states)
-    && Object.prototype.hasOwnProperty.call(states, field)
+  // R244 includes an HP source state for every roster row (including an
+  // explicit "absent" state). Other callers may carry a partial
+  // sourceFieldStates object for a different contract, such as offline token
+  // provenance; do not mistake that for browser wire-type evidence.
+  const states = unit?.sourceFieldStates;
+  if (!states || typeof states !== 'object' || Array.isArray(states)
+      || !Object.prototype.hasOwnProperty.call(states, 'hp')) return true;
+  return Object.prototype.hasOwnProperty.call(states, field)
     && allowedStates.includes(states[field]);
 }
 

@@ -1622,6 +1622,12 @@ async function main() {
   const simulatorNumericRevive = makeNativeProvider()(reviveRoster(), 'ally-1');
   assert.ok(simulatorNumericRevive.some(action => action.skill.name === 'Revive'),
     'offline/simulator rows without browser sourceFieldStates retain the numeric Revive contract');
+  const offlineTokenTrackedRevive = makeNativeProvider()(
+    reviveRoster({ sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' } }),
+    'ally-1'
+  );
+  assert.ok(offlineTokenTrackedRevive.some(action => action.skill.name === 'Revive'),
+    'offline token-only sourceFieldStates must not be mistaken for R244 browser roster provenance');
 
 
   // R385 is the resource-readiness evidence adapter composed into the
