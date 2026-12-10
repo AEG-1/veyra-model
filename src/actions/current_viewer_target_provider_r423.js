@@ -152,9 +152,9 @@ function createCurrentViewerR244TargetProviderR423({
 
     const targetSide = skill.kind === 'atk'
       ? (String(side) === 'ally' ? 'enemy' : 'ally') : String(side);
-    // Candidate completeness requires known life state for every combatant in
-    // the actual target partition. Null/absent HP is not zero and cannot be
-    // used to silently exclude a target from an otherwise complete set.
+    // Candidate completeness requires source-typed JSON-number life state for
+    // every combatant in the actual target partition. A normalized number from
+    // a string/boolean wire value is display evidence, not target eligibility.
     // A self-heal only depends on the acting unit, not unrelated allies.
     const targetDomain = selfHeal
       ? roster.filter(unit => String(unit.id) === actorId)
