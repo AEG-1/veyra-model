@@ -258,7 +258,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             {"d": {"matchId": "skill-relation-match", "logId": 3, "kind": "attack", "details": {"kind": "attack", "formula": {"free_token_proc": False}}}},
             {"d": {"matchId": "skill-relation-match", "logId": 4, "kind": "attack", "details": {"kind": "attack", "skill": {"name": "standalone-only-skill", "id": 404, "cost": 2}, "formula": {"free_token_proc": False}}}},
             {"d": {"matchId": "skill-relation-match", "logId": 5, "kind": "passive", "details": {"kind": "passive", "formula": {"tick_damage_preview": 5}}}},
-            {"d": {"matchId": "skill-relation-match", "logId": 6, "kind": "status", "details": {"kind": "status", "skill": {"name": "404", "id": 404, "cost": 5}, "formula": {"raw_tick_damage": 9}}}},
+            {"d": {"matchId": "skill-relation-match", "logId": 6, "kind": "status", "details": {"kind": "status", "skill": {"name": 404, "id": 404, "cost": 5}, "formula": {"raw_tick_damage": 9}}}},
             {"d": {"matchId": "skill-relation-match", "logId": 7, "kind": "status", "details": {"kind": "status", "formula": {"raw_tick_damage": 1}}}},
         ]
         report = summarize_raw_linked_mechanics(raw, logs, expected_raw_rows=1, expected_log_rows=7)
