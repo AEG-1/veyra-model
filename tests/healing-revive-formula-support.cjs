@@ -470,6 +470,7 @@ async function main() {
     class: 'Cleric',
     tokens: 10,
     tokensMax: 100,
+    sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
     healMultiplier: 1.25,
     healMultiplierComplete: true,
     healMultiplierStage: 'pre_poison',
@@ -528,6 +529,7 @@ async function main() {
     {
       id: 'catalog-healer', side: 'ally', alive: true, hp: 900, maxHP: 1000,
       class: 'Cleric', tokens: 20, tokensMax: 100, stunTurns: 0,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
       healMultiplier: 1.25, healMultiplierComplete: true,
       healMultiplierStage: 'pre_poison',
       healMultiplierEvidence: 'synthetic complete event-time pre_poison modifier'
