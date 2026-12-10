@@ -41,16 +41,18 @@ function auditSources({ trainingRunner, learningModule }) {
   const wprIdentityBound = ['policyId: first.policyId', 'policyVersion: first.policyVersion', 'policyConfigSha256: first.policyConfigSha256'].every(x => cell.includes(x));
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
-  const blockers = [
-    ['ONE_ACTION_MODEL_FIT_PER_CELL', actionFits < 2],
-    ['ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY', actionDiagnostic],
-    ['NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', !actionPromotion],
-    ['WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE', wprIdentityBound]
-  ].filter(([, blocked]) => blocked).map(([code]) => code);
   const review = {
     actionValueLambdaPersisted: /\blambda\s*:/.test(actionModelCore),
     wprTrainerOptionsPersisted: /\b(?:epochs|learningRate|lambda)\s*:/.test(wprModelCore)
   };
+  const blockers = [
+    ['ONE_ACTION_MODEL_FIT_PER_CELL', actionFits < 2],
+    ['ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY', actionDiagnostic],
+    ['NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', !actionPromotion],
+    ['WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE', wprIdentityBound],
+    ['ACTION_TRAINER_OPTIONS_NOT_PERSISTED', !review.actionValueLambdaPersisted],
+    ['WPR_TRAINER_OPTIONS_NOT_PERSISTED', !review.wprTrainerOptionsPersisted]
+  ].filter(([, blocked]) => blocked).map(([code]) => code);
   return {
     schema: 'veyra.plan07.model_selection_readiness_audit.r494.v1',
     issueNumber: 494,
