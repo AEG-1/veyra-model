@@ -14,7 +14,8 @@ function unresolved(binding, inputs, evidence) {
 
 function hasTokenGainRule(skillRow, riderRow) {
   const keys = [
-    'tokenGain', 'token_gain', 'freeTokenChance', 'free_token_chance',
+    'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
+    'freeTokenChance', 'free_token_chance',
     'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
   ];
   return keys.some(key => Object.prototype.hasOwnProperty.call(skillRow || {}, key)
