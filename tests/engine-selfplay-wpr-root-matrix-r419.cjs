@@ -9,6 +9,7 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
+const R369 = require('../training/pipeline/engine_learning_pipeline.js');
 const POPULATIONS = [
   'engine_vs_defense_ai',
   'engine_plus_game_ai_teammates_vs_defense_ai',
@@ -430,6 +431,165 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     domainContract,
     calibration
   });
+  // Exercise the existing R369 cross-fit implementation using synthetic rows
+  // only. No R557 calibration or final-test roots are materialized here.
+  const expectedTrainingClusters = [...new Set(trainingRollouts.map(row => row.initialStateCluster))].sort();
+  const deterministicFoldOrder = expectedTrainingClusters.map(cluster => ({
+    cluster,
+    key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })
+  })).sort((left, right) => left.key.localeCompare(right.key));
+  const expectedFoldByCluster = new Map(
+    deterministicFoldOrder.map((row, index) => [row.cluster, index % 2])
+  );
+  const originalTrainWpr = Learning.trainWpr;
+  const observedFitCalls = [];
+  let repeatedCalibration;
+  Learning.trainWpr = options => {
+    observedFitCalls.push(options.rollouts);
+    return originalTrainWpr(options);
+  };
+  try {
+    repeatedCalibration = R419.fitWprPopulationCalibration({
+      model,
+      trainingRollouts,
+      domainContract,
+      method: 'platt',
+      trainingOptions: { epochs: 500 }
+    });
+  } finally {
+    Learning.trainWpr = originalTrainWpr;
+  }
+  assert.equal(repeatedCalibration.calibrationSha256, calibration.calibrationSha256,
+    'cross-fit artifact identity is deterministic for fixed roots, rows, provider and settings');
+  assert.equal(repeatedCalibration.foldCount, 2,
+    'ten independent roots produce the maintained two-fold minimum');
+  assert.equal(repeatedCalibration.trainingClusters.length, 10);
+  assert.equal(repeatedCalibration.outOfFoldCount, 90,
+    'draw rows remain in the source denominator but are excluded from binary calibration');
+  assert.equal(observedFitCalls.length, 2, 'the maintained fitter trains one model per held-out fold');
+  observedFitCalls.forEach((fitRows, foldIndex) => {
+    const fitClusters = new Set(fitRows.map(row => row.initialStateCluster));
+    const heldClusters = expectedTrainingClusters.filter(cluster =>
+      expectedFoldByCluster.get(cluster) === foldIndex);
+    assert.equal(heldClusters.length, 5);
+    assert.equal(fitClusters.size, 5);
+    assert.ok(heldClusters.every(cluster => !fitClusters.has(cluster)),
+      'no held-out root cluster may enter its fold model');
+    assert.ok(expectedTrainingClusters.filter(cluster => !fitClusters.has(cluster))
+      .every(cluster => heldClusters.includes(cluster)),
+    'each deterministic fold excludes exactly its assigned root clusters');
+    const decisive = fitRows.filter(row => row.outcome !== 'draw');
+    assert.ok(decisive.length >= 20, 'every fold complement independently meets the decisive-row floor');
+    assert.equal(new Set(decisive.map(row => row.outcome)).size, 2,
+      'every fold complement independently retains both outcome classes');
+    assert.ok(new Set(decisive.map(row => row.initialStateCluster)).size >= 5,
+      'every fold complement independently meets the decisive-root floor');
+  });
+
+  assert.throws(() => R369.fitCrossFittedWprCalibration({
+    rollouts: trainingRollouts.filter(row => row.initialStateCluster !== expectedTrainingClusters[9]),
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    method: 'platt',
+    trainingOptions: { epochs: 100 }
+  }), error => error.code === 'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT',
+  'fewer than ten independent roots cannot create two cross-fit folds');
+
+  const underFloorRows = trainingRollouts.filter(row => row.outcome !== 'draw')
+    .filter((row, index) => index % 9 < 3);
+  assert.throws(() => R369.fitCrossFittedWprCalibration({
+    rollouts: underFloorRows,
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    method: 'platt',
+    trainingOptions: { epochs: 100 }
+  }), error => error.code === 'SELFPLAY_DATA_INVALID',
+  'a fold complement with fewer than twenty decisive rows must fail in the maintained trainer');
+
+  const singleClassPerFoldRows = trainingRollouts.map(row => ({
+    ...row,
+    outcome: row.outcome === 'draw' ? 'draw'
+      : expectedFoldByCluster.get(row.initialStateCluster) === 0 ? 'ally' : 'enemy'
+  }));
+  assert.throws(() => R369.fitCrossFittedWprCalibration({
+    rollouts: singleClassPerFoldRows,
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    method: 'platt',
+    trainingOptions: { epochs: 100 }
+  }), error => error.code === 'SELFPLAY_DATA_INVALID',
+  'each fold complement must contain both decisive outcome classes');
+
+  const mixedProviderRows = trainingRollouts.map((row, index) => index === 0 ? {
+    ...row,
+    rolloutFeatureProviderIdentity: {
+      ...rolloutFeatureProviderIdentity,
+      configSha256: 'e'.repeat(64)
+    },
+    rolloutFeatureProviderIdentitySha256: Learning.digest({
+      ...rolloutFeatureProviderIdentity,
+      configSha256: 'e'.repeat(64)
+    })
+  } : row);
+  assert.throws(() => R369.fitCrossFittedWprCalibration({
+    rollouts: mixedProviderRows,
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    method: 'platt',
+    trainingOptions: { epochs: 100 }
+  }), error => error.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_MISMATCH',
+  'a fold cannot mix rollout feature-provider identities');
+
+  const crossClusterRootReuse = trainingRollouts.map((row, index) => index === 10 ? {
+    ...row,
+    initialStateCluster: expectedTrainingClusters[1],
+    initialStateSha256: trainingRollouts[0].initialStateSha256,
+    initialStateSnapshot: trainingRollouts[0].initialStateSnapshot
+  } : row);
+  assert.throws(() => R369.fitCrossFittedWprCalibration({
+    rollouts: crossClusterRootReuse,
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    method: 'platt',
+    trainingOptions: { epochs: 100 }
+  }), error => error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH',
+  'one source-root hash cannot be relabelled into a second fold cluster');
+
+  const evaluation = R369.evaluateCalibratedWpr({
+    model,
+    calibration,
+    rollouts: makeEvaluationRows(false)
+  });
+  assert.notEqual(evaluation.rawMetrics, evaluation.calibratedMetrics,
+    'raw and calibrated predictions retain separate metric objects');
+  assert.equal(evaluation.rawMetrics.count, evaluation.calibratedMetrics.count);
+  assert.equal(evaluation.raw.logLoss, evaluation.rawMetrics.logLoss);
+  assert.equal(evaluation.logLoss, evaluation.calibratedMetrics.logLoss);
+  assert.equal(evaluation.calibration.foldCount, calibration.foldCount);
+  assert.throws(() => R369.evaluateCalibratedWpr({
+    model,
+    calibration,
+    rollouts: trainingRollouts
+  }), error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE',
+  'model/calibration training roots cannot be reused as evaluation roots');
+
+  const changedModel = Learning.trainWpr({
+    rollouts: trainingRollouts,
+    featureNames: ['signal'],
+    policyVersion,
+    policyId,
+    policyConfigSha256,
+    epochs: 501
+  });
+  assert.notEqual(changedModel.modelSha256, model.modelSha256);
+  assert.throws(() => R419.bindWprModelToPopulation({
+    model: changedModel,
+    trainingRollouts,
+    domainContract,
+    calibration
+  }), error => error.code === 'WPR_CALIBRATION_PROVENANCE_MISMATCH',
+  'a calibrator cannot be rebound to a different frozen model identity');
+
   function makeEvaluationRows(singleClass = false) {
     const rows = [];
     for (let clusterIndex = 0; clusterIndex < 8; clusterIndex++) {
