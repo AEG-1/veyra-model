@@ -6,7 +6,7 @@ VEYRA is a browser userscript for autonomous, evidence-based decisions by the au
 
 The operating model has a coordinating Tech Lead and a variable number of cross-functional contributors. The lead is not a required project dependency; any available contributor can coordinate temporarily when the lead is absent. Identities, availability, current ownership and task focus come from live GitHub state—not a fixed team size, permanent roles or reusable prompts. [AGENTS.md](AGENTS.md) explains how to start, resume, claim and hand off work.
 
-[Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the single live dispatch queue. Current assignments and next work are maintained there and in their canonical issues/PRs. The Tech Lead coordinates and integrates but is not a task-start or approval gate. Contributors may work across areas, and any available contributor may take over a needed deliverable from its last published state when someone is unavailable. No workstream depends on one person.
+[Issue #492](https://github.com/AEG-1/veyra-model/issues/492) is the single live dispatch queue. Current assignments and next work are maintained there and in their canonical issues/PRs. The Tech Lead coordinates and integrates but is not a task-start or approval gate. Contributors may work across areas, and any available contributor may take over a needed deliverable from its last published state when someone is unavailable. No workstream depends on one person.
 
 Independent work proceeds in parallel where useful, without forcing every possible stream to start at once. A blocker delays only the exact behavior or claim that depends on it. No external game build or Parquet reconversion is required.
 
@@ -28,7 +28,7 @@ Character actions are limited to the authenticated account's own fresh turn. Tea
 
 - [Operating Plan 07](PLAN.md)
 - [Agent and contributor instructions](AGENTS.md)
-- [Team dispatch queue](https://github.com/AEG-1/veyra-model/issues/148)
+- [Team dispatch queue](https://github.com/AEG-1/veyra-model/issues/492)
 - [Current work status](work/STATUS.md)
 - [Owner-approved product charter](docs/PRODUCT_CHARTER.md)
 - [Product reality and observability](docs/PRODUCT_REALITY_AND_OBSERVABILITY.md)

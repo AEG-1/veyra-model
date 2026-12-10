@@ -1,6 +1,6 @@
 # Contributing to VEYRA
 
-Start with [AGENTS.md](AGENTS.md) for the team's working arrangement and [PLAN.md](PLAN.md) for product scope, priorities, evidence and safety. [Issue #148](https://github.com/AEG-1/veyra-model/issues/148) is the only shared dispatch queue. Keep technical detail in the relevant issue or PR.
+Start with [AGENTS.md](AGENTS.md) for the team's working arrangement and [PLAN.md](PLAN.md) for product scope, priorities, evidence and safety. [Issue #492](https://github.com/AEG-1/veyra-model/issues/492) is the only shared dispatch queue. Keep technical detail in the relevant issue or PR.
 
 ## Engineering
 
