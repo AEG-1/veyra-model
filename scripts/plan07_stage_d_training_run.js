@@ -735,8 +735,8 @@ function makeScenarioBinding(Stack, scenario, mode, manifests) {
   });
 }
 
-function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
-  validateTrainingRunLock(api);
+function prepareTrainingRunInputs(api = require(BUNDLE_PATH), { lockValidated = false } = {}) {
+  if (!lockValidated) validateTrainingRunLock(api);
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
@@ -1119,7 +1119,7 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   options.actionFeatureNames = featureNames;
   options.skillNames = skillNames;
   const trainingLock = validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
-  const prepared = prepareTrainingRunInputs(api);
+  const prepared = prepareTrainingRunInputs(api, { lockValidated: true });
   const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v2.v1',
@@ -1223,7 +1223,6 @@ module.exports = Object.freeze({
   createTrainingRunLock,
   validateTrainingRunLock,
   prepareTrainingRunInputs,
-  runPreparedCell,
   runPreparedCell,
   runTrainingRun,
   parseArgs
