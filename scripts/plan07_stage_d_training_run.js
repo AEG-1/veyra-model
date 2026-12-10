@@ -389,7 +389,6 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
     fail('Training-only R557 manifest unexpectedly materialized a later split root',
       'STAGE_D_LATER_SPLIT_ROOT_PRESENT');
   }
-  const providerByCell = new Map();
   const preparedCells = [];
   for (const populationId of POPULATIONS) {
     for (const matchMode of MODES) {
@@ -404,7 +403,6 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
       const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
         unresolvedAvailabilityPolicy: 'exclude_skill'
       });
-      providerByCell.set(key, offlineProvider);
       const manifestsByScenarioId = new Map();
       const rootDecisionReceipts = [];
       const actionOracleScenarios = [];
@@ -611,6 +609,13 @@ function runPreparedCell(api, cell, options) {
     populationId: cell.populationId,
     matchMode: cell.matchMode,
     populationContract: cell.contract,
+    legalActionProvider: {
+      id: cell.offlineProvider.providerId,
+      configSha256: cell.offlineProvider.providerConfigSha256,
+      evidenceScope: cell.offlineProvider.inventoryEvidenceScope,
+      actorLoadoutAuthenticated: false,
+      tier0Eligible: false
+    },
     policyIdentities: {
       policyA: policyIdentity(cell.policies.policyA),
       policyB: policyIdentity(cell.policies.policyB),
@@ -627,13 +632,13 @@ function runPreparedCell(api, cell, options) {
       blockedMatches: tournament.blockedMatches,
       terminalOutcomeCounts: pairResults.reduce((counts, row) => {
         for (const result of row.results || []) {
-          if (result.winner === 'ally') counts.allyWins += 1;
-          else if (result.winner === 'enemy') counts.enemyWins += 1;
+          if (result.winner === 'A') counts.policyAWins += 1;
+          else if (result.winner === 'B') counts.policyBWins += 1;
           else if (result.winner === 'draw') counts.draws += 1;
           else counts.unclassified += 1;
         }
         return counts;
-      }, { allyWins: 0, enemyWins: 0, draws: 0, unclassified: 0 }),
+      }, { policyAWins: 0, policyBWins: 0, draws: 0, unclassified: 0 }),
       elo: tournament.elo
     },
     wpr,
@@ -672,6 +677,9 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
   const skillNames = Object.keys(skillBook.skills || {}).sort();
   const featureNames = createFeatureSchema(skillNames);
+  if (new Set(featureNames).size !== featureNames.length) {
+    fail('Actor-observable action feature names must be unique after canonical skill slugging', 'STAGE_D_FEATURE_NAME_COLLISION');
+  }
   options.actionFeatureNames = featureNames;
   options.skillNames = skillNames;
   const prepared = prepareTrainingRunInputs(api);
@@ -701,7 +709,8 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     },
     providers: {
       legalActionProvider: {
-        id: prepared.preparedCells[0]?.offlineProvider.providerId || null,
+        ids: [...new Set(cells.map(cell => cell.legalActionProvider.id))].sort(),
+        configSha256s: [...new Set(cells.map(cell => cell.legalActionProvider.configSha256))].sort(),
         evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
         actorLoadoutAuthenticated: false,
         tier0Eligible: false
