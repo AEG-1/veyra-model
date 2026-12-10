@@ -1756,11 +1756,11 @@ async function main() {
     providerId: 'r385-test-provider',
     providerConfigSha256: 'b'.repeat(64)
   };
-  function assessR385Resource(descriptorFields = {}, actorFields = {}) {
+  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash') {
     const payload = battlePayload();
     payload.me.skills = [{
       id: 'r385-skill-0',
-      name: 'Slash',
+      name: skillName,
       target: 'enemy',
       cost: 0,
       ...descriptorFields
@@ -1771,6 +1771,8 @@ async function main() {
     // matching same-response teams.*.players_by_num row. Keep the viewer
     // summary and roster row aligned, then consume only the bridge output.
     const rawActor = payload.teams.ally.players_by_num['1'];
+    payload.me.advanced_resource_name = 'Rage';
+    rawActor.advanced_resource_name = 'Rage';
     const resource = Object.prototype.hasOwnProperty.call(actorFields, 'resource')
       ? actorFields.resource : 0;
     payload.me.advanced_resource = resource;
@@ -1841,7 +1843,7 @@ async function main() {
     const result = R385.assessSkillAvailabilityR385({
       roster: bridged.roster,
       actor,
-      skill: { ...skillBook().skills.Slash, name: 'Slash' },
+      skill: { ...skillBook().skills[skillName], name: skillName },
       context
     });
     return { ...result, actor };
@@ -2527,6 +2529,44 @@ async function main() {
   const attackValid = attackProvider(attackArgs);
   assert.equal(attackValid.tokenTransition.max, 40,
     'an exact 5v5 Power Slash pair accepts an explicit numeric 40/40 token ledger');
+
+  // R385 may correctly mark an explicit zero-cost/non-full descriptor as
+  // not_applicable because readiness does not consume the meter. R445 must
+  // independently preserve the R182 transition boundary: when that same
+  // Power Slash/Rage decision carries a coercible R244 meter projection, the
+  // envelope is unresolved and cannot claim a resource transition.
+  for (const [label, actorFields] of [
+    ['numeric-string current balance', { resource: '0', resourceMax: 100 }],
+    ['numeric-string maximum', { resource: 0, resourceMax: '100' }]
+  ]) {
+    const readiness = assessR385Resource({
+      resource_cost: 0,
+      requires_full_resource: 0
+    }, actorFields, 'Power Slash');
+    assert.equal(readiness.gates.resourceReadiness.status, 'not_applicable',
+      label + ': the explicit zero-cost/non-full descriptor does not require meter readiness');
+
+    const browserActor = {
+      ...attackActor,
+      resource: readiness.actor.resource,
+      resourceMax: readiness.actor.resourceMax,
+      advancedResourceName: readiness.actor.advancedResourceName,
+      sourceFieldStates: {
+        ...attackActor.sourceFieldStates,
+        advanced_resource: readiness.actor.sourceFieldStates.advanced_resource,
+        advanced_resource_max: readiness.actor.sourceFieldStates.advanced_resource_max
+      }
+    };
+    const envelope = attackProvider({
+      ...attackArgs,
+      actor: browserActor,
+      roster: [browserActor, ...attackRoster.slice(1)]
+    });
+    assert.equal(envelope.status, 'unresolved',
+      label + ': R445 must reject the normalized projection without JSON-number provenance');
+    assert.equal(envelope.resourceTransition, undefined,
+      label + ': unresolved R182-backed envelope must not emit a resource transition');
+  }
   const attackStringMaximum = attackProvider({
     ...attackArgs,
     actor: {
