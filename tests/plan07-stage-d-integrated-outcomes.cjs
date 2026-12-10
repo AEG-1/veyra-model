@@ -297,7 +297,9 @@ assert.match(markdown, /A branch never increases the independent-root denominato
 {
   const cell = cellFixtures[0];
   const malformed = structuredClone(fullSyntheticCellRun(cell));
-  malformed.tournament.pairs[0].results[0].seed = { toString: () => '900001' };
+  malformed.tournament.pairs[0].pair.seed = '[object Object]';
+  malformed.tournament.pairs[0].results[0].seed = {};
+  malformed.tournament.pairs[0].results[1].seed = '[object Object]';
   assert.throws(() => summarizeIntegratedOutcomeMatrix({
     ...input,
     cellRuns: [malformed, ...fullRuns.slice(1)]
