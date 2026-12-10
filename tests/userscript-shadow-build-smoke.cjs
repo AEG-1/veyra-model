@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const { URL, URLSearchParams } = require('node:url');
 const { TextEncoder } = require('node:util');
 const { execFileSync } = require('node:child_process');
@@ -13,8 +14,76 @@ global.__require = id => require(path.join(root, id));
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
+const manifestPath = outputPath + '.manifest.json';
 execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
 const bundle = fs.readFileSync(outputPath, 'utf8');
+
+const metadataEnd = bundle.indexOf('// ==/UserScript==');
+assert.ok(bundle.startsWith('// ==UserScript==\n') && metadataEnd > 0,
+  'the installable shadow artifact begins with one userscript metadata block');
+const metadataBlock = bundle.slice(0, metadataEnd + '// ==/UserScript=='.length);
+const metadataLines = metadataBlock.split('\n');
+const metadataValues = name => metadataLines
+  .filter(line => line.startsWith('// @' + name + ' '))
+  .map(line => line.slice(('// @' + name).length).trim());
+assert.deepEqual(metadataValues('match'), ['https://demonicscans.org/pvp_battle.php*'],
+  'the development userscript is scoped to exactly the supported battle page');
+assert.deepEqual(metadataValues('grant'), ['none'],
+  'the development userscript requests no privileged userscript APIs');
+assert.deepEqual(metadataValues('connect'), ['none'],
+  'the development userscript declares no cross-origin host access');
+assert.deepEqual(metadataValues('run-at'), ['document-idle']);
+assert.equal(metadataValues('name').length, 1);
+assert.equal(metadataValues('version').length, 1);
+assert.equal(metadataLines.filter(line => line === '// @noframes').length, 1);
+assert.equal(metadataLines.filter(line => line === '// ==UserScript==').length, 1);
+assert.doesNotMatch(metadataBlock, /^\/\/ @(?:require|resource|include|exclude|downloadURL|updateURL)\b/m,
+  'the shadow artifact has no external script, resource, broad include or auto-update source');
+
+
+const manifestText = fs.readFileSync(manifestPath, 'utf8');
+const manifest = JSON.parse(manifestText);
+const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+assert.equal(manifest.schema, 'veyra.browser_userscript_build_manifest.v1');
+assert.equal(manifest.artifactStatus, 'development_shadow_only_not_release');
+assert.deepEqual(manifest.build, {
+  commitSha: process.env.GITHUB_SHA || null,
+  sourceCommitSha: process.env.VEYRA_SOURCE_COMMIT_SHA || process.env.GITHUB_SHA || null,
+  ref: process.env.GITHUB_REF || null,
+  event: process.env.GITHUB_EVENT_NAME || null
+}, 'the manifest identifies the exact tested workflow tree and PR source head');
+assert.equal(manifest.userscript.output, 'dist/veyra-shadow-controller-r508.user.js');
+assert.equal(manifest.userscript.version, '0.0.0-r508-shadow');
+assert.equal(manifest.userscript.bytes, Buffer.byteLength(bundle, 'utf8'));
+assert.equal(manifest.userscript.sha256, sha256(Buffer.from(bundle, 'utf8')),
+  'the provenance manifest binds the exact installable userscript bytes');
+assert.equal(manifest.userscript.match, 'https://demonicscans.org/pvp_battle.php*');
+assert.equal(manifest.engine.decisionBundle, 'dist/veyra-player-decision-kernel-r508.js');
+assert.equal(manifest.engine.bytes, fs.statSync(path.join(root, manifest.engine.decisionBundle)).size);
+assert.equal(manifest.engine.sha256, sha256(fs.readFileSync(path.join(root, manifest.engine.decisionBundle))));
+assert.equal(manifest.engine.moduleRegistrySha256,
+  sha256(fs.readFileSync(path.join(root, 'build/module-registry.json'))));
+assert.equal(manifest.engine.sourceChecksumsSha256,
+  sha256(fs.readFileSync(path.join(root, 'SHA256SUMS_SOURCE.txt'))));
+assert.deepEqual(manifest.safety, {
+  mode: 'shadow_only',
+  allowedRequestMethods: ['GET'],
+  productionSubmissionEnabled: false,
+  productionActivationEnabled: false
+});
+assert.deepEqual(manifest.sources.map(row => row.path), [
+  'package.json',
+  'scripts/build-headless-runtime.js',
+  'scripts/build-userscript.js',
+  'src/userscript/entry.js',
+  'ui/src/browser-shadow-host.mjs',
+  'ui/src/panel.mjs'
+]);
+for (const source of manifest.sources) {
+  const bytes = fs.readFileSync(path.join(root, source.path));
+  assert.equal(source.bytes, bytes.byteLength, source.path + ' byte count is exact');
+  assert.equal(source.sha256, sha256(bytes), source.path + ' source digest is exact');
+}
 
 for (const marker of [
   '// ==UserScript==',
@@ -23,6 +92,9 @@ for (const marker of [
   'VEYRA_DECISION_KERNEL_R508',
   'createVeyraBrowserShadowHost',
   'mountVeyraStatusPanel',
+  'data-veyra-account-pin',
+  'data-veyra-side-pin',
+  'Read-only shadow mode',
   '__VEYRA_SHADOW_CONTROLLER_R508__'
 ]) {
   assert.ok(bundle.includes(marker), 'userscript bundle contains ' + marker);
@@ -31,6 +103,7 @@ assert.match(bundle, /productionSubmissionEnabled:\s*false/);
 assert.match(bundle, /activationAuthorized:\s*false/);
 assert.ok(!bundle.includes('GM_xmlhttpRequest'));
 assert.ok(!bundle.includes('unsafeWindow'));
+assert.ok(!bundle.includes('root.prompt'), 'the installable shadow UI does not invoke native browser prompts');
 assert.ok(!bundle.includes('https://outside.example'));
 assert.equal(fs.existsSync(path.join(root, 'dist/veyra-player-userscript-r508.js')), false,
   'the shadow build is not the production userscript release artifact');
@@ -43,6 +116,7 @@ class Element {
     this.attrs = {};
     this.disabled = false;
     this.textContent = '';
+    this.value = '';
     this.removed = false;
   }
   setAttribute(key, value) { this.attrs[key] = String(value); }
@@ -127,7 +201,7 @@ function makeBattlePayload({
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamMode = false,
+async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSide, teamMode = false,
   expectedStatus = 'not_ready', expectedEligibilityReason = null, seedSyntheticProfile = true }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
@@ -163,8 +237,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
     },
     prompt: message => {
       prompts.push(String(message));
-      const answer = promptValues.shift() ?? null;
-      return answer;
+      throw new Error('native browser prompts are not part of the VEYRA Start flow');
     },
     setTimeout: callback => {
       const id = ++timerSequence;
@@ -257,15 +330,23 @@ async function runScenario({ meUserId, turnUserId, turnSide, promptValues, teamM
   assert.equal(fetchCalls.length, 0, 'duplicate injection has no network side effect');
 
   const panelHost = body.children[0].children[0];
-  const controls = panelHost.children[3];
+  const pinControls = panelHost.children[2];
+  const accountInput = pinControls.children[0].children[0];
+  const sideSelect = pinControls.children[1].children[0];
+  const controls = panelHost.children[4];
   const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
   const productionStart = controls.children.find(button => button.textContent === 'Start');
   assert.ok(startShadow && productionStart);
   assert.equal(productionStart.disabled, true, 'production Start remains disabled');
-  assert.equal(startShadow.disabled, false, 'only the shadow start is available');
-
+  assert.equal(startShadow.disabled, true, 'shadow Start requires an explicit account and side pin');
+  accountInput.value = String(pinAccountId ?? '');
+  sideSelect.value = String(pinSide ?? '');
+  installed.refresh();
+  assert.equal(startShadow.disabled, false, 'valid in-panel pins enable shadow Start');
   startShadow.click();
-  assert.equal(prompts.length, 2, 'both account and side are explicitly pinned at Start');
+  assert.equal(prompts.length, 0, 'native browser prompts are never used for identity pinning');
+  assert.equal(accountInput.value, '', 'successful Start clears the account ID from the UI');
+  assert.equal(sideSelect.value, '', 'successful Start clears the side pin from the UI');
   let observedStatus = installed.getStatus();
   for (let attempt = 0; attempt < 20
       && !observedStatus.lastResult && !observedStatus.lastError; attempt += 1) {
@@ -409,26 +490,29 @@ async function main() {
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['different-user', 'ally']
+    pinAccountId: 'different-user',
+    pinSide: 'ally'
   });
-  assert.equal(accountMismatch.prompts.length, 2);
+  assert.equal(accountMismatch.prompts.length, 0);
 
   const sideMismatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'enemy',
-    promptValues: ['authenticated-user', 'ally']
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally'
   });
-  assert.equal(sideMismatch.prompts.length, 2);
+  assert.equal(sideMismatch.prompts.length, 0);
 
   const numericAccountMatch = await runScenario({
     meUserId: 42,
     turnUserId: 42,
     turnSide: 'ally',
-    promptValues: ['42', 'ally'],
+    pinAccountId: '42',
+    pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
-  assert.equal(numericAccountMatch.prompts.length, 2);
+  assert.equal(numericAccountMatch.prompts.length, 0);
   assert.ok(numericAccountMatch.enginePageUserIdTypes.includes('number'),
     'a canonical numeric account pin reaches the maintained R244/R245 path as a number');
 
@@ -436,15 +520,17 @@ async function main() {
     meUserId: 42,
     turnUserId: 42,
     turnSide: 'ally',
-    promptValues: ['43', 'ally']
+    pinAccountId: '43',
+    pinSide: 'ally'
   });
-  assert.equal(wrongNumericAccount.prompts.length, 2);
+  assert.equal(wrongNumericAccount.prompts.length, 0);
 
   const maximumSafeNumericAccount = await runScenario({
     meUserId: Number.MAX_SAFE_INTEGER,
     turnUserId: Number.MAX_SAFE_INTEGER,
     turnSide: 'ally',
-    promptValues: [String(Number.MAX_SAFE_INTEGER), 'ally'],
+    pinAccountId: String(Number.MAX_SAFE_INTEGER),
+    pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
   assert.ok(maximumSafeNumericAccount.enginePageUserIdTypes.includes('number'),
@@ -454,38 +540,42 @@ async function main() {
     meUserId: 9007199254740992,
     turnUserId: 9007199254740992,
     turnSide: 'ally',
-    promptValues: ['9007199254740992', 'ally'],
+    pinAccountId: '9007199254740992',
+    pinSide: 'ally',
     expectedEligibilityReason: 'not_viewer_user_turn_strict_identity'
   });
-  assert.equal(unsafeNumericAccount.prompts.length, 2);
+  assert.equal(unsafeNumericAccount.prompts.length, 0);
 
   const nonCanonicalNumericAccount = await runScenario({
     meUserId: 42,
     turnUserId: 42,
     turnSide: 'ally',
-    promptValues: ['042', 'ally']
+    pinAccountId: '042',
+    pinSide: 'ally'
   });
-  assert.equal(nonCanonicalNumericAccount.prompts.length, 2);
+  assert.equal(nonCanonicalNumericAccount.prompts.length, 0);
 
   const profilelessMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['authenticated-user', 'ally'],
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
     seedSyntheticProfile: false,
     expectedStatus: 'missing_profile'
   });
-  assert.equal(profilelessMatch.prompts.length, 2);
+  assert.equal(profilelessMatch.prompts.length, 0);
 
   const teamMatch = await runScenario({
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['authenticated-user', 'ally'],
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
     teamMode: true,
     expectedStatus: 'team_shadow_only'
   });
-  assert.equal(teamMatch.prompts.length, 2);
+  assert.equal(teamMatch.prompts.length, 0);
   assert.ok(teamMatch.engineModes.includes('team'),
     'the installed userscript reaches the maintained R245 path with exact R244 team mode');
 
@@ -493,12 +583,14 @@ async function main() {
     meUserId: 'authenticated-user',
     turnUserId: 'authenticated-user',
     turnSide: 'ally',
-    promptValues: ['authenticated-user', 'ally'],
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
-  assert.equal(positiveMatch.prompts.length, 2);
+  assert.equal(positiveMatch.prompts.length, 0);
 
-  console.log('Shadow userscript build smoke passed: positive synthetic solo, 5v5 team, numeric-account and max-safe-integer R455 decisions, wrong/noncanonical/unsafe numeric identity gates, profileless matched-turn fail-closed diagnostics, R244 mode/token provenance, negative identity gates, same-origin GET-only, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: in-panel numeric/string identity pin, explicit ally/enemy pin, no native prompts, successful pin clearing, positive synthetic solo and 5v5 team, wrong/noncanonical/unsafe numeric identity gates, profileless matched-turn fail-closed diagnostics, same-origin GET-only, production lock, duplicate guard and teardown');
+
 }
 
 main().catch(error => {

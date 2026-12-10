@@ -403,13 +403,13 @@ export function createVeyraBrowserShadowHost({
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
-  function startShadow() {
+  function startShadow(startOptions = null) {
     if (running) return false;
     const currentSessionGeneration = ++sessionGeneration;
     const isCurrentSession = () => running && sessionGeneration === currentSessionGeneration;
     let context;
     try {
-      context = normalizeStartContext(getStartContext());
+      context = normalizeStartContext(getStartContext(startOptions));
       let startPageUrl;
       try {
         startPageUrl = new URLCtor(locationRef.href);
@@ -500,7 +500,14 @@ export function createVeyraBrowserShadowHost({
             throw error;
           }
         },
-        submit: (...args) => baseTransport.submit(...args)
+        // The poller rechecks its lifecycle before submission, but the
+        // host also owns the browser page/match pin. Revalidate that pin at
+        // the final transport boundary so a same-tab SPA route change cannot
+        // carry a prepared decision into a different battle context.
+        submit: (...args) => {
+          enforceCurrentPageContext();
+          return baseTransport.submit(...args);
+        }
       };
       const pageEngineInputProvider = context.engineInputProvider || (
         typeof engineApi.buildGameClientNativeEngineInputResearch244 === 'function'

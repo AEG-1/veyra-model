@@ -53,42 +53,28 @@
     return Number(values[0]);
   }
 
-  function readExplicitStartContext() {
+  function readExplicitStartContext(pin) {
     const matchId = pinnedPageMatchId();
-    if (typeof root.prompt !== 'function') {
-      throw contextError('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'Explicit account pinning is unavailable in this browser context');
+    if (!pin || typeof pin !== 'object' || Array.isArray(pin)) {
+      throw contextError('VEYRA_BROWSER_PAGE_USER_REQUIRED',
+        'Enter your account ID and side in the VEYRA panel before starting shadow mode');
     }
-
-    const rawUserId = root.prompt(
-      'Enter your authenticated game account ID. VEYRA will compare it with me.user_id from the same-origin state response; a mismatch stops evaluation.'
-    );
-    if (typeof rawUserId !== 'string') {
-      throw contextError('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'Account pinning was cancelled');
-    }
-    const enteredUserId = rawUserId.trim();
+    const enteredUserId = typeof pin.pageUserId === 'string' || typeof pin.pageUserId === 'number'
+      ? String(pin.pageUserId).trim() : '';
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(enteredUserId)) {
       throw contextError('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'Enter a valid account ID to pin this session');
     }
-    // prompt() always returns a string, but the current game state exposes
-    // user IDs as numbers in some versions. Preserve the page's strict
-    // turn.user_id identity contract by restoring only canonical decimal
-    // safe-integer IDs to numbers. Nonnumeric, noncanonical or unsafe IDs
-    // remain strings and therefore fail closed on a mismatched live type.
+    // State responses expose numeric user IDs in the approved current-client
+    // shape. Restore only canonical safe decimal IDs to numbers; other IDs
+    // stay strings and therefore retain the maintained strict identity check.
     const numericUserId = /^(?:0|[1-9][0-9]*)$/.test(enteredUserId)
       ? Number(enteredUserId) : NaN;
     const pageUserId = Number.isSafeInteger(numericUserId) ? numericUserId : enteredUserId;
-
-    const rawSide = root.prompt(
-      'Enter your own battle side: ally or enemy. The fresh server turn and roster must agree.'
-    );
-    if (typeof rawSide !== 'string') {
-      throw contextError('VEYRA_BROWSER_SIDE_INVALID', 'Side pinning was cancelled');
-    }
-    const myBattleSide = rawSide.trim().toLowerCase();
+    const myBattleSide = typeof pin.myBattleSide === 'string'
+      ? pin.myBattleSide.trim().toLowerCase() : '';
     if (myBattleSide !== 'ally' && myBattleSide !== 'enemy') {
-      throw contextError('VEYRA_BROWSER_SIDE_INVALID', 'Side must be ally or enemy');
+      throw contextError('VEYRA_BROWSER_SIDE_INVALID', 'Choose ally or enemy as your own battle side');
     }
-
     return Object.freeze({
       matchId,
       pageUserId,
@@ -113,7 +99,7 @@
     const client = Object.freeze({
       getStatus: () => host.getStatus(),
       getCompactPolicyInfo: () => engineApi.policy?.modelInfo ?? null,
-      startShadow: () => host.startShadow(),
+      startShadow: pin => host.startShadow(pin),
       stop: () => host.stop(),
       tickNow: () => host.tickNow()
     });
