@@ -205,7 +205,6 @@ def summarize_event_linked_mechanics(
         data = row["d"]
         rows_seen += 1
         details = data.get("details") if isinstance(data.get("details"), dict) else None
-        formula = details.get("formula") if isinstance(details, dict) else None
         actor = details.get("actor") if isinstance(details, dict) and isinstance(details.get("actor"), dict) else None
         target = details.get("target") if isinstance(details, dict) and isinstance(details.get("target"), dict) else None
         skill = details.get("skill") if isinstance(details, dict) and isinstance(details.get("skill"), dict) else None
@@ -229,7 +228,9 @@ def summarize_event_linked_mechanics(
 
         row_signal_states: dict[str, str] = {}
         for signal in SIGNAL_FIELDS:
-            state = _path_state(details, "formula." + signal)
+            # Traverse the original log row so absent, null and malformed
+            # details/formula parents remain distinct source states.
+            state = _path_state(data, "details.formula." + signal)
             row_signal_states[signal] = state
             shape_counts[signal][state] += 1
             if not _signal_is_present(state):
