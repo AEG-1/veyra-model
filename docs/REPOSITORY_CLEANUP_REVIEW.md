@@ -1,6 +1,6 @@
 # Repository cleanup review — current consumer-backed disposition
 
-**Reviewed baseline:** protected `main` at `eea3fbcc5c4836837829bc7cbd7df6341d0f8e75` (signal-specific embedded/standalone mechanics context), 312 tracked blobs in the Git tree (`b4d8915b1342f8a4cbfa5643e934dd41f19e17c4`). This refreshes the 310-blob snapshot at `b0af64e2ccee231c86e5ccaccfa1e08999c9efa1`, the 308-path snapshot at `fd526bba09dcf12cc4c6224e82d38c50a58a446c`, the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946`, and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
+**Reviewed baseline:** protected `main` at `4169638fb57f7d41b3d1f1e7d3be5afd521598ec` (Judgment Seal source-action clock regression), 313 tracked blobs in the Git tree (`00b8f1b375bbf1a510999bae9fc8cbfdb4500220`). This refreshes the 312-blob snapshot at `eea3fbcc5c4836837829bc7cbd7df6341d0f8e75`, the 310-blob snapshot at `b0af64e2ccee231c86e5ccaccfa1e08999c9efa1`, the 308-path snapshot at `fd526bba09dcf12cc4c6224e82d38c50a58a446c`, the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946`, and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
 
 ## Reproducible inventory
 
@@ -24,7 +24,7 @@ The map deliberately separates three questions: whether a file is tracked, wheth
 
 ## Current tracked-tree taxonomy
 
-The 312-path current-main tree groups as follows. These are Git tree counts, not semantic claims about how many modules are runtime-loaded.
+The 313-path current-main tree groups as follows. These are Git tree counts, not semantic claims about how many modules are runtime-loaded.
 
 | Path area | Tracked paths | Role |
 |---|---:|---|
@@ -38,18 +38,18 @@ The 312-path current-main tree groups as follows. These are Git tree counts, not
 | `runtime/` | 7 | Game-client adapters and runtime safety controls |
 | `scripts/` | 39 | Build/verification/audit tools, evidence workflows and historical/Phase 1 tooling |
 | `src/` | 44 | Maintained Engine core, action domain, strategy and runtime entrypoints |
-| `tests/` | 102 | Mechanics, provider, browser, training, privacy, provenance and build contracts |
+| `tests/` | 103 | Mechanics, provider, browser, training, privacy, provenance and build contracts |
 | `training/` | 15 | Self-play, WPR, simulator roots, opponent baselines, evaluation and model support |
 | `ui/` | 4 | Browser panel implementation and package/documentation support |
 | `work/` | 2 | Current Engine manifest and operational status snapshot |
 | Root files | 8 | Plan, agent/contribution/security guidance, package metadata and source checksum |
-| **Total** | **312** | **Every tracked path is included in the generated inventory** |
+| **Total** | **313** | **Every tracked path is included in the generated inventory** |
 
 The generated inventory is the authoritative per-file list. This table is a concise directory summary, not a substitute for the individual path/consumer rows.
 
 ## Change since the 302-path baseline
 
-The protected-main comparison from `34911e73511fbba94915451a7c152a45ff6f5946` to `eea3fbcc5c4836837829bc7cbd7df6341d0f8e75` adds ten tracked paths and deletes none:
+The protected-main comparison from `34911e73511fbba94915451a7c152a45ff6f5946` to `4169638fb57f7d41b3d1f1e7d3be5afd521598ec` adds eleven tracked paths and deletes none:
 
 - `.github/workflows/shadow-userscript-artifact.yml` — read-only installable shadow artifact/provenance workflow.
 - `data/plan07_simulator_root_seed_manifest_r557_v3.json` — versioned R557.3 match-start root manifest.
@@ -61,8 +61,9 @@ The protected-main comparison from `34911e73511fbba94915451a7c152a45ff6f5946` to
 - `tests/test_historical_pvp_event_linked_mechanics.py` — synthetic denominator, privacy, source-shape and same-row cursor/turn contract tests for the mechanics analyzer.
 - `scripts/historical_pvp_corpus/summarize_raw_linked_mechanics.py` — aggregate-only signal-specific context joins from embedded raw events to standalone logs through the existing typed same-match candidate key; missing/ambiguous candidates are excluded from comparisons, and the link is not treated as event identity or chronology.
 - `tests/test_historical_pvp_raw_linked_mechanics.py` — synthetic coverage for typed candidate links, duplicate/missing rows, repeated embedded occurrences, source-state reconciliation and privacy.
+- `tests/judgment-seal-source-action-clock-r551.cjs` — synthetic regression for the maintained Engine's applier-action clock on Judgment Seal and R173's fail-closed source-death quarantine; explicitly does not infer the live-game expiry rule.
 
-The current `work/` directory contains two tracked files and is included explicitly in the 312-path area table; the older 302-path summary's area rows omitted this directory even though its total included those paths. All ten additions are tied to an execution, data, documentation or test consumer and are not orphan candidates.
+The current `work/` directory contains two tracked files and is included explicitly in the 313-path area table; the older 302-path summary's area rows omitted this directory even though its total included those paths. All eleven additions are tied to an execution, data, documentation or test consumer and are not orphan candidates.
 
 ## Reviewed implementation and duplicate boundaries
 
