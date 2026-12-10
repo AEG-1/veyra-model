@@ -19,7 +19,21 @@ const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const EnvelopeR442 = require('../src/actions/current_viewer_action_envelope_provider_r442.js');
 const EnvelopeR443 = require('../src/actions/current_viewer_action_envelope_provider_r443.js');
 const EnvelopeR445 = require('../src/actions/current_viewer_action_envelope_provider_r445.js');
+const EnvelopeSharedR445 = require('../src/actions/current_viewer_action_envelope_shared_r445.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+
+// The token-rule detector consumes canonical skill/rider metadata only.
+// The two historical log fields are distinct: a boolean proc outcome is not a
+// numeric chance path, and neither raw log marginal is passed as a rule here.
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({ free_token_proc: false }, {}), true,
+  'an explicit boolean free-token proc catalog field remains unintegrated even when false');
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { freeTokenProc: true }), true,
+  'camel-case rider proc metadata is also recognized');
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { free_token_chance: 0 }), true,
+  'numeric free-token chance metadata is detected independently from proc outcome');
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { free_token_chance: 0.25 }), true);
+assert.equal(EnvelopeSharedR445.hasTokenGainRule({ cost: 5 }, { rate: 0.5 }), false,
+  'ordinary cost and non-token rate metadata do not create a token-gain rule');
 
 function battlePayload(overrides = {}) {
   const payload = {
