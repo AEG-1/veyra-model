@@ -233,6 +233,21 @@ assert.equal(nativeExcludedHeal?.status, 'unresolved');
 assert.equal(nativeExcludedHeal?.reasonCode, 'target_set_input_unknown');
 assert.equal(nativeResult.coverage.trainingEligible, false);
 assert.equal(nativeResult.coverage.winProbabilityEligible, false);
+assert.equal(
+  runner.validateActionSet(nativeRoot.roster, 'ally-cleric-1', nativeResult).length,
+  nativeResult.actions.length,
+  'R550 native candidate subset must pass the maintained R173 action envelope validator'
+);
+for (const action of nativeResult.actions) {
+  if (action.tokenTransition && Number(action.tokenTransition.cost) > 0) {
+    assert.equal(typeof action.tokenTransitionEvidence, 'string');
+    assert.ok(action.tokenTransitionEvidence.length > 0);
+  }
+  if (action.resourceTransition != null) {
+    assert.equal(typeof action.resourceTransitionEvidence, 'string');
+    assert.ok(action.resourceTransitionEvidence.length > 0);
+  }
+}
 
 // Missing-sibling canary: even after the receipt is re-addressed, R514 detects
 // the omission and the bridge rejects the root rather than emitting a partial set.
