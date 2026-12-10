@@ -314,7 +314,7 @@ assert.notEqual(cycleVariant.decisionBinding.decisionStateSha256, baseDigest);
 const extendedWarriorManifest = manifestFactory({
   actorId: 'ally-1', className: 'Warrior', side: 'ally', mode: '5v5',
   ...identity, seed: baseSpec.seed,
-  skillNames: ['Slash', 'Judgment Bash'],
+  skillNames: ['Slash', 'Ironclad Strike'],
   assumption: 'Tier 1 inventory sensitivity canary'
 });
 const changedManifestReceipt = rootReceiptFactory({
