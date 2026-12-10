@@ -12,17 +12,23 @@ Independent work proceeds in parallel where useful, without forcing every possib
 
 ## Existing data
 
-The pinned source is release asset `ezyZip.zip` (SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`). Its existing Parquet conversion contains 7,581,330 rows across logs, matches, turns, raw snapshots and misc. Use Actions artifact `16062205690` from run `47816824681`; it is temporary and currently expires 2027-01-06. The corrected run has all-row source-lineage verification in #47826188036.
+The pinned source is release asset `ezyZip.zip` (SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3be0053`). Its existing Parquet conversion contains 7,581,330 rows across logs, matches, turns, raw snapshots and misc. Use Actions artifact `16062205690` from run `47816824681`; it is temporary and currently expires 2027-01-06. The corrected run has all-row source-lineage verification in #47826188036.
 
-The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game's current client source. Issue #152 uses the approved workflow to record minimized external-script fingerprints and sanitized state/API shapes. The existing no-form/403 receipts are pre-auth diagnostics, not current-client evidence; raw page and script bodies are not uploaded.
+The owner-supplied VEYRA userscript snapshot (2.9.28-dev.8) is integration evidence, not the game's current client source. Reuse the pinned conversion and sanitized receipts for aggregate analysis; do not reconvert unchanged inputs.
+
+## Current-client source evidence
+
+The Plan 07 §10 page/script/state-shape requirement is accepted through the owner-approved, logged-in browser DevTools receipt versioned at [`docs/evidence/current-client/manual-devtools-2026-12-08.json`](docs/evidence/current-client/manual-devtools-2026-12-08.json). This is bounded GET-only evidence, not a live capture workflow. The credentialed Actions capture, Cloudflare route-diagnostic and duplicate capture workflows are retired. Do not dispatch or recreate them, route through proxies, guess endpoints/headers, or probe gameplay action writes.
+
+The accepted receipt does **not** establish action POST payloads/headers, CSRF handling, action response or server acceptance, post-action state transition, party-leader semantics, or unallowlisted/advanced skill metadata. These facts remain unknown and must fail closed wherever required. See [PLAN.md](PLAN.md) and [the Engine/source contract](docs/ENGINE_AND_SOURCE_CONTRACT.md) for the governing evidence boundaries.
 
 ## Machine automation
 
-Automated Actions work uses separate jobs, parallelism and selective retries where useful. Prefer short jobs when a correct natural split is efficient; a longer run is fine when partitioning adds overhead or risks breaking joins. A running job never pauses independent agent work. Reuse successful artifacts and rerun only work affected by changed code or data. Capture is a separate concurrent workflow.
+Automated Actions work uses separate jobs, parallelism and selective retries where useful. Prefer short jobs when a correct natural split is efficient; a longer run is fine when partitioning adds overhead or risks breaking joins. A running job never pauses independent agent work. Reuse successful artifacts and rerun only work affected by changed code or data. No credentialed current-client capture workflow is active.
 
 ## Product and runtime boundaries
 
-Character actions are limited to the authenticated account's own fresh turn. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal participant-private inventories or prove current rules. Any repository contributor with write access can dispatch the standard authenticated lobby+battle read-only capture from reviewed `main`; the workflow retains Actions secrets, hashes bounded external JavaScript assets without retaining their bodies, and emits sanitized state/API shapes. It uses one same-origin sign-in POST followed by same-origin GET/HEAD only; gameplay mutation endpoints remain blocked. Live action submission and production activation are separate runtime/release decisions, not prerequisites for internal research.
+Character actions are limited to the authenticated account's own fresh turn. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal participant-private inventories or prove current rules. The browser shadow controller is read-only research scaffolding; its same-origin state transport permits GET only and does not make production action submissions. Live action submission and production activation remain locked until the full Plan 07 acceptance criteria and explicit owner authorization are satisfied.
 
 ## Start here
 
