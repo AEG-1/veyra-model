@@ -598,8 +598,8 @@ function StackDigest(api, value) {
 function candidateCoverageTargetSemantics(skillName, descriptor) {
   if (skillName === 'Aegis Intervention') return 'unsupported_aegis_target_rule';
   if (skillName === 'Sanctified Breach' || descriptor.kind === 'support') return 'support_party_recipient_set_unverified';
-  if (descriptor.kind === 'heal') return 'ally_alive_or_self_requires_event_time_pre_poison_multiplier';
-  if (descriptor.kind === 'revive') return 'ally_dead_requires_typed_recipient_state';
+  if (descriptor.kind === 'heal') return 'heal_target_semantics_unverified';
+  if (descriptor.kind === 'revive') return 'ally_dead';
   if (descriptor.kind === 'atk') return 'enemy';
   return 'unsupported_native_target_semantics';
 }
@@ -871,7 +871,7 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
       if (domain.disposition === 'supported_complete') {
         if (expected.targetSemantics === 'unsupported_aegis_target_rule'
             || expected.targetSemantics === 'support_party_recipient_set_unverified'
-            || expected.targetSemantics === 'ally_alive_or_self_requires_event_time_pre_poison_multiplier'
+            || expected.targetSemantics === 'heal_target_semantics_unverified'
             || expected.targetSemantics === 'unsupported_native_target_semantics') {
           fail('skill target semantics are not complete enough to admit this candidate domain: ' + expected.domainId,
             'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED');
