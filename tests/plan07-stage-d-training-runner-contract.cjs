@@ -23,6 +23,17 @@ assert.equal(proposedLock.dataAccess.calibration, false);
 assert.equal(proposedLock.dataAccess.finalTest, false);
 assert.match(proposedLock.identitySha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
+assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
+assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
+assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
+assert.equal(proposedLock.budgets.actionValue.nodeBudget, 1500);
+assert.equal(proposedLock.budgets.actionValue.maxCandidates, 128);
+assert.throws(() => Runner.parseArgs(['--max-pairs', '1']),
+  error => error?.code === 'STAGE_D_ARGUMENT_INVALID',
+  'runtime pair-budget overrides must not diverge from the frozen lock');
+assert.throws(() => Runner.parseArgs(['--max-plies', '80']),
+  error => error?.code === 'STAGE_D_ARGUMENT_INVALID',
+  'runtime ply-budget overrides must not diverge from the frozen lock');
 
 if (!fs.existsSync(lockPath)) {
   assert.throws(() => Runner.validateTrainingRunLock(api),
