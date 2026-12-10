@@ -2481,7 +2481,7 @@ async function runCapture() {
       redirectsDenied: 0
     };
     const responseTasks = [];
-    let webSocketConnectionsBlocked = 0;
+    // route.fulfill() keeps the browser's intercepted URL;
     // route.fulfill() keeps the browser's intercepted URL; retain the validated
     // redirect destination in memory so authentication status uses the true hop.
     const navigationOutcomes = new Map();
@@ -2500,11 +2500,32 @@ async function runCapture() {
       const request = route.request();
       const requestUrl = new URL(request.url());
       const method = request.method().toUpperCase();
+      const resourceType = request.resourceType();
+      let isMainFrameNavigation = false;
+      try { isMainFrameNavigation = request.isNavigationRequest() && request.frame() === page.mainFrame(); } catch {}
       requestTrace.requestsObserved += 1;
       const isSignInNavigation = request.isNavigationRequest() &&
         ['/signin.php', '/login.php'].includes(requestUrl.pathname.toLowerCase()) &&
         (method === 'GET' || method === 'POST');
       if (signInStopEnforced) {
+        const challengeResource = isCloudflareChallengeResource({
+          origin: requestUrl.origin, pathname: requestUrl.pathname, method, resourceType, isMainFrameNavigation
+        });
+        const sameOriginChallenge = requestUrl.origin === ORIGIN && isCloudflareChallengePath(requestUrl.pathname)
+          && ['GET', 'HEAD', 'POST', 'OPTIONS'].includes(method);
+        const sameOriginPageAsset = requestUrl.origin === ORIGIN && !isMainFrameNavigation
+          && ['GET', 'HEAD'].includes(method)
+          && ['script', 'stylesheet', 'image', 'font'].includes(resourceType);
+        const cookieJar = await context.cookies(ORIGIN).catch(() => []);
+        const clearancePresent = cookieJar.some(cookie => cookie.name === 'cf_clearance' && cookie.value);
+        const retrySignInNavigation = requestUrl.origin === ORIGIN && isMainFrameNavigation
+          && requestUrl.pathname.toLowerCase() === SIGN_IN_PATH && method === 'GET' && clearancePresent;
+        if (challengeResource || sameOriginChallenge || sameOriginPageAsset || retrySignInNavigation) {
+          if (challengeResource || sameOriginChallenge) challengePlatformRequestsAllowed += 1;
+          else if (challengeResource) challengeResourcesAllowed += 1;
+          await route.continue();
+          return;
+        }
         requestTrace.policyDenied += 1;
         blocked.push({ method, reason: 'sign_in_stop_enforced' });
         if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), null);
@@ -2601,7 +2622,9 @@ async function runCapture() {
         searchParams: requestUrl.searchParams,
         authPostPath,
         authPostConsumed,
-        isNavigationRequest: request.isNavigationRequest()
+        isNavigationRequest: request.isNavigationRequest(),
+        isMainFrameNavigation,
+        resourceType
       });
 
       if (!decision.allow) {
@@ -2620,6 +2643,10 @@ async function runCapture() {
       if (isSignInPost) {
         authPostConsumed = true;
         requestTrace.signInPostsAllowed += 1;
+      } else if (decision.reason === 'cloudflare_challenge_verification') {
+        challengePlatformRequestsAllowed += 1;
+      } else if (decision.reason === 'cloudflare_challenge_resource') {
+        challengeResourcesAllowed += 1;
       } else if (method !== 'GET' && method !== 'HEAD') {
         requestTrace.otherWriteMethodsAllowed += 1;
       }
@@ -2699,21 +2726,13 @@ async function runCapture() {
           upstreamFailure: false
         };
       }
-      if (isSignInNavigation && signInCaptureStopReason({ status: responseStatus }) !== null) {
+      if (isSignInNavigation && responseStatus >= 400) {
+        // Render the site's actual error/challenge document so browser-side
+        // challenge JavaScript can execute and receive normal Set-Cookie updates.
+        // While stopped, only challenge traffic and page presentation assets pass.
         signInStopEnforced = true;
-        if (request.isNavigationRequest()) {
-          navigationOutcomes.set(request.url(), {
-            finalUrl: chain.finalUrl,
-            status: responseStatus,
-            responseBodySuppressed: true
-          });
-        }
-        await route.fulfill({
-          status: 200,
-          contentType: 'text/html; charset=utf-8',
-          body: AUTH_STOP_DOCUMENT
-        }).catch(() => route.abort());
-        return;
+      } else if (isSignInNavigation && responseStatus >= 200 && responseStatus < 300) {
+        signInStopEnforced = false;
       }
       if (request.isNavigationRequest()) navigationOutcomes.set(request.url(), { finalUrl: chain.finalUrl, status: responseStatus });
       await route.fulfill({ response: chain.response });
@@ -2733,6 +2752,8 @@ async function runCapture() {
         crossOriginRequestsDenied: requestTrace.crossOriginDenied,
         crossOriginRedirectsDenied: requestTrace.crossOriginRedirectsDenied,
         webSocketConnectionsBlocked,
+        challengePlatformRequestsAllowed,
+        challengeResourcesAllowed,
         pageNonHttpTransportApisDisabled: true,
         mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
         redirectsInspected: requestTrace.redirectsInspected,
@@ -2771,7 +2792,8 @@ async function runCapture() {
             status: response.status(),
             contentType: safeMediaType(response.headers()['content-type']),
             parseableJson: true,
-            shape: summarizeJsonShape(parsed)
+            shape: summarizeJsonShape(parsed),
+            gameplayValues: summarizeGameplayValues(parsed)
           });
           return;
         }
