@@ -47,11 +47,6 @@ const core = Object.freeze({
   gameClientObservationTransportResearch249: __require("runtime/adapters/game_client_observation_transport_research249.js"),
   nativeTurnPreparation: __require("src/core/native_turn_preparation.js"),
   policyWinFeatures: __require("training/wpr/policy_win_features.js"),
-  engineSelfPlayLearning: __require("training/pipeline/engine_selfplay_learning.js"),
-  engineSimulatorRootSourceR557: __require("training/pipeline/engine_simulator_root_source_r557.js"),
-  engineSelfPlayRunnerResearch273: __require("training/pipeline/engine_selfplay_runner_research273.js"),
-  gameAiBehaviorPolicyR376: __require("training/opponents/game_ai_behavior_policy_r376.js"),
-  engineHybridPolicyR377: __require("training/opponents/engine_hybrid_policy_r377.js"),
   terminalState: __require("src/core/terminal_state.js")
 });
 const transport245 = __require("runtime/adapters/game_client_action_transport_research245.js");
