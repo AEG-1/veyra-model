@@ -293,6 +293,17 @@ assert.match(markdown, /A branch never increases the independent-root denominato
   }), error => error && error.code === 'INTEGRATED_OUTCOME_ROOT_RECEIPT_MISMATCH');
 }
 
+// Result seeds preserve the runner's scalar type; JS string coercion is not identity.
+{
+  const cell = cellFixtures[0];
+  const malformed = structuredClone(fullSyntheticCellRun(cell));
+  malformed.tournament.pairs[0].results[0].seed = { toString: () => '900001' };
+  assert.throws(() => summarizeIntegratedOutcomeMatrix({
+    ...input,
+    cellRuns: [malformed, ...fullRuns.slice(1)]
+  }), error => error && error.code === 'INTEGRATED_OUTCOME_SEED_INVALID');
+}
+
 // Seat swaps, result completeness and fixed policy identities are hard checks.
 {
   const cell = cellFixtures[0];
