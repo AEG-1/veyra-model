@@ -1,0 +1,124 @@
+'use strict';
+
+// Exercise the maintained R557 -> R550/R173 -> R273 -> R369 path on one
+// bounded 1v1 cell and training roots only. This is execution evidence, not
+// qualification. Eleven roots provide a bounded sample capable of exceeding
+// the R369 WPR minimum when paired matches complete; floor failures stay visible.
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
+const Runner = require('../scripts/plan07_stage_d_training_run.js');
+const skillBook = require('../data/skill_book.json');
+
+const prepared = Runner.prepareTrainingRunInputs(api);
+assert.equal(prepared.runScope, 'training');
+assert.equal(prepared.trainingSeeds.length, 12);
+assert.equal(prepared.rootClusterManifest.splitManifest.trainingClusters.length, 12);
+assert.equal(prepared.rootClusterManifest.splitManifest.modelSelectionClusters.length, 0);
+assert.equal(prepared.rootClusterManifest.splitManifest.calibrationClusters.length, 0);
+assert.equal(prepared.rootClusterManifest.splitManifest.finalTestClusters.length, 0);
+
+const sourceCell = prepared.preparedCells.find(cell => cell.key === 'engine_vs_defense_ai::1v1');
+assert.ok(sourceCell, 'the bounded integration cell must exist');
+const selectedRoots = sourceCell.scenarios.slice(0, 11);
+assert.equal(selectedRoots.length, 11);
+assert.ok(selectedRoots.every(scenario => scenario.splitPartition === 'training'));
+const selectedClusters = new Set(selectedRoots.map(scenario => scenario.initialStateCluster));
+assert.equal(selectedClusters.size, 11);
+
+const testCell = {
+  ...sourceCell,
+  scenarios: selectedRoots,
+  rootDecisionReceipts: sourceCell.rootDecisionReceipts.filter(row =>
+    selectedClusters.has(row.initialStateCluster)),
+  actionOracleScenarios: sourceCell.actionOracleScenarios.filter(scenario =>
+    selectedClusters.has(scenario.initialStateCluster))
+};
+assert.equal(testCell.rootDecisionReceipts.length, 11);
+assert.equal(testCell.actionOracleScenarios.length, 22);
+
+const skillNames = Object.keys(skillBook.skills).sort();
+const actionFeatureNames = Runner.createFeatureSchema(skillNames);
+const result = Runner.runPreparedCell(api, testCell, {
+  maxPlies: 80,
+  actionFeatureNames,
+  skillNames
+});
+
+assert.equal(result.populationId, 'engine_vs_defense_ai');
+assert.equal(result.matchMode, '1v1');
+assert.equal(result.sourceRootCount, 11);
+assert.equal(result.tournament.scheduledPairCount, 11);
+assert.equal(
+  result.tournament.completedPairCount + result.tournament.blockedPairCount,
+  11,
+  'every selected source root needs a completed or explicitly blocked pair'
+);
+assert.ok(
+  result.tournament.completedPairCount > 0,
+  'the integration test must complete at least one paired terminal match'
+);
+assert.ok(Array.isArray(result.tournament.pairResults));
+assert.ok(Array.isArray(result.tournament.blockedMatches));
+
+// R273 must return actual rollout rows. R369 is invoked per policy; a floor
+// failure is acceptable only as an explicit blocker with real denominators.
+const wprEntries = Object.entries(result.wpr);
+assert.ok(wprEntries.length >= 1, 'WPR execution must produce per-policy results');
+let totalRollouts = 0;
+for (const [policyKey, row] of wprEntries) {
+  const rolloutCount = row.denominators?.rolloutCount ?? row.rolloutCount ?? row.rollouts?.length ?? 0;
+  totalRollouts += rolloutCount;
+  assert.ok(rolloutCount > 0, policyKey + ' must have actual R273 rollout rows');
+  if (row.disposition === 'trained_development_only_uncalibrated') {
+    assert.ok(row.model && /^[a-f0-9]{64}$/.test(row.model.modelSha256));
+    assert.equal(row.metrics.status, 'NOT_RUN_TRAINING_ONLY');
+    assert.ok(row.denominators.trainingRootCount >= 5);
+    assert.equal(row.denominators.outcomeCounts.policySideWins
+      + row.denominators.outcomeCounts.opponentSideWins
+      + row.denominators.outcomeCounts.draws, rolloutCount);
+  } else {
+    assert.equal(row.disposition, 'NOT_QUALIFIED');
+    assert.ok(row.blocker?.code, policyKey + ' WPR floor failure needs an explicit code');
+  }
+}
+assert.ok(totalRollouts > 0, 'at least one R273 rollout must be persisted');
+
+// The R550/R173 counterfactual path must execute and invoke the R369 action
+// trainer on generated rows. Output is known-subset diagnostic only.
+assert.ok(result.actionOracle.eligibleRootCount >= 5);
+assert.notEqual(result.actionOracle.disposition, 'NOT_RUN');
+assert.ok(result.actionOracle.rowCount > 0, 'action-oracle execution must produce rows');
+assert.equal(result.actionOracle.rowCount, result.actionOracle.rows.length);
+assert.ok(['trained_known_subset_diagnostic_only', 'NOT_QUALIFIED']
+  .includes(result.actionOracle.modelDisposition));
+if (result.actionOracle.modelDisposition === 'trained_known_subset_diagnostic_only') {
+  assert.ok(result.actionOracle.model?.modelSha256);
+  assert.equal(result.actionOracle.model.candidateSetQualificationEligible, false);
+} else {
+  assert.ok(result.actionOracle.modelBlocker?.code);
+}
+
+for (const row of Object.values(result.wpr).flatMap(entry => entry.rollouts || [])) {
+  assert.ok(selectedClusters.has(row.initialStateCluster));
+}
+for (const row of result.actionOracle.rows) {
+  assert.ok(selectedClusters.has(row.initialStateCluster));
+}
+
+console.log(JSON.stringify({
+  integration: 'R557-R550-R173-R273-R369',
+  populationId: result.populationId,
+  matchMode: result.matchMode,
+  trainingRoots: result.sourceRootCount,
+  completedPairs: result.tournament.completedPairCount,
+  blockedPairs: result.tournament.blockedPairCount,
+  wprRollouts: totalRollouts,
+  wprDispositions: Object.fromEntries(wprEntries.map(entry => [entry[0], entry[1].disposition])),
+  actionOracleRows: result.actionOracle.rowCount,
+  actionModelDisposition: result.actionOracle.modelDisposition,
+  qualificationEligible: false
+}));

@@ -80,7 +80,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
     'tests/plan07-named-action-policy-baselines.cjs',
-    'tests/plan07-stage-d-training-runner-contract.cjs'
+    'tests/plan07-stage-d-training-runner-contract.cjs',
+    'tests/plan07-stage-d-one-cell-integration.cjs'
   ]),
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs'
