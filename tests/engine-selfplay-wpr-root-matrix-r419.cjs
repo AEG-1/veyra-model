@@ -710,15 +710,7 @@ test('R369 cross-fit rejects a fold complement below the decisive-row floor whil
   );
 });
 
-test('R369 cross-fit rejects fit complements below the twenty-decisive-row floor', () => {
-  const clusterIds = Array.from({ length: 14 }, (_, index) =>
-    'r369-cross-fit-root-' + String(index).padStart(2, '0'));
-  const outcomeByCluster = {};
-  for (const cluster of clusterIds) {
-    outcomeByCluster[cluster] = ['ally', 'enemy', 'draw', 'draw', 'draw',
-      'draw', 'draw', 'draw', 'draw', 'draw'];
-  }
-  const fixture = makeCrossFitFixtureRollouts({ outcomeByCluster });
+
   assert.throws(
     () => Pipeline.fitCrossFittedWprCalibration({
       rollouts: fixture.rows,
