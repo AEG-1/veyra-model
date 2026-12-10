@@ -293,7 +293,8 @@ function buildTrainingOnlyRootBundle(populationContracts) {
   };
   const manifestCore = {
     schema: RootSource.ROOT_CLUSTER_MANIFEST_SCHEMA,
-    source,
+    splitPartitionScope: TRAINING_SPLIT,
+    source: { ...source, splitPartitionScope: TRAINING_SPLIT },
     populationMatrixSha256,
     cells: sortedCells,
     splitManifest
@@ -620,6 +621,7 @@ function runPreparedCell(api, cell, options) {
   const featureProvider = SelfPlay.resolveRegisteredRolloutFeatureProvider(WPR_FEATURE_PROVIDER_ID);
   if (!featureProvider) fail('Registered WPR public-state feature provider is unavailable', 'STAGE_D_WPR_FEATURE_PROVIDER_MISSING');
   const featureIdentity = {
+    schema: featureProvider.schema,
     id: featureProvider.id,
     version: featureProvider.version,
     configSha256: featureProvider.configSha256,
@@ -716,9 +718,19 @@ function runPreparedCell(api, cell, options) {
       actionOracle.blockedRootCount = generated.blocked.length;
       actionOracle.disposition = generated.blocked.length === 0 && generated.rows.length > 0
         ? 'generated_known_subset_diagnostic_rows' : 'generated_with_blocked_roots';
+      actionOracle.candidateCoverage = {
+        generatedRows: generated.rows.length,
+        completeCatalogRows: generated.rows.filter(row => row.candidateSetComplete === true).length,
+        knownSubsetRows: generated.rows.filter(row => row.candidateSetComplete !== true).length,
+        qualificationEligibleRows: generated.rows.filter(row => row.globalOptimalActionLabelEligible === true).length
+      };
       actionOracle.generation = {
         metadata: generated.metadata,
-        blocked: generated.blocked,
+        blocked: generated.blocked.map(row => ({
+          scenarioId: row.scenarioId,
+          initialStateCluster: row.initialStateCluster,
+          code: safeCode(row, 'ACTION_ORACLE_BLOCKED')
+        })),
         terminalUtilityRunAudit: generated.terminalUtilityRunAudit
       };
       if (generated.rows.length > 0) {
@@ -776,7 +788,11 @@ function runPreparedCell(api, cell, options) {
       completedPairCount: pairResults.length,
       blockedPairCount: tournament.blockedMatches.length,
       pairResults,
-      blockedMatches: tournament.blockedMatches,
+      blockedMatches: tournament.blockedMatches.map(row => ({
+        scenarioId: row.scenarioId,
+        initialStateCluster: row.initialStateCluster,
+        code: safeCode(row, 'SELFPLAY_BLOCKED')
+      })),
       terminalOutcomeCounts: pairResults.reduce((counts, row) => {
         for (const result of row.results || []) {
           if (result.winner === 'A') counts.policyAWins += 1;
