@@ -123,6 +123,89 @@ assert.equal(partial.actions.some(row => row.skill.name === 'Slash'), false);
 assert.equal(partial.coverage.trainingEligible, false);
 assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
 
+// Native-action contract regression: a 5v5 Cleric can retain an audited
+// Judgment Seal attack candidate while Heal remains unresolved because no
+// Tier-1 target-type assumption is supplied to the R511 decision root.
+function makeClericTeamRoot() {
+  const roster = [];
+  for (const side of ['ally', 'enemy']) {
+    for (let position = 1; position <= 5; position += 1) {
+      roster.push({
+        id: side + '-cleric-' + position,
+        side,
+        class: 'Cleric',
+        position,
+        alive: true,
+        hp: 100,
+        maxHP: 100,
+        shield: 0,
+        tokens: 100,
+        tokensMax: 100,
+        advancedResourceName: 'Grace',
+        resource: 100,
+        resourceMax: 100,
+        stunTurns: 0,
+        poisonTurns: 0,
+        oathShieldCooldown: 0
+      });
+    }
+  }
+  const identity = {
+    scenarioId: 'r550-native-heal-unresolved',
+    initialStateCluster: 'r550-native-heal-unresolved-cluster',
+    seed: 55003
+  };
+  const manifests = roster.map(unit => offlineProvider.actorLoadoutManifestFactory({
+    actorId: unit.id,
+    className: 'Cleric',
+    side: unit.side,
+    mode: '5v5',
+    ...identity,
+    skillNames: ['Heal', 'Judgment Seal'],
+    assumption: 'Tier 1 synthetic Cleric loadout for R550 native-action contract regression; not an authenticated live loadout'
+  }));
+  const sideOrder = ['ally', 'enemy'];
+  const initialCycleEligibleActorIds = [];
+  for (let position = 1; position <= 5; position += 1) {
+    initialCycleEligibleActorIds.push('ally-cleric-' + position, 'enemy-cleric-' + position);
+  }
+  return {
+    roster,
+    binding: {
+      ...identity,
+      mode: '5v5',
+      sideOrder,
+      initialCycleEligibleActorIds,
+      positionField: 'position',
+      offlineActorLoadoutManifests: manifests
+    }
+  };
+}
+const nativeRoot = makeClericTeamRoot();
+const nativeProvider = makeProvider(nativeRoot);
+const nativeResult = nativeProvider(nativeRoot.roster, 'ally-cleric-1', {
+  scenarioId: nativeRoot.binding.scenarioId,
+  phase: 'counterfactual_root_preflight'
+});
+assert.equal(nativeResult.complete, true);
+assert.equal(nativeResult.coverage.actionSetCompleteness,
+  'known_candidates_with_unresolved_native_action_exclusions');
+assert.ok(nativeResult.actions.some(action => action.skill.name === 'Judgment Seal'),
+  'the independently audited 5v5 attack sibling remains available');
+assert.ok(nativeResult.coverage.unresolvedNativeActions.some(row =>
+  row.skillName === 'Heal'
+  && row.kind === 'heal'
+  && row.reasonCode === 'target_set_input_unknown'
+  && row.targetSetProbe === true
+  && row.targetCandidateCount === 0
+  && row.targetCandidateCountKnown === false),
+  'Heal without a target-type manifest must be retained as an explicit native unresolved disposition');
+const nativeExcludedHeal = nativeResult.coverage.excludedNativeActions.find(row => row.skillName === 'Heal');
+assert.equal(nativeExcludedHeal?.status, 'unresolved');
+assert.equal(nativeExcludedHeal?.reasonCode, 'target_set_input_unknown');
+assert.equal(nativeResult.coverage.trainingEligible, false);
+assert.equal(nativeResult.coverage.winProbabilityEligible, false);
+
 // Missing-sibling canary: even after the receipt is re-addressed, R514 detects
 // the omission and the bridge rejects the root rather than emitting a partial set.
 assert.equal(runner.hashJson({ presentUndefined: undefined }), runner.hashJson({}),
