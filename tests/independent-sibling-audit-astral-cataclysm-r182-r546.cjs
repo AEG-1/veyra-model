@@ -218,7 +218,13 @@ for (const unit of evaded.secondary) {
 // un-intercepted AoE path before any combatant state is mutated.
 const protectedFixture = makeRoster();
 const protectedSecondary = protectedFixture.secondary.find(unit => unit.id === 'secondary-poison');
-api.effects.applyAegisProtection(protectedSecondary, protectedFixture.protector);
+const enemyProtector = fighter({
+  id: 'enemy-aegis-protector',
+  side: 'enemy',
+  className: 'Paladin'
+});
+protectedFixture.roster.push(enemyProtector);
+api.effects.applyAegisProtection(protectedSecondary, enemyProtector);
 const protectedBefore = structuredClone(protectedFixture.roster);
 assert.throws(
   () => api.engine.resolveAttack({
