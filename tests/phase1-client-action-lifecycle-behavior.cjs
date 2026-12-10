@@ -186,6 +186,14 @@ async function main() {
     assert.equal(sameTurnResult.clearedUnknownOutcome, false);
     assert.equal(ledger.blockStatus(MATCH_ID, 4), scenario.expectedBlock);
 
+    // A matching cursor from turn 4 is still stale when paired with a caller
+    // claim that the snapshot is now turn 5. The turn comes from the same
+    // response as the cursor; it cannot be supplied independently.
+    const staleTurnEvidence = cursorEvidence(battlePayload({ turnNo: 4 }));
+    const staleTurnResult = ledger.reconcileFreshState(MATCH_ID, 5, staleTurnEvidence);
+    assert.equal(staleTurnResult.reconciliationBlocked, true);
+    assert.equal(staleTurnResult.clearedUnknownOutcome, false);
+
     // Only a fresh, same-match, contiguous cursor response on an advanced turn
     // clears the outcome guard (including ambiguity).
     const freshPayload = battlePayload({ turnNo: 5 });
@@ -227,6 +235,40 @@ async function main() {
     () => buildRequest(battlePayload({ turnUserId: 'different-user' })),
     error => error && error.code === 'GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN'
   );
+
+  // The poll loop itself must use the same strict source-turn validator,
+  // before cursor reconciliation or any poll state/Engine work is mutated.
+  for (const invalidTurnNo of [true, false, null, undefined, '', '4', [], {}]) {
+    const malformed = battlePayload();
+    // Assign directly so undefined remains an explicit malformed wire value.
+    // The battlePayload helper's turnNo argument has a default value.
+    malformed.match.turn_no = invalidTurnNo;
+    let resolvePollError;
+    const pollError = new Promise(resolve => { resolvePollError = resolve; });
+    const poller = R245.createGameClientAutoPlayerResearch245({
+      matchId: MATCH_ID,
+      pageUserId: PAGE_USER_ID,
+      myBattleSide: 'ally',
+      transport: {
+        readBattleState: async () => malformed,
+        reconcileFreshState: () => {
+          throw new Error('malformed source turn must reject before reconciliation');
+        },
+        submit: async () => {
+          throw new Error('malformed source turn must reject before submission');
+        }
+      },
+      initialSinceLogId: SINCE_LOG_ID,
+      onError: resolvePollError,
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl: () => {}
+    });
+    poller.start();
+    const error = await pollError;
+    assert.equal(error?.code, 'GAME_CLIENT_ACTION_INTEGER_INVALID',
+      'poll tick rejects malformed match.turn_no before invoking R246 or reconciliation');
+    poller.stop();
+  }
 
   // The synthetic lifecycle does not relax either independent production lock.
   assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
