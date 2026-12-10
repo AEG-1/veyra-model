@@ -49,9 +49,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Assert the training runner has no undeclared third-party dependencies
-        run: |
-          node -e "const p=require('./package.json'); const names=[...Object.keys(p.dependencies||{}),...Object.keys(p.devDependencies||{})]; if(names.length){ console.error('Unexpected npm dependencies require a committed lockfile:', names.join(', ')); process.exit(1); }"
+          cache: npm
+      - name: Install exact package dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
       - name: Exercise R550, R273, R369 and explicit not-run lock path
@@ -69,9 +69,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Assert the training runner has no undeclared third-party dependencies
-        run: |
-          node -e "const p=require('./package.json'); const names=[...Object.keys(p.dependencies||{}),...Object.keys(p.devDependencies||{})]; if(names.length){ console.error('Unexpected npm dependencies require a committed lockfile:', names.join(', ')); process.exit(1); }"
+      - name: Install exact package dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
       - name: Validate independent #488 approval and exact frozen training-only run lock
