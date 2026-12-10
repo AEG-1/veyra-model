@@ -189,8 +189,8 @@ function makePopulationContract(api, populationId, matchMode, policies) {
 }
 function createFeatureSchema(skillNames) {
   const names = [
-    'self_alive_known_count', 'self_alive_unknown_count',
-    'opponent_alive_known_count', 'opponent_alive_unknown_count',
+    'self_alive_true_count', 'self_alive_false_count', 'self_alive_unknown_count',
+    'opponent_alive_true_count', 'opponent_alive_false_count', 'opponent_alive_unknown_count',
     'self_hp_fraction_mean', 'self_hp_fraction_known_count',
     'opponent_hp_fraction_mean', 'opponent_hp_fraction_known_count',
     'actor_hp_known', 'actor_hp_fraction',
@@ -225,7 +225,8 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
     const alive = unit.public?.alive;
     if (typeof alive === 'boolean') {
       sideStats[unit.side].aliveKnown += 1;
-      if (alive) values[unit.side + '_alive_known_count'] += 1;
+      if (alive) values[unit.side + '_alive_true_count'] += 1;
+      else values[unit.side + '_alive_false_count'] += 1;
     } else {
       sideStats[unit.side].aliveUnknown += 1;
     }
@@ -250,8 +251,8 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
     const maxHp = numeric(actor.public?.maxHP);
     const shield = numeric(actor.public?.shield);
     const tokens = numeric(actor.public?.tokens);
-    const resource = numeric(actor.public?.resource);
-    const resourceMax = numeric(actor.public?.resourceMax);
+    const resource = numeric(actor.public?.resource ?? actor.public?.advancedResource);
+    const resourceMax = numeric(actor.public?.resourceMax ?? actor.public?.advancedResourceMax);
     if (hp !== null && maxHp !== null && maxHp > 0) {
       values.actor_hp_known = 1;
       values.actor_hp_fraction = Math.max(0, Math.min(1, hp / maxHp));
@@ -434,8 +435,7 @@ function prepareTrainingRunInputs(api = require(BUNDLE_PATH)) {
           scenarioId: scenario.scenarioId,
           seed: scenario.randomSeed,
           initialStateCluster: scenario.initialStateCluster,
-          receipt
-: rootReceipt
+          receipt: rootReceipt
         });
         const branches = RootSource.createDeterministicNoLuckBranchesR557(scenario, 2);
         for (const branchScenario of branches) {
@@ -504,8 +504,21 @@ function runPreparedCell(api, cell, options) {
       });
       wpr[policyKey] = {
         disposition: 'trained_development_only_uncalibrated',
+        metricsScope: 'training_partition_in_sample_diagnostic_only',
         model,
         metrics: Learning.evaluateWpr({ model, rollouts: rows }),
+        denominators: {
+          rolloutCount: rows.length,
+          decisiveRolloutCount: rows.filter(row => row.outcome !== 'draw').length,
+          drawRolloutCount: rows.filter(row => row.outcome === 'draw').length,
+          trainingRootCount: new Set(rows.map(row => row.initialStateCluster)).size,
+          outcomeCounts: rows.reduce((counts, row) => {
+            if (row.outcome === 'ally') counts.policySideWins += 1;
+            else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+            else if (row.outcome === 'draw') counts.draws += 1;
+            return counts;
+          }, { policySideWins: 0, opponentSideWins: 0, draws: 0 })
+        },
         rollouts
       };
     } catch (error) {
@@ -591,7 +604,8 @@ function runPreparedCell(api, cell, options) {
   }
   const pairResults = tournament.pairs.map(row => ({
     pair: row.pair,
-    results: row.results
+    results: row.results,
+    games: row.games
   }));
   return {
     populationId: cell.populationId,
@@ -606,8 +620,20 @@ function runPreparedCell(api, cell, options) {
     rootDecisionReceipts: cell.rootDecisionReceipts,
     tournament: {
       metadata: tournament.metadata,
+      scheduledPairCount: cell.scenarios.length,
+      completedPairCount: pairResults.length,
+      blockedPairCount: tournament.blockedMatches.length,
       pairResults,
       blockedMatches: tournament.blockedMatches,
+      terminalOutcomeCounts: pairResults.reduce((counts, row) => {
+        for (const result of row.results || []) {
+          if (result.winner === 'ally') counts.allyWins += 1;
+          else if (result.winner === 'enemy') counts.enemyWins += 1;
+          else if (result.winner === 'draw') counts.draws += 1;
+          else counts.unclassified += 1;
+        }
+        return counts;
+      }, { allyWins: 0, enemyWins: 0, draws: 0, unclassified: 0 }),
       elo: tournament.elo
     },
     wpr,
@@ -653,6 +679,7 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v2.v1',
     createdAt: new Date().toISOString(),
+    runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
     runScope: 'r557_v2_training_partition_only',
     evidenceClassification: 'engine_simulator_self_play_development',
@@ -674,7 +701,7 @@ function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     },
     providers: {
       legalActionProvider: {
-        id: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
+        id: prepared.preparedCells[0]?.offlineProvider.providerId || null,
         evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
         actorLoadoutAuthenticated: false,
         tier0Eligible: false
