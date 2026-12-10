@@ -357,7 +357,8 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             self.assertNotIn(forbidden, markdown)
         self.assertIn("same_value", markdown)
         self.assertIn("type_mismatch", markdown)
-        self.assertIn("actor_key_value_relation", markdown)
+        self.assertIn("Actor key relation", markdown)
+        self.assertIn("Target key relation", markdown)
 
     def test_identifiers_skill_names_and_formula_values_are_never_emitted(self) -> None:
         report = summarize_raw_linked_mechanics(
