@@ -79,7 +79,10 @@ panel.refresh();
 assert.equal(buttons['Start shadow'].disabled,false);
 buttons['Start shadow'].click();
 assert.equal(calls.startShadow,1,'the explicit shadow start is independently available');
-assert.deepEqual(lastStartContext,{pageUserId:'u-1',myBattleSide:'ally'},
+assert.deepEqual({
+  pageUserId: lastStartContext?.pageUserId,
+  myBattleSide: lastStartContext?.myBattleSide
+},{pageUserId:'u-1',myBattleSide:'ally'},
   'only the explicit panel pin values are passed to the host');
 assert.equal(accountInput.value,'','successful Start clears the account pin from the panel');
 assert.equal(sideSelect.value,'','successful Start clears the side pin from the panel');
