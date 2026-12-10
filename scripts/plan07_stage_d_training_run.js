@@ -984,6 +984,8 @@ module.exports = Object.freeze({
   ACTION_FEATURE_SCHEMA,
   createFeatureSchema,
   buildActionFeatures,
+  makeActorObservableSelectionCallback,
+  makeActionOracleOpponentPolicy,
   prepareTrainingRunInputs,
   runTrainingRun,
   parseArgs
