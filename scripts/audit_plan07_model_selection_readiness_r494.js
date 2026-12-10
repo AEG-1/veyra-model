@@ -18,6 +18,9 @@ function section(source, startMarker, endMarker, label) {
   return source.slice(start, end);
 }
 function count(source, needle) { return source.split(needle).length - 1; }
+function hasTrainerOptions(modelCore, optionNames) {
+  return optionNames.every(field => new RegExp('\\\\b' + field + '\\\\s*:').test(modelCore));
+}
 
 function auditSources({ trainingRunner, learningModule }) {
   const cell = section(trainingRunner, 'function runPreparedCell(api, cell, options) {', 'function parseArgs(argv) {', 'Stage 1 cell runner');
@@ -94,4 +97,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = Object.freeze({ auditRepository, auditSources, main });
+module.exports = Object.freeze({ auditRepository, auditSources, hasTrainerOptions, main });
