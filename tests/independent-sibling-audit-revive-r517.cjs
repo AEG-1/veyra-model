@@ -27,6 +27,7 @@ function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
       reviveShieldAmount: 0,
       tokens: 100,
       tokensMax: 100,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
       stunTurns: 0,
       advancedResourceName: 'Oath',
       resource: 0,
