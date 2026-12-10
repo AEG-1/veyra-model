@@ -9,10 +9,32 @@ const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const DECISION_BUNDLE = 'veyra-player-decision-kernel-r508.js';
 const OUTPUT_NAME = 'veyra-shadow-controller-r508.user.js';
+const MANIFEST_NAME = OUTPUT_NAME + '.manifest.json';
+const USERSCRIPT_NAME = 'VEYRA Shadow Controller (R508 Development)';
+const USERSCRIPT_VERSION = '0.0.0-r508-shadow';
+const TARGET_ORIGIN = 'https://demonicscans.org';
+const TARGET_PATH = '/pvp_battle.php';
 const DECISION_GLOBAL = 'VEYRA_DECISION_KERNEL_R508';
+const PROVENANCE_PATHS = Object.freeze([
+  'package.json',
+  'scripts/build-headless-runtime.js',
+  'scripts/build-userscript.js',
+  'src/userscript/entry.js',
+  'ui/src/browser-shadow-host.mjs',
+  'ui/src/panel.mjs'
+]);
 
 function readSource(relativePath) {
   return fs.readFileSync(path.join(ROOT, relativePath), 'utf8');
+}
+
+function sha256Bytes(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function sourceRecord(relativePath) {
+  const bytes = fs.readFileSync(path.join(ROOT, relativePath));
+  return Object.freeze({ path: relativePath, bytes: bytes.byteLength, sha256: sha256Bytes(bytes) });
 }
 
 function browserModuleExpression(relativePath, exportNames) {
@@ -65,11 +87,11 @@ function buildUserscript() {
 
   const metadata = [
     '// ==UserScript==',
-    '// @name         VEYRA Shadow Controller (R508 Development)',
+    '// @name         ' + USERSCRIPT_NAME,
     '// @namespace    https://github.com/AEG-1/veyra-model',
-    '// @version      0.0.0-r508-shadow',
+    '// @version      ' + USERSCRIPT_VERSION,
     '// @description  Read-only shadow decision preview; production action submission and activation are disabled.',
-    '// @match        https://demonicscans.org/pvp_battle.php*',
+    '// @match        ' + TARGET_ORIGIN + TARGET_PATH + '*',
     '// @run-at       document-idle',
     '// @grant        none',
     '// @noframes',
@@ -93,11 +115,48 @@ function buildUserscript() {
   const outputPath = path.join(DIST, OUTPUT_NAME);
   fs.writeFileSync(outputPath, output);
   const bytes = Buffer.byteLength(output, 'utf8');
-  const sha256 = createHash('sha256').update(output, 'utf8').digest('hex');
+  const sha256 = sha256Bytes(Buffer.from(output, 'utf8'));
+  const decisionBytes = fs.readFileSync(decisionPath);
+  const sourceManifest = fs.readFileSync(path.join(ROOT, 'build/module-registry.json'));
+  const sourceChecksums = fs.readFileSync(path.join(ROOT, 'SHA256SUMS_SOURCE.txt'));
+  const manifest = Object.freeze({
+    schema: 'veyra.browser_userscript_build_manifest.v1',
+    artifactStatus: 'development_shadow_only_not_release',
+    userscript: {
+      name: USERSCRIPT_NAME,
+      version: USERSCRIPT_VERSION,
+      output: path.relative(ROOT, outputPath),
+      bytes,
+      sha256,
+      match: TARGET_ORIGIN + TARGET_PATH + '*',
+      runAt: 'document-idle'
+    },
+    engine: {
+      decisionBundle: path.relative(ROOT, decisionPath),
+      bytes: decisionBytes.byteLength,
+      sha256: sha256Bytes(decisionBytes),
+      moduleRegistry: 'build/module-registry.json',
+      moduleRegistrySha256: sha256Bytes(sourceManifest),
+      sourceChecksums: 'SHA256SUMS_SOURCE.txt',
+      sourceChecksumsSha256: sha256Bytes(sourceChecksums)
+    },
+    sources: PROVENANCE_PATHS.map(sourceRecord),
+    safety: {
+      mode: 'shadow_only',
+      allowedRequestMethods: ['GET'],
+      productionSubmissionEnabled: false,
+      productionActivationEnabled: false
+    }
+  });
+  const manifestText = JSON.stringify(manifest, null, 2) + '\n';
+  const manifestPath = path.join(DIST, MANIFEST_NAME);
+  fs.writeFileSync(manifestPath, manifestText, 'utf8');
   const result = Object.freeze({
     output: path.relative(ROOT, outputPath),
     bytes,
     sha256,
+    manifest: path.relative(ROOT, manifestPath),
+    manifestSha256: sha256Bytes(Buffer.from(manifestText, 'utf8')),
     mode: 'shadow_only',
     methodsAllowed: ['GET'],
     productionSubmissionEnabled: false,
@@ -109,4 +168,4 @@ function buildUserscript() {
 
 if (require.main === module) buildUserscript();
 
-module.exports = Object.freeze({ OUTPUT_NAME, browserModuleExpression, buildUserscript });
+module.exports = Object.freeze({ OUTPUT_NAME, MANIFEST_NAME, browserModuleExpression, buildUserscript });
