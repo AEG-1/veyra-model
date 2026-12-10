@@ -313,6 +313,7 @@ function buildTrainingOnlyRootBundle(populationContracts) {
     populationCellCount: sortedCells.length,
     populationScenarioCount: sortedCells.length * sourceRoots.length,
     rootsPerSplit: { training: 12, modelSelection: 0, calibration: 0, finalTest: 0 },
+    rootGeneratorVersion: version,
     splitPartitionScope: TRAINING_SPLIT,
     sourceDomain: 'engine_simulator',
     labelSource: 'engine_terminal_outcome',
@@ -345,6 +346,7 @@ function createFeatureSchema(skillNames) {
     'actor_resource_known', 'actor_resource_fraction',
     'candidate_cost_known', 'candidate_cost',
     'candidate_resource_cost_known', 'candidate_resource_cost',
+    'candidate_target_known', 'candidate_target_count_known', 'candidate_kind_known',
     'candidate_target_count',
     'candidate_target_is_self', 'candidate_target_is_opponent',
     'candidate_kind_attack', 'candidate_kind_heal',
@@ -429,15 +431,23 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
   const targets = [];
   if (typeof candidate.target === 'string') targets.push(candidate.target);
   if (Array.isArray(candidate.targets)) targets.push(...candidate.targets.filter(value => typeof value === 'string'));
-  values.candidate_target_count = numeric(candidate.targetCount) ?? targets.length;
+  const hasTargetEvidence = typeof candidate.target === 'string'
+    || Array.isArray(candidate.targets)
+    || Number.isSafeInteger(candidate.targetCount);
+  values.candidate_target_known = hasTargetEvidence ? 1 : 0;
+  const explicitTargetCount = numeric(candidate.targetCount);
+  values.candidate_target_count_known = explicitTargetCount !== null || targets.length > 0 ? 1 : 0;
+  values.candidate_target_count = explicitTargetCount ?? targets.length;
   values.candidate_target_is_self = targets.some(ref => ref.startsWith('self:')) ? 1 : 0;
   values.candidate_target_is_opponent = targets.some(ref => ref.startsWith('opponent:')) ? 1 : 0;
-  const kind = String(candidate.kind ?? '').toLowerCase();
+  const kindKnown = typeof candidate.kind === 'string' && candidate.kind.trim() !== '';
+  values.candidate_kind_known = kindKnown ? 1 : 0;
+  const kind = kindKnown ? candidate.kind.toLowerCase() : '';
   values.candidate_kind_attack = ['attack', 'atk', 'skill'].includes(kind) ? 1 : 0;
   values.candidate_kind_heal = kind === 'heal' ? 1 : 0;
   values.candidate_kind_revive = kind === 'revive' ? 1 : 0;
   values.candidate_kind_support = kind === 'support' ? 1 : 0;
-  values.candidate_kind_other = values.candidate_kind_attack + values.candidate_kind_heal
+  values.candidate_kind_other = kindKnown && values.candidate_kind_attack + values.candidate_kind_heal
       + values.candidate_kind_revive + values.candidate_kind_support === 0 ? 1 : 0;
   values.mode_1v1 = mode === '1v1' ? 1 : 0;
   values.mode_5v5 = mode === '5v5' ? 1 : 0;
