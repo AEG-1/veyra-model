@@ -8,7 +8,7 @@ const context = vm.createContext({});
 vm.runInContext(source.replace('export function mountVeyraStatusPanel', 'function mountVeyraStatusPanel')
   + '\n globalThis.mountVeyraStatusPanel = mountVeyraStatusPanel;', context);
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.disabled = false; this.textContent = ''; this.attrs = {}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.disabled = false; this.textContent = ''; this.attrs = {}; this.value = ''; }
   setAttribute(k,v) { this.attrs[k]=v; }
   append(...items) { this.children.push(...items); }
   appendChild(item) { this.children.push(item); return item; }
@@ -20,6 +20,7 @@ class Element {
 const doc = { createElement(tag) { return new Element(tag); } };
 const root = new Element('root');
 let calls = { start:0, startShadow:0, stop:0, tickNow:0 };
+let lastStartContext = null;
 let statusReads = 0;
 let scheduledRefresh = null;
 let scheduledDelay = null;
@@ -39,7 +40,7 @@ const client = {
   getStatus:()=>{ statusReads++; return status; },
   getCompactPolicyInfo:()=>({id:'R455'}),
   start:()=>calls.start++,
-  startShadow:()=>calls.startShadow++,
+  startShadow:context=>{ calls.startShadow++; lastStartContext = context; status = { ...status, shadowRunning:true }; return true; },
   stop:()=>calls.stop++,
   tickNow:()=>calls.tickNow++
 };
@@ -56,18 +57,32 @@ assert.match(injectedStyle.textContent, /:host\{font:13px system-ui,sans-serif;c
 assert.match(injectedStyle.textContent, /button\{margin:4px;padding:6px 10px\}/);
 assert.equal(fs.existsSync(path.join(__dirname,'../ui/src/panel.css')),false,
   'the unused panel stylesheet sidecar remains removed');
-const controls=host.children[3].children;
+const pinControls = host.children[2];
+const accountInput = pinControls.children[0].children[0];
+const sideSelect = pinControls.children[1].children[0];
+const controls=host.children[4].children;
 const buttons=Object.fromEntries(controls.map(b=>[b.textContent,b]));
 assert.equal(buttons.Start.disabled,true);
 assert.equal(buttons['Run one decision'].disabled,true);
-assert.equal(buttons['Start shadow'].disabled,false);
+assert.equal(buttons['Start shadow'].disabled,true,
+  'shadow Start requires both explicit identity pins');
 assert.equal(buttons.Stop.disabled,false);
 buttons.Start.click();
 buttons['Run one decision'].click();
 assert.deepEqual(calls,{start:0,startShadow:0,stop:0,tickNow:0},
   'production controls remain blocked by the release lock');
 buttons['Start shadow'].click();
+assert.equal(calls.startShadow,0,'shadow Start cannot proceed without pinned account and side');
+accountInput.value = 'u-1';
+sideSelect.value = 'ally';
+panel.refresh();
+assert.equal(buttons['Start shadow'].disabled,false);
+buttons['Start shadow'].click();
 assert.equal(calls.startShadow,1,'the explicit shadow start is independently available');
+assert.deepEqual(lastStartContext,{pageUserId:'u-1',myBattleSide:'ally'},
+  'only the explicit panel pin values are passed to the host');
+assert.equal(accountInput.value,'','successful Start clears the account pin from the panel');
+assert.equal(sideSelect.value,'','successful Start clears the side pin from the panel');
 buttons.Stop.click();
 assert.equal(calls.stop,1,'Stop remains operable while production is locked');
 
