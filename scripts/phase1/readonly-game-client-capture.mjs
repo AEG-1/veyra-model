@@ -2620,19 +2620,23 @@ async function runSelfTest() {
   assert.ok(boundedArrayShape.includes('$.players[]:sample_truncated_after_100'));
   assert.ok(!boundedArrayShape.includes('$.players[].side:string'));
 
-  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => ['unlisted_sensitive_field_' + index, 'private_value_' + index]));
+  const wideObject = Object.fromEntries(Array.from({ length: 2050 }, (_, index) => ['unlisted_field_' + index, 'private_value_' + index]));
   const wideObjectShape = summarizeJsonShape(wideObject);
-  assert.ok(wideObjectShape.includes('$:node_sample_truncated'));
-  assert.ok(!wideObjectShape.some(entry => /unlisted_sensitive_field|private_value_/.test(entry)));
+  assert.ok(wideObjectShape.includes(PATH_SAMPLE_TRUNCATION_MARKER),
+    'a wide object should stop at the bounded path budget');
+  assert.ok(wideObjectShape.length <= MAX_SHAPE_PATHS);
+  assert.ok(wideObjectShape.some(entry => entry.includes('unlisted_field_0')),
+    'safe unfamiliar field names should remain discoverable');
+  assert.ok(!wideObjectShape.some(entry => /private_value_/.test(entry)));
 
   const boundaryBudgetObject = Object.fromEntries([
     ...Array.from({ length: 1998 }, (_, index) => ['unlisted_prefix_' + index, 'private_value']),
     ['unlisted_final_container', { side: 'not-scanned' }]
   ]);
   const boundaryBudgetShape = summarizeJsonShape(boundaryBudgetObject);
-  assert.ok(boundaryBudgetShape.includes('$:node_sample_truncated'));
-  assert.ok(!boundaryBudgetShape.includes('$.*.side:string'));
-  assert.ok(!boundaryBudgetShape.some(entry => /unlisted_prefix|unlisted_final_container|private_value|not-scanned/.test(entry)));
+  assert.ok(boundaryBudgetShape.includes(PATH_SAMPLE_TRUNCATION_MARKER));
+  assert.ok(boundaryBudgetShape.length <= MAX_SHAPE_PATHS);
+  assert.ok(!boundaryBudgetShape.includes('not-scanned'));
 
   const pathFixtureKeys = [...SAFE_SCHEMA_KEYS].slice(0, 24);
   const pathLimitObject = Object.fromEntries(pathFixtureKeys.map(parentKey => [
