@@ -280,8 +280,11 @@
       const hasPendingOutcome = outcomeTurns.length > 0;
       const expectedCursor = outcomeCursorByMatch.get(key);
       const evidenceCursor = Number(evidence?.cursor?.sinceLogId);
+      const evidenceTurn = evidence?.turnNo;
       const evidenceValid = isRecord(evidence)
+        && Number.isSafeInteger(turn) && turn >= 0
         && String(evidence.matchId) === key
+        && Number.isSafeInteger(evidenceTurn) && evidenceTurn === turn
         && evidence.cursor?.assessed === true
         && evidence.cursor?.status === 'contiguous_response_batch_only'
         && expectedCursor != null
@@ -491,26 +494,26 @@
       assert(ledger.reconcileFreshState('123', 9).clearedUnknownOutcome === false, 'same turn does not clear ambiguity');
       assert(ledger.blockStatus('123', 9) === 'outcome_unknown_requires_fresh_state', 'same-turn reconciliation cannot unlock retry');
 
-      const wrongCursor = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 3 } };
+      const wrongCursor = { matchId: '123', turnNo: 10, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 3 } };
       assert(ledger.blockStatus('123', 10, wrongCursor) === 'reconciliation_blocked', 'wrong cursor cannot authorize a later-turn submission');
       assert(ledger.blockStatus('123', 10) === 'reconciliation_blocked', 'missing evidence cannot authorize a later-turn submission');
-      const matchingCursor = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 4 } };
+      const matchingCursor = { matchId: '123', turnNo: 10, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 4 } };
       assert(ledger.blockStatus('123', 10, matchingCursor) === null, 'later turn plus exact contiguous cursor evidence clears ambiguity');
 
       ledger.markRejected('123', 10, 5);
       assert(ledger.blockStatus('123', 10) === 'server_rejected_this_turn', 'explicit rejection blocks same-turn retry');
       assert(ledger.blockStatus('123', 11) === 'reconciliation_blocked', 'later turn still requires exact cursor evidence');
-      const rejectionEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 5 } };
+      const rejectionEvidence = { matchId: '123', turnNo: 11, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 5 } };
       assert(ledger.blockStatus('123', 11, rejectionEvidence) === null, 'exact later-turn cursor evidence clears rejection guard');
 
       ledger.markAccepted('123', 11, 6);
       assert(ledger.blockStatus('123', 11) === 'already_accepted_this_turn', 'accepted action cannot be duplicated in the same turn');
       assert(ledger.blockStatus('123', 12) === 'reconciliation_blocked', 'accepted prior turn cannot be skipped without reconciliation');
-      const acceptedEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 6 } };
+      const acceptedEvidence = { matchId: '123', turnNo: 12, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 6 } };
       assert(ledger.blockStatus('123', 12, acceptedEvidence) === null, 'exact later-turn cursor evidence clears accepted guard');
 
       ledger.markUnknown('123', 12);
-      const missingCursorEvidence = { matchId: '123', cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 0 } };
+      const missingCursorEvidence = { matchId: '123', turnNo: 13, cursor: { assessed: true, status: 'contiguous_response_batch_only', sinceLogId: 0 } };
       assert(ledger.blockStatus('123', 13, missingCursorEvidence) === 'reconciliation_blocked',
         'an outcome recorded without its original cursor cannot be reconciled using an arbitrary cursor');
     });
