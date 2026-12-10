@@ -54,6 +54,7 @@ The census implementation adds the following diagnostics:
 |---|---|---|
 | R244 normalizeGameClientBattleState | Preserves token/max normalized values and separate absent/null/undefined/empty-string/numeric-zero/positive/negative source states | Does not authenticate a token cap; does not infer a transition |
 | R244 native-input bridge | Retains exact token-field source state in its diagnostic sourceFieldStates; explicit zero can cross as zero | Does not authorize zero max; the existing action envelope still needs a positive actor-specific max |
+| R442/R443/R445 action envelope | Requires sourceFieldStates.tokens to be number_zero/number_positive and tokens_max to be number_positive in addition to safe-integer normalized balances | A numeric string such as `"40"` may remain visible as a normalized display value, but cannot supply action authority; zero maximum remains observed and unusable |
 | R246 current_roster_display_snapshot | Adds tokensMax to present raw fields and tokenFieldStates for token and max, scoped by source, match ID, response log cursor, turn, side and slot | A snapshot is not an action debit, proc, cap event, or event-time ledger |
 | R557.3 draft | Separate match-start fixed 40/40 generator version | Does not validate the later skill debit/gain/refund/free-proc/turn/death lifecycle |
 
