@@ -21,8 +21,29 @@ function hasTokenGainRule(skillRow, riderRow) {
     || Object.prototype.hasOwnProperty.call(riderRow || {}, key));
 }
 
-function exactNumericTokenLedgerSourceIssues(actor) {
+function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return [];
+
+  // Offline self-play owns its numeric token ledger inside the simulator; it
+  // does not receive a parsed browser JSON row. Permit that distinct source
+  // only when the Engine callback is bound to the exact R501 offline provider.
+  // The current-viewer provider has a different provider identity and must
+  // continue to prove same-response JSON-number provenance.
+  const decisionBinding = context.runtimeDecisionBinding;
+  const callbackBinding = context.runtimeProviderCallbackBinding;
+  const boundOfflineSelfPlay = !!decisionBinding && !!callbackBinding
+    && decisionBinding.providerId === 'veyra-r504-offline-selfplay-native-inventory-provider-v1'
+    && callbackBinding.providerId === decisionBinding.providerId
+    && callbackBinding.providerConfigSha256 === decisionBinding.providerConfigSha256
+    && callbackBinding.decisionKey === decisionBinding.decisionKey
+    && callbackBinding.decisionStateSha256 === decisionBinding.decisionStateSha256
+    && callbackBinding.invocation === decisionBinding.invocation
+    && callbackBinding.callbackKind === 'actionEnvelopeProvider'
+    && Number.isSafeInteger(callbackBinding.callbackInvocation)
+    && typeof callbackBinding.requestSha256 === 'string'
+    && /^[a-f0-9]{64}$/i.test(callbackBinding.requestSha256);
+  if (boundOfflineSelfPlay) return [];
+
   const sourceFieldStates = Object.prototype.hasOwnProperty.call(actor, 'sourceFieldStates')
     && actor.sourceFieldStates && typeof actor.sourceFieldStates === 'object'
     && !Array.isArray(actor.sourceFieldStates)
