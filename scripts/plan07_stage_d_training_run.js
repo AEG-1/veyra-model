@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const BUNDLE_PATH = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
-const ROOT_GENERATOR_VERSION = 'r557.2';
+const ROOT_GENERATOR_VERSION = 'r557.3';
 const TRAINING_SPLIT = 'training';
 const POPULATIONS = Object.freeze([
   'engine_vs_defense_ai',
@@ -240,7 +240,7 @@ function makePopulationContract(populationId, matchMode, policies) {
   };
   return Stack.R419.validatePopulationDomain(contract);
 }
-const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
+const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const LOCKED_SOURCE_PATHS = Object.freeze([
   'PLAN.md',
   'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
@@ -257,7 +257,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'training/wpr/policy_win_features.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/opponents/engine_hybrid_policy_r377.js',
-  'data/plan07_simulator_root_seed_manifest_r557_v2.json',
+  'data/plan07_simulator_root_seed_manifest_r557_v3.json',
   'data/skill_book.json',
   'build/module-registry.json',
   'dist/veyra-headless-runtime-r508.cjs',
@@ -279,7 +279,7 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
   if (trainingSeeds.length !== 12) {
-    fail('training lock requires exactly 12 pinned R557 v2 training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
+    fail('training lock requires exactly 12 pinned R557 v3 training seeds', 'STAGE_D_LOCK_SEED_COUNT_INVALID');
   }
   const cells = [];
   for (const populationId of POPULATIONS) {
@@ -313,7 +313,7 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     relativePath, sha256File(relativePath)
   ]));
   const lockIdentityCore = {
-    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v2.v1',
+    schema: 'veyra.plan07.stage_d.training_run_lock.r557_v3.v1',
     version: 1,
     frozenScope: 'training_only_development',
     protocolIdentity: {
@@ -562,7 +562,7 @@ function buildTrainingOnlyRootBundle(populationContracts) {
   const seedManifest = RootSource.getSeedManifest(version);
   const seedManifestSha256 = RootSource.getSeedManifestSha256(version);
   const trainingSeeds = seedManifest.seeds.filter(row => row.splitPartition === TRAINING_SPLIT);
-  if (trainingSeeds.length !== 12) fail('Pinned R557 v2 manifest must contain exactly 12 training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
+  if (trainingSeeds.length !== 12) fail('Pinned R557 v3 manifest must contain exactly 12 training seeds', 'STAGE_D_TRAINING_SEED_COUNT_INVALID');
   const expectedKeys = POPULATIONS.flatMap(populationId => MODES.map(matchMode => populationId + '::' + matchMode));
   const contractsByCell = new Map(populationContracts.map(descriptor => [
     descriptor.contract.populationId + '::' + descriptor.contract.matchMode, descriptor
@@ -1294,14 +1294,14 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   const prepared = prepareTrainingRunInputsInternal(api);
   const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
   const receiptCore = {
-    schema: 'veyra.plan07.stage_d.training_run.r557_v2.v1',
+    schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
     trainingLockSha256: trainingLock.lockSha256,
     trainingLockIdentitySha256: trainingLock.identitySha256,
     trainingLockApproval: structuredClone(trainingLock.approval),
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
-    runScope: 'r557_v2_training_partition_only',
+    runScope: 'r557_v3_training_partition_only',
     evidenceClassification: 'engine_simulator_self_play_development',
     qualificationEligible: false,
     finalTestAccessed: false,
