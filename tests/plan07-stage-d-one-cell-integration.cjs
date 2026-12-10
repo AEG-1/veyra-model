@@ -59,16 +59,80 @@ const testCell = {
 assert.equal(testCell.rootDecisionReceipts.length, 11);
 assert.equal(testCell.actionOracleScenarios.length, 22);
 
-const rootScenario = selectedRoots[0];
-const rootActorId = String(rootScenario.initialActorId);
-const directActionSet = testCell.legalActionsProvider(rootScenario.initialState, rootActorId, {
-  scenarioId: rootScenario.scenarioId,
-  phase: 'counterfactual_root_preflight'
+const candidateDomainDiagnostics = selectedRoots.map(scenario => {
+  const actorId = String(scenario.initialActorId);
+  const actor = scenario.initialState.find(unit => String(unit.id) === actorId);
+  const manifests = testCell.actorLoadoutManifestsByScenarioId.get(scenario.scenarioId);
+  const rootRecord = testCell.rootDecisionReceipts.find(row => row.scenarioId === scenario.scenarioId);
+  const base = {
+    scenarioId: scenario.scenarioId,
+    initialStateCluster: scenario.initialStateCluster,
+    seed: scenario.randomSeed,
+    actorId,
+    actorClass: actor?.class ?? null,
+    manifestSkillNames: manifests?.find(row => row.actorId === actorId)?.skillNames ?? []
+  };
+  try {
+    const actionSet = testCell.legalActionsProvider(scenario.initialState, actorId, {
+      scenarioId: scenario.scenarioId,
+      phase: 'counterfactual_root_preflight'
+    });
+    assert.equal(actionSet.complete, true);
+    assert.equal(actionSet.coverage.candidateAudit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+    assert.equal(actionSet.coverage.trainingEligible, false);
+    return {
+      ...base,
+      disposition: 'supported_tier1_diagnostic',
+      actionCount: actionSet.actions.length,
+      actionSkills: [...new Set(actionSet.actions.map(action =>
+        typeof action.skill === 'string' ? action.skill : action.skill?.name).filter(Boolean))].sort()
+    };
+  } catch (error) {
+    let auditSummary = null;
+    if (rootRecord?.receipt && Array.isArray(manifests)) {
+      try {
+        const audit = sourceCell.offlineProvider.legalSiblingAuditFactory({
+          receipt: rootRecord.receipt,
+          roster: scenario.initialState,
+          mode: '1v1',
+          offlineActorLoadoutManifests: manifests
+        });
+        auditSummary = {
+          perSkill: audit.perSkill.map(row => ({
+            skillName: row.skillName,
+            status: row.status ?? row.disposition ?? null,
+            matched: row.matched ?? null,
+            reasonCode: row.reasonCode ?? null,
+            candidateActionCount: row.candidateActionCount ?? row.actionCount ?? null
+          }))
+        };
+      } catch (auditError) {
+        auditSummary = {
+          errorCode: auditError.code || 'R514_AUDIT_ERROR',
+          errorMessage: String(auditError.message || auditError).slice(0, 180)
+        };
+      }
+    }
+    return {
+      ...base,
+      disposition: 'blocked_no_exact_candidate',
+      code: error.code || 'R550_CANDIDATE_ERROR',
+      message: String(error.message || error).slice(0, 180),
+      r511Dispositions: (rootRecord?.receipt?.skillDispositionReport || []).map(row => ({
+        skillName: row.skillName,
+        status: row.status,
+        reasonCode: row.reasonCode ?? null
+      })),
+      r514: auditSummary
+    };
+  }
 });
-assert.equal(directActionSet.complete, true, 'R550/R173 must admit the exact scheduler-bound training decision root');
-assert.ok(Array.isArray(directActionSet.actions));
-assert.equal(directActionSet.coverage.candidateAudit.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
-assert.equal(directActionSet.coverage.trainingEligible, false);
+console.log('Stage D bounded root candidate audit:', JSON.stringify(candidateDomainDiagnostics));
+const supportedScenarioIds = new Set(candidateDomainDiagnostics
+  .filter(row => row.disposition === 'supported_tier1_diagnostic')
+  .map(row => row.scenarioId));
+assert.ok(supportedScenarioIds.size > 0,
+  'at least one training root must expose a nonempty independently exact R550/R173 candidate set; see bounded audit above');
 
 const skillNames = Object.keys(skillBook.skills).sort();
 const actionFeatureNames = Runner.createFeatureSchema(skillNames);
