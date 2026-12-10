@@ -1919,7 +1919,7 @@ function runPreparedCell(api, cell, options) {
       featureNamesSha256: LearningDigest(Stack, options.actionFeatureNames),
       supportedSkillNames: options.skillNames.slice(),
       candidateCoverageReceiptSha256: cell.candidateCoverage?.receiptSha256 ?? null,
-      candidateCoverageCellKey: cell.key ?? null,
+      candidateCoverageCellKey: cell.candidateCoverage?.cellKey ?? cell.key ?? null,
       informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
     },
     candidateCoverage: {
@@ -2134,8 +2134,13 @@ module.exports = Object.freeze({
   verifyTrainingRunApprovalEvidence,
   validateTrainingRunLock,
   createCandidateCoverageBinding,
+  candidateCoverageTargetSemantics,
+  candidateCoverageFieldValues,
+  validateCandidateCoverageDomains,
+  validateReviveRecipientStateCoverage,
   verifyCandidateCoverageAcceptanceEvidence,
   validateCandidateCoverageReceiptR489,
+  digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
   runPreparedCell,
