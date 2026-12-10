@@ -765,7 +765,7 @@ export function validateWorkflowGate(workflowText) {
   const pushBlock = pushIndex >= 0 && prIndex > pushIndex
     ? lines.slice(pushIndex, prIndex) : [];
   const prBlock = prIndex >= 0 && permissionsIndex > prIndex
-    ? lines.slice(prIndex, permissionsIndex) : [];
+    ? lines.slice(prIndex, permissionsIndex).filter(line => line.trim() !== '') : [];
   const exactScopedTriggers = ['  push:', '    branches: [main]', '    paths:', ...scopedPathLines]
     .every((line, index) => pushBlock[index] === line)
     && pushBlock.length === 5
