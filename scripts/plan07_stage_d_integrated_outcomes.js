@@ -212,7 +212,12 @@ function validateResult(result, expectedSeat, pair, index) {
   return result.winner === 'A' ? 1 : result.winner === 'B' ? 0 : 0.5;
 }
 
-function validatePair(pair, cell, rawManifestSha256, globalPairIds, cellPolicyState) {
+function validatePair(pairEntry, cell, rawManifestSha256, globalPairIds, cellPolicyState) {
+  if (!isRecord(pairEntry) || !isRecord(pairEntry.pair) || !Array.isArray(pairEntry.results)) {
+    fail('INTEGRATED_OUTCOME_PAIR_ENVELOPE_INVALID', 'R273 tournament pair entries must contain pair and results fields');
+  }
+  const pair = pairEntry.pair;
+  const resultRows = pairEntry.results;
   if (!isRecord(pair) || pair.provenance?.kind !== 'engine_self_play'
       || pair.provenance.humanActionLabels !== false
       || pair.provenance.historicalWinnerLabel !== false
@@ -276,17 +281,17 @@ function validatePair(pair, cell, rawManifestSha256, globalPairIds, cellPolicySt
   cellPolicyState.policyA = policyA;
   cellPolicyState.policyB = policyB;
 
-  if (!Array.isArray(pair.results) || pair.results.length !== 2) {
+  if (resultRows.length !== 2) {
     fail('INTEGRATED_OUTCOME_SEAT_PAIR_INCOMPLETE', 'each pair must contain exactly two seat-swapped terminal results');
   }
-  const scores = pair.results.map((result, index) =>
+  const scores = resultRows.map((result, index) =>
     validateResult(result, SEAT_ASSIGNMENTS[index], pair, index));
   return Object.freeze({
     rootClusterId: expectedRoot.clusterId,
     scoreA: scores[0] + scores[1],
-    policyAWins: pair.results.filter(result => result.winner === 'A').length,
-    policyBWins: pair.results.filter(result => result.winner === 'B').length,
-    draws: pair.results.filter(result => result.winner === 'draw').length,
+    policyAWins: resultRows.filter(result => result.winner === 'A').length,
+    policyBWins: resultRows.filter(result => result.winner === 'B').length,
+    draws: resultRows.filter(result => result.winner === 'draw').length,
     pairedScoreDifference: scores[0] + scores[1] - 1
   });
 }
@@ -352,8 +357,8 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, g
   let policyAWins = 0, policyBWins = 0, draws = 0;
   let completedPairCount = 0;
 
-  for (const pair of tournament.pairs) {
-    const summary = validatePair(pair, cell, rawManifestSha256, globalPairIds, cellPolicyState);
+  for (const pairEntry of tournament.pairs) {
+    const summary = validatePair(pairEntry, cell, rawManifestSha256, globalPairIds, cellPolicyState);
     if (!samePolicy(metadataPolicyA, cellPolicyState.policyA)
         || !samePolicy(metadataPolicyB, cellPolicyState.policyB)) {
       fail('INTEGRATED_OUTCOME_TOURNAMENT_POLICY_MISMATCH',
