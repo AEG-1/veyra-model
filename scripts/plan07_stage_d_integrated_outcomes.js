@@ -246,8 +246,8 @@ function validatePair(pair, cell, rawManifestSha256, globalPairIds, cellPolicySt
   globalPairIds.add(pairId);
   requireSha256(pair.scenarioSha256, 'pair.scenarioSha256');
   requireSha256(pair.simulatorConfigSha256, 'pair.simulatorConfigSha256');
-  if (!(typeof pair.seed === 'string' || Number.isSafeInteger(pair.seed))) {
-    fail('INTEGRATED_OUTCOME_SEED_INVALID', 'pair seed must be a string or safe integer');
+  if (!(Number.isSafeInteger(pair.seed) || (typeof pair.seed === 'string' && pair.seed.trim()))) {
+    fail('INTEGRATED_OUTCOME_SEED_INVALID', 'pair seed must be a nonempty string or safe integer');
   }
 
   const contract = cell.populationContract;
@@ -306,7 +306,7 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, g
       expectedFinalTestRootCount: cell.expectedFinalRootCount,
       completedRootClusterCount: 0,
       missingFinalTestRootCount: cell.expectedFinalRootCount,
-      pairAttemptCount: 0,
+      scheduledPairCount: 0,
       completedPairCount: 0,
       blockedPairCount: 0,
       scheduledTerminalMatchSlots: 0,
@@ -403,8 +403,8 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, g
     .filter(clusterId => !completedFinalClusters.has(clusterId)).length;
   const completedRootClusterCount = completedFinalClusters.size;
   const completedTerminalMatchCount = completedPairCount * 2;
-  const pairAttemptCount = completedPairCount + tournament.blockedMatches.length;
-  const scheduledTerminalMatchSlots = pairAttemptCount * 2;
+  const scheduledPairCount = completedPairCount + tournament.blockedMatches.length;
+  const scheduledTerminalMatchSlots = scheduledPairCount * 2;
   const matchCount = completedTerminalMatchCount;
   const totalScore = policyAWins + 0.5 * draws;
   const policyAScoreRate = matchCount ? totalScore / matchCount : null;
@@ -433,7 +433,7 @@ function summarizeCell(cell, tournament, rawManifestSha256, validatedManifest, g
     expectedFinalTestRootCount: expectedFinalClusters.size,
     completedRootClusterCount,
     missingFinalTestRootCount,
-    pairAttemptCount,
+    scheduledPairCount,
     completedPairCount,
     blockedPairCount: tournament.blockedMatches.length,
     blockedFinalRootHintCount,
@@ -481,7 +481,7 @@ function summarizeIntegratedOutcomeMatrix({
     runsByCell.set(key, input.tournament || null);
   }
   const orderedCells = validated.cells.map(cell => cellRegistry.get(cell.populationId + '::' + cell.matchMode));
-  const sharedPairIds = { };
+  const sharedPairIds = new Set();
   const cells = orderedCells.map(cell => summarizeCell(
     cell,
     runsByCell.get(cell.populationId + '::' + cell.matchMode) || null,
