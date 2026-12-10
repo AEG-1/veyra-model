@@ -47,7 +47,7 @@ function createCurrentViewerActionEnvelopeProviderR443() {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
     if (hasTokenGainRule(skillRow, riderRow)) inputs.push('SanctifiedBreachTokenGainRule');
-    inputs.push(...exactNumericTokenLedgerSourceIssues(actor));
+    inputs.push(...exactNumericTokenLedgerSourceIssues(actor, context));
     if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
