@@ -435,6 +435,14 @@ function createR173LegalActionSetFromR514({
       delete executionIdentity.actionId;
       delete executionIdentity.legalityEvidence;
       delete executionIdentity.tokenTransitionEvidence;
+      // A zero-cost R501 no-op token ledger is not an executable R173 ledger.
+      // Remove it from both the decision identity and projected action; the
+      // immutable R511 receipt still retains the original Engine evidence.
+      if (candidate.tokenTransition != null
+          && Number(candidate.tokenTransition.cost) === 0) {
+        delete executionIdentity.tokenTransition;
+        delete executionIdentity.tokenTransitionEvidence;
+      }
       executionIdentity.skill = actionSkillName(candidate);
       const actionId = 'r550:' + runner.hashJson({
         decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
@@ -448,7 +456,12 @@ function createR173LegalActionSetFromR514({
         executionIdentity
       });
       const projected = { ...candidate, actionId };
-      if (candidate.tokenTransition && Number(candidate.tokenTransition.cost) > 0) {
+      if (candidate.tokenTransition != null
+          && Number(candidate.tokenTransition.cost) === 0) {
+        delete projected.tokenTransition;
+        delete projected.tokenTransitionEvidence;
+      } else if (candidate.tokenTransition != null
+          && Number(candidate.tokenTransition.cost) > 0) {
         const evidence = candidate.legalityEvidence?.tokenTransition;
         if (typeof evidence !== 'string' || !evidence.trim()) {
           fail('positive-cost R501 action is missing its validated token-transition evidence',
