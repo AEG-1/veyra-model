@@ -72,6 +72,10 @@ for (const cell of prepared.preparedCells) {
   assert.equal(cell.scenarios.length, 12, cell.key + ' training roots');
   assert.equal(cell.actionOracleScenarios.length, 24, cell.key + ' two no-luck branches per training root');
   assert.equal(cell.rootDecisionReceipts.length, 12, cell.key + ' scheduler-bound root receipts');
+  assert.equal(cell.scenarioBindingsByScenarioId.size, 36,
+    cell.key + ' exact R550 decision bindings for 12 roots plus 24 no-luck branches');
+  assert.equal(cell.legalActionsProvider.name, 'r550R173LegalActionsProvider',
+    cell.key + ' must expose the R550 R511/R514-to-R173 provider');
   assert.equal(cell.offlineProvider.providerId, 'veyra-r504-offline-selfplay-native-inventory-provider-v1');
   assert.match(cell.offlineProvider.providerConfigSha256, /^[a-f0-9]{64}$/);
   assert.equal(cell.contract.contract.populationId, cell.populationId);
@@ -84,6 +88,13 @@ for (const cell of prepared.preparedCells) {
     assert.equal(scenario.splitPartition, 'training');
     assert.equal(scenario.rootGeneratorVersion, 'r557.2');
     assert.equal(scenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
+    const baseBinding = cell.scenarioBindingsByScenarioId.get(scenario.scenarioId);
+    assert.ok(baseBinding, 'base R557 scenario must have an exact R550 binding');
+    assert.equal(baseBinding.scenarioId, scenario.scenarioId);
+    assert.equal(baseBinding.seed, scenario.randomSeed);
+    assert.equal(baseBinding.mode, cell.matchMode);
+    assert.equal(baseBinding.offlineActorLoadoutManifests.length, scenario.initialState.length);
+    assert.ok(baseBinding.initialCycleEligibleActorIds.includes(String(scenario.initialActorId)));
     assert.ok(scenario.sourceRootReceiptSha256);
     assert.ok(scenario.populationRootReceiptSha256);
     assert.equal(scenario.qualificationEligible, false);
@@ -123,6 +134,12 @@ for (const cell of prepared.preparedCells) {
     assert.equal(branchScenario.scenarioBranch.branchCount, 2);
     assert.ok(clusters.has(branchScenario.initialStateCluster));
     const manifests = cell.actorLoadoutManifestsByScenarioId.get(branchScenario.scenarioId);
+    const branchBinding = cell.scenarioBindingsByScenarioId.get(branchScenario.scenarioId);
+    assert.ok(branchBinding, 'each no-luck branch must have its own exact R550 decision binding');
+    assert.equal(branchBinding.scenarioId, branchScenario.scenarioId);
+    assert.equal(branchBinding.seed, branchScenario.randomSeed);
+    assert.equal(branchBinding.mode, cell.matchMode);
+    assert.equal(branchBinding.offlineActorLoadoutManifests.length, branchScenario.initialState.length);
     assert.equal(manifests.length, branchScenario.initialState.length);
     for (const manifest of manifests) {
       assert.equal(manifest.scenarioId, branchScenario.scenarioId,
