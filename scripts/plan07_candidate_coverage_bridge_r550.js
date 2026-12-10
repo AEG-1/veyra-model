@@ -437,33 +437,32 @@ function createR173LegalActionSetFromR514({
       delete executionIdentity.tokenTransitionEvidence;
       executionIdentity.skill = actionSkillName(candidate);
       const actionId = 'r550:' + runner.hashJson({
-        decisionIdentity: {
+        decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+        rootIdentity: {
           scenarioId: receipt.rootIdentity.scenarioId,
           initialStateCluster: receipt.rootIdentity.initialStateCluster,
           seed: receipt.rootIdentity.seed,
           mode: receipt.rootIdentity.mode,
-          actorId: actorKey,
-          decisionStateSha256: receipt.decisionBinding.decisionStateSha256
+          actorId: actorKey
         },
         executionIdentity
       });
-      const tokenTransitionEvidence = candidate.tokenTransition == null
-        ? null
-        : 'R501 Engine-native tokenTransition copied from R511 decision receipt '
-          + receiptSha256 + '; providerConfigSha256='
-          + String(receipt.provenance?.providerConfigSha256 || 'bound-by-R501-receipt')
-          + '; R173 independently validates this ledger against the canonical fixed-cost reference and actor token state.';
-      return {
-        ...candidate,
-        actionId,
-        ...(candidate.tokenTransition == null ? {} : { tokenTransitionEvidence })
-      };
+      const projected = { ...candidate, actionId };
+      if (candidate.tokenTransition && Number(candidate.tokenTransition.cost) > 0) {
+        const evidence = candidate.legalityEvidence?.tokenTransition;
+        if (typeof evidence !== 'string' || !evidence.trim()) {
+          fail('positive-cost R501 action is missing its validated token-transition evidence',
+            'R550_ACTION_TOKEN_EVIDENCE_MISSING');
+        }
+        // R173 has a dedicated field for the existing R501 envelope evidence.
+        // This is a pass-through of that exact source string, not a new rule.
+        projected.tokenTransitionEvidence = evidence;
+      }
+      return projected;
     });
-  const candidateActionIds = candidateActions.map(action => action.actionId);
-  if (candidateActionIds.some(id => typeof id !== 'string' || !/^r550:[a-f0-9]{64}$/.test(id))
-      || new Set(candidateActionIds).size !== candidateActionIds.length) {
-    fail('R550 generated duplicate or malformed decision-bound R173 action IDs',
-      'R550_ACTION_ID_COLLISION');
+  const actionIds = candidateActions.map(action => action.actionId);
+  if (new Set(actionIds).size !== actionIds.length) {
+    fail('R550 generated duplicate decision-bound action IDs', 'R550_ACTION_ID_COLLISION');
   }
   if (!candidateActions.length) {
     fail('no independently exact supported candidate remains for this actor decision',
