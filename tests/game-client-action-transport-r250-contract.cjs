@@ -1536,7 +1536,9 @@ async function main() {
           eligibleUnitIds,
           excludedUnits: roster.filter(unit => !eligibleUnitIds.includes(String(unit.id))).map(unit => ({
             unitId: String(unit.id),
-            reason: 'not the explicit living opponent candidate',
+            reason: isRevive
+              ? 'not the explicit defeated same-side Revive candidate'
+              : 'not the explicit living opponent candidate',
             evidence
           }))
         }
@@ -1617,6 +1619,9 @@ async function main() {
   );
   assert.ok(exactNumericRevive.some(action => action.skill.name === 'Revive'),
     'explicit JSON-number HP maximum and shield source states retain the supported Revive candidate path');
+  const simulatorNumericRevive = makeNativeProvider()(reviveRoster(), 'ally-1');
+  assert.ok(simulatorNumericRevive.some(action => action.skill.name === 'Revive'),
+    'offline/simulator rows without browser sourceFieldStates retain the numeric Revive contract');
 
 
   // R385 is the resource-readiness evidence adapter composed into the
