@@ -430,6 +430,62 @@ function assertR273PolicyPerspectiveLabels() {
   delete require.cache[runnerPath];
   try {
     const SelfPlay = require(runnerPath);
+    const primaryWinnerProjection = SelfPlay.projectPrimaryActionTerminalOutcome({
+      winnerSide: 'enemy',
+      terminalReason: 'elimination',
+      terminalUtility: 0
+    }, {
+      type: 'terminal',
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true,
+      reason: 'elimination'
+    });
+    assert.deepEqual(primaryWinnerProjection, {
+      winnerSide: 'enemy',
+      draw: false,
+      outcomeKnown: true
+    }, 'R273 uses the complete terminal trace tuple when the ranked summary omits duplicated outcome flags');
+    const primaryDrawProjection = SelfPlay.projectPrimaryActionTerminalOutcome({
+      winnerSide: 'draw',
+      terminalReason: 'captured_match_draw',
+      terminalUtility: 0.5
+    }, {
+      type: 'terminal',
+      winnerSide: 'draw',
+      draw: true,
+      outcomeKnown: true,
+      reason: 'captured_match_draw'
+    });
+    assert.deepEqual(primaryDrawProjection, {
+      winnerSide: 'draw',
+      draw: true,
+      outcomeKnown: true
+    });
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination' },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'a terminal trace event missing outcomeKnown remains rejected'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination', draw: true },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'contradictory ranked summary flags remain rejected'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'ally', terminalReason: 'elimination' },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'a ranked winner that disagrees with the terminal trace remains rejected'
+    );
     const policyA = { id: 'seat-swap-policy-A', version: 'v1', configSha256: '1'.repeat(64), selectAction: () => 'unused' };
     const policyB = { id: 'seat-swap-policy-B', version: 'v1', configSha256: '2'.repeat(64), selectAction: () => 'unused' };
     const scenario = {

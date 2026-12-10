@@ -901,6 +901,43 @@ function evaluateTerminalUtilityFromFinalRoster(finalRoster, perspectiveSide) {
   };
 }
 
+function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
+  const reject = (message, code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH') => {
+    const error = new Error(message);
+    error.code = code;
+    throw error;
+  };
+  if (rankedAction?.outcomeKnown === false || terminalEvent?.outcomeKnown === false) {
+    reject('primary action terminal outcome is explicitly unresolved',
+      'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN');
+  }
+  if (!terminalEvent || terminalEvent.type !== 'terminal' || terminalEvent.outcomeKnown !== true
+      || !['ally', 'enemy', 'draw'].includes(terminalEvent.winnerSide)
+      || typeof terminalEvent.draw !== 'boolean'
+      || terminalEvent.draw !== (terminalEvent.winnerSide === 'draw')) {
+    reject('primary terminal trace event does not carry a complete known winnerSide/draw/outcomeKnown tuple');
+  }
+  if (!rankedAction || !['ally', 'enemy', 'draw'].includes(rankedAction.winnerSide)
+      || rankedAction.winnerSide !== terminalEvent.winnerSide) {
+    reject('ranked action winnerSide disagrees with its primary terminal trace event');
+  }
+  if (rankedAction.draw != null
+      && (typeof rankedAction.draw !== 'boolean' || rankedAction.draw !== terminalEvent.draw)) {
+    reject('ranked action draw flag disagrees with its primary terminal trace event');
+  }
+  if (rankedAction.outcomeKnown != null && rankedAction.outcomeKnown !== true) {
+    reject('ranked action outcomeKnown flag is not true');
+  }
+  if (rankedAction.terminalReason != null && rankedAction.terminalReason !== terminalEvent.reason) {
+    reject('ranked action terminal reason disagrees with its primary terminal trace event');
+  }
+  return {
+    winnerSide: terminalEvent.winnerSide,
+    draw: terminalEvent.draw,
+    outcomeKnown: terminalEvent.outcomeKnown
+  };
+}
+
 function generateActionValueRows({
   scenarios,
   legalActionsProvider,
@@ -1069,36 +1106,23 @@ function generateActionValueRows({
             // before attempting to interpret a numeric utility. In particular,
             // a null winner with draw:null is not a draw/0.5 observation.
             if (row.outcomeKnown === false || terminalEvent?.outcomeKnown === false
-                || (row.winnerSide == null && row.draw !== true)) {
+                || (terminalEvent?.winnerSide == null && terminalEvent?.draw !== true)) {
               const error = new Error(`terminal outcome is unresolved for action ${ranked.actionKey} in scenario ${decision.scenarioId}`);
               error.code = 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN';
               throw error;
             }
-            // The primary result row must carry a complete, strictly typed
-            // terminal tuple. Missing flags or non-boolean draw values are
-            // malformed receipts, not values to normalize from the trace.
-            if (row.outcomeKnown !== true
-                || !['ally', 'enemy', 'draw'].includes(row.winnerSide)
-                || typeof row.draw !== 'boolean'
-                || row.draw !== (row.winnerSide === 'draw')) {
-              const error = new Error(`primary terminal outcome tuple is incomplete or contradictory for action ${ranked.actionKey}`);
-              error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
-              throw error;
-            }
+            // R173's rankedActions is a ranking summary; the complete primary
+            // outcome tuple is retained on its bound terminal trace event.
+            // Validate that event and cross-check the ranked summary rather than
+            // requiring duplicated draw/outcomeKnown fields on the summary row.
+            const primaryOutcome = projectPrimaryActionTerminalOutcome(row, terminalEvent);
             if (!Number.isFinite(row.terminalUtility)) {
               const error = new Error(`terminal utility is missing or non-finite for action ${ranked.actionKey}`);
               error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
               throw error;
             }
             const finalStateSha256 = getCounterfactual().hashJson(trace.finalState);
-            if (terminalEvent?.type !== 'terminal'
-                || terminalEvent.outcomeKnown !== true
-                || !['ally', 'enemy', 'draw'].includes(terminalEvent.winnerSide)
-                || typeof terminalEvent.draw !== 'boolean'
-                || terminalEvent.draw !== (terminalEvent.winnerSide === 'draw')
-                || terminalEvent.winnerSide !== row.winnerSide
-                || terminalEvent.draw !== row.draw
-                || terminalEvent.finalStateHash !== row.finalStateHash
+            if (terminalEvent.finalStateHash !== row.finalStateHash
                 || finalStateSha256 !== row.finalStateHash) {
               const error = new Error(`terminal trace does not bind to the primary final-state receipt for action ${ranked.actionKey}`);
               error.code = 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH';
@@ -1106,7 +1130,7 @@ function generateActionValueRows({
             }
             const independent = evaluateTerminalUtilityFromFinalRoster(trace.finalState, perspectiveSide);
             const primaryUtility = row.terminalUtility;
-            const primaryWinnerSide = row.winnerSide;
+            const primaryWinnerSide = primaryOutcome.winnerSide;
             const expectedPrimaryUtility = primaryWinnerSide === 'draw' ? 0.5
               : (primaryWinnerSide === perspectiveSide ? 1 : 0);
             if (!['ally', 'enemy', 'draw'].includes(primaryWinnerSide)
@@ -1135,6 +1159,8 @@ function generateActionValueRows({
               branchId: row.branchId,
               finalStateSha256,
               primaryWinnerSide,
+              primaryDraw: primaryOutcome.draw,
+              primaryOutcomeKnown: primaryOutcome.outcomeKnown,
               primaryUtility,
               independentWinnerSide: independent.winnerSide,
               independentUtility: independent.utility,
@@ -1389,6 +1415,7 @@ module.exports = {
   runSelfPlayTournament,
   runRoundRobinSelfPlayTournament,
   generateActionValueRows,
+  projectPrimaryActionTerminalOutcome,
   scenarioIdentitySha256,
   buildRollouts,
   resolveRegisteredRolloutFeatureProvider,
