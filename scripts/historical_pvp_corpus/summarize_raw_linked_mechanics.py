@@ -132,14 +132,23 @@ def _context(parent: dict[str, Any], *, embedded: bool) -> tuple[str, ...]:
     return tuple(values)
 
 
-def _actor_target_key_tokens(event: dict[str, Any]) -> tuple[tuple[str, str] | None, tuple[str, str] | None]:
-    """Return transient typed key tokens; callers must never serialize them."""
+def _context_value_tokens(
+    event: dict[str, Any],
+) -> tuple[
+    tuple[str, str] | None, tuple[str, str] | None,
+    tuple[str, str] | None, tuple[str, str] | None, tuple[str, str] | None,
+]:
+    """Return transient typed actor/target/skill tokens; never serialize them."""
     details = event.get("details") if isinstance(event.get("details"), dict) else None
     actor = details.get("actor") if isinstance(details, dict) else None
     target = details.get("target") if isinstance(details, dict) else None
+    skill = details.get("skill") if isinstance(details, dict) else None
     actor_key = _ident(actor.get("key")) if isinstance(actor, dict) and "key" in actor else None
     target_key = _ident(target.get("key")) if isinstance(target, dict) and "key" in target else None
-    return actor_key, target_key
+    skill_name = _ident(skill.get("name")) if isinstance(skill, dict) and "name" in skill else None
+    skill_id = _ident(skill.get("id")) if isinstance(skill, dict) and "id" in skill else None
+    skill_cost = _ident(skill.get("cost")) if isinstance(skill, dict) and "cost" in skill else None
+    return actor_key, target_key, skill_name, skill_id, skill_cost
 
 
 def _key_value_relation(
@@ -214,11 +223,11 @@ def summarize_raw_linked_mechanics(
                 continue
             pair = (match_id, candidate_id)
             states = _signal_states(event)
-            # Keep actor/target key tokens transient for exact typed equality checks
-            # after a unique candidate link is found. They never enter an output
-            # signature or artifact; emitted context remains fixed categories only.
-            actor_key_token, target_key_token = _actor_target_key_tokens(event)
-            signature = _context(event, embedded=True) + states + (actor_key_token, target_key_token)
+            # Keep typed actor/target/skill tokens transient for exact equality
+            # checks after a unique candidate link is found. They never enter an
+            # output signature or artifact; only fixed relation buckets are emitted.
+            value_tokens = _context_value_tokens(event)
+            signature = _context(event, embedded=True) + states + value_tokens
             raw_candidate_pairs[pair][signature] += 1
             raw_candidate_occurrences += 1
 
@@ -230,9 +239,12 @@ def summarize_raw_linked_mechanics(
     log_hits: Counter[tuple[tuple[str, str], tuple[str, str]]] = Counter()
     log_context_by_pair: dict[tuple[tuple[str, str], tuple[str, str]], tuple[str, ...]] = {}
     log_states_by_pair: dict[tuple[tuple[str, str], tuple[str, str]], tuple[str, ...]] = {}
-    log_key_tokens_by_pair: dict[
+    log_context_value_tokens_by_pair: dict[
         tuple[tuple[str, str], tuple[str, str]],
-        tuple[tuple[str, str] | None, tuple[str, str] | None],
+        tuple[
+            tuple[str, str] | None, tuple[str, str] | None,
+            tuple[str, str] | None, tuple[str, str] | None, tuple[str, str] | None,
+        ],
     ] = {}
 
     for row in log_records:
@@ -251,7 +263,7 @@ def summarize_raw_linked_mechanics(
         if log_hits[pair] == 1:
             log_context_by_pair[pair] = _context(data, embedded=False)
             log_states_by_pair[pair] = _signal_states(data)
-            log_key_tokens_by_pair[pair] = _actor_target_key_tokens(data)
+            log_context_value_tokens_by_pair[pair] = _context_value_tokens(data)
 
     if log_rows != expected_log_rows:
         raise RawLinkedMechanicsError("logs row denominator differs from the pinned count")
@@ -284,6 +296,9 @@ def summarize_raw_linked_mechanics(
     signal_key_relation_counts: dict[str, dict[str, Counter[str]]] = {
         field: {"actor": Counter(), "target": Counter()} for field in SIGNAL_FIELDS
     }
+    skill_descriptor_relation_counts: dict[str, dict[str, Counter[str]]] = {
+        field: {"name": Counter(), "id": Counter(), "cost": Counter()} for field in SIGNAL_FIELDS
+    }
 
     for pair, raw_signatures in raw_candidate_pairs.items():
         hit_count = log_hits.get(pair, 0)
@@ -302,7 +317,10 @@ def summarize_raw_linked_mechanics(
         linked_event_occurrences += occurrence_count
         log_context = log_context_by_pair[pair]
         log_states = log_states_by_pair[pair]
-        standalone_actor_key, standalone_target_key = log_key_tokens_by_pair[pair]
+        (
+            standalone_actor_key, standalone_target_key,
+            standalone_skill_name, standalone_skill_id, standalone_skill_cost,
+        ) = log_context_value_tokens_by_pair[pair]
         pair_context_signatures: dict[str, set[tuple[str, ...]]] = {
             field: set() for field in SIGNAL_FIELDS
         }
@@ -311,9 +329,15 @@ def summarize_raw_linked_mechanics(
             raw_context = combined_signature[:len(RAW_CONTEXT_FIELDS)]
             state_start = len(RAW_CONTEXT_FIELDS)
             raw_states = combined_signature[state_start:state_start + len(SIGNAL_FIELDS)]
-            embedded_actor_key, embedded_target_key = combined_signature[-2:]
+            (
+                embedded_actor_key, embedded_target_key,
+                embedded_skill_name, embedded_skill_id, embedded_skill_cost,
+            ) = combined_signature[-5:]
             actor_key_relation = _key_value_relation(embedded_actor_key, standalone_actor_key)
             target_key_relation = _key_value_relation(embedded_target_key, standalone_target_key)
+            skill_name_relation = _key_value_relation(embedded_skill_name, standalone_skill_name)
+            skill_id_relation = _key_value_relation(embedded_skill_id, standalone_skill_id)
+            skill_cost_relation = _key_value_relation(embedded_skill_cost, standalone_skill_cost)
             for index, field in enumerate(SIGNAL_FIELDS):
                 raw_state = raw_states[index]
                 log_state = log_states[index]
@@ -337,6 +361,9 @@ def summarize_raw_linked_mechanics(
                     continue
                 signal_key_relation_counts[field]["actor"][actor_key_relation] += count
                 signal_key_relation_counts[field]["target"][target_key_relation] += count
+                skill_descriptor_relation_counts[field]["name"][skill_name_relation] += count
+                skill_descriptor_relation_counts[field]["id"][skill_id_relation] += count
+                skill_descriptor_relation_counts[field]["cost"][skill_cost_relation] += count
                 context_signature = raw_context + log_context + (
                     raw_state, log_state, actor_key_relation, target_key_relation
                 )
@@ -386,6 +413,11 @@ def summarize_raw_linked_mechanics(
                 raise RawLinkedMechanicsError(
                     "actor/target key relation counts do not reconcile for " + field
                 )
+        for descriptor in ("name", "id", "cost"):
+            if sum(skill_descriptor_relation_counts[field][descriptor].values()) != expected_relation_occurrences:
+                raise RawLinkedMechanicsError(
+                    "skill descriptor value relation counts do not reconcile for " + field
+                )
         signatures = []
         fields = RAW_CONTEXT_FIELDS + LOG_CONTEXT_FIELDS + (
             "embedded_signal_state", "standalone_signal_state",
@@ -424,6 +456,13 @@ def summarize_raw_linked_mechanics(
                     for bucket in KEY_RELATION_BUCKETS
                 }
                 for member in ("actor", "target")
+            },
+            "skill_descriptor_value_relation_counts": {
+                descriptor: {
+                    bucket: int(skill_descriptor_relation_counts[field][descriptor][bucket])
+                    for bucket in KEY_RELATION_BUCKETS
+                }
+                for descriptor in ("name", "id", "cost")
             },
             "context_signature_count": len(signatures),
             "context_signatures": signatures,
@@ -467,6 +506,9 @@ def summarize_raw_linked_mechanics(
             "actor_target_key_values_emitted": False,
             "actor_target_key_value_relation_categories_emitted": True,
             "actor_target_key_value_relation_establishes_identity": False,
+            "skill_descriptor_values_emitted": False,
+            "skill_descriptor_value_relation_categories_emitted": True,
+            "skill_descriptor_relation_establishes_skill_identity_or_cost_semantics": False,
             "actor_target_names_emitted": False,
             "skill_names_or_ids_emitted": False,
             "timestamps_or_cursor_values_emitted": False,
@@ -480,7 +522,9 @@ def summarize_raw_linked_mechanics(
             "Repeated embedded occurrences with the same candidate pair are each counted; the standalone source-state/context is repeated for each occurrence and is not an independent event count.",
             "A candidate pair with no standalone row or multiple standalone rows is counted in the denominator but excluded from all signal-context comparisons.",
             "Actor/target key values are compared transiently only for exact typed equality; output contains fixed relation categories and never emits key values or participant identity.",
+            "Skill name, ID and cost descriptor values are compared transiently only for exact typed equality; output contains fixed relation categories and never emits skill names, IDs or cost values.",
             "A same-value actor/target key relation is serialized-value equality only; it is not authenticated account/person identity. Different values may be aliases or perspective-local keys.",
+            "A same-value skill descriptor relation is serialized-value equality only; it does not establish canonical skill identity, token-cost semantics, readiness, legality or action permission.",
             "Actor/target key, side, skill-name and skill-ID outputs are source-state categories only; their values are never emitted and no participant or skill identity is inferred.",
             "Signal path presence means the JSON leaf exists after parent traversal; null and malformed leaf values count as present and remain distinct in the source-state counts.",
             "Same-candidate linkage does not establish chronology, cursor ordering, trigger causality, owner/recipient clocks, before/after transitions, formula parity or server rule semantics.",
@@ -593,6 +637,23 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"{row['standalone_signal_state']} | {row['embedded_event_occurrences']:,} | "
                 f"{row['candidate_pair_signature_memberships']:,} |"
             )
+    lines.extend(["", "## Skill descriptor value relations", ""])
+    lines.extend([
+        "These typed equality buckets compare transient `details.skill.name`, `details.skill.id` and `details.skill.cost` values across a unique candidate pair. No descriptor value is emitted and the relation is not skill identity or cost semantics.",
+        "",
+        "| Signal | Skill name relation counts | Skill ID relation counts | Skill cost relation counts |",
+        "|---|---|---|---|",
+    ])
+    for field in SIGNAL_FIELDS:
+        item = report["signals"][field]["skill_descriptor_value_relation_counts"]
+        cells = []
+        for descriptor in ("name", "id", "cost"):
+            values = item[descriptor]
+            cells.append(", ".join(
+                f"{bucket}={values[bucket]:,}"
+                for bucket in KEY_RELATION_BUCKETS if values[bucket]
+            ) or "none")
+        lines.append(f"| {field} | {cells[0]} | {cells[1]} | {cells[2]} |")
     lines.extend(["", "## Interpretation limits", ""])
     lines.extend("- " + text for text in report["limitations"])
     return "\n".join(lines) + "\n"
