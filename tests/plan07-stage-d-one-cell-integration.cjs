@@ -21,7 +21,8 @@ if (!fs.existsSync(trainingLockPath)) {
     'the one-cell execution contract must not generate roots without the frozen run lock');
   console.log('Stage D one-cell integration not run: frozen training lock is absent; no roots were generated.');
 } else {
-  assert.deepEqual(JSON.parse(fs.readFileSync(trainingLockPath, 'utf8')), Runner.createTrainingRunLock(api));
+  const approvedLock = Runner.validateTrainingRunLock(api);
+  assert.equal(approvedLock.approval.issueNumber, 488);
   const prepared = Runner.prepareTrainingRunInputs(api);
 assert.equal(prepared.runScope, 'training');
 assert.equal(prepared.trainingSeeds.length, 12);
