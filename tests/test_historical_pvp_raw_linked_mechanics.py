@@ -47,7 +47,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
                                 "details": {
                                     "kind": "status",
                                     "actor": {"key": "private-status-actor"},
-                                    "formula": {"raw_tick_damage": 8, "turns_left": 1},
+                                    "formula": {"raw_tick_damage": 8, "turns_left": None},
                                 },
                             },
                             {
@@ -184,9 +184,10 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(denominator["uniquely_linked_embedded_event_occurrences"], 3)
 
         power = report["signals"]["power23_proc_bonus"]
-        self.assertEqual(power["linked_candidate_pair_denominator"], 1)
+        self.assertEqual(power["linked_candidate_pairs_total"], 2)
+        self.assertEqual(power["candidate_pairs_with_either_signal_path_present"], 1)
         self.assertEqual(power["linked_embedded_event_occurrences"], 3)
-        self.assertEqual(power["signal_presence_pattern_counts"], {
+        self.assertEqual(power["signal_path_presence_pattern_counts"], {
             "both_present": 1,
             "embedded_only": 0,
             "standalone_only": 1,
@@ -216,9 +217,13 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(tick_context["embedded_target_shape"], "absent")
         self.assertEqual(tick_context["embedded_target_key_state"], "parent_missing")
 
+        owner_turn = report["signals"]["turns_left"]
+        self.assertEqual(owner_turn["embedded_signal_source_state_counts"]["null"], 1)
+        self.assertEqual(owner_turn["signal_path_presence_pattern_counts"]["embedded_only"], 1)
+
         # Fields on ambiguous, missing and typed-ID-mismatched candidates never
         # leak into linked signal counts.
-        self.assertEqual(report["signals"]["free_token_proc"]["linked_candidate_pair_denominator"], 0)
+        self.assertEqual(report["signals"]["free_token_proc"]["candidate_pairs_with_either_signal_path_present"], 0)
         self.assertEqual(report["signals"]["target_poisoned_before_exchange"]["linked_candidate_pair_denominator"], 0)
         self.assertEqual(report["signals"]["poisoner_instinct_chance"]["linked_candidate_pair_denominator"], 0)
         self.assertFalse(report["scope"]["candidate_link_proves_event_identity"])
