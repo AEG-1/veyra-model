@@ -1,6 +1,6 @@
 # Build and source integrity
 
-The modular R508 workspace has 78 registry-pinned source/data modules. `build/module-registry.json` is authoritative for their paths, byte counts and SHA-256 hashes; `SHA256SUMS_SOURCE.txt` is the matching flat checksum inventory. Run `npm run verify:source` before changing or building the source.
+The modular R508 workspace has 78 registry-pinned source/data modules. See [repository layout](../docs/REPOSITORY_LAYOUT.md) for the source/data/runtime/research/training split and [the consumer-backed cleanup review](../docs/REPOSITORY_CLEANUP_REVIEW.md) for the tracked-path map and dispositions. `build/module-registry.json` is authoritative for their paths, byte counts and SHA-256 hashes; `SHA256SUMS_SOURCE.txt` is the matching flat checksum inventory. Run `npm run verify:source` before changing or building the source.
 
 ## Commands
 
