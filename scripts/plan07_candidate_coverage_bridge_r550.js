@@ -422,8 +422,31 @@ function createR173LegalActionSetFromR514({
       ? 'known_candidates_with_unresolved_skill_and_native_action_exclusions'
       : unresolvedSkills.length ? 'known_candidates_with_unresolved_skill_exclusions'
         : 'known_candidates_with_unresolved_native_action_exclusions';
-  const candidateActions = receipt.legalActions.filter(action => promotedNames.has(actionSkillName(action)))
-    .map(action => structuredClone(action));
+  // R173 requires a nonempty actionId for every candidate. Derive it at this
+  // boundary from the exact Engine decision binding and the canonical execution
+  // payload. Evidence-only fields are excluded so provider receipts do not alter
+  // execution identity; state/actor binding prevents reuse across decisions.
+  const candidateActions = receipt.legalActions
+    .filter(action => promotedNames.has(actionSkillName(action)))
+    .map(action => {
+      const candidate = structuredClone(action);
+      const executionIdentity = structuredClone(candidate);
+      delete executionIdentity.actionId;
+      delete executionIdentity.legalityEvidence;
+      delete executionIdentity.tokenTransitionEvidence;
+      executionIdentity.skill = actionSkillName(candidate);
+      const actionId = 'r550:' + runner.hashJson({
+        decisionKey: receipt.decisionBinding.decisionKey,
+        decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
+        actorId: actorKey,
+        executionIdentity
+      });
+      return { ...candidate, actionId };
+    });
+  const actionIds = candidateActions.map(action => action.actionId);
+  if (new Set(actionIds).size !== actionIds.length) {
+    fail('R550 generated duplicate decision-bound action IDs', 'R550_ACTION_ID_COLLISION');
+  }
   if (!candidateActions.length) {
     fail('no independently exact supported candidate remains for this actor decision',
       'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');

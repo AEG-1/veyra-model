@@ -78,6 +78,13 @@ assert.equal(complete.coverage.unresolvedSkills.length, 0);
 assert.equal(complete.coverage.unresolvedNativeActions.length, 0);
 assert.equal(complete.actions.length, 1);
 assert.equal(complete.actions[0].skill.name, 'Judgment Bash');
+assert.match(complete.actions[0].actionId, /^r550:[a-f0-9]{64}$/);
+assert.equal(new Set(complete.actions.map(action => action.actionId)).size, complete.actions.length);
+assert.equal(
+  runner.validateActionSet(completeRoot.roster, 'ally-paladin', complete).length,
+  complete.actions.length,
+  'the bridge result must pass the maintained R173 legal-action contract'
+);
 assert.deepEqual(complete.coverage.eligibleTargetIds, ['enemy-paladin']);
 assert.deepEqual(complete.coverage.excludedUnits.map(row => row.unitId), ['ally-paladin']);
 assert.equal(complete.coverage.trainingEligible, false);
@@ -120,6 +127,11 @@ assert.equal(partial.coverage.excludedSkills.every(row =>
   && typeof row.evidence === 'string' && row.evidence.length > 0), true);
 assert.equal(partial.actions.length, 1);
 assert.equal(partial.actions.some(row => row.skill.name === 'Slash'), false);
+assert.equal(
+  runner.validateActionSet(partialRoot.roster, 'ally-paladin', partial).length,
+  partial.actions.length,
+  'the partial diagnostic receipt remains structurally valid under R173'
+);
 assert.equal(partial.coverage.trainingEligible, false);
 assert.equal(partial.coverage.candidateAudit.allLegalSiblingsProven, false);
 
