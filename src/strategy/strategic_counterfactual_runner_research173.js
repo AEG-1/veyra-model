@@ -3015,6 +3015,12 @@ function runCounterfactualActionComparison({
         branchId: branch.row.branchId,
         traceIndex: traces.length,
         winnerSide: branch.row.winnerSide,
+        // Preserve the complete primary terminal contract on each ranked
+        // action. R369 independently checks these values against the terminal
+        // trace and final-roster recount; dropping draw/outcomeKnown here turns
+        // every otherwise valid action comparison into a malformed tuple.
+        draw: branch.row.draw,
+        outcomeKnown: branch.row.outcomeKnown,
         terminalReason: branch.row.terminalReason,
         terminalUtility,
         actionCount: branch.trace.events.filter(event => event.type === 'attack_action' || event.type === 'native_action').length,
