@@ -24,6 +24,7 @@ const zeroCostCandidate = {
   legalityEvidence: { tokenTransition: 'R501 source receipt evidence' }
 };
 const adaptedZeroCost = adaptR501ActionForR173(zeroCostCandidate, {
+  hashJson: runner.hashJson,
   decisionStateSha256: 'a'.repeat(64),
   scenarioId: 'r550-zero-cost-contract',
   initialStateCluster: 'r550-zero-cost-cluster',

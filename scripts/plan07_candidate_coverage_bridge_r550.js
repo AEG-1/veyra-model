@@ -124,8 +124,11 @@ function makeCatalogInventoryExclusion(name, disposition) {
 }
 
 function adaptR501ActionForR173(action, {
-  decisionStateSha256, scenarioId, initialStateCluster, seed, mode, actorId
+  hashJson, decisionStateSha256, scenarioId, initialStateCluster, seed, mode, actorId
 } = {}) {
+  if (typeof hashJson !== 'function') {
+    fail('R173 hashJson dependency is required for stable action IDs', 'R550_ACTION_HASHER_MISSING');
+  }
   if (!isRecord(action) || !isRecord(action.skill)) {
     fail('R501 candidate must include its canonical skill descriptor', 'R550_ACTION_SKILL_DESCRIPTOR_MISSING');
   }
@@ -148,7 +151,7 @@ function adaptR501ActionForR173(action, {
   delete executionIdentity.legalityEvidence;
   delete executionIdentity.tokenTransitionEvidence;
   executionIdentity.skill = skillName;
-  const actionId = 'r550:' + runner.hashJson({
+  const actionId = 'r550:' + hashJson({
     decisionStateSha256,
     rootIdentity: {
       scenarioId,
@@ -489,6 +492,7 @@ function createR173LegalActionSetFromR514({
   const candidateActions = receipt.legalActions
     .filter(action => promotedNames.has(actionSkillName(action)))
     .map(action => adaptR501ActionForR173(action, {
+      hashJson: runner.hashJson,
       decisionStateSha256: receipt.decisionBinding.decisionStateSha256,
       scenarioId: receipt.rootIdentity.scenarioId,
       initialStateCluster: receipt.rootIdentity.initialStateCluster,
