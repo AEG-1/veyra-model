@@ -1066,7 +1066,7 @@ async function main() {
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
   const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
+    battlePayload({ turnNo: 6, last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 6).reconciliationBlocked, true);
   assert.equal(ledger.reconcileFreshState('7001', 6, rejectedEvidence).rejectedTurnNo, null);
@@ -1075,7 +1075,7 @@ async function main() {
   ledger.markAccepted('7001', 6, 14);
   assert.equal(ledger.blockStatus('7001', 6), 'already_accepted_this_turn');
   const acceptedEvidence = R245.requireContiguousResponseLogCursorResearch245(
-    battlePayload({ last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
+    battlePayload({ turnNo: 7, last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 7, acceptedEvidence).acceptedTurnNo, null);
   assert.equal(ledger.blockStatus('7001', 7), null);
