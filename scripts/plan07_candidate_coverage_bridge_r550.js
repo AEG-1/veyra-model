@@ -424,40 +424,46 @@ function createR173LegalActionSetFromR514({
       : unresolvedSkills.length ? 'known_candidates_with_unresolved_skill_exclusions'
         : 'known_candidates_with_unresolved_native_action_exclusions';
   // R501 receipt candidates are Engine envelopes, but R173 additionally
-  // requires a unique actionId at its selector/simulation boundary. Derive
-  // that adapter identity from the exact R511 receipt and the same structural
-  // action signature independently compared by R514. Do not mutate the
-  // underlying receipt or invent an action/target not present in that receipt.
+  // requires a unique actionId at its selector/simulation boundary. Bind the
+  // ID to the Engine decision fingerprint and canonical execution payload.
+  // Evidence-only text is excluded so it cannot perturb selector identity.
   const candidateActions = receipt.legalActions
     .filter(action => promotedNames.has(actionSkillName(action)))
     .map(action => {
-      const signature = {
-        actorId: String(action.actorId),
-        skillName: actionSkillName(action),
-        targetId: action.targetId == null ? null : String(action.targetId),
-        targetIds: Array.isArray(action.targetIds) ? action.targetIds.map(String).sort() : [],
-        targetCount: action.targetCount == null ? null : action.targetCount
-      };
-      const decisionIdentity = {
-        scenarioId: receipt.rootIdentity.scenarioId,
-        initialStateCluster: receipt.rootIdentity.initialStateCluster,
-        seed: receipt.rootIdentity.seed,
-        mode: receipt.rootIdentity.mode,
-        actorId: receipt.rootIdentity.actorId,
-        decisionKey: receipt.rootIdentity.decisionKey,
-        decisionStateSha256: receipt.rootIdentity.decisionStateSha256
-      };
-      const actionId = 'r550:' + hashOfflineSelfPlayValueR500({
-        decisionIdentity,
-        actionSignature: signature
+      const candidate = structuredClone(action);
+      const executionIdentity = structuredClone(candidate);
+      delete executionIdentity.actionId;
+      delete executionIdentity.legalityEvidence;
+      delete executionIdentity.tokenTransitionEvidence;
+      executionIdentity.skill = actionSkillName(candidate);
+      const actionId = 'r550:' + runner.hashJson({
+        decisionIdentity: {
+          scenarioId: receipt.rootIdentity.scenarioId,
+          initialStateCluster: receipt.rootIdentity.initialStateCluster,
+          seed: receipt.rootIdentity.seed,
+          mode: receipt.rootIdentity.mode,
+          actorId: actorKey,
+          decisionStateSha256: receipt.decisionBinding.decisionStateSha256
+        },
+        executionIdentity
       });
-      return { ...structuredClone(action), actionId };
+      const tokenTransitionEvidence = candidate.tokenTransition == null
+        ? null
+        : 'R501 Engine-native tokenTransition copied from R511 decision receipt '
+          + receiptSha256 + '; providerConfigSha256='
+          + String(receipt.provenance?.providerConfigSha256 || 'bound-by-R501-receipt')
+          + '; R173 independently validates this ledger against the canonical fixed-cost reference and actor token state.';
+      return {
+        ...candidate,
+        actionId,
+        ...(candidate.tokenTransition == null ? {} : { tokenTransitionEvidence })
+      };
     });
   const candidateActionIds = candidateActions.map(action => action.actionId);
   if (candidateActionIds.some(id => typeof id !== 'string' || !/^r550:[a-f0-9]{64}$/.test(id))
       || new Set(candidateActionIds).size !== candidateActionIds.length) {
-    fail('R550 adapter could not assign unique deterministic R173 action identities',
-      'R550_ACTION_IDENTITY_INVALID');
+    fail('R550 generated duplicate or malformed decision-bound R173 action IDs',
+      'R550_ACTION_ID_COLLISION');
   }
   if (!candidateActions.length) {
     fail('no independently exact supported candidate remains for this actor decision',
