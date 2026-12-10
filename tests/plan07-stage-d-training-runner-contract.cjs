@@ -12,6 +12,7 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
+const rootManifest = require('../data/plan07_simulator_root_seed_manifest_r557_v3.json');
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const proposedLock = Runner.createTrainingRunLock(api);
 
@@ -106,8 +107,10 @@ assert.equal(proposedLock.status, 'draft_pending_issue_488_approval');
 assert.equal(proposedLock.executionAuthorized, false);
 assert.equal(proposedLock.approval, undefined);
 assert.equal(proposedLock.frozenScope, 'training_only_development');
-assert.equal(proposedLock.r557.rootGeneratorVersion, 'r557.3');
-assert.match(proposedLock.r557.rootGeneratorId, /r557/);
+assert.equal(proposedLock.r557.rootGeneratorVersion, rootManifest.rootGeneratorVersion);
+assert.equal(proposedLock.r557.rootGeneratorId, rootManifest.rootGeneratorId,
+  'the lock must bind the v3 manifest generator identity; its ID is stable across R557 versions');
+assert.equal(rootManifest.rootGeneratorVersion, 'r557.3');
 assert.match(proposedLock.r557.rootGeneratorConfigSha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.r557.seedManifestSha256, /^[a-f0-9]{64}$/);
 assert.equal(proposedLock.r557.trainingRootCount, 12);
