@@ -438,8 +438,17 @@ function createR173LegalActionSetFromR514({
         targetIds: Array.isArray(action.targetIds) ? action.targetIds.map(String).sort() : [],
         targetCount: action.targetCount == null ? null : action.targetCount
       };
+      const decisionIdentity = {
+        scenarioId: receipt.rootIdentity.scenarioId,
+        initialStateCluster: receipt.rootIdentity.initialStateCluster,
+        seed: receipt.rootIdentity.seed,
+        mode: receipt.rootIdentity.mode,
+        actorId: receipt.rootIdentity.actorId,
+        decisionKey: receipt.rootIdentity.decisionKey,
+        decisionStateSha256: receipt.rootIdentity.decisionStateSha256
+      };
       const actionId = 'r550:' + hashOfflineSelfPlayValueR500({
-        rootReceiptSha256: receiptSha256,
+        decisionIdentity,
         actionSignature: signature
       });
       return { ...structuredClone(action), actionId };
