@@ -8,6 +8,14 @@
   const CONFIG_SCHEMA = 'veyra.r459_production_runtime_config.v1';
   const READINESS_SCHEMA = 'veyra.r459_production_readiness.v1';
   const ROLLBACK_SCHEMA = 'veyra.r459_rollback_manifest.v1';
+  const REQUIRED_ROLLBACK_PROCEDURE = Object.freeze([
+    'engage_kill_switch',
+    'stop_current_pollers',
+    'restore_previous_engine_policy_wpr_and_config_hash_set',
+    'verify_previous_hashes',
+    'run_offline_health_and_shadow_smoke_tests',
+    'keep_live_action_submission_disabled_pending_R461_authorization'
+  ]);
   const SHA256_RE = /^[a-f0-9]{64}$/i;
   const ENDPOINTS = Object.freeze({
     state: 'pvp_battle_state.php',
@@ -191,14 +199,7 @@
       candidate: current,
       rollbackTarget,
       activationEnabled: false,
-      rollbackProcedure: [
-        'engage_kill_switch',
-        'stop_current_pollers',
-        'restore_previous_engine_policy_wpr_and_config_hash_set',
-        'verify_previous_hashes',
-        'run_offline_health_and_shadow_smoke_tests',
-        'keep_live_action_submission_disabled_pending_R461_authorization'
-      ]
+      rollbackProcedure: [...REQUIRED_ROLLBACK_PROCEDURE]
     });
   }
   
@@ -207,13 +208,28 @@
       assertRecord(manifest, 'rollbackManifest');
       if (manifest.schema !== ROLLBACK_SCHEMA || manifest.status !== 'rollback_target_pinned'
           || manifest.activationEnabled !== false || !Array.isArray(manifest.rollbackProcedure)
-          || manifest.rollbackProcedure.length !== 6) return false;
-      for (const [name, row] of [['candidate', manifest.candidate], ['rollbackTarget', manifest.rollbackTarget]]) {
-        assertRecord(row, name);
-        if (!String(row.version || '')) return false;
-        for (const field of ['engineSha256', 'policySha256', 'wprSha256', 'configSha256']) assertSha(row[field], `${name}.${field}`);
+          || manifest.rollbackProcedure.length !== REQUIRED_ROLLBACK_PROCEDURE.length
+          || !manifest.rollbackProcedure.every((step, index) => step === REQUIRED_ROLLBACK_PROCEDURE[index])) {
+        return false;
       }
-      return JSON.stringify(manifest.candidate) !== JSON.stringify(manifest.rollbackTarget);
+      const normalizeIdentity = (row, name) => {
+        assertRecord(row, name);
+        const version = typeof row.version === 'string' ? row.version : '';
+        if (!version.trim()) throw new TypeError(`${name}.version is required`);
+        return {
+          version,
+          engineSha256: assertSha(row.engineSha256, `${name}.engineSha256`),
+          policySha256: assertSha(row.policySha256, `${name}.policySha256`),
+          wprSha256: assertSha(row.wprSha256, `${name}.wprSha256`),
+          configSha256: assertSha(row.configSha256, `${name}.configSha256`)
+        };
+      };
+      const candidate = normalizeIdentity(manifest.candidate, 'candidate');
+      const rollbackTarget = normalizeIdentity(manifest.rollbackTarget, 'rollbackTarget');
+      // Compare canonical fields rather than serialized object layout. Key
+      // insertion order must never turn an identical release into a rollback.
+      return !['version', 'engineSha256', 'policySha256', 'wprSha256', 'configSha256']
+        .every(field => candidate[field] === rollbackTarget[field]);
     } catch (_) { return false; }
   }
   
@@ -526,6 +542,18 @@
       assert(verifyRollbackManifestR459(manifest), 'valid rollback manifest should verify');
       const forged = structuredClone(manifest); forged.rollbackTarget.engineSha256 = 'not-a-sha256';
       assert(!verifyRollbackManifestR459(forged), 'malformed rollback target hash must be rejected');
+      const missingKillSwitch = structuredClone(manifest);
+      missingKillSwitch.rollbackProcedure[0] = 'skip_kill_switch';
+      assert(!verifyRollbackManifestR459(missingKillSwitch), 'rollback must reject a procedure that omits kill-switch engagement');
+      const reorderedProcedure = structuredClone(manifest);
+      [reorderedProcedure.rollbackProcedure[0], reorderedProcedure.rollbackProcedure[1]] =
+        [reorderedProcedure.rollbackProcedure[1], reorderedProcedure.rollbackProcedure[0]];
+      assert(!verifyRollbackManifestR459(reorderedProcedure), 'rollback must preserve the exact safe step order');
+      const sameReleaseDifferentKeyOrder = structuredClone(manifest);
+      sameReleaseDifferentKeyOrder.rollbackTarget =
+        Object.fromEntries(Object.entries(manifest.candidate).reverse());
+      assert(!verifyRollbackManifestR459(sameReleaseDifferentKeyOrder),
+        'identical release identities must remain identical regardless of object key insertion order');
     });
     run('readiness can stage a package but never authorize activation', () => {
       const hash = char => char.repeat(64);
