@@ -186,6 +186,17 @@ async function main() {
   assert.equal(emptyStringHpEnemy.sourceFieldStates.hp, 'empty_string',
     'an empty string must not be mistaken for a JSON-number zero');
 
+  const emptyArrayHpPayload = battlePayload();
+  emptyArrayHpPayload.teams.enemy.players_by_num['1'].hp = [];
+  const emptyArrayHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: emptyArrayHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const emptyArrayHpEnemy = emptyArrayHpBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(emptyArrayHpEnemy.hp, 0,
+    'the legacy numeric projection may coerce an empty HP array to zero for diagnostics');
+  assert.equal(emptyArrayHpEnemy.sourceFieldStates.hp, 'empty_array',
+    'an empty array must remain distinct from an empty string and a JSON-number zero');
+
   const arrayHpPayload = battlePayload();
   arrayHpPayload.teams.enemy.players_by_num['1'].hp = [100];
   const arrayHpBridge = R244.buildGameClientNativeEngineInputResearch244({
@@ -1388,6 +1399,7 @@ async function main() {
     ['nonempty_string', 100, true],
     ['boolean_true', 1, true],
     ['empty_string', 0, false],
+    ['empty_array', 0, false],
     ['nonempty_array', 100, true],
     ['present', 100, true]
   ]) {
