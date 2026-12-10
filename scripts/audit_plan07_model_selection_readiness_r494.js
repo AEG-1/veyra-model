@@ -19,7 +19,7 @@ function section(source, startMarker, endMarker, label) {
 }
 function count(source, needle) { return source.split(needle).length - 1; }
 function hasTrainerOptions(modelCore, optionNames) {
-  return optionNames.every(field => new RegExp('\\\\b' + field + '\\\\s*:').test(modelCore));
+  return optionNames.every(field => modelCore.includes(field + ':'));
 }
 
 function auditSources({ trainingRunner, learningModule }) {
@@ -45,8 +45,8 @@ function auditSources({ trainingRunner, learningModule }) {
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
   const review = {
-    actionValueLambdaPersisted: /\blambda\s*:/.test(actionModelCore),
-    wprTrainerOptionsPersisted: ['epochs', 'learningRate', 'lambda'].every(field => new RegExp('\\b' + field + '\\s*:').test(wprModelCore))
+    actionValueLambdaPersisted: hasTrainerOptions(actionModelCore, ['lambda']),
+    wprTrainerOptionsPersisted: hasTrainerOptions(wprModelCore, ['epochs', 'learningRate', 'lambda'])
   };
   const blockers = [
     ['ONE_ACTION_MODEL_FIT_PER_CELL', actionFits < 2],
