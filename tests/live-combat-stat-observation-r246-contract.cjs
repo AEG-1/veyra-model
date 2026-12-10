@@ -98,6 +98,80 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+// Current roster token values retain match/cursor/turn/side context and
+// distinguish absent, null, explicit zero and positive values without
+// inferring token debits or gains between observations.
+{
+  const tokenPayload = makePayload({});
+  const allyRows = tokenPayload.teams.ally.players_by_num;
+  Object.assign(allyRows['1'], { tokens: 40, tokens_max: 40 });
+  allyRows['2'] = { key: 'synthetic-ally-null', tokens: null };
+  allyRows['3'] = { key: 'synthetic-ally-zero', tokens: 0, tokens_max: 0 };
+  tokenPayload.teams.enemy.players_by_num['1'].tokens = '40';
+  tokenPayload.teams.enemy.players_by_num['1'].tokens_max = '40';
+
+  const tokenBatch = extractLiveCombatStatObservationsResearch246(tokenPayload);
+  assert.equal(tokenBatch.schemaVersion, '1.2.0');
+  const byKey = new Map(tokenBatch.rosterState.map(unit => [unit.unitKey, unit]));
+  const positive = byKey.get('synthetic-actor');
+  assert.deepEqual({
+    matchId: positive.matchId,
+    observedAtLogId: positive.observedAtLogId,
+    turnNo: positive.turnNo,
+    source: positive.source,
+    observationKind: positive.observationKind,
+    side: positive.side,
+    slot: positive.slot
+  }, {
+    matchId: 90210,
+    observedAtLogId: 1,
+    turnNo: 17,
+    source: 'pvp_battle_state.php',
+    observationKind: 'current_roster_display_snapshot',
+    side: 'ally',
+    slot: '1'
+  }, 'token observation retains exact response source and match/cursor/turn/side scope');
+  assert.deepEqual(positive.tokenFieldStates, {
+    tokens: 'number_positive',
+    tokensMax: 'number_positive'
+  });
+  assert.equal(positive.fields.tokens, 40);
+  assert.equal(positive.fields.tokensMax, 40);
+
+  const nullRow = byKey.get('synthetic-ally-null');
+  assert.deepEqual(nullRow.tokenFieldStates, {
+    tokens: 'null',
+    tokensMax: 'absent'
+  });
+  assert.equal(Object.hasOwn(nullRow.fields, 'tokens'), true);
+  assert.equal(nullRow.fields.tokens, null);
+  assert.equal(Object.hasOwn(nullRow.fields, 'tokensMax'), false);
+
+  const zeroRow = byKey.get('synthetic-ally-zero');
+  assert.deepEqual(zeroRow.tokenFieldStates, {
+    tokens: 'number_zero',
+    tokensMax: 'number_zero'
+  });
+  assert.equal(zeroRow.fields.tokens, 0);
+  assert.equal(zeroRow.fields.tokensMax, 0);
+
+  const numericStringRow = byKey.get('synthetic-target');
+  assert.deepEqual(numericStringRow.tokenFieldStates, {
+    tokens: 'nonempty_string',
+    tokensMax: 'nonempty_string'
+  }, 'wire numeric strings are not silently relabeled as numeric JSON values');
+  assert.equal(numericStringRow.fields.tokens, '40');
+  assert.equal(numericStringRow.fields.tokensMax, '40');
+
+  assert.equal(tokenBatch.rosterState.every(unit =>
+    Object.hasOwn(unit, 'matchId')
+    && Object.hasOwn(unit, 'observedAtLogId')
+    && Object.hasOwn(unit, 'turnNo')
+    && Object.hasOwn(unit, 'side')
+    && Object.hasOwn(unit, 'tokenFieldStates')
+  ), true, 'every roster row retains same-response token field provenance');
+}
+
 const formula = Object.fromEntries(HISTORICAL_FIELDS.map((field, index) => [
   field,
   field === 'exchange_winner' ? 'synthetic-opaque-winner-marker' : 1001 + index

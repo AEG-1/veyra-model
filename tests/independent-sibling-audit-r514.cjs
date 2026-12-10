@@ -14,11 +14,13 @@ const roster = [
   {
     id: 'ally-paladin', side: 'ally', class: 'Paladin', position: 1,
     alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
+    sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
     advancedResourceName: 'Oath', resource: 0, resourceMax: 100, stunTurns: 0
   },
   {
     id: 'enemy-paladin', side: 'enemy', class: 'Paladin', position: 1,
     alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
+    sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
     advancedResourceName: 'Oath', resource: 0, resourceMax: 100, stunTurns: 0
   }
 ];
@@ -148,6 +150,7 @@ const healRoster = [
     id: healActorId, side: 'ally', class: 'Cleric', position: 1,
     alive: true, hp: 100, maxHP: 100, shield: 0,
     tokens: 100, tokensMax: 100, stunTurns: 0,
+    sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
     // These are caller-supplied fields, not an independently derived multiplier.
     healMultiplier: 1.30,
     healMultiplierComplete: true,
@@ -159,12 +162,14 @@ const healRoster = [
     id: `ally-paladin-${index + 2}`, side: 'ally', class: 'Paladin', position: index + 2,
     alive: true, hp: 100, maxHP: 100, shield: 0,
     tokens: 100, tokensMax: 100, stunTurns: 0,
+    sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
     advancedResourceName: 'Oath', resource: 25, resourceMax: 100
   })),
   ...Array.from({ length: 5 }, (_, index) => ({
     id: `enemy-paladin-${index + 1}`, side: 'enemy', class: 'Paladin', position: index + 1,
     alive: true, hp: 100, maxHP: 100, shield: 0,
     tokens: 100, tokensMax: 100, stunTurns: 0,
+    sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
     advancedResourceName: 'Oath', resource: 25, resourceMax: 100
   }))
 ];

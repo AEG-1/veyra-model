@@ -105,6 +105,7 @@ function rosterFor(c,v){return ids.map((id,i)=>{
  const side=id.startsWith('ally-')?'ally':'enemy',actor=id===c.actorId;
  return {id,side,class:actor?'Saint':'Paladin',position:Number(id.slice(-1))+(v%2),
   alive:true,hp:100-v*2-(side==='enemy'?i%5:0),maxHP:100,shield:0,tokens:100,tokensMax:100,
+  sourceFieldStates:{tokens:'number_positive',tokens_max:'number_positive'},
   advancedResourceName:actor?c.resourceName:'Oath',resource:actor?c.resource:25,resourceMax:100,stunTurns:0};
 });}
 function manifests(roster,c,seed){return roster.map(u=>manifestFactory({
@@ -178,9 +179,11 @@ assert.equal(exact,15);
 // metadata does not widen the resource-pair evidence into solo 1v1.
 const soloRoster=[
  {id:'solo-saint',side:'ally',class:'Saint',position:1,alive:true,hp:80000,maxHP:100000,shield:0,
-  tokens:100,tokensMax:100,advancedResourceName:'Grace',resource:0,resourceMax:100,stunTurns:0},
+  tokens:100,tokensMax:100,sourceFieldStates:{tokens:'number_positive',tokens_max:'number_positive'},
+  advancedResourceName:'Grace',resource:0,resourceMax:100,stunTurns:0},
  {id:'solo-target',side:'enemy',class:'Paladin',position:1,alive:true,hp:90000,maxHP:100000,shield:0,
-  tokens:100,tokensMax:100,advancedResourceName:'Oath',resource:25,resourceMax:100,stunTurns:0}
+  tokens:100,tokensMax:100,sourceFieldStates:{tokens:'number_positive',tokens_max:'number_positive'},
+  advancedResourceName:'Oath',resource:25,resourceMax:100,stunTurns:0}
 ];
 const soloManifests=soloRoster.map(unit=>manifestFactory({
  actorId:unit.id,className:unit.class,side:unit.side,mode:'1v1',
