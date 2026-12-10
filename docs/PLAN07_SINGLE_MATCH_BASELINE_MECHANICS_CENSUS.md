@@ -403,6 +403,74 @@ Consequently the immediate open evidence remains:
 
 Until those joins exist, keep the passive proc values, status-row tick values and display effect fields observational; do not promote them into Engine rules or legal-action providers.
 
+#### Embedded raw-event ↔ standalone log field joins (2026-12-10)
+
+A second, signal-specific join now connects the embedded `raw.state.new_logs[]` event records to standalone `logs.d` rows by a **typed, same-match candidate key**:
+
+```
+raw.d.matchId + raw.d.state.new_logs[].id
+    ==
+logs.d.matchId + logs.d.logId
+```
+
+The join uses `logs.d.logId`, not `logs.d.id`. The separate cursor/log linkage audit found that `logs.d.id` differs from `logs.d.logId` across the 7,016,751 standalone rows in this source family; do not substitute those fields.
+
+**Reproducibility and denominators**
+
+- Protected-main no-conversion analysis: [workflow #48635370759, attempt 1](https://github.com/AEG-1/veyra-model/actions/runs/48635370759), completed successfully. Both the sanitized analysis/test job and the full pinned-Parquet analysis job passed, including the raw-linked analyzer tests.
+- Aggregate-only receipt: [artifact 16452890248 — `veyra-pinned-raw-linked-mechanics`](https://github.com/AEG-1/veyra-model/actions/runs/48635370759/artifacts/16452890248), retained through 2027-01-09.
+- The same existing pinned source run `47816824681` was reused: 42,296 raw snapshots, 455,233 embedded `new_logs[]` occurrences and 7,016,751 standalone logs.
+- Source archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`; manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`; raw Parquet SHA-256 `766137234de96b43ec684702299c6f8cd14c57b52bbe1e67f87d565b9a5d7d1c`; logs Parquet SHA-256 `a994910a2c5cfeabcabda7e4c6ba29025672a1786dea3693e8c7fa513869a90d`; analyzer code SHA-256 `ca4af52377832efe97782b1002b895ed6b86136dc294c3f46c58eb28e897df01`.
+
+| Candidate-link outcome | Distinct candidate pairs | Embedded event occurrences |
+|---|---:|---:|
+| Exactly one standalone `logs.d.logId` row | 442,178 | 442,178 |
+| No standalone row | 13,055 | 13,055 |
+| Multiple standalone rows | 0 | 0 |
+| **Total** | **455,233** | **455,233** |
+
+Thus 442,178 embedded occurrences (97.13%) have exactly one same-match candidate row; 13,055 (2.87%) have no candidate row; none are ambiguous. The analyzer compares signal context only for the unique one-row candidates. A no-row or multi-row candidate remains in the denominator but is excluded from signal comparisons.
+
+**Signal presence on unique candidate links**
+
+Every signal below had zero `embedded_only` and zero `standalone_only` candidates: when a path was present on one side of a unique candidate, it was present on both. `Neither present` means the candidate pair has no path on either side; it is not a negative value.
+
+| Signal path | Both present | Source value shape on those pairs | Embedded/standalone event kind | Actor / target typed-key relation | Skill name / ID / cost relation |
+|---|---:|---|---|---|---|
+| `poisoner_instinct_chance` | 19,732 | 15,070 positive; 4,662 zero | passive / passive | same / same | unavailable / unavailable / unavailable |
+| `power23_proc_bonus` | 19,732 | 17,882 positive; 1,850 zero | passive / passive | same / same | unavailable / unavailable / unavailable |
+| `power23_hunter_proc_bonus` | 19,732 | 13,252 positive; 6,480 zero | passive / passive | same / same | unavailable / unavailable / unavailable |
+| `free_token_proc` | 96,210 | boolean false on every pair | attack, heal, revive and support→other-kind | actor same on all; target same on 95,720, unavailable on 490 | same / same / same |
+| `free_token_chance` | 96,210 | numeric zero on every pair | same candidate population as `free_token_proc` | actor same on all; target same on 95,720, unavailable on 490 | same / same / same |
+| `poison_healing_reduction_active` | 2,645 | 1,669 zero; 976 positive | heal / heal | same / same | same / same / same |
+| `target_poisoned_before_exchange` | 93,037 | 69,782 zero; 23,255 positive | attack / attack | same / same | same / same / same |
+| `raw_tick_damage` | 32,632 | positive on every pair | status / status | actor same; target unavailable | unavailable / unavailable / unavailable |
+| `tick_damage_preview` | 19,732 | positive on every pair | passive / passive | same / same | unavailable / unavailable / unavailable |
+| `tick_max_hp_rate` | 19,732 | positive on every pair | passive / passive | same / same | unavailable / unavailable / unavailable |
+| `duration_full_turns` | 41,525 | positive on every pair | 39,457 passive; 1,578 other-kind; 490 support→other-kind | actor same; target same on 41,035, unavailable on 490 | same on 490; unavailable on 41,035 |
+| `duration_turns` | 1,508 | positive on every pair | passive / passive | same / same | unavailable / unavailable / unavailable |
+| `turns_left` | 53,099 | 46,817 positive; 6,282 zero | status / status | actor same; target unavailable | unavailable / unavailable / unavailable |
+| `ready_owner_turn` | 1,578 | positive on every pair | other-kind / other-kind | same / same | unavailable / unavailable / unavailable |
+| `shield_duration_full_turns` | 38 | positive on every pair | revive / revive | same / same | same / same / same |
+
+“Same” means only that the typed serialized key/descriptor values compare equal across the two records in this candidate pair. It is not an authenticated participant or canonical skill identity. “Unavailable” includes parent-missing/absent source shapes and is not a wildcard equality.
+
+**What the new relation context changes—and does not change**
+
+- **Rare proc / Power 23:** the 19,732 linked passive candidates contain actor and target key shapes, and both embedded and standalone keys compare equal. But the skill object/name/ID/cost are absent on every one of those candidates, and side values are missing. This improves event-row context over a standalone marginal, but still does not identify a skill trigger, actor/recipient role, probability denominator or current rule.
+- **Free-token fields:** 96,210 unique linked candidates span attack, heal, revive and support→other-kind structures. The proc path is still boolean false and the separate chance path numeric zero on every candidate. Actor keys compare equal across all pairs; target keys compare equal on 95,720 while 490 have no target key. Skill name, ID and cost compare equal on all 96,210. This is a strong typed structural relationship, not evidence of a token grant trigger, debit/refund, cap order or absence of an unobserved free-token mechanic.
+- **Poison / Heal:** the Poison-before-exchange field is joined to 93,037 attack candidates with same-valued actor, target and skill-descriptor fields across the two record forms. The healing-reduction flag is joined to 2,645 Heal candidates with same-valued actor, target and skill descriptors (1,669 zero / 976 positive). Neither join supplies a same-recipient Poison-application → Heal → before/after outcome sequence, effect source/owner, or expiry clock. Do not promote these fields into a damage/heal multiplier rule.
+- **Tick / duration:** `raw_tick_damage` is joined to 32,632 status candidates where only the actor key is available; target and skill descriptors are absent. The preview and max-HP-rate fields are instead on 19,732 passive candidates with actor/target key equality but no skill object. `turns_left` is on 53,099 status candidates, again with actor key only. These remain distinct signal families, not one tick/effect record or an owner-turn timeline.
+- **Rare duration exceptions:** `duration_full_turns` includes 490 support-kind embedded records whose standalone top-level kind is bucketed as `other_kind`; actor and skill descriptors compare equal, while target keys are unavailable. `shield_duration_full_turns` has only 38 revive candidates. These are high-value follow-ups, not enough sample or lifecycle linkage to establish a general clock.
+
+The raw-linked report emits fixed source-state and equality-relation buckets only. It does not output raw values, actor/target keys, skill names/IDs/costs, match IDs, timestamps or log IDs. Repeated standalone context is counted once per linked embedded occurrence; it is not an independent event count. Unknown event-kind strings collapse to `other_kind`.
+
+**Evidence boundary**
+
+This is a typed same-match *candidate* join from the embedded raw record to a standalone log row, not authenticated event identity. It does not establish chronology, cursor order/completeness, action acceptance, viewer perspective, actor ownership, status applier/recipient ownership, trigger causality, chance/probability, damage formula, effect expiry, server legality or permission. Keep the earlier raw snapshot/log candidate-linkage finding and this signal-specific join distinct from the same-row `logs.d` mechanics receipt.
+
+The next evidence needed remains a permitted source sequence that joins a particular application/proc/action to the same actor and recipient, subsequent state/outcome, and an interpretable cursor/turn boundary. For token behavior that means before/action/after token state; for Poison/Heal and ticks it means same-recipient application/source and before/after values; for effect clocks it means application, source death and recipient-next-owner-action observations. Until those data are available, all linked fields remain historical structural observations, not promoted Engine rules or legal-action evidence.
+
 ### Token-proc fields versus catalog rule metadata
 
 The two high-volume historical paths `free_token_proc` and `free_token_chance` are not interchangeable and are not a rule definition:
