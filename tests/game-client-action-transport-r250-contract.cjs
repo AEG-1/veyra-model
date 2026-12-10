@@ -11,6 +11,7 @@ const R244 = require('../runtime/adapters/game_client_state_adapter_research244.
 const R385 = require('../src/actions/native_availability_evidence_adapter_r385.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
+const CurrentViewerR553 = require('../src/actions/current_viewer_native_legal_action_provider_r553.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -2664,6 +2665,133 @@ async function main() {
   });
   assert.equal(healStringMax.status, 'unresolved');
   assert.ok(healStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
+
+  // The approved current-viewer GET path exposes same-response roster state
+  // and raw me.skills descriptor metadata, but it does not bind an event-time
+  // pre_poison Heal multiplier to this actor/decision. Build the native actor
+  // through R244 without injecting multiplier fields, then prove R445 refuses
+  // to invent a neutral value or infer one from the page.
+  const currentGetHealPayload = battlePayload();
+  currentGetHealPayload.me.skills = [{
+    id: 'live-heal-0',
+    name: 'Heal',
+    target: 'self',
+    cost: 5,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const currentGetHealRow = currentGetHealPayload.teams.ally.players_by_num['1'];
+  currentGetHealRow.advanced_class_name = 'Cleric';
+  currentGetHealRow.tokens = 40;
+  currentGetHealRow.tokens_max = 40;
+  currentGetHealRow.effects = [{ key: 'synthetic-page-effect', kind: 'opaque', label: 'synthetic display marker', value: 'opaque' }];
+  const currentGetHealDescriptor = R420.normalizeDescriptorMetadata(
+    currentGetHealPayload.me.skills[0], 0
+  );
+  assert.equal(currentGetHealDescriptor.healMultiplier, undefined);
+  assert.equal(currentGetHealDescriptor.healMultiplierStage, undefined);
+  assert.deepEqual(currentGetHealDescriptor.sourceFieldsPresent,
+    ['cost', 'id', 'name', 'requires_full_resource', 'resource_cost', 'target'],
+    'R422 records current descriptor fields without inventing event-time Heal multiplier or stage metadata');
+  const currentGetHealBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: currentGetHealPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const currentGetHealActor = currentGetHealBridge.roster.find(
+    unit => unit.id === currentGetHealBridge.actorId
+  );
+  assert.ok(currentGetHealActor);
+  assert.equal(currentGetHealActor.class, 'Cleric');
+  assert.equal(currentGetHealActor.tokens, 40);
+  assert.equal(currentGetHealActor.tokensMax, 40);
+  assert.equal(currentGetHealActor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(currentGetHealActor.sourceFieldStates.tokens_max, 'number_positive');
+  for (const field of ['healMultiplier', 'healMultiplierComplete',
+    'healMultiplierStage', 'healMultiplierEvidence']) {
+    assert.equal(Object.hasOwn(currentGetHealActor, field), false,
+      'R244 must not synthesize ' + field + ' from roster or GET-only descriptor observations');
+  }
+  assert.equal(currentGetHealActor.effectsFieldPresent, true,
+    'R244 must retain the page effects member as diagnostic presence evidence');
+  assert.equal(currentGetHealActor.effectsFieldState, 'nonempty_array',
+    'the synthetic nonempty page effects array must remain distinguishable from missing state');
+  assert.deepEqual(currentGetHealActor.effects, [],
+    'page effect display is not copied into the Engine modifier ledger as Heal evidence');
+  const currentGetHealEnvelope = healProvider({
+    actor: currentGetHealActor,
+    skill: { name: 'Heal', kind: 'heal', cost: 5 },
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(currentGetHealEnvelope.status, 'unresolved',
+    'the R244 current-viewer actor remains unresolved when no approved event-time Heal multiplier path exists');
+  assert.deepEqual(currentGetHealEnvelope.unresolvedInputs, [
+    'eventTimeHealMultiplier',
+    'healMultiplierCompleteness',
+    'healMultiplierSourceEvidence',
+    'healMultiplierStagePrePoison'
+  ],
+  'Heal remains quarantined until a complete, same-decision, pre-Poison multiplier value and source contract are available');
+
+  // Exercise the exact current-viewer composition used by the browser path:
+  // R244 owns this GET response and native roster, R422 binds its raw
+  // me.skills descriptor to the same match/cursor/turn/actor/account, R385
+  // assesses availability, R423 enumerates the self-Heal target, and R445
+  // remains the final action-envelope authority. No source multiplier is
+  // injected at any point in this composition.
+  const currentGetHealState = R244.normalizeGameClientBattleState(
+    currentGetHealPayload, { pageUserId: 'u-1', myBattleSide: 'ally' }
+  );
+  const currentGetHealRoot = {
+    matchId: currentGetHealState.match.matchId,
+    lastLogId: currentGetHealState.stream.lastLogId,
+    turnNo: currentGetHealState.match.turnNo,
+    actorBattleKey: currentGetHealState.turn.key,
+    viewerUserId: currentGetHealState.me.userId,
+    viewerSide: currentGetHealState.turn.side
+  };
+  const currentGetHealDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    ...currentGetHealRoot,
+    pageUserId: 'u-1',
+    pageUserIdType: currentGetHealState.decision.pageUserIdType,
+    skills: currentGetHealState.me.skills
+  });
+  const currentViewerLegalProvider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+  const currentViewerLegalActions = currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealBridge.context,
+      gameClientState: currentGetHealPayload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
+      gameClientActorId: currentGetHealBridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: true,
+      rootConstruction: currentGetHealRoot,
+      currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
+    }
+  );
+  assert.deepEqual(currentViewerLegalActions, [],
+    'the full R553 current-viewer provider must not emit a Heal action without an event-time pre-Poison multiplier');
+  const currentViewerHealDisposition = currentViewerLegalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Heal');
+  assert.equal(currentViewerHealDisposition?.status, 'unresolved');
+  assert.equal(currentViewerHealDisposition?.reasonCode, 'action_envelope_input_unknown');
+  assert.equal(currentViewerHealDisposition?.legalActionCount, 0);
+  assert.deepEqual(currentViewerHealDisposition?.unresolvedInputs, [
+    'eventTimeHealMultiplier',
+    'healMultiplierCompleteness',
+    'healMultiplierSourceEvidence',
+    'healMultiplierStagePrePoison'
+  ]);
+  assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.reasonCode,
+    'action_envelope_input_unknown');
+  assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.targetId,
+    currentGetHealActor.id,
+    'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
 
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
