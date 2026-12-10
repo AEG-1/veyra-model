@@ -1525,6 +1525,12 @@ function auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
             ...envelopeRequest,
             context: {
               mode: modeLabel === '1v1' ? 'solo' : 'team',
+              // The audit is explicitly reconstructing the same R501
+              // Engine-bound offline simulator decision. Carry the root
+              // decision binding as well as this per-target callback binding
+              // so source-provenance gates can distinguish simulator-owned
+              // numeric state from browser wire observations.
+              runtimeDecisionBinding: structuredClone(receipt.decisionBinding),
               runtimeProviderCallbackBinding: structuredClone(binding)
             }
           });
