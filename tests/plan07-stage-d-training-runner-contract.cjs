@@ -23,6 +23,16 @@ assert.equal(proposedLock.dataAccess.calibration, false);
 assert.equal(proposedLock.dataAccess.finalTest, false);
 assert.match(proposedLock.identitySha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
+
+for (const login of [
+  'AEG-1', 'aeg-1', 'WerewuIf', 'WEREWUIF', 'replithater', 'REPLITHATER',
+  'dusk-wolf', 'DUSK-WOLF', ' dusk-wolf '
+]) {
+  assert.equal(Runner.isIndependentTrainingLockReviewer(login), false,
+    login + ' must not self-approve the training-only protocol/runner lock');
+}
+assert.equal(Runner.isIndependentTrainingLockReviewer('independent-reviewer'), true,
+  'an unrelated reviewer remains eligible for the independent Gate 0 approval');
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
