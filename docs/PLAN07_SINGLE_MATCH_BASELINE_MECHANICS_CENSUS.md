@@ -347,6 +347,62 @@ The 17-field effect/proc/duration crosswalk contains several high-value investig
 | `shield_duration_full_turns` / `ready_owner_turn` | 869 / 21,870 rows | Rare clock candidates; neither field identifies the effect, owner, recipient, start phase or expiry clock. |
 | `raw_tick_damage` / `tick_damage_preview` / `tick_max_hp_rate` | 525,422 / 279,085 / 279,085 rows | Tick-stage candidates, not a demonstrated same-effect tuple or a validated mapping to Poison, Bleed, Burn or Frostfire. |
 
+#### Pinned same-row proc/status/tick join (2026-12-10)
+
+The same-event mechanics analyzer was run on the accepted standalone `logs` Parquet family, using the existing pinned artifact rather than a new capture or reconversion. Its definition of “same event” is deliberately narrow: the selected fields co-occur on one `logs.d` row.
+
+**Reproducibility and provenance**
+
+- Full-corpus analysis workflow: [run #48581692615, attempt 2](https://github.com/AEG-1/veyra-model/actions/runs/48581692615) (all analysis and sanitized-test jobs passed).
+- Aggregate-only receipt: [artifact 16425276331 — `veyra-pinned-event-linked-mechanics`](https://github.com/AEG-1/veyra-model/actions/runs/48581692615/artifacts/16425276331), retained through 2027-01-09.
+- Pinned source artifact run: `47816824681`; source archive SHA-256 `0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3f5a3a3be0053`; manifest SHA-256 `4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72`.
+- Logs Parquet: 7,016,751 rows; 559,525,865 bytes; SHA-256 `a994910a2c5cfeabcabda7e4c6ba29025672a1786dea3693e8c7fa513869a90d`.
+- Analyzer code SHA-256: `80b62957c3bcf1ee56a4cb409e45841604105d5876a956556a607d005c0610de`.
+
+The report emits only aggregate counts and fixed JSON type/presence categories. For every row contributing to a signal, the standalone row context had `data.logId` as a positive number, `data.id` as a nonempty string, `data.turnNo` as a positive number and `data.matchId` as a nonempty string. Those categories show that cursor/turn-shaped fields are present on the signal rows; they do not certify uniqueness, ordering, complete history or an owner-turn clock. No values or identifiers are emitted.
+
+**Same-row context for the selected fields**
+
+| Signal path | Rows with field | Top-level/details kind | Actor → target side | Skill object shape | Distinct matches | Distinct match-scoped actor / target keys |
+|---|---:|---|---|---|---:|---:|
+| `poisoner_instinct_chance` | 279,085 | passive / passive | undetermined | absent | 22,356 | 34,562 / 37,458 |
+| `power23_proc_bonus` | 279,085 | passive / passive | undetermined | absent | 22,356 | 34,562 / 37,458 |
+| `power23_hunter_proc_bonus` | 279,085 | passive / passive | undetermined | absent | 22,356 | 34,562 / 37,458 |
+| `tick_damage_preview` | 279,085 | passive / passive | undetermined | absent | 22,356 | 34,562 / 37,458 |
+| `tick_max_hp_rate` | 279,085 | passive / passive | undetermined | absent | 22,356 | 34,562 / 37,458 |
+| `free_token_proc` / `free_token_chance` | 1,020,953 each | 932,573 attack; 79,944 heal; 7,567 other-kind; 869 revive | opposing 932,076; same-side 497; undetermined 88,380 | nonempty object | 15,077 | 32,819 / 31,925 |
+| `poison_healing_reduction_active` | 79,944 | heal / heal | undetermined | nonempty object | 5,472 | 6,182 / 7,143 |
+| `target_poisoned_before_exchange` | 932,573 | attack / attack | opposing 932,076; same-side 497 | nonempty object | 12,025 | 29,457 / 28,614 |
+| `raw_tick_damage` | 525,422 | status / status | undetermined | absent | 24,658 | 44,083 / 0 |
+| `turns_left` | 857,955 | status / status | undetermined | absent | 27,089 | 54,216 / 0 |
+| `duration_full_turns` | 605,013 | 575,576 passive; 29,437 other-kind | undetermined | 597,446 absent; 7,567 nonempty | 26,442 | 49,233 / 51,897 |
+| `duration_turns` | 18,141 | passive / passive | undetermined | absent | 7,998 | 9,107 / 9,107 |
+| `ready_owner_turn` | 21,870 | other-kind / other-kind | undetermined | absent | 6,370 | 7,598 / 7,972 |
+| `shield_duration_full_turns` | 869 | revive / revive | undetermined | nonempty object | 417 | 539 / 554 |
+
+The two key count columns are distinct cardinalities across the corpus, with keys counted within their match, not row counts or authenticated participant identities. The actor/target relation is classified only where the row carries recognized `ally`/`enemy` side strings; “undetermined” must not be read as same-side or opposing-side evidence.
+
+**What the same-row pairs establish**
+
+- `poisoner_instinct_chance` and `power23_proc_bonus` co-occur on all 279,085 passive rows: both numeric-positive on 178,720, Poisoner positive / Power 23 zero on 30,194, and Poisoner zero / Power 23 positive on 70,171. `power23_hunter_proc_bonus` is also present on all 279,085; regular/hunter are both positive on 179,890, regular positive/hunter zero on 69,001, and both zero on 30,194. These three source paths therefore share a passive-row context, but no skill object or recognized actor/target side was present. This is not a skill trigger, probability sample, or rule formula.
+- `tick_damage_preview` and `tick_max_hp_rate` co-occur on the same 279,085 passive rows and both have numeric-positive shape in every such row. Those rows are not the `status` rows carrying `raw_tick_damage`: no same-row pair between `raw_tick_damage` and either preview/rate field was observed in this scan. Do not combine those paths into a single tick calculation or infer that the passive-row fields describe the status-row damage.
+- `free_token_proc` and `free_token_chance` co-occur on 1,020,953 rows; every pair is boolean-false × number-zero. The boolean and numeric fields remain distinct. These rows include attacks, heals, other-kind and revive events, so the result does not identify a token grant trigger, nor does it prove that free-token mechanics do not exist elsewhere.
+- `target_poisoned_before_exchange` is on 932,573 attack rows, with numeric-positive shape on 255,320 and zero on 677,253. Those rows have recognized opposing-side context on 932,076 and same-side context on 497. This is the clearest event/actor/target-side join in this selected set, but it still does not identify the skill name, Poison application source or the before/after damage outcome.
+- `poison_healing_reduction_active` appears on 79,944 `heal`-kind log rows; 25,857 are numeric-positive and 54,087 zero. The analyzer reports only the `kind=heal` event classification and a nonempty skill-object shape; it does not emit or join the exact skill name, so these rows are not proven to be the canonical Heal skill or the same actions counted by the separate R189 Heal/Revive inventory. Match-scoped actor/target keys occur, but side relation is undetermined. This links the flag to a heal-kind event shape; it does not validate the Engine's 0.5 multiplier or identify a same-recipient Poison application/expiry sequence.
+- `raw_tick_damage` and `turns_left` appear on `status` rows, with no target-key cardinality on those rows. `ready_owner_turn` is on other-kind rows, while `shield_duration_full_turns` is on revive rows. These source paths do not provide the recipient/applier/owner relationship needed to establish effect ownership or a clock.
+
+**Evidence disposition**
+
+The join advances these fields from isolated marginals to same-row structural context. It does not join multiple log rows into an event sequence, authenticate the viewer or turn owner, establish that stored row order is chronology, or link a page `effects[]` display object to an Engine-owned status ledger. All event kinds are fixed allowlist buckets; unknown strings collapse to `other_kind`. The receipt explicitly emits no raw values, match/actor/target keys, skill names/IDs, timestamps or log IDs, and marks chronology, trigger causality/probability and server legality as not inferred.
+
+Consequently the immediate open evidence remains:
+1. a matched same-match sequence binding a passive/proc row to a specific skill/action, actor and target, if those fields are available in another source family;
+2. a Poison application → same-recipient Heal/tick sequence with source/applier, before/after values and recipient owner-turn context;
+3. a same-match token before/action/after ledger to distinguish debit, refund, grant, cap and turn/death persistence;
+4. an effect application/death/recipient-next-action trace for applier-owned clocks, especially Judgment Seal.
+
+Until those joins exist, keep the passive proc values, status-row tick values and display effect fields observational; do not promote them into Engine rules or legal-action providers.
+
 ### Token-proc fields versus catalog rule metadata
 
 The two high-volume historical paths `free_token_proc` and `free_token_chance` are not interchangeable and are not a rule definition:
@@ -359,7 +415,7 @@ The two high-volume historical paths `free_token_proc` and `free_token_chance` a
 
 This preserves the separation between a boolean event outcome, a numeric field named “chance”, a canonical skill/rider rule, and the Engine's token transition. The present R445 `tokenTransition.gain: 0` is a bounded current Engine envelope contract for its represented action subset, not a discovered universal live-game no-gain rule. The remaining same-match debit/refund/free-token/cap/turn/death lifecycle remains `UNKNOWN_FAIL_CLOSED` for rule certification.
 
-These are path-specific marginals in a logs family whose perspective, version and match mode are unknown. They are not co-occurrence counts. In particular, do not join the Poison flags to tick amounts merely because their names are related. The current Engine has a supported Poison-healing multiplier and selected Poison/Bleed tick paths; the historical flags still need event identity, same-recipient before/after state, application/source, and owner-turn timing before they can establish the same rules. Keraunion's 0.3 remains an explicit estimate-only/do-not-sample field; Burn duration is incomplete; Frostfire application inputs remain missing; Spellbreaker Cut trigger eligibility remains unknown.
+These original path counts are source-field marginals in a logs family whose perspective, version and match mode are unknown; by themselves they do not establish co-occurrence. A later aggregate-only same-row join over the exact same pinned standalone logs family adds bounded event, actor/target, skill-object and cursor/turn source-shape context below. That join still does not establish trigger causality, recipient ownership, chronology or current legality. In particular, do not join Poison flags to tick amounts merely because their names are related. The current Engine has a supported Poison-healing multiplier and selected Poison/Bleed tick paths; the historical flags still need a corroborated same-recipient before/after sequence, application/source and owner-turn timing before they can establish the same rules. Keraunion's 0.3 remains an explicit estimate-only/do-not-sample field; Burn duration is incomplete; Frostfire application inputs remain missing; Spellbreaker Cut trigger eligibility remains unknown.
 
 #### Same-object and same-parent interaction patterns
 
