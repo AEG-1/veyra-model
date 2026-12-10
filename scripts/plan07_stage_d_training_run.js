@@ -502,7 +502,7 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
   });
 }
 
-async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH, verificationOptions = {}) {
+async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
   if (!fs.existsSync(lockPath)) {
     fail('frozen training-run lock is missing: ' + path.relative(ROOT, lockPath), 'STAGE_D_LOCK_MISSING');
   }
@@ -531,7 +531,7 @@ async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DE
     fail('training-run lock lacks independent #488 approval bound to this exact protocol and identity',
       'STAGE_D_LOCK_APPROVAL_MISSING');
   }
-  await verifyTrainingRunApprovalEvidence(approval, expected, verificationOptions);
+  await verifyTrainingRunApprovalEvidence(approval, expected);
   const normalizedLock = { ...lock };
   for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
   const normalizedExpected = { ...expected };
@@ -1000,8 +1000,8 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
   };
 }
 /** Production preparation is always behind the independently approved #488 lock. */
-async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH, verificationOptions = {}) {
-  await validateTrainingRunLock(api, lockPath, verificationOptions);
+async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+  await validateTrainingRunLock(api, lockPath);
   return prepareTrainingRunInputsInternal(api);
 }
 
@@ -1271,7 +1271,7 @@ function parseArgs(argv) {
 async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   // The frozen identity is checked before any R557 root or R273 match is created.
   // Execution budgets come only from the approved lock; CLI overrides are not accepted.
-  const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH, rawOptions.approvalVerification || {});
+  const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
   const options = {
     maxPlies: trainingLock.budgets.selfPlay.maxPlies,
     maxPairs: trainingLock.budgets.selfPlay.maxPairs,
