@@ -921,11 +921,14 @@ function projectPrimaryActionTerminalOutcome(rankedAction, terminalEvent) {
       || rankedAction.winnerSide !== terminalEvent.winnerSide) {
     reject('ranked action winnerSide disagrees with its primary terminal trace event');
   }
-  if (rankedAction.draw != null
+  const rankedDrawPresent = Object.prototype.hasOwnProperty.call(rankedAction, 'draw');
+  if (rankedDrawPresent
       && (typeof rankedAction.draw !== 'boolean' || rankedAction.draw !== terminalEvent.draw)) {
     reject('ranked action draw flag disagrees with its primary terminal trace event');
   }
-  if (rankedAction.outcomeKnown != null && rankedAction.outcomeKnown !== true) {
+  const rankedOutcomeKnownPresent = Object.prototype.hasOwnProperty.call(rankedAction, 'outcomeKnown');
+  if (rankedOutcomeKnownPresent
+      && (typeof rankedAction.outcomeKnown !== 'boolean' || rankedAction.outcomeKnown !== true)) {
     reject('ranked action outcomeKnown flag is not true');
   }
   return {
