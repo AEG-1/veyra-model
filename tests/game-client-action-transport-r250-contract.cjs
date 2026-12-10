@@ -2635,6 +2635,68 @@ async function main() {
   assert.equal(healStringMax.status, 'unresolved');
   assert.ok(healStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
 
+  // The approved current-viewer GET path exposes same-response roster state
+  // and raw me.skills descriptor metadata, but it does not bind an event-time
+  // pre_poison Heal multiplier to this actor/decision. Build the native actor
+  // through R244 without injecting multiplier fields, then prove R445 refuses
+  // to invent a neutral value or infer one from the page.
+  const currentGetHealPayload = battlePayload();
+  currentGetHealPayload.me.skills = [{
+    id: 'live-heal-0',
+    name: 'Heal',
+    target: 'self',
+    cost: 5,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const currentGetHealRow = currentGetHealPayload.teams.ally.players_by_num['1'];
+  currentGetHealRow.advanced_class_name = 'Cleric';
+  currentGetHealRow.tokens = 40;
+  currentGetHealRow.tokens_max = 40;
+  const currentGetHealDescriptor = R420.normalizeDescriptorMetadata(
+    currentGetHealPayload.me.skills[0], 0
+  );
+  assert.equal(currentGetHealDescriptor.healMultiplier, undefined);
+  assert.equal(currentGetHealDescriptor.healMultiplierStage, undefined);
+  assert.deepEqual(currentGetHealDescriptor.sourceFieldsPresent,
+    ['cost', 'id', 'name', 'requires_full_resource', 'resource_cost', 'target'],
+    'R422 records current descriptor fields without inventing event-time Heal multiplier or stage metadata');
+  const currentGetHealBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: currentGetHealPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const currentGetHealActor = currentGetHealBridge.roster.find(
+    unit => unit.id === currentGetHealBridge.actorId
+  );
+  assert.ok(currentGetHealActor);
+  assert.equal(currentGetHealActor.class, 'Cleric');
+  assert.equal(currentGetHealActor.tokens, 40);
+  assert.equal(currentGetHealActor.tokensMax, 40);
+  assert.equal(currentGetHealActor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(currentGetHealActor.sourceFieldStates.tokens_max, 'number_positive');
+  for (const field of ['healMultiplier', 'healMultiplierComplete',
+    'healMultiplierStage', 'healMultiplierEvidence']) {
+    assert.equal(Object.hasOwn(currentGetHealActor, field), false,
+      'R244 must not synthesize ' + field + ' from roster or GET-only descriptor observations');
+  }
+  assert.deepEqual(currentGetHealActor.effects, [],
+    'page effect display is not copied into the Engine modifier ledger as Heal evidence');
+  const currentGetHealEnvelope = healProvider({
+    actor: currentGetHealActor,
+    skill: { name: 'Heal', kind: 'heal', cost: 5 },
+    context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
+  });
+  assert.equal(currentGetHealEnvelope.status, 'unresolved',
+    'the R244 current-viewer actor remains unresolved when no approved event-time Heal multiplier path exists');
+  assert.deepEqual(currentGetHealEnvelope.unresolvedInputs, [
+    'eventTimeHealMultiplier',
+    'healMultiplierCompleteness',
+    'healMultiplierSourceEvidence',
+    'healMultiplierStagePrePoison'
+  ],
+  'Heal remains quarantined until a complete, same-decision, pre-Poison multiplier value and source contract are available');
+
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
   // provenance result is not hidden behind an unrelated resource blocker.
