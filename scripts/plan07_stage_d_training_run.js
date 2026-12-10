@@ -808,9 +808,13 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
 
     for (const domain of cell.domains) {
       if (!domain || typeof domain !== 'object' || Array.isArray(domain)
-          || typeof domain.domainId !== 'string' || seenDomainIds.has(domain.domainId)) {
-        fail('candidate-coverage domain IDs must be unique within every cell: ' + cellKey,
+          || typeof domain.domainId !== 'string' || !domain.domainId.trim()) {
+        fail('candidate-coverage domain must have a nonempty canonical ID: ' + cellKey,
           'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+      if (seenDomainIds.has(domain.domainId)) {
+        fail('candidate-coverage domain IDs must be unique within every cell: ' + cellKey,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DUPLICATE');
       }
       const expected = expectedById.get(domain.domainId);
       if (!expected || domain.className !== expected.className
