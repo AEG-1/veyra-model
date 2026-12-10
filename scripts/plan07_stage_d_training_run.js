@@ -436,7 +436,7 @@ function isIndependentTrainingLockReviewer(login) {
 
 function approvalCommentId(evidenceUrl) {
   if (typeof evidenceUrl !== 'string') return null;
-  const match = /^https:\/\/github\\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\\d+)$/.exec(evidenceUrl);
+  const match = /^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-(\d+)$/.exec(evidenceUrl);
   if (!match) return null;
   const commentId = Number(match[1]);
   return Number.isSafeInteger(commentId) && commentId > 0 ? commentId : null;
@@ -445,8 +445,8 @@ function approvalCommentId(evidenceUrl) {
 function approvalFieldValues(body, fieldName) {
   if (typeof body !== 'string') return [];
   const values = [];
-  for (const line of body.split(/\\r?\\n/)) {
-    const match = /^\\s*([A-Z][A-Z0-9_]*)\\s*:\\s*(.*?)\\s*$/.exec(line);
+  for (const line of body.split(/\r?\n/)) {
+    const match = /^\s*([A-Z][A-Z0-9_]*)\s*:\s*(.*?)\s*$/.exec(line);
     if (match && match[1] === fieldName) values.push(match[2]);
   }
   return values;
