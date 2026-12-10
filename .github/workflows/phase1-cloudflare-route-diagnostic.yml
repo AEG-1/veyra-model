@@ -1,0 +1,140 @@
+name: Phase 1 Cloudflare route diagnostic
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/phase1-cloudflare-route-diagnostic.yml
+      - scripts/phase1/cloudflare-route-diagnostic/**
+      - tests/phase1/cloudflare-route-diagnostic.test.mjs
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/phase1-cloudflare-route-diagnostic.yml
+      - scripts/phase1/cloudflare-route-diagnostic/**
+      - tests/phase1/cloudflare-route-diagnostic.test.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase1-cloudflare-route-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  worker-contract:
+    name: Validate fixed-target diagnostic Worker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Test fixed destination, GET-only policy, authentication and minimized result
+        run: node --test tests/phase1/cloudflare-route-diagnostic.test.mjs
+
+  deploy-and-probe:
+    needs: worker-contract
+    if: github.event_name != 'pull_request'
+    name: Deploy temporary Worker and run one read-only probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Create one-run diagnostic token
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$TOKEN"
+          echo "DIAGNOSTIC_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
+      - name: Deploy temporary Cloudflare Worker
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG_PATH="$RUNNER_TEMP/wrangler-deploy.log"
+          set +e
+          npx --yes wrangler@4.102.0 deploy \
+            --config scripts/phase1/cloudflare-route-diagnostic/wrangler.toml \
+            --temporary \
+            --var "DIAGNOSTIC_TOKEN:$DIAGNOSTIC_TOKEN" \
+            > "$LOG_PATH" 2>&1
+          DEPLOY_STATUS=$?
+          set -e
+
+          CLAIM_URL="$(grep -Eo 'https://dash\.cloudflare\.com/claim-preview\?claimToken=[^[:space:]]+' "$LOG_PATH" | tail -n 1 || true)"
+          if [ -n "$CLAIM_URL" ]; then
+            echo "::add-mask::$CLAIM_URL"
+          fi
+
+          if [ "$DEPLOY_STATUS" -ne 0 ]; then
+            echo "Temporary Worker deployment failed. Sanitized Wrangler output:"
+            sed -E 's#https://dash\.cloudflare\.com/claim-preview\?claimToken=[^[:space:]]+#<claim-url-redacted>#g' "$LOG_PATH" | tail -n 40
+            exit "$DEPLOY_STATUS"
+          fi
+
+          WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9-]+\.[A-Za-z0-9-]+\.workers\.dev' "$LOG_PATH" | tail -n 1 || true)"
+          if [ -z "$WORKER_URL" ]; then
+            echo "Wrangler completed but did not print a workers.dev URL. Sanitized output:"
+            sed -E 's#https://dash\.cloudflare\.com/claim-preview\?claimToken=[^[:space:]]+#<claim-url-redacted>#g' "$LOG_PATH" | tail -n 40
+            exit 1
+          fi
+
+          echo "Temporary Worker deployed: $WORKER_URL"
+          if [ -n "$CLAIM_URL" ]; then
+            echo "Temporary-account claim URL was masked and is not included in the public run summary."
+          fi
+          echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Run exactly one fixed-target GET probe
+        env:
+          WORKER_URL: ${{ steps.deploy.outputs.worker_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RESULT_PATH="$RUNNER_TEMP/cloudflare-route-probe.json"
+          HTTP_STATUS="$(curl --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" \
+            -H "Accept: application/json" \
+            "$WORKER_URL/probe" \
+            -o "$RESULT_PATH" \
+            -w '%{http_code}')"
+
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "Worker diagnostic endpoint returned HTTP $HTTP_STATUS."
+            cat "$RESULT_PATH"
+            exit 1
+          fi
+
+          node --input-type=module - "$RESULT_PATH" <<'NODE'
+          import fs from "node:fs";
+          const report = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          if (report.diagnostic !== "veyra-phase1-cloudflare-route-v1") {
+            throw new Error("Unexpected diagnostic report schema");
+          }
+          const safe = JSON.stringify(report, null, 2);
+          console.log(safe);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            "## Cloudflare route diagnostic\n\n" +
+            "One fixed GET to https://demonicscans.org/pvp.php was made by the temporary Worker. " +
+            "No login or gameplay request was sent.\n\n" +
+            "JSON result:\n\n" + safe + "\n");
+          NODE
