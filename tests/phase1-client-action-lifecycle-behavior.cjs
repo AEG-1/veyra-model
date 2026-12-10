@@ -236,6 +236,40 @@ async function main() {
     error => error && error.code === 'GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN'
   );
 
+  // The poll loop itself must use the same strict source-turn validator,
+  // before cursor reconciliation or any poll state/Engine work is mutated.
+  for (const invalidTurnNo of [true, false, null, undefined, '', '4', [], {}]) {
+    const malformed = battlePayload();
+    // Assign directly so undefined remains an explicit malformed wire value.
+    // The battlePayload helper's turnNo argument has a default value.
+    malformed.match.turn_no = invalidTurnNo;
+    let resolvePollError;
+    const pollError = new Promise(resolve => { resolvePollError = resolve; });
+    const poller = R245.createGameClientAutoPlayerResearch245({
+      matchId: MATCH_ID,
+      pageUserId: PAGE_USER_ID,
+      myBattleSide: 'ally',
+      transport: {
+        readBattleState: async () => malformed,
+        reconcileFreshState: () => {
+          throw new Error('malformed source turn must reject before reconciliation');
+        },
+        submit: async () => {
+          throw new Error('malformed source turn must reject before submission');
+        }
+      },
+      initialSinceLogId: SINCE_LOG_ID,
+      onError: resolvePollError,
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl: () => {}
+    });
+    poller.start();
+    const error = await pollError;
+    assert.equal(error?.code, 'GAME_CLIENT_ACTION_INTEGER_INVALID',
+      'poll tick rejects malformed match.turn_no before invoking R246 or reconciliation');
+    poller.stop();
+  }
+
   // The synthetic lifecycle does not relax either independent production lock.
   assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
   assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.modelQualification, false);
