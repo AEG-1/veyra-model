@@ -3239,13 +3239,16 @@ async function runCapture() {
       const interactiveWidgetPresent = challengeDocument.turnstilePresent === true
         || challengeDocument.recaptchaPresent === true
         || challengeDocument.hcaptchaPresent === true;
-      const challengeCompleted = challengeProofPresent
-        || (report.sessionCookies.cfClearancePresent && !interactiveWidgetPresent);
+      const challengeFormCandidates = await collectVisibleSignInFormCandidates(page);
+      const challengeFormReady = validateSignInFormCandidates(challengeFormCandidates).allow;
+      const challengeCompleted = challengeProofPresent && challengeFormReady
+        || (report.sessionCookies.cfClearancePresent && (!interactiveWidgetPresent || challengeFormReady));
 
       report.authentication.challenge = {
         challengeDetected: hasSignInChallenge(initialSignInDiagnostics),
         challengeProofPresent,
         interactiveWidgetPresent,
+        signInFormReady: challengeFormReady,
         clearanceCookiePresent: report.sessionCookies.cfClearancePresent,
         browserCookiesRetainedByContext: true,
         cookieValuesExported: false,
@@ -3266,15 +3269,21 @@ async function runCapture() {
         await page.waitForTimeout(500);
         initialSignInDiagnostics = await inspectCurrentSignIn();
         report.sessionCookies = await summarizeSessionCookies(context, ORIGIN);
+      } else if (challengeCompleted && challengeProofPresent) {
+        // A populated vendor challenge response is part of the original form
+        // submission. Allow that normal form POST; do not synthesize a token.
+        signInStopEnforced = false;
       }
 
-      initialStopReason = signInCaptureStopReason({
-        status: initialSignInDiagnostics.httpStatus ?? null,
-        challengeDetected: challengeCompleted ? false : hasSignInChallenge(initialSignInDiagnostics),
-        externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
-        outcomeAvailable: signInNavigationOutcome !== null,
-        diagnosticsAvailable: initialSignInDiagnostics.available !== false
-      });
+      initialStopReason = challengeCompleted && challengeProofPresent
+        ? null
+        : signInCaptureStopReason({
+            status: initialSignInDiagnostics.httpStatus ?? null,
+            challengeDetected: challengeCompleted ? false : hasSignInChallenge(initialSignInDiagnostics),
+            externalRedirectDenied: requestTrace.crossOriginRedirectsDenied > 0,
+            outcomeAvailable: signInNavigationOutcome !== null,
+            diagnosticsAvailable: initialSignInDiagnostics.available !== false
+          });
 
       if (!challengeCompleted && initialStopReason === 'captcha_challenge_detected') {
         initialStopReason = 'challenge_interaction_required';
