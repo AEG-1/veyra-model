@@ -1385,7 +1385,7 @@ if (require.main === module) {
     process.stderr.write(JSON.stringify({
       code: safeCode(error),
       message: String(error?.message || error).slice(0, 500)
-    }) + '\\n');
+    }) + '\n');
     process.exitCode = 1;
   });
 }
