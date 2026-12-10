@@ -1,6 +1,32 @@
 name: VEYRA Plan 07 Stage D training-root development
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - tests/offline-candidate-bridge-r550.cjs
+      - tests/plan07-stage-d-training-runner-contract.cjs
+      - tests/plan07-stage-d-one-cell-integration.cjs
+      - scripts/test-groups.js
+      - data/plan07_stage_d_training_run_lock_r557_v2.json
+      - scripts/build-headless-runtime.js
+      - src/entry/headless_automator_entry.js
+      - training/pipeline/**
+      - training/wpr/**
+      - training/opponents/**
+      - data/plan07_simulator_root_seed_manifest_r557_v2.json
+      - data/skill_book.json
+      - data/skill_riders.json
+      - data/nonultimate_*readiness_rules*.json
+      - src/core/**
+      - src/strategy/**
+      - PLAN.md
+      - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - package.json
+      - package-lock.json
+      - .github/workflows/plan07-stage-d-training.yml
   pull_request:
     branches: [main]
     paths:
@@ -27,13 +53,6 @@ on:
       - package.json
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
-  workflow_dispatch:
-    inputs:
-      execute_training:
-        description: 'Run the six-cell R557 v2 training-only development job after the frozen #488 lock is approved'
-        type: boolean
-        required: true
-        default: false
 
 permissions:
   contents: read
@@ -41,7 +60,7 @@ permissions:
 jobs:
   training-evaluation-validation:
     name: R550/R273/R369 training-evaluation and lock-gate contracts
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -59,7 +78,7 @@ jobs:
 
   training-root-development:
     name: R557 v2 training roots → R273 self-play → R369 initial fits
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.execute_training == true && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('data/plan07_stage_d_training_run_lock_r557_v2.json') != '' }}
     needs: [training-evaluation-validation]
     runs-on: ubuntu-latest
     timeout-minutes: 360
