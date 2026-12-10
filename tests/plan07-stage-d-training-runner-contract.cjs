@@ -57,6 +57,20 @@ const evidenceVerified = await Runner.verifyTrainingRunApprovalEvidence(validApp
 assert.equal(evidenceVerified.commentId, evidenceCommentId);
 assert.equal(evidenceVerified.reviewerLogin, 'independent-reviewer');
 await assert.rejects(
+  Runner.verifyTrainingRunApprovalEvidence({ ...validApproval, evidenceUrl: 'https://github.com/AEG-1/veyra-model/issues/488' }, proposedLock, {
+    fetchImpl: makeEvidenceFetch(validEvidenceComment), githubToken: 'test-read-only-token'
+  }),
+  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
+  'an approval without an issue-comment ID must not authorize the training run'
+);
+await assert.rejects(
+  Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
+    fetchImpl: async () => ({ ok: false, status: 404 }), githubToken: 'test-read-only-token'
+  }),
+  error => error?.code === 'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED',
+  'a missing GitHub comment must not authorize the training run'
+);
+await assert.rejects(
   Runner.verifyTrainingRunApprovalEvidence(validApproval, proposedLock, {
     fetchImpl: makeEvidenceFetch(validEvidenceComment), githubToken: ''
   }),
