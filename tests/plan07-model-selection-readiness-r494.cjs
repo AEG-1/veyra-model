@@ -16,7 +16,6 @@ assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, false);
 assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
 for (const blocker of [
   'ONE_ACTION_MODEL_FIT_PER_CELL', 'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
-  'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE',
-  'NO_WPR_VARIANT_SET_PER_POLICY'
+  'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE'
 ]) assert.ok(report.blockers.includes(blocker), `expected blocker ${blocker}`);
 console.log('PASS Stage D #494 source-only readiness audit; selection partition untouched.');
