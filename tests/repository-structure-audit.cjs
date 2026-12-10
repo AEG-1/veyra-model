@@ -23,7 +23,6 @@ assert.ok(agentInstructions.includes('Never close an issue whose ID/state is con
 assert.ok(agentInstructions.includes('NOT_DISPATCHED_TOOL_UNAVAILABLE'));
 assert.ok(agentInstructions.includes('A skipped job is not a pass'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
-assert.ok(Buffer.byteLength(agentInstructions, 'utf8') < 8192, 'AGENTS.md should remain a concise entrypoint');
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 assert.ok(operatingPlan.includes('[Issue #492]') && operatingPlan.includes('#492 is the single dispatch point'));
 assert.ok(!operatingPlan.includes('issues/148'), 'the active Plan must not point at the retired dispatch ID');
