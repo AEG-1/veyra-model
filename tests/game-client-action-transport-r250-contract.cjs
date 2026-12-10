@@ -1626,19 +1626,29 @@ async function main() {
     const enemy = bridged.roster.find(unit => unit.side === 'enemy');
     assert.ok(actor, 'R244 must produce the current-viewer native actor');
     assert.ok(enemy, 'R244 must preserve the opposing roster member');
-    assert.equal(actor.resource, resource,
-      'native actor resource must originate from the same-response team row');
-    assert.equal(payload.me.advanced_resource, actor.resource,
-      'same-response viewer and roster resource values must agree');
+    // R244 deliberately retains a normalized numeric projection for
+    // diagnostics/reconciliation while sourceFieldStates preserves the raw
+    // JSON wire type. Compare normalized values here; the R385 assertions
+    // below separately ensure coercible wire values cannot authorize readiness.
+    const normalizedResource = resource == null ? resource : Number(resource);
+    assert.equal(actor.resource, normalizedResource,
+      'native actor resource must be normalized from the same-response team row');
+    const normalizedViewerResource = payload.me.advanced_resource == null
+      ? payload.me.advanced_resource : Number(payload.me.advanced_resource);
+    assert.equal(normalizedViewerResource, actor.resource,
+      'same-response viewer and roster resource values must agree after normalization');
     if (omitResourceMaximum) {
       assert.equal(Object.hasOwn(actor, 'resourceMax'), false,
         'a genuinely absent team-row maximum must stay absent in the native actor');
       assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
     } else {
-      assert.equal(actor.resourceMax, resourceMax,
-        'native actor maximum must originate from the same-response team row');
-      assert.equal(payload.me.advanced_resource_max, actor.resourceMax,
-        'same-response viewer and roster resource maximums must agree');
+      const normalizedResourceMax = resourceMax == null ? resourceMax : Number(resourceMax);
+      assert.equal(actor.resourceMax, normalizedResourceMax,
+        'native actor maximum must be normalized from the same-response team row');
+      const normalizedViewerResourceMax = payload.me.advanced_resource_max == null
+        ? payload.me.advanced_resource_max : Number(payload.me.advanced_resource_max);
+      assert.equal(normalizedViewerResourceMax, actor.resourceMax,
+        'same-response viewer and roster resource maximums must agree after normalization');
     }
 
     const context = {
@@ -1719,6 +1729,10 @@ async function main() {
     resource_cost: 0,
     requires_full_resource: 1
   }, { resource: 100, resourceMax: '100' });
+  assert.equal(coercedResourceMaximum.actor.resourceMax, 100,
+    'a numeric-string maximum retains only its compatibility numeric projection');
+  assert.equal(coercedResourceMaximum.actor.sourceFieldStates.advanced_resource_max, 'nonempty_string',
+    'the maximum wire type remains distinct from a JSON-number maximum');
   assert.equal(coercedResourceMaximum.gates.resourceReadiness.status, 'unknown',
     'a numeric-string maximum must not establish full-resource readiness through Number() coercion');
   const noResourceGateDoesNotNeedMeter = assessR385Resource({
