@@ -105,21 +105,21 @@ const readsBeforePeriodicRefresh = statusReads;
 scheduledRefresh();
 assert.ok(statusReads > readsBeforePeriodicRefresh,
   'the scheduled refresh reads asynchronous host status without a button click');
-assert.equal(host.children[2].textContent.includes('"status": "shadow_running"'),true,
+assert.equal(host.children[3].textContent.includes('"status": "shadow_running"'),true,
   'the scheduled refresh updates the displayed shadow state');
-assert.equal(host.children[2].textContent.includes('"localStateReadAgeMs": 175'),true,
+assert.equal(host.children[3].textContent.includes('"localStateReadAgeMs": 175'),true,
   'the panel exposes local state-read age');
-assert.equal(host.children[2].textContent.includes('"serverTimestampUsed": false'),true,
+assert.equal(host.children[3].textContent.includes('"serverTimestampUsed": false'),true,
   'the panel does not imply a server timestamp was used');
-assert.equal(host.children[2].textContent.includes('"candidateAvailability": "available"'),true,
+assert.equal(host.children[3].textContent.includes('"candidateAvailability": "available"'),true,
   'the panel shows candidate availability');
-assert.equal(host.children[2].textContent.includes('"requestOutcome"'),true,
+assert.equal(host.children[3].textContent.includes('"requestOutcome"'),true,
   'the panel shows request outcome');
-assert.equal(host.children[2].textContent.includes('"actionType": "skill"'),true,
+assert.equal(host.children[3].textContent.includes('"actionType": "skill"'),true,
   'the panel shows only the fixed action category');
-assert.equal(host.children[2].textContent.includes('"Slash"'),false,
+assert.equal(host.children[3].textContent.includes('"Slash"'),false,
   'the panel does not display a private skill identity');
-assert.equal(host.children[2].textContent.includes('"no_pending_submission"'),true,
+assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
 assert.equal(buttons['Start shadow'].disabled,true,'a running shadow session cannot start twice');
 assert.equal(buttons.Start.disabled,true);
