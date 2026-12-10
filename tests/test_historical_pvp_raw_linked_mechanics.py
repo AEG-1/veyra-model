@@ -284,8 +284,12 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         token = report["signals"]["free_token_proc"]["skill_descriptor_value_relation_counts"]
         self.assertEqual(token["name"]["standalone_unavailable"], 1)
         self.assertEqual(token["name"]["embedded_unavailable"], 1)
-        for descriptor in ("name", "id", "cost"):
-            self.assertEqual(sum(name.values()) if descriptor == "name" else sum(skill_id.values()) if descriptor == "id" else sum(cost.values()), 4)
+        for descriptor, relation_counts in (("name", name), ("id", skill_id), ("cost", cost)):
+            self.assertEqual(sum(relation_counts.values()), 4)
+            self.assertEqual(set(relation_counts), {
+                "same_value", "different_value", "type_mismatch",
+                "both_unavailable", "embedded_unavailable", "standalone_unavailable",
+            })
         self.assertFalse(report["scope"]["skill_descriptor_values_emitted"])
         self.assertTrue(report["scope"]["skill_descriptor_value_relation_categories_emitted"])
         self.assertFalse(report["scope"]["skill_descriptor_relation_establishes_skill_identity_or_cost_semantics"])
