@@ -12,10 +12,10 @@
  * blocked; ordinary workers and EventSource are available through routed HTTP.
  * Battle-page navigation is opt-in and defaults off.
  *
- * The report retains useful game schema field names plus bounded numeric,
- * boolean and selected enum values. Account/session identifiers, credentials,
- * cookies and CSRF token values, free text, URLs, raw HTML/JS, raw response
- * bodies, HAR and screenshots are not retained.
+ * The report retains useful same-origin game schema fields, game identifiers,
+ * displayed names, numeric/boolean state and bounded gameplay descriptions/logs.
+ * Passwords, email/account credentials, session/cookie values, CSRF values,
+ * URLs, raw HTML/JS, raw response bodies, HAR and screenshots are not retained.
  */
 
 import assert from 'node:assert/strict';
@@ -851,7 +851,7 @@ function typeName(value) {
 
 function safeMediaType(headerValue) {
   const value = String(headerValue || '').split(';')[0].trim().toLowerCase();
-  if (value === 'application/json' || value.endsWith('+json')) return 'json';
+  if (value === 'application/json' || value === 'text/json' || value.endsWith('+json')) return 'json';
   if (value === 'application/javascript' || value === 'text/javascript' || value === 'application/ecmascript') return 'javascript';
   if (value === 'text/html' || value === 'application/xhtml+xml') return 'html';
   if (value === 'text/css') return 'css';
@@ -951,7 +951,7 @@ export function summarizeJsonShape(value) {
   return [...paths];
 }
 const SENSITIVE_GAMEPLAY_KEY = /(?:password|passwd|secret|token|cookie|authorization|csrf|session|email|phone|address|username|accountid|avatar|chat|comment|biography|profileurl|signature)/i;
-const SAFE_GAMEPLAY_ENUM_KEYS = new Set([
+const RETAINED_GAMEPLAY_STRING_KEYS = new Set([
   'side', 'team', 'class', 'kind', 'type', 'status', 'skill', 'skillname',
   'action', 'actionname', 'effect', 'effectname', 'targettype', 'resource',
   'resourcetype', 'slot', 'category', 'phase', 'turnstate', 'name', 'id',
@@ -977,7 +977,7 @@ function isSensitiveGameField(key, parents) {
   return false;
 }
 
-/** Bounded mechanics-oriented values. Numeric/boolean state is retained; identifiers and free text are not. */
+/** Bounded mechanics values. Game IDs, names and capped log/description text are retained; auth secrets are redacted. */
 export function summarizeGameplayValues(value) {
   const fields = [];
   let visited = 0;
@@ -1021,7 +1021,7 @@ export function summarizeGameplayValues(value) {
     }
     if (typeof current === 'string') {
       const normalized = normalizedFieldKey(key);
-      if (SAFE_GAMEPLAY_ENUM_KEYS.has(normalized)) {
+      if (RETAINED_GAMEPLAY_STRING_KEYS.has(normalized)) {
         const maxLength = ['message', 'description', 'text'].includes(normalized) ? 240 : 120;
         add({ path: currentPath, type: 'string', value: current.slice(0, maxLength), truncated: current.length > maxLength });
       } else {
@@ -2723,7 +2723,7 @@ async function runCapture() {
       gameplayFieldNames: true,
       gameplayNumericBooleanValues: true,
       gameplayEnumValues: true,
-      gameplayFreeTextValues: false,
+      boundedGameplayTextValues: true,
       requestBodies: false,
       rawHar: false,
       screenshots: false,
@@ -2946,6 +2946,10 @@ async function runCapture() {
         challengePlatformRequestsAllowed += 1;
       } else if (decision.reason === 'cloudflare_challenge_resource') {
         challengeResourcesAllowed += 1;
+        // Let the browser follow the approved Cloudflare resource's redirects;
+        // each redirected request is re-routed and independently allowlisted.
+        await route.continue();
+        return;
       } else if (method !== 'GET' && method !== 'HEAD') {
         requestTrace.otherWriteMethodsAllowed += 1;
       }
@@ -3466,7 +3470,8 @@ async function runCapture() {
       webSocketConnectionsBlocked,
       challengePlatformRequestsAllowed: requestTrace.challengePlatformRequestsAllowed,
       challengeResourcesAllowed: requestTrace.challengeResourcesAllowed,
-      pageNonHttpTransportApisDisabled: true,
+      webTransportAndWebRtcDisabled: true,
+      eventSourceAndWorkersAvailable: true,
       mutationOrUnknownEndpointRequestsDenied: requestTrace.mutationOrUnknownDenied,
       redirectsInspected: requestTrace.redirectsInspected,
       redirectsDenied: requestTrace.redirectsDenied,
