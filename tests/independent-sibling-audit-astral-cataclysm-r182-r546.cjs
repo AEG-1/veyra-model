@@ -90,7 +90,7 @@ function makeRoster({ evaded = false } = {}) {
   const primary = fighter({
     id: 'primary-target',
     side: 'enemy',
-    className: 'Paladin',
+    className: evaded ? 'Assassin' : 'Paladin',
     attackCore: 300,
     attackEquipment: 60,
     evadeChance: evaded ? 1 : 0
