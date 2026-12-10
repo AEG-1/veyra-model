@@ -5,7 +5,7 @@
 **Authority:** [PLAN.md](../PLAN.md), Stage D  
 **Coordination:** [Issue #492](https://github.com/AEG-1/veyra-model/issues/492)  
 **Technical owner:** [Issue #488](https://github.com/AEG-1/veyra-model/issues/488)  
-**Evidence basis:** merged R557 v2 48-root manifest (PR #468), merged public-state WPR feature provider (PR #470), merged R550 R511/R514→R173 candidate bridge (PR #509), and the maintained R273/R369/R419 paths. No run outcome or model artifact is implied by these code/contract receipts.
+**Evidence basis:** merged R557 v3 48-root manifest (PR #525, current protected main), merged public-state WPR feature provider (PR #470), merged R550 R511/R514→R173 candidate bridge (PR #509), and the maintained R273/R369/R419 paths. No run outcome or model artifact is implied by these code/contract receipts.
 ## 0. Match-start token baseline correction
 
 The owner reports from a direct match survey on [#489](https://github.com/AEG-1/veyra-model/issues/489) that every character starts with **40 tokens** and the token balance is capped at **40**. R557 v1/v2 currently synthesize 35–100 starting tokens with a 100-token maximum; those versions are retained unchanged for reproducibility but are not appropriate as match-start baselines under this observation. R557 v3 adds a separate, versioned synthetic match-start policy with `tokens: 40` and `tokensMax: 40` for every generated combatant.
@@ -68,7 +68,7 @@ The six-cell matrix is a scope list, not six independent root sets. Each source 
 
 R557 v1 remains immutable at 32 source-root clusters with its original 8/8/8/8 allocation and no-argument API. Its eight-root final partition remains below the R419 v1 default of ten decisive evaluation clusters and is not the Stage D confirmation source.
 
-**Current versioned source:** R557 v2 is integrated on protected main by [PR #468](https://github.com/AEG-1/veyra-model/pull/468), merge commit `178dcba415b4aa9f7ac9473c9b9172f44a3085c0`. The canonical input is `data/plan07_simulator_root_seed_manifest_r557_v2.json`; version `r557.2` pins 48 source-root seed IDs/values with 12 per partition and its own root-generator config, split protocol and producer/receipt schemas. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged. The manifest is source/provenance capacity, not observed outcomes, an approval to read later partitions, or qualification evidence.
+**Current versioned source:** R557 v3 is integrated on protected main by commit `0e0be18d1950f753bbb8f9babc7d155ccc0b9d6a` (source reviewed in [PR #525](https://github.com/AEG-1/veyra-model/pull/525)). The canonical input is `data/plan07_simulator_root_seed_manifest_r557_v3.json`; version `r557.3` pins 48 source-root seed IDs/values with 12 per partition and its own root-generator config, split protocol and producer/receipt schemas. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged. The manifest is source/provenance capacity, not observed outcomes, an approval to read later partitions, or qualification evidence.
 
 | Role | R557 v3 source roots | Count | Use |
 |---|---|---:|---|
@@ -77,7 +77,7 @@ R557 v1 remains immutable at 32 source-root clusters with its original 8/8/8/8 a
 | Calibration development | `plan07-r557-v3-root-025`–`036` | 12 | Joined to training only after model selection freezes; cross-fit calibration/development fit |
 | Untouched final test | `plan07-r557-v3-root-037`–`048` | 12 | One-time confirmatory evaluation after all choices and thresholds are frozen |
 
-The v3 manifest has its own schema/version (`r557.2`), split protocol, config identity and producer/source/population/root-cluster/cell-receipt schemas. It pins 48 unique seed IDs/values with 12 per partition. The same 48 source-root identities are reused across all six population×mode cells; the six projections and no-luck descendants do not multiply the independent-root denominator. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged.
+The v3 manifest has its own schema/version (`r557.3`), split protocol, config identity and producer/source/population/root-cluster/cell-receipt schemas. It pins 48 unique seed IDs/values with 12 per partition. The same 48 source-root identities are reused across all six population×mode cells; the six projections and no-luck descendants do not multiply the independent-root denominator. R557 v1's manifest, hashes, no-argument default and receipt shapes remain unchanged.
 
 After model-selection choices are fixed, training plus calibration provides **24 development clusters** for final fitting and cross-fit calibration. R369's deterministic fold rule gives `min(5, floor(24/5)) = 4` folds: six held-out roots per fold and an 18-root fit complement per fold. For training-only development before model-selection freeze, 12 roots give two folds, six held out and six in each fit complement. Both configurations are structurally above the ten-root cross-fit floor; actual decisive-root, row and class sufficiency remains empirical and must pass in every fold/cell. The 12 model-selection roots exceed the existing two-root scenario evaluation floor but do not establish adequate search power. The 12 final-test roots exceed the ten-root structural minimum but do not guarantee ten **decisive** final roots in every cell.
 
