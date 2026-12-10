@@ -10,7 +10,28 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
-const prepared = Runner.prepareTrainingRunInputs(api);
+const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
+const proposedLock = Runner.createTrainingRunLock(api);
+assert.equal(proposedLock.status, 'frozen');
+assert.equal(proposedLock.frozenScope, 'training_only_development');
+assert.equal(proposedLock.r557.trainingSeedIds.length, 12);
+assert.equal(proposedLock.cells.length, 6);
+assert.equal(proposedLock.dataAccess.modelSelection, false);
+assert.equal(proposedLock.dataAccess.calibration, false);
+assert.equal(proposedLock.dataAccess.finalTest, false);
+assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
+
+if (!fs.existsSync(lockPath)) {
+  assert.throws(() => Runner.prepareTrainingRunInputs(api),
+    error => error?.code === 'STAGE_D_LOCK_MISSING',
+    'root production must fail closed until the frozen identity lock is committed');
+  console.log('VEYRA_TRAINING_LOCK_BEGIN');
+  console.log(JSON.stringify(proposedLock));
+  console.log('VEYRA_TRAINING_LOCK_END');
+} else {
+  assert.deepEqual(JSON.parse(fs.readFileSync(lockPath, 'utf8')), proposedLock,
+    'committed training lock must exactly match current source, policies, providers, cell contracts and budgets');
+  const prepared = Runner.prepareTrainingRunInputs(api);
 
 // R173 invokes opponentPolicy(actions, context), not opponentPolicy(selectorInput).
 // Prove the maintained adapter selects only within that exact current action list
@@ -207,3 +228,5 @@ assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-lin
   'the training runner must not expose an option to inspect or materialize a later partition');
 
 console.log('Stage D training-runner contract passed: R557 v2 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
+
+}
