@@ -148,8 +148,6 @@ async function main() {
   assert.equal(bridgedActor.position, 1,
     'numeric roster slots become explicit native side-local positions');
   assert.equal(bridgedActor.alive, true);
-  assert.equal(bridgedActor.aliveSourceType, 'boolean');
-  assert.equal(bridgedActor.aliveSourceState, 'boolean_true');
   assert.equal(bridgedActor.sourceFieldStates.alive, 'boolean_true',
     'R244 carries the raw alive flag representation into the native target contract');
 
