@@ -177,6 +177,59 @@ function assertAegisLedgerFailure(roster, actor, label) {
   assertAegisLedgerFailure(inherited, inheritedActor,
     'an inherited Aegis ledger must not be trusted as same-response state');
 
+  const inheritedAccessor = makeRoster(configurations[0], 0);
+  const inheritedAccessorActor = inheritedAccessor.find(unit => unit.id === 'ally-1');
+  const inheritedPrior = inheritedAccessor.find(unit => unit.id === 'ally-2');
+  let inheritedGetterCalls = 0;
+  const inheritedAccessorUnit = Object.create(Object.defineProperty({}, 'aegisProtections', {
+    get() { inheritedGetterCalls += 1; return []; }
+  }));
+  for (const [key, value] of Object.entries(inheritedPrior)) {
+    if (key !== 'aegisProtections') inheritedAccessorUnit[key] = value;
+  }
+  inheritedAccessor[inheritedAccessor.indexOf(inheritedPrior)] = inheritedAccessorUnit;
+  assertAegisLedgerFailure(inheritedAccessor, inheritedAccessorActor,
+    'an inherited Aegis accessor must not be trusted as same-response state');
+  assert.equal(inheritedGetterCalls, 0, 'inherited Aegis getters must never execute during candidate enumeration');
+
+  const ownAccessor = makeRoster(configurations[0], 0);
+  const ownAccessorActor = ownAccessor.find(unit => unit.id === 'ally-1');
+  const ownAccessorUnit = ownAccessor.find(unit => unit.id === 'ally-2');
+  let ownGetterCalls = 0;
+  Object.defineProperty(ownAccessorUnit, 'aegisProtections', {
+    configurable: true,
+    enumerable: true,
+    get() { ownGetterCalls += 1; return []; }
+  });
+  assertAegisLedgerFailure(ownAccessor, ownAccessorActor,
+    'an own Aegis accessor must not masquerade as a data-property ledger');
+  assert.equal(ownGetterCalls, 0, 'own Aegis getters must never execute during candidate enumeration');
+
+  const missingActorLedger = makeRoster(configurations[0], 0);
+  const missingActor = missingActorLedger.find(unit => unit.id === 'ally-1');
+  delete missingActor.aegisProtections;
+  assertAegisLedgerFailure(missingActorLedger, missingActor,
+    'the actor ledger must also be explicit even though the actor is not a recipient');
+
+  const missingDeadLedger = makeRoster(configurations[0], 0);
+  const missingDeadActor = missingDeadLedger.find(unit => unit.id === 'ally-1');
+  const deadUnit = missingDeadLedger.find(unit => unit.id === 'ally-5');
+  deadUnit.alive = false;
+  deadUnit.hp = 0;
+  delete deadUnit.aegisProtections;
+  assertAegisLedgerFailure(missingDeadLedger, missingDeadActor,
+    'a dead but non-vacant roster entry still requires explicit ledger knownness');
+
+  const vacantWithoutLedger = makeRoster(configurations[0], 0);
+  const vacantActor = vacantWithoutLedger.find(unit => unit.id === 'ally-1');
+  const vacantUnit = vacantWithoutLedger.find(unit => unit.id === 'ally-5');
+  vacantUnit.slotVacant = true;
+  delete vacantUnit.alive;
+  delete vacantUnit.hp;
+  delete vacantUnit.aegisProtections;
+  assert.equal(listAegisRecipientSets(vacantWithoutLedger, vacantActor).length, 6,
+    'a vacant initiative slot is not a combatant and does not require an Aegis ledger');
+
   const nonArray = makeRoster(configurations[0], 0);
   const nonArrayActor = nonArray.find(unit => unit.id === 'ally-1');
   nonArray.find(unit => unit.id === 'ally-2').aegisProtections = {};
