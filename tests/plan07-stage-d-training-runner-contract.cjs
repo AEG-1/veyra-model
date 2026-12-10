@@ -12,16 +12,22 @@ const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
 const proposedLock = Runner.createTrainingRunLock(api);
-assert.equal(proposedLock.status, 'frozen');
+assert.equal(proposedLock.status, 'draft_pending_issue_488_approval');
+assert.equal(proposedLock.executionAuthorized, false);
+assert.equal(proposedLock.approval, undefined);
 assert.equal(proposedLock.frozenScope, 'training_only_development');
 assert.equal(proposedLock.r557.trainingSeedIds.length, 12);
 assert.equal(proposedLock.cells.length, 6);
 assert.equal(proposedLock.dataAccess.modelSelection, false);
 assert.equal(proposedLock.dataAccess.calibration, false);
 assert.equal(proposedLock.dataAccess.finalTest, false);
+assert.match(proposedLock.identitySha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
 
 if (!fs.existsSync(lockPath)) {
+  assert.throws(() => Runner.validateTrainingRunLock(api),
+    error => error?.code === 'STAGE_D_LOCK_MISSING',
+    'the identity proposal must not authorize training by itself');
   assert.throws(() => Runner.prepareTrainingRunInputs(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
     'root production must fail closed until the frozen identity lock is committed');
@@ -29,8 +35,11 @@ if (!fs.existsSync(lockPath)) {
   console.log(JSON.stringify(proposedLock));
   console.log('VEYRA_TRAINING_LOCK_END');
 } else {
-  assert.deepEqual(JSON.parse(fs.readFileSync(lockPath, 'utf8')), proposedLock,
-    'committed training lock must exactly match current source, policies, providers, cell contracts and budgets');
+  const approvedLock = Runner.validateTrainingRunLock(api);
+  assert.equal(approvedLock.status, 'frozen');
+  assert.equal(approvedLock.executionAuthorized, true);
+  assert.equal(approvedLock.approval.issueNumber, 488);
+  assert.equal(approvedLock.approval.reviewedIdentitySha256, proposedLock.identitySha256);
   const prepared = Runner.prepareTrainingRunInputs(api);
 
 // R173 invokes opponentPolicy(actions, context), not opponentPolicy(selectorInput).
