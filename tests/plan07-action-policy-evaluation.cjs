@@ -496,6 +496,22 @@ function assertR273PolicyPerspectiveLabels() {
     );
     assert.throws(
       () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination', draw: null },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'explicit null draw is malformed, not an omitted summary field'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
+        { winnerSide: 'enemy', terminalReason: 'elimination', outcomeKnown: null },
+        { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
+      ),
+      error => error.code === 'ACTION_ORACLE_TERMINAL_TRACE_MISMATCH',
+      'explicit null outcomeKnown is malformed, not an omitted summary field'
+    );
+    assert.throws(
+      () => SelfPlay.projectPrimaryActionTerminalOutcome(
         { winnerSide: 'ally', terminalReason: 'elimination' },
         { type: 'terminal', winnerSide: 'enemy', draw: false, outcomeKnown: true, reason: 'elimination' }
       ),
