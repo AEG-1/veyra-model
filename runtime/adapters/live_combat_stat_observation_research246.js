@@ -155,6 +155,18 @@ function integerAt(value, path, min = 0) {
   return number;
 }
 
+// Turn numbers participate in the submission-reconciliation proof. Unlike
+// legacy log/resource identifiers, they must be actual JSON integer numbers;
+// Number() coercion would turn true, null and blank strings into valid turns.
+function strictTurnNoResearch246(value, path = 'match.turn_no') {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    fail('R246_TURN_NO_INVALID', `${path} must be a JSON safe integer >= 0`, {
+      path, rawType: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value
+    });
+  }
+  return value;
+}
+
 function requiredText(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('R246_TEXT_REQUIRED', `${path} must be a nonempty value`, { path, value });
@@ -422,7 +434,7 @@ function extractLiveCombatStatObservationsResearch246(payload, { sinceLogId = nu
   const matchIdValue = seasonMatch && seasonMatch.id != null ? seasonMatch.id : (payload.match_id ?? payload.match?.match_id);
   const matchId = matchIdValue == null ? null : integerAt(matchIdValue, 'season_match.id', 1);
   const lastLogId = integerAt(payload.last_log_id, 'last_log_id', 0);
-  const turnNo = integerAt(match.turn_no, 'match.turn_no', 0);
+  const turnNo = strictTurnNoResearch246(match.turn_no, 'match.turn_no');
   if (!Array.isArray(payload.new_logs)) fail('R246_NEW_LOGS_REQUIRED', 'new_logs must be an array');
 
   const normalizedSinceLogId = sinceLogId == null ? null : integerAt(sinceLogId, 'sinceLogId', 0);
@@ -706,6 +718,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
 }
 
 module.exports = {
+  strictTurnNoResearch246,
   extractLiveCombatStatObservationsResearch246,
   createLiveCombatStatObservationLedgerResearch246,
   ACTOR_ATTACK_FIELDS,
