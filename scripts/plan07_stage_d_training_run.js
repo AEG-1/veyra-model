@@ -1016,6 +1016,7 @@ module.exports = Object.freeze({
   makeActorObservableSelectionCallback,
   makeActionOracleOpponentPolicy,
   prepareTrainingRunInputs,
+  runPreparedCell,
   runTrainingRun,
   parseArgs
 });
