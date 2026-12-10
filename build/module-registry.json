@@ -43,19 +43,19 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 5981,
-      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465",
-      "added": true
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json",
       "bytes": 4013,
       "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 5981,
+      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465",
       "added": true
     },
     {
@@ -167,8 +167,8 @@
       "id": "src/actions/aegis_recipient_sets_shared_r448.js",
       "oldId": "src/aegis_recipient_sets_shared_r448.js",
       "type": "js",
-      "bytes": 1015,
-      "sha256": "2e5c4d2d5cf5798edc6f3c888d48232373b7ae51dcf503414cf939c76892a625"
+      "bytes": 2628,
+      "sha256": "2182265e47f22370035e05f2df9f26735a0787c158b328324a0ac8bf2fa6d437"
     },
     {
       "id": "src/actions/current_viewer_action_envelope_provider_r442.js",
