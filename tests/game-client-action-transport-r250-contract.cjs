@@ -1401,6 +1401,7 @@ async function main() {
     ['empty_string', 0, false],
     ['empty_array', 0, false],
     ['nonempty_array', 100, true],
+    ['number_negative', -1, false],
     ['present', 100, true]
   ]) {
     const coercedTargetHp = makeTargetDomainFixture({
