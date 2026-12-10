@@ -242,8 +242,11 @@ function makePopulationContract(populationId, matchMode, policies) {
 }
 const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v2.json');
 const LOCKED_SOURCE_PATHS = Object.freeze([
+  'PLAN.md',
+  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'scripts/plan07_stage_d_training_run.js',
   'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'tests/plan07-stage-d-one-cell-integration.cjs',
   'src/entry/headless_automator_entry.js',
   'src/strategy/strategic_counterfactual_runner_research173.js',
   'src/core/turn_scheduler.js',
@@ -269,7 +272,7 @@ function sha256File(relativePath) {
   if (!fs.existsSync(absolutePath)) fail('locked source file is missing: ' + relativePath, 'STAGE_D_LOCK_SOURCE_MISSING');
   return crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
 }
-function createTrainingRunLock(api = require(BUNDLE_PATH)) {
+function createTrainingRunLock(api = require(BUNDLE_PATH), options = {}) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const rootGeneratorConfig = RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
@@ -309,11 +312,15 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   const sourceSha256 = Object.fromEntries(LOCKED_SOURCE_PATHS.map(relativePath => [
     relativePath, sha256File(relativePath)
   ]));
-  const lockCore = {
+  const lockIdentityCore = {
     schema: 'veyra.plan07.stage_d.training_run_lock.r557_v2.v1',
     version: 1,
-    status: 'frozen',
     frozenScope: 'training_only_development',
+    protocolIdentity: {
+      issueNumber: 488,
+      planSha256: sourceSha256['PLAN.md'],
+      stageDProtocolSha256: sourceSha256['docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md']
+    },
     r557: {
       rootGeneratorId: rootGeneratorConfig.rootGeneratorId,
       rootGeneratorVersion: ROOT_GENERATOR_VERSION,
@@ -349,7 +356,11 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
       }
     },
     budgets: {
-      selfPlay: { maxPairs: 12, maxPlies: 160, seatSwapped: true },
+      selfPlay: {
+        maxPairs: Number.isSafeInteger(options.maxPairs) ? options.maxPairs : 12,
+        maxPlies: Number.isSafeInteger(options.maxPlies) ? options.maxPlies : 160,
+        seatSwapped: true
+      },
       actionValue: {
         maxPlies: 120,
         searchPlies: Number.isSafeInteger(options.actionOracleSearchPlies) ? options.actionOracleSearchPlies : 4,
@@ -372,6 +383,13 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
           nonTiedWithinStateComparisons: 1,
           candidateSetMode: 'known_subset_diagnostic'
         }
+      },
+      ciIntegration: {
+        populationId: 'engine_vs_defense_ai',
+        matchMode: '1v1',
+        trainingRootCount: 11,
+        maxPlies: 80,
+        disposition: 'test_only_not_candidate_selection_or_qualification'
       }
     },
     failureHandling: {
@@ -393,7 +411,14 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     },
     sourceSha256
   };
-  return Object.freeze({ ...lockCore, lockSha256: Stack.Learning.digest(lockCore) });
+  const identitySha256 = Stack.Learning.digest(lockIdentityCore);
+  const draftCore = {
+    ...lockIdentityCore,
+    identitySha256,
+    status: 'draft_pending_issue_488_approval',
+    executionAuthorized: false
+  };
+  return Object.freeze({ ...draftCore, lockSha256: Stack.Learning.digest(draftCore) });
 }
 function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
   if (!fs.existsSync(lockPath)) {
@@ -407,11 +432,42 @@ function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DEFAULT_
   }
   const expected = createTrainingRunLock(api);
   if (!lock || lock.schema !== expected.schema || lock.version !== expected.version
-      || lock.status !== 'frozen' || lock.frozenScope !== 'training_only_development'
-      || lock.lockSha256 !== expected.lockSha256 || stable(lock) !== stable(expected)) {
-    fail('training-run lock is stale, incomplete or not the frozen current training-only identity', 'STAGE_D_LOCK_IDENTITY_MISMATCH');
+      || lock.status !== 'frozen' || lock.executionAuthorized !== true
+      || lock.frozenScope !== 'training_only_development') {
+    fail('training-run lock is a draft or does not explicitly authorize the training-only stage',
+      'STAGE_D_LOCK_NOT_APPROVED');
+  }
+  const approval = lock.approval;
+  const excludedReviewers = new Set(['AEG-1', 'WerewuIf', 'replithater']);
+  if (!approval || approval.issueNumber !== 488 || approval.decision !== 'APPROVED'
+      || approval.scope !== 'training_only_development'
+      || typeof approval.reviewerLogin !== 'string' || !approval.reviewerLogin.trim()
+      || excludedReviewers.has(approval.reviewerLogin)
+      || typeof approval.evidenceUrl !== 'string'
+      || !/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-\d+$/.test(approval.evidenceUrl)
+      || approval.reviewedIdentitySha256 !== expected.identitySha256
+      || approval.reviewedProtocolSha256 !== expected.protocolIdentity?.stageDProtocolSha256
+      || typeof approval.approvedAt !== 'string' || !Number.isFinite(Date.parse(approval.approvedAt))) {
+    fail('training-run lock lacks independent #488 approval bound to this exact protocol and identity',
+      'STAGE_D_LOCK_APPROVAL_MISSING');
+  }
+  const normalizedLock = { ...lock };
+  for (const key of ['status', 'executionAuthorized', 'approval', 'lockSha256']) delete normalizedLock[key];
+  const normalizedExpected = { ...expected };
+  for (const key of ['status', 'executionAuthorized', 'lockSha256']) delete normalizedExpected[key];
+  if (stable(normalizedLock) !== stable(normalizedExpected)) {
+    fail('training-run lock is stale or differs from the exact current R557, six-cell, provider, source and budget identity',
+      'STAGE_D_LOCK_IDENTITY_MISMATCH');
+  }
+  const lockBody = { ...lock };
+  delete lockBody.lockSha256;
+  if (StackDigest(api, lockBody) !== lock.lockSha256) {
+    fail('training-run lock digest does not match its approved contents', 'STAGE_D_LOCK_DIGEST_MISMATCH');
   }
   return lock;
+}
+function StackDigest(api, value) {
+  return trainingModules().Learning.digest(value);
 }
 
 function buildTrainingOnlyRootBundle(populationContracts) {
