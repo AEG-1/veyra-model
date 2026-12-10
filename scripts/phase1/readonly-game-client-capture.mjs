@@ -747,120 +747,76 @@ export function isAuthorizedCaptureContext({ eventName, ref, routeAuthorizationU
 export function validateWorkflowGate(workflowText) {
   const text = String(workflowText);
   const lines = text.split('\n');
-  const pushIndex = lines.indexOf('  push:');
-  const dispatchIndex = lines.indexOf('  workflow_dispatch:');
-  const pullRequestIndex = lines.indexOf('  pull_request:');
-  const pushBlockEndIndex = pullRequestIndex >= 0 ? pullRequestIndex : dispatchIndex;
-  const expectedPushBlock = [
-    '  push:',
-    '    branches: [main]',
-    '    paths:',
-    '      - .github/workflows/phase1-readonly-client-capture.yml',
-    '      - scripts/phase1/readonly-game-client-capture.mjs'
-  ];
-  const actualPushBlock = pushIndex >= 0 && pushBlockEndIndex > pushIndex
-    ? lines.slice(pushIndex, pushBlockEndIndex)
-    : [];
-  const automaticPushRestricted = actualPushBlock.length === expectedPushBlock.length &&
-    actualPushBlock.every((line, index) => line === expectedPushBlock[index]);
-  const manualFallback = dispatchIndex >= 0;
   const onIndex = lines.indexOf('on:');
   const permissionsIndex = lines.indexOf('permissions:');
   const eventDeclarations = onIndex >= 0 && permissionsIndex > onIndex
-    ? lines.slice(onIndex + 1, permissionsIndex).filter((line) =>
-      /^  [A-Za-z0-9_-]+:$/.test(line)
-    )
+    ? lines.slice(onIndex + 1, permissionsIndex).filter(line =>
+      /^  [A-Za-z0-9_-]+:$/.test(line))
     : [];
-  const noOtherTriggers = eventDeclarations.length === 3 &&
-    eventDeclarations[0] === '  push:' &&
-    eventDeclarations[1] === '  pull_request:' &&
-    eventDeclarations[2] === '  workflow_dispatch:';
-  const dispatchBlock = dispatchIndex >= 0 && permissionsIndex > dispatchIndex
-    ? lines.slice(dispatchIndex, permissionsIndex).join('\n')
-    : '';
-  const dispatchHasRequiredRouteConfirmation = [
-    '    inputs:',
-    '      route_authorization_updated:',
-    '        description: "Confirm the approved route or authorization evidence materially changed since the last sign-in 403; code-only changes do not qualify."',
-    '        type: boolean',
-    '        required: true',
-    '        default: false'
-  ].every(line => dispatchBlock.split('\n').includes(line));
-  const captureJobGate = lines.find((line) => line.startsWith('    if: '))
-    ?.slice('    if: '.length)
-    .trim() || '';
-  const expectedAuthorizedMainGate =
-    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.route_authorization_updated == true";
-  const authorizedMainGate = captureJobGate === expectedAuthorizedMainGate;
-  const pullRequestBlock = pullRequestIndex >= 0 && dispatchIndex > pullRequestIndex
-    ? lines.slice(pullRequestIndex, dispatchIndex)
-    : [];
-  const expectedPullRequestBlock = [
-    '  pull_request:',
-    '    branches: [main]',
-    '    paths:',
+  const exactRetiredEvents = eventDeclarations.length === 2
+    && eventDeclarations[0] === '  push:'
+    && eventDeclarations[1] === '  pull_request:';
+  const scopedPathLines = [
     '      - .github/workflows/phase1-readonly-client-capture.yml',
     '      - scripts/phase1/readonly-game-client-capture.mjs'
   ];
-  const pullRequestPathsScoped = pullRequestBlock.length === expectedPullRequestBlock.length &&
-    pullRequestBlock.every((line, index) => line === expectedPullRequestBlock[index]);
-  const captureSafetyIndex = lines.indexOf('  capture-safety:');
-  const captureJobIndex = lines.indexOf('  readonly-capture:');
-  const captureSafetyBlock = captureSafetyIndex >= 0 && captureJobIndex > captureSafetyIndex
-    ? lines.slice(captureSafetyIndex, captureJobIndex).join('\n')
+  const pushIndex = lines.indexOf('  push:');
+  const prIndex = lines.indexOf('  pull_request:');
+  const pushBlock = pushIndex >= 0 && prIndex > pushIndex
+    ? lines.slice(pushIndex, prIndex) : [];
+  const prBlock = prIndex >= 0 && permissionsIndex > prIndex
+    ? lines.slice(prIndex, permissionsIndex) : [];
+  const exactScopedTriggers = ['  push:', '    branches: [main]', '    paths:', ...scopedPathLines]
+    .every((line, index) => pushBlock[index] === line)
+    && pushBlock.length === 5
+    && ['  pull_request:', '    branches: [main]', '    paths:', ...scopedPathLines]
+      .every((line, index) => prBlock[index] === line)
+    && prBlock.length === 5;
+  const permissionsBlock = permissionsIndex >= 0
+    ? lines.slice(permissionsIndex, lines.indexOf('concurrency:') > permissionsIndex
+      ? lines.indexOf('concurrency:') : lines.length).join('\n')
     : '';
-  const noCredentialsInSafetyJob = !captureSafetyBlock.includes('secrets.') &&
-    !captureSafetyBlock.includes('DEMONICSCANS_LOGIN_USER') &&
-    !captureSafetyBlock.includes('DEMONICSCANS_LOGIN_PASSWORD');
-  const pullRequestSafetyOnly = pullRequestPathsScoped && noCredentialsInSafetyJob &&
-    authorizedMainGate;
-  const noActorGate = !captureJobGate.includes('github.actor') &&
-    !captureJobGate.includes('github.triggering_actor');
-  const noRunAttemptGate = !captureJobGate.includes('run_attempt');
-  const noBattlePageOptIn = !text.includes('capture_battle_page');
-  const battlePageAlwaysEnabled = text.includes('VEYRA_CAPTURE_BATTLE_PAGE: "true"');
-  const noActionsHistoryLedger = !text.includes('actions: read') &&
-    !text.includes('VEYRA_GITHUB_TOKEN') &&
-    !text.includes('--check-one-time-delegation');
-  const secretsBoundWithoutEscapes =
-    text.includes('DEMONICSCANS_LOGIN_USER: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_USER }}') &&
-    text.includes('DEMONICSCANS_LOGIN_PASSWORD: ' + '$' + '{{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}');
-  const exactPlaywrightPin = text.includes('playwright@1.65.2');
-  const oneDayRetention = text.includes('retention-days: 1');
-  const noFeatureMarker = !text.includes('.capture/phase1-readonly-authorized.txt');
-  const actionRefs = lines
-    .filter((line) => line.trim().startsWith('uses: '))
-    .map((line) => line.trim().slice('uses: '.length).split(' # ')[0]);
-  const immutableActionPins = actionRefs.length === 5 &&
-    actionRefs.filter((ref) => ref === 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1').length === 2 &&
-    actionRefs.filter((ref) => ref === 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce').length === 2 &&
-    actionRefs.filter((ref) => ref === 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9').length === 1;
+  const readOnlyPermissions = permissionsBlock.trim() === 'permissions:\n  contents: read';
+  const noSecrets = !/secrets\.|DEMONICSCANS_LOGIN_USER|DEMONICSCANS_LOGIN_PASSWORD|DEMONICSCANS_LOGIN_/i.test(text);
+  const noManualDispatch = !eventDeclarations.includes('  workflow_dispatch:')
+    && !text.includes('workflow_dispatch');
+  const noOtherTriggers = exactRetiredEvents;
+  const offlineChecksOnly = text.includes('node --check scripts/phase1/readonly-game-client-capture.mjs')
+    && text.includes('node scripts/phase1/readonly-game-client-capture.mjs --self-test')
+    && !/^\s*run:.*(?:runCapture|loginHeadless|/pvp\.php|/signin\.php)/m.test(text);
+  const noDeployOrProbe = !/wrangler|workers\.dev|curl\s|fetch\(['"]https:\/\//i.test(text);
+  const noActionsHistoryLedger = !text.includes('actions: read')
+    && !text.includes('VEYRA_GITHUB_TOKEN')
+    && !text.includes('--check-one-time-delegation');
+  const actionRefs = lines.filter(line => line.trim().startsWith('uses: '))
+    .map(line => line.trim().slice('uses: '.length).split(' # ')[0]);
+  const immutableActionPins = actionRefs.length === 2
+    && actionRefs.includes('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
+    && actionRefs.includes('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
   const checkoutCredentialsNotPersisted =
-    lines.filter((line) => line.trim() === 'persist-credentials: false').length === 2;
+    lines.filter(line => line.trim() === 'persist-credentials: false').length === 1;
+  const oneSafetyJob = lines.includes('  capture-safety:')
+    && !lines.some(line => line.startsWith('  readonly-capture:'));
+  const retiredMarker = text.includes('live capture retired');
+  const allow = retiredMarker && exactRetiredEvents && exactScopedTriggers
+    && readOnlyPermissions && noSecrets && noManualDispatch && offlineChecksOnly
+    && noDeployOrProbe && noActionsHistoryLedger && immutableActionPins
+    && checkoutCredentialsNotPersisted && oneSafetyJob;
   return {
-    allow: automaticPushRestricted && manualFallback && noOtherTriggers &&
-      dispatchHasRequiredRouteConfirmation && authorizedMainGate && pullRequestSafetyOnly && noActorGate &&
-      noRunAttemptGate && noBattlePageOptIn && battlePageAlwaysEnabled &&
-      noActionsHistoryLedger && secretsBoundWithoutEscapes &&
-      exactPlaywrightPin && oneDayRetention && noFeatureMarker &&
-      immutableActionPins && checkoutCredentialsNotPersisted,
-    automaticPushRestricted,
-    manualFallback,
+    allow,
+    automaticPushRestricted: exactScopedTriggers,
+    manualFallback: false,
     noOtherTriggers,
-    dispatchHasRequiredRouteConfirmation,
-    authorizedMainGate,
-    pullRequestSafetyOnly,
-    noActorGate,
-    noRunAttemptGate,
-    noBattlePageOptIn,
-    battlePageAlwaysEnabled,
+    authorizedMainGate: false,
+    pullRequestSafetyOnly: noSecrets && readOnlyPermissions,
     noActionsHistoryLedger,
-    secretsBoundWithoutEscapes,
-    exactPlaywrightPin,
-    oneDayRetention,
-    noFeatureMarker,
+    noCredentials: noSecrets,
+    noManualDispatch,
+    offlineChecksOnly,
+    noDeployOrProbe,
     immutableActionPins,
-    checkoutCredentialsNotPersisted
+    checkoutCredentialsNotPersisted,
+    oneSafetyJob
   };
 }
 
@@ -2162,153 +2118,62 @@ async function runSelfTest() {
   const workflowGate = validateWorkflowGate(workflowText);
   assert.equal(workflowGate.allow, true);
   assert.equal(workflowGate.automaticPushRestricted, true);
-  assert.equal(workflowGate.manualFallback, true);
+  assert.equal(workflowGate.manualFallback, false);
   assert.equal(workflowGate.noOtherTriggers, true);
-  assert.equal(workflowGate.authorizedMainGate, true);
-  assert.equal(workflowGate.pullRequestSafetyOnly, true);
+  assert.equal(workflowGate.noManualDispatch, true);
+  assert.equal(workflowGate.offlineChecksOnly, true);
+  assert.equal(workflowGate.noDeployOrProbe, true);
+  assert.equal(workflowGate.noCredentials, true);
+  assert.equal(workflowGate.oneSafetyJob, true);
   assert.equal(workflowGate.noActionsHistoryLedger, true);
+  assert.equal(workflowGate.checkoutCredentialsNotPersisted, true);
 
-  const pullRequestCaptureWithCredentials = workflowText.replace(
+  const injectedSecret = workflowText.replace(
     '      - name: Check script syntax',
     '      - name: Check script syntax\n        env:\n          DEMONICSCANS_LOGIN_PASSWORD: ${{ secrets.DEMONICSCANS_LOGIN_PASSWORD }}'
   );
-  assert.equal(validateWorkflowGate(pullRequestCaptureWithCredentials).allow, false,
-    'PR capture-safety jobs must not receive repository credentials');
+  assert.equal(validateWorkflowGate(injectedSecret).allow, false,
+    'retired capture checks must never regain repository credentials');
 
-  const broadPullRequestTrigger = workflowText.replace(
-    '      - scripts/phase1/readonly-game-client-capture.mjs\n  workflow_dispatch:',
-    '      - "**"\n  workflow_dispatch:'
-  );
-  assert.equal(validateWorkflowGate(broadPullRequestTrigger).allow, false,
-    'PR safety checks must remain scoped to the collector and its workflow');
-
-  const dispatchWithoutRouteConfirmation = workflowText.replace(
-    /    inputs:\n      route_authorization_updated:[\s\S]*?        default: false\n/,
-    ''
-  );
-  assert.equal(validateWorkflowGate(dispatchWithoutRouteConfirmation).allow, false,
-    'manual capture must require an explicit route-change confirmation input');
-  const permissiveRouteConfirmationDefault = workflowText.replace(
-    '        default: false',
-    '        default: true'
-  );
-  assert.equal(validateWorkflowGate(permissiveRouteConfirmationDefault).allow, false,
-    'route-change confirmation must default to false');
-  const automaticPushCaptureGate = workflowText.replace(
-    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.route_authorization_updated == true",
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'"
-  );
-  assert.equal(validateWorkflowGate(automaticPushCaptureGate).allow, false,
-    'ordinary main pushes must not start the credentialed capture job');
-
-  assert.equal(workflowGate.dispatchHasRequiredRouteConfirmation, true);
-  assert.equal(workflowGate.noActorGate, true);
-  assert.equal(workflowGate.noRunAttemptGate, true);
-  assert.equal(workflowGate.noBattlePageOptIn, true);
-  assert.equal(workflowGate.battlePageAlwaysEnabled, true);
-
-  const mainDispatch = {
-    eventName: 'workflow_dispatch',
-    ref: 'refs/heads/main',
-    routeAuthorizationUpdated: true
-  };
-  assert.equal(isAuthorizedCaptureContext(mainDispatch), true,
-    'any contributor permitted by GitHub repository write access may dispatch from reviewed main after the route evidence changes');
-  assert.equal(isAuthorizedCaptureContext({
-    ...mainDispatch,
-    actor: 'unlisted-contributor',
-    triggeringActor: 'different-authorized-contributor',
-    runAttempt: 3
-  }), true, 'capture authorization must not depend on actor lists, actor equality or run-attempt count');
-  assert.equal(isAuthorizedCaptureContext({
-    ...mainDispatch,
-    routeAuthorizationUpdated: false
-  }), false, 'unchanged route evidence must not authorize credentialed capture');
-  assert.equal(isAuthorizedCaptureContext({
-    eventName: 'workflow_dispatch',
-    ref: 'refs/heads/main'
-  }), false, 'omitted route confirmation must not authorize credentialed capture');
-
-  const mainPush = { ...mainDispatch, eventName: 'push' };
-  assert.equal(isAuthorizedCaptureContext(mainPush), false,
-    'ordinary pushes may run only credential-free safety checks, never credentialed capture');
-  assert.equal(isAuthorizedCaptureContext({
-    ...mainDispatch,
-    ref: 'refs/heads/work/unreviewed'
-  }), false, 'credentialed capture must remain pinned to reviewed main');
-  assert.equal(isAuthorizedCaptureContext({
-    ...mainDispatch,
-    eventName: 'pull_request'
-  }), false, 'pull-request events must never run credentialed capture');
-  assert.equal(isAuthorizedCaptureContext({
-    ...mainDispatch,
-    eventName: 'schedule'
-  }), false, 'scheduled credentialed capture must remain disabled');
-
-  const newline = String.fromCharCode(10);
-  const scheduledCapture = workflowText.replace(
-    '  workflow_dispatch:',
-    '  schedule:' + newline + '    - cron: "0 * * * *"' + newline + '  workflow_dispatch:'
-  );
-  assert.equal(validateWorkflowGate(scheduledCapture).allow, false,
-    'scheduled credentialed capture must remain disabled');
-  const broadPushTrigger = workflowText.replace(
-    '      - .github/workflows/phase1-readonly-client-capture.yml',
+  const broadTrigger = workflowText.replace(
+    '      - scripts/phase1/readonly-game-client-capture.mjs',
     '      - "**"'
   );
-  assert.equal(validateWorkflowGate(broadPushTrigger).allow, false,
-    'automatic capture must be limited to reviewed collector and workflow paths');
-  for (const extraEvent of ['repository_dispatch', 'workflow_call']) {
-    const addedTrigger = workflowText.replace(
-      '  workflow_dispatch:',
-      '  ' + extraEvent + ':' + newline + '  workflow_dispatch:'
-    );
-    assert.equal(validateWorkflowGate(addedTrigger).allow, false,
-      'unapproved ' + extraEvent + ' triggers must remain disabled');
-  }
+  assert.equal(validateWorkflowGate(broadTrigger).allow, false,
+    'retired contract checks must remain limited to the workflow and collector paths');
 
-  const actorRestrictedGate = workflowText.replace(
-    "github.ref == 'refs/heads/main'",
-    "github.ref == 'refs/heads/main' && github.actor == 'AEG-1'"
+  const reintroducedDispatch = workflowText + '\n  workflow_dispatch:\n';
+  assert.equal(validateWorkflowGate(reintroducedDispatch).allow, false,
+    'no manual live-capture trigger may be restored by changing the workflow alone');
+
+  const liveCommand = workflowText.replace(
+    'node scripts/phase1/readonly-game-client-capture.mjs --self-test',
+    'node scripts/phase1/readonly-game-client-capture.mjs'
   );
-  assert.equal(validateWorkflowGate(actorRestrictedGate).allow, false,
-    'workflow must not reintroduce an actor allowlist');
-  const attemptRestrictedGate = workflowText.replace(
-    "github.ref == 'refs/heads/main'",
-    "github.ref == 'refs/heads/main' && github.run_attempt == 1"
-  );
-  assert.equal(validateWorkflowGate(attemptRestrictedGate).allow, false,
-    'workflow must not add a first-attempt-only handoff restriction');
-  const optionalBattleInput = workflowText.replace(
-    '  workflow_dispatch:',
-    '  workflow_dispatch:' + newline + '    inputs:' + newline +
-      '      capture_battle_page:' + newline + '        type: boolean'
-  );
-  assert.equal(validateWorkflowGate(optionalBattleInput).allow, false,
-    'battle-page capture is standard scope, not a separate opt-in');
+  assert.equal(validateWorkflowGate(liveCommand).allow, false,
+    'the only allowed execution mode is the credential-free self-test');
+
+  const deployedProbe = workflowText + '\nrun: npx wrangler deploy\n';
+  assert.equal(validateWorkflowGate(deployedProbe).allow, false,
+    'the retired Cloudflare probe path must not reappear in the capture workflow');
 
   const addedActionsReadPermission = workflowText.replace(
     'permissions:\n  contents: read',
     'permissions:\n  contents: read\n  actions: read'
   );
   assert.equal(validateWorkflowGate(addedActionsReadPermission).allow, false,
-    'capture workflow must not regain Actions-history permissions');
-  assert.equal(validateWorkflowGate(workflowText + '\n# VEYRA_GITHUB_TOKEN\n').allow, false,
-    'capture workflow must not regain an Actions API token for mutable history checks');
+    'retired capture checks must not regain Actions-history permissions');
 
-  assert.equal(workflowGate.secretsBoundWithoutEscapes, true);
-  assert.equal(workflowGate.exactPlaywrightPin, true);
-  assert.equal(workflowGate.oneDayRetention, true);
-  assert.equal(workflowGate.noFeatureMarker, true);
-  assert.equal(workflowGate.immutableActionPins, true);
-  assert.equal(workflowGate.checkoutCredentialsNotPersisted, true);
   const mutableCheckout = workflowText.replace(
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/checkout@v7'
   );
-  assert.equal(validateWorkflowGate(mutableCheckout).allow, false, 'credentialed workflow must reject mutable action tags');
+  assert.equal(validateWorkflowGate(mutableCheckout).allow, false,
+    'retired contract workflow actions must remain pinned');
+
   const persistedCheckout = workflowText.replace('persist-credentials: false', 'persist-credentials: true');
-  assert.equal(validateWorkflowGate(persistedCheckout).allow, false, 'checkout credentials must not persist into later steps');
+  assert.equal(validateWorkflowGate(persistedCheckout).allow, false,
+    'checkout credentials must not persist into later steps');
 
   const readGet = classifyRequestPolicy({
     origin: ORIGIN, method: 'GET', pathname: PVP_PATH,
@@ -3611,8 +3476,11 @@ async function runCapture() {
 const directExecution = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (directExecution) {
   const mode = process.argv[2];
-  const task = mode === '--self-test' ? runSelfTest() : runCapture();
-  task.catch((error) => {
+  if (mode !== '--self-test') {
+    process.stderr.write('Phase 1 live capture is retired; only --self-test is available.\\n');
+    process.exitCode = 2;
+  } else {
+    runSelfTest().catch((error) => {
     const code = /^[a-z0-9_]+$/.test(error?.code || '') ? error.code : 'capture_failed';
     process.stderr.write('Phase 1 read-only capture failed: ' + code + '\n');
     if (mode === '--self-test') {
@@ -3630,5 +3498,6 @@ if (directExecution) {
       if (frames.length) process.stderr.write('Self-test source frames: ' + frames.join(', ') + '\n');
     }
     process.exitCode = 1;
-  });
+    });
+  }
 }
