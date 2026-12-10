@@ -125,8 +125,8 @@
       "id": "runtime/adapters/game_client_log_observation_research246.js",
       "oldId": "src/game_client_log_observation_research246.js",
       "type": "js",
-      "bytes": 11640,
-      "sha256": "73d6726d9c0ae2e23860792277ea85de4bfbf8fea20bbabd7aa2edbc87713957"
+      "bytes": 11986,
+      "sha256": "2285bc26ed2f0550e72b4e4ac1d219c42d67cc5b3ce10cc378c26efa498fd5da"
     },
     {
       "id": "runtime/adapters/game_client_observation_transport_research249.js",
