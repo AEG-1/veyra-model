@@ -2138,6 +2138,7 @@ module.exports = Object.freeze({
   candidateCoverageFieldValues,
   validateCandidateCoverageDomains,
   validateReviveRecipientStateCoverage,
+  buildLoadoutManifests,
   verifyCandidateCoverageAcceptanceEvidence,
   validateCandidateCoverageReceiptR489,
   digest,
