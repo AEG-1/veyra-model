@@ -64,6 +64,12 @@ The current R245 transport model distinguishes:
 
 An ambiguous outcome must trigger a fresh state read and reconciliation before retry. The exact request outcome is not enough to establish all resulting mechanics; correlate it with the returned match/state/log transition. The R245 polling shell requires `readBattleState()`, `reconcileFreshState()` and `submit()`; it stops before Engine/provider evaluation while the R459 ledger reports an unresolved, accepted-on-this-turn, rejected-on-this-turn or reconciliation-blocked outcome. After an accepted, rejected or ambiguous submission, the poller retains the original GET `since_log_id` recorded with that outcome until a fresh same-match contiguous response from that exact cursor proves advancement. Production submission remains hard-locked. The cursor receipt is bound to the `turnNo` observed in that same R246 response, and the R459 ledger requires exact equality between that embedded turn and the turn being reconciled. A prior-turn contiguous cursor cannot be relabeled as a newer snapshot; missing, malformed, stale-turn, cross-match, gapped or mismatched-cursor evidence leaves the outcome blocked. R250 direct-transport and lifecycle regressions cover these cases. This is a client-side evidence-binding contract, not proof of server-side request idempotency, POST acceptance or live match chronology.
 
+## Staged rollback contract (R459)
+
+R459 can pin a candidate release and a distinct prior release using the Engine, policy, WPR and config SHA-256 set. Its rollback-manifest verifier now accepts only the canonical six-step procedure and exact order: engage the kill switch, stop pollers, restore the previous hash set, verify those hashes, run offline health/shadow smoke checks, and keep live action submission disabled pending R461 authorization. Candidate/previous identity comparison is field-based after hash normalization; object-key insertion order cannot make an identical release appear distinct.
+
+The maintained R459 self-test is included in the action/runtime contract suite. Negative tests reject a procedure that skips kill-switch engagement, reorders steps, or identifies the candidate release as its own rollback target even when JSON object key order differs. This validates a staged rollback *manifest*, not execution of a production rollback. R459 still has no kill-switch release operation; the production submission hard lock remains disabled and R461 Gate E is the only separate activation authority.
+
 ## Limits
 
 - UI button availability is not a complete server legal-action list.
