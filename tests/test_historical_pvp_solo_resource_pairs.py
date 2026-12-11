@@ -113,8 +113,9 @@ class BoundedSoloPairTests(unittest.TestCase):
         duplicate = match_record("duplicate-key")
         distinct = match_record("distinct-key")
         for records in (
-            [duplicate, duplicate, duplicate],
+            [duplicate, duplicate, duplicate, distinct],
             [duplicate, distinct, duplicate, duplicate],
+            [duplicate, duplicate, distinct, duplicate],
         ):
             indexed, counts = match_index(records)
             self.assertNotIn(token("duplicate-key"), indexed,
