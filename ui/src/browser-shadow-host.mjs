@@ -336,6 +336,8 @@ export function createVeyraBrowserShadowHost({
   let agent = null;
   let pinned = null;
   let running = false;
+  let activeKillSwitch = null;
+  let lastKillSwitchEngaged = null;
   // A new session gets a distinct token so an older async provider cannot
   // resume work after Stop or become active again after a quick restart.
   let sessionGeneration = 0;
@@ -347,6 +349,21 @@ export function createVeyraBrowserShadowHost({
   let lastStateReadAtMs = null;
   let lastStateReadTurnNo = null;
   let lastReconciliation = null;
+
+  function engageActiveKillSwitch(reason) {
+    const control = activeKillSwitch;
+    activeKillSwitch = null;
+    if (!control) return false;
+    try {
+      const snapshot = control.engage(reason);
+      lastKillSwitchEngaged = snapshot?.engaged === true;
+      return lastKillSwitchEngaged;
+    } catch (error) {
+      lastKillSwitchEngaged = false;
+      reportError(error);
+      return false;
+    }
+  }
 
   function summarizeResult(result) {
     const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
@@ -476,9 +493,18 @@ export function createVeyraBrowserShadowHost({
       });
       if (!baseTransport || typeof baseTransport.readBattleState !== 'function'
           || typeof baseTransport.reconcileFreshState !== 'function'
-          || typeof baseTransport.submit !== 'function') {
+          || typeof baseTransport.submit !== 'function'
+          || !baseTransport.killSwitch || typeof baseTransport.killSwitch.engage !== 'function'
+          || typeof baseTransport.killSwitch.snapshot !== 'function') {
         fail('VEYRA_BROWSER_TRANSPORT_DIAGNOSTICS_REQUIRED',
-          'R245 transport must expose readBattleState(), reconcileFreshState() and submit()');
+          'R245 transport must expose readBattleState(), reconcileFreshState(), submit() and killSwitch.engage()/snapshot()');
+      }
+      activeKillSwitch = baseTransport.killSwitch;
+      const initialKillSwitchSnapshot = activeKillSwitch.snapshot();
+      lastKillSwitchEngaged = initialKillSwitchSnapshot?.engaged === true;
+      if (lastKillSwitchEngaged !== true || initialKillSwitchSnapshot?.canSubmit !== false) {
+        fail('VEYRA_BROWSER_PRODUCTION_LOCK_REQUIRED',
+          'R245 browser transport must start with its kill switch engaged and submission disabled');
       }
       // Observe only the result of the existing state decoder and reconciliation
       // ledger. The wrapper never changes payloads, requests or submission behavior.
@@ -614,11 +640,15 @@ export function createVeyraBrowserShadowHost({
       running = true;
       const started = agent.start() === true;
       running = started;
-      if (!started) sessionGeneration += 1;
+      if (!started) {
+        sessionGeneration += 1;
+        engageActiveKillSwitch('browser_shadow_start_rejected');
+      }
       return running;
     } catch (error) {
       running = false;
       sessionGeneration += 1;
+      engageActiveKillSwitch('browser_shadow_start_failed');
       reportError(error);
       agent = null;
       pinned = null;
@@ -628,6 +658,10 @@ export function createVeyraBrowserShadowHost({
 
   function stop() {
     const wasRunning = running;
+    // Engage the transport-level R459 interlock before stopping the poller so
+    // future action-capable transports inherit the same emergency-stop path.
+    // This operation cannot release the switch or authorize submission.
+    engageActiveKillSwitch('browser_shadow_stop');
     running = false;
     sessionGeneration += 1;
     if (agent) {
@@ -658,6 +692,7 @@ export function createVeyraBrowserShadowHost({
         shadowRunning: running,
         productionSubmissionEnabled: false,
         activationAuthorized: false,
+        killSwitchEngaged: lastKillSwitchEngaged,
         requestSent: false,
         pollCount,
         stateReadReconnectAttempts,
