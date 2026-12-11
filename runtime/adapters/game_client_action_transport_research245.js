@@ -771,6 +771,12 @@ function createGameClientActionTransportResearch245({
     page: requireRelativeEndpointResearch245(endpointOverrides.page, 'page'),
     action: requireRelativeEndpointResearch245(endpointOverrides.action, 'action')
   });
+  // A relative initial URL is not sufficient: a same-origin server response
+  // could redirect a GET or a 307/308 POST to another origin. Fail before
+  // Fetch follows any redirect so action bodies/CSRF tokens stay on-origin.
+  async function fetchNoRedirectResearch245(url, options = {}) {
+    return fetchImpl(url, { ...options, redirect: 'error' });
+  }
   const csrfByMatch = new Map();
   const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
   const killSwitch = ProductionControlsR459.createKillSwitchR459();
@@ -781,7 +787,7 @@ function createGameClientActionTransportResearch245({
     }
     const callerSignal = options?.signal ?? null;
     return runWithRequestDeadlineResearch245('battle_state_get', async signal => {
-      const response = await fetchImpl(api.state + '?match_id=' + encodeURIComponent(matchId)
+      const response = await fetchNoRedirectResearch245(api.state + '?match_id=' + encodeURIComponent(matchId)
         + '&since_log_id=' + encodeURIComponent(sinceLogId) + '&fresh=1', {
         method: 'GET', credentials: 'same-origin', cache: 'no-store',
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -837,7 +843,7 @@ function createGameClientActionTransportResearch245({
         csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
         return globalThis.PVP_ACTION_CSRF;
       }
-      const response = await fetchImpl(api.page + '?match_id=' + encodeURIComponent(matchId), {
+      const response = await fetchNoRedirectResearch245(api.page + '?match_id=' + encodeURIComponent(matchId), {
         credentials: 'same-origin', cache: 'no-store', signal
       });
       throwIfRequestDeadlineExpiredResearch245(signal);
@@ -899,7 +905,7 @@ function createGameClientActionTransportResearch245({
         // From this point the request may have reached the server. A timeout is
         // therefore an unknown outcome, never permission to replay the POST.
         sent = true;
-        const response = await fetchImpl(api.action, {
+        const response = await fetchNoRedirectResearch245(api.action, {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
