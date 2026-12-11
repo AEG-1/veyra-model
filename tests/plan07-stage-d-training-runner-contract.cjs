@@ -680,6 +680,65 @@ await assert.rejects(Runner.validateCandidateCoverageReceiptR489(api, missingRec
   error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
   'an absent independent coverage receipt must not authorize Stage D');
 
+// Exercise the second production gate even when protected main intentionally
+// has no frozen lock file. The fixture is synthetic and only stubs the exact
+// read-only #488 approval comment; the absent #489 receipt must stop both
+// production entry points before prepareTrainingRunInputsInternal can build
+// an R557 root bundle.
+const dualGateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r488-r489-dual-gate-'));
+const dualGateLockPath = path.join(dualGateDir, 'approved-training-lock.json');
+const syntheticApprovedLock = {
+  ...structuredClone(proposedLock),
+  status: 'frozen',
+  executionAuthorized: true,
+  approval: validApproval
+};
+delete syntheticApprovedLock.lockSha256;
+const LearningForLockDigest = require('../training/pipeline/engine_selfplay_learning.js');
+syntheticApprovedLock.lockSha256 = LearningForLockDigest.digest(syntheticApprovedLock);
+fs.writeFileSync(dualGateLockPath, JSON.stringify(syntheticApprovedLock));
+
+const originalGlobalFetch = globalThis.fetch;
+const originalGithubToken = process.env.GITHUB_TOKEN;
+let gate0ApprovalCommentReads = 0;
+const fetchGate0Approval = makeEvidenceFetch(validEvidenceComment);
+globalThis.fetch = async (url, options) => {
+  gate0ApprovalCommentReads += 1;
+  return fetchGate0Approval(url, options);
+};
+process.env.GITHUB_TOKEN = 'test-read-only-token';
+try {
+  const verifiedSyntheticLock = await Runner.validateTrainingRunLock(api, dualGateLockPath);
+  assert.equal(verifiedSyntheticLock.status, 'frozen');
+  assert.equal(verifiedSyntheticLock.executionAuthorized, true);
+  assert.equal(gate0ApprovalCommentReads, 1,
+    'the synthetic frozen lock must verify its exact independent #488 approval comment');
+
+  await assert.rejects(
+    Runner.prepareTrainingRunInputs(api, dualGateLockPath, missingReceiptPath),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
+    'an independently approved #488 lock alone must not reach production root preparation without #489'
+  );
+  assert.equal(gate0ApprovalCommentReads, 2,
+    'prepareTrainingRunInputs must verify Gate 0 before failing at the separate #489 receipt gate');
+
+  await assert.rejects(
+    Runner.runTrainingRun(api, {
+      lockPath: dualGateLockPath,
+      candidateCoverageReceiptPath: missingReceiptPath
+    }),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
+    'direct runTrainingRun must independently enforce #489 after a valid #488 approval'
+  );
+  assert.equal(gate0ApprovalCommentReads, 3,
+    'runTrainingRun must also verify Gate 0 before failing at the separate #489 receipt gate');
+} finally {
+  globalThis.fetch = originalGlobalFetch;
+  if (originalGithubToken == null) delete process.env.GITHUB_TOKEN;
+  else process.env.GITHUB_TOKEN = originalGithubToken;
+  fs.rmSync(dualGateDir, { recursive: true, force: true });
+}
+
 if (!fs.existsSync(lockPath)) {
   await assert.rejects(Runner.validateTrainingRunLock(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
