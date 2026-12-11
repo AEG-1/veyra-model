@@ -5,12 +5,12 @@ Start from the repository's current state, not private chat history.
 ## Start or resume — the only default reads
 
 1. Read this file.
-2. Read the **body only** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the sole live dispatch index. Do not read its old comments by default.
-3. Check other issues, pull requests if they need your review or what they are working on cursory. They might have changed.
+2. Read the **body** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the sole live dispatch index. Do not read its old comments by default.
+3. Check other issues, pull requests if they need your review or what they are working on at glance. They might have changed.
 
-Choose an actionable, unowned item in #492. If it is already owned, take a separate independent slice or choose another task; do not create a competing branch. Record a claim or real handoff in the canonical thread.
+Choose an actionable, unowned item in #492. If it is already owned, choose another task; do not create a competing branch. Record a claim or takeover in the canonical thread.
 
-**Do not preload** The docs directory, history, every open issue/PR, or old coordination comments. work/STATUS.md is a required compatibility pointer only; it is not a status source. #492 is the sole live queue. PLAN.md is the governing contract. Read relevant sections when changing product behavior, evidence interpretation, acceptance, safety or release. Read a technical reference only when the task needs it. Do not create another start page, queue or status snapshot.
+**Do not preload** The docs directory, history, every open issue/PR, or old coordination comments. See current state of repo, what others are doing and work/STATUS.md is a required compatibility pointer only; it is not a status source. #492 is the sole live queue. PLAN.md is the governing contract. Read relevant sections when changing product behavior, evidence interpretation, acceptance etc. Read a technical reference only when the task needs it. Do not create another start page, queue or status snapshot.
 
 ## Keep work moving
 
@@ -37,6 +37,8 @@ The Tech Lead coordinates priorities/interfaces, removes bottlenecks, reviews an
 ## Live action and release boundary
 
 The locked `PLAN.md` live-authorization boundary is mandatory. Fail closed for stale, mismatched, malformed or ambiguous state; unknown legality; actor mismatch; or missing server permission. Never submit a proxy action or turn a simulator hypothesis into live authority.
+
+Fail closed can be overwritten into legality by evidenced behavior and ann approval. Do not default to failing closed on any little thing without very thorough proofs of incapability.
 
 When a live action depends on an unknown, continue the independent source/evidence and implementation work needed to resolve it. Do not stop unrelated offline research, and do not bypass a live gate while the exact fact remains unresolved. Production submission and activation remain disabled until the complete Plan §10 release criteria and explicit owner authorization are satisfied.
 
