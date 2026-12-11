@@ -217,47 +217,75 @@ function resolveGameClientMatchIdentityResearch244(payload, {
 
 function normalizeSkill(skill, index) {
   objectAt(skill, `me.skills[${index}]`);
-  const hasOwnSkillId = Object.prototype.hasOwnProperty.call(skill, 'id');
-  if (!hasOwnSkillId || typeof skill.id !== 'string' || skill.id.trim() === '') {
-    fail('GAME_CLIENT_SKILL_ID_INVALID', `me.skills[${index}].id must be an own, nonempty string property`, {
+  // Inspect own property descriptors before reading identity values. This
+  // rejects inherited/accessor fields without executing a prototype getter
+  // while constructing the fixed sanitized diagnostic.
+  const skillIdDescriptor = Object.getOwnPropertyDescriptor(skill, 'id');
+  const hasOwnSkillId = Boolean(skillIdDescriptor);
+  const hasOwnSkillIdValue = hasOwnSkillId
+    && Object.prototype.hasOwnProperty.call(skillIdDescriptor, 'value');
+  const rawId = hasOwnSkillIdValue ? skillIdDescriptor.value : undefined;
+  if (!hasOwnSkillId || !hasOwnSkillIdValue
+      || typeof rawId !== 'string' || rawId.trim() === '') {
+    fail('GAME_CLIENT_SKILL_ID_INVALID', `me.skills[${index}].id must be an own, nonempty string data property`, {
       path: `me.skills[${index}].id`,
       present: hasOwnSkillId,
-      valueType: skill.id === null ? 'null' : typeof skill.id
+      valueType: !hasOwnSkillId ? 'inherited_or_absent'
+        : !hasOwnSkillIdValue ? 'accessor'
+          : rawId === null ? 'null' : typeof rawId
     });
   }
-  const id = skill.id;
-  const hasOwnSkillName = Object.prototype.hasOwnProperty.call(skill, 'name');
-  if (!hasOwnSkillName || typeof skill.name !== 'string' || skill.name.trim() === '') {
-    fail('GAME_CLIENT_SKILL_NAME_INVALID', `me.skills[${index}].name must be an own, nonempty string property`, {
+  const id = rawId;
+
+  const skillNameDescriptor = Object.getOwnPropertyDescriptor(skill, 'name');
+  const hasOwnSkillName = Boolean(skillNameDescriptor);
+  const hasOwnSkillNameValue = hasOwnSkillName
+    && Object.prototype.hasOwnProperty.call(skillNameDescriptor, 'value');
+  const rawName = hasOwnSkillNameValue ? skillNameDescriptor.value : undefined;
+  if (!hasOwnSkillName || !hasOwnSkillNameValue
+      || typeof rawName !== 'string' || rawName.trim() === '') {
+    fail('GAME_CLIENT_SKILL_NAME_INVALID', `me.skills[${index}].name must be an own, nonempty string data property`, {
       path: `me.skills[${index}].name`,
       present: hasOwnSkillName,
-      valueType: skill.name === null ? 'null' : typeof skill.name
+      valueType: !hasOwnSkillName ? 'inherited_or_absent'
+        : !hasOwnSkillNameValue ? 'accessor'
+          : rawName === null ? 'null' : typeof rawName
     });
   }
-  const name = nonEmpty(skill.name, `me.skills[${index}].name`);
+  const name = nonEmpty(rawName, `me.skills[${index}].name`);
 
-  // The page defaults an absent, null or empty-string target to enemy.
-  // All populated target values must retain their source string type; do not
-  // stringify arrays, objects, booleans or numbers into canonical semantics.
-  const hasOwnSkillTarget = Object.prototype.hasOwnProperty.call(skill, 'target');
+  // The page defaults a truly absent, own-null or own-empty target to enemy.
+  // All other inherited/accessor or populated non-string values fail closed.
+  const skillTargetDescriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  const hasOwnSkillTarget = Boolean(skillTargetDescriptor);
+  const hasOwnSkillTargetValue = hasOwnSkillTarget
+    && Object.prototype.hasOwnProperty.call(skillTargetDescriptor, 'value');
   const hasInheritedSkillTarget = !hasOwnSkillTarget && 'target' in skill;
   if (hasInheritedSkillTarget) {
     fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must not be inherited`, {
       path: `me.skills[${index}].target`,
       present: false,
-      valueType: skill.target === null ? 'null' : typeof skill.target
+      valueType: 'inherited'
     });
   }
+  if (hasOwnSkillTarget && !hasOwnSkillTargetValue) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must be an own data property`, {
+      path: `me.skills[${index}].target`,
+      present: true,
+      valueType: 'accessor'
+    });
+  }
+  const rawTarget = hasOwnSkillTargetValue ? skillTargetDescriptor.value : undefined;
   let targetType = 'enemy';
-  if (hasOwnSkillTarget && skill.target !== null && skill.target !== '') {
-    if (typeof skill.target !== 'string') {
+  if (hasOwnSkillTargetValue && rawTarget !== null && rawTarget !== '') {
+    if (typeof rawTarget !== 'string') {
       fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must be a string when populated`, {
         path: `me.skills[${index}].target`,
         present: true,
-        valueType: typeof skill.target
+        valueType: typeof rawTarget
       });
     }
-    targetType = skill.target;
+    targetType = rawTarget;
   }
   const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
   const resourceCost = asClientNumber(skill.resource_cost, 0, `me.skills[${index}].resource_cost`);
