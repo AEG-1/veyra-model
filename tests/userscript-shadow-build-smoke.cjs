@@ -227,6 +227,7 @@ function testBootstrapFailureVisibility() {
 
 function makeBattlePayload({
   meUserId = 'another-account',
+  omitMeUserId = false,
   turnUserId = meUserId,
   turnRosterUserId = turnUserId,
   turnSide = 'ally',
@@ -286,7 +287,7 @@ function makeBattlePayload({
     match_id: 7001,
     match: { match_id: 7001, turn_no: 4, ended: false },
     me: {
-      user_id: meUserId,
+      ...(omitMeUserId ? {} : { user_id: meUserId }),
       in_match: true,
       alive: true,
       tokens: 10,
@@ -303,7 +304,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, duplicateTurnKey = false,
+  meUserId, omitMeUserId = false, turnUserId, turnRosterUserId = turnUserId, turnSide, duplicateTurnKey = false,
   duplicateTurnKeyAcrossSides = false, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
@@ -325,7 +326,7 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
-    meUserId, turnUserId, turnRosterUserId, turnSide, duplicateTurnKey,
+    meUserId, omitMeUserId, turnUserId, turnRosterUserId, turnSide, duplicateTurnKey,
     duplicateTurnKeyAcrossSides, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
@@ -608,6 +609,33 @@ async function main() {
   });
   assert.deepEqual(numericTurnRosterIdentity.enginePageUserIdTypes, ['number'],
     'the explicit decimal account pin reaches the canonical builder as a number');
+
+  // The same-response authenticated me identity must also be strictly
+  // type/value-equal to the current turn owner before the R244 input builder.
+  // String coercion in the later page-pin comparison cannot authorize it.
+  const strictTypeMeTurnIdentity = await runScenario({
+    meUserId: '4401', turnUserId: 4401, turnRosterUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(strictTypeMeTurnIdentity.engineModes.length, 0,
+    'same-text different-type me.user_id and turn.user_id are rejected before R244');
+
+  const missingMeUserIdentity = await runScenario({
+    meUserId: 4401, omitMeUserId: true, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(missingMeUserIdentity.engineModes.length, 0,
+    'missing me.user_id is rejected before R244 input construction');
+
+  const mismatchedMeUserIdentity = await runScenario({
+    meUserId: 4402, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(mismatchedMeUserIdentity.engineModes.length, 0,
+    'a contradictory same-response me.user_id is rejected before R244 input construction');
 
   const mismatchedTurnRosterIdentity = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4402, turnSide: 'ally',
