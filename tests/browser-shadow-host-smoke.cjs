@@ -519,7 +519,8 @@ async function main() {
     'a successfully decoded state response resets the failure count before Engine evaluation');
   assert.equal(reconnectHostTimers[2].delay, 1000,
     'an Engine-input error after a successful GET does not inherit network backoff');
-  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, 1000);
+  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, null,
+    'a successful read leaves no retry delay, even though normal polling continues');
   assert.equal(reconnectHost.getStatus().productionSubmissionEnabled, false);
   assert.equal(reconnectHost.getStatus().activationAuthorized, false);
   assert.equal(reconnectHost.stop(), true);
