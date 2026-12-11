@@ -671,6 +671,34 @@ async function main() {
     viewerClass + ' remains on the same-origin GET-only shadow path');
   }
 
+  // R188's strict-zero Judgment Bash/Oath rule is solo/1v1 only.
+  // R190 adds 5v5 Oath starts at 25, 50, 75 and 100 only (no zero pair).
+  // With the actual 5v5 roster and explicit Oath=0 payload, the browser path
+  // must not reuse the solo exception to create a Judgment Bash candidate.
+  const fiveVFiveZeroMeterJudgmentBash = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    teamMode: true,
+    viewerClass: 'Paladin',
+    advancedResourceName: 'Oath',
+    currentResource: 0,
+    skillRows: [{
+      id: 'live-judgment-bash',
+      name: 'Judgment Bash',
+      target: 'enemy',
+      cost: 5,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }],
+    expectedStatus: 'candidate_family_blocked',
+    expectedErrorCode: 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS'
+  });
+  assert.ok(fiveVFiveZeroMeterJudgmentBash.engineActorClasses.includes('Paladin'));
+  assert.equal(fiveVFiveZeroMeterJudgmentBash.engineModes.includes('team'), true);
+
   // A valid Power Slash sibling must not hide an unresolved Heal family.
   // R189 does not supply Heal's required same-decision pre-Poison multiplier;
   // the browser path must reject the whole incomplete set rather than select
