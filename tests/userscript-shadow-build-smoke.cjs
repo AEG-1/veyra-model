@@ -139,6 +139,92 @@ class Element {
   click() { if (!this.disabled) this.listeners.click?.(); }
 }
 
+function testBootstrapFailureVisibility() {
+  const entrySource = fs.readFileSync(path.join(root, 'src/userscript/entry.js'), 'utf8');
+
+  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount }) {
+    const body = new Element('body');
+    const doc = { body, createElement: tag => new Element(tag) };
+    let requests = 0;
+    let stopCalls = 0;
+    const context = vm.createContext({
+      document: doc,
+      location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+      URL,
+      URLSearchParams,
+      fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
+    });
+    context.VEYRA_DECISION_KERNEL_R508 = kernel;
+    context.__VEYRA_BROWSER_SHADOW_HOST_R508 = expectedCode === 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
+      ? null : {
+        createVeyraBrowserShadowHost: hostFactory || (() => ({ stop() { stopCalls += 1; } }))
+      };
+    context.__VEYRA_STATUS_PANEL_R508 = expectedCode === 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE'
+      ? null : {
+        mountVeyraStatusPanel: panelMount || (() => ({ refresh() {}, destroy() {} }))
+      };
+
+    vm.runInContext(entrySource, context, { timeout: 5000 });
+    assert.equal(body.children.length, 1, 'a failed userscript bootstrap keeps one visible fallback');
+    const mountRoot = body.children[0];
+    assert.equal(mountRoot.attrs['data-veyra-bootstrap-status'], expectedCode);
+    const status = mountRoot.children[0];
+    assert.equal(status.attrs.role, 'alert');
+    assert.equal(status.attrs['aria-label'], 'VEYRA initialization status');
+    assert.equal(status.children[0].textContent, 'VEYRA could not initialize');
+    assert.equal(status.children[2].textContent, expectedCode);
+    const visibleText = status.children.map(child => child.textContent).join(' ');
+    assert.match(visibleText, /No game action was taken/);
+    assert.equal(visibleText.includes('PRIVATE_ACCOUNT_VALUE'), false,
+      'bootstrap diagnostics never expose raw initialization exceptions or account values');
+
+    const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+    assert.ok(installed, 'a fallback exposes a minimal status/teardown handle');
+    assert.equal(installed.getStatus().status, 'bootstrap_error');
+    assert.equal(installed.getStatus().bootstrapErrorCode, expectedCode);
+    assert.equal(installed.getStatus().productionSubmissionEnabled, false);
+    assert.equal(installed.getStatus().activationAuthorized, false);
+    assert.equal(installed.getStatus().requestSent, false);
+    assert.equal(installed.refresh(), false);
+    assert.equal(requests, 0, 'bootstrap failure cannot initiate network activity');
+
+    vm.runInContext(entrySource, context, { timeout: 5000 });
+    assert.equal(body.children.length, 1, 'a repeated injection cannot duplicate the fallback');
+    assert.equal(installed.destroy(), true);
+    assert.equal(body.children.length, 0, 'fallback teardown removes its static status surface');
+    assert.equal(installed.destroy(), false, 'fallback teardown is idempotent');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+      'fallback teardown releases the duplicate-install guard');
+    return { stopCalls };
+  }
+
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE',
+    kernel: null
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE',
+    hostFactory: null
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE',
+    panelMount: null
+  });
+  const hostFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_INITIALIZATION_FAILED',
+    hostFactory() { throw new Error('PRIVATE_ACCOUNT_VALUE initialization failure'); }
+  });
+  assert.equal(hostFailure.stopCalls, 0,
+    'a host that throws before returning cannot be stopped as though it had started');
+
+  const panelFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_INITIALIZATION_FAILED',
+    panelMount() { throw new Error('PRIVATE_ACCOUNT_VALUE panel failure'); }
+  });
+  assert.equal(panelFailure.stopCalls, 1,
+    'a host created before panel failure is stopped before the fallback is shown');
+}
+
 function makeBattlePayload({
   meUserId = 'another-account',
   turnUserId = meUserId,
@@ -392,11 +478,6 @@ async function runScenario({
     assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
       .includes(observedStatus.lastError?.code),
       'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
-  } else if (expectedStatus === 'candidate_family_blocked') {
-    assert.equal(observedStatus.lastResult, null,
-      'an incomplete supported-scope set never produces a decision');
-    assert.equal(observedStatus.lastError?.code, expectedErrorCode,
-      'the incomplete-set failure is the explicitly expected fixed diagnostic');
   } else if (expectedStatus === 'actor_identity_blocked') {
     assert.equal(observedStatus.lastResult, null,
       'an unbound current-turn roster actor never reaches decision evaluation');
@@ -404,6 +485,11 @@ async function runScenario({
       'a mismatched or missing roster actor identity yields the fixed mapping diagnostic');
     assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
       'the actor identity failure exposes no account ID, roster data or raw error detail');
+  } else if (expectedStatus === 'candidate_family_blocked') {
+    assert.equal(observedStatus.lastResult, null,
+      'an incomplete supported-scope set never produces a decision');
+    assert.equal(observedStatus.lastError?.code, expectedErrorCode,
+      'the incomplete-set failure is the explicitly expected fixed diagnostic');
   } else {
     assert.equal(observedStatus.lastError, null,
       'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
@@ -503,46 +589,33 @@ async function runScenario({
 }
 
 async function main() {
-  // The current-client receipt records numeric user IDs in me, turn and team
-  // rows. A numeric pin must still bind through the same-response turn actor.
+  testBootstrapFailureVisibility();
+
+  // The accepted receipt records numeric IDs in me, turn and team rows.
   const numericTurnRosterIdentity = await runScenario({
-    meUserId: 4401,
-    turnUserId: 4401,
-    turnSide: 'ally',
-    pinAccountId: '4401',
-    pinSide: 'ally',
-    expectedStatus: 'shadow_only'
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only'
   });
   assert.deepEqual(numericTurnRosterIdentity.enginePageUserIdTypes, ['number'],
-    'the explicit decimal account pin is passed to R244 as the observed numeric identity');
+    'the explicit decimal account pin reaches the canonical builder as a number');
 
-  // A current turn key resolving to a roster member with a different user_id
-  // must stop before canonical Engine input construction and candidate generation.
   const mismatchedTurnRosterIdentity = await runScenario({
-    meUserId: 4401,
-    turnUserId: 4401,
-    turnRosterUserId: 4402,
-    turnSide: 'ally',
-    pinAccountId: '4401',
-    pinSide: 'ally',
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4402, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally',
     expectedStatus: 'actor_identity_blocked',
     expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
   });
   assert.equal(mismatchedTurnRosterIdentity.engineModes.length, 0,
-    'a conflicting team-row identity is rejected before the R244 Engine input builder');
+    'a conflicting roster identity blocks canonical Engine input construction');
 
   const missingTurnRosterIdentity = await runScenario({
-    meUserId: 4401,
-    turnUserId: 4401,
-    turnRosterUserId: null,
-    turnSide: 'ally',
-    pinAccountId: '4401',
-    pinSide: 'ally',
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: null, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally',
     expectedStatus: 'actor_identity_blocked',
     expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
   });
   assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
-    'an absent team-row identity is rejected before the R244 Engine input builder');
+    'a missing roster identity blocks canonical Engine input construction');
 
   // R244 preserves an explicitly present native token maximum and derives
   // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
