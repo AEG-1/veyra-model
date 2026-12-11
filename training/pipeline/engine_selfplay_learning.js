@@ -149,6 +149,7 @@ function solveLinear(A,b) {
   return m.map(r=>r[n]);
 }
 function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continuationPolicyId,continuationPolicyConfigSha256,candidateSetMode='complete_catalog_only'}) {
+  const trainerOptions = Object.freeze(validateActionValueTrainerOptions({ lambda }));
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(candidateSetMode)) fail('candidateSetMode must be complete_catalog_only or known_subset_diagnostic');
   if(!Array.isArray(rows)||!rows.length) fail('rows are required');
   if(!Array.isArray(featureNames)||!featureNames.length||new Set(featureNames).size!==featureNames.length) fail('featureNames must be unique and nonempty');
@@ -178,7 +179,7 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   for(const row of rows){validateActionState(row,featureNames,candidateSetMode);for(const a of row.actions){X.push([1,...finiteVector(a.features,featureNames,'features')]);Y.push(a.meanUtility);}}
   const n=featureNames.length+1, A=Array.from({length:n},()=>Array(n).fill(0)), b=Array(n).fill(0);
   for(let i=0;i<X.length;i++)for(let j=0;j<n;j++){b[j]+=X[i][j]*Y[i];for(let k=0;k<n;k++)A[j][k]+=X[i][j]*X[i][k];}
-  for(let j=1;j<n;j++)A[j][j]+=lambda;
+  for(let j=1;j<n;j++)A[j][j]+=trainerOptions.lambda;
   const coefficients=solveLinear(A,b);
   // Optimize the action ordering directly as well as fitting terminal utility.
   // Pairwise preferences are formed only within a single root state, so the
@@ -211,13 +212,24 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   const globalOptimalActionLabels = incompleteCandidateSetRowCount === 0;
   const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only' && globalOptimalActionLabels;
   const modelCore={policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames,coefficients,rankingCoefficients,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
-    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible};
+    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
+    trainerOptions};
   return Object.freeze({kind:'engine_action_value',version:6,policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames:[...featureNames],coefficients,rankingCoefficients,
     rankingObjective:'within_state_pairwise_logistic',trainingPairComparisonCount:comparisons.length,
     trainingStateCount:rows.length,trainingActionCount:X.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
     candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
-    modelSha256:digest(modelCore)});
+    trainerOptions,modelSha256:digest(modelCore)});
 }
+function validateActionValueTrainerOptions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).join('|') !== 'lambda'
+      || !Number.isFinite(value.lambda) || value.lambda < 0) {
+    fail('Action-value trainer options must contain exactly one nonnegative finite lambda',
+      'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID');
+  }
+  return { lambda: value.lambda };
+}
+
 function validateActionValueModel(model) {
   if(model?.kind!=='engine_action_value'||model.version!==6)fail('unsupported or invalid action-value model; retraining is required under candidate-set-aware version 6');
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
@@ -243,12 +255,15 @@ function validateActionValueModel(model) {
       ||model.coefficients.some(value=>!Number.isFinite(value)))fail('action-value utility coefficients are invalid');
   if(!Array.isArray(model.rankingCoefficients)||model.rankingCoefficients.length!==model.featureNames.length
       ||model.rankingCoefficients.some(value=>!Number.isFinite(value)))fail('action-value ranking coefficients are invalid');
+  const trainerOptions = Object.prototype.hasOwnProperty.call(model, 'trainerOptions')
+    ? validateActionValueTrainerOptions(model.trainerOptions) : null;
   const core={policyVersion:model.policyVersion,continuationPolicyId:model.continuationPolicyId,
     continuationPolicyConfigSha256:model.continuationPolicyConfigSha256,simulatorVersion:model.simulatorVersion,featureNames:model.featureNames,
     coefficients:model.coefficients,rankingCoefficients:model.rankingCoefficients,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
     candidateSetMode:model.candidateSetMode,candidateSetScopeCounts:model.candidateSetScopeCounts,incompleteCandidateSetRowCount:model.incompleteCandidateSetRowCount,
-    globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible};
+    globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible,
+    ...(trainerOptions ? { trainerOptions } : {})};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('action-value model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
 }
