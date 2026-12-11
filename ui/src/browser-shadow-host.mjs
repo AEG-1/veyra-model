@@ -570,7 +570,8 @@ export function createVeyraBrowserShadowHost({
         const scheduledDelayMs = stateReadReconnectAttempts > 0
           ? Math.min(STATE_READ_RETRY_MAX_DELAY_MS, baseDelayMs * (2 ** retryExponent))
           : baseDelayMs;
-        stateReadNextRetryDelayMs = scheduledDelayMs;
+        stateReadNextRetryDelayMs = stateReadReconnectAttempts > 0
+          ? scheduledDelayMs : null;
         return setTimeoutImpl(() => {
           stateReadNextRetryDelayMs = null;
           callback();
