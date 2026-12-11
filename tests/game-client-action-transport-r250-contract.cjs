@@ -2020,7 +2020,7 @@ async function main() {
     providerId: 'r385-test-provider',
     providerConfigSha256: 'b'.repeat(64)
   };
-  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash') {
+  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash', contextOverrides = {}) {
     const payload = battlePayload();
     payload.me.skills = [{
       id: 'r385-skill-0',
@@ -2095,7 +2095,7 @@ async function main() {
       gameClientActorUserId: 'u-1',
       gameClientPageUserId: 'u-1',
       gameClientIsSoloBattle: true,
-      mode: bridged.context.mode,
+      mode: contextOverrides.mode ?? bridged.context.mode,
       runtimeDecisionBinding: { ...r385DecisionBinding },
       runtimeProviderCallbackBinding: {
         ...r385DecisionBinding,
@@ -2132,6 +2132,40 @@ async function main() {
   });
   assert.equal(explicitNoResource.gates.resourceReadiness.status, 'not_applicable',
     'only the explicit zero-cost / false-full pair is not_applicable');
+
+  const contradictoryDescriptorHintsCannotBlock = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0,
+    available: false,
+    allowed_modes: ['5v5'],
+    cooldown_remaining: 12,
+    charges_remaining: 0
+  }, {}, 'Judgment Bash', { mode: 'solo' });
+  assert.equal(contradictoryDescriptorHintsCannotBlock.status, 'available',
+    'client descriptor availability, allowed-mode, cooldown, and charge hints do not override canonical R385 gates');
+  assert.equal(contradictoryDescriptorHintsCannotBlock.gates.resourceReadiness.status, 'not_applicable');
+  assert.equal(contradictoryDescriptorHintsCannotBlock.gates.cooldown.status, 'not_applicable',
+    'descriptor cooldown_remaining is observational until a canonical active-skill cooldown rule exists');
+  assert.equal(contradictoryDescriptorHintsCannotBlock.gates.charges.status, 'not_applicable',
+    'descriptor charges_remaining is observational until a canonical per-skill charge rule exists');
+  assert.equal(contradictoryDescriptorHintsCannotBlock.gates.modeRestrictions.status, 'satisfied',
+    'Judgment Bash solo scope derives from decision mode and exact 1v1 roster, not descriptor allowed_modes');
+  assert.equal(contradictoryDescriptorHintsCannotBlock.gates.skillSpecificRestrictions.status, 'not_applicable');
+
+  const descriptorAvailableCannotBypassResource = assessR385Resource({
+    resource_cost: 5,
+    requires_full_resource: 0,
+    available: true,
+    allowed_modes: ['solo'],
+    cooldown_remaining: 0,
+    charges_remaining: 9
+  }, { resource: 0, resourceMax: 100 });
+  assert.equal(descriptorAvailableCannotBypassResource.status, 'unavailable',
+    'client descriptor available=true cannot bypass the canonical same-decision resource requirement');
+  assert.equal(descriptorAvailableCannotBypassResource.gates.resourceReadiness.status, 'blocked');
+  assert.equal(descriptorAvailableCannotBypassResource.gates.cooldown.status, 'not_applicable');
+  assert.equal(descriptorAvailableCannotBypassResource.gates.charges.status, 'not_applicable');
+
 
   const insufficientCost = assessR385Resource({
     resource_cost: 5,
