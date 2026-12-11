@@ -59,9 +59,10 @@ function sourceMarkersAppearInOrder(source, markers) {
   return true;
 }
 
-function auditSources({ trainingRunner, learningModule }) {
+function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
   const cell = section(trainingRunner, 'function runPreparedCell(api, cell, options) {', 'function parseArgs(argv) {', 'Stage 1 cell runner');
   const run = section(trainingRunner, 'async function runTrainingRun(', 'function LearningDigest(', 'Stage 1 runner');
+  const lock = section(trainingRunner, 'function createTrainingRunLock(', 'async function validateTrainingRunLock(', 'Stage D Gate 0 lock');
   const prepare = section(trainingRunner, 'async function prepareTrainingRunInputs(', 'function prepareTrainingRunInputsForIntegrationTest(', 'production Stage 1 input preparation');
   const candidateCoverageGateBeforeRootPreparation =
     sourceMarkersAppearInOrder(run, [
@@ -93,8 +94,17 @@ function auditSources({ trainingRunner, learningModule }) {
   const actionModelCore = section(action, 'const modelCore=', "return Object.freeze({kind:'engine_action_value'", 'action model core');
   const wprModelCore = section(wpr, 'const modelCore=', "return {kind:'engine_self_play_wpr'", 'WPR model core');
   const actionDiagnostic = cell.includes("candidateSetMode: 'known_subset_diagnostic'");
-  const actionPromotion = /createActionValueSelector\(|createResearchCandidateRuntime\(|runEngineLearningPipeline\(/.test(cell);
+  const candidateWprCompositionImplemented = cell.includes('Stack.CandidateWpr.runCandidateWprResearch274(')
+    && candidateWprModule.includes('R273.createTrainedPolicyRuntime({')
+    && candidateWprModule.includes('candidateRuntimeArtifacts')
+    && candidateWprModule.includes('rollouts: candidateRollouts')
+    && candidateWprModule.includes('...wprTrainerOptions')
+    && candidateWprModule.includes('wprByPolicy: { [candidateKey]: { model: wprModel } }');
+  const actionPromotion = candidateWprCompositionImplemented;
   const wprIdentityBound = ['policyId: first.policyId', 'policyVersion: first.policyVersion', 'policyConfigSha256: first.policyConfigSha256'].every(x => cell.includes(x));
+  const candidateWprBudgetAccessBound = run.includes('candidateWprBudget: trainingLock.budgets.candidateWpr ?? null')
+    && run.includes('wprTrainerOptions: trainingLock.budgets.wprFit');
+  const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
   const review = {
@@ -105,7 +115,8 @@ function auditSources({ trainingRunner, learningModule }) {
     ['ONE_ACTION_MODEL_FIT_PER_CELL', actionFits < 2],
     ['ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY', actionDiagnostic],
     ['NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', !actionPromotion],
-    ['WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE', wprIdentityBound],
+    ['CANDIDATE_WPR_ADDITIONAL_BUDGET_NOT_FROZEN',
+      !candidateWprCompositionImplemented || !candidateWprBudgetAccessBound || !candidateWprBudgetFrozen],
     ['ACTION_TRAINER_OPTIONS_NOT_PERSISTED', !review.actionValueLambdaPersisted],
     ['WPR_TRAINER_OPTIONS_NOT_PERSISTED', !review.wprTrainerOptionsPersisted]
   ].filter(([, blocked]) => blocked).map(([code]) => code);
@@ -122,10 +133,18 @@ function auditSources({ trainingRunner, learningModule }) {
     actionValueFitCallsPerCell: actionFits,
     wprFitCallSitesInsidePolicyLoop: wprFits,
     actionModelPromotedToPolicyInStage1CellRunner: actionPromotion,
+    candidatePolicyWprPairImplemented: candidateWprCompositionImplemented,
+    candidateWprBudgetAccessBound,
+    candidateWprBudgetPresentInGate0Lock: candidateWprBudgetFrozen,
+    candidateWprBudgetPath: 'budgets.candidateWpr',
+    candidateWprBudgetFormulaBound: candidateWprModule.includes('2 * budget.maxPairs * budget.maxPlies')
+      && candidateWprModule.includes('2 * expectedRowsPerPolicy'),
+    candidateWprTrainingOnlyMetricsBound: candidateWprModule.includes("status: 'NOT_RUN_TRAINING_ONLY'")
+      && candidateWprModule.includes('no held-out evaluator was run on the same roots'),
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     trainerOptionsPersisted: review,
     blockers,
-    nextRequiredChange: 'Produce at least two comparable same-cell R369 candidate-policy bundles on authorized training roots, each using a complete legal-action catalog and an exact policy-bound WPR artifact; resolve action-model promotion, candidate coverage and baseline-bound WPR comparability before freezing the shortlist.'
+    nextRequiredChange: 'The single diagnostic candidate/candidate-keyed WPR composition now exists in source, but the separate candidateWpr per-cell budget is not in the approved Gate 0 lock. Keep it NOT_RUN until a reviewed Gate 0 amendment freezes the exact pair/match/rollout ceilings; one-fit-per-cell, known-subset candidate coverage, no comparable shortlist and no accepted #489 receipt remain.'
   };
 }
 function auditRepository(repoRoot = ROOT) {
@@ -136,7 +155,8 @@ function auditRepository(repoRoot = ROOT) {
   };
   return auditSources({
     trainingRunner: read('scripts/plan07_stage_d_training_run.js'),
-    learningModule: read('training/pipeline/engine_selfplay_learning.js')
+    learningModule: read('training/pipeline/engine_selfplay_learning.js'),
+    candidateWprModule: read('training/pipeline/engine_stage1_candidate_wpr_research274.js')
   });
 }
 function main() {

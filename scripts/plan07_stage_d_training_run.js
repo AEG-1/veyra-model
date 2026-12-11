@@ -30,12 +30,13 @@ function trainingModules() {
   const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population_r419.js'));
   const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner_research273.js'));
+  const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr_research274.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
   const R550 = require(path.join(ROOT, 'scripts/plan07_candidate_coverage_bridge_r550.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
 
@@ -2003,6 +2004,42 @@ function runPreparedCell(api, cell, options) {
   } else {
     actionOracle.blocker = { code: 'ACTION_VALUE_REQUIRES_FIVE_INDEPENDENT_TRAINING_ROOTS', disposition: 'not_run' };
   }
+
+  // A second candidate-vs-baseline tournament is additional compute beyond the
+  // frozen baseline self-play cap. The current Gate 0 draft intentionally has
+  // no budgets.candidateWpr field, so this path must remain NOT_RUN with zero
+  // extra pairs until that exact budget is reviewed and frozen.
+  let candidateWpr;
+  if (!actionModel) {
+    candidateWpr = {
+      disposition: 'NOT_RUN',
+      blocker: { code: 'STAGE_D_CANDIDATE_WPR_ACTION_MODEL_NOT_AVAILABLE' },
+      metrics: { status: 'NOT_RUN_TRAINING_ONLY' }
+    };
+  } else {
+    candidateWpr = Stack.CandidateWpr.runCandidateWprResearch274({
+      RootSource: Stack.RootSource,
+      Learning,
+      R273: SelfPlay,
+      actionValueModel: actionModel,
+      continuationPolicy: cell.policies.policyA,
+      baselinePolicy: cell.policies.policyB,
+      actionFeatureProvider: (observation, candidate) =>
+        buildActionFeatures(observation, candidate, cell.matchMode, featureNames, options.skillNames),
+      actionFeatureNames: featureNames,
+      rolloutFeatureProvider: featureProvider.provider,
+      rolloutFeatureProviderIdentity: featureIdentity,
+      rolloutFeatureProviderIdentitySha256: Learning.digest(featureIdentity),
+      rolloutFeatureNames: featureProvider.featureNames,
+      wprTrainerOptions: options.wprTrainerOptions,
+      scenarios: cell.scenarios,
+      legalActionsProvider: cell.legalActionsProvider,
+      legalActionProviderId: cell.offlineProvider.providerId,
+      legalActionProviderConfigHash: cell.offlineProvider.providerConfigSha256,
+      candidateWprBudget: options.candidateWprBudget ?? null,
+      runTournament: SelfPlay.runSelfPlayTournament
+    });
+  }
   const pairResults = tournament.pairs.map(row => ({
     pair: row.pair,
     results: row.results,
@@ -2056,6 +2093,7 @@ function runPreparedCell(api, cell, options) {
       model: actionModel,
       rows: actionRows
     },
+    candidateWpr,
     actionFeatureProvider: {
       schema: ACTION_FEATURE_SCHEMA,
       featureNames: options.actionFeatureNames.slice(),
@@ -2108,7 +2146,12 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     maxPairs: trainingLock.budgets.selfPlay.maxPairs,
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
-    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates
+    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
+    // The current Gate 0 lock deliberately omits this additional tournament
+    // budget. The helper reports NOT_RUN and never schedules extra pairs until
+    // a separately reviewed/frozen candidateWpr tuple exists.
+    candidateWprBudget: trainingLock.budgets.candidateWpr ?? null,
+    wprTrainerOptions: trainingLock.budgets.wprFit
   };
   const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage);
   const coverageByCell = new Map(candidateCoverage.cells.map(cell => [cell.cellKey, cell]));
