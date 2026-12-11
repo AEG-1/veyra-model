@@ -338,8 +338,7 @@ function runCandidateWprResearch274({
         'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
     }
     const scenarioId = String(scenario.scenarioId);
-    if (completedScenarioIds.has(scenarioId)
-        || String(scenario.initialStateCluster) !== String(scenario.initialStateCluster)) {
+    if (completedScenarioIds.has(scenarioId)) {
       fail('candidate WPR tournament completed a duplicate or mismatched source-root pair',
         'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
     }
