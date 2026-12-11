@@ -3014,7 +3014,7 @@ async function main() {
     let bodyReadStarted = false;
     const bodyTransport = R245.createGameClientActionTransportResearch245({
       fetchImpl(url, options) {
-        assert.match(url, /pvp_battle_state\\.php/);
+        assert.match(url, /pvp_battle_state\.php/);
         assert.equal(options.method, 'GET');
         bodyRequestSignal = options.signal;
         return {
