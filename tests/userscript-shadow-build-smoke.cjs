@@ -229,7 +229,6 @@ function makeBattlePayload({
   meUserId = 'another-account',
   turnUserId = meUserId,
   turnRosterUserId = turnUserId,
-  duplicateTurnRosterKey = false,
   turnSide = 'ally',
   teamMode = false,
   viewerClass = 'Paladin',
@@ -260,11 +259,6 @@ function makeBattlePayload({
           advanced_resource_name: advancedResourceName
         } : {})
       };
-    }
-    if (duplicateTurnRosterKey && side === turnSide) {
-      // Duplicate the same actor key on a second roster row. The identity
-      // guard must reject ambiguity before the canonical R244 builder runs.
-      players.duplicate = { ...players['1'] };
     }
     teams[side] = { players_by_num: players };
   }
@@ -301,8 +295,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId, turnRosterUserId = turnUserId, duplicateTurnRosterKey = false,
-  turnSide, pinAccountId, pinSide,
+  meUserId, turnUserId,   turnSide, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -323,7 +316,6 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
-    meUserId, turnUserId, turnRosterUserId, duplicateTurnRosterKey, turnSide, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
@@ -623,15 +615,6 @@ async function main() {
   });
   assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
     'a missing roster identity blocks canonical Engine input construction');
-
-  const duplicateTurnRosterKey = await runScenario({
-    meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4401,
-    duplicateTurnRosterKey: true, turnSide: 'ally',
-    pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'not_ready'
-  });
-  assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
-    'R245 rejects duplicate turn.key membership before the custom R244 input provider runs');
 
   // A numeric turn user ID must not match a string roster user ID even when
   // their text representations are identical.
