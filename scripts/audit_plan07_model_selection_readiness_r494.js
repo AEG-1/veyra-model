@@ -97,7 +97,7 @@ function auditSources({ trainingRunner, learningModule }) {
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     trainerOptionsPersisted: review,
     blockers,
-    nextRequiredChange: 'Produce at least two comparable same-cell R369 candidate-policy bundles on authorized training roots, each using a complete legal-action catalog and an exact policy-bound WPR artifact; persist trainer options, providers and evaluator identities before freezing the shortlist.'
+    nextRequiredChange: 'Produce at least two comparable same-cell R369 candidate-policy bundles on authorized training roots, each using a complete legal-action catalog and an exact policy-bound WPR artifact; persist the remaining action-value regularization setting, providers and evaluator identities before freezing the shortlist.'
   };
 }
 function auditRepository(repoRoot = ROOT) {
