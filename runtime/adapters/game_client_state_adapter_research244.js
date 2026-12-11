@@ -104,10 +104,43 @@ function asClientNumber(value, fallback, path, integer = false) {
   return { value: parsed, fallbackApplied: usedFallback };
 }
 
-function captureGameClientCostFieldEvidenceResearch244(source, field) {
+function readOwnSkillDataFieldResearch244(source, field) {
   objectAt(source, 'skill descriptor');
-  const present = Object.prototype.hasOwnProperty.call(source, field);
-  const rawValue = present ? source[field] : undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  if (!descriptor) {
+    if (field in source) {
+      fail('GAME_CLIENT_SKILL_FIELD_INVALID',
+        `me.skills[].${field} must not be inherited`, {
+          path: `me.skills[].${field}`,
+          present: false,
+          valueType: 'inherited'
+        });
+    }
+    return { field, present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_SKILL_FIELD_INVALID',
+      `me.skills[].${field} must be an own data property`, {
+        path: `me.skills[].${field}`,
+        present: true,
+        valueType: 'accessor'
+      });
+  }
+  return { field, present: true, value: descriptor.value };
+}
+
+function captureGameClientCostFieldEvidenceResearch244(source, field, fieldState = null) {
+  const observed = fieldState || readOwnSkillDataFieldResearch244(source, field);
+  if (observed.field !== field || typeof observed.present !== 'boolean') {
+    fail('GAME_CLIENT_SKILL_COST_EVIDENCE_INVALID',
+      'cost evidence must use the captured own-data field state', {
+        path: `me.skills[].${field}`,
+        present: false,
+        valueType: 'invalid_field_state'
+      });
+  }
+  const present = observed.present;
+  const rawValue = observed.value;
   const rawType = !present ? 'absent'
     : rawValue === null ? 'null'
       : Array.isArray(rawValue) ? 'array' : typeof rawValue;
@@ -287,14 +320,21 @@ function normalizeSkill(skill, index) {
     }
     targetType = rawTarget;
   }
-  const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
-  const resourceCost = asClientNumber(skill.resource_cost, 0, `me.skills[${index}].resource_cost`);
+  // Capture each own-data field once, then use that same observation for
+  // normalization, provenance and presence. An inherited property or accessor
+  // is malformed; it must never influence a cost or readiness-like hint.
+  const tokenCostField = readOwnSkillDataFieldResearch244(skill, 'cost');
+  const resourceCostField = readOwnSkillDataFieldResearch244(skill, 'resource_cost');
+  const requiresFullResourceField = readOwnSkillDataFieldResearch244(skill, 'requires_full_resource');
+  const advancedSkillIdField = readOwnSkillDataFieldResearch244(skill, 'advanced_skill_id');
+  const tokenCost = asClientNumber(tokenCostField.value, 0, `me.skills[${index}].cost`, true);
+  const resourceCost = asClientNumber(resourceCostField.value, 0, `me.skills[${index}].resource_cost`);
   const costEvidence = {
-    tokenCost: captureGameClientCostFieldEvidenceResearch244(skill, 'cost'),
-    resourceCost: captureGameClientCostFieldEvidenceResearch244(skill, 'resource_cost')
+    tokenCost: captureGameClientCostFieldEvidenceResearch244(skill, 'cost', tokenCostField),
+    resourceCost: captureGameClientCostFieldEvidenceResearch244(skill, 'resource_cost', resourceCostField)
   };
-  const requiresFullResource = Number(skill.requires_full_resource || 0) > 0;
-  const advancedSkillId = Number(skill.advanced_skill_id || 0);
+  const requiresFullResource = Number(requiresFullResourceField.value || 0) > 0;
+  const advancedSkillId = Number(advancedSkillIdField.value || 0);
   const advanced = id.startsWith('adv:') || advancedSkillId > 0;
   const panel = targetType === 'enemy' || targetType === 'self' ? 'skillsGrid'
     : targetType === 'ally_alive' ? 'healGrid'
@@ -322,10 +362,10 @@ function normalizeSkill(skill, index) {
       id: Object.prototype.hasOwnProperty.call(skill, 'id'),
       name: Object.prototype.hasOwnProperty.call(skill, 'name'),
       target: Object.prototype.hasOwnProperty.call(skill, 'target'),
-      cost: Object.prototype.hasOwnProperty.call(skill, 'cost'),
-      resource_cost: Object.prototype.hasOwnProperty.call(skill, 'resource_cost'),
-      requires_full_resource: Object.prototype.hasOwnProperty.call(skill, 'requires_full_resource'),
-      advanced_skill_id: Object.prototype.hasOwnProperty.call(skill, 'advanced_skill_id')
+      cost: tokenCostField.present,
+      resource_cost: resourceCostField.present,
+      requires_full_resource: requiresFullResourceField.present,
+      advanced_skill_id: advancedSkillIdField.present
     }
   };
 }
