@@ -11,19 +11,20 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
-assert.ok(agentInstructions.includes('`PLAN.md` is the sole authority'));
-assert.ok(agentInstructions.includes('[Issue #492]') && agentInstructions.includes('single live dispatch queue'));
-assert.ok(agentInstructions.includes('`work/STATUS.md` is a milestone snapshot, not another queue'));
-assert.ok(agentInstructions.includes('Do not create a parallel dispatch queue'));
-assert.ok(agentInstructions.includes('If #492 itself ever needs replacement, migrate its contents and links as one coordinated change'));
-assert.ok(agentInstructions.includes('one canonical live queue'));
-assert.ok(agentInstructions.includes('When an active work issue reaches 100 comments'));
-assert.ok(agentInstructions.includes('Treat 100 comments as a review trigger, not an issue-creation quota'));
-assert.ok(agentInstructions.includes('issues/new?template=work-package-continuation.md'));
-assert.ok(fs.existsSync(path.join(repositoryRoot, '.github/ISSUE_TEMPLATE/work-package-continuation.md')));
-assert.ok(agentInstructions.includes('Never close an issue whose ID/state is consumed by a workflow'));
-assert.ok(agentInstructions.includes('NOT_DISPATCHED_TOOL_UNAVAILABLE'));
-assert.ok(agentInstructions.includes('A skipped job is not a pass'));
+// Assert the current AGENTS.md operating contract, not retired pre-freeze
+// wording. The locked Plan is the product contract; #492 is the only live queue.
+assert.ok(agentInstructions.includes('Read the **body only** of [issue #492]'));
+assert.ok(agentInstructions.includes('It is the sole live dispatch index.'));
+assert.ok(agentInstructions.includes('Choose an actionable, unowned item in #492.'));
+assert.ok(agentInstructions.includes('work/STATUS.md is a required compatibility pointer only; it is not a status source.'));
+assert.ok(agentInstructions.includes('#492 is the sole live queue.'));
+assert.ok(agentInstructions.includes('PLAN.md is the governing contract.'));
+assert.ok(agentInstructions.includes('One coherent deliverable has one canonical issue, one accountable owner and one feature PR.'));
+assert.ok(agentInstructions.includes('Use protected-branch PRs.'));
+assert.ok(agentInstructions.includes('A skipped check is not a pass.'));
+assert.ok(agentInstructions.includes('Generate registries, checksums and bundles with the maintained generator; never hand-edit generated output.'));
+assert.ok(agentInstructions.includes('The strict fail-closed boundary remains mandatory for live actions and irreversible/security-sensitive operations:'));
+assert.ok(agentInstructions.includes('Do not write a separate status report.'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 assert.ok(operatingPlan.includes('[Issue #492]') && operatingPlan.includes('#492 is the single dispatch point'));
