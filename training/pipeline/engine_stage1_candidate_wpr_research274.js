@@ -1,0 +1,425 @@
+'use strict';
+
+const CANDIDATE_WPR_BUDGET_FIELD = 'budgets.candidateWpr';
+const CANDIDATE_WPR_BUDGET_SCHEMA = 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1';
+const CANDIDATE_POLICY_CONFIG_SCHEMA = 'veyra.plan07.stage1_action_value_candidate_policy.r274.v1';
+
+function fail(message, code = 'STAGE_D_CANDIDATE_WPR_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function policyIdentity(policy, label) {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    fail(label + ' must be a policy descriptor', 'STAGE_D_CANDIDATE_WPR_POLICY_INVALID');
+  }
+  if (typeof policy.id !== 'string' || !policy.id.trim()
+      || typeof policy.version !== 'string' || !policy.version.trim()
+      || typeof policy.configSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(policy.configSha256)) {
+    fail(label + ' identity is incomplete', 'STAGE_D_CANDIDATE_WPR_POLICY_INVALID');
+  }
+  return {
+    id: policy.id,
+    version: policy.version,
+    configSha256: policy.configSha256
+  };
+}
+
+function validateCandidateWprBudget(budget, scenarioCount) {
+  if (budget == null) return null;
+  if (!budget || typeof budget !== 'object' || Array.isArray(budget)) {
+    fail('candidate WPR budget must be a Gate 0 lock object', 'STAGE_D_CANDIDATE_WPR_BUDGET_INVALID');
+  }
+  const expectedKeys = [
+    'maxMatches',
+    'maxPairs',
+    'maxPlies',
+    'maxRolloutRowsPerPolicy',
+    'maxRolloutRowsTotal',
+    'maxWprFits',
+    'wprTrainerOptionsRef'
+  ];
+  if (Object.keys(budget).sort().join('|') !== expectedKeys.slice().sort().join('|')) {
+    fail('candidate WPR budget must contain exactly the declared pair, plies, match, rollout and fit ceilings',
+      'STAGE_D_CANDIDATE_WPR_BUDGET_INVALID');
+  }
+  const integerFields = [
+    'maxPairs', 'maxPlies', 'maxMatches',
+    'maxRolloutRowsPerPolicy', 'maxRolloutRowsTotal', 'maxWprFits'
+  ];
+  for (const field of integerFields) {
+    if (!Number.isSafeInteger(budget[field]) || budget[field] <= 0) {
+      fail('candidate WPR budget ' + field + ' must be a positive safe integer',
+        'STAGE_D_CANDIDATE_WPR_BUDGET_INVALID');
+    }
+  }
+  const expectedMatches = 2 * budget.maxPairs;
+  const expectedRowsPerPolicy = 2 * budget.maxPairs * budget.maxPlies;
+  const expectedRowsTotal = 2 * expectedRowsPerPolicy;
+  if (!Number.isSafeInteger(expectedMatches) || !Number.isSafeInteger(expectedRowsPerPolicy)
+      || !Number.isSafeInteger(expectedRowsTotal)
+      || budget.maxMatches !== expectedMatches
+      || budget.maxRolloutRowsPerPolicy !== expectedRowsPerPolicy
+      || budget.maxRolloutRowsTotal !== expectedRowsTotal
+      || budget.maxWprFits !== 1
+      || budget.wprTrainerOptionsRef !== 'wprFit') {
+    fail('candidate WPR budget does not reconcile to two seat-swapped matches per pair, per-ply rollout ceilings and one existing wprFit',
+      'STAGE_D_CANDIDATE_WPR_BUDGET_INCONSISTENT');
+  }
+  if (budget.maxPairs > scenarioCount) {
+    fail('candidate WPR budget exceeds the number of distinct training source roots in this cell',
+      'STAGE_D_CANDIDATE_WPR_BUDGET_EXCEEDS_TRAINING_ROOTS');
+  }
+  return Object.freeze({
+    schema: CANDIDATE_WPR_BUDGET_SCHEMA,
+    maxPairs: budget.maxPairs,
+    maxPlies: budget.maxPlies,
+    maxMatches: budget.maxMatches,
+    maxRolloutRowsPerPolicy: budget.maxRolloutRowsPerPolicy,
+    maxRolloutRowsTotal: budget.maxRolloutRowsTotal,
+    maxWprFits: budget.maxWprFits,
+    wprTrainerOptionsRef: budget.wprTrainerOptionsRef
+  });
+}
+
+function createStage1CandidatePolicyDescriptor({
+  Learning,
+  actionValueModel,
+  continuationPolicy,
+  actionFeatureNames,
+  rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256
+} = {}) {
+  if (!Learning || typeof Learning.validateActionValueModel !== 'function'
+      || typeof Learning.validateRolloutFeatureProviderIdentity !== 'function'
+      || typeof Learning.digest !== 'function') {
+    fail('maintained R369 learning module is required', 'STAGE_D_CANDIDATE_WPR_DEPENDENCY_MISSING');
+  }
+  Learning.validateActionValueModel(actionValueModel);
+  const continuation = policyIdentity(continuationPolicy, 'action-value continuation policy');
+  if (actionValueModel.candidateSetMode !== 'known_subset_diagnostic'
+      || actionValueModel.candidateSetQualificationEligible !== false) {
+    fail('Stage 1 candidate composition is restricted to the non-qualifying known-subset diagnostic action model',
+      'STAGE_D_CANDIDATE_WPR_ACTION_MODEL_SCOPE_INVALID');
+  }
+  if (actionValueModel.policyVersion !== continuation.version
+      || actionValueModel.continuationPolicyId !== continuation.id
+      || actionValueModel.continuationPolicyConfigSha256 !== continuation.configSha256) {
+    fail('action-value model must remain bound to the exact declared continuation policy',
+      'STAGE_D_CANDIDATE_WPR_CONTINUATION_MISMATCH');
+  }
+  if (!Array.isArray(actionFeatureNames) || actionFeatureNames.length === 0
+      || actionFeatureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(actionFeatureNames).size !== actionFeatureNames.length
+      || Learning.digest(actionFeatureNames) !== Learning.digest(actionValueModel.featureNames)) {
+    fail('candidate action feature schema must exactly match the fitted action-value model',
+      'STAGE_D_CANDIDATE_WPR_ACTION_FEATURE_SCHEMA_MISMATCH');
+  }
+  const provider = Learning.validateRolloutFeatureProviderIdentity(
+    rolloutFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256,
+    'Stage 1 candidate WPR rollout feature provider'
+  );
+  const config = {
+    schema: CANDIDATE_POLICY_CONFIG_SCHEMA,
+    continuationPolicy: continuation,
+    actionValueModelSha256: actionValueModel.modelSha256,
+    actionFeatureNamesSha256: Learning.digest(actionFeatureNames),
+    rolloutFeatureProviderIdentity: provider.identity,
+    rolloutFeatureProviderIdentitySha256: provider.identitySha256,
+    selector: {
+      implementation: 'R273.createActionValueSelector',
+      tieBreak: 'first_structural_handle'
+    }
+  };
+  const configSha256 = Learning.digest(config);
+  return Object.freeze({
+    id: 'r274-stage1-action-value-' + configSha256.slice(0, 16),
+    version: 'r274-stage1-diagnostic-candidate-v1',
+    configSha256
+  });
+}
+
+function runCandidateWprResearch274({
+  Learning,
+  R273,
+  actionValueModel,
+  continuationPolicy,
+  baselinePolicy,
+  actionFeatureProvider,
+  actionFeatureNames,
+  rolloutFeatureProvider,
+  rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256,
+  rolloutFeatureNames,
+  wprTrainerOptions,
+  scenarios,
+  legalActionsProvider,
+  legalActionProviderId,
+  legalActionProviderConfigHash,
+  candidateWprBudget = null,
+  runTournament
+} = {}) {
+  if (candidateWprBudget == null) {
+    return Object.freeze({
+      disposition: 'NOT_RUN',
+      blocker: {
+        code: 'STAGE_D_CANDIDATE_WPR_BUDGET_NOT_LOCKED',
+        budgetPath: CANDIDATE_WPR_BUDGET_FIELD,
+        detail: 'the current Gate 0 draft contains no additional candidate-vs-baseline tournament budget'
+      },
+      metrics: {
+        status: 'NOT_RUN_TRAINING_ONLY',
+        reason: 'no candidate WPR tournament ran; no training rows were generated'
+      }
+    });
+  }
+  if (!R273 || typeof R273.createTrainedPolicyRuntime !== 'function'
+      || typeof R273.policyKey !== 'function') {
+    fail('maintained Research274/R273 policy runtime is required',
+      'STAGE_D_CANDIDATE_WPR_DEPENDENCY_MISSING');
+  }
+  if (typeof runTournament !== 'function') {
+    fail('the maintained R273 self-play tournament is required',
+      'STAGE_D_CANDIDATE_WPR_TOURNAMENT_MISSING');
+  }
+  if (!Array.isArray(scenarios) || scenarios.length === 0
+      || scenarios.some(row => row?.splitPartition !== 'training'
+        || typeof row.initialStateCluster !== 'string' || !row.initialStateCluster)) {
+    fail('candidate WPR tournament must use only identified training-partition scenarios',
+      'STAGE_D_CANDIDATE_WPR_TRAINING_SCOPE_INVALID');
+  }
+  const rootClusters = scenarios.map(row => row.initialStateCluster);
+  if (new Set(rootClusters).size !== rootClusters.length) {
+    fail('candidate WPR tournament cannot repeat or alias training source-root clusters',
+      'STAGE_D_CANDIDATE_WPR_ROOT_REUSE');
+  }
+  const budget = validateCandidateWprBudget(candidateWprBudget, scenarios.length);
+  if (!budget) {
+    return Object.freeze({
+      disposition: 'NOT_RUN',
+      blocker: { code: 'STAGE_D_CANDIDATE_WPR_BUDGET_NOT_LOCKED', budgetPath: CANDIDATE_WPR_BUDGET_FIELD },
+      metrics: { status: 'NOT_RUN_TRAINING_ONLY' }
+    });
+  }
+  const trainerKeys = ['epochs', 'lambda', 'learningRate'];
+  if (!wprTrainerOptions || typeof wprTrainerOptions !== 'object' || Array.isArray(wprTrainerOptions)
+      || Object.keys(wprTrainerOptions).sort().join('|') !== trainerKeys.join('|')
+      || !Number.isSafeInteger(wprTrainerOptions.epochs) || wprTrainerOptions.epochs <= 0
+      || !Number.isFinite(wprTrainerOptions.learningRate) || wprTrainerOptions.learningRate <= 0
+      || !Number.isFinite(wprTrainerOptions.lambda) || wprTrainerOptions.lambda < 0) {
+    fail('candidate WPR must reuse the exact Gate 0 budgets.wprFit trainer tuple',
+      'STAGE_D_CANDIDATE_WPR_TRAINER_OPTIONS_INVALID');
+  }
+  if (!Array.isArray(rolloutFeatureNames) || rolloutFeatureNames.length === 0
+      || rolloutFeatureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(rolloutFeatureNames).size !== rolloutFeatureNames.length) {
+    fail('registered rollout WPR feature names are required',
+      'STAGE_D_CANDIDATE_WPR_FEATURE_SCHEMA_INVALID');
+  }
+  if (typeof rolloutFeatureProvider !== 'function'
+      || typeof actionFeatureProvider !== 'function'
+      || typeof legalActionsProvider !== 'function'
+      || typeof legalActionProviderId !== 'string' || !legalActionProviderId.trim()
+      || typeof legalActionProviderConfigHash !== 'string'
+      || !/^[a-f0-9]{64}$/.test(legalActionProviderConfigHash)) {
+    fail('candidate WPR tournament requires the exact action and registered rollout providers',
+      'STAGE_D_CANDIDATE_WPR_PROVIDER_INVALID');
+  }
+  const provider = Learning.validateRolloutFeatureProviderIdentity(
+    rolloutFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256,
+    'Stage 1 candidate WPR rollout feature provider'
+  );
+  const candidatePolicy = createStage1CandidatePolicyDescriptor({
+    Learning,
+    actionValueModel,
+    continuationPolicy,
+    actionFeatureNames,
+    rolloutFeatureProviderIdentity: provider.identity,
+    rolloutFeatureProviderIdentitySha256: provider.identitySha256
+  });
+  const continuationIdentity = policyIdentity(continuationPolicy, 'action-value continuation policy');
+  const baselineIdentity = policyIdentity(baselinePolicy, 'candidate WPR comparison baseline');
+  const candidateKey = R273.policyKey(candidatePolicy);
+  const baselineKey = R273.policyKey(baselineIdentity);
+  if (candidateKey === baselineKey) {
+    fail('derived candidate and declared comparison baseline must have distinct policy identities',
+      'STAGE_D_CANDIDATE_WPR_BASELINE_IDENTITY_COLLISION');
+  }
+  const selectedScenarios = scenarios.slice(0, budget.maxPairs);
+  const selectedRootClusters = new Set(selectedScenarios.map(row => row.initialStateCluster));
+  if (selectedScenarios.length !== budget.maxPairs || selectedRootClusters.size !== budget.maxPairs) {
+    fail('candidate WPR pair count must map one-to-one onto distinct training source roots',
+      'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
+  }
+
+  const actionOnlyArtifacts = {
+    schema: 'veyra.engine_selfplay_models_research274.v1',
+    promotion: { qualified: false },
+    actionValue: { model: actionValueModel },
+    wprByPolicy: {}
+  };
+  const actionOnlyRuntime = R273.createTrainedPolicyRuntime({
+    artifacts: actionOnlyArtifacts,
+    policy: candidatePolicy,
+    actionValueContinuationPolicy: continuationIdentity,
+    actionFeatureProvider,
+    allowResearchCandidate: true,
+    includeWpr: false
+  });
+  if (actionOnlyRuntime.qualification?.status !== 'research_candidate_only'
+      || actionOnlyRuntime.qualification?.productionQualified !== false
+      || actionOnlyRuntime.qualification?.liveTransferEstablished !== false
+      || actionOnlyRuntime.actionValueModel?.candidateSetMode !== 'known_subset_diagnostic'
+      || actionOnlyRuntime.actionValueModel?.candidateSetQualificationEligible !== false) {
+    fail('initial candidate runtime must remain a non-qualifying research-only diagnostic',
+      'STAGE_D_CANDIDATE_WPR_RESEARCH_BOUNDARY_INVALID');
+  }
+
+  const tournament = runTournament({
+    scenarios: selectedScenarios,
+    policies: { A: actionOnlyRuntime.policy, B: baselinePolicy },
+    legalActionsProvider,
+    legalActionProviderId,
+    legalActionProviderConfigHash,
+    rolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: provider.identity,
+    maxPlies: budget.maxPlies,
+    maxPairs: budget.maxPairs
+  });
+  if (!tournament || !Array.isArray(tournament.pairs)
+      || !Array.isArray(tournament.blockedMatches)
+      || !tournament.rolloutsByPolicy || typeof tournament.rolloutsByPolicy !== 'object'
+      || Array.isArray(tournament.rolloutsByPolicy)
+      || tournament.pairs.length + tournament.blockedMatches.length > budget.maxPairs) {
+    fail('candidate WPR tournament result does not satisfy its exact pair budget',
+      'STAGE_D_CANDIDATE_WPR_TOURNAMENT_RESULT_INVALID');
+  }
+  const rolloutsByPolicy = tournament.rolloutsByPolicy;
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  if (!hasOwn(rolloutsByPolicy, candidateKey)) {
+    fail('candidate-vs-baseline tournament did not produce a candidate-keyed rollout entry; baseline fallback is forbidden',
+      'STAGE_D_CANDIDATE_WPR_ROLLOUTS_MISSING');
+  }
+  if (!hasOwn(rolloutsByPolicy, baselineKey)) {
+    fail('candidate-vs-baseline tournament did not produce its declared baseline rollout entry',
+      'STAGE_D_CANDIDATE_WPR_BASELINE_ROLLOUTS_MISSING');
+  }
+  const candidateRollouts = rolloutsByPolicy[candidateKey];
+  const baselineRollouts = rolloutsByPolicy[baselineKey];
+  if (!Array.isArray(candidateRollouts) || candidateRollouts.length === 0
+      || !Array.isArray(baselineRollouts)) {
+    fail('candidate and baseline policy rollout groups must be arrays with a nonempty candidate group',
+      'STAGE_D_CANDIDATE_WPR_ROLLOUT_GROUP_INVALID');
+  }
+  const maxRowsPerPolicy = budget.maxRolloutRowsPerPolicy;
+  const totalRolloutRows = candidateRollouts.length + baselineRollouts.length;
+  if (candidateRollouts.length > maxRowsPerPolicy
+      || baselineRollouts.length > maxRowsPerPolicy
+      || totalRolloutRows > budget.maxRolloutRowsTotal) {
+    fail('candidate WPR generated rollout rows exceeded the explicit Gate 0 ceilings',
+      'STAGE_D_CANDIDATE_WPR_ROLLOUT_BUDGET_EXCEEDED');
+  }
+  for (const [label, rows] of [['candidate', candidateRollouts], ['baseline', baselineRollouts]]) {
+    for (const row of rows) {
+      if (!row || row.initialStateCluster == null
+          || !selectedRootClusters.has(String(row.initialStateCluster))) {
+        fail(label + ' WPR rollout escaped the selected training-root set',
+          'STAGE_D_CANDIDATE_WPR_ROLLOUT_ROOT_MISMATCH');
+      }
+    }
+  }
+
+  const wprModel = Learning.trainWpr({
+    rollouts: candidateRollouts,
+    featureNames: rolloutFeatureNames,
+    policyVersion: candidatePolicy.version,
+    policyId: candidatePolicy.id,
+    policyConfigSha256: candidatePolicy.configSha256,
+    ...wprTrainerOptions
+  });
+  Learning.validateWprModel(wprModel);
+  if (wprModel.policyId !== candidatePolicy.id
+      || wprModel.policyVersion !== candidatePolicy.version
+      || wprModel.policyConfigSha256 !== candidatePolicy.configSha256
+      || wprModel.rolloutFeatureProviderIdentitySha256 !== provider.identitySha256
+      || Learning.digest(wprModel.rolloutFeatureProviderIdentity) !== provider.identitySha256) {
+    fail('candidate WPR trainer output did not preserve exact candidate/provider identity',
+      'STAGE_D_CANDIDATE_WPR_MODEL_IDENTITY_MISMATCH');
+  }
+
+  const finalArtifacts = {
+    schema: 'veyra.engine_selfplay_models_research274.v1',
+    promotion: { qualified: false },
+    actionValue: { model: actionValueModel },
+    wprByPolicy: { [candidateKey]: { model: wprModel } }
+  };
+  const finalRuntime = R273.createTrainedPolicyRuntime({
+    artifacts: finalArtifacts,
+    policy: candidatePolicy,
+    actionValueContinuationPolicy: continuationIdentity,
+    actionFeatureProvider,
+    wprFeatureProvider: rolloutFeatureProvider,
+    wprFeatureProviderIdentity: provider.identity,
+    wprFeatureProviderIdentitySha256: provider.identitySha256,
+    allowResearchCandidate: true,
+    includeWpr: true
+  });
+  if (finalRuntime.policy?.id !== candidatePolicy.id
+      || finalRuntime.policy?.version !== candidatePolicy.version
+      || finalRuntime.policy?.configSha256 !== candidatePolicy.configSha256
+      || finalRuntime.wprModel?.modelSha256 !== wprModel.modelSha256
+      || !finalRuntime.outcomeEvaluator
+      || finalRuntime.qualification?.status !== 'research_candidate_only'
+      || finalRuntime.qualification?.productionQualified !== false
+      || finalRuntime.qualification?.liveTransferEstablished !== false) {
+    fail('final candidate runtime must preserve the candidate-keyed WPR and research-only qualification boundary',
+      'STAGE_D_CANDIDATE_WPR_FINAL_RUNTIME_INVALID');
+  }
+
+  const outcomeCounts = candidateRollouts.reduce((counts, row) => {
+    if (row.outcome === 'ally') counts.policySideWins += 1;
+    else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+    else if (row.outcome === 'draw') counts.draws += 1;
+    return counts;
+  }, { policySideWins: 0, opponentSideWins: 0, draws: 0 });
+  return Object.freeze({
+    disposition: 'trained_development_only_uncalibrated',
+    candidatePolicy: candidatePolicy,
+    candidatePolicyKey: candidateKey,
+    continuationPolicy: continuationIdentity,
+    baselinePolicy: baselineIdentity,
+    candidateWprModel: wprModel,
+    candidateRuntimeArtifacts: finalArtifacts,
+    candidateRuntimeQualification: finalRuntime.qualification,
+    wprFeatureProviderBinding: finalRuntime.wprFeatureProviderBinding,
+    tournament: Object.freeze({
+      scheduledPairCount: selectedScenarios.length,
+      completedPairCount: tournament.pairs.length,
+      blockedPairCount: tournament.blockedMatches.length,
+      matchCountCeiling: budget.maxMatches,
+      candidateRolloutCount: candidateRollouts.length,
+      baselineRolloutCount: baselineRollouts.length,
+      rolloutRowsPerPolicyCeiling: budget.maxRolloutRowsPerPolicy,
+      rolloutRowsTotalCeiling: budget.maxRolloutRowsTotal,
+      candidateTrainingRootCount: new Set(candidateRollouts.map(row => row.initialStateCluster)).size,
+      outcomeCounts
+    }),
+    budget: budget,
+    metrics: Object.freeze({
+      status: 'NOT_RUN_TRAINING_ONLY',
+      reason: 'candidate WPR was fit on these training-partition rollouts; no held-out evaluator was run on the same roots'
+    })
+  });
+}
+
+module.exports = Object.freeze({
+  CANDIDATE_WPR_BUDGET_FIELD,
+  CANDIDATE_WPR_BUDGET_SCHEMA,
+  CANDIDATE_POLICY_CONFIG_SCHEMA,
+  validateCandidateWprBudget,
+  createStage1CandidatePolicyDescriptor,
+  runCandidateWprResearch274
+});
