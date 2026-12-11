@@ -154,7 +154,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = "AEG-1/veyra-model"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt dist/veyra-engine-kernel-r508.cjs dist/veyra-player-decision-kernel-r508.js dist/veyra-headless-runtime-r508.cjs
+          git add build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
           if git diff --cached --quiet; then
             echo "Generator produced no tracked output changes."
           else
