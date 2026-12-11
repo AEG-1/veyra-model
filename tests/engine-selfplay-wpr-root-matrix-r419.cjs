@@ -425,6 +425,31 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     method: 'platt',
     trainingOptions: { epochs: 500 }
   });
+
+  // Bind the calibration receipt back to the exact training root/hash set
+  // and its cluster mapping, not just the number or names of clusters.
+  const expectedTrainingRootByHash = new Map();
+  for (const row of trainingRollouts) {
+    const rootHash = row.initialStateSha256.toLowerCase();
+    const priorCluster = expectedTrainingRootByHash.get(rootHash);
+    assert.ok(priorCluster == null || priorCluster === row.initialStateCluster,
+      'the fixture must not assign one initial state to multiple training clusters');
+    expectedTrainingRootByHash.set(rootHash, row.initialStateCluster);
+  }
+  const expectedTrainingRootIdentities = [...expectedTrainingRootByHash.entries()]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([initialStateSha256, cluster]) => ({ initialStateSha256, cluster }));
+  const expectedTrainingRootHashes = expectedTrainingRootIdentities.map(row => row.initialStateSha256);
+  const expectedTrainingClusters = [...new Set(trainingRollouts.map(row => row.initialStateCluster))].sort();
+  assert.equal(calibration.modelSha256, model.modelSha256);
+  assert.equal(calibration.trainingRowsSha256, model.trainingRowsSha256);
+  assert.equal(calibration.featureNamesSha256, Learning.digest(model.featureNames));
+  assert.equal(calibration.populationContractSha256, populationContractSha256);
+  assert.deepEqual(calibration.trainingInitialStateClusters, expectedTrainingClusters);
+  assert.deepEqual(calibration.calibration.trainingClusters, expectedTrainingClusters);
+  assert.deepEqual(calibration.calibration.trainingInitialStateHashes, expectedTrainingRootHashes);
+  assert.deepEqual(calibration.calibration.trainingRootIdentities, expectedTrainingRootIdentities,
+    'R419 must carry every exact source-root hash and its cluster mapping through cross-fit calibration');
   // R419 wraps the raw R369 calibrator for population binding. The R369
   // evaluator consumes the nested immutable artifact, not that outer wrapper.
   const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({
@@ -470,6 +495,11 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     domainContract,
     calibration
   });
+  assert.deepEqual(
+    boundModel.calibrationBinding.calibration.trainingRootIdentities,
+    expectedTrainingRootIdentities,
+    'the population-bound WPR model must preserve the exact cross-fit root-to-cluster mapping'
+  );
   function makeEvaluationRows(singleClass = false) {
     const rows = [];
     for (let clusterIndex = 0; clusterIndex < 8; clusterIndex++) {
