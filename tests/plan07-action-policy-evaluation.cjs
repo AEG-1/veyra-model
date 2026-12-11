@@ -1654,6 +1654,7 @@ try {
           terminal: true,
           pairId: Learning.digest({ scenarioId: scenario.scenarioId, candidate: candidateWprCandidateKey }),
           initialStateSha256,
+          rootProvenanceStatus: 'unverified_legacy_caller_scenario',
           seed: scenario.randomSeed
         },
         results: [
@@ -1814,34 +1815,13 @@ try {
     legalActionProviderId: 'synthetic-r274-legal-actions',
     legalActionProviderConfigHash: 'a'.repeat(64),
     candidateWprBudget: candidateWprSyntheticBudget,
-    runTournament: options => ({
-      pairs: options.scenarios.slice(0, 9).map(scenario => {
-        const initialStateSha256 = Learning.digest(scenario.initialState);
-        return {
-          pair: {
-            complete: true, terminal: true,
-            pairId: Learning.digest({ scenarioId: scenario.scenarioId, candidate: candidateWprCandidateKey }),
-            initialStateSha256, seed: scenario.randomSeed
-          },
-          results: [
-            { complete: true, terminal: true, winner: 'A', initialStateSha256 },
-            { complete: true, terminal: true, winner: 'B', initialStateSha256 }
-          ],
-          games: Array.from({ length: 2 }, (_, gameIndex) => ({
-            complete: true, terminal: true, winnerSide: gameIndex === 0 ? 'ally' : 'enemy',
-            initialStateHash: initialStateSha256,
-            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, gameIndex }),
-            simulatorVersion: runtimeSimulatorVersion
-          }))
-        };
-      }),
-      blockedMatches: [{
-        scenarioId: options.scenarios[9].scenarioId,
-        initialStateCluster: options.scenarios[9].initialStateCluster,
-        code: 'SYNTHETIC_CANDIDATE_PAIR_BLOCKED'
-      }],
-      rolloutsByPolicy: { [candidateWprBaselineKey]: candidateWprBaselineRows }
-    })
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        rolloutsByPolicy: { [candidateWprBaselineKey]: candidateWprBaselineRows }
+      };
+    }
   }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_ROLLOUT_POLICY_SET_INVALID',
   'a baseline-only WPR result cannot fall back when candidate-keyed WPR rows are missing');
 
