@@ -240,4 +240,133 @@ function sideOf(id) {
   return id.startsWith('ally-') ? 'ally' : 'enemy';
 }
 
-console.log('R523 Sanctified Breach R187 audit passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');
+// The candidate audit above is a Tier-1 inventory check. Separately exercise
+// the maintained native transition and recipient-owner-turn finalizer: a
+// support grant is applied to all five living same-side members, each member
+// owns its own expiry clock, and the applier's casting-action finalizer must
+// not consume its newly granted full turn.
+const breachClockRoster = [
+  ...Array.from({ length: 5 }, (_, index) => {
+    const unit = api.effects.makeCombatant({
+      id: 'breach-ally-' + (index + 1),
+      side: 'ally',
+      maxHP: 100,
+      hp: 100,
+      class: index === 0 ? 'Cleric' : 'Paladin',
+      tokens: 20,
+      tokensMax: 100
+    });
+    unit.armorPenBuff = 0.03; // independent pre-existing contribution to preserve
+    unit.dotOwnerStartTicksApplied = true;
+    return unit;
+  }),
+  ...Array.from({ length: 5 }, (_, index) => {
+    const unit = api.effects.makeCombatant({
+      id: 'breach-enemy-' + (index + 1),
+      side: 'enemy',
+      maxHP: 100,
+      hp: 100,
+      class: 'Warrior',
+      tokens: 20,
+      tokensMax: 100
+    });
+    unit.dotOwnerStartTicksApplied = true;
+    return unit;
+  })
+];
+const breachTransition = api.nativeTransition.createNativeActionTransition();
+const breachAction = {
+  actorId: 'breach-ally-1',
+  skill: { name: 'Sanctified Breach', kind: 'support', cost: 3, ultimate: false },
+  targetId: null,
+  targetIds: [],
+  targetCount: 5,
+  turnBonus: 1,
+  resourceTransition: null,
+  tokenTransition: {
+    cost: 3,
+    gain: 0,
+    max: 100,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  },
+  buffRate: 0.10,
+  durationFullTurns: 1,
+  expiryClock: 'recipient_owner_turn'
+};
+const breachTransitionResult = breachTransition(
+  breachClockRoster,
+  breachAction,
+  { rng: new api.triggers.RandomStream(52323) }
+);
+const breachAfterState = breachTransitionResult.afterState;
+const breachAfterById = new Map(breachAfterState.map(unit => [String(unit.id), unit]));
+assert.equal(breachAfterById.get('breach-ally-1').tokens, 17,
+  'the native support transition settles the canonical three-token cost');
+for (let index = 1; index <= 5; index += 1) {
+  const recipient = breachAfterById.get('breach-ally-' + index);
+  assert.equal(recipient.partyArmorPenBuff, 0.10);
+  assert.equal(recipient.partyArmorPenTurns, 1);
+  assert.equal(recipient.partyArmorPenApplierId, 'breach-ally-1');
+  assert.equal(recipient.armorPenBuff, 0.13,
+    'party AP is additive to, and does not replace, a pre-existing armor-penetration contribution');
+  assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, index === 1,
+    'only the caster skips the owner-end belonging to the casting action');
+}
+for (let index = 1; index <= 5; index += 1) {
+  assert.equal(breachAfterById.get('breach-enemy-' + index).partyArmorPenBuff, 0,
+    'the support transition does not cross the side partition');
+}
+
+const breachTurnLifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+const applierCastingEnd = breachTurnLifecycle.finalizeActorTurn(breachAfterState, 'breach-ally-1');
+const breachApplier = breachAfterById.get('breach-ally-1');
+assert.equal(applierCastingEnd.finalized, true);
+assert.equal(breachApplier.partyArmorPenTurns, 1);
+assert.equal(breachApplier.partyArmorPenSkipNextOwnerEnd, false);
+assert.equal(breachApplier.partyArmorPenBuff, 0.10);
+assert.equal(breachApplier.armorPenBuff, 0.13,
+  'the casting action owner-end consumes only the skip latch, not the newly applied full duration');
+
+const unrelatedOwner = breachTurnLifecycle.finalizeActorTurn(breachAfterState, 'breach-enemy-1');
+assert.equal(unrelatedOwner.finalized, true);
+assert.equal(breachAfterById.get('breach-ally-2').partyArmorPenTurns, 1,
+  'another combatant owner-end cannot consume a recipient-owned AP clock');
+
+for (let index = 2; index <= 5; index += 1) {
+  breachTurnLifecycle.finalizeActorTurn(breachAfterState, 'breach-ally-' + index);
+  const recipient = breachAfterById.get('breach-ally-' + index);
+  assert.equal(recipient.partyArmorPenTurns, 0,
+    'each non-applier recipient expires its grant at the end of its own first full turn');
+  assert.equal(recipient.partyArmorPenBuff, 0);
+  assert.equal(recipient.partyArmorPenApplierId, null);
+  assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(recipient.armorPenBuff, 0.03,
+    'expiry subtracts exactly the party contribution and preserves the pre-existing contribution');
+}
+
+breachApplier.dotOwnerStartTicksApplied = true; // its next owner-start phase has completed
+breachTurnLifecycle.finalizeActorTurn(breachAfterState, 'breach-ally-1');
+assert.equal(breachApplier.partyArmorPenTurns, 0);
+assert.equal(breachApplier.partyArmorPenBuff, 0);
+assert.equal(breachApplier.partyArmorPenApplierId, null);
+assert.equal(breachApplier.armorPenBuff, 0.03,
+  'the applier's full duration expires only at its next owner-turn end');
+
+const preActiveBreachRoster = structuredClone(breachClockRoster);
+preActiveBreachRoster[1].partyArmorPenBuff = 0.05;
+preActiveBreachRoster[1].partyArmorPenTurns = 1;
+preActiveBreachRoster[1].partyArmorPenApplierId = 'other-applier';
+preActiveBreachRoster[1].armorPenBuff = 0.05;
+const preActiveBreachSnapshot = structuredClone(preActiveBreachRoster);
+assert.throws(
+  () => breachTransition(preActiveBreachRoster, breachAction,
+    { rng: new api.triggers.RandomStream(52324) }),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED',
+  'the actual native support resolver refuses a second grant while any party recipient remains active'
+);
+assert.deepEqual(preActiveBreachRoster, preActiveBreachSnapshot,
+  'a rejected party refresh is atomic and cannot partially mutate any recipient');
+
+console.log('R523 Sanctified Breach R187 audit and R443 recipient-owner-turn transition contract passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');
