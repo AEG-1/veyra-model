@@ -17,14 +17,74 @@
   if (root[INSTALL_KEY]) return;
 
   const doc = root.document;
+  if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
+
+  function showBootstrapFailure(code, partialMountRoot = null) {
+    if (partialMountRoot) partialMountRoot.remove();
+    const mountRoot = doc.createElement('div');
+    mountRoot.setAttribute('data-veyra-bootstrap-status', code);
+
+    const status = doc.createElement('section');
+    status.setAttribute('role', 'alert');
+    status.setAttribute('aria-label', 'VEYRA initialization status');
+    const heading = doc.createElement('strong');
+    heading.textContent = 'VEYRA could not initialize';
+    const explanation = doc.createElement('p');
+    explanation.textContent = 'Reload this supported battle page after verifying the installed VEYRA userscript artifact. No game action was taken.';
+    const diagnosticCode = doc.createElement('code');
+    diagnosticCode.textContent = code;
+    status.appendChild(heading);
+    status.appendChild(explanation);
+    status.appendChild(diagnosticCode);
+    mountRoot.appendChild(status);
+    doc.body.appendChild(mountRoot);
+
+    let destroyed = false;
+    const installed = Object.freeze({
+      getStatus() {
+        return Object.freeze({
+          status: 'bootstrap_error',
+          mode: 'unavailable',
+          bootstrapErrorCode: code,
+          shadowAvailable: false,
+          shadowRunning: false,
+          productionSubmissionEnabled: false,
+          activationAuthorized: false,
+          requestSent: false
+        });
+      },
+      refresh() { return false; },
+      destroy() {
+        if (destroyed) return false;
+        destroyed = true;
+        mountRoot.remove();
+        try {
+          if (root[INSTALL_KEY] === installed) delete root[INSTALL_KEY];
+        } catch (_) { /* leave an inert duplicate guard */ }
+        return true;
+      }
+    });
+    Object.defineProperty(root, INSTALL_KEY, {
+      value: installed,
+      configurable: true,
+      enumerable: false,
+      writable: false
+    });
+    return installed;
+  }
+
   const locationRef = root.location;
   const engineApi = root.VEYRA_DECISION_KERNEL_R508;
   const browserHostApi = root.__VEYRA_BROWSER_SHADOW_HOST_R508;
   const panelApi = root.__VEYRA_STATUS_PANEL_R508;
+  const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
+    ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
+    : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
+      : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
+        : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
 
-  if (!doc || !doc.body || typeof doc.createElement !== 'function'
-      || !locationRef || typeof locationRef.href !== 'string'
-      || !engineApi || !browserHostApi || !panelApi) {
+  if (bootstrapFailureCode) {
+    try { showBootstrapFailure(bootstrapFailureCode); } catch (_) { /* best-effort static startup diagnostic */ }
     return;
   }
 
@@ -58,7 +118,6 @@
         || (typeof turnUserId === 'number' && !Number.isSafeInteger(turnUserId))) {
       invalid();
     }
-
     const playersByNum = payload?.teams?.[side]?.players_by_num;
     if (!playersByNum || typeof playersByNum !== 'object' || Array.isArray(playersByNum)) {
       invalid();
@@ -67,7 +126,6 @@
       row && typeof row === 'object' && !Array.isArray(row) && row.key === turnKey
     );
     if (matchingRows.length !== 1) invalid();
-
     const rosterUserId = matchingRows[0].user_id;
     if (rosterUserId === null || rosterUserId === undefined
         || typeof rosterUserId !== typeof turnUserId
@@ -161,7 +219,11 @@
     });
   } catch (_) {
     try { host?.stop(); } catch (_) { /* keep bootstrap failure isolated */ }
-    mountRoot.remove();
+    try {
+      showBootstrapFailure('VEYRA_BOOTSTRAP_INITIALIZATION_FAILED', mountRoot);
+    } catch (_) {
+      mountRoot.remove();
+    }
     return;
   }
 
