@@ -115,6 +115,21 @@ assert.ok(r553.consumerEvidence.some(row =>
 assert.ok(r553.consumerEvidence.some(row =>
   row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'path_literal'),
   'the browser decision entrypoint has an explicit literal R553 provider reference');
+
+// pathlib joins are static consumers too: the audited formula-type fixture is
+// assembled from quoted path segments in the Python regression test rather
+// than one full-path literal.
+const embeddedMemberFixture = report.classifications.find(item =>
+  item.path === 'tests/fixtures/raw_embedded_formula_member_types_v1.json');
+assert.equal(embeddedMemberFixture.classification, 'test_or_regression_consumer');
+assert.ok(embeddedMemberFixture.consumerEvidence.some(row =>
+  row.from === 'tests/test_historical_pvp_raw_embedded_formula_paths.py'
+  && row.kind === 'python_path_join'),
+  'Python pathlib path segments must resolve to the consumed fixture');
+assert.equal(embeddedMemberFixture.staticConsumerCount, 1);
+assert.equal(report.candidateOrphans.some(item =>
+  item.path === 'tests/fixtures/raw_embedded_formula_member_types_v1.json'), false,
+  'a statically consumed fixture must not be listed as a candidate orphan');
 assert.deepEqual(r553.bundleTargets, ['decision', 'headless'],
   'R553 is reachable from both maintained product build targets');
 assert.equal(r553.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
