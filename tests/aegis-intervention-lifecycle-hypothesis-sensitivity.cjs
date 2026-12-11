@@ -79,11 +79,6 @@ function cloneWorld() {
   };
 }
 
-function activeLink(recipient, protectorId) {
-  return recipient.aegisProtections.find(link =>
-    link.actionsRemaining > 0 && String(link.protectorId) === String(protectorId)) || null;
-}
-
 // Local alternative transform only. The maintained Engine has no recipient-
 // owned clock; this function is never imported by production source.
 function advanceRecipientOwnedAction(units, recipientId) {
@@ -190,7 +185,7 @@ function evaluateProtectionCandidate({ expiryClock, duration, nextActor }) {
     advanceRecipientOwnedAction(world.units, world.recipient.id);
   }
 
-  const impact = incomingHit(world, world.protector.id);
+  const impact = incomingHit(world);
   return scoreOutcome(world, 0, impact);
 }
 
