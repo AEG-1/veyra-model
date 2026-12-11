@@ -159,3 +159,69 @@ npm run test:repository-build-integrity
 The maintained audit classifies every tracked path and records imports, detected external imports, path/package/workflow consumers, registry membership, build target reachability and unresolved static references. Static analysis cannot rule out computed imports, reflection, shell-generated paths or out-of-repository consumers. A zero-consumer row remains a review candidate, not a deletion decision.
 
 **Disposition:** the tree baseline is reconciled through `15b2fdb530fa057e815bb24e75b71ece0e04caf1`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
+
+## Conservative candidate disposition — 2026-12-11
+
+The exact-ref consumer report artifact from run [#48850761691](https://github.com/AEG-1/veyra-model/actions/runs/48850761691), artifact `16557716323`, recorded 328 tracked files, 79 registered modules, 204 builder edges and three conservative review candidates. The report includes the full tracked-path JSON/Markdown maps; it does not establish absence of external or computed consumers.
+
+### Retired temporary Cloudflare route diagnostic
+
+Removed these three tracked paths as one retired feature family:
+
+- `scripts/phase1/cloudflare-route-diagnostic/wrangler.toml`
+- `scripts/phase1/cloudflare-route-diagnostic/worker.mjs`
+- `tests/phase1/cloudflare-route-diagnostic.test.mjs`
+
+Their provenance is bounded and verifiable. All three were introduced together by commit `a40cbbf0e89de1958d0731e4731fecaf751019fe` with the one-shot workflow `.github/workflows/phase1-cloudflare-route-diagnostic.yml`. That workflow deployed the fixed-target Worker with Wrangler's `--temporary` option, issued one authenticated GET probe, and ran the `.mjs` contract as its only test caller. PR #503 explicitly retired and deleted that workflow in commit `5399e1b6e98a525e3a29fe6b28d8f65780cfc99f`; the present Phase 1 workflow is a different credential-free local capture contract and does not call these files. The Wrangler config had no other in-repository caller; the worker's only remaining static consumer was the unregistered `.mjs` test. There is no current workflow, package script, maintained product build target or registered test group requiring this diagnostic family.
+
+The three files are removed together; the original commits remain in Git history. This is not a deletion based solely on versioned names or low consumer counts: it completes the retirement already made in #503 by removing the now-uninvoked implementation and its orphan contract. Static scans cannot prove that nobody retained an out-of-repository copy or manually invoked Wrangler, but no such external contract is documented or required by the locked Plan.
+
+### Sanitized formula type fixture — retain
+
+The candidate `tests/fixtures/raw_embedded_formula_member_types_v1.json` is **not** orphaned. The maintained Python contract `tests/test_historical_pvp_raw_embedded_formula_paths.py` loads it as its pinned input, and that test is invoked by the historical match-log workflow. The old expression assembled the path from four separate `Path / "component"` operations, so the conservative static path-literal scanner did not recognize it. The test now uses one explicit relative path literal; this does not change the fixture or test behavior, but makes its consumer edge visible in the audit.
+
+**Disposition:** remove the fully retired one-shot diagnostic family; retain the formula fixture with an explicit discoverable path. This advances #485 without deleting active historical evidence or changing any Engine/product behavior. A fresh exact-head audit artifact is required to confirm the post-cleanup candidate list and path counts before closing #485.
+
+## Post-#622/#623 integrated cleanup audit — 2026-12-11
+
+The exact protected-main snapshot for final integration is commit `4ee3952be85286276bc201e15d15dd450adb8d3b`, Git tree `d18bcee3a1c8afcbecec56b6f360b353d1d5b8dd`. It includes the merged #619 read-only consumer-audit workflow and 12-workflow inventory, #622 asynchronous Stop/restart invalidation regression tests, and #623 R244 own/inherited accessor-safe descriptor boundary.
+
+Applying this PR's three-path diagnostic retirement and formula-fixture path-literal correction to that current main produces **325 tracked files**, **236 source-scope paths**, **79 registered modules** and **12 workflows**. The #622/#623 merges modify existing paths but do not change these counts.
+
+| Path area | Post-cleanup tracked paths |
+|---|---:|
+| `.github/` | 15 |
+| `build/` | 8 |
+| `data/` | 12 |
+| `docs/` | 53 |
+| `history/` | 3 |
+| `qualification/` | 2 |
+| `research/` | 4 |
+| `runtime/` | 7 |
+| `scripts/` | 40 |
+| `src/` | 44 |
+| `tests/` | 108 |
+| `training/` | 15 |
+| `ui/` | 4 |
+| `work/` | 2 |
+| Root files | 8 |
+| **Total** | **325** |
+
+### Exact-head post-cleanup consumer audit
+
+The exact PR tree was independently inventoried by consumer-audit run [#48854063825](https://github.com/AEG-1/veyra-model/actions/runs/48854063825). Its retained full JSON/Markdown artifact is **16557679229**, SHA-256 digest `62c2dd1cc21e13de6df257360995ea47fe00afd11dea16ddc99cfee01ec01873` (30-day retention, expires 2027-01-10).
+
+The report confirms:
+
+- **325/325** tracked files classified.
+- 236 source-scope paths; 79 registered modules; 12 tracked workflows.
+- 204 builder dependency edges.
+- Zero missing, untracked or integrity-mismatched registry modules.
+- Zero unresolved builder dependencies.
+- **Zero conservative candidate orphans**.
+- The historical formula-member fixture is a visible test consumer, not an orphan.
+- The three retired Cloudflare diagnostic paths are absent from the inventory.
+
+The same exact head passed Engine validation #48854063829 and sanitized historical match/log analysis #48854063770. Retained R508 syntax and unrelated pinned-Parquet analysis lanes were skipped by path scope, not claimed as passes. The artifact is the full per-path inventory, not merely an aggregate count; static analysis still cannot prove the absence of undocumented external/manual use.
+
+**Disposition:** all three retired one-shot diagnostic files are removed as a single completed retirement; the sanitized formula fixture is retained and its consumer is statically visible. #485 was already closed as completed on 2026-12-10; this PR is a post-closure evidence-backed cleanup follow-up and does not reopen or re-close it.
