@@ -1218,13 +1218,86 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
  * Heal thresholds, dynamic cost modifications or proc opportunities. Captured Revive is
  * a repeatable Cleric-line action, but readiness/cooldown remains a provider responsibility.
  */
-function validateUnresolvedTargetSet(targetSet, skillName) {
+function validateReviveRecipientStateProjection(projection, skill) {
+  const invalid = () => fail(
+    'STRATEGY_REVIVE_RECIPIENT_PROJECTION_INVALID',
+    'R423 Revive recipient projection must retain the exact same-response typed same-side roster without raw identifiers'
+  );
+  const projectionFields = [
+    'schema', 'completeness', 'descriptorBindingSha256', 'responseIdentitySha256',
+    'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
+    'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
+  ].sort();
+  const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (!projection || typeof projection !== 'object' || Array.isArray(projection)
+      || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
+      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1'
+      || !['complete', 'incomplete'].includes(projection.completeness)
+      || typeof projection.evidence !== 'string' || !projection.evidence.trim()
+      || !isDigest(projection.descriptorBindingSha256)
+      || projection.descriptorBindingSha256 !== sha256Hex(skillBook().skills[skill.name])
+      || !isDigest(projection.responseIdentitySha256)
+      || !isDigest(projection.turnIdentitySha256)
+      || !isDigest(projection.actorIdentitySha256)
+      || !['ally', 'enemy'].includes(projection.actorSide)
+      || projection.actorSideSourcePath !== 'turn.side'
+      || projection.targetSide !== projection.actorSide
+      || projection.targetSideSourcePath !== 'teams.' + projection.targetSide + '.players_by_num'
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || projection.targetCount !== projection.recipients.length
+      || !Array.isArray(projection.unresolvedFields)) {
+    invalid();
+  }
+  const recipientFields = [
+    'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
+    'shieldSourceState', 'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
+  ].sort();
+  const keys = new Set();
+  const unresolved = [];
+  const allowedStates = {
+    hpSourceState: new Set(['number_zero', 'number_positive']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    maxHpSourceState: new Set(['number_positive']),
+    shieldSourceState: new Set(['number_zero', 'number_positive'])
+  };
+  for (const row of projection.recipients) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== recipientFields.join('|')
+        || !isDigest(row.targetKey) || keys.has(row.targetKey)
+        || row.targetSide !== projection.actorSide
+        || row.targetSideSourcePath !== projection.targetSideSourcePath
+        || row.sameSideAsActor !== true) {
+      invalid();
+    }
+    keys.add(row.targetKey);
+    for (const [field, allowed] of Object.entries(allowedStates)) {
+      if (typeof row[field] !== 'string' || !row[field]) invalid();
+      if (!allowed.has(row[field])) unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+    }
+  }
+  if (projection.unresolvedFields.includes('currentViewerIdentity:unresolved')) {
+    unresolved.push('currentViewerIdentity:unresolved');
+  }
+  unresolved.sort();
+  if (projection.unresolvedFields.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(projection.unresolvedFields).size !== projection.unresolvedFields.length
+      || projection.unresolvedFields.slice().sort().join('|') !== unresolved.join('|')
+      || projection.completeness !== (unresolved.length === 0 ? 'complete' : 'incomplete')) {
+    invalid();
+  }
+  return structuredClone(projection);
+}
+
+function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
   if (!targetSet || typeof targetSet !== 'object' || Array.isArray(targetSet)
       || !Object.prototype.hasOwnProperty.call(targetSet, 'status')) return null;
   const expected = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
+  const hasReviveProjection = skillName === 'Revive'
+    && Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection');
   const fields = Object.keys(targetSet).sort();
   const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(targetSet, key));
-  const unknown = fields.filter(key => !expected.includes(key));
+  const unknown = fields.filter(key => !expected.includes(key)
+    && !(hasReviveProjection && key === 'reviveRecipientStateProjection'));
   if (missing.length || unknown.length || targetSet.status !== 'unresolved'
       || targetSet.reasonCode !== 'target_set_input_unknown'
       || !Array.isArray(targetSet.unresolvedInputs) || targetSet.unresolvedInputs.length === 0
@@ -1232,13 +1305,17 @@ function validateUnresolvedTargetSet(targetSet, skillName) {
       || new Set(targetSet.unresolvedInputs).size !== targetSet.unresolvedInputs.length
       || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()) {
     fail('STRATEGY_TARGET_SET_UNRESOLVED_SCHEMA_INVALID',
-      `${skillName} unresolved target set must contain exactly status, reasonCode, unresolvedInputs and evidence`,
+      `${skillName} unresolved target set must contain exactly status, reasonCode, unresolvedInputs and evidence (plus an optional Revive diagnostic projection)`,
       { missingFields: missing, unknownFields: unknown, status: targetSet.status, reasonCode: targetSet.reasonCode });
   }
   return {
     reasonCode: targetSet.reasonCode,
     unresolvedInputs: targetSet.unresolvedInputs.slice().sort(),
-    evidence: targetSet.evidence
+    evidence: targetSet.evidence,
+    ...(hasReviveProjection
+      ? { reviveRecipientStateProjection: validateReviveRecipientStateProjection(
+        targetSet.reviveRecipientStateProjection, skill
+      ) } : {})
   };
 }
 
@@ -1497,6 +1574,52 @@ function createNativeLegalActionProvider({
 
       let targetSet;
       let targetCallbackBinding = null;
+      let reviveRecipientStateProjection = null;
+      let reviveTargetSetUnresolved = null;
+      let reviveTargetProviderInvoked = false;
+      const invokeReviveTargetProvider = () => {
+        if (reviveTargetProviderInvoked) return;
+        if (typeof targetProvider !== 'function') {
+          fail('STRATEGY_TARGET_PROVIDER_MISSING', 'Revive requires an evidence-bearing exhaustive targetProvider');
+        }
+        const targetRequest = {
+          roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill)
+        };
+        targetCallbackBinding = requireDecisionBindingEcho
+          ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
+            ++runtimeProviderCallbackInvocation)
+          : null;
+        targetSet = targetProvider({
+          ...targetRequest,
+          context: targetCallbackBinding
+            ? providerCallbackContext(decisionContext, targetCallbackBinding)
+            : structuredClone(decisionContext)
+        });
+        if (requireDecisionBindingEcho) {
+          assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
+          targetSet = withoutDecisionBinding(targetSet);
+        }
+        reviveTargetProviderInvoked = true;
+        reviveTargetSetUnresolved = validateUnresolvedTargetSet(targetSet, skillName, skill);
+        if (reviveTargetSetUnresolved) {
+          reviveRecipientStateProjection = reviveTargetSetUnresolved.reviveRecipientStateProjection || null;
+          return;
+        }
+        if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
+            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || !Array.isArray(targetSet.targets)) {
+          fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
+        }
+        const unknownTargetSetFields = Object.keys(targetSet)
+          .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
+        if (unknownTargetSetFields.length) {
+          fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
+            { fields: unknownTargetSetFields.sort() });
+        }
+        reviveRecipientStateProjection = Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection')
+          ? validateReviveRecipientStateProjection(targetSet.reviveRecipientStateProjection, skill)
+          : null;
+      };
       if (skillName === 'Sanctified Breach') {
         const recipients = roster.filter(unit => String(unit.side) === String(actor.side)
           && unit.alive === true && Number(unit.hp) > 0);
@@ -1540,6 +1663,14 @@ function createNativeLegalActionProvider({
         // the capture payload does not establish how Revive stacks/replaces it.
         const sameSideRoster = roster.filter(unit => String(unit.side) === String(actor.side)
           && unit.slotVacant !== true);
+        // The R244 current-viewer path is invoked before local Revive preflight
+        // so a malformed recipient still yields a source-only incomplete
+        // diagnostic. Its candidate set is never used on either early return.
+        const hasCurrentViewerR244Binding = decisionContext
+          && decisionContext.gameClientState
+          && decisionContext.gameClientNativeIdToBattleKey
+          && decisionContext.currentViewerSkillDescriptorBinding;
+        if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
         const invalidLifeState = sameSideRoster.filter(unit => typeof unit.alive !== 'boolean'
           || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
           || unit.alive !== (unit.hp > 0));
@@ -1556,8 +1687,12 @@ function createNativeLegalActionProvider({
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
               requiredState: 'every non-vacant same-side combatant must have explicit boolean alive and finite nonnegative numeric hp with alive === (hp > 0)'
             },
+            ...(reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
             } } : {})
           });
           continue;
@@ -1598,8 +1733,12 @@ function createNativeLegalActionProvider({
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
               requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; R244 current-viewer rows additionally require number_positive hp_max and number_zero/number_positive shield source states; offline/simulator rows without sourceFieldStates retain the numeric contract; a supplied reviveShieldAmount must also be finite and nonnegative'
             },
+            ...(reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+              availability: structuredClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+              actionEnvelopes: []
             } } : {})
           });
           continue;
@@ -1610,27 +1749,8 @@ function createNativeLegalActionProvider({
         // Capture rows prove that selected targets are defeated same-side
         // allies, but do not encode the complete candidate set or mode-specific
         // target restrictions. Keep enumeration with an explicit provider.
-        if (typeof targetProvider !== 'function') {
-          fail('STRATEGY_TARGET_PROVIDER_MISSING', 'Revive requires an evidence-bearing exhaustive targetProvider');
-        }
-        const targetRequest = {
-          roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill)
-        };
-        targetCallbackBinding = requireDecisionBindingEcho
-          ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
-            ++runtimeProviderCallbackInvocation)
-          : null;
-        targetSet = targetProvider({
-          ...targetRequest,
-          context: targetCallbackBinding
-            ? providerCallbackContext(decisionContext, targetCallbackBinding)
-            : structuredClone(decisionContext)
-        });
-        if (requireDecisionBindingEcho) {
-          assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
-          targetSet = withoutDecisionBinding(targetSet);
-        }
-        const unresolvedTargetSet = validateUnresolvedTargetSet(targetSet, skillName);
+        invokeReviveTargetProvider();
+        const unresolvedTargetSet = reviveTargetSetUnresolved;
         if (unresolvedTargetSet) {
           skillDispositionByName.set(skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
@@ -1646,6 +1766,8 @@ function createNativeLegalActionProvider({
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
               backendLegalityAuthenticated: false
             },
+            ...(unresolvedTargetSet.reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(unresolvedTargetSet.reviveRecipientStateProjection) } : {}),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
               availability: structuredClone(availabilityCallbackBinding),
               target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
@@ -1659,7 +1781,8 @@ function createNativeLegalActionProvider({
             || !Array.isArray(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
-        const unknownTargetSetFields = Object.keys(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
+        const unknownTargetSetFields = Object.keys(targetSet)
+          .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
             { fields: unknownTargetSetFields.sort() });
@@ -1744,6 +1867,8 @@ function createNativeLegalActionProvider({
             unresolvedTargetIds,
             shieldRejections,
             targetCoverage: structuredClone(targetCoverage),
+            ...(reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             evidence: {
               targetSetEvidence: targetSet.evidence,
               policy: 'quarantine_revive_action_only_keep_other_independently_validated_actions',
@@ -1909,6 +2034,8 @@ function createNativeLegalActionProvider({
             availabilityGates: structuredClone(availability.gates),
             targets: spec.targetEvidence,
             targetCoverage: structuredClone(targetCoverage),
+            ...(reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             turnBonus: envelope.evidence.turnBonus,
             resourceTransition: envelope.evidence.resourceTransition,
             tokenTransition: envelope.evidence.tokenTransition,
@@ -1963,6 +2090,8 @@ function createNativeLegalActionProvider({
           targetCandidateCount: validatedSpecs.length,
           targetSetEvidence: targetSet.evidence,
           targetCoverage: structuredClone(targetCoverage),
+          ...(reviveRecipientStateProjection
+            ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
           envelopeRejections,
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
             availability: structuredClone(availabilityCallbackBinding),
@@ -1988,6 +2117,8 @@ function createNativeLegalActionProvider({
         targetCandidateCount: validatedSpecs.length,
         targetSetEvidence: targetSet.evidence,
         targetCoverage: structuredClone(targetCoverage),
+        ...(reviveRecipientStateProjection
+          ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
         envelopeRejections,
         ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
           availability: structuredClone(availabilityCallbackBinding),
