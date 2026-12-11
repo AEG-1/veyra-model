@@ -10,7 +10,7 @@ Start from the repository's current state, not private chat history.
 
 Choose an actionable, unowned item in #492. If it is already owned, take a separate independent slice or choose another task; do not create a competing branch. Record a claim or real handoff in the canonical thread.
 
-**Do not preload** the full PLAN.md, the docs directory, history, every open issue/PR, or old coordination comments. work/STATUS.md is a required compatibility pointer only; it is not a status source. #492 is the sole live queue. PLAN.md is the governing contract, not an onboarding file: read only the relevant section when changing product behavior, evidence interpretation, acceptance, safety or release. Read a technical reference only when the task needs it. Do not create another start page, queue or status snapshot.
+**Do not preload** The docs directory, history, every open issue/PR, or old coordination comments. work/STATUS.md is a required compatibility pointer only; it is not a status source. #492 is the sole live queue. PLAN.md is the governing contract. Read relevant sections when changing product behavior, evidence interpretation, acceptance, safety or release. Read a technical reference only when the task needs it. Do not create another start page, queue or status snapshot.
 
 ## Keep work moving
 
