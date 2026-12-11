@@ -509,8 +509,8 @@ assert.equal(baseline.initialState[0].side, 'ally',
         side,
         class: 'Inquisitor',
         position,
-        hp: 1000,
-        maxHP: 1000,
+        hp: 1400,
+        maxHP: 1400,
         shield: 0,
         tokens: 40,
         tokensMax: 40,
@@ -577,7 +577,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
     scenarioStartedAtMs: 110,
     randomSeed: 267551,
     initialStateCluster: 'r267-synthetic-judgment-seal-cluster',
-    initialActorId: 'ally-inquisitor-2',
+    initialActorId: 'ally-inquisitor-3',
     initiativeOrder,
     syntheticOnly: true,
     initialState: roster
@@ -631,7 +631,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
             unitId: 'enemy-inquisitor-1',
             path: ['effects', '0', 'applierId'],
             op: 'set',
-            value: 'ally-inquisitor-3'
+            value: 'ally-inquisitor-2'
           }]
         }
       ]
@@ -680,6 +680,28 @@ assert.equal(baseline.initialState[0].side, 'ally',
       source: 'Judgment Seal'
     }], 'clock-owner alternatives retain the same displayed effect kind/value/duration');
   }
+
+  // Directly exercise the source-owned clock transition used by the Engine.
+  // The recipient acts before Ally-2, the hypothesized surviving clock owner.
+  const recipientClockProbe = structuredClone(clockWorlds.find(world =>
+    world.hypothesisTrace[0].optionId === 'recipient-next-action-clock').initialState);
+  const recipientExpiry = api.effects.advanceApplierAction(
+    recipientClockProbe, 'enemy-inquisitor-1');
+  assert.equal(recipientExpiry.length, 1,
+    'the recipient-clock completion expires at the recipient own-action boundary');
+  assert.equal(recipientClockProbe.find(unit => unit.id === 'enemy-inquisitor-1').effects.length, 0);
+
+  const survivingSourceClockProbe = structuredClone(clockWorlds.find(world =>
+    world.hypothesisTrace[0].optionId === 'surviving-source-action-clock').initialState);
+  assert.deepEqual(api.effects.advanceApplierAction(
+    survivingSourceClockProbe, 'enemy-inquisitor-1'), [],
+  'the recipient action must not expire an effect owned by the surviving source actor');
+  assert.equal(survivingSourceClockProbe.find(unit => unit.id === 'enemy-inquisitor-1').effects.length, 1);
+  const sourceExpiry = api.effects.advanceApplierAction(
+    survivingSourceClockProbe, 'ally-inquisitor-2');
+  assert.equal(sourceExpiry.length, 1,
+    'the surviving-source completion expires only after the source actor finalizes its own action');
+  assert.equal(survivingSourceClockProbe.find(unit => unit.id === 'enemy-inquisitor-1').effects.length, 0);
 
   const scenarioBindings = {};
   for (const world of clockWorlds) {
@@ -742,9 +764,9 @@ assert.equal(baseline.initialState[0].side, 'ally',
     actorObservablePolicyConfigHash: runner.hashJson({ selection: 'candidate-target:opponent:1' }),
     searchPlies: 4,
     nodeBudget: 200,
-    // Four plies cross both clock-owner boundaries without allowing
-    // unrelated attack-driven Chaos marks to reach the nine-mark threshold.
-    maxPlies: 4,
+    // Six plies allow the recipient to act before the surviving source, then
+    // reach terminal in both worlds without approaching the Chaos threshold.
+    maxPlies: 6,
     maxCandidates: 64,
     maxTotalBranches: 128
   });
