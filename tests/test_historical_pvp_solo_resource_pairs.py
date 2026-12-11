@@ -18,8 +18,10 @@ def match_record(match_id, ally_class="Paladin", enemy_class="Warrior", logs_see
 def log_record(match_id, log_id, actor_key, side, skill, kind, formula=None, turn=1, timestamp="t1"):
     return {"d": {
         "matchId": match_id, "logId": log_id, "turnNo": turn, "dt": timestamp,
+        "kind": kind,
         "details": {
-            "kind": kind, "actor": {"key": actor_key, "side": side},
+            "kind": "action_detail" if kind == "attack" else "resource_detail",
+            "actor": {"key": actor_key, "side": side},
             "skill": {"name": skill}, "formula": formula,
         },
     }}

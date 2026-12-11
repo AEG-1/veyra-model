@@ -187,17 +187,17 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
             continue
         selected_log_rows += 1
         logs_per_match[mk] += 1
-        details = data.get("details")
-        if not isinstance(details, dict):
-            for cls in classes_per_match[mk]:
-                unresolved[cls] += 1
-            continue
-        kind = details.get("kind")
+        kind = data.get("kind")
         if kind not in ("resource", "attack"):
             if kind is None:
                 for cls in classes_per_match[mk]:
                     missing_kind[cls] += 1
                     unresolved[cls] += 1
+            continue
+        details = data.get("details")
+        if not isinstance(details, dict):
+            for cls in classes_per_match[mk]:
+                unresolved[cls] += 1
             continue
         context, cls, error = event_context(data, match)
         if error:
