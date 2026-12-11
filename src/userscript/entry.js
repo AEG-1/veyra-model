@@ -103,6 +103,8 @@
     const side = turn?.side;
     const turnKey = turn?.key;
     const turnUserId = turn?.user_id;
+    const me = payload?.me;
+    const meUserId = me?.user_id;
     const invalid = () => {
       throw contextError(
         'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH',
@@ -116,6 +118,11 @@
         || !['string', 'number'].includes(typeof turnUserId)
         || (typeof turnUserId === 'string' && turnUserId.trim() === '')
         || (typeof turnUserId === 'number' && !Number.isSafeInteger(turnUserId))) {
+      invalid();
+    }
+    if (!me || typeof me !== 'object' || Array.isArray(me)
+        || meUserId === null || meUserId === undefined
+        || typeof meUserId !== typeof turnUserId || meUserId !== turnUserId) {
       invalid();
     }
     const playersByNum = payload?.teams?.[side]?.players_by_num;
