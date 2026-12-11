@@ -21,7 +21,7 @@ function assertCurrentSourceLineReference(reference, expectedPath) {
   const match = /^(.+)#L([1-9][0-9]*)$/.exec(reference || '');
   assert.ok(match, 'source reference must include a positive GitHub line anchor: ' + reference);
   assert.equal(match[1], expectedPath, 'source reference path must match its evidence record');
-  const lines = fs.readFileSync(path.join(ROOT, expectedPath), 'utf8').split(/\\r?\\n/);
+  const lines = fs.readFileSync(path.join(ROOT, expectedPath), 'utf8').split(/\r?\n/);
   assert.ok(Number(match[2]) <= lines.length,
     'source reference must resolve within the current file: ' + reference);
 }
