@@ -164,3 +164,53 @@ assert.equal(empty.coverage.unmodeledGroups[0].disposition, 'not_modeled_no_vali
 assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtections, undefined);
 
 console.log('R267 hypothesis scenario contract passed');
+
+
+// A rejected alternative means the declared hypothesis inventory was not
+// fully modeled. Even an otherwise valid evidence receipt cannot make the
+// remaining scenario set exhaustive.
+const incompleteOptions = buildHypothesisCompletionSetR267({
+  hypothesisSetId: 'partially-rejected-options',
+  baselineScenario: baseline,
+  completenessEvidence: {
+    complete: true,
+    evidenceRef: 'fixture://hypothesis-inventory',
+    sha256: 'b'.repeat(64)
+  },
+  hypothesisGroups: [{
+    id: 'recipient',
+    options: [
+      { id: 'valid', assumption: 'retain the missing field', patches: [] },
+      { id: 'invalid', assumption: '', patches: [] }
+    ]
+  }]
+});
+assert.equal(incompleteOptions.scenarios.length, 1,
+  'the valid alternative is still produced when a sibling option is malformed');
+assert.equal(incompleteOptions.coverage.rejectedOptionCount, 1);
+assert.equal(incompleteOptions.hiddenStateSet.complete, false,
+  'a rejected option must prevent an exhaustiveness claim even when a receipt was supplied');
+
+// Identity/permission fields cannot be fabricated as mechanics hypotheses.
+const identityPatch = buildHypothesisCompletionSetR267({
+  hypothesisSetId: 'identity-field-is-not-a-mechanic-hypothesis',
+  baselineScenario: baseline,
+  hypothesisGroups: [{
+    id: 'forbidden-identity-override',
+    options: [{
+      id: 'swap-actor-side',
+      assumption: 'an invalid hypothesis that changes actor identity/side',
+      patches: [{
+        unitId: 'paladin-1',
+        path: ['side'],
+        op: 'set',
+        value: 'enemy'
+      }]
+    }]
+  }]
+});
+assert.equal(identityPatch.scenarios.length, 0);
+assert.equal(identityPatch.coverage.rejectedCombinations.length, 1);
+assert.equal(identityPatch.hiddenStateSet.complete, false);
+assert.equal(baseline.initialState[0].side, 'ally',
+  'identity/permission boundaries cannot be modified and the observed baseline is immutable');

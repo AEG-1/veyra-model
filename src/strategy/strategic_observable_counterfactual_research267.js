@@ -5,8 +5,9 @@
 // The transition simulator may use a supplied hidden-state completion to
 // resolve mechanics, but the candidate set must be identical from the actor's
 // observation across every completion. Action selection is based on maximin
-// utility over the supplied completion set; an incomplete set can never emit
-// a recommendation.
+// utility over the supplied completion set. Incomplete/synthetic sets can still
+// produce exploratory research rankings and utility ranges, but never a
+// qualified or live-action recommendation.
 
 const {
   buildActorObservableSelectorInput,
@@ -260,8 +261,10 @@ function buildHypothesisCompletionSetR267({
     && typeof completenessEvidence.evidenceRef === 'string' && completenessEvidence.evidenceRef.trim()
     && typeof completenessEvidence.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(completenessEvidence.sha256);
   const truncated = theoreticalScenarioCount > maxScenarioCount;
+  const rejectedOptionCount = groupRows.reduce((count, group) => count + group.rejectedOptions.length, 0);
   const complete = Boolean(requestedComplete && !truncated
-    && unmodeledGroups.length === 0 && rejectedCombinations.length === 0
+    && unmodeledGroups.length === 0 && rejectedOptionCount === 0
+    && rejectedCombinations.length === 0
     && scenarios.length === theoreticalScenarioCount);
   const hiddenStateSet = {
     id,
@@ -279,6 +282,7 @@ function buildHypothesisCompletionSetR267({
       declaredGroupCount: hypothesisGroups.length,
       modeledGroupCount: groupRows.length,
       unmodeledGroups,
+      rejectedOptionCount,
       theoreticalScenarioCount,
       generatedScenarioCount: scenarios.length,
       maxScenarioCount,
