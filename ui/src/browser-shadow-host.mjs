@@ -1,6 +1,7 @@
 'use strict';
 
 const STATE_ENDPOINT = 'pvp_battle_state.php';
+const STATE_READ_RETRY_MAX_DELAY_MS = 30000;
 const BROWSER_RUN_STOPPED = Symbol('veyra.browser.runStopped');
 
 function fail(code, message, details = {}) {
@@ -340,6 +341,8 @@ export function createVeyraBrowserShadowHost({
   let lastResult = null;
   let lastError = null;
   let pollCount = 0;
+  let stateReadReconnectAttempts = 0;
+  let stateReadNextRetryDelayMs = null;
   let lastStateReadAtMs = null;
   let lastStateReadTurnNo = null;
   let lastReconciliation = null;
@@ -489,6 +492,7 @@ export function createVeyraBrowserShadowHost({
             // poller. Recheck the page before propagating that failure so a
             // route change also stops the retry loop.
             enforceCurrentPageContext();
+            stateReadReconnectAttempts = Math.min(stateReadReconnectAttempts + 1, Number.MAX_SAFE_INTEGER);
             throw error;
           }
           // Discard responses fetched during SPA navigation before they can be
@@ -496,6 +500,8 @@ export function createVeyraBrowserShadowHost({
           // response's own match identifier and must still match the explicit
           // Start context after the asynchronous read completes.
           enforceCurrentPageContext();
+          stateReadReconnectAttempts = 0;
+          stateReadNextRetryDelayMs = null;
           lastStateReadAtMs = localNow();
           lastStateReadTurnNo = Number.isSafeInteger(payload?.match?.turn_no)
             ? payload.match.turn_no : null;
@@ -558,6 +564,18 @@ export function createVeyraBrowserShadowHost({
         enforceCurrentPageContext();
         return provided;
       };
+      const schedulePoll = (callback, delayMs) => {
+        const baseDelayMs = Number.isSafeInteger(delayMs) && delayMs >= 0 ? delayMs : pollIntervalMs;
+        const retryExponent = Math.min(Math.max(0, stateReadReconnectAttempts - 1), 20);
+        const scheduledDelayMs = stateReadReconnectAttempts > 0
+          ? Math.min(STATE_READ_RETRY_MAX_DELAY_MS, baseDelayMs * (2 ** retryExponent))
+          : baseDelayMs;
+        stateReadNextRetryDelayMs = scheduledDelayMs;
+        return setTimeoutImpl(() => {
+          stateReadNextRetryDelayMs = null;
+          callback();
+        }, scheduledDelayMs);
+      };
       agent = engineApi.createGameClientAutoPlayer({
         matchId: context.matchId,
         pageUserId: context.pageUserId,
@@ -574,7 +592,7 @@ export function createVeyraBrowserShadowHost({
         initialSinceLogId: context.initialSinceLogId,
         onResult: reportResult,
         onError: reportError,
-        setTimeoutImpl,
+        setTimeoutImpl: schedulePoll,
         clearTimeoutImpl
       });
       pinned = Object.freeze({
@@ -584,6 +602,8 @@ export function createVeyraBrowserShadowHost({
       });
       lastResult = null;
       lastError = null;
+      stateReadReconnectAttempts = 0;
+      stateReadNextRetryDelayMs = null;
       lastStateReadAtMs = null;
       lastStateReadTurnNo = null;
       lastReconciliation = null;
@@ -613,30 +633,15 @@ export function createVeyraBrowserShadowHost({
     }
     agent = null;
     pinned = null;
+    stateReadNextRetryDelayMs = null;
     return wasRunning;
   }
 
   function tickNow() {
     if (!running || !agent) return false;
-    return agent.tickNow() === true;
-  }
-
-  function readPollerDiagnostics() {
-    try {
-      const status = agent?.getStatus?.();
-      const player = status && typeof status === 'object' ? status.player : null;
-      return Object.freeze({
-        stateReadReconnectAttempts: Number.isSafeInteger(player?.consecutiveStateReadFailures)
-          && player.consecutiveStateReadFailures >= 0 ? player.consecutiveStateReadFailures : null,
-        stateReadNextRetryDelayMs: Number.isSafeInteger(player?.nextPollDelayMs)
-          && player.nextPollDelayMs >= 0 ? player.nextPollDelayMs : null
-      });
-    } catch (_) {
-      return Object.freeze({
-        stateReadReconnectAttempts: null,
-        stateReadNextRetryDelayMs: null
-      });
-    }
+    const started = agent.tickNow() === true;
+    if (started) stateReadNextRetryDelayMs = null;
+    return started;
   }
 
   return Object.freeze({
@@ -644,7 +649,6 @@ export function createVeyraBrowserShadowHost({
     stop,
     tickNow,
     getStatus() {
-      const pollerDiagnostics = readPollerDiagnostics();
       return Object.freeze({
         status: running ? 'shadow_running' : lastError ? 'shadow_stopped_error' : 'shadow_stopped',
         mode: 'shadow_only',
@@ -654,7 +658,8 @@ export function createVeyraBrowserShadowHost({
         activationAuthorized: false,
         requestSent: false,
         pollCount,
-        ...pollerDiagnostics,
+        stateReadReconnectAttempts,
+        stateReadNextRetryDelayMs,
         localStateReadAgeMs: localStateReadAgeMs(),
         stateReadAgeBasis: 'local_elapsed_since_successfully_decoded_state_response',
         serverTimestampUsed: false,
