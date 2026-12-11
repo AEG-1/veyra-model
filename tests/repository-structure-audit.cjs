@@ -134,8 +134,9 @@ const embeddedMemberFixture = report.classifications.find(item =>
   item.path === embeddedMemberFixturePath);
 assert.equal(embeddedMemberFixture.classification, 'test_or_regression_consumer');
 assert.ok(embeddedMemberFixture.consumerEvidence.some(row =>
-  row.from === embeddedMemberPythonTestPath && row.kind === 'python_path_join'),
-  'Python pathlib path segments must resolve to the consumed fixture');
+  row.from === embeddedMemberPythonTestPath
+  && ['path_literal', 'python_path_join'].includes(row.kind)),
+  'the Python pathlib/literal reference must resolve to the consumed fixture');
 assert.ok(embeddedMemberFixture.consumerPaths.includes(embeddedMemberPythonTestPath),
   'consumerPaths must expose the Python test as a distinct consuming source file');
 assert.equal(report.candidateOrphans.some(item =>

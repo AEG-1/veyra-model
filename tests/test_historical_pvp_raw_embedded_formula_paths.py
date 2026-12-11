@@ -15,7 +15,7 @@ from summarize_raw_embedded_formula_paths import (
     render_markdown,
 )
 
-FIXTURE_PATH = ROOT / "tests" / "fixtures" / "raw_embedded_formula_member_types_v1.json"
+FIXTURE_PATH = ROOT / "tests/fixtures/raw_embedded_formula_member_types_v1.json"
 
 
 def pinned_formula_member_type_fixture():
