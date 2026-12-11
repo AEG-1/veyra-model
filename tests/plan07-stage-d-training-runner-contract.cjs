@@ -702,15 +702,16 @@ const originalGlobalFetch = globalThis.fetch;
 const originalGithubToken = process.env.GITHUB_TOKEN;
 let gate0ApprovalCommentReads = 0;
 let rootProviderInitializations = 0;
-const rootGuardApi = new Proxy(api, {
-  get(target, property, receiver) {
-    const value = Reflect.get(target, property, receiver);
-    if (property !== 'createVeyraOfflineSelfPlayNativeLegalActionProviderR501'
-        || typeof value !== 'function') return value;
-    return (...args) => {
-      rootProviderInitializations += 1;
-      return Reflect.apply(value, target, args);
-    };
+// The maintained API is frozen and exports this function as a
+// non-configurable, non-writable own property. Shadow it on an inheriting
+// test wrapper instead of Proxy-wrapping the frozen property (which violates
+// the Proxy get invariant).
+const rootGuardApi = Object.create(api);
+Object.defineProperty(rootGuardApi, 'createVeyraOfflineSelfPlayNativeLegalActionProviderR501', {
+  configurable: true,
+  value: (...args) => {
+    rootProviderInitializations += 1;
+    return Reflect.apply(api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501, api, args);
   }
 });
 const fetchGate0Approval = makeEvidenceFetch(validEvidenceComment);
