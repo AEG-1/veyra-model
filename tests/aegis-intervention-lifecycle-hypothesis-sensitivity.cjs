@@ -470,11 +470,35 @@ function recipientTargetable(world, actor) {
     .some(recipientSet => recipientSet.includes(world.recipient.id));
 }
 
-function runForeignAttackCandidate(worldId) {
-  const world = makeForeignWorld(worldId);
+function cloneWorldFromSnapshot(snapshot, worldId) {
+  const units = structuredClone(snapshot.units);
+  const byId = new Map(units.map(unit => [String(unit.id), unit]));
+  return {
+    worldId,
+    units,
+    byId,
+    protector: byId.get(PROTECTOR),
+    recipient: byId.get(RECIPIENT),
+    foreignProtector: byId.get(FOREIGN_PROTECTOR),
+    enemyOne: byId.get(ENEMY_ONE),
+    enemyTwo: byId.get(ENEMY_TWO),
+    incomingEnemy: byId.get(INCOMING_ENEMY),
+    sequence: 0
+  };
+}
+
+function runForeignAttackCandidate(policySnapshot, worldId) {
+  const world = cloneWorldFromSnapshot(policySnapshot, worldId);
   const attack = resolveEngineAction(world, world.protector, world.enemyOne, 'Slash');
   const impact = resolveIncomingEngineHit(world);
   return scoreOutcome(world, engineDamage(attack), impact, 0);
+}
+
+function runForeignProtectCandidate(policySnapshot, worldId) {
+  const world = cloneWorldFromSnapshot(policySnapshot, worldId);
+  const cast = resolveAegisCast(world);
+  const impact = resolveIncomingEngineHit(world);
+  return scoreOutcome(world, engineDamage(cast), impact, aegisAction.tokenTransition.cost);
 }
 
 function runForeignPolicy(policy) {
@@ -492,14 +516,17 @@ function runForeignPolicy(policy) {
       'Engine reject path must leave the active foreign protector link unchanged');
     sourceDisposition = 'current_engine_and_effect_helper_reject_active_foreign_protector';
   } else if (policy === 'replace') {
-    // Local policy alternative: replacing the old protector clears its link
-    // before the Engine resolves the new Aegis attack and installs A's link.
+    // Local policy alternative: replace B's active link with the one owned by
+    // A before computing post-policy targetability or comparing candidate actions.
     policyWorld.recipient.aegisProtections = [];
     api.effects.validateAegisProtectionState(policyWorld.recipient);
-    sourceDisposition = 'local_hypothesis_replaces_foreign_link_before_engine_cast';
+    api.effects.applyAegisProtection(policyWorld.recipient, policyWorld.protector, {
+      sacredOathExtended: false
+    });
+    sourceDisposition = 'local_hypothesis_replaces_foreign_link_with_protector_a';
   } else if (policy === 'coexist') {
     // Local alternative ledger is structurally valid, but both R448 target
-    // selection and the Engine's incoming-damage path must remain unresolved.
+    // selection and the Engine incoming-damage path remain unresolved.
     policyWorld.recipient.aegisProtections.push({
       protectorId: String(policyWorld.protector.id),
       actionsRemaining: 1,
@@ -514,26 +541,22 @@ function runForeignPolicy(policy) {
 
   const protectorATargetable = recipientTargetable(policyWorld, policyWorld.protector);
   const protectorCTargetable = recipientTargetable(policyWorld, policyWorld.foreignProtector);
+  // Both candidates clone the same post-policy state. This preserves
+  // comparability while Engine.resolveAttack supplies the true owner-action
+  // finalizer and incoming damage redirect for each branch.
   const actionScores = policy === 'coexist' ? null : [{
     actionId: 'attack_enemy',
-    ...runForeignAttackCandidate('foreign_policy_' + policy + '_attack')
+    ...runForeignAttackCandidate(policyWorld, 'foreign_policy_' + policy + '_attack')
   }];
   if (policy === 'replace' && protectorATargetable) {
-    const protectWorld = makeForeignWorld('foreign_policy_replace_protect');
-    // Apply the same local replacement transform to the protect-candidate
-    // branch, then use the R501-selected action receipt in Engine.resolveAttack.
-    protectWorld.recipient.aegisProtections = [];
-    api.effects.validateAegisProtectionState(protectWorld.recipient);
-    const cast = resolveAegisCast(protectWorld);
-    const impact = resolveIncomingEngineHit(protectWorld);
     actionScores.push({
       actionId: 'protect_recipient',
-      ...scoreOutcome(protectWorld, engineDamage(cast), impact, aegisAction.tokenTransition.cost)
+      ...runForeignProtectCandidate(policyWorld, 'foreign_policy_replace_protect')
     });
   }
 
   const coexistIncoming = policy === 'coexist'
-    ? resolveIncomingEngineHit(policyWorld) : null;
+    ? resolveIncomingEngineHit(cloneWorldFromSnapshot(policyWorld, 'foreign_policy_coexist_incoming')) : null;
   const ranked = actionScores ? rank(actionScores) : null;
   return Object.freeze({
     worldId: 'foreign_protector_' + policy,
