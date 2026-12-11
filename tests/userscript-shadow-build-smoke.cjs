@@ -230,6 +230,8 @@ function makeBattlePayload({
   turnUserId = meUserId,
   turnRosterUserId = turnUserId,
   turnSide = 'ally',
+  duplicateTurnKey = false,
+  duplicateTurnKeyAcrossSides = false,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -259,6 +261,12 @@ function makeBattlePayload({
           advanced_resource_name: advancedResourceName
         } : {})
       };
+    }
+    if (duplicateTurnKey && side === turnSide) {
+      players.duplicate_turn_key = { ...players['1'] };
+    }
+    if (duplicateTurnKeyAcrossSides && side !== turnSide) {
+      players.duplicate_turn_key = { key: turnSide + ':1' };
     }
     teams[side] = { players_by_num: players };
   }
@@ -295,7 +303,8 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, pinAccountId, pinSide,
+  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, duplicateTurnKey = false,
+  duplicateTurnKeyAcrossSides = false, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -316,7 +325,8 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
-    meUserId, turnUserId, turnRosterUserId, turnSide, teamMode,
+    meUserId, turnUserId, turnRosterUserId, turnSide, duplicateTurnKey,
+    duplicateTurnKeyAcrossSides, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
@@ -627,6 +637,26 @@ async function main() {
   });
   assert.equal(strictTypeTurnRosterIdentity.engineModes.length, 0,
     'same-text different-type user IDs are rejected before the R244 Engine input builder');
+
+  const duplicateTurnRosterKey = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally', duplicateTurnKey: true,
+    pinAccountId: '4401', pinSide: 'ally',
+    expectedStatus: 'not_ready'
+  });
+  assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
+    'R245 rejects an ambiguous current-turn key before R244 input construction');
+  assert.equal(duplicateTurnRosterKey.enginePageUserIdTypes.length, 0,
+    'a duplicate turn-key identity never reaches the canonical Engine-input builder');
+
+  const duplicateTurnKeyAcrossSides = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    duplicateTurnKeyAcrossSides: true,
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready'
+  });
+  assert.equal(duplicateTurnKeyAcrossSides.engineModes.length, 0,
+    'a turn key duplicated across ally and enemy rosters is rejected before R244 input construction');
+  assert.equal(duplicateTurnKeyAcrossSides.enginePageUserIdTypes.length, 0,
+    'cross-side key ambiguity never reaches the canonical Engine-input builder');
 
   // R244 preserves an explicitly present native token maximum and derives
   // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
