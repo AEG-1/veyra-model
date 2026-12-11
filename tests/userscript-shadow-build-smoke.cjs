@@ -624,11 +624,10 @@ async function main() {
   const duplicateTurnRosterKey = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally', duplicateTurnKey: true,
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready'
   });
   assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
-    'multiple same-side roster rows claiming turn.key are rejected before R244 input construction');
+    'R245 rejects an ambiguous current-turn key before R244 input construction');
   assert.equal(duplicateTurnRosterKey.enginePageUserIdTypes.length, 0,
     'a duplicate turn-key identity never reaches the canonical Engine-input builder');
 
