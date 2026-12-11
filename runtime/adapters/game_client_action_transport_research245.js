@@ -34,6 +34,18 @@ const REQUEST_TIMEOUT_KINDS = new Set([
   'action_post'
 ]);
 const REQUEST_DEADLINE_ERRORS_BY_SIGNAL = new WeakMap();
+const REQUEST_ABORT_ERRORS_BY_SIGNAL = new WeakMap();
+
+function requestAbortErrorForSignalResearch245(signal) {
+  return signal && (typeof signal === 'object' || typeof signal === 'function')
+    ? REQUEST_ABORT_ERRORS_BY_SIGNAL.get(signal) || null
+    : null;
+}
+
+function throwIfRequestAbortedResearch245(signal) {
+  const abortError = requestAbortErrorForSignalResearch245(signal);
+  if (abortError) throw abortError;
+}
 
 function requestDeadlineTimeoutForSignalResearch245(signal) {
   return signal && (typeof signal === 'object' || typeof signal === 'function')
@@ -57,7 +69,8 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
   AbortControllerImpl = globalThis.AbortController,
-  requestSent = false
+  requestSent = false,
+  callerSignal = null
 } = {}) {
   if (!REQUEST_TIMEOUT_KINDS.has(requestKind)) {
     fail('GAME_CLIENT_ACTION_REQUEST_KIND_INVALID', 'requestKind must be one of the maintained R245 transport request kinds');
@@ -77,6 +90,19 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   if (typeof AbortControllerImpl !== 'function') {
     fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_REQUIRED', 'request deadline requires AbortController support');
   }
+  if (callerSignal != null) {
+    if (requestKind !== 'battle_state_get') {
+      fail('GAME_CLIENT_ACTION_CALLER_ABORT_NOT_ALLOWED',
+        'caller cancellation is supported only for the read-only battle-state GET');
+    }
+    if (typeof callerSignal !== 'object'
+        || typeof callerSignal.aborted !== 'boolean'
+        || typeof callerSignal.addEventListener !== 'function'
+        || typeof callerSignal.removeEventListener !== 'function') {
+      fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID',
+        'callerSignal must expose aborted, addEventListener() and removeEventListener()');
+    }
+  }
 
   const controller = new AbortControllerImpl();
   if (!controller || !controller.signal
@@ -88,14 +114,20 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   let timerId;
   let timerCreated = false;
   let rejectTimeout;
+  let rejectCallerAbort = null;
+  let callerAbortListener = null;
   const timeoutPromise = new Promise((resolve, reject) => {
     rejectTimeout = reject;
+  });
+  const callerAbortPromise = callerSignal == null ? null : new Promise((resolve, reject) => {
+    rejectCallerAbort = reject;
   });
   // Do not schedule the operation until the deadline itself is installed. A
   // throwing/incompatible timer implementation must never let a POST proceed
   // without the request bound that the caller configured.
   try {
     timerId = setTimeoutImpl(() => {
+      if (requestAbortErrorForSignalResearch245(controller.signal)) return;
       const error = new Error(requestKind + ' exceeded its ' + timeoutMs + ' ms transport request deadline');
       error.name = 'TimeoutError';
       error.code = REQUEST_TIMEOUT_ERROR_CODE;
@@ -119,16 +151,49 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
       });
   }
 
-  // Start the operation synchronously after the deadline is installed. This
-  // preserves the browser host's immediate Start semantics: Stop cannot run
-  // between Start and a deferred fetch invocation. Synchronous adapter throws
-  // are converted to a rejected promise so the same timeout race/cleanup path
-  // handles both sync and async failures.
+  if (callerSignal != null) {
+    callerAbortListener = () => {
+      // Preserve whichever terminal condition happened first. This keeps the
+      // existing request-deadline classification authoritative at its edge.
+      if (requestDeadlineTimeoutForSignalResearch245(controller.signal)
+          || requestAbortErrorForSignalResearch245(controller.signal)) return;
+      const error = new Error(requestKind + ' was cancelled by its caller');
+      error.name = 'AbortError';
+      error.code = 'GAME_CLIENT_ACTION_REQUEST_ABORTED';
+      error.requestKind = requestKind;
+      error.requestSent = false;
+      REQUEST_ABORT_ERRORS_BY_SIGNAL.set(controller.signal, error);
+      try { controller.abort(error); } catch (_) { /* the cancellation race still releases the caller */ }
+      rejectCallerAbort(error);
+    };
+    try {
+      // Register before checking 'aborted' so an abort racing this setup cannot
+      // be missed. The external signal is never forwarded directly to fetch;
+      // only the composed, request-local controller signal leaves this helper.
+      callerSignal.addEventListener('abort', callerAbortListener, { once: true });
+      if (callerSignal.aborted === true) callerAbortListener();
+    } catch (cause) {
+      if (timerCreated) {
+        timerCreated = false;
+        try { clearTimeoutImpl(timerId); } catch (_) { /* preserve validation failure */ }
+      }
+      try { callerSignal.removeEventListener('abort', callerAbortListener); } catch (_) { /* best effort */ }
+      fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID',
+        'callerSignal could not be observed for cancellation', {
+          cause: cause && cause.message ? cause.message : String(cause)
+        });
+    }
+  }
+
+  // Start the operation synchronously after the deadline is installed and the
+  // caller signal is observed. A pre-aborted caller never starts a fetch.
+  // Synchronous adapter throws use the same race/cleanup path as async errors.
   let operationPromise;
   try {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
-    operationPromise = timeoutError
-      ? Promise.reject(timeoutError)
+    const abortError = requestAbortErrorForSignalResearch245(controller.signal);
+    operationPromise = timeoutError || abortError
+      ? Promise.reject(timeoutError || abortError)
       : Promise.resolve(operation(controller.signal));
   } catch (error) {
     operationPromise = Promise.reject(error);
@@ -136,12 +201,20 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   operationPromise = operationPromise.catch(error => {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
     if (timeoutError) throw timeoutError;
+    const abortError = requestAbortErrorForSignalResearch245(controller.signal);
+    if (abortError) throw abortError;
     throw error;
   });
 
   try {
-    return await Promise.race([operationPromise, timeoutPromise]);
+    const pending = [operationPromise, timeoutPromise];
+    if (callerAbortPromise) pending.push(callerAbortPromise);
+    return await Promise.race(pending);
   } finally {
+    if (callerSignal != null && callerAbortListener) {
+      try { callerSignal.removeEventListener('abort', callerAbortListener); } catch (_) { /* do not mask result */ }
+      callerAbortListener = null;
+    }
     if (timerCreated) {
       timerCreated = false;
       try { clearTimeoutImpl(timerId); } catch (_) { /* do not mask the request result */ }
@@ -665,7 +738,11 @@ function createGameClientActionTransportResearch245({
   const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
   const killSwitch = ProductionControlsR459.createKillSwitchR459();
 
-  async function readBattleState(matchId, sinceLogId = 0) {
+  async function readBattleState(matchId, sinceLogId = 0, options = {}) {
+    if (options != null && (typeof options !== 'object' || Array.isArray(options))) {
+      fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID', 'readBattleState options must be an object');
+    }
+    const callerSignal = options?.signal ?? null;
     return runWithRequestDeadlineResearch245('battle_state_get', async signal => {
       const response = await fetchImpl(api.state + '?match_id=' + encodeURIComponent(matchId)
         + '&since_log_id=' + encodeURIComponent(sinceLogId) + '&fresh=1', {
@@ -674,6 +751,7 @@ function createGameClientActionTransportResearch245({
         signal
       });
       throwIfRequestDeadlineExpiredResearch245(signal);
+      throwIfRequestAbortedResearch245(signal);
       if (!response || !response.ok) {
         fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
           matchId: String(matchId), sinceLogId, status: response ? response.status : null
@@ -683,9 +761,12 @@ function createGameClientActionTransportResearch245({
       try {
         data = await response.json();
         throwIfRequestDeadlineExpiredResearch245(signal);
+        throwIfRequestAbortedResearch245(signal);
       } catch (cause) {
         const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
         if (timeoutError) throw timeoutError;
+        const abortError = requestAbortErrorForSignalResearch245(signal);
+        if (abortError) throw abortError;
         fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
           matchId: String(matchId), sinceLogId, cause: cause?.message || String(cause)
         });
@@ -697,7 +778,7 @@ function createGameClientActionTransportResearch245({
       }
       resolveGameClientResponseMatchIdentityResearch250(data, matchId);
       return data;
-    }, requestDeadlineOptions);
+    }, { ...requestDeadlineOptions, callerSignal });
   }
 
   async function readCsrf(matchId) {
@@ -1341,7 +1422,8 @@ function createGameClientAutoPlayerResearch245({
   onResult = () => {},
   onError = () => {},
   setTimeoutImpl = globalThis.setTimeout,
-  clearTimeoutImpl = globalThis.clearTimeout
+  clearTimeoutImpl = globalThis.clearTimeout,
+  AbortControllerImpl = globalThis.AbortController
 } = {}) {
   const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
@@ -1356,12 +1438,16 @@ function createGameClientAutoPlayerResearch245({
   if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
     throw new TypeError('timeout functions must be supplied');
   }
+  if (typeof AbortControllerImpl !== 'function') {
+    throw new TypeError('AbortControllerImpl must be a function');
+  }
   let running = false;
   let inFlight = false;
   let timer = null;
   // A generation invalidates every continuation from a stopped run. It also
   // prevents a quick stop/start from reviving the old in-flight tick.
   let lifecycleGeneration = 0;
+  let lifecycleAbortController = null;
   let lastLogId = finiteInteger(initialSinceLogId, 'initialSinceLogId', 0);
   let blockedTurnNo = null;
   let lastResult = null;
@@ -1370,11 +1456,15 @@ function createGameClientAutoPlayerResearch245({
   async function tick(expectedGeneration = lifecycleGeneration) {
     if (!running || inFlight || expectedGeneration !== lifecycleGeneration) return;
     const isActive = () => running && expectedGeneration === lifecycleGeneration;
+    const requestController = lifecycleAbortController;
+    if (!requestController || !requestController.signal) return;
     inFlight = true;
     let observedTurnNo = null;
     try {
       const requestedSinceLogId = lastLogId;
-      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
+      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId, {
+        signal: requestController.signal
+      });
       // Stop may occur while the state GET/body is pending. Its eventual
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
@@ -1481,6 +1571,16 @@ function createGameClientAutoPlayerResearch245({
   return {
     start() {
       if (running) return false;
+      const controller = new AbortControllerImpl();
+      if (!controller || !controller.signal
+          || (typeof controller.signal !== 'object' && typeof controller.signal !== 'function')
+          || typeof controller.signal.aborted !== 'boolean'
+          || typeof controller.signal.addEventListener !== 'function'
+          || typeof controller.signal.removeEventListener !== 'function'
+          || typeof controller.abort !== 'function') {
+        throw new TypeError('AbortControllerImpl must expose an AbortSignal-compatible controller');
+      }
+      lifecycleAbortController = controller;
       running = true;
       lifecycleGeneration += 1;
       if (!inFlight) void tick(lifecycleGeneration);
@@ -1492,6 +1592,14 @@ function createGameClientAutoPlayerResearch245({
       if (!running && timer == null) return false;
       running = false;
       lifecycleGeneration += 1;
+      const controller = lifecycleAbortController;
+      lifecycleAbortController = null;
+      if (controller && controller.signal.aborted !== true) {
+        const stopReason = new Error('AutoPlayer stopped the current state-read generation');
+        stopReason.code = 'GAME_CLIENT_ACTION_POLL_STOPPED';
+        stopReason.requestSent = false;
+        try { controller.abort(stopReason); } catch (_) { /* generation invalidation remains authoritative */ }
+      }
       if (timer != null) clearTimeoutImpl(timer);
       timer = null;
       return true;

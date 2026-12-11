@@ -110,11 +110,26 @@ function createManualTimerHarness() {
 
 class FakeAbortController {
   constructor() {
-    this.signal = { aborted: false, reason: undefined };
+    const listeners = new Set();
+    this.listeners = listeners;
+    this.signal = {
+      aborted: false,
+      reason: undefined,
+      addEventListener(type, listener) {
+        if (type === 'abort' && typeof listener === 'function') listeners.add(listener);
+      },
+      removeEventListener(type, listener) {
+        if (type === 'abort') listeners.delete(listener);
+      }
+    };
   }
   abort(reason) {
+    if (this.signal.aborted) return;
     this.signal.aborted = true;
     this.signal.reason = reason;
+    const event = { type: 'abort', target: this.signal };
+    for (const listener of [...this.listeners]) listener.call(this.signal, event);
+    this.listeners.clear();
   }
 }
 
@@ -2955,6 +2970,123 @@ async function main() {
   assert.equal(successfulTimeouts.scheduled[0].cleared, true,
     'a successful request must also clear its deadline timer');
 
+  // Caller cancellation composes with the request-local deadline controller.
+  const callerAbortTimers = createManualTimerHarness();
+  const callerController = new FakeAbortController();
+  let composedAbortSignal = null;
+  let callerAbortOperationCalls = 0;
+  const callerCancelledOperation = R245.runWithRequestDeadlineResearch245(
+    'battle_state_get',
+    signal => {
+      composedAbortSignal = signal;
+      callerAbortOperationCalls += 1;
+      return new Promise(() => {});
+    },
+    {
+      callerSignal: callerController.signal,
+      timeoutMs: 500,
+      setTimeoutImpl: callerAbortTimers.setTimeout,
+      clearTimeoutImpl: callerAbortTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    }
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(callerAbortOperationCalls, 1);
+  assert.equal(composedAbortSignal.aborted, false);
+  callerController.abort(new Error('operator Stop'));
+  await assert.rejects(callerCancelledOperation, error =>
+    error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+      && error.requestKind === 'battle_state_get'
+      && error.requestSent === false,
+  'caller cancellation must be distinct from a network timeout');
+  assert.equal(composedAbortSignal.aborted, true);
+  assert.equal(composedAbortSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
+  assert.equal(callerAbortTimers.scheduled[0].cleared, true,
+    'caller cancellation must clear the request deadline timer');
+
+  // Stop can arrive after GET headers but before the response body is read.
+  // This body deliberately ignores AbortSignal; the caller-abort race must
+  // still release readBattleState and clear its independent request deadline.
+  {
+    const bodyAbortTimers = createManualTimerHarness();
+    const bodyCaller = new FakeAbortController();
+    let bodyRequestSignal = null;
+    let bodyReadStarted = false;
+    const bodyTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl(url, options) {
+        assert.match(url, /pvp_battle_state\.php/);
+        assert.equal(options.method, 'GET');
+        bodyRequestSignal = options.signal;
+        return {
+          ok: true,
+          status: 200,
+          json() {
+            bodyReadStarted = true;
+            return new Promise(() => {});
+          }
+        };
+      },
+      requestTimeoutMs: 15000,
+      requestTimeoutSetTimeoutImpl: bodyAbortTimers.setTimeout,
+      requestTimeoutClearTimeoutImpl: bodyAbortTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    });
+    const bodyRead = bodyTransport.readBattleState(7001, 0, { signal: bodyCaller.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(bodyReadStarted, true,
+      'the response body must be pending before the cancellation scenario begins');
+    assert.equal(bodyRequestSignal.aborted, false);
+    assert.equal(bodyAbortTimers.scheduled.length, 1);
+    bodyCaller.abort(new Error('operator Stop during response.json()'));
+    await assert.rejects(bodyRead, error =>
+      error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+        && error.requestKind === 'battle_state_get'
+        && error.requestSent === false,
+    'Stop during body consumption is caller cancellation, not unreadable JSON or timeout');
+    assert.equal(bodyRequestSignal.aborted, true,
+      'Stop during response.json() aborts the composed GET signal');
+    assert.equal(bodyRequestSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
+    assert.equal(bodyAbortTimers.scheduled[0].cleared, true,
+      'Stop during body consumption clears the request deadline timer');
+  }
+
+  const preAbortedCaller = new FakeAbortController();
+  preAbortedCaller.abort(new Error('already stopped'));
+  const preAbortedTimers = createManualTimerHarness();
+  let preAbortedOperationStarted = false;
+  await assert.rejects(
+    R245.runWithRequestDeadlineResearch245(
+      'battle_state_get',
+      () => {
+        preAbortedOperationStarted = true;
+        return Promise.resolve('must-not-start');
+      },
+      {
+        callerSignal: preAbortedCaller.signal,
+        timeoutMs: 500,
+        setTimeoutImpl: preAbortedTimers.setTimeout,
+        clearTimeoutImpl: preAbortedTimers.clearTimeout,
+        AbortControllerImpl: FakeAbortController
+      }
+    ),
+    error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+  );
+  assert.equal(preAbortedOperationStarted, false,
+    'a pre-aborted caller must not start a fetch');
+  assert.equal(preAbortedTimers.scheduled[0].cleared, true);
+
+  await assert.rejects(
+    R245.runWithRequestDeadlineResearch245('action_post', () => Promise.resolve('must-not-run'), {
+      callerSignal: new FakeAbortController().signal,
+      timeoutMs: 500,
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl() {},
+      AbortControllerImpl: FakeAbortController
+    }),
+    error => error?.code === 'GAME_CLIENT_ACTION_CALLER_ABORT_NOT_ALLOWED',
+    'caller cancellation must never be permitted for an action POST'
+  );
+
   let operationStartedWithoutTimer = false;
   await assert.rejects(
     R245.runWithRequestDeadlineResearch245('action_post', () => {
@@ -3049,6 +3181,142 @@ async function main() {
     'a stalled state request must not hold the poller inFlight guard indefinitely');
   assert.equal(pollTimers.length, 1,
     'the poller must schedule its next tick after the bounded timeout');
+
+  // Stop the real R245 transport while its fetch ignores AbortSignal. The
+  // composed cancellation race must still release the poller immediately.
+  {
+    const stopDeadlineTimers = createManualTimerHarness();
+    const stopPollTimers = [];
+    const stopFetches = [];
+    let stopEngineCalls = 0;
+    let stopResultCalls = 0;
+    let stopErrorCalls = 0;
+    const stopTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl(url, options) {
+        stopFetches.push({ url, options });
+        return new Promise(() => {});
+      },
+      requestTimeoutMs: 15000,
+      requestTimeoutSetTimeoutImpl: stopDeadlineTimers.setTimeout,
+      requestTimeoutClearTimeoutImpl: stopDeadlineTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    });
+    const stopPoller = R245.createGameClientAutoPlayerResearch245({
+      matchId: 7001,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      engineInputProvider() { stopEngineCalls += 1; return {}; },
+      legalActionsProvider() { stopEngineCalls += 1; return []; },
+      transport: stopTransport,
+      AbortControllerImpl: FakeAbortController,
+      onResult() { stopResultCalls += 1; },
+      onError() { stopErrorCalls += 1; },
+      setTimeoutImpl(callback, delay) {
+        const handle = { callback, delay, cleared: false };
+        stopPollTimers.push(handle);
+        return handle;
+      },
+      clearTimeoutImpl(handle) { if (handle) handle.cleared = true; }
+    });
+    assert.equal(stopPoller.start(), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopFetches.length, 1);
+    assert.equal(stopFetches[0].options.method, 'GET');
+    const requestSignal = stopFetches[0].options.signal;
+    assert.equal(requestSignal.aborted, false);
+    assert.equal(stopDeadlineTimers.scheduled.length, 1);
+    assert.equal(stopPoller.getStatus().inFlight, true);
+    assert.equal(stopPoller.stop(), true);
+    assert.equal(requestSignal.aborted, true,
+      'Stop must synchronously abort the in-flight same-origin state GET');
+    assert.equal(requestSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopDeadlineTimers.scheduled[0].cleared, true,
+      'Stop must release the 15-second request deadline timer');
+    assert.equal(stopPoller.getStatus().inFlight, false,
+      'an ignored fetch abort must not leave the poller inFlight');
+    assert.equal(stopPoller.getStatus().running, false);
+    assert.equal(stopPollTimers.length, 0,
+      'Stop must not schedule another poll after caller cancellation');
+    assert.equal(stopEngineCalls, 0);
+    assert.equal(stopResultCalls, 0);
+    assert.equal(stopErrorCalls, 0,
+      'normal Stop must not surface caller cancellation as an operational error');
+  }
+
+  // Restart during cancellation gets a fresh controller. The new generation
+  // waits for the old ignored fetch to drain and then performs one fresh read.
+  {
+    const restartDeadlineTimers = createManualTimerHarness();
+    const restartPollTimers = [];
+    const restartFetches = [];
+    let restartResultCalls = 0;
+    let restartErrorCalls = 0;
+    const restartTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl(url, options) {
+        restartFetches.push({ url, options });
+        return new Promise(() => {});
+      },
+      requestTimeoutMs: 15000,
+      requestTimeoutSetTimeoutImpl: restartDeadlineTimers.setTimeout,
+      requestTimeoutClearTimeoutImpl: restartDeadlineTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    });
+    const restartPoller = R245.createGameClientAutoPlayerResearch245({
+      matchId: 7001,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      engineInputProvider() { throw new Error('cancelled reads must not reach Engine input'); },
+      legalActionsProvider() { throw new Error('cancelled reads must not reach candidate enumeration'); },
+      transport: restartTransport,
+      AbortControllerImpl: FakeAbortController,
+      onResult() { restartResultCalls += 1; },
+      onError() { restartErrorCalls += 1; },
+      setTimeoutImpl(callback, delay) {
+        const handle = { callback, delay, cleared: false };
+        restartPollTimers.push(handle);
+        return handle;
+      },
+      clearTimeoutImpl(handle) { if (handle) handle.cleared = true; }
+    });
+    assert.equal(restartPoller.start(), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(restartFetches.length, 1);
+    const oldSignal = restartFetches[0].options.signal;
+    assert.equal(restartPoller.stop(), true);
+    assert.equal(oldSignal.aborted, true);
+    assert.equal(restartPoller.start(), true,
+      'an explicit restart while the old read drains starts a new lifecycle generation');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(restartFetches.length, 1,
+      'restart must not overlap the still-draining cancelled read');
+    assert.equal(restartPollTimers.length, 1,
+      'the draining generation schedules one poll for the current generation');
+    assert.equal(restartPollTimers[0].delay, 650);
+    restartPollTimers[0].callback();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(restartFetches.length, 2,
+      'the restarted generation performs one fresh state GET');
+    const newSignal = restartFetches[1].options.signal;
+    assert.notEqual(newSignal, oldSignal,
+      'restart must not reuse the stopped generation request signal');
+    assert.equal(oldSignal.aborted, true);
+    assert.equal(newSignal.aborted, false);
+    assert.equal(restartDeadlineTimers.scheduled.length, 2);
+    assert.equal(restartDeadlineTimers.scheduled[0].cleared, true);
+    assert.equal(restartDeadlineTimers.scheduled[1].cleared, false);
+    assert.equal(restartPoller.stop(), true);
+    assert.equal(newSignal.aborted, true,
+      'a subsequent Stop aborts the current generation state GET');
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(restartPoller.getStatus().inFlight, false);
+    assert.equal(restartPollTimers.length, 1,
+      'a stopped restarted generation must not schedule another poll');
+    assert.equal(restartResultCalls, 0);
+    assert.equal(restartErrorCalls, 0);
+  }
 
   // CSRF page-body reads are bounded too. Keep the test global token isolated
   // and restore its original descriptor regardless of assertion outcome.

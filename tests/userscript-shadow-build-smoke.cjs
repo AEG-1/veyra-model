@@ -551,11 +551,22 @@ async function runScenario({
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the first session must have an unresolved state GET before Stop');
       assert.equal(fetchCalls.length, 1);
+      const stoppedRequestSignal = fetchCalls[0].options.signal;
+      assert.ok(stoppedRequestSignal && typeof stoppedRequestSignal.aborted === 'boolean',
+        'the installed userscript forwards an AbortSignal to the actual state GET');
+      assert.equal(stoppedRequestSignal.aborted, false);
       stopAndRestart();
+      assert.equal(stoppedRequestSignal.aborted, true,
+        'Stop through the installed panel aborts the underlying same-origin state GET');
+      assert.equal(stoppedRequestSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
       await waitFor(() => pendingFetchResolutions.length === 2,
-        'the replacement session must issue its own state GET');
+        'the replacement session must issue its own state GET even though the old fetch ignores abort');
       assert.equal(fetchCalls.length, 2,
         'the restarted session has exactly one independent state read');
+      const restartedRequestSignal = fetchCalls[1].options.signal;
+      assert.notEqual(restartedRequestSignal, stoppedRequestSignal,
+        'the installed replacement session must use a fresh request signal');
+      assert.equal(restartedRequestSignal.aborted, false);
 
       pendingFetchResolutions[0]();
       await flushContinuations();
@@ -565,6 +576,10 @@ async function runScenario({
         'a state response from the stopped generation cannot produce a decision after restart');
       assert.equal(installed.getStatus().lastError, null,
         'caller-requested Stop does not surface as a runtime error after the stale GET settles');
+      assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
+        'Stop cancellation is not counted as a failed reconnect attempt');
+      assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
+        'Stop cancellation does not schedule reconnect backoff');
       assert.equal(fetchCalls.length, 2,
         'a stale GET completion cannot schedule another poll in the replacement generation');
 
@@ -694,21 +709,18 @@ async function runScenario({
       assert.equal(installed.getStatus().lastError, null,
         'an explicit Stop starts without a stale timeout diagnostic');
 
-      const deadlineTimer = [...timers.entries()].find(([, timer]) => timer?.delayMs === 15000);
-      assert.ok(deadlineTimer,
-        'the in-flight installed GET still owns its R245 request-deadline timer after Stop');
-      timers.delete(deadlineTimer[0]);
-      deadlineTimer[1].callback();
       await waitFor(() => timeoutSignal.aborted && timeoutAbortEvents === 1,
-        'the real R245 deadline aborts the old GET even though its session has already stopped');
-      assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
-        'the late AbortSignal reason is still the bounded R245 deadline, not a Stop release');
+        'Stop immediately aborts the old GET through the composed R245 AbortSignal');
+      assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED',
+        'the installed Stop control releases the GET before its bounded request deadline');
       await flushContinuations();
+      assert.equal([...timers.values()].some(timer => timer?.delayMs === 15000), false,
+        'Stop clears the active R245 request deadline rather than waiting for timeout');
 
       assert.equal(installed.getStatus().shadowRunning, false,
-        'a late request timeout cannot revive the stopped generation');
+        'a stopped generation remains stopped after its GET is cancelled');
       assert.equal(installed.getStatus().lastError, null,
-        'a timeout rejection from the stopped generation is not surfaced as a runtime error');
+        'a caller cancellation from the stopped generation is not surfaced as a runtime error');
       assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
         'a stopped-generation timeout cannot advance the reconnect counter');
       assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
@@ -1561,7 +1573,7 @@ async function main() {
   assert.ok(unsupportedHealPath.engineActorClasses.includes('Cleric'));
   assert.equal(unsupportedHealPath.engineModes.includes('team'), true);
 
-  console.log('Shadow userscript build smoke passed: explicit Start/Stop, Stop/restart invalidation of deferred GET and Engine-input continuations, strict same-response identity, supported solo/5v5 fixtures, action-family fail-closed behavior, GET-only transport, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: explicit Start/Stop, Stop abort of the deferred GET, Stop/restart invalidation of GET and Engine-input continuations, strict same-response identity, supported solo/5v5 fixtures, action-family fail-closed behavior, GET-only transport, production lock, duplicate guard and teardown');
 
 }
 
