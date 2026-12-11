@@ -140,6 +140,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Refresh generated build inputs through the maintained generator
+        run: npm run build:refresh
+      - name: Retain generated refresh manifests for the feature branch
+        uses: actions/upload-artifact@v4
+        with:
+          name: temporary-veyra-source-contract-build-refresh
+          path: |
+            build/module-registry.json
+            SHA256SUMS_SOURCE.txt
+            build/SHA256SUMS_DIST.txt
+          retention-days: 1
       - name: Verify source integrity, deterministic builds, generated checksums and syntax
         run: npm run build:verify
       - name: Run module smoke and equivalence tests
