@@ -709,21 +709,18 @@ async function runScenario({
       assert.equal(installed.getStatus().lastError, null,
         'an explicit Stop starts without a stale timeout diagnostic');
 
-      const deadlineTimer = [...timers.entries()].find(([, timer]) => timer?.delayMs === 15000);
-      assert.ok(deadlineTimer,
-        'the in-flight installed GET still owns its R245 request-deadline timer after Stop');
-      timers.delete(deadlineTimer[0]);
-      deadlineTimer[1].callback();
       await waitFor(() => timeoutSignal.aborted && timeoutAbortEvents === 1,
-        'the real R245 deadline aborts the old GET even though its session has already stopped');
-      assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
-        'the late AbortSignal reason is still the bounded R245 deadline, not a Stop release');
+        'Stop immediately aborts the old GET through the composed R245 AbortSignal');
+      assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED',
+        'the installed Stop control releases the GET before its bounded request deadline');
+      assert.equal([...timers.values()].some(timer => timer?.delayMs === 15000), false,
+        'Stop clears the active R245 request deadline rather than waiting for timeout');
       await flushContinuations();
 
       assert.equal(installed.getStatus().shadowRunning, false,
-        'a late request timeout cannot revive the stopped generation');
+        'a stopped generation remains stopped after its GET is cancelled');
       assert.equal(installed.getStatus().lastError, null,
-        'a timeout rejection from the stopped generation is not surfaced as a runtime error');
+        'a caller cancellation from the stopped generation is not surfaced as a runtime error');
       assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
         'a stopped-generation timeout cannot advance the reconnect counter');
       assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
