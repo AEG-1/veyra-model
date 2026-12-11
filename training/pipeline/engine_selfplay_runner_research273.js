@@ -1310,13 +1310,17 @@ function generateActionValueRows({
   };
 }
 
+function deepFreezeModelSnapshot(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const key of Object.keys(value)) deepFreezeModelSnapshot(value[key]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 function immutableModelSnapshot(model, kind) {
   if (!model || typeof model !== 'object' || Array.isArray(model)) throw new TypeError(`${kind} model must be an object`);
-  const snapshot = { ...model };
-  for (const key of ['featureNames', 'coefficients', 'rankingCoefficients', 'trainingInitialStateClusters', 'trainingInitialStateHashes']) {
-    if (Array.isArray(snapshot[key])) snapshot[key] = Object.freeze(snapshot[key].slice());
-  }
-  return Object.freeze(snapshot);
+  return deepFreezeModelSnapshot(clone(model));
 }
 
 /**
@@ -1327,6 +1331,7 @@ function immutableModelSnapshot(model, kind) {
  */
 function createTrainedPolicyRuntime({
   artifacts, policy, actionValueContinuationPolicy, actionFeatureProvider, wprFeatureProvider,
+  wprFeatureProviderIdentity = null, wprFeatureProviderIdentitySha256 = null,
   allowResearchCandidate = false, includeWpr = true
 } = {}) {
   const descriptor = policyDescriptor(policy, 'policy');
@@ -1357,11 +1362,35 @@ function createTrainedPolicyRuntime({
   let outcomeEvaluator = null;
   if (includeWpr) {
     if (typeof wprFeatureProvider !== 'function') throw new TypeError('wprFeatureProvider is required when includeWpr is true');
+    const runtimeProviderIdentity = Learning.validateRolloutFeatureProviderIdentity(
+      wprFeatureProviderIdentity,
+      wprFeatureProviderIdentitySha256,
+      'Research274 runtime WPR feature provider'
+    );
+    const callbackProviderIdentity = normalizeRolloutFeatureProviderIdentity(
+      wprFeatureProvider,
+      runtimeProviderIdentity.identity
+    );
+    if (stable(callbackProviderIdentity) !== stable(runtimeProviderIdentity.identity)) {
+      throw new TypeError('runtime WPR callback identity does not match its validated descriptor');
+    }
+
     const key = policyKey(descriptor);
     const suppliedWprModel = artifacts.wprByPolicy?.[key]?.model;
     if (!suppliedWprModel) throw new TypeError('WPR model must belong to this exact frozen policy id/version/configuration');
     wprModel = immutableModelSnapshot(suppliedWprModel, 'WPR');
     Learning.validateWprModel(wprModel);
+    const modelProviderIdentity = Learning.validateRolloutFeatureProviderIdentity(
+      wprModel.rolloutFeatureProviderIdentity,
+      wprModel.rolloutFeatureProviderIdentitySha256,
+      'selected candidate WPR model'
+    );
+    if (runtimeProviderIdentity.identitySha256 !== modelProviderIdentity.identitySha256
+        || stable(runtimeProviderIdentity.identity) !== stable(modelProviderIdentity.identity)) {
+      const error = new TypeError('runtime WPR feature provider identity must match the selected candidate WPR model');
+      error.code = 'R274_WPR_FEATURE_PROVIDER_IDENTITY_MISMATCH';
+      throw error;
+    }
     if (wprModel?.kind !== 'engine_self_play_wpr'
         || wprModel.policyId !== descriptor.id
         || wprModel.policyVersion !== descriptor.version
@@ -1394,6 +1423,10 @@ function createTrainedPolicyRuntime({
     actionValueContinuationPolicy: Object.freeze({ id: continuation.id, version: continuation.version, configSha256: continuation.configSha256 }),
     wprModel,
     outcomeEvaluator,
+    wprFeatureProviderBinding: includeWpr ? Object.freeze({
+      identity: deepFreezeModelSnapshot(clone(wprModel.rolloutFeatureProviderIdentity)),
+      identitySha256: wprModel.rolloutFeatureProviderIdentitySha256
+    }) : null,
     qualification: Object.freeze({
       status: 'research_candidate_only',
       productionQualified: false,
