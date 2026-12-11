@@ -1,3 +1,3 @@
 a6fda8727d9a971f481cc2f084b0fd131c71f7bac3c4f635042b4b615dfe8c73  dist/veyra-engine-kernel-r508.cjs
-030cd069905bfab6e72d09b46e1d63128c954c21a4409e9cca4a9a225c0c720a  dist/veyra-player-decision-kernel-r508.js
-32040efe3b36383da852bf082eed8cbfe0929f7b932c4f0db264ef3783699e3c  dist/veyra-headless-runtime-r508.cjs
+a6d099b6570115278457dd637838fffc652b312f710a822c5a0f641c06084a21  dist/veyra-player-decision-kernel-r508.js
+920971e77f7e6edd4b68f6715c21f0a962d86e51a52398cd96a1a0f53dd02fb7  dist/veyra-headless-runtime-r508.cjs
