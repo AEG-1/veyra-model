@@ -70,7 +70,7 @@ function testTransportEndpointOverrideBoundary() {
     ['page', '//attacker.example/csrf'],
     ['action', String.fromCharCode(92) + 'attacker.example' + String.fromCharCode(92) + 'collect'],
     ['action', '\\\\attacker.example\\\\collect'],
-    ['state', '/pvp_battle' + String.fromCharCode(92) + 'state.php']
+    ['state', '/pvp_battle' + String.fromCharCode(92) + 'state.php'],
     ['page', '/pvp_battle.php#fragment'],
     ['action', 'javascript:alert(1)'],
     ['action', ' data:text/plain,exfiltrate'],
