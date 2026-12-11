@@ -28,8 +28,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm run audit:structure:json > "$RUNNER_TEMP/veyra-repository-consumer-audit.json"
-          npm run audit:structure > "$RUNNER_TEMP/veyra-repository-consumer-audit.md"
+          node scripts/audit-repository-structure.js --json > "$RUNNER_TEMP/veyra-repository-consumer-audit.json"
+          node scripts/audit-repository-structure.js > "$RUNNER_TEMP/veyra-repository-consumer-audit.md"
 
       - name: Verify full tracked-path coverage and summarize review candidates
         env:
