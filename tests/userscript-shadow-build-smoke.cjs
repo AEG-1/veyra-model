@@ -671,6 +671,37 @@ async function main() {
     viewerClass + ' remains on the same-origin GET-only shadow path');
   }
 
+  // R190's team/5v5 evidence contains only four pre-action Oath values.
+  // Exercise each exact observed value through the installed browser path;
+  // the zero-meter solo exception is not used for any of these team cases.
+  for (const currentResource of [25, 50, 75, 100]) {
+    const observedFiveVFiveJudgmentBash = await runScenario({
+      meUserId: 'authenticated-user',
+      turnUserId: 'authenticated-user',
+      turnSide: 'ally',
+      pinAccountId: 'authenticated-user',
+      pinSide: 'ally',
+      teamMode: true,
+      viewerClass: 'Paladin',
+      advancedResourceName: 'Oath',
+      currentResource,
+      skillRows: [{
+        id: 'live-judgment-bash',
+        name: 'Judgment Bash',
+        target: 'enemy',
+        cost: 5,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }],
+      expectedStatus: 'team_shadow_only'
+    });
+    assert.ok(observedFiveVFiveJudgmentBash.engineActorClasses.includes('Paladin'));
+    assert.equal(observedFiveVFiveJudgmentBash.engineModes.includes('team'), true);
+    assert.equal(observedFiveVFiveJudgmentBash.fetchCalls.filter(call =>
+      String(call.options.method || 'GET').toUpperCase() !== 'GET').length, 0,
+    'observed R190 Judgment Bash remains on the same-origin GET-only path');
+  }
+
   // R188's strict-zero Judgment Bash/Oath rule is solo/1v1 only.
   // R190 adds 5v5 Oath starts at 25, 50, 75 and 100 only (no zero pair).
   // With the actual 5v5 roster and explicit Oath=0 payload, the browser path
