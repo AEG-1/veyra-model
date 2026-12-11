@@ -487,3 +487,287 @@ assert.equal(baseline.initialState[0].side, 'ally',
 
   console.log('R267 Engine hypothesis comparison passed: explicit recipient worlds simulated independently under a shared actor-visible root; absent ledger preserved and excluded; result remains synthetic, incomplete and unqualified');
 }
+
+// Judgment Seal applier-death sensitivity: preserve the dead-source owner as
+// unresolved, and compare only two explicit live clock-owner completions whose
+// actor-visible effect icon/count/turns are identical. The clear-on-death
+// alternative is validated separately because its public effect display differs.
+{
+  const api = require('../dist/veyra-headless-runtime-r508.cjs');
+  const R267 = require('../src/strategy/strategic_observable_counterfactual_research267.js');
+  const { createR173LegalActionsProvider } = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
+  const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+  const runner = api.strategicCounterfactualRunnerResearch173;
+  assert.ok(api.effects && typeof api.effects.makeCombatant === 'function');
+  assert.ok(runner && typeof runner.validateScenario === 'function');
+
+  const roster = [];
+  for (const side of ['ally', 'enemy']) {
+    for (let position = 1; position <= 5; position += 1) {
+      const unit = api.effects.makeCombatant({
+        id: side + '-inquisitor-' + position,
+        side,
+        class: 'Inquisitor',
+        position,
+        hp: 100000,
+        maxHP: 100000,
+        shield: 0,
+        tokens: 40,
+        tokensMax: 40,
+        advancedResourceName: 'Zeal',
+        resource: 0,
+        resourceMax: 100,
+        armorPenBuff: 0,
+        critChance: 0,
+        critMultiplier: 1,
+        retaliationCritChance: 0,
+        retaliationCritMultiplier: 1,
+        evadeChance: 0,
+        attackCore: 100,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 100,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0,
+        chaosMarks: 0,
+        chaosRecoveryTurns: 0,
+        chaosRecoveryChains: [],
+        chaosRecoveryRate: null
+      });
+      unit.position = position;
+      unit.aegisProtections = [];
+      roster.push(unit);
+    }
+  }
+
+  const livingIds = new Set([
+    'ally-inquisitor-2',
+    'ally-inquisitor-3',
+    'enemy-inquisitor-1'
+  ]);
+  for (const unit of roster) {
+    if (!livingIds.has(String(unit.id))) {
+      unit.hp = 0;
+      unit.alive = false;
+    }
+  }
+
+  const originalApplier = roster.find(unit => unit.id === 'ally-inquisitor-1');
+  const recipient = roster.find(unit => unit.id === 'enemy-inquisitor-1');
+  originalApplier.hp = 0;
+  originalApplier.alive = false;
+  recipient.effects = [{
+    key: 'damage_taken',
+    multiplier: 1.32,
+    turns: 1,
+    source: 'Judgment Seal',
+    applierId: originalApplier.id
+  }];
+
+  const initiativeOrder = [];
+  for (let position = 1; position <= 5; position += 1) {
+    initiativeOrder.push('ally-inquisitor-' + position, 'enemy-inquisitor-' + position);
+  }
+  const baselineScenario = {
+    scenarioId: 'r267-judgment-seal-dead-applier-clock',
+    sourceMatchId: 'r267-synthetic-judgment-seal-death',
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 200,
+    scenarioStartedAtMs: 110,
+    randomSeed: 267551,
+    initialStateCluster: 'r267-synthetic-judgment-seal-cluster',
+    initialActorId: 'ally-inquisitor-2',
+    initiativeOrder,
+    syntheticOnly: true,
+    initialState: roster
+  };
+
+  const hypotheses = R267.buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-judgment-seal-applier-death-clock-sensitivity',
+    baselineScenario,
+    hypothesisGroups: [{
+      id: 'judgment-seal-clock-owner-after-applier-death',
+      rationale: 'The pinned corpus does not provide an authenticated application → applier-death → recipient-action sequence. These separate simulator worlds test how a source-owned damage-taken modifier behaves if its clock owner is instead the recipient or a surviving same-class actor; neither completion is an observed live rule.',
+      evidenceRefs: [
+        'docs/PLAN07_MECHANICS_TO_ENGINE_GAP_MAP.md#judgment-seal-applier-death-lifecycle',
+        'docs/PLAN07_SINGLE_MATCH_BASELINE_MECHANICS_CENSUS.md#worked-lifecycle-trace-judgment-seal-and-applier-death',
+        'tests/judgment-seal-source-action-clock-r551.cjs'
+      ],
+      options: [
+        {
+          id: 'dead-applier-remains-unresolved',
+          assumption: 'Retain the dead original applier reference. This is the unresolved baseline and must remain quarantined from R173 simulation.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'clear-on-applier-death',
+          assumption: 'Alternative hypothesis: the effect is cleared immediately when its applier is defeated. This changes the public effect display and is validated separately, not compared as the same information set.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'enemy-inquisitor-1',
+            path: ['effects'],
+            op: 'set',
+            value: []
+          }]
+        },
+        {
+          id: 'recipient-next-action-clock',
+          assumption: 'Alternative hypothesis: after the original applier is defeated, the recipient becomes the clock owner and the displayed modifier lasts until the recipient acts.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'enemy-inquisitor-1',
+            path: ['effects', '0', 'applierId'],
+            op: 'set',
+            value: 'enemy-inquisitor-1'
+          }]
+        },
+        {
+          id: 'surviving-source-action-clock',
+          assumption: 'Alternative hypothesis: a surviving same-class source actor owns the remaining action clock after the original applier is defeated.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'enemy-inquisitor-1',
+            path: ['effects', '0', 'applierId'],
+            op: 'set',
+            value: 'ally-inquisitor-2'
+          }]
+        }
+      ]
+    }]
+  });
+
+  assert.equal(hypotheses.hiddenStateSet.complete, false,
+    'the undeclared live expiry rule keeps the hypothesis set explicitly incomplete');
+  assert.equal(hypotheses.coverage.probabilitiesAssigned, false);
+  assert.equal(hypotheses.scenarios.length, 4);
+  assert.equal(recipient.effects[0].applierId, 'ally-inquisitor-1',
+    'hypothesis generation must never mutate the synthetic source-state baseline');
+
+  const unknownWorld = hypotheses.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'dead-applier-remains-unresolved');
+  assert.ok(unknownWorld);
+  assert.equal(unknownWorld.initialState.find(unit => unit.id === 'enemy-inquisitor-1')
+    .effects[0].applierId, 'ally-inquisitor-1');
+  assert.throws(
+    () => runner.validateScenario(unknownWorld, 0),
+    /timed effect Judgment Seal remains on another unit after its applier is defeated; owner-expiry is unresolved/,
+    'the unchanged dead-applier state remains excluded by the existing R173 quarantine'
+  );
+
+  const clearWorld = hypotheses.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'clear-on-applier-death');
+  assert.ok(clearWorld);
+  assert.deepEqual(clearWorld.initialState.find(unit => unit.id === 'enemy-inquisitor-1').effects, []);
+  assert.equal(runner.validateScenario(clearWorld, 0), clearWorld,
+    'the explicit clear-on-death completion is a valid separate simulator world');
+
+  const clockWorlds = hypotheses.scenarios.filter(world =>
+    ['recipient-next-action-clock', 'surviving-source-action-clock']
+      .includes(world.hypothesisTrace[0].optionId));
+  assert.equal(clockWorlds.length, 2);
+  for (const world of clockWorlds) {
+    assert.equal(runner.validateScenario(world, 0), world,
+      'each explicit live clock-owner completion satisfies the maintained Engine contract');
+    const worldRecipient = world.initialState.find(unit => unit.id === 'enemy-inquisitor-1');
+    assert.deepEqual(worldRecipient.effects.map(effect => ({
+      key: effect.key, multiplier: effect.multiplier, turns: effect.turns, source: effect.source
+    })), [{
+      key: 'damage_taken',
+      multiplier: 1.32,
+      turns: 1,
+      source: 'Judgment Seal'
+    }], 'clock-owner alternatives retain the same displayed effect kind/value/duration');
+  }
+
+  const scenarioBindings = {};
+  for (const world of clockWorlds) {
+    const identity = {
+      scenarioId: world.scenarioId,
+      initialStateCluster: world.initialStateCluster,
+      seed: world.randomSeed
+    };
+    const manifests = world.initialState.map(unit => offlineProvider.actorLoadoutManifestFactory({
+      actorId: String(unit.id),
+      className: unit.class,
+      side: unit.side,
+      mode: '5v5',
+      ...identity,
+      skillNames: ['Slash'],
+      assumption: 'Tier 1 synthetic R267 Judgment Seal clock fixture; not an authenticated actor loadout'
+    }));
+    scenarioBindings[world.scenarioId] = {
+      ...identity,
+      mode: '5v5',
+      sideOrder: ['ally', 'enemy'],
+      initialCycleEligibleActorIds: world.initialState.map(unit => String(unit.id)),
+      positionField: 'position',
+      offlineActorLoadoutManifests: manifests
+    };
+  }
+
+  const legalActionsProvider = createR173LegalActionsProvider({
+    runtimeApi: api,
+    offlineProvider,
+    scenarioBindings
+  });
+  const result = R267.runActorObservableCounterfactualRobustness({
+    informationSetId: 'r267-synthetic-judgment-seal-applier-death',
+    hiddenStateSet: hypotheses.hiddenStateSet,
+    scenarios: clockWorlds,
+    legalActionsProvider,
+    perspectiveSide: 'ally',
+    opponentPolicy: actions => actions[0],
+    opponentPolicyId: 'r267-synthetic-first-legal-opponent',
+    opponentPolicyVersion: '1',
+    opponentPolicyConfigHash: runner.hashJson({ selection: 'first-legal-action' }),
+    legalActionProviderId: 'r550-r267-synthetic-slash',
+    legalActionProviderConfigHash: runner.hashJson({
+      mode: '5v5',
+      manifests: 'one-explicit-Slash-entry-per-Inquisitor'
+    }),
+    continuationPolicy: 'actor_observable_policy',
+    informationMode: 'full_information_diagnostic',
+    actorObservablePolicy: input => {
+      const targetIndex = input.candidates.findIndex(candidate =>
+        candidate.target === 'opponent:1');
+      if (targetIndex < 0) {
+        throw new Error('synthetic actor view did not expose the declared opponent:1 target');
+      }
+      return 'candidate:' + targetIndex;
+    },
+    actorObservablePolicyId: 'r267-synthetic-judgment-seal-opponent-one',
+    actorObservablePolicyVersion: '1',
+    actorObservablePolicyConfigHash: runner.hashJson({ selection: 'candidate-target:opponent:1' }),
+    searchPlies: 4,
+    nodeBudget: 200,
+    // Four plies cross both clock-owner boundaries without allowing
+    // unrelated attack-driven Chaos marks to reach the nine-mark threshold.
+    maxPlies: 4,
+    maxCandidates: 64,
+    maxTotalBranches: 128
+  });
+
+  assert.equal(result.metadata.scenarioCount, 2);
+  assert.equal(result.metadata.allScenariosSynthetic, true);
+  assert.equal(result.metadata.rootActionProviderContractValidatedForEveryCompletion, true);
+  assert.equal(result.metadata.sameActorVisibleObservationAndActionViewsAcrossCompletions, true,
+    'the effect owner is not exposed in the current actor-visible effect projection');
+  assert.equal(result.metadata.hiddenStateSetCompleteClaim, 'incomplete');
+  assert.equal(result.metadata.noHiddenStateOrBranchTraceReturned, true);
+  assert.ok(result.rankedActions.length > 0);
+  assert.ok(result.rankedActions.every(row => row.worldCount === 2
+    && row.terminalUtilityRange
+    && row.terminalUtilityRange.min >= 0
+    && row.terminalUtilityRange.max <= 1));
+  assert.equal(result.recommendation.status, 'withheld_synthetic_evidence');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.researchAssessment.probabilitiesAssigned, false);
+  assert.equal(result.researchAssessment.qualification, 'not_qualified');
+  assert.equal(result.researchAssessment.liveSubmissionAuthorized, false);
+  assert.equal(result.metadata.qualification.serverLegalActionParityAuthenticated, false);
+  assert.equal(result.metadata.qualification.humanFacingRecommendationQualified, false);
+
+  console.log('R267 Judgment Seal expiry comparison passed: dead-applier baseline remains R173-quarantined; clearing is a separate visible hypothesis; two hidden clock-owner alternatives share an actor-visible root and remain incomplete, probability-free, synthetic and unqualified');
+}
