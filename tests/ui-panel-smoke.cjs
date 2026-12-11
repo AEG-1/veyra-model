@@ -114,14 +114,27 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
   serverTimestampUsed:false,
   lastStateReadTurnNo:4,
   lastReconciliation:{status:'no_pending_submission'},
+  // These are the already-sanitized host diagnostics. The panel should make
+  // their important distinctions visible without inventing server evidence.
   lastResult:{
+    status:'shadow_only',
     actorTurnStatus:'current_viewer_actor_verified',
+    eligibilityReasons:['own_turn'],
+    partyLeadershipStatus:'not_required',
     turnNo:4,
+    stateReadTurnNo:4,
+    localStateReadAgeMs:175,
     candidateAvailability:'available',
+    candidateSetStatus:'completeness_unverified',
     legalActionCount:2,
     selectedAction:{status:'selected',actionType:'skill',targetCount:1},
-    requestOutcome:{status:'disabled',requestSent:false}
-  }};
+    requestOutcome:{status:'disabled',requestSent:false},
+    reconciliation:{status:'no_pending_submission'}
+  },
+  lastError:{code:'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',message:'PRIVATE_ACCOUNT_DETAIL'},
+  pinnedMatchId:'private-match-id',
+  pinnedActorId:'private-actor-id'
+};
 const readsBeforePeriodicRefresh = statusReads;
 scheduledRefresh();
 assert.ok(statusReads > readsBeforePeriodicRefresh,
@@ -148,6 +161,40 @@ assert.equal(host.children[3].textContent.includes('"Slash"'),false,
   'the panel does not display a private skill identity');
 assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
+
+// Check the complete rendered diagnostic contract rather than only searching
+// the JSON text for a few labels. This protects the operator-facing distinctions
+// that matter when a read is stale, the candidate set is partial, or writes
+// remain unavailable.
+const renderedStatus = JSON.parse(host.children[3].textContent);
+assert.equal(renderedStatus.mode,'shadow_only');
+assert.equal(renderedStatus.stateReadAgeBasis,
+  'local_elapsed_since_successfully_decoded_state_response');
+assert.equal(renderedStatus.lastStateReadTurnNo,4);
+assert.equal(renderedStatus.lastResult.status,'shadow_only');
+assert.equal(renderedStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
+assert.deepEqual(renderedStatus.lastResult.eligibilityReasons,['own_turn']);
+assert.equal(renderedStatus.lastResult.partyLeadershipStatus,'not_required');
+assert.equal(renderedStatus.lastResult.turnNo,4);
+assert.equal(renderedStatus.lastResult.stateReadTurnNo,4);
+assert.equal(renderedStatus.lastResult.localStateReadAgeMs,175);
+assert.equal(renderedStatus.lastResult.candidateAvailability,'available');
+assert.equal(renderedStatus.lastResult.candidateSetStatus,'completeness_unverified',
+  'the UI must not turn an observed candidate count into a completeness claim');
+assert.equal(renderedStatus.lastResult.legalActionCount,2);
+assert.deepEqual(renderedStatus.lastResult.selectedAction,
+  {status:'selected',actionType:'skill',targetCount:1});
+assert.deepEqual(renderedStatus.lastResult.requestOutcome,
+  {status:'disabled',requestSent:false});
+assert.deepEqual(renderedStatus.lastResult.reconciliation,{status:'no_pending_submission'});
+assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+  'the rendered panel exposes the fixed diagnostic code, not the underlying exception');
+assert.equal(renderedStatus.policy,'R455');
+const renderedText = JSON.stringify(renderedStatus);
+for (const privateValue of ['PRIVATE_ACCOUNT_DETAIL','private-match-id','private-actor-id']) {
+  assert.equal(renderedText.includes(privateValue),false,
+    'rendered operational diagnostics must not expose private inputs or raw errors');
+}
 assert.equal(buttons['Start shadow'].disabled,true,'a running shadow session cannot start twice');
 assert.equal(buttons.Start.disabled,true);
 assert.equal(buttons['Run one decision'].disabled,true);
