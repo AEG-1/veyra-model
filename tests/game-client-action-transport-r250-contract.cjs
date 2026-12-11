@@ -2810,6 +2810,15 @@ async function main() {
     'R244 must retain the page effects member as diagnostic presence evidence');
   assert.equal(currentGetHealActor.effectsFieldState, 'nonempty_array',
     'the synthetic nonempty page effects array must remain distinguishable from missing state');
+  // The current-viewer R244 native roster intentionally has no mapped party
+  // Armor Pen duration/value/applier/skip clock. A page effects array is only
+  // an observed display shape here; it is not promoted to the Engine's owned
+  // effect/refresh ledger or used as evidence that this buff is absent.
+  for (const field of ['partyArmorPenTurns', 'partyArmorPenBuff',
+    'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd']) {
+    assert.equal(Object.hasOwn(currentGetHealActor, field), false,
+      'R244 must not synthesize ' + field + ' without a source-backed ownership/expiry mapping');
+  }
   assert.deepEqual(currentGetHealActor.effects, [],
     'page effect display is not copied into the Engine modifier ledger as Heal evidence');
   const currentGetHealEnvelope = healProvider({
