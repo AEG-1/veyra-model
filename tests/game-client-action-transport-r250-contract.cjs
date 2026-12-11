@@ -4223,7 +4223,7 @@ async function main() {
   assert.equal(reviveProjection.recipients.length, 5);
   assert.ok(reviveProjection.recipients.every(row => row.targetSide === 'ally'
     && row.sameSideAsActor === true
-    && row.hpSourceState === 'number_zero' || row.hpSourceState === 'number_positive'),
+    && ['number_zero', 'number_positive'].includes(row.hpSourceState)),
   'recipient rows retain typed HP state and same-side membership');
   assert.equal(reviveProjection.recipients.filter(row =>
     row.hpSourceState === 'number_zero' && row.aliveSourceState === 'boolean_false').length, 1,
@@ -4266,8 +4266,8 @@ async function main() {
   const absentShieldRevive = currentGetReviveCase({}, [2], payload => {
     delete payload.teams.ally.players_by_num['3'].shield;
   });
-  const absentShieldProjection = absentShieldRevive.legalActions
-    .find(action => action.skill?.name === 'Revive').legalityEvidence.reviveRecipientStateProjection;
+  const absentShieldProjection = absentShieldRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive').reviveRecipientStateProjection;
   assert.equal(absentShieldProjection.completeness, 'incomplete');
   assert.ok(absentShieldProjection.recipients.some(row => row.shieldSourceState === 'absent'));
   assert.throws(() => R489ReviveRecipientStateAdapter.buildR489ReviveRecipientStateCoverage(
