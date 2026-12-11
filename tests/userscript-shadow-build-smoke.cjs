@@ -226,6 +226,7 @@ async function runScenario({
   const engineModes = [];
   const enginePageUserIdTypes = [];
   const engineActorClasses = [];
+  const engineActorResources = [];
   const responsePayload = makeBattlePayload({
     meUserId, turnUserId, turnSide, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
@@ -306,6 +307,7 @@ async function runScenario({
         enginePageUserIdTypes.push(typeof options.pageUserId);
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
         engineActorClasses.push(actor?.class ?? null);
+        engineActorResources.push(actor?.resource ?? null);
         return {
           ...input,
           roster: input.roster.map(unit => ({
@@ -313,7 +315,9 @@ async function runScenario({
             // Explicit synthetic combat-profile inputs for the positive
             // controlled fixture only; these are not R244 source claims.
             chaosMarks: 0,
-            resource: 0,
+            // Preserve the controlled actor's same-response R244 resource;
+            // only non-viewer synthetic combatants receive a test default.
+            resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
             tokensMax: 20,
             attackCore: 50,
             attackEquipment: 0,
@@ -477,7 +481,7 @@ async function runScenario({
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes, engineActorClasses };
+  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes, engineActorClasses, engineActorResources };
 }
 
 async function main() {
@@ -670,6 +674,103 @@ async function main() {
       String(call.options.method || 'GET').toUpperCase() !== 'GET').length, 0,
     viewerClass + ' remains on the same-origin GET-only shadow path');
   }
+
+  // R190's team/5v5 evidence contains only four pre-action Oath values.
+  // Exercise each exact observed value through the installed browser path;
+  // the zero-meter solo exception is not used for any of these team cases.
+  for (const currentResource of [25, 50, 75, 100]) {
+    const observedFiveVFiveJudgmentBash = await runScenario({
+      meUserId: 'authenticated-user',
+      turnUserId: 'authenticated-user',
+      turnSide: 'ally',
+      pinAccountId: 'authenticated-user',
+      pinSide: 'ally',
+      teamMode: true,
+      viewerClass: 'Paladin',
+      advancedResourceName: 'Oath',
+      currentResource,
+      skillRows: [{
+        id: 'live-judgment-bash',
+        name: 'Judgment Bash',
+        target: 'enemy',
+        cost: 5,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }],
+      expectedStatus: 'team_shadow_only'
+    });
+    assert.ok(observedFiveVFiveJudgmentBash.engineActorClasses.includes('Paladin'));
+    assert.equal(observedFiveVFiveJudgmentBash.engineModes.includes('team'), true);
+    assert.deepEqual(observedFiveVFiveJudgmentBash.engineActorResources, [currentResource],
+      'the current viewer resource is preserved from the same R244 state response');
+    assert.equal(observedFiveVFiveJudgmentBash.fetchCalls.filter(call =>
+      String(call.options.method || 'GET').toUpperCase() !== 'GET').length, 0,
+    'observed R190 Judgment Bash remains on the same-origin GET-only path');
+  }
+
+  // R188's strict-zero Judgment Bash/Oath rule is solo/1v1 only.
+  // R190 adds 5v5 Oath starts at 25, 50, 75 and 100 only (no zero pair).
+  // With the actual 5v5 roster and explicit Oath=0 payload, the browser path
+  // must not reuse the solo exception to create a Judgment Bash candidate.
+  const fiveVFiveZeroMeterJudgmentBash = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    teamMode: true,
+    viewerClass: 'Paladin',
+    advancedResourceName: 'Oath',
+    currentResource: 0,
+    skillRows: [{
+      id: 'live-judgment-bash',
+      name: 'Judgment Bash',
+      target: 'enemy',
+      cost: 5,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }],
+    expectedStatus: 'candidate_family_blocked',
+    expectedErrorCode: 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS'
+  });
+  assert.ok(fiveVFiveZeroMeterJudgmentBash.engineActorClasses.includes('Paladin'));
+  assert.equal(fiveVFiveZeroMeterJudgmentBash.engineModes.includes('team'), true);
+
+  // Power Slash/Oath is an independently evidenced R182 5v5 sibling even
+  // at zero meter. Adding the out-of-scope Judgment Bash must make the whole
+  // current-viewer set incomplete rather than allow the valid sibling alone.
+  const fiveVFiveZeroMeterJudgmentBashWithValidSibling = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    teamMode: true,
+    viewerClass: 'Paladin',
+    advancedResourceName: 'Oath',
+    currentResource: 0,
+    skillRows: [{
+      id: 'live-power-slash',
+      name: 'Power Slash',
+      target: 'enemy',
+      cost: 9,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }, {
+      id: 'live-judgment-bash',
+      name: 'Judgment Bash',
+      target: 'enemy',
+      cost: 5,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }],
+    expectedStatus: 'candidate_family_blocked',
+    expectedErrorCode: 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+  });
+  assert.ok(fiveVFiveZeroMeterJudgmentBashWithValidSibling.engineActorClasses.includes('Paladin'));
+  assert.equal(fiveVFiveZeroMeterJudgmentBashWithValidSibling.engineModes.includes('team'), true);
+  assert.equal(fiveVFiveZeroMeterJudgmentBashWithValidSibling.fetchCalls.length, 1,
+    'the valid sibling cannot cause a second state read or hide the unresolved Judgment Bash family');
 
   // A valid Power Slash sibling must not hide an unresolved Heal family.
   // R189 does not supply Heal's required same-decision pre-Poison multiplier;
