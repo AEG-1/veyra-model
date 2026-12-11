@@ -322,6 +322,7 @@ function runCandidateWprResearch274({
   const completedPairEvidence = [];
   const completedScenarioIds = new Set();
   let completedMatchCount = 0;
+  let malformedPairMatchCount = 0;
   for (const entry of tournament.pairs) {
     const pair = entry?.pair;
     if (!pair || pair.complete !== true || pair.terminal !== true
@@ -361,14 +362,7 @@ function runCandidateWprResearch274({
       }
     }
     completedMatchCount += entry.games.length;
-    if (completedMatchCount > budget.maxMatches) {
-      fail('actual returned candidate WPR games exceeded the frozen maxMatches ceiling',
-        'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED');
-    }
-    if (entry.games.length !== 2) {
-      fail('each completed candidate WPR pair must contain exactly two seat-swapped games',
-        'STAGE_D_CANDIDATE_WPR_PAIR_EVIDENCE_INVALID');
-    }
+    if (entry.games.length !== 2) malformedPairMatchCount += 1;
     completedPairEvidence.push(Object.freeze({
       scenarioId,
       initialStateCluster: String(scenario.initialStateCluster),
@@ -388,10 +382,13 @@ function runCandidateWprResearch274({
       })))
     }));
   }
-  if (completedMatchCount !== tournament.pairs.length * 2
-      || completedMatchCount > budget.maxMatches) {
-    fail('actual returned candidate WPR game count exceeds or fails the two-matches-per-pair contract',
+  if (completedMatchCount > budget.maxMatches) {
+    fail('actual returned candidate WPR games exceeded the frozen maxMatches ceiling',
       'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED');
+  }
+  if (malformedPairMatchCount > 0 || completedMatchCount !== tournament.pairs.length * 2) {
+    fail('each completed candidate WPR pair must contain exactly two seat-swapped games',
+      'STAGE_D_CANDIDATE_WPR_PAIR_EVIDENCE_INVALID');
   }
   const blockedPairEvidence = tournament.blockedMatches.map(blocked => {
     const scenario = selectedScenarioById.get(String(blocked?.scenarioId ?? ''));
