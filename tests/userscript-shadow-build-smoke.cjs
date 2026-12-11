@@ -336,14 +336,17 @@ async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSi
   const controls = panelHost.children[4];
   const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
   const productionStart = controls.children.find(button => button.textContent === 'Start');
-  assert.ok(startShadow && productionStart);
+  const stopButton = controls.children.find(button => button.textContent === 'Stop');
+  assert.ok(startShadow && productionStart && stopButton);
   assert.equal(productionStart.disabled, true, 'production Start remains disabled');
   assert.equal(startShadow.disabled, true, 'shadow Start requires an explicit account and side pin');
+  assert.equal(stopButton.disabled, false, 'Stop remains available before a shadow session starts');
   accountInput.value = String(pinAccountId ?? '');
   sideSelect.value = String(pinSide ?? '');
   installed.refresh();
   assert.equal(startShadow.disabled, false, 'valid in-panel pins enable shadow Start');
   startShadow.click();
+  assert.equal(stopButton.disabled, false, 'Stop remains available while the shadow session is running');
   assert.equal(prompts.length, 0, 'native browser prompts are never used for identity pinning');
   assert.equal(accountInput.value, '', 'successful Start clears the account ID from the UI');
   assert.equal(sideSelect.value, '', 'successful Start clears the side pin from the UI');
@@ -425,6 +428,12 @@ async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSi
       || url.pathname === '/pvp_battle_action.php'
       || /matchmaking/i.test(url.pathname);
   }), false, 'the positive and negative browser paths never leave the same-origin state-read route');
+
+  const requestCountBeforeStop = fetchCalls.length;
+  stopButton.click();
+  assert.equal(installed.getStatus().shadowRunning, false, 'the panel Stop button ends the active shadow session');
+  assert.equal(stopButton.disabled, false, 'Stop remains available after the session stops');
+  assert.equal(fetchCalls.length, requestCountBeforeStop, 'Stop does not initiate another state request');
 
   installed.destroy();
   assert.equal(body.children.length, 0, 'teardown removes the panel mount');
