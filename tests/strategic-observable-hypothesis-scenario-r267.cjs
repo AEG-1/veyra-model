@@ -270,7 +270,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
         attackCore: 10000,
         attackEquipment: 0,
         petAttackContribution: 0,
-        defenseCore: 0,
+        defenseCore: 10000,
         defenseEquipment: 0,
         petDefenseContribution: 0,
         petDefenseRaw: 0
