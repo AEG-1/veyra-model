@@ -70,6 +70,11 @@ for (const item of report.classifications) {
   assert.ok(Array.isArray(item.directImportPaths), item.path + ' needs direct static imports');
   assert.ok(Array.isArray(item.externalImportSpecifiers), item.path + ' needs external import evidence');
   assert.ok(Array.isArray(item.consumerEvidence), item.path + ' needs consumer evidence records');
+  assert.equal(item.staticConsumerCount, item.consumerEvidence.length,
+    item.path + ' staticConsumerCount counts reference records, not distinct source files');
+  assert.deepEqual(item.consumerPaths,
+    [...new Set(item.consumerEvidence.map(reference => reference.from))].sort(),
+    item.path + ' consumerPaths lists distinct consuming source files');
   assert.ok(['dynamic_or_external_use_not_excluded_by_static_scan', 'static_path_scan_only']
     .includes(item.dynamicConsumerAssessment));
 }
@@ -131,7 +136,8 @@ assert.equal(embeddedMemberFixture.classification, 'test_or_regression_consumer'
 assert.ok(embeddedMemberFixture.consumerEvidence.some(row =>
   row.from === embeddedMemberPythonTestPath && row.kind === 'python_path_join'),
   'Python pathlib path segments must resolve to the consumed fixture');
-assert.equal(embeddedMemberFixture.staticConsumerCount, 1);
+assert.ok(embeddedMemberFixture.consumerPaths.includes(embeddedMemberPythonTestPath),
+  'consumerPaths must expose the Python test as a distinct consuming source file');
 assert.equal(report.candidateOrphans.some(item =>
   item.path === embeddedMemberFixturePath), false,
   'a statically consumed fixture must not be listed as a candidate orphan');
