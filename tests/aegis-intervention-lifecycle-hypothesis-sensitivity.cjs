@@ -424,6 +424,7 @@ function compareClockWorld(worldId, expiryClock) {
     trace: { protectRecipient: protection.trace },
     ranking: rank(scores).map(row => row.actionId),
     rootReceiptSha256: rootReceipt.receiptSha256,
+    rootClusterReceiptSha256: rootCluster.clusterReceiptSha256,
     rootIdentity: rootReceipt.rootIdentity,
     sourceContext
   });
@@ -455,6 +456,7 @@ function compareDurationWorld(worldId, duration) {
     trace: { protectRecipient: protection.trace },
     ranking: rank(scores).map(row => row.actionId),
     rootReceiptSha256: rootReceipt.receiptSha256,
+    rootClusterReceiptSha256: rootCluster.clusterReceiptSha256,
     rootIdentity: rootReceipt.rootIdentity,
     sourceContext
   });
@@ -604,6 +606,7 @@ function runForeignPolicy(policy) {
     unresolvedIncomingImpact: coexistIncoming?.kind || null,
     sourceDisposition,
     rootReceiptSha256: rootReceipt.receiptSha256,
+    rootClusterReceiptSha256: rootCluster.clusterReceiptSha256,
     rootIdentity: rootReceipt.rootIdentity,
     sourceContext
   });
