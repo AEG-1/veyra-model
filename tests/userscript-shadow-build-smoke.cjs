@@ -910,6 +910,13 @@ async function runScenario({
       'unsupported-family diagnostics do not expose page values, IDs or provider details');
     assert.equal(installed.getStatus().requestSent, false,
       'an incomplete action set is stopped before any request can be sent');
+  } else if (expectedStatus === 'stopped_after_timeout') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'the stopped generation never publishes a candidate after its late timeout');
+    assert.equal(installed.getStatus().lastError, null,
+      'the stopped generation never exposes the obsolete timeout rejection');
+    assert.equal(installed.getStatus().shadowRunning, false);
+    assert.equal(installed.getStatus().killSwitchEngaged, true);
   } else {
     assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
       'an account or side mismatch is reported as not ready before Engine evaluation');
