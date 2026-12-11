@@ -132,6 +132,10 @@ export function mountVeyraStatusPanel({
       requestSent: current.requestSent === true,
       localStateReadAgeMs: Number.isFinite(current.localStateReadAgeMs) ? current.localStateReadAgeMs : null,
       stateReadAgeBasis: current.stateReadAgeBasis || 'not_observed',
+      stateReadReconnectAttempts: Number.isSafeInteger(current.stateReadReconnectAttempts)
+        ? current.stateReadReconnectAttempts : null,
+      stateReadNextRetryDelayMs: Number.isSafeInteger(current.stateReadNextRetryDelayMs)
+        ? current.stateReadNextRetryDelayMs : null,
       serverTimestampUsed: current.serverTimestampUsed === true,
       lastStateReadTurnNo: Number.isSafeInteger(current.lastStateReadTurnNo) ? current.lastStateReadTurnNo : null,
       lastReconciliation: current.lastReconciliation ?? null,
