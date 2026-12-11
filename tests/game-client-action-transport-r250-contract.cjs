@@ -3094,6 +3094,197 @@ async function main() {
     currentGetHealActor.id,
     'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
 
+  // End-to-end current-viewer Revive composition. This is a synthetic same-response
+  // fixture to exercise maintained wiring, not a historical candidate receipt:
+  // R244 builds the complete same-response roster; R420 binds me.skills;
+  // R385 evaluates the R189 no-resource rule; R423 enumerates the defeated ally;
+  // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
+  // R553 validates the full candidate; R245 only builds a request object below.
+  // No transport is created and no POST is sent.
+  function currentGetReviveCase(deadTargetOverrides = {}) {
+    const payload = battlePayload();
+    const allies = {};
+    for (let slot = 1; slot <= 5; slot += 1) {
+      const actor = slot === 1;
+      const deadTarget = slot === 2;
+      allies[String(slot)] = {
+        key: 'ally:' + slot,
+        ...(actor ? { user_id: 'u-1' } : {}),
+        alive: deadTarget ? false : true,
+        hp: deadTarget ? 0 : 100,
+        hp_max: 100,
+        shield: 0,
+        role: actor ? 'Cleric' : 'Warrior',
+        ...(actor ? {
+          advanced_class_name: 'Cleric',
+          tokens: 40,
+          tokens_max: 40,
+          advanced_resource: 0,
+          advanced_resource_max: 100,
+          advanced_resource_name: 'Grace'
+        } : {}),
+        ...(deadTarget ? deadTargetOverrides : {})
+      };
+    }
+    const enemies = {};
+    for (let slot = 1; slot <= 5; slot += 1) {
+      enemies[String(slot)] = {
+        key: 'enemy:' + slot,
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        shield: 0,
+        role: 'Warrior',
+        advanced_class_name: 'Warrior'
+      };
+    }
+    payload.me = {
+      ...payload.me,
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      tokens: 40,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [{
+        id: 'live-revive-0',
+        name: 'Revive',
+        type: 'revive',
+        target: 'ally_dead',
+        cost: 10,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    };
+    payload.turn = { user_id: 'u-1', side: 'ally', key: 'ally:1' };
+    payload.teams = {
+      ally: { players_by_num: allies },
+      enemy: { players_by_num: enemies }
+    };
+
+    const state = R244.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const root = {
+      matchId: state.match.matchId,
+      lastLogId: state.stream.lastLogId,
+      turnNo: state.match.turnNo,
+      actorBattleKey: state.turn.key,
+      viewerUserId: state.me.userId,
+      viewerSide: state.turn.side
+    };
+    const bridge = R244.buildGameClientNativeEngineInputResearch244({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+      ...root,
+      pageUserId: 'u-1',
+      pageUserIdType: state.decision.pageUserIdType,
+      skills: state.me.skills
+    });
+    const provider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+    const legalActions = provider(bridge.roster, bridge.actorId, {
+      ...bridge.context,
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction: root,
+      currentViewerSkillDescriptorBinding: descriptorBinding
+    });
+    const deadTargetNativeId = Object.keys(bridge.nativeIdToBattleKey)
+      .find(id => bridge.nativeIdToBattleKey[id] === 'ally:2');
+    return { payload, state, bridge, legalActions, deadTargetNativeId };
+  }
+
+  const currentGetRevive = currentGetReviveCase();
+  const currentGetReviveActor = currentGetRevive.bridge.roster
+    .find(unit => unit.id === currentGetRevive.bridge.actorId);
+  const currentGetReviveTarget = currentGetRevive.bridge.roster
+    .find(unit => unit.id === currentGetRevive.deadTargetNativeId);
+  assert.equal(currentGetReviveActor.class, 'Cleric');
+  assert.equal(currentGetReviveActor.tokens, 40);
+  assert.equal(currentGetReviveActor.tokensMax, 40);
+  assert.equal(currentGetReviveActor.resource, 0);
+  assert.equal(currentGetReviveActor.sourceFieldStates.tokens, 'number_positive');
+  assert.equal(currentGetReviveActor.sourceFieldStates.tokens_max, 'number_positive');
+  assert.equal(currentGetReviveTarget.alive, false);
+  assert.equal(currentGetReviveTarget.hp, 0);
+  assert.equal(currentGetReviveTarget.maxHP, 100);
+  assert.equal(currentGetReviveTarget.sourceFieldStates.hp, 'number_zero');
+  assert.equal(currentGetReviveTarget.sourceFieldStates.hp_max, 'number_positive');
+  assert.equal(currentGetReviveTarget.shield, 0);
+  assert.equal(currentGetReviveTarget.sourceFieldStates.shield, 'number_zero');
+  const currentGetReviveAction = currentGetRevive.legalActions
+    .find(action => action.skill?.name === 'Revive');
+  assert.ok(currentGetReviveAction,
+    'the maintained R553 current-viewer composition emits the one exact dead-ally Revive candidate');
+  assert.equal(currentGetReviveAction.actorId, currentGetRevive.bridge.actorId);
+  assert.equal(currentGetReviveAction.targetId, currentGetRevive.deadTargetNativeId);
+  assert.deepEqual(currentGetReviveAction.targetIds, []);
+  assert.equal(currentGetReviveAction.turnBonus, 1);
+  assert.equal(currentGetReviveAction.resourceTransition, null,
+    'R189 Revive has no advanced-resource transition');
+  assert.equal(currentGetReviveAction.tokenTransition.cost, 10);
+  assert.equal(currentGetReviveAction.tokenTransition.gain, 0);
+  assert.equal(currentGetReviveAction.tokenTransition.max, 40);
+  assert.equal(currentGetReviveAction.tokenTransition.costPhase, 'before_action');
+  assert.equal(currentGetReviveAction.expiryClock, 'recipient_owner_turn');
+  assert.equal(currentGetReviveAction.durationFullTurns, 1);
+  assert.equal(currentGetReviveAction.hpRate, 0.10);
+  assert.equal(currentGetReviveAction.shieldRate, 0.10);
+  assert.equal(currentGetReviveAction.legalityEvidence.availabilityGates.resourceReadiness.status,
+    'not_applicable',
+    'the same-response R385 gate consumes the R189 Revive no-advanced-resource rule');
+  assert.ok(currentGetReviveAction.legalityEvidence.targetCoverage.eligibleUnitIds
+    .includes(currentGetRevive.deadTargetNativeId),
+  'target coverage includes the one defeated ally and is bound to the complete same-response roster');
+  const currentGetReviveDisposition = currentGetRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(currentGetReviveDisposition.status, 'legal_candidates');
+  assert.equal(currentGetReviveDisposition.legalActionCount, 1);
+
+  const currentGetReviveRequest = R245.buildGameClientUseSkillRequestResearch245({
+    payload: currentGetRevive.payload,
+    action: currentGetReviveAction,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    nativeActorId: currentGetRevive.bridge.actorId,
+    actorBattleKey: currentGetRevive.bridge.actorBattleKey,
+    nativeIdToBattleKey: currentGetRevive.bridge.nativeIdToBattleKey,
+    matchId: 7001,
+    lastLogId: 12
+  });
+  assert.equal(currentGetReviveRequest.skillName, 'Revive');
+  assert.equal(currentGetReviveRequest.skillId, 'live-revive-0');
+  assert.equal(currentGetReviveRequest.targetType, 'ally_dead');
+  assert.equal(currentGetReviveRequest.targetKey, 'ally:2');
+  assert.equal(currentGetReviveRequest.action, 'use_skill');
+  // Request construction above is the end of this positive path. It is not
+  // transported: the production submission/release lock remains unchanged.
+
+  const stringMaxRevive = currentGetReviveCase({ hp_max: '100' });
+  const stringMaxReviveDisposition = stringMaxRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(stringMaxRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
+    'a numeric-string defeated-target maximum must not become a complete Revive candidate');
+  assert.equal(stringMaxReviveDisposition.status, 'unresolved');
+  assert.equal(stringMaxReviveDisposition.reasonCode, 'revive_target_state_unknown');
+  assert.ok(stringMaxReviveDisposition.unresolvedInputs.includes('sameSideRoster.maxHP'));
+
+  const shieldedRevive = currentGetReviveCase({ shield: 10 });
+  const shieldedReviveDisposition = shieldedRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(shieldedRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
+    'a defeated target with an existing aggregate shield cannot be treated as a legal Revive recipient');
+  assert.equal(shieldedReviveDisposition.status, 'unresolved');
+  assert.equal(shieldedReviveDisposition.reasonCode, 'revive_target_shield_state_unknown');
+  assert.equal(shieldedReviveDisposition.legalActionCount, 0);
+
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
   // provenance result is not hidden behind an unrelated resource blocker.
