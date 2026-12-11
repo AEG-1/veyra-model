@@ -25,7 +25,12 @@ assert.ok(agentInstructions.includes('Generate registries, checksums and bundles
 assert.ok(agentInstructions.includes('Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale'));
 assert.ok(agentInstructions.includes('Run each alternative in a separate **offline cloned world**'));
 assert.ok(agentInstructions.includes('one next action'));
-assert.ok(agentInstructions.includes('Production remains disabled pending the complete Plan acceptance and explicit owner authorization'));
+// The live authorization boundary belongs to the locked product Plan, not to
+// one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
+assert.ok(operatingPlan.includes('**Fail closed:** stale/mismatched/malformed/ambiguous state'));
+assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing permission means do not submit'));
+assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live actions and irreversible/security-sensitive operations'));
+assert.ok(operatingPlan.includes('production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 assert.ok(operatingPlan.includes('[Issue #492]'));

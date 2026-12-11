@@ -36,10 +36,12 @@ The Tech Lead coordinates priorities/interfaces, removes bottlenecks, reviews an
 
 ## Live action and release boundary
 
-Goal is to have none fail closed. Before any live submission, when live action depends on an unknown, adding support for the unknown is utmost priority. 
+The locked `PLAN.md` live-authorization boundary is mandatory. Fail closed for stale, mismatched, malformed or ambiguous state; unknown legality; actor mismatch; or missing server permission. Never submit a proxy action or turn a simulator hypothesis into live authority.
+
+When a live action depends on an unknown, continue the independent source/evidence and implementation work needed to resolve it. Do not stop unrelated offline research, and do not bypass a live gate while the exact fact remains unresolved. Production submission and activation remain disabled until the complete Plan §10 release criteria and explicit owner authorization are satisfied.
 
 ## Handoff
 
-Resolve any blockers using any means possible, and **one next action** directly contributing to the progress of veyra. Thing like status reports or syncing DO NOT count
+Leave the canonical issue/PR recoverable: outcome, owner, branch and exact head; changed paths/results; checks and skips; source/artifact identities; assumptions and limitations; exact blocker (if any); and **one next action**. A standalone status snapshot is not a deliverable. A branch sync is useful when it enables current-main integration or exact-head validation, not as a substitute for implementation.
 
- **Manual dispatch is never a general progress gate.** The connector cannot invoke it. Any owner gates should also never exist.
+**Manual dispatch is never a general progress gate.** The connector cannot invoke it.
