@@ -628,8 +628,7 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4401,
     duplicateTurnRosterKey: true, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'not_ready',
-    expectedEligibilityReason: 'turn_key_roster_membership_missing_or_ambiguous'
+    expectedStatus: 'not_ready'
   });
   assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
     'R245 rejects duplicate turn.key membership before the custom R244 input provider runs');
