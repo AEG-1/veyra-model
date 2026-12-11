@@ -339,8 +339,11 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
         "window": {
             "capture_parts": list(PARTS),
             "selected_source_shard_rows": scan["selected_source_shard_rows"],
-            "selected_row_groups": scan["selected_row_groups"],
+            "selected_log_row_groups": scan["selected_row_groups"],
             "total_log_row_groups": scan["total_log_row_groups"],
+            "selected_match_summary_rows": scan["selected_match_summary_rows"],
+            "selected_match_row_groups": scan["selected_match_row_groups"],
+            "total_match_row_groups": scan["total_match_row_groups"],
             "explicit_mode": "solo",
             "roster_shape": "exactly one ally and one enemy",
             "pair_rule": "same match/actor/skill/turn/timestamp; action logId = resource logId + 1",
@@ -390,22 +393,38 @@ def pinned_manifest(artifact_dir: Path) -> tuple[dict[str, Any], str]:
     return manifest, archive_sha
 
 
-def read_matches(path: Path, descriptor: dict[str, Any]) -> list[dict[str, Any]]:
+def read_matches(path: Path, descriptor: dict[str, Any], scan: dict[str, Any]) -> list[dict[str, Any]]:
     import pyarrow.parquet as pq
     parquet = pq.ParquetFile(path)
     if parquet.metadata.num_rows != MATCH_ROWS or descriptor.get("rows") != MATCH_ROWS:
         raise SearchError("matches Parquet row denominator mismatch")
+    shards = {"veyra_pvp_capture.part{:04d}.ndjson".format(p) for p in PARTS}
+    groups = row_groups_for_parts(parquet, shards)
+    scan["selected_match_row_groups"] = len(groups)
+    scan["total_match_row_groups"] = parquet.metadata.num_row_groups
     output = []
-    for batch in parquet.iter_batches(batch_size=4096, columns=["original_json"]):
-        for value in batch.column(0).to_pylist():
+    for batch in parquet.iter_batches(
+        batch_size=4096,
+        row_groups=groups,
+        columns=["original_json", "source_shard", "source_archive_sha256"],
+    ):
+        raw = batch.column(batch.schema.get_field_index("original_json")).to_pylist()
+        source_shards = batch.column(batch.schema.get_field_index("source_shard")).to_pylist()
+        archive_shas = batch.column(batch.schema.get_field_index("source_archive_sha256")).to_pylist()
+        for value, source_shard, archive_sha in zip(raw, source_shards, archive_shas):
+            if source_shard not in shards:
+                continue
+            if archive_sha != scan["archive_sha256"]:
+                raise SearchError("selected matches row archive identity differs from pinned manifest")
             if not isinstance(value, str):
                 raise SearchError("matches original_json is absent/malformed")
             record = json.loads(value)
             if not isinstance(record, dict):
                 raise SearchError("matches row is not a JSON object")
             output.append(record)
-    if len(output) != MATCH_ROWS:
-        raise SearchError("matches Parquet row count did not reconcile")
+    if not output:
+        raise SearchError("no match summaries intersect the declared source parts 1-13")
+    scan["selected_match_summary_rows"] = len(output)
     return output
 
 
@@ -468,12 +487,12 @@ def analyse_artifact(artifact_dir: Path, skill_book_path: Path) -> dict[str, Any
     for path, descriptor in ((logs_path, logs_descriptor), (matches_path, matches_descriptor)):
         if not path.is_file() or path.stat().st_size != descriptor["bytes"]:
             raise SearchError("pinned Parquet path/byte-count mismatch")
-    matches = read_matches(matches_path, matches_descriptor)
     scan = {
         "archive_sha256": archive_sha,
         "logs_parquet_sha256": logs_descriptor["sha256"],
         "matches_parquet_sha256": matches_descriptor["sha256"],
     }
+    matches = read_matches(matches_path, matches_descriptor, scan)
     # The generator exhausts the selected row groups before returning the report.
     result = analyze(matches, iter_logs(logs_path, logs_descriptor, scan),
                      json.loads(skill_book_path.read_text(encoding="utf-8")), scan)
@@ -491,7 +510,10 @@ def markdown(result: dict[str, Any]) -> str:
         "- Pinned source run: {}".format(RUN_ID),
         "- Selected log rows: {:,}".format(result["window"]["selected_source_shard_rows"]),
         "- Selected / total log row groups: {} / {}".format(
-            result["window"]["selected_row_groups"], result["window"]["total_log_row_groups"]),
+            result["window"]["selected_log_row_groups"], result["window"]["total_log_row_groups"]),
+        "- Selected match-summary rows: {:,}".format(result["window"]["selected_match_summary_rows"]),
+        "- Selected / total match row groups: {} / {}".format(
+            result["window"]["selected_match_row_groups"], result["window"]["total_match_row_groups"]),
         "- R188 control: {} pairs / {} matches".format(
             result["r188_positive_control"]["qualifying_pairs"],
             result["r188_positive_control"]["unique_matches"]),
