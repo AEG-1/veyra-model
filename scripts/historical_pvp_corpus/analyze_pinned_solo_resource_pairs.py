@@ -16,6 +16,26 @@ CLASSES = ("Cleric", "Hunter", "Mage", "Warrior")
 CONTROL = ("Paladin", "Judgment Bash", "Oath")
 CONTROL_CLASS, CONTROL_SKILL, CONTROL_RESOURCE = CONTROL
 TRANSITION = {"before": 0, "consumed_before_gain": 0, "after": 25, "max": 100}
+EVENT_KIND_ALIASES = {
+    "attack": "attack", "damage": "damage", "heal": "heal", "effect": "effect",
+    "effect_apply": "effect_apply", "effect_applied": "effect_apply", "apply_effect": "effect_apply",
+    "effect_tick": "effect_tick", "tick_effect": "effect_tick",
+    "effect_expire": "effect_expire", "expire_effect": "effect_expire",
+    "effect_clear": "effect_clear", "clear_effect": "effect_clear",
+    "revive": "revive", "death": "death", "shield": "shield", "buff": "buff",
+    "debuff": "debuff", "resource": "resource", "turn": "turn", "status": "status",
+    "skill": "skill", "critical": "critical", "crit": "critical", "counter": "counter",
+    "retaliation": "retaliation", "passive": "passive",
+}
+
+
+def safe_event_kind(value: Any) -> str:
+    if not isinstance(value, str):
+        return "missing" if value is None else "non_string"
+    normalized = value.strip().casefold().replace("-", "_").replace(" ", "_")
+    if not normalized:
+        return "empty"
+    return EVENT_KIND_ALIASES.get(normalized, "other_redacted")
 
 
 class SearchError(ValueError):
@@ -177,6 +197,12 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
         lambda: {"resource": [], "attack": []}
     )
     selected_log_rows = 0
+    kind_diagnostics = Counter()
+    r188_row_diagnostics = Counter()
+    r188_class_match_count = sum(
+        1 for match in match_rows.values()
+        if any(member["class_name"] == CONTROL_CLASS for member in match["roster"].values())
+    )
     for record in logs:
         data = d_of(record)
         if data is None:
@@ -187,6 +213,46 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
             continue
         selected_log_rows += 1
         logs_per_match[mk] += 1
+        details = data.get("details")
+        top_category = safe_event_kind(data.get("kind"))
+        detail_category = safe_event_kind(details.get("kind")) if isinstance(details, dict) else "details_missing"
+        kind_diagnostics["top:" + top_category] += 1
+        kind_diagnostics["details:" + detail_category] += 1
+        if isinstance(details, dict):
+            actor_obj = details.get("actor")
+            actor_key = token(actor_obj.get("key")) if isinstance(actor_obj, dict) else None
+            roster_actor = match["roster"].get(actor_key) if actor_key is not None else None
+            skill_obj = details.get("skill")
+            skill_name = skill_obj.get("name") if isinstance(skill_obj, dict) else None
+            formula_obj = details.get("formula")
+            resource_name = formula_obj.get("resource") if isinstance(formula_obj, dict) else None
+            relevant_control_row = (
+                (roster_actor is not None and roster_actor["class_name"] == CONTROL_CLASS)
+                or skill_name == CONTROL_SKILL
+                or resource_name == CONTROL_RESOURCE
+            )
+            if relevant_control_row:
+                r188_row_diagnostics["related_rows"] += 1
+                r188_row_diagnostics["top:" + top_category] += 1
+                r188_row_diagnostics["details:" + detail_category] += 1
+                r188_row_diagnostics["actor_key_bound_to_roster" if roster_actor is not None else "actor_key_unbound_or_missing"] += 1
+                side_value = actor_obj.get("side") if isinstance(actor_obj, dict) else None
+                if side_value not in ("ally", "enemy"):
+                    side_state = "missing_or_other"
+                elif roster_actor is not None and side_value == roster_actor["side"]:
+                    side_state = "matches_roster"
+                else:
+                    side_state = "mismatch_or_no_roster_binding"
+                r188_row_diagnostics["actor_side:" + side_state] += 1
+                r188_row_diagnostics["judgment_bash_skill_name"] += int(skill_name == CONTROL_SKILL)
+                r188_row_diagnostics["oath_resource_name"] += int(resource_name == CONTROL_RESOURCE)
+                r188_row_diagnostics["exact_transition"] += int(exact_transition(formula_obj))
+                r188_row_diagnostics["log_id_present"] += int(exact_int(data.get("logId")) is not None)
+                r188_row_diagnostics["turn_present"] += int(exact_int(data.get("turnNo")) is not None)
+                timestamp = data.get("dt")
+                r188_row_diagnostics["timestamp_present"] += int(isinstance(timestamp, str) and bool(timestamp.strip()))
+        else:
+            r188_row_diagnostics["details_missing_rows"] += 1
         kind = data.get("kind")
         if kind not in ("resource", "attack"):
             if kind is None:
@@ -323,8 +389,28 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
             control_count += row["qualifying_pair_count"]
             control_matches.update(pair_matches[(cls, skill, resource)])
     if control_count != 75 or len(control_matches) != 74:
-        raise SearchError("R188 positive control mismatch: expected 75 Judgment Bash/Oath pairs / 74 matches; observed {}/{}".format(
-            control_count, len(control_matches)))
+        class_denominators = {
+            class_name: sum(
+                1 for match in match_rows.values()
+                if any(member["class_name"] == class_name for member in match["roster"].values())
+            )
+            for class_name in CLASSES
+        }
+        diagnostics = {
+            "selected_match_summaries": len(match_rows),
+            "matched_log_rows": selected_log_rows,
+            "match_summary_shape_counts": {key: int(value) for key, value in sorted(match_counts.items())},
+            "control_class_solo_match_denominator": r188_class_match_count,
+            "target_class_solo_match_denominators": class_denominators,
+            "allowlisted_kind_categories": {key: int(value) for key, value in sorted(kind_diagnostics.items())},
+            "r188_related_row_field_states": {key: int(value) for key, value in sorted(r188_row_diagnostics.items())},
+        }
+        raise SearchError(
+            "R188 positive control mismatch: expected 75 Judgment Bash/Oath pairs / 74 matches; "
+            "observed {}/{}; aggregate_diagnostics={}".format(
+                control_count, len(control_matches), json.dumps(diagnostics, sort_keys=True)
+            )
+        )
 
     return {
         "schema": "veyra.historical_pvp_solo_resource_action_pair_search.r489.v1",
