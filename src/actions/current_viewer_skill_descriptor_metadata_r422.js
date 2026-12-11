@@ -103,7 +103,7 @@
         if (!own(descriptor, 'value')) {
           throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
             `${itemField} must be an own data property`, {
-              field: itemField, present: true, valueType: 'accessor'
+              field: itemField, path: itemField, present: true, valueType: 'accessor'
             });
         }
         const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
