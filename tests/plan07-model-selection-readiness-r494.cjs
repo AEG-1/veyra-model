@@ -17,7 +17,7 @@ assert.equal(report.wprFitCallSitesInsidePolicyLoop, 1);
 assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, false);
 assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
 assert.deepEqual(report.trainerOptionsPersisted, {
-  actionValueLambdaPersisted: false,
+  actionValueLambdaPersisted: true,
   wprTrainerOptionsPersisted: true
 });
 assert.equal(Audit.hasTrainerOptions('const modelCore = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };', ['epochs', 'learningRate', 'lambda']), false,
@@ -56,9 +56,10 @@ assert.equal(Audit.hasTrainerOptions(
 ), false, 'duplicate trainerOptions keys are not accepted as a complete identity');
 for (const blocker of [
   'ONE_ACTION_MODEL_FIT_PER_CELL', 'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
-  'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE',
-  'ACTION_TRAINER_OPTIONS_NOT_PERSISTED'
+  'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE'
 ]) assert.ok(report.blockers.includes(blocker), `expected blocker ${blocker}`);
+assert.equal(report.blockers.includes('ACTION_TRAINER_OPTIONS_NOT_PERSISTED'), false,
+  'the action-value trainer lambda blocker clears only when it is persisted inside trainerOptions');
 assert.equal(report.blockers.includes('WPR_TRAINER_OPTIONS_NOT_PERSISTED'), false,
   'the WPR trainer-option persistence blocker is cleared by the digest-bound model core');
 console.log('PASS Stage D #494 source-only readiness audit; selection partition untouched.');
