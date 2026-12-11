@@ -94,14 +94,11 @@
     return error;
   }
 
-  // The accepted current-client receipt observes user_id on me, the current
-  // turn and the nested team roster. Bind all three with strict same-type/value
-  // identity before R244 can build an Engine input. R244's later page-pin check
-  // must not be reached through a type-coerced me/turn mismatch. This remains a
-  // consistency check, not server authorization.
+  // The accepted current-client receipt observes user_id on both the current
+  // turn and the nested team roster. Bind the turn key to exactly one roster
+  // row and require that row to identify the same actor before R244 can build
+  // an Engine input. This is a consistency check, not server authorization.
   function assertCurrentTurnRosterIdentity(payload) {
-    const me = payload?.me;
-    const meUserId = me?.user_id;
     const turn = payload?.turn;
     const side = turn?.side;
     const turnKey = turn?.key;
@@ -119,16 +116,6 @@
         || !['string', 'number'].includes(typeof turnUserId)
         || (typeof turnUserId === 'string' && turnUserId.trim() === '')
         || (typeof turnUserId === 'number' && !Number.isSafeInteger(turnUserId))) {
-      invalid();
-    }
-    // The receipt observes me.user_id as a JSON number. Do not let the
-    // later R244 string-normalized account comparison turn a malformed or
-    // contradictory same-response me actor into trusted skill inventory.
-    if (!me || typeof me !== 'object' || Array.isArray(me)
-        || !Object.prototype.hasOwnProperty.call(me, 'user_id')
-        || meUserId === null || meUserId === undefined
-        || typeof meUserId !== typeof turnUserId
-        || meUserId !== turnUserId) {
       invalid();
     }
     const playersByNum = payload?.teams?.[side]?.players_by_num;

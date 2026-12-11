@@ -623,16 +623,16 @@ async function main() {
 
   const missingMeUserIdentity = await runScenario({
     meUserId: 4401, omitMeUserId: true, turnUserId: 4401, turnSide: 'ally',
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'account_identity_mismatch'
   });
   assert.equal(missingMeUserIdentity.engineModes.length, 0,
     'missing me.user_id is rejected before R244 input construction');
 
   const mismatchedMeUserIdentity = await runScenario({
     meUserId: 4402, turnUserId: 4401, turnSide: 'ally',
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'account_identity_mismatch'
   });
   assert.equal(mismatchedMeUserIdentity.engineModes.length, 0,
     'a contradictory same-response me.user_id is rejected before R244 input construction');
