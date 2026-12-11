@@ -283,25 +283,39 @@ function linkFor(protectorId) {
   };
 }
 
-function evaluateForeignAttack() {
-  const world = makeForeignLinkWorld();
+function clonePolicyWorld(snapshot) {
+  const units = structuredClone(snapshot.units);
+  const byId = new Map(units.map(unit => [unit.id, unit]));
+  return {
+    units,
+    protector: byId.get('protector-a'),
+    recipient: byId.get('recipient-b'),
+    foreignProtector: byId.get('protector-c'),
+    enemy: byId.get('enemy-d')
+  };
+}
+
+function evaluateForeignAttack(snapshot) {
+  const world = clonePolicyWorld(snapshot);
   const attack = api.effects.applyDamage(world.enemy, 35, {
     source: 'hypothesis_only_attack_candidate',
     tag: 'attack_enemy'
   });
-  // This is protector A's action. The existing B-owned link does not tick;
-  // only an action by its own protector advances that link's clock.
+  // This is protector A's action. Only links owned by A expire; a B-owned
+  // foreign link remains in place and can still redirect the subsequent hit.
+  api.effects.advanceAegisProtectionAction(world.units, world.protector.id);
   const impact = incomingHit(world);
   return scoreOutcome(world, attack.dealt, impact);
 }
 
-function evaluateForeignReplacementProtection() {
-  const world = makeForeignLinkWorld();
-  // Local replacement hypothesis: an A cast replaces the active B link.
-  // As in the production ordering, the cast's new link is added after A's
-  // action-end finalizer, so it is not consumed by the cast itself.
-  world.recipient.aegisProtections = [linkFor(world.protector.id)];
-  api.effects.validateAegisProtectionState(world.recipient);
+function evaluateForeignReplacementProtection(snapshot) {
+  const world = clonePolicyWorld(snapshot);
+  // A cast's end-of-action finalizer runs before the new/refresh link is
+  // applied, matching the maintained Engine ordering.
+  api.effects.advanceAegisProtectionAction(world.units, world.protector.id);
+  api.effects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
   const impact = incomingHit(world);
   return scoreOutcome(world, 0, impact);
 }
@@ -334,21 +348,27 @@ function foreignPolicyWorld(policy) {
 
   const protectorATargetable = recipientEligibleFor(world, world.protector);
   const protectorBTargetable = recipientEligibleFor(world, world.foreignProtector);
+  const policyStart = structuredClone(world.units);
   const availableActionIds = ['attack_enemy'];
   const actionScores = policy === 'coexist' ? null
-    : [{ actionId: 'attack_enemy', ...evaluateForeignAttack() }];
+    : [{ actionId: 'attack_enemy', ...evaluateForeignAttack(world) }];
   if (protectorATargetable && policy === 'replace') {
     availableActionIds.push('protect_recipient');
     actionScores.push({
       actionId: 'protect_recipient',
-      ...evaluateForeignReplacementProtection()
+      ...evaluateForeignReplacementProtection(world)
     });
   }
+  // Both candidates branch from the exact same policy-specific starting
+  // ledger. Each function clones before applying its own action sequence.
+  assert.deepEqual(world.units, policyStart,
+    'candidate comparisons must not mutate the shared policy-world snapshot');
   // Coexistence is structurally valid but leaves two active protectors. The
-  // R448 target set rejects the recipient for both actors, and this local
-  // experiment has no corroborated rule to choose which protector receives
-  // redirected damage; do not manufacture a ranking for that world.
+  // R448 target set rejects the recipient for both actors, and this experiment
+  // has no corroborated rule to choose the redirect owner; leave outcome/ranking
+  // unscored instead of silently selecting one protector.
   const ranked = actionScores ? rank(actionScores) : null;
+  const unresolvedImpact = policy === 'coexist' ? incomingHit(world) : null;
   return Object.freeze({
     worldId: 'foreign_protector_' + policy,
     hypothesisOnly: true,
@@ -366,7 +386,7 @@ function foreignPolicyWorld(policy) {
     scoreStatus: policy === 'coexist'
       ? 'not_scored_ambiguous_redirect_owner_and_no_r448_recipient'
       : 'scored_local_comparator',
-    unresolvedIncomingImpact: policy === 'coexist' ? incomingHit(world).kind : null,
+    unresolvedIncomingImpact: unresolvedImpact?.kind || null,
     sourceContext
   });
 }
@@ -382,11 +402,21 @@ const foreignByPolicy = Object.fromEntries(foreignWorlds.map(world => [
 assert.equal(foreignByPolicy.reject.protectorATargetable, false);
 assert.equal(foreignByPolicy.reject.protectorBTargetable, true);
 assert.deepEqual(foreignByPolicy.reject.ranking, ['attack_enemy']);
+assert.equal(foreignByPolicy.reject.actionScores[0].impact, 'redirected');
+assert.equal(foreignByPolicy.reject.actionScores[0].protectorHpLossTotal, 6);
 assert.equal(foreignByPolicy.replace.protectorATargetable, true);
 assert.equal(foreignByPolicy.replace.protectorBTargetable, false);
 assert.deepEqual(foreignByPolicy.replace.availableActionIds, ['attack_enemy', 'protect_recipient']);
-assert.deepEqual(foreignByPolicy.replace.ranking, ['attack_enemy', 'protect_recipient']);
-assert.equal(foreignByPolicy.replace.actionScores[0].impact, 'redirected');
+assert.deepEqual(foreignByPolicy.replace.ranking, ['protect_recipient', 'attack_enemy']);
+assert.deepEqual(
+  foreignByPolicy.replace.actionScores.map(row => row.impact),
+  ['unprotected', 'redirected'],
+  'both candidate branches must start from the same replaced policy snapshot'
+);
+assert.equal(foreignByPolicy.replace.actionScores[0].recipientAlive, false,
+  'an actor-A attack expires the one-action A-owned link in the replacement snapshot');
+assert.equal(foreignByPolicy.replace.actionScores[1].recipientAlive, true,
+  'a refreshed Aegis cast adds its new link after the cast finalizer');
 assert.equal(foreignByPolicy.coexist.protectorATargetable, false);
 assert.equal(foreignByPolicy.coexist.protectorBTargetable, false);
 assert.equal(foreignByPolicy.coexist.recipientLinks.length, 2);
