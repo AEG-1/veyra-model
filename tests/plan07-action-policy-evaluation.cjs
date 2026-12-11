@@ -81,9 +81,9 @@ function trainModel(
     rows,
     featureNames: ['score'],
     lambda,
-    policyVersion: CONTINUATION.version,
-    continuationPolicyId: CONTINUATION.id,
-    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    policyVersion: continuationPolicy.version,
+    continuationPolicyId: continuationPolicy.id,
+    continuationPolicyConfigSha256: continuationPolicy.configSha256,
     candidateSetMode
   });
 }
@@ -1201,6 +1201,289 @@ try {
   // match/decision record. This calls the pure row builder only: no simulator
   // match is run, no rollout artifact is written, and no model is trained.
   const R273 = require('../training/pipeline/engine_selfplay_runner_research273.js');
+  const runtimeSimulatorVersion = require('../src/strategy/strategic_counterfactual_runner_research173.js').SIMULATION_VERSION;
+
+  // Research274 candidate-composition boundary: the action-value model remains
+  // trained against the frozen continuation baseline, while the WPR model is
+  // selected only by the separate candidate policy identity. All rows and
+  // rollouts below are synthetic in-memory fixtures; no project roots execute.
+  const runtimeCandidatePolicy = {
+    id: 'synthetic-r274-research-candidate',
+    version: 'candidate-v1',
+    configSha256: 'b'.repeat(64)
+  };
+  const runtimeContinuationPolicy = { ...CONTINUATION };
+  const runtimeActionModel = trainModel(
+    'known_subset_diagnostic',
+    1,
+    runtimeSimulatorVersion,
+    runtimeContinuationPolicy
+  );
+  assert.equal(runtimeActionModel.candidateSetMode, 'known_subset_diagnostic');
+  assert.equal(runtimeActionModel.candidateSetQualificationEligible, false);
+
+  function trainRuntimeWprModel({
+    policy = runtimeCandidatePolicy,
+    providerIdentity = syntheticWprFeatureProviderIdentity,
+    simulatorVersion = runtimeSimulatorVersion,
+    prefix = 'r274-runtime-candidate-wpr'
+  } = {}) {
+    const rollouts = makeWprRollouts(prefix, [
+      ...Array(12).fill('ally'),
+      ...Array(12).fill('enemy'),
+      ...Array(8).fill('draw')
+    ], 4, providerIdentity, {
+      policyId: policy.id,
+      policyVersion: policy.version,
+      policyConfigSha256: policy.configSha256,
+      simulatorVersion
+    });
+    return Learning.trainWpr({
+      rollouts,
+      featureNames: ['score'],
+      policyId: policy.id,
+      policyVersion: policy.version,
+      policyConfigSha256: policy.configSha256,
+      epochs: 30
+    });
+  }
+
+  const runtimeCandidateWprModel = trainRuntimeWprModel();
+  const runtimeBaselineWprModel = trainRuntimeWprModel({
+    policy: runtimeContinuationPolicy,
+    prefix: 'r274-runtime-baseline-wpr'
+  });
+  const candidatePolicyKey = R273.policyKey(runtimeCandidatePolicy);
+  const baselinePolicyKey = R273.policyKey(runtimeContinuationPolicy);
+  const runtimeArtifacts = {
+    schema: 'veyra.engine_selfplay_models_research274.v1',
+    promotion: { qualified: false },
+    actionValue: { model: runtimeActionModel },
+    wprByPolicy: {
+      [candidatePolicyKey]: { model: runtimeCandidateWprModel },
+      [baselinePolicyKey]: { model: runtimeBaselineWprModel }
+    }
+  };
+  const runtimeActionFeatureProvider = (_observation, candidate) => ({
+    score: Number.isFinite(candidate?.features?.score) ? candidate.features.score : 0
+  });
+  const runtimeWprFeatureProvider = observation => ({ score: observation.score });
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256
+  }), error => error?.code === 'ENGINE_SELF_PLAY_MODEL_NOT_QUALIFIED',
+  'a valid Research274 candidate still requires explicit research opt-in by default');
+
+  const candidateRuntime = R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  });
+  assert.deepEqual({
+    id: candidateRuntime.policy.id,
+    version: candidateRuntime.policy.version,
+    configSha256: candidateRuntime.policy.configSha256
+  }, runtimeCandidatePolicy, 'the returned simulator policy is the exact candidate descriptor');
+  assert.deepEqual(candidateRuntime.actionValueContinuationPolicy, runtimeContinuationPolicy);
+  assert.equal(candidateRuntime.actionValueModel.continuationPolicyId, runtimeContinuationPolicy.id);
+  assert.equal(candidateRuntime.actionValueModel.policyVersion, runtimeContinuationPolicy.version);
+  assert.equal(candidateRuntime.actionValueModel.continuationPolicyConfigSha256,
+    runtimeContinuationPolicy.configSha256,
+    'the action-value model remains bound to the separately declared continuation baseline');
+  assert.equal(candidateRuntime.actionValueModel.candidateSetMode, 'known_subset_diagnostic');
+  assert.equal(candidateRuntime.actionValueModel.candidateSetQualificationEligible, false);
+  assert.equal(candidateRuntime.wprModel.modelSha256, runtimeCandidateWprModel.modelSha256,
+    'WPR is loaded from the exact candidate policy key, not the baseline WPR entry');
+  assert.notEqual(candidateRuntime.wprModel.modelSha256, runtimeBaselineWprModel.modelSha256);
+  assert.deepEqual(candidateRuntime.wprFeatureProviderBinding.identity,
+    runtimeCandidateWprModel.rolloutFeatureProviderIdentity);
+  assert.equal(candidateRuntime.wprFeatureProviderBinding.identitySha256,
+    runtimeCandidateWprModel.rolloutFeatureProviderIdentitySha256);
+  assert.equal(candidateRuntime.outcomeEvaluator.modelSha256, runtimeCandidateWprModel.modelSha256);
+  assert.equal(candidateRuntime.outcomeEvaluator.evaluate({ score: 0.25 }).modelSha256,
+    runtimeCandidateWprModel.modelSha256,
+    'the candidate WPR evaluator retains the selected candidate model identity');
+  assert.deepEqual(candidateRuntime.qualification, {
+    status: 'research_candidate_only',
+    productionQualified: false,
+    simulatorRelative: true,
+    liveTransferEstablished: false
+  });
+  assert.equal(Object.isFrozen(candidateRuntime), true);
+  assert.equal(Object.isFrozen(candidateRuntime.policy), true);
+  assert.equal(Object.isFrozen(candidateRuntime.strategyOptions), true);
+  assert.equal(Object.isFrozen(candidateRuntime.actionValueModel), true);
+  assert.equal(Object.isFrozen(candidateRuntime.actionValueModel.trainerOptions), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprModel), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprModel.rolloutFeatureProviderIdentity), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprModel.trainingOutcomeCounts), true);
+  assert.equal(Object.isFrozen(candidateRuntime.wprFeatureProviderBinding.identity), true);
+  assert.notStrictEqual(candidateRuntime.wprModel, runtimeCandidateWprModel,
+    'runtime artifacts are detached immutable snapshots, not aliases to trainer outputs');
+  assert.notStrictEqual(candidateRuntime.wprModel.rolloutFeatureProviderIdentity,
+    runtimeCandidateWprModel.rolloutFeatureProviderIdentity);
+  assert.equal(Object.isFrozen(runtimeCandidateWprModel.rolloutFeatureProviderIdentity), false,
+    'snapshot freezing does not mutate/freeze the caller-owned trainer artifact');
+  assert.throws(() => {
+    candidateRuntime.wprModel.rolloutFeatureProviderIdentity.configSha256 = 'f'.repeat(64);
+  }, TypeError, 'nested WPR provider identity data is immutable');
+  assert.throws(() => {
+    candidateRuntime.wprModel.trainingOutcomeCounts.drawRollouts = 0;
+  }, TypeError, 'nested WPR outcome metadata is immutable');
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [baselinePolicyKey]: { model: runtimeBaselineWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'a continuation-baseline WPR cannot substitute for a missing candidate-keyed WPR');
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      actionValue: { model: trainModel('known_subset_diagnostic', 1, runtimeSimulatorVersion, {
+        id: 'different-continuation', version: runtimeContinuationPolicy.version,
+        configSha256: 'e'.repeat(64)
+      }) }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /action-value model provenance must match/,
+  'a candidate runtime cannot attach an action model trained against another continuation');
+
+  for (const [label, changedIdentity] of [
+    ['same-schema-different-config', {
+      ...syntheticWprFeatureProviderIdentity, configSha256: 'e'.repeat(64)
+    }],
+    ['same-schema-different-source', {
+      ...syntheticWprFeatureProviderIdentity, sourceSha256: 'f'.repeat(64)
+    }]
+  ]) {
+    assert.throws(() => R273.createTrainedPolicyRuntime({
+      artifacts: runtimeArtifacts,
+      policy: runtimeCandidatePolicy,
+      actionValueContinuationPolicy: runtimeContinuationPolicy,
+      actionFeatureProvider: runtimeActionFeatureProvider,
+      wprFeatureProvider: runtimeWprFeatureProvider,
+      wprFeatureProviderIdentity: changedIdentity,
+      wprFeatureProviderIdentitySha256: Learning.digest(changedIdentity),
+      allowResearchCandidate: true
+    }), error => error?.code === 'R274_WPR_FEATURE_PROVIDER_IDENTITY_MISMATCH',
+    label + ': matching feature keys/schema do not permit a different WPR provider semantic identity');
+  }
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: '0'.repeat(64),
+    allowResearchCandidate: true
+  }), error => error?.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_DIGEST_MISMATCH',
+  'a caller cannot pair the correct provider descriptor with a forged runtime digest');
+
+  const changedCandidatePolicy = {
+    ...runtimeCandidatePolicy,
+    configSha256: 'e'.repeat(64)
+  };
+  const wrongPolicyWprModel = trainRuntimeWprModel({
+    policy: { ...runtimeCandidatePolicy, id: 'foreign-candidate-policy' },
+    prefix: 'r274-runtime-foreign-policy-wpr'
+  });
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [candidatePolicyKey]: { model: wrongPolicyWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'foreign-policy WPR cannot inhabit the selected candidate policy key');
+
+  const wrongConfigWprModel = trainRuntimeWprModel({
+    policy: changedCandidatePolicy,
+    prefix: 'r274-runtime-foreign-config-wpr'
+  });
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [candidatePolicyKey]: { model: wrongConfigWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'foreign policy configuration WPR cannot inhabit the selected candidate policy key');
+
+  const wrongSimulatorWprModel = trainRuntimeWprModel({
+    simulatorVersion: 'synthetic-foreign-simulator-v1',
+    prefix: 'r274-runtime-foreign-simulator-wpr'
+  });
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: {
+      ...runtimeArtifacts,
+      wprByPolicy: { [candidatePolicyKey]: { model: wrongSimulatorWprModel } }
+    },
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    allowResearchCandidate: true
+  }), /WPR model must belong to this exact frozen policy/,
+  'a candidate WPR model must also bind the actual maintained simulator version');
+
+  const researchRuntimeWithoutWpr = R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    allowResearchCandidate: true,
+    includeWpr: false
+  });
+  assert.equal(researchRuntimeWithoutWpr.wprModel, null);
+  assert.equal(researchRuntimeWithoutWpr.outcomeEvaluator, null);
+  assert.equal(researchRuntimeWithoutWpr.wprFeatureProviderBinding, null,
+    'WPR provider identity is required only when a WPR evaluator is attached');
+  assert.equal(researchRuntimeWithoutWpr.qualification.status, 'research_candidate_only');
+  assert.equal(researchRuntimeWithoutWpr.qualification.productionQualified, false);
+
   const syntheticPolicy = {
     id: 'public-state-feature-contract-policy',
     version: '1.0.0',
