@@ -19,8 +19,8 @@ const workflowFiles = fs.readdirSync(workflowDirectory)
   .sort();
 const ciDocumentation = fs.readFileSync(path.join(repositoryRoot, 'docs', 'CI_AND_TESTS.md'), 'utf8');
 const documentedWorkflowFiles = ciDocumentation.split(/\r?\n/)
-  .filter(line => line.startsWith('| `') && line.endsWith('` |') && line.includes('.yml` |'))
-  .map(line => line.slice(3, -3))
+  .filter(line => line.startsWith('| `') && line.includes('.yml` |'))
+  .map(line => line.slice(3, line.indexOf('` |', 3)))
   .sort();
 assert.deepEqual(documentedWorkflowFiles, workflowFiles,
   'docs/CI_AND_TESTS.md must inventory every tracked workflow exactly once');
