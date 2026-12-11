@@ -11,6 +11,23 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
+// Keep the CI workflow inventory synchronized with the tracked workflow tree.
+// New workflows must document their trigger, permission and artifact boundary.
+const workflowDirectory = path.join(repositoryRoot, '.github', 'workflows');
+const workflowFiles = fs.readdirSync(workflowDirectory)
+  .filter(fileName => fileName.endsWith('.yml'))
+  .sort();
+const ciDocumentation = fs.readFileSync(path.join(repositoryRoot, 'docs', 'CI_AND_TESTS.md'), 'utf8');
+const documentedWorkflowFiles = Array.from(
+  ciDocumentation.matchAll(/^\\| `([^\\`]+\\.yml)` \\|/gm),
+  match => match[1]
+).sort();
+assert.deepEqual(documentedWorkflowFiles, workflowFiles,
+  'docs/CI_AND_TESTS.md must inventory every tracked workflow exactly once');
+assert.ok(ciDocumentation.includes(
+  `The current tracked \`.github/workflows/\` inventory contains ${workflowFiles.length} workflows.`
+), 'the documented workflow count must match the tracked workflow tree');
+
 assert.ok(agentInstructions.includes("Start from the repository's current state"));
 assert.ok(agentInstructions.includes('Read the **body only** of [issue #492]'));
 assert.ok(agentInstructions.includes('sole live dispatch index'));
