@@ -621,11 +621,30 @@ export function createVeyraBrowserShadowHost({
     return agent.tickNow() === true;
   }
 
+  function readPollerDiagnostics() {
+    try {
+      const status = agent?.getStatus?.();
+      const player = status && typeof status === 'object' ? status.player : null;
+      return Object.freeze({
+        stateReadReconnectAttempts: Number.isSafeInteger(player?.consecutiveStateReadFailures)
+          && player.consecutiveStateReadFailures >= 0 ? player.consecutiveStateReadFailures : null,
+        stateReadNextRetryDelayMs: Number.isSafeInteger(player?.nextPollDelayMs)
+          && player.nextPollDelayMs >= 0 ? player.nextPollDelayMs : null
+      });
+    } catch (_) {
+      return Object.freeze({
+        stateReadReconnectAttempts: null,
+        stateReadNextRetryDelayMs: null
+      });
+    }
+  }
+
   return Object.freeze({
     startShadow,
     stop,
     tickNow,
     getStatus() {
+      const pollerDiagnostics = readPollerDiagnostics();
       return Object.freeze({
         status: running ? 'shadow_running' : lastError ? 'shadow_stopped_error' : 'shadow_stopped',
         mode: 'shadow_only',
@@ -635,6 +654,7 @@ export function createVeyraBrowserShadowHost({
         activationAuthorized: false,
         requestSent: false,
         pollCount,
+        ...pollerDiagnostics,
         localStateReadAgeMs: localStateReadAgeMs(),
         stateReadAgeBasis: 'local_elapsed_since_successfully_decoded_state_response',
         serverTimestampUsed: false,
