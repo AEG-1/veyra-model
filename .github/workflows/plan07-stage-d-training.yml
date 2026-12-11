@@ -88,9 +88,23 @@ jobs:
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Rebuild registered source manifests and deterministic targets
-        run: |
-          npm run build:refresh
-          git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+        run: npm run build:refresh
+      - name: Verify generated source and build artifacts are committed
+        run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+      - name: Export generated outputs when the committed manifest is stale
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-build-refresh-${{ github.sha }}
+          path: |
+            build/module-registry.json
+            SHA256SUMS_SOURCE.txt
+            build/SHA256SUMS_DIST.txt
+            dist/veyra-engine-kernel-r508.cjs
+            dist/veyra-player-decision-kernel-r508.js
+            dist/veyra-headless-runtime-r508.cjs
+          if-no-files-found: error
+          retention-days: 7
       - name: Exercise R550, R273, R369 and explicit not-run lock path
         env:
           GITHUB_TOKEN: ${{ github.token }}

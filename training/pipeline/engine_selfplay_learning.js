@@ -149,6 +149,7 @@ function solveLinear(A,b) {
   return m.map(r=>r[n]);
 }
 function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continuationPolicyId,continuationPolicyConfigSha256,candidateSetMode='complete_catalog_only'}) {
+  const trainerOptions = Object.freeze(validateActionValueTrainerOptions({ lambda }));
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(candidateSetMode)) fail('candidateSetMode must be complete_catalog_only or known_subset_diagnostic');
   if(!Array.isArray(rows)||!rows.length) fail('rows are required');
   if(!Array.isArray(featureNames)||!featureNames.length||new Set(featureNames).size!==featureNames.length) fail('featureNames must be unique and nonempty');
@@ -178,7 +179,7 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   for(const row of rows){validateActionState(row,featureNames,candidateSetMode);for(const a of row.actions){X.push([1,...finiteVector(a.features,featureNames,'features')]);Y.push(a.meanUtility);}}
   const n=featureNames.length+1, A=Array.from({length:n},()=>Array(n).fill(0)), b=Array(n).fill(0);
   for(let i=0;i<X.length;i++)for(let j=0;j<n;j++){b[j]+=X[i][j]*Y[i];for(let k=0;k<n;k++)A[j][k]+=X[i][j]*X[i][k];}
-  for(let j=1;j<n;j++)A[j][j]+=lambda;
+  for(let j=1;j<n;j++)A[j][j]+=trainerOptions.lambda;
   const coefficients=solveLinear(A,b);
   // Optimize the action ordering directly as well as fitting terminal utility.
   // Pairwise preferences are formed only within a single root state, so the
@@ -211,13 +212,24 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   const globalOptimalActionLabels = incompleteCandidateSetRowCount === 0;
   const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only' && globalOptimalActionLabels;
   const modelCore={policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames,coefficients,rankingCoefficients,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
-    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible};
+    candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
+    trainerOptions: { lambda: trainerOptions.lambda }};
   return Object.freeze({kind:'engine_action_value',version:6,policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames:[...featureNames],coefficients,rankingCoefficients,
     rankingObjective:'within_state_pairwise_logistic',trainingPairComparisonCount:comparisons.length,
     trainingStateCount:rows.length,trainingActionCount:X.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
     candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
-    modelSha256:digest(modelCore)});
+    trainerOptions,modelSha256:digest(modelCore)});
 }
+function validateActionValueTrainerOptions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).join('|') !== 'lambda'
+      || !Number.isFinite(value.lambda) || value.lambda < 0) {
+    fail('Action-value trainer options must contain exactly one nonnegative finite lambda',
+      'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID');
+  }
+  return { lambda: value.lambda };
+}
+
 function validateActionValueModel(model) {
   if(model?.kind!=='engine_action_value'||model.version!==6)fail('unsupported or invalid action-value model; retraining is required under candidate-set-aware version 6');
   if (!['complete_catalog_only', 'known_subset_diagnostic'].includes(model.candidateSetMode)
@@ -243,15 +255,31 @@ function validateActionValueModel(model) {
       ||model.coefficients.some(value=>!Number.isFinite(value)))fail('action-value utility coefficients are invalid');
   if(!Array.isArray(model.rankingCoefficients)||model.rankingCoefficients.length!==model.featureNames.length
       ||model.rankingCoefficients.some(value=>!Number.isFinite(value)))fail('action-value ranking coefficients are invalid');
+  const trainerOptions = Object.prototype.hasOwnProperty.call(model, 'trainerOptions')
+    ? validateActionValueTrainerOptions(model.trainerOptions) : null;
   const core={policyVersion:model.policyVersion,continuationPolicyId:model.continuationPolicyId,
     continuationPolicyConfigSha256:model.continuationPolicyConfigSha256,simulatorVersion:model.simulatorVersion,featureNames:model.featureNames,
     coefficients:model.coefficients,rankingCoefficients:model.rankingCoefficients,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
     candidateSetMode:model.candidateSetMode,candidateSetScopeCounts:model.candidateSetScopeCounts,incompleteCandidateSetRowCount:model.incompleteCandidateSetRowCount,
-    globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible};
+    globalOptimalActionLabels:model.globalOptimalActionLabels,candidateSetQualificationEligible:model.candidateSetQualificationEligible,
+    ...(trainerOptions ? { trainerOptions } : {})};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('action-value model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
 }
+function validateWprTrainerOptions(value) {
+  const keys = ['epochs', 'lambda', 'learningRate'];
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).sort().join('|') !== keys.join('|')
+      || !Number.isSafeInteger(value.epochs) || value.epochs < 1
+      || !Number.isFinite(value.learningRate) || value.learningRate <= 0
+      || !Number.isFinite(value.lambda) || value.lambda < 0) {
+    fail('WPR trainer options must contain exactly a positive safe-integer epochs, positive finite learningRate and nonnegative finite lambda',
+      'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
+  }
+  return { epochs: value.epochs, learningRate: value.learningRate, lambda: value.lambda };
+}
+
 function validateWprModel(model) {
   if(model?.kind!=='engine_self_play_wpr'||model.version!==6)fail('unsupported or invalid WPR model; retraining is required under feature-provider-bound WPR model version 6');
   if (model.outcomeTarget !== WPR_OUTCOME_TARGET || model.drawTreatment !== WPR_DRAW_TREATMENT) {
@@ -290,6 +318,8 @@ function validateWprModel(model) {
   const featureProvider = validateRolloutFeatureProviderIdentity(
     model.rolloutFeatureProviderIdentity, model.rolloutFeatureProviderIdentitySha256, 'WPR model'
   );
+  const trainerOptions = Object.prototype.hasOwnProperty.call(model, 'trainerOptions')
+    ? validateWprTrainerOptions(model.trainerOptions) : null;
   const core={policyId:model.policyId,policyVersion:model.policyVersion,policyConfigSha256:model.policyConfigSha256,
     simulatorVersion:model.simulatorVersion,rolloutFeatureProviderIdentity:featureProvider.identity,
     rolloutFeatureProviderIdentitySha256:featureProvider.identitySha256,featureNames:model.featureNames,coefficients:model.coefficients,
@@ -297,7 +327,8 @@ function validateWprModel(model) {
     trainingDecisiveInitialStateClusterCount:model.trainingDecisiveInitialStateClusterCount,
     trainingDecisiveInitialStateClustersSha256:model.trainingDecisiveInitialStateClustersSha256,
     trainingDrawOnlyInitialStateClusterCount:model.trainingDrawOnlyInitialStateClusterCount,
-    trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes};
+    trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
+    ...(trainerOptions ? { trainerOptions } : {})};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('WPR model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
 }
@@ -801,6 +832,7 @@ function countWprOutcomes(rollouts) {
 }
 function sigmoid(z){if(z>=0){const e=Math.exp(-z);return 1/(1+e);}const e=Math.exp(z);return e/(1+e);}
 function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha256,epochs=1200,learningRate=.05,lambda=.01}) {
+  const trainerOptions = Object.freeze(validateWprTrainerOptions({ epochs, learningRate, lambda }));
   if(!Array.isArray(rollouts)||rollouts.length<20) fail('at least 20 complete terminal rollouts are required, including at least 20 decisive non-draw outcomes');
   if(typeof policyId!=='string'||!policyId.trim())fail('policyId must be a nonempty string');
   if(!/^[a-f0-9]{64}$/i.test(policyConfigSha256||''))fail('policyConfigSha256 must be SHA-256');
@@ -857,12 +889,14 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames,coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts,
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
-    trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes};
+    trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
+    trainerOptions: { epochs, learningRate, lambda }};
   return {kind:'engine_self_play_wpr',version:6,policyId,policyVersion,policyConfigSha256,simulatorVersion,
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames:[...featureNames],coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts:Object.freeze({...trainingOutcomeCounts}),
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
-    trainingRolloutCount:rollouts.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,modelSha256:digest(modelCore)};
+    trainingRolloutCount:rollouts.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
+    trainerOptions,modelSha256:digest(modelCore)};
 }
 function predictWpr(model,features){validateWprModel(model);return sigmoid([1,...finiteVector(features,model.featureNames,'features')].reduce((s,v,i)=>s+v*model.coefficients[i],0));}
 function evaluateWpr({model,rollouts}) {

@@ -19,7 +19,35 @@ function section(source, startMarker, endMarker, label) {
 }
 function count(source, needle) { return source.split(needle).length - 1; }
 function hasTrainerOptions(modelCore, optionNames) {
-  return optionNames.every(field => modelCore.includes(field + ':'));
+  const marker = 'trainerOptions:';
+  const start = modelCore.indexOf(marker);
+  if (start < 0) return false;
+  const open = modelCore.indexOf('{', start + marker.length);
+  if (open < 0) return false;
+  let depth = 0;
+  let close = -1;
+  for (let index = open; index < modelCore.length; index += 1) {
+    if (modelCore[index] === '{') depth += 1;
+    else if (modelCore[index] === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        close = index;
+        break;
+      }
+    }
+  }
+  if (close < 0) return false;
+  const entries = modelCore.slice(open + 1, close)
+    .split(',')
+    .map(entry => entry.trim())
+    .filter(Boolean);
+  // A complete trainer identity is exactly the declared set of option keys,
+  // each present once, inside the trainerOptions object. Top-level or
+  // unrelated nested fields must not satisfy this source-only audit.
+  if (entries.length !== optionNames.length) return false;
+  return optionNames.every(field => entries.filter(entry =>
+    new RegExp('^' + field + '(?:\\s*:|$)').test(entry)
+  ).length === 1);
 }
 function sourceMarkersAppearInOrder(source, markers) {
   let lastIndex = -1;
@@ -97,7 +125,7 @@ function auditSources({ trainingRunner, learningModule }) {
     wprModelsBoundToBaselineRolloutIdentities: wprIdentityBound,
     trainerOptionsPersisted: review,
     blockers,
-    nextRequiredChange: 'Produce at least two comparable same-cell R369 candidate-policy bundles on authorized training roots, each using a complete legal-action catalog and an exact policy-bound WPR artifact; persist trainer options, providers and evaluator identities before freezing the shortlist.'
+    nextRequiredChange: 'Produce at least two comparable same-cell R369 candidate-policy bundles on authorized training roots, each using a complete legal-action catalog and an exact policy-bound WPR artifact; resolve action-model promotion, candidate coverage and baseline-bound WPR comparability before freezing the shortlist.'
   };
 }
 function auditRepository(repoRoot = ROOT) {

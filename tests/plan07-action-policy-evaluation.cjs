@@ -62,7 +62,7 @@ function makeRow(cluster, {
   };
 }
 
-function trainModel(candidateSetMode = 'known_subset_diagnostic') {
+function trainModel(candidateSetMode = 'known_subset_diagnostic', lambda = 1) {
   const rows = Array.from({ length: 5 }, (_, index) =>
     makeRow(`training-root-${index}`, {
       complete: candidateSetMode === 'complete_catalog_only' || index !== 4
@@ -71,7 +71,7 @@ function trainModel(candidateSetMode = 'known_subset_diagnostic') {
   return Learning.trainActionValueModel({
     rows,
     featureNames: ['score'],
-    lambda: 1,
+    lambda,
     policyVersion: CONTINUATION.version,
     continuationPolicyId: CONTINUATION.id,
     continuationPolicyConfigSha256: CONTINUATION.configSha256,
@@ -84,6 +84,66 @@ function trainModel(candidateSetMode = 'known_subset_diagnostic') {
 const model = trainModel();
 assert.equal(model.candidateSetMode, 'known_subset_diagnostic');
 assert.equal(model.candidateSetQualificationEligible, false);
+assert.deepEqual(model.trainerOptions, { lambda: 1 },
+  'the default action-value ridge lambda is persisted in the fitted model');
+assert.equal(Object.isFrozen(model.trainerOptions), true,
+  'the persisted action-value trainer options are immutable');
+
+const alternateLambdaModel = trainModel('known_subset_diagnostic', 0.25);
+assert.deepEqual(alternateLambdaModel.trainerOptions, { lambda: 0.25 });
+assert.notEqual(alternateLambdaModel.modelSha256, model.modelSha256,
+  'changing the action-value ridge lambda changes the model identity');
+
+for (const invalidLambda of [-0.01, Infinity, NaN, '1', null]) {
+  assert.throws(() => trainModel('known_subset_diagnostic', invalidLambda),
+    error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+    'negative, non-finite and non-numeric action-value lambda values are rejected');
+}
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: { lambda: 1, epochs: 10 }
+}), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+'the action-value trainer options reject undeclared settings');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: {}
+}), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+'the action-value trainer options reject missing lambda');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: { lambda: 0.5 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+'tampering with the persisted action-value lambda invalidates the model digest');
+
+const legacyActionModel = { ...model };
+delete legacyActionModel.trainerOptions;
+const legacyActionModelCore = {
+  policyVersion: legacyActionModel.policyVersion,
+  continuationPolicyId: legacyActionModel.continuationPolicyId,
+  continuationPolicyConfigSha256: legacyActionModel.continuationPolicyConfigSha256,
+  simulatorVersion: legacyActionModel.simulatorVersion,
+  featureNames: legacyActionModel.featureNames,
+  coefficients: legacyActionModel.coefficients,
+  rankingCoefficients: legacyActionModel.rankingCoefficients,
+  trainingRowsSha256: legacyActionModel.trainingRowsSha256,
+  trainingInitialStateClusters: legacyActionModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: legacyActionModel.trainingInitialStateHashes,
+  candidateSetMode: legacyActionModel.candidateSetMode,
+  candidateSetScopeCounts: legacyActionModel.candidateSetScopeCounts,
+  incompleteCandidateSetRowCount: legacyActionModel.incompleteCandidateSetRowCount,
+  globalOptimalActionLabels: legacyActionModel.globalOptimalActionLabels,
+  candidateSetQualificationEligible: legacyActionModel.candidateSetQualificationEligible
+};
+legacyActionModel.modelSha256 = Learning.digest(legacyActionModelCore);
+assert.equal(Learning.validateActionValueModel(legacyActionModel), true,
+  'legacy v6 action-value models without trainerOptions retain their historical digest contract');
+assert.equal(
+  Learning.predictActionValue(legacyActionModel, { score: 0.25 }),
+  Learning.predictActionValue(model, { score: 0.25 }),
+  'adding the optional trainer metadata does not change model inference'
+);
+const strippedNewActionModel = { ...model };
+delete strippedNewActionModel.trainerOptions;
+assert.throws(() => Learning.validateActionValueModel(strippedNewActionModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new action-value trainer metadata cannot be stripped and treated as a legacy receipt');
 
 const report = Learning.evaluateActionPolicy({
   model,
@@ -677,6 +737,11 @@ const syntheticWprModel = Learning.trainWpr({
   policyConfigSha256: 'a'.repeat(64), epochs: 50
 });
 assert.equal(syntheticWprModel.version, 6);
+assert.deepEqual(syntheticWprModel.trainerOptions, {
+  epochs: 50, learningRate: 0.05, lambda: 0.01
+});
+assert.equal(Object.isFrozen(syntheticWprModel.trainerOptions), true,
+  'the persisted trainer configuration is immutable');
 assert.deepEqual(syntheticWprModel.rolloutFeatureProviderIdentity, syntheticWprFeatureProviderIdentity);
 assert.equal(syntheticWprModel.rolloutFeatureProviderIdentitySha256, syntheticWprFeatureProviderIdentitySha256);
 assert.equal(syntheticWprModel.outcomeTarget, 'policy_side_win_conditional_on_non_draw');
@@ -723,6 +788,82 @@ assert.equal(syntheticWprModel.trainingDrawOnlyInitialStateClusterCount, 2);
 assert.match(syntheticWprModel.trainingDecisiveInitialStateClustersSha256, /^[a-f0-9]{64}$/);
 assert.equal(syntheticWprModel.trainingRolloutCount, 32);
 assert.equal(Learning.validateWprModel(syntheticWprModel), true);
+
+const wprTrainingArgs = {
+  rollouts: syntheticTrainingRollouts,
+  featureNames: ['score'],
+  policyId: 'synthetic-wpr-policy',
+  policyVersion: 'synthetic-wpr-policy-v1',
+  policyConfigSha256: 'a'.repeat(64),
+  epochs: 50,
+  learningRate: 0.05,
+  lambda: 0.01
+};
+for (const invalidOptions of [
+  { epochs: 0 },
+  { epochs: 1.5 },
+  { epochs: '50' },
+  { learningRate: 0 },
+  { learningRate: Infinity },
+  { learningRate: '0.05' },
+  { lambda: -0.01 },
+  { lambda: NaN },
+  { lambda: '0.01' }
+]) {
+  assert.throws(() => Learning.trainWpr({ ...wprTrainingArgs, ...invalidOptions }),
+    error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
+    'invalid WPR trainer options are rejected before training');
+}
+
+const tamperedWprTrainerOptions = {
+  ...syntheticWprModel,
+  trainerOptions: { ...syntheticWprModel.trainerOptions, epochs: 51 }
+};
+assert.throws(() => Learning.validateWprModel(tamperedWprTrainerOptions),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'the model digest binds the exact WPR trainer options');
+const incompleteWprTrainerOptions = {
+  ...syntheticWprModel,
+  trainerOptions: { epochs: 50, learningRate: 0.05 }
+};
+assert.throws(() => Learning.validateWprModel(incompleteWprTrainerOptions),
+  error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
+  'partial trainer settings cannot pass as a frozen configuration');
+
+// Preserve historical version-6 model receipts that predate this additive,
+// digest-bound metadata field. A newly trained model without its options must
+// not be mistaken for one of those legacy receipts.
+const legacyWprModel = { ...syntheticWprModel };
+delete legacyWprModel.trainerOptions;
+const legacyWprModelCore = {
+  policyId: legacyWprModel.policyId,
+  policyVersion: legacyWprModel.policyVersion,
+  policyConfigSha256: legacyWprModel.policyConfigSha256,
+  simulatorVersion: legacyWprModel.simulatorVersion,
+  rolloutFeatureProviderIdentity: legacyWprModel.rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: legacyWprModel.rolloutFeatureProviderIdentitySha256,
+  featureNames: legacyWprModel.featureNames,
+  coefficients: legacyWprModel.coefficients,
+  outcomeTarget: legacyWprModel.outcomeTarget,
+  drawTreatment: legacyWprModel.drawTreatment,
+  trainingOutcomeCounts: legacyWprModel.trainingOutcomeCounts,
+  trainingDecisiveInitialStateClusterCount: legacyWprModel.trainingDecisiveInitialStateClusterCount,
+  trainingDecisiveInitialStateClustersSha256: legacyWprModel.trainingDecisiveInitialStateClustersSha256,
+  trainingDrawOnlyInitialStateClusterCount: legacyWprModel.trainingDrawOnlyInitialStateClusterCount,
+  trainingRowsSha256: legacyWprModel.trainingRowsSha256,
+  trainingInitialStateClusters: legacyWprModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: legacyWprModel.trainingInitialStateHashes
+};
+legacyWprModel.modelSha256 = Learning.digest(legacyWprModelCore);
+assert.equal(Learning.validateWprModel(legacyWprModel), true,
+  'legacy v6 receipts without the optional trainer metadata remain readable');
+assert.equal(Learning.predictWpr(legacyWprModel, { score: 0.25 }),
+  Learning.predictWpr(syntheticWprModel, { score: 0.25 }));
+const missingTrainerOptionsFromNewModel = { ...syntheticWprModel };
+delete missingTrainerOptionsFromNewModel.trainerOptions;
+assert.throws(() => Learning.validateWprModel(missingTrainerOptionsFromNewModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new model metadata cannot be stripped and treated as a legacy receipt');
 
 assert.throws(() => Learning.trainWpr({
   rollouts: makeWprRollouts('wpr-insufficient', [
