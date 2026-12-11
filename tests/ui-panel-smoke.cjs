@@ -109,6 +109,8 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
   productionSubmissionEnabled:false,activationAuthorized:false,requestSent:false,
   localStateReadAgeMs:175,
   stateReadAgeBasis:'local_elapsed_since_successfully_decoded_state_response',
+  stateReadReconnectAttempts:3,
+  stateReadNextRetryDelayMs:30000,
   serverTimestampUsed:false,
   lastStateReadTurnNo:4,
   lastReconciliation:{status:'no_pending_submission'},
@@ -128,6 +130,10 @@ assert.equal(host.children[3].textContent.includes('"status": "shadow_running"')
   'the scheduled refresh updates the displayed shadow state');
 assert.equal(host.children[3].textContent.includes('"localStateReadAgeMs": 175'),true,
   'the panel exposes local state-read age');
+assert.equal(host.children[3].textContent.includes('"stateReadReconnectAttempts": 3'),true,
+  'the panel exposes the bounded consecutive state-read failure count');
+assert.equal(host.children[3].textContent.includes('"stateReadNextRetryDelayMs": 30000'),true,
+  'the panel exposes the capped next reconnect delay');
 assert.equal(host.children[3].textContent.includes('"serverTimestampUsed": false'),true,
   'the panel does not imply a server timestamp was used');
 assert.equal(host.children[3].textContent.includes('"candidateAvailability": "available"'),true,
