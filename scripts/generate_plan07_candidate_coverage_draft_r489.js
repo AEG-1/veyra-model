@@ -64,7 +64,7 @@ function lineReference(sourcePath, marker) {
   }
   let lines;
   try {
-    lines = fs.readFileSync(absolutePath, 'utf8').split('\\n');
+    lines = fs.readFileSync(absolutePath, 'utf8').split(/\r?\n/);
   } catch (error) {
     fail('source reference file is missing: ' + sourcePath,
       'R489_DRAFT_SOURCE_REFERENCE_MISSING');
