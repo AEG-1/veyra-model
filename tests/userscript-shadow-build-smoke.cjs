@@ -713,9 +713,9 @@ async function runScenario({
         'Stop immediately aborts the old GET through the composed R245 AbortSignal');
       assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED',
         'the installed Stop control releases the GET before its bounded request deadline');
+      await flushContinuations();
       assert.equal([...timers.values()].some(timer => timer?.delayMs === 15000), false,
         'Stop clears the active R245 request deadline rather than waiting for timeout');
-      await flushContinuations();
 
       assert.equal(installed.getStatus().shadowRunning, false,
         'a stopped generation remains stopped after its GET is cancelled');
