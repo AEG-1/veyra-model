@@ -1737,6 +1737,220 @@ try {
     'same-state candidate WPR pair evidence with a different seed must be rejected'
   );
 
+
+  // Exercise the receipt-backed path with R557-generated v3 population roots.
+  // This synthetic source fixture does not launch a protected training job.
+  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
+  const CandidateWprR419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
+  const CandidateWprCounterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+  const candidateWprRootPopulations = [
+    'engine_vs_defense_ai',
+    'engine_plus_game_ai_teammates_vs_defense_ai',
+    'engine_vs_engine'
+  ];
+  const candidateWprRootModes = ['1v1', '5v5'];
+  const candidateWprRootPopulationContracts = candidateWprRootPopulations.flatMap(populationId =>
+    candidateWprRootModes.map(matchMode => {
+      const slots = matchMode === '1v1' ? 1 : 5;
+      const policyId = 'candidate-wpr-r557-fixture-' + populationId + '-' + matchMode;
+      const opponentPolicyId = policyId + '-opponent';
+      const controllerCounts = populationId === 'engine_vs_defense_ai'
+        ? {
+          ally: { engine: slots, gameAi: 0, player: 0 },
+          enemy: { engine: 0, gameAi: slots, player: 0 }
+        }
+        : populationId === 'engine_plus_game_ai_teammates_vs_defense_ai'
+          ? {
+            ally: { engine: 1, gameAi: slots - 1, player: 0 },
+            enemy: { engine: 0, gameAi: slots, player: 0 }
+          }
+          : {
+            ally: { engine: slots, gameAi: 0, player: 0 },
+            enemy: { engine: slots, gameAi: 0, player: 0 }
+          };
+      return CandidateWprR419.validatePopulationDomain({
+        schema: CandidateWprR419.SCHEMA,
+        populationId,
+        matchMode,
+        sourceKind: 'engine_simulator',
+        labelSource: 'engine_terminal_outcome',
+        seedProtocol: 'deterministic_no_luck',
+        policyId,
+        policyVersion: 'candidate-wpr-r557-fixture-v1',
+        policyConfigSha256: Learning.digest({ policyId }),
+        simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION,
+        opponentPolicyId,
+        opponentPolicyVersion: 'candidate-wpr-r557-opponent-v1',
+        opponentPolicyConfigSha256: Learning.digest({ opponentPolicyId }),
+        ...(populationId === 'engine_plus_game_ai_teammates_vs_defense_ai' ? {
+          teammatePolicyId: policyId + '-teammates',
+          teammatePolicyVersion: 'candidate-wpr-r557-teammates-v1',
+          teammatePolicyConfigSha256: Learning.digest({ policyId, teammates: true })
+        } : {}),
+        controllerCounts,
+        startingAliveCounts: { ally: slots, enemy: slots }
+      });
+    })
+  );
+  const candidateWprRootBundle = CandidateWprRootSource.buildRootClusterManifest({
+    populationContracts: candidateWprRootPopulationContracts,
+    rootGeneratorVersion: CandidateWprRootSource.ROOT_GENERATOR_VERSION_V3
+  });
+  const candidateWprReceiptScenarios = candidateWprRootBundle
+    .cellScenarios['engine_vs_defense_ai::1v1']
+    .filter(scenario => scenario.splitPartition === 'training')
+    .slice(0, 2);
+  assert.equal(candidateWprReceiptScenarios.length, 2,
+    'the R557 v3 test manifest supplies two distinct training roots');
+  assert.equal(candidateWprReceiptScenarios.every(scenario =>
+    scenario.rootProvenanceStatus === 'source_generated_r557'), true);
+  const candidateWprReceiptBudget = {
+    maxPairs: 2,
+    maxPlies: 1,
+    maxMatches: 4,
+    maxRolloutRowsPerPolicy: 4,
+    maxRolloutRowsTotal: 8,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  };
+  const candidateWprReceiptRows = makeWprRollouts(
+    'candidate-wpr-r557-receipt',
+    ['ally', 'enemy'],
+    1,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+    }
+  ).map((row, index) => ({
+    ...row,
+    initialStateCluster: candidateWprReceiptScenarios[index].initialStateCluster,
+    initialStateSnapshot: structuredClone(candidateWprReceiptScenarios[index].initialState),
+    initialStateSha256: Learning.digest(candidateWprReceiptScenarios[index].initialState)
+  }));
+  const candidateWprReceiptTournament = options => ({
+    pairs: options.scenarios.map(scenario => {
+      const bindings = CandidateWprRootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+      const initialStateSha256 = Learning.digest(scenario.initialState);
+      return {
+        pair: {
+          complete: true,
+          terminal: true,
+          pairId: Learning.digest({
+            sourceRootIdentitySha256: bindings.sourceRootIdentitySha256,
+            policyKey: candidateWprCandidateKey
+          }),
+          initialStateSha256,
+          seed: scenario.randomSeed,
+          sourceRootIdentitySha256: bindings.sourceRootIdentitySha256,
+          sourceRootReceiptSha256: bindings.sourceRootReceiptSha256,
+          populationRootReceiptSha256: bindings.populationRootReceiptSha256,
+          rootClusterManifestSha256: bindings.rootClusterManifestSha256
+        },
+        results: [
+          {
+            complete: true, terminal: true, winner: 'A',
+            initialStateSha256,
+            terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'A' })
+          },
+          {
+            complete: true, terminal: true, winner: 'B',
+            initialStateSha256,
+            terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'B' })
+          }
+        ],
+        games: [
+          {
+            complete: true, terminal: true, winnerSide: 'ally',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 1 }),
+            simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+          },
+          {
+            complete: true, terminal: true, winnerSide: 'enemy',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 2 }),
+            simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+          }
+        ]
+      };
+    }),
+    blockedMatches: [],
+    rolloutsByPolicy: {
+      [candidateWprCandidateKey]: candidateWprReceiptRows,
+      [candidateWprBaselineKey]: []
+    }
+  });
+  const candidateWprReceiptArgs = {
+    RootSource: CandidateWprRootSource,
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprReceiptScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprReceiptBudget,
+    runTournament: candidateWprReceiptTournament
+  };
+  const candidateWprReceiptBound = CandidateWpr.runCandidateWprResearch274(candidateWprReceiptArgs);
+  assert.equal(candidateWprReceiptBound.disposition, 'NOT_RUN',
+    'receipt-backed pair identities pass but two rows remain below the R369 fitting floor');
+  assert.equal(candidateWprReceiptBound.tournament.completedPairs.length, 2);
+  for (const [index, scenario] of candidateWprReceiptScenarios.entries()) {
+    const bindings = CandidateWprRootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    const evidence = candidateWprReceiptBound.tournament.completedPairs[index];
+    assert.equal(evidence.sourceRootIdentitySha256, bindings.sourceRootIdentitySha256);
+    assert.equal(evidence.sourceRootReceiptSha256, bindings.sourceRootReceiptSha256);
+    assert.equal(evidence.populationRootReceiptSha256, bindings.populationRootReceiptSha256);
+    assert.equal(evidence.rootClusterManifestSha256, bindings.rootClusterManifestSha256);
+    assert.equal(evidence.seed, scenario.randomSeed);
+  }
+  for (const field of [
+    'sourceRootIdentitySha256',
+    'sourceRootReceiptSha256',
+    'populationRootReceiptSha256',
+    'rootClusterManifestSha256'
+  ]) {
+    assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+      ...candidateWprReceiptArgs,
+      runTournament: options => {
+        const tournament = candidateWprReceiptTournament(options);
+        return {
+          ...tournament,
+          pairs: tournament.pairs.map((entry, index) => index === 0
+            ? { ...entry, pair: { ...entry.pair, [field]: 'f'.repeat(64) } }
+            : entry)
+        };
+      }
+    }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH',
+    'receipt-backed candidate pair must reject a mismatched ' + field);
+  }
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    ...candidateWprReceiptArgs,
+    runTournament: options => {
+      const tournament = candidateWprReceiptTournament(options);
+      return {
+        ...tournament,
+        pairs: tournament.pairs.map((entry, index) => index === 0
+          ? { ...entry, pair: { ...entry.pair, seed: entry.pair.seed + 1 } }
+          : entry)
+      };
+    }
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
+  'receipt-backed candidate pair must reject a seed that differs from the pinned root');
+
   assert.equal(candidateWprResult.disposition, 'trained_development_only_uncalibrated');
   assert.equal(candidateWprResult.candidatePolicyKey, candidateWprCandidateKey);
   assert.equal(candidateWprResult.candidateWprModel.policyId, candidateWprCandidatePolicy.id);
