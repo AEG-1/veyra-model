@@ -1698,7 +1698,7 @@ try {
       }
     };
   };
-  const candidateWprResult = CandidateWpr.runCandidateWprResearch274({
+  const runCandidateWprWithTournament = runTournament => CandidateWpr.runCandidateWprResearch274({
     Learning,
     R273,
     actionValueModel: candidateWprActionModel,
@@ -1716,9 +1716,26 @@ try {
     legalActionProviderId: 'synthetic-r274-legal-actions',
     legalActionProviderConfigHash: 'a'.repeat(64),
     candidateWprBudget: candidateWprSyntheticBudget,
-    runTournament: candidateWprTournament
+    runTournament
   });
+  const candidateWprResult = runCandidateWprWithTournament(candidateWprTournament);
   assert.equal(candidateWprTournamentCalls, 1);
+
+  const candidateWprWrongSeedTournament = options => {
+    const tournament = candidateWprTournament(options);
+    return {
+      ...tournament,
+      pairs: tournament.pairs.map((entry, index) => index === 0
+        ? { ...entry, pair: { ...entry.pair, seed: entry.pair.seed + 1 } }
+        : entry)
+    };
+  };
+  assert.throws(
+    () => runCandidateWprWithTournament(candidateWprWrongSeedTournament),
+    error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
+    'same-state candidate WPR pair evidence with a different seed must be rejected'
+  );
+
   assert.equal(candidateWprResult.disposition, 'trained_development_only_uncalibrated');
   assert.equal(candidateWprResult.candidatePolicyKey, candidateWprCandidateKey);
   assert.equal(candidateWprResult.candidateWprModel.policyId, candidateWprCandidatePolicy.id);

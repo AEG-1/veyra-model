@@ -1,7 +1,5 @@
 'use strict';
 
-const RootSource = require('./engine_simulator_root_source_r557.js');
-
 const CANDIDATE_WPR_BUDGET_FIELD = 'budgets.candidateWpr';
 const CANDIDATE_WPR_BUDGET_SCHEMA = 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1';
 const CANDIDATE_POLICY_CONFIG_SCHEMA = 'veyra.plan07.stage1_action_value_candidate_policy.r274.v1';
@@ -147,6 +145,7 @@ function createStage1CandidatePolicyDescriptor({
 }
 
 function runCandidateWprResearch274({
+  RootSource = null,
   Learning,
   R273,
   actionValueModel,
@@ -345,7 +344,14 @@ function runCandidateWprResearch274({
       fail('candidate WPR tournament completed a duplicate or mismatched source-root pair',
         'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
     }
-    const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    if (pair.seed !== scenario.randomSeed) {
+      fail('completed candidate WPR pair seed differs from the selected source-root scenario',
+        'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
+    }
+    const rootReceiptBindings = RootSource
+      && typeof RootSource.getWprRootReceiptBindings === 'function'
+      ? RootSource.getWprRootReceiptBindings(scenario, scenario.initialState)
+      : null;
     const rootReceiptFields = [
       'sourceRootIdentitySha256',
       'sourceRootReceiptSha256',
@@ -358,7 +364,8 @@ function runCandidateWprResearch274({
         fail('completed candidate WPR pair root-receipt bindings differ from the selected R557 scenario',
           'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH');
       }
-    } else if (pair.rootProvenanceStatus !== 'unverified_legacy_caller_scenario'
+    } else if (scenario.rootProvenanceStatus !== 'unverified_legacy_caller_scenario'
+        || pair.rootProvenanceStatus !== 'unverified_legacy_caller_scenario'
         || rootReceiptFields.some(field => pair[field] != null)) {
       fail('unverified synthetic candidate WPR scenario must not claim R557 receipt provenance',
         'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH');

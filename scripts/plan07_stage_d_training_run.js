@@ -2018,6 +2018,7 @@ function runPreparedCell(api, cell, options) {
     };
   } else {
     candidateWpr = Stack.CandidateWpr.runCandidateWprResearch274({
+      RootSource: Stack.RootSource,
       Learning,
       R273: SelfPlay,
       actionValueModel: actionModel,
