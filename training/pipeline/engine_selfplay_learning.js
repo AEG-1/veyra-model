@@ -213,7 +213,7 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   const candidateSetQualificationEligible = candidateSetMode === 'complete_catalog_only' && globalOptimalActionLabels;
   const modelCore={policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames,coefficients,rankingCoefficients,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
     candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
-    trainerOptions};
+    trainerOptions: { lambda: trainerOptions.lambda }};
   return Object.freeze({kind:'engine_action_value',version:6,policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames:[...featureNames],coefficients,rankingCoefficients,
     rankingObjective:'within_state_pairwise_logistic',trainingPairComparisonCount:comparisons.length,
     trainingStateCount:rows.length,trainingActionCount:X.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,

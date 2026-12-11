@@ -20,6 +20,12 @@ assert.deepEqual(report.trainerOptionsPersisted, {
   actionValueLambdaPersisted: true,
   wprTrainerOptionsPersisted: true
 });
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { trainerOptions: { lambda: 1 } };', ['lambda']
+), true, 'the action-value ridge lambda is explicitly bound inside the digest model core');
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { trainerOptions: { lambda: 1, epochs: 1200 } };', ['lambda']
+), false, 'the one-field action-value trainer identity rejects undeclared options');
 assert.equal(Audit.hasTrainerOptions('const modelCore = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };', ['epochs', 'learningRate', 'lambda']), false,
   'matching names outside trainerOptions do not establish persisted settings');
 assert.equal(Audit.hasTrainerOptions(
