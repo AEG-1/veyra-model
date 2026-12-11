@@ -1548,7 +1548,7 @@ try {
   assert.equal(candidateWprActionModel.candidateSetQualificationEligible, false);
   const candidateWprScenarios = Array.from({ length: 10 }, (_, index) => ({
     scenarioId: 'stage1-candidate-root-' + index,
-    initialStateCluster: 'stage1-candidate-root-' + index,
+    initialStateCluster: 'stage1-candidate-root-root-' + index,
     splitPartition: 'training',
     syntheticOnly: true
   }));
