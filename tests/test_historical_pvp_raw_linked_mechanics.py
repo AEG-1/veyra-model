@@ -580,6 +580,106 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertIn("judgment_seal", markdown)
         self.assertIn("Focused named-skill source evidence", markdown)
 
+    def test_focused_skill_actor_target_side_relations_are_paired_and_privacy_safe(self):
+        raw_events = []
+        logs = []
+        side_cases = (
+            ("same", {"key": "private-actor-same", "side": "ally"},
+             {"key": "private-target-same", "side": "ally"}),
+            ("opposing", {"key": "private-actor-opposing", "side": "ally"},
+             {"key": "private-target-opposing", "side": "enemy"}),
+            ("missing", {"key": "private-actor-missing", "side": "ally"}, None),
+            ("invalid", {"key": "private-actor-invalid", "side": "spectator"},
+             {"key": "private-target-invalid", "side": "enemy"}),
+        )
+        focused_skills = (
+            ("Aegis Intervention", "aegis_intervention", "support", 61),
+            ("Judgment Seal", "judgment_seal", "attack", 62),
+        )
+        next_id = 1
+        for skill_name, _alias, event_kind, skill_id in focused_skills:
+            for _case, actor, target in side_cases:
+                details = {
+                    "kind": event_kind,
+                    "actor": dict(actor),
+                    "skill": {"name": skill_name, "id": skill_id, "cost": 3},
+                }
+                if target is not None:
+                    details["target"] = dict(target)
+                raw_events.append({"id": next_id, "details": details})
+                logs.append({
+                    "d": {
+                        "matchId": "private-side-relation-match",
+                        "logId": next_id,
+                        "kind": event_kind,
+                        "details": {
+                            **details,
+                            "actor": dict(actor),
+                            **({"target": dict(target)} if target is not None else {}),
+                            "skill": {"name": skill_name, "id": skill_id, "cost": 3},
+                        },
+                    },
+                })
+                next_id += 1
+
+        raw = [{
+            "d": {
+                "matchId": "private-side-relation-match",
+                "state": {"new_logs": raw_events},
+            },
+        }]
+        report = summarize_raw_linked_mechanics(
+            raw, logs, expected_raw_rows=1, expected_log_rows=len(logs)
+        )
+        focused = report["focused_skill_evidence"]["by_skill_alias"]
+        expected = {
+            "same_side": 1,
+            "opposing_side": 1,
+            "missing_or_unknown": 1,
+            "invalid_or_mixed": 1,
+        }
+
+        for alias in ("aegis_intervention", "judgment_seal"):
+            item = focused[alias]
+            self.assertEqual(item["standalone_actor_target_side_relation_counts"], expected)
+            self.assertEqual(item["linked_embedded_actor_target_side_relation_counts"], expected)
+            self.assertEqual(item["linked_standalone_actor_target_side_relation_counts"], expected)
+            self.assertEqual(
+                {
+                    (row["embedded_relation"], row["standalone_relation"]):
+                    row["embedded_event_occurrences"]
+                    for row in item["linked_actor_target_side_relation_pairs"]
+                },
+                {
+                    ("same_side", "same_side"): 1,
+                    ("opposing_side", "opposing_side"): 1,
+                    ("missing_or_unknown", "missing_or_unknown"): 1,
+                    ("invalid_or_mixed", "invalid_or_mixed"): 1,
+                },
+            )
+
+        self.assertTrue(report["scope"]["focused_actor_target_side_relation_categories_emitted"])
+        self.assertFalse(
+            report["scope"]["focused_actor_target_side_relation_establishes_actor_identity_or_target_authorization"]
+        )
+        encoded = json.dumps(report, sort_keys=True)
+        markdown = render_markdown({
+            **report,
+            "source": {
+                "workflow_run_id": 0,
+                "source_archive_sha256": "synthetic",
+                "manifest_sha256": "synthetic",
+            },
+        })
+        for forbidden in (
+            "private-side-relation-match", "private-actor-", "private-target-",
+            "Aegis Intervention", "Judgment Seal", "spectator",
+        ):
+            self.assertNotIn(forbidden, encoded)
+            self.assertNotIn(forbidden, markdown)
+        for relation in ("same_side", "opposing_side", "missing_or_unknown", "invalid_or_mixed"):
+            self.assertIn(relation, markdown)
+
     def test_bad_expected_denominator_fails_closed(self) -> None:
         with self.assertRaisesRegex(RawLinkedMechanicsError, "raw row denominator"):
             summarize_raw_linked_mechanics(
