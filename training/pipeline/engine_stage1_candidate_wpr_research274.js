@@ -1,5 +1,7 @@
 'use strict';
 
+const RootSource = require('./engine_simulator_root_source_r557.js');
+
 const CANDIDATE_WPR_BUDGET_FIELD = 'budgets.candidateWpr';
 const CANDIDATE_WPR_BUDGET_SCHEMA = 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1';
 const CANDIDATE_POLICY_CONFIG_SCHEMA = 'veyra.plan07.stage1_action_value_candidate_policy.r274.v1';
@@ -343,6 +345,24 @@ function runCandidateWprResearch274({
       fail('candidate WPR tournament completed a duplicate or mismatched source-root pair',
         'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
     }
+    const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    const rootReceiptFields = [
+      'sourceRootIdentitySha256',
+      'sourceRootReceiptSha256',
+      'populationRootReceiptSha256',
+      'rootClusterManifestSha256'
+    ];
+    if (rootReceiptBindings) {
+      if (rootReceiptFields.some(field => pair[field] !== rootReceiptBindings[field])
+          || pair.rootProvenanceStatus != null) {
+        fail('completed candidate WPR pair root-receipt bindings differ from the selected R557 scenario',
+          'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH');
+      }
+    } else if (pair.rootProvenanceStatus !== 'unverified_legacy_caller_scenario'
+        || rootReceiptFields.some(field => pair[field] != null)) {
+      fail('unverified synthetic candidate WPR scenario must not claim R557 receipt provenance',
+        'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH');
+    }
     completedScenarioIds.add(scenarioId);
     for (const result of entry.results) {
       if (!result || result.complete !== true || result.terminal !== true
@@ -369,6 +389,8 @@ function runCandidateWprResearch274({
       pairId: pair.pairId,
       seed: pair.seed,
       initialStateSha256: pair.initialStateSha256,
+      ...(rootReceiptBindings ? Object.fromEntries(rootReceiptFields.map(field => [field, rootReceiptBindings[field]]))
+        : { rootProvenanceStatus: pair.rootProvenanceStatus }),
       results: Object.freeze(entry.results.map(result => Object.freeze({
         winner: result.winner,
         policyASeat: result.policyASeat,
