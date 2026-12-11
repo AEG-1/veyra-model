@@ -410,11 +410,15 @@ async function main() {
     /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
 
-  // Source capture records me.skills[].id as a string. Missing or malformed
+    // Source capture records me.skills[].id as a string. Missing or malformed
   // identities must fail before R244 can report a complete runtime inventory;
   // do not synthesize the string "0" as a placeholder skill identity.
   for (const [label, mutateId] of [
     ['missing', descriptor => { delete descriptor.id; }],
+    ['inherited-only', descriptor => {
+      delete descriptor.id;
+      Object.setPrototypeOf(descriptor, { id: 'live-skill-0' });
+    }],
     ['null', descriptor => { descriptor.id = null; }],
     ['empty', descriptor => { descriptor.id = ''; }],
     ['whitespace-only', descriptor => { descriptor.id = '  '; }],
