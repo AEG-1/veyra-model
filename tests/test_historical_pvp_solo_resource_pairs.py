@@ -86,8 +86,7 @@ class BoundedSoloPairTests(unittest.TestCase):
             "selected_row_groups": 2,
             "total_log_row_groups": 20,
             "selected_match_summary_rows": 75,
-            "selected_match_row_groups": 2,
-            "total_match_row_groups": 20,
+            "total_match_summary_rows": 120,
         }
         return analyze(matches, logs, self.book, scan)
 
