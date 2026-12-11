@@ -13,8 +13,19 @@
     return Object.prototype.hasOwnProperty.call(value, key);
   }
   
-  function firstOwn(value, keys) {
-    for (const key of keys) if (own(value, key)) return { present: true, key, value: value[key] };
+  function firstOwn(value, keys, index = 0) {
+    for (const key of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor) continue;
+      if (!own(descriptor, 'value')) {
+        const field = `me.skills[${index}].${key}`;
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} must be an own data property`, {
+            field, path: field, present: true, valueType: 'accessor'
+          });
+      }
+      return { present: true, key, value: descriptor.value };
+    }
     return { present: false, key: null, value: null };
   }
   
@@ -42,15 +53,78 @@
     return String(value);
   }
   
+  const OMIT_JSON_VALUE = Symbol('omit-json-value');
+
+  function cloneOwnJsonValue(value, field, seen) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
+      return OMIT_JSON_VALUE;
+    }
+    if (typeof value === 'bigint') {
+      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must be JSON serializable`, { field });
+    }
+    if (typeof value !== 'object') return OMIT_JSON_VALUE;
+    if (seen.has(value)) {
+      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must not contain a cycle`, { field });
+    }
+    seen.add(value);
+    let result;
+    if (Array.isArray(value)) {
+      result = [];
+      for (let index = 0; index < value.length; index += 1) {
+        const itemField = `${field}[${index}]`;
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (!descriptor) {
+          if (String(index) in value) {
+            throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+              `${itemField} must not be inherited`, {
+                field: itemField, path: itemField, present: false, valueType: 'inherited'
+              });
+          }
+          result.push(null);
+          continue;
+        }
+        if (!own(descriptor, 'value')) {
+          throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+            `${itemField} must be an own data property`, {
+              field: itemField, path: itemField, present: true, valueType: 'accessor'
+            });
+        }
+        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
+        result.push(cloned === OMIT_JSON_VALUE ? null : cloned);
+      }
+    } else {
+      result = {};
+      for (const key of Object.keys(value)) {
+        const itemField = `${field}.${key}`;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (!descriptor) continue;
+        if (!own(descriptor, 'value')) {
+          throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+            `${itemField} must be an own data property`, {
+              field: itemField, present: true, valueType: 'accessor'
+            });
+        }
+        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
+        if (cloned !== OMIT_JSON_VALUE) {
+          Object.defineProperty(result, key, {
+            value: cloned, enumerable: true, writable: true, configurable: true
+          });
+        }
+      }
+    }
+    seen.delete(value);
+    return result;
+  }
+
   function jsonValue(value, field) {
     if (value == null) return null;
-    let encoded;
-    try { encoded = JSON.stringify(value); }
-    catch (cause) {
-      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must be JSON serializable`, { field, cause: String(cause?.message || cause) });
+    const cloned = cloneOwnJsonValue(value, field, new WeakSet());
+    if (cloned === OMIT_JSON_VALUE) {
+      throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must be JSON serializable`, { field });
     }
-    if (encoded === undefined) throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID', `${field} must be JSON serializable`, { field });
-    return JSON.parse(encoded);
+    return cloned;
   }
   
   function normalizeDescriptorMetadata(raw, index = 0) {
@@ -58,17 +132,17 @@
       throw error('R420_SKILL_DESCRIPTOR_INVALID', `me.skills[${index}] must be an object`);
     }
     const numeric = (name, keys, opts) => {
-      const found = firstOwn(raw, keys);
+      const found = firstOwn(raw, keys, index);
       return { value: found.present ? optionalNumber(found.value, `me.skills[${index}].${found.key}`, opts) : null,
         sourceField: found.key, present: found.present };
     };
     const text = (name, keys) => {
-      const found = firstOwn(raw, keys);
+      const found = firstOwn(raw, keys, index);
       return { value: found.present ? optionalText(found.value, `me.skills[${index}].${found.key}`) : null,
         sourceField: found.key, present: found.present };
     };
     const flag = (name, keys) => {
-      const found = firstOwn(raw, keys);
+      const found = firstOwn(raw, keys, index);
       return { value: found.present ? optionalBoolean(found.value, `me.skills[${index}].${found.key}`) : null,
         sourceField: found.key, present: found.present };
     };
@@ -91,7 +165,7 @@
     const cooldownRemaining = numeric('cooldownRemaining', ['cooldown_remaining', 'cooldownRemaining'], { min: 0 });
     const chargesRemaining = numeric('chargesRemaining', ['charges_remaining', 'chargesRemaining'], { min: 0 });
     const available = flag('available', ['available']);
-    const allowedModes = firstOwn(raw, ['allowed_modes', 'modes']);
+    const allowedModes = firstOwn(raw, ['allowed_modes', 'modes'], index);
     let normalizedModes = null;
     if (allowedModes.present && allowedModes.value != null) {
       if (!Array.isArray(allowedModes.value) || allowedModes.value.some(v => typeof v !== 'string' || !v.trim())) {
@@ -99,7 +173,7 @@
       }
       normalizedModes = [...new Set(allowedModes.value.map(v => v.trim()))].sort();
     }
-    const advancedEffectJson = firstOwn(raw, ['advanced_effect_json']);
+    const advancedEffectJson = firstOwn(raw, ['advanced_effect_json'], index);
     const icon = text('icon', ['icon']);
     const richBase = skillNumericId.present || descriptorType.present || effectId.present || rate.present
       || flatBonus.present || costBase.present || costScaled.present || freeTokenChance.present;

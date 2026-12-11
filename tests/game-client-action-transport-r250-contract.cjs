@@ -577,6 +577,146 @@ async function main() {
       `${field}: runtime inventory validation must not invoke the own accessor`);
   }
 
+  // Cost and optional readiness descriptor fields must be own data
+  // properties. A prototype value must not affect normalized costs/readiness
+  // while sourceFieldsPresent reports the field absent.
+  const hasSafeSkillFieldSourceError = (error, field, present, valueType) => {
+    assert.equal(error.code, 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID');
+    assert.equal(error.path, `me.skills[0].${field}`);
+    assert.equal(error.present, present);
+    assert.equal(error.valueType, valueType);
+    assert.equal(error.message.includes(String(field === 'cost' ? 7
+      : field === 'resource_cost' ? 4
+        : field === 'requires_full_resource' ? 1 : 88)), false,
+    'source-field rejection must not echo the inherited value');
+    return true;
+  };
+
+  for (const [field, inheritedValue] of [
+    ['cost', 7],
+    ['resource_cost', 4],
+    ['requires_full_resource', 1],
+    ['advanced_skill_id', 88]
+  ]) {
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    delete malformedDescriptor[field];
+    Object.setPrototypeOf(malformedDescriptor, { [field]: inheritedValue });
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
+    `${field}: inherited data must not influence Engine-input cost/readiness`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
+    `${field}: inherited data must not create a complete runtime inventory`);
+  }
+
+  for (const field of ['cost', 'resource_cost', 'requires_full_resource', 'advanced_skill_id']) {
+    let getterCalls = 0;
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    Object.defineProperty(malformedDescriptor, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        throw new Error(`${field} getter must not execute`);
+      }
+    });
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }), error => hasSafeSkillFieldSourceError(error, field, true, 'accessor'),
+    `${field}: own accessor must be rejected during Engine-input construction`);
+    assert.equal(getterCalls, 0,
+      `${field}: Engine-input construction must not execute own descriptor getters`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => hasSafeSkillFieldSourceError(error, field, true, 'accessor'),
+    `${field}: own accessor must be rejected during runtime inventory construction`);
+    assert.equal(getterCalls, 0,
+      `${field}: runtime inventory construction must not execute own descriptor getters`);
+  }
+
+  // R422 metadata observations are also own-data-only. Known metadata readers
+  // and the raw descriptor snapshot must reject accessors without evaluating
+  // them, including nested metadata values.
+  for (const [field, attachGetter] of [
+    ['cost_base', descriptor => Object.defineProperty(descriptor, 'cost_base', {
+      configurable: true, enumerable: true,
+      get() { metadataGetterCalls += 1; throw new Error('cost_base getter must not run'); }
+    })],
+    ['opaque_metadata', descriptor => Object.defineProperty(descriptor, 'opaque_metadata', {
+      configurable: true, enumerable: true,
+      get() { metadataGetterCalls += 1; throw new Error('raw snapshot getter must not run'); }
+    })],
+    ['advanced_effect_json.nested', descriptor => {
+      const nested = {};
+      Object.defineProperty(nested, 'nested', {
+        configurable: true, enumerable: true,
+        get() { metadataGetterCalls += 1; throw new Error('nested metadata getter must not run'); }
+      });
+      descriptor.advanced_effect_json = nested;
+    }]
+  ]) {
+    let metadataGetterCalls = 0;
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    attachGetter(malformedDescriptor);
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }), error => {
+      assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
+      assert.equal(typeof error.path, 'string');
+      assert.match(error.path, /^me\.skills\[0\]\./);
+      assert.equal(error.present, true);
+      assert.equal(error.valueType, 'accessor');
+      assert.equal(error.message.includes('getter'), false);
+      return true;
+    }, `${field}: R422 metadata getter must fail closed with fixed diagnostics`);
+    assert.equal(metadataGetterCalls, 0,
+      `${field}: R422 metadata normalization must never execute an accessor`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => error && error.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+    `${field}: R422 metadata accessor must not be admitted by the runtime inventory provider`);
+    assert.equal(metadataGetterCalls, 0,
+      `${field}: runtime inventory validation must never execute metadata accessors`);
+  }
+
   // The accepted current-viewer source shape records skill names and
   // populated targets as strings. Do not let String(array/object) coercion
   // silently bind malformed descriptors to real names or canonical targets.
