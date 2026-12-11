@@ -197,9 +197,9 @@ function buildHypothesisCompletionSetR267({
     });
   }
 
-  let theoreticalScenarioCount = 1;
+  let theoreticalScenarioCount = groupRows.length ? 1 : 0;
   for (const group of groupRows) theoreticalScenarioCount *= group.options.length;
-  const combinations = [[]];
+  const combinations = groupRows.length ? [[]] : [];
   for (const group of groupRows) {
     const next = [];
     for (const prefix of combinations) {
