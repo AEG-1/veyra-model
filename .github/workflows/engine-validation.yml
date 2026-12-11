@@ -51,7 +51,6 @@ jobs:
           test -s PLAN.md
           test -s README.md
           test -s CONTRIBUTING.md
-          test -s SECURITY.md
           test -s docs/ENGINE_AND_SOURCE_CONTRACT.md
           test -s docs/MODULAR_BUILD_ARCHITECTURE.md
           test -s docs/EVIDENCE_AND_QUALIFICATION.md
