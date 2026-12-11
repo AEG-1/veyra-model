@@ -2172,7 +2172,6 @@ module.exports = Object.freeze({
   digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
-  runPreparedCell,
   runTrainingRun,
   parseArgs
 });

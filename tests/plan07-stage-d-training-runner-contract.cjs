@@ -13,6 +13,8 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
+assert.equal(Runner.runPreparedCell, undefined,
+  'the internal self-play/fit helper must not be exported as an alternate entrypoint around Gate 0 and #489 validation');
 const rootManifest = require('../data/plan07_simulator_root_seed_manifest_r557_v3.json');
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const proposedLock = Runner.createTrainingRunLock(api);
