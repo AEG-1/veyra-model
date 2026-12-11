@@ -580,6 +580,13 @@ async function runScenario({
     if (expectedEligibilityReason) {
       assert.ok(installed.getStatus().lastResult?.eligibilityReasons?.includes(expectedEligibilityReason),
         'the rejection is the intended strict identity reason; status=' + JSON.stringify(installed.getStatus()));
+      if (expectedEligibilityReason === 'account_identity_mismatch') {
+        for (const identity of [meUserId, turnUserId, turnRosterUserId, pinAccountId]) {
+          if (identity === undefined || identity === null || String(identity) === '') continue;
+          assert.equal(JSON.stringify(observedStatus).includes(String(identity)), false,
+            'the earlier R245 identity rejection never discloses raw identity values');
+        }
+      }
     }
   }
   assert.equal(installed.getStatus().requestSent, false);
@@ -663,11 +670,13 @@ async function main() {
   assert.equal(stringMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a text-identical string me.user_id cannot reach R244 when turn.user_id is numeric');
 
+  // R245 rejects an absent me.user_id at its earlier account-identity gate.
+  // This still must stop before the R244 provider with no action request.
   const missingMeTurnIdentity = await runScenario({
     meUserId: undefined, turnUserId: 4401, turnRosterUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'account_identity_mismatch'
   });
   assert.equal(missingMeTurnIdentity.engineModes.length, 0);
   assert.equal(missingMeTurnIdentity.engineInputBuildCalls.length, 0,
@@ -675,11 +684,12 @@ async function main() {
   assert.equal(missingMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a missing me.user_id cannot reach R244');
 
+  // The same earlier R245 account-identity gate rejects a different me ID.
   const mismatchedMeTurnIdentity = await runScenario({
     meUserId: 4402, turnUserId: 4401, turnRosterUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'account_identity_mismatch'
   });
   assert.equal(mismatchedMeTurnIdentity.engineModes.length, 0);
   assert.equal(mismatchedMeTurnIdentity.engineInputBuildCalls.length, 0,
