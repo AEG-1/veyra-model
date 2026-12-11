@@ -159,3 +159,25 @@ npm run test:repository-build-integrity
 The maintained audit classifies every tracked path and records imports, detected external imports, path/package/workflow consumers, registry membership, build target reachability and unresolved static references. Static analysis cannot rule out computed imports, reflection, shell-generated paths or out-of-repository consumers. A zero-consumer row remains a review candidate, not a deletion decision.
 
 **Disposition:** the tree baseline is reconciled through `15b2fdb530fa057e815bb24e75b71ece0e04caf1`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
+
+## Conservative candidate disposition — 2026-12-11
+
+The exact-ref consumer report artifact from run [#48850761691](https://github.com/AEG-1/veyra-model/actions/runs/48850761691), artifact `16557716323`, recorded 328 tracked files, 79 registered modules, 204 builder edges and three conservative review candidates. The report includes the full tracked-path JSON/Markdown maps; it does not establish absence of external or computed consumers.
+
+### Retired temporary Cloudflare route diagnostic
+
+Removed these three tracked paths as one retired feature family:
+
+- `scripts/phase1/cloudflare-route-diagnostic/wrangler.toml`
+- `scripts/phase1/cloudflare-route-diagnostic/worker.mjs`
+- `tests/phase1/cloudflare-route-diagnostic.test.mjs`
+
+Their provenance is bounded and verifiable. All three were introduced together by commit `a40cbbf0e89de1958d0731e4731fecaf751019fe` with the one-shot workflow `.github/workflows/phase1-cloudflare-route-diagnostic.yml`. That workflow deployed the fixed-target Worker with Wrangler's `--temporary` option, issued one authenticated GET probe, and ran the `.mjs` contract as its only test caller. PR #503 explicitly retired and deleted that workflow in commit `5399e1b6e98a525e3a29fe6b28d8f65780cfc99f`; the present Phase 1 workflow is a different credential-free local capture contract and does not call these files. The Wrangler config had no other in-repository caller; the worker's only remaining static consumer was the unregistered `.mjs` test. There is no current workflow, package script, maintained product build target or registered test group requiring this diagnostic family.
+
+The three files are removed together; the original commits remain in Git history. This is not a deletion based solely on versioned names or low consumer counts: it completes the retirement already made in #503 by removing the now-uninvoked implementation and its orphan contract. Static scans cannot prove that nobody retained an out-of-repository copy or manually invoked Wrangler, but no such external contract is documented or required by the locked Plan.
+
+### Sanitized formula type fixture — retain
+
+The candidate `tests/fixtures/raw_embedded_formula_member_types_v1.json` is **not** orphaned. The maintained Python contract `tests/test_historical_pvp_raw_embedded_formula_paths.py` loads it as its pinned input, and that test is invoked by the historical match-log workflow. The old expression assembled the path from four separate `Path / "component"` operations, so the conservative static path-literal scanner did not recognize it. The test now uses one explicit relative path literal; this does not change the fixture or test behavior, but makes its consumer edge visible in the audit.
+
+**Disposition:** remove the fully retired one-shot diagnostic family; retain the formula fixture with an explicit discoverable path. This advances #485 without deleting active historical evidence or changing any Engine/product behavior. A fresh exact-head audit artifact is required to confirm the post-cleanup candidate list and path counts before closing #485.
