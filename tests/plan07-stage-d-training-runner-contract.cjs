@@ -217,31 +217,18 @@ function makeCandidate(domain, cellKey, targetKey) {
     sourceReceiptSha256: 'b'.repeat(64)
   };
   if (domain.descriptorKind === 'revive') {
+    const recipientCoverage = makeReviveRecipientStateCoverage(domain, targetKey);
+    const target = recipientCoverage.targets.find(row => row.targetKey === targetKey);
     candidate.descriptorBindingSha256 = domain.skillDescriptorSha256;
-    candidate.responseIdentitySha256 = 'c'.repeat(64);
-    candidate.turnIdentitySha256 = 'd'.repeat(64);
-    candidate.actorIdentitySha256 = 'e'.repeat(64);
-    candidate.recipientSetSha256 = Runner.digest([{
-      targetKey,
-      hpSourceState: 'number_zero',
-      aliveSourceState: 'boolean_false',
-      maxHpSourceState: 'number_positive',
-      shieldSourceState: 'number_zero',
-      descriptorBindingSha256: domain.skillDescriptorSha256,
-      responseIdentitySha256: 'c'.repeat(64),
-      turnIdentitySha256: 'd'.repeat(64),
-      actorIdentitySha256: 'e'.repeat(64)
-    }, {
-      targetKey: targetKey + ':live-control',
-      hpSourceState: 'number_positive',
-      aliveSourceState: 'boolean_true',
-      maxHpSourceState: 'number_positive',
-      shieldSourceState: 'number_zero',
-      descriptorBindingSha256: domain.skillDescriptorSha256,
-      responseIdentitySha256: 'c'.repeat(64),
-      turnIdentitySha256: 'd'.repeat(64),
-      actorIdentitySha256: 'e'.repeat(64)
-    }]);
+    candidate.responseIdentitySha256 = recipientCoverage.responseIdentitySha256;
+    candidate.turnIdentitySha256 = recipientCoverage.turnIdentitySha256;
+    candidate.actorIdentitySha256 = recipientCoverage.actorIdentitySha256;
+    candidate.actorSide = recipientCoverage.actorSide;
+    candidate.actorSideSourcePath = recipientCoverage.actorSideSourcePath;
+    candidate.targetSide = target.targetSide;
+    candidate.targetSideSourcePath = target.targetSideSourcePath;
+    candidate.sameSideAsActor = target.sameSideAsActor;
+    candidate.recipientSetSha256 = recipientCoverage.recipientSetSha256;
   }
   return candidate;
 }
@@ -250,35 +237,39 @@ function makeReviveRecipientStateCoverage(domain, targetKey) {
   const responseIdentitySha256 = 'c'.repeat(64);
   const turnIdentitySha256 = 'd'.repeat(64);
   const actorIdentitySha256 = 'e'.repeat(64);
-  const targetRows = [{
-    targetKey,
-    hpSourceState: 'number_zero',
-    aliveSourceState: 'boolean_false',
+  const actorSide = 'ally';
+  const actorSideSourcePath = 'turn.side';
+  const makeTarget = (key, targetSide, hpSourceState, aliveSourceState) => ({
+    targetKey: key,
+    hpSourceState,
+    aliveSourceState,
     maxHpSourceState: 'number_positive',
     shieldSourceState: 'number_zero',
     descriptorBindingSha256: domain.skillDescriptorSha256,
     responseIdentitySha256,
     turnIdentitySha256,
-    actorIdentitySha256
-  }, {
-    targetKey: targetKey + ':live-control',
-    hpSourceState: 'number_positive',
-    aliveSourceState: 'boolean_true',
-    maxHpSourceState: 'number_positive',
-    shieldSourceState: 'number_zero',
-    descriptorBindingSha256: domain.skillDescriptorSha256,
-    responseIdentitySha256,
-    turnIdentitySha256,
-    actorIdentitySha256
-  }];
+    actorIdentitySha256,
+    actorSide,
+    actorSideSourcePath,
+    targetSide,
+    targetSideSourcePath: 'teams.' + targetSide + '.players_by_num',
+    sameSideAsActor: targetSide === actorSide
+  });
+  const targetRows = [
+    makeTarget(targetKey, 'ally', 'number_zero', 'boolean_false'),
+    makeTarget(targetKey + ':live-control', 'ally', 'number_positive', 'boolean_true'),
+    makeTarget(targetKey + ':opposing-dead-control', 'enemy', 'number_zero', 'boolean_false')
+  ];
   const recipientSetSha256 = Runner.digest(targetRows);
   return {
-    schema: 'veyra.r489.revive_recipient_state_coverage.v1',
+    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
     completeness: 'complete',
     descriptorBindingSha256: domain.skillDescriptorSha256,
     responseIdentitySha256,
     turnIdentitySha256,
     actorIdentitySha256,
+    actorSide,
+    actorSideSourcePath,
     targetCount: targetRows.length,
     recipientSetSha256,
     targets: targetRows.map(row => ({
@@ -437,6 +428,24 @@ assert.throws(() => Runner.validateCandidateCoverageDomains(
   { cells: [reviveCell, ...structuredClone(coverageCells.slice(1))] }, candidateBinding, skillBook),
 error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE',
 'Revive cannot be admitted without a complete typed same-response recipient-state set');
+
+const opposingReviveCells = structuredClone(coverageCells);
+const opposingReviveDomain = opposingReviveCells[0].domains.find(domain => domain.descriptorKind === 'revive');
+const opposingTargetKey = opposingReviveDomain.recipientStateCoverage.targets
+  .find(target => target.targetSide === 'enemy').targetKey;
+const opposingCandidate = opposingReviveDomain.candidateSet[0];
+opposingCandidate.targetKey = opposingTargetKey;
+opposingCandidate.actorSide = 'ally';
+opposingCandidate.actorSideSourcePath = 'turn.side';
+opposingCandidate.targetSide = 'enemy';
+opposingCandidate.targetSideSourcePath = 'teams.enemy.players_by_num';
+opposingCandidate.sameSideAsActor = false;
+opposingCandidate.recipientSetSha256 = opposingReviveDomain.recipientStateCoverage.recipientSetSha256;
+opposingReviveDomain.candidateSetSha256 = Runner.digest(opposingReviveDomain.candidateSet);
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: opposingReviveCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE',
+'an otherwise-dead opposing combatant must not satisfy the same-side Revive recipient contract');
 
 const promotedAegis = structuredClone(coverageCells);
 const aegis = promotedAegis[0].domains.find(domain => domain.skillName === 'Aegis Intervention');

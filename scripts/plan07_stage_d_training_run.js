@@ -929,6 +929,12 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
                 || candidate.responseIdentitySha256 !== recipientCoverage.responseIdentitySha256
                 || candidate.turnIdentitySha256 !== recipientCoverage.turnIdentitySha256
                 || candidate.actorIdentitySha256 !== recipientCoverage.actorIdentitySha256
+                || candidate.actorSide !== target.actorSide
+                || candidate.actorSideSourcePath !== target.actorSideSourcePath
+                || candidate.targetSide !== target.targetSide
+                || candidate.targetSideSourcePath !== target.targetSideSourcePath
+                || candidate.sameSideAsActor !== true
+                || target.sameSideAsActor !== true
                 || candidate.recipientSetSha256 !== recipientCoverage.recipientSetSha256) {
               fail('Revive candidate must bind the dead target to the same actor/turn/response and complete recipient set: '
                 + candidate.targetKey, 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
@@ -1019,12 +1025,14 @@ function validateReviveRecipientStateCoverage(domain, expected) {
   const coverage = domain.recipientStateCoverage;
   const invalid = () => fail('Revive requires the exact same-response, typed recipient-state set and descriptor bindings',
     'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
-  if (!coverage || coverage.schema !== 'veyra.r489.revive_recipient_state_coverage.v1'
+  if (!coverage || coverage.schema !== 'veyra.r489.revive_recipient_state_coverage.v2'
       || coverage.completeness !== 'complete'
       || coverage.descriptorBindingSha256 !== expected.skillDescriptorSha256
       || typeof coverage.responseIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.responseIdentitySha256)
       || typeof coverage.turnIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.turnIdentitySha256)
       || typeof coverage.actorIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.actorIdentitySha256)
+      || !['ally', 'enemy'].includes(coverage.actorSide)
+      || coverage.actorSideSourcePath !== 'turn.side'
       || !Array.isArray(coverage.targets) || coverage.targets.length === 0
       || coverage.targetCount !== coverage.targets.length
       || typeof coverage.recipientSetSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.recipientSetSha256)) {
@@ -1044,6 +1052,11 @@ function validateReviveRecipientStateCoverage(domain, expected) {
         || target.responseIdentitySha256 !== coverage.responseIdentitySha256
         || target.turnIdentitySha256 !== coverage.turnIdentitySha256
         || target.actorIdentitySha256 !== coverage.actorIdentitySha256
+        || target.actorSide !== coverage.actorSide
+        || target.actorSideSourcePath !== coverage.actorSideSourcePath
+        || !['ally', 'enemy'].includes(target.targetSide)
+        || target.targetSideSourcePath !== 'teams.' + target.targetSide + '.players_by_num'
+        || target.sameSideAsActor !== (target.targetSide === coverage.actorSide)
         || typeof target.recipientBindingSha256 !== 'string'
         || !/^[a-f0-9]{64}$/.test(target.recipientBindingSha256)) {
       invalid();
@@ -1059,6 +1072,11 @@ function validateReviveRecipientStateCoverage(domain, expected) {
       responseIdentitySha256: target.responseIdentitySha256,
       turnIdentitySha256: target.turnIdentitySha256,
       actorIdentitySha256: target.actorIdentitySha256,
+      actorSide: target.actorSide,
+      actorSideSourcePath: target.actorSideSourcePath,
+      targetSide: target.targetSide,
+      targetSideSourcePath: target.targetSideSourcePath,
+      sameSideAsActor: target.sameSideAsActor,
       recipientBindingSha256: target.recipientBindingSha256
     });
   }
@@ -1076,6 +1094,8 @@ function validateReviveRecipientStateCoverage(domain, expected) {
     responseIdentitySha256: coverage.responseIdentitySha256,
     turnIdentitySha256: coverage.turnIdentitySha256,
     actorIdentitySha256: coverage.actorIdentitySha256,
+    actorSide: coverage.actorSide,
+    actorSideSourcePath: coverage.actorSideSourcePath,
     descriptorBindingSha256: coverage.descriptorBindingSha256,
     targets: targetRows
   };
