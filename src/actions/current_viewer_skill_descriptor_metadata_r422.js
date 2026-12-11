@@ -374,17 +374,20 @@
     const row = matches[0];
     if (row.descriptorMetadata?.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `${skillName} descriptor metadata has an invalid schema`);
     if (!Array.isArray(state.me?.skills)) mismatch('state.me.skills', 'an explicit current-viewer skill array', state.me?.skills);
+    const requestedSkillName = positiveIdentity(skillName, 'skillName');
     const rawMatches = state.me.skills.map((skill, index) => {
       if (!skill || typeof skill !== 'object' || Array.isArray(skill)) return null;
       const observedName = readOwnSkillIdentity(skill, 'name', index);
       return observedName.present
-        ? { skill, index, name: observedName.value }
+        ? { skill, index, name: positiveIdentity(observedName.value, observedName.field) }
         : null;
-    }).filter(entry => entry && String(entry.name ?? '') === String(skillName));
+    }).filter(entry => entry && entry.name === requestedSkillName);
     if (rawMatches.length !== 1) mismatch('state.skillDescriptorCount', 1, rawMatches.length);
     const rawEntry = rawMatches[0];
     const rawId = readOwnSkillIdentity(rawEntry.skill, 'id', rawEntry.index);
-    if (!rawId.present || String(rawId.value ?? '') !== String(row.id)) {
+    const normalizedRawId = rawId.present
+      ? positiveIdentity(rawId.value, rawId.field) : null;
+    if (normalizedRawId !== String(row.id)) {
       mismatch('state.skillDescriptorId', row.id, rawId.present ? rawId.value : null);
     }
     const currentMetadata = normalizeDescriptorMetadata(rawEntry.skill, rawEntry.index);
