@@ -314,7 +314,8 @@ async function runScenario({
   expectedStatus = 'not_ready',
   expectedEligibilityReason = null,
   expectedErrorCode = 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
-  seedSyntheticProfile = true
+  seedSyntheticProfile = true,
+  asyncLifecycle = null
 }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
@@ -332,6 +333,8 @@ async function runScenario({
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
+  const pendingFetchResolutions = [];
+  const pendingEngineInputResolutions = [];
   const timers = new Map();
   const intervals = new Map();
   const context = vm.createContext({
@@ -344,9 +347,9 @@ async function runScenario({
     TextEncoder,
     AbortController,
     performance: { now: () => 1000 },
-    fetch: async (url, options = {}) => {
+    fetch: (url, options = {}) => {
       fetchCalls.push({ url: String(url), options: { ...options } });
-      return {
+      const response = {
         ok: true,
         status: 200,
         redirected: false,
@@ -354,6 +357,10 @@ async function runScenario({
         url: String(url),
         json: async () => vm.runInContext('JSON.parse(__veyraStateFixtureJson)', context)
       };
+      if (asyncLifecycle === 'stop_restart_get') {
+        return new Promise(resolve => pendingFetchResolutions.push(() => resolve(response)));
+      }
+      return Promise.resolve(response);
     },
     prompt: message => {
       prompts.push(String(message));
@@ -411,7 +418,7 @@ async function runScenario({
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
         engineActorClasses.push(actor?.class ?? null);
         engineActorResources.push(actor?.resource ?? null);
-        return {
+        const builtInput = {
           ...input,
           roster: input.roster.map(unit => ({
             ...unit,
@@ -432,6 +439,10 @@ async function runScenario({
             critMultiplier: 1.5
           }))
         };
+        if (asyncLifecycle === 'stop_restart_engine_input') {
+          return new Promise(resolve => pendingEngineInputResolutions.push(() => resolve(builtInput)));
+        }
+        return builtInput;
       }
     });
     Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
@@ -475,6 +486,86 @@ async function runScenario({
   assert.equal(startShadow.disabled, false, 'valid in-panel pins enable shadow Start');
   startShadow.click();
   assert.equal(stopButton.disabled, false, 'Stop remains available while the shadow session is running');
+
+  if (asyncLifecycle) {
+    const waitFor = async (predicate, message) => {
+      for (let attempt = 0; attempt < 50 && !predicate(); attempt += 1) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      assert.ok(predicate(), message);
+    };
+    const flushContinuations = async () => {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+    const stopAndRestart = () => {
+      stopButton.click();
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'Stop invalidates the old session before its deferred continuation resolves');
+      accountInput.value = String(pinAccountId ?? '');
+      sideSelect.value = String(pinSide ?? '');
+      installed.refresh();
+      assert.equal(startShadow.disabled, false, 'the same explicit pins can start a new shadow generation');
+      startShadow.click();
+      assert.equal(installed.getStatus().shadowRunning, true,
+        'the replacement shadow session has its own active generation');
+    };
+
+    if (asyncLifecycle === 'stop_restart_get') {
+      await waitFor(() => pendingFetchResolutions.length === 1,
+        'the first session must have an unresolved state GET before Stop');
+      assert.equal(fetchCalls.length, 1);
+      stopAndRestart();
+      await waitFor(() => pendingFetchResolutions.length === 2,
+        'the replacement session must issue its own state GET');
+      assert.equal(fetchCalls.length, 2,
+        'the restarted session has exactly one independent state read');
+
+      pendingFetchResolutions[0]();
+      await flushContinuations();
+      assert.equal(installed.getStatus().shadowRunning, true,
+        'a stale GET completion cannot stop the replacement session');
+      assert.equal(installed.getStatus().lastResult, null,
+        'a state response from the stopped generation cannot produce a decision after restart');
+      assert.equal(installed.getStatus().lastError, null,
+        'caller-requested Stop does not surface as a runtime error after the stale GET settles');
+      assert.equal(fetchCalls.length, 2,
+        'a stale GET completion cannot schedule another poll in the replacement generation');
+
+      pendingFetchResolutions[1]();
+    } else if (asyncLifecycle === 'stop_restart_engine_input') {
+      await waitFor(() => pendingEngineInputResolutions.length === 1,
+        'the first session must have a deferred Engine-input continuation before Stop');
+      assert.equal(fetchCalls.length, 1,
+        'the first Engine-input continuation follows its single completed state GET');
+      stopAndRestart();
+      await waitFor(() => pendingEngineInputResolutions.length === 2,
+        'the replacement session must reach its own deferred Engine-input continuation');
+      assert.equal(fetchCalls.length, 2,
+        'the replacement Engine-input continuation has its own state read');
+
+      pendingEngineInputResolutions[0]();
+      await flushContinuations();
+      assert.equal(installed.getStatus().shadowRunning, true,
+        'a stale Engine-input continuation cannot stop the replacement session');
+      assert.equal(installed.getStatus().lastResult, null,
+        'a builder result from the stopped generation cannot become a decision after restart');
+      assert.equal(installed.getStatus().lastError, null,
+        'caller-requested Stop does not surface as a runtime error after the stale builder settles');
+
+      pendingEngineInputResolutions[1]();
+    } else {
+      assert.fail(`unknown async lifecycle scenario: ${asyncLifecycle}`);
+    }
+
+    await waitFor(() => Boolean(installed.getStatus().lastResult || installed.getStatus().lastError),
+      'the current generation must finish after its own deferred continuation resolves');
+    assert.equal(installed.getStatus().lastError, null,
+      'the current generation completes without a stale-continuation error');
+    assert.equal(installed.getStatus().lastResult?.status, 'shadow_only',
+      'only the replacement generation produces the expected shadow decision');
+  }
   assert.equal(prompts.length, 0, 'native browser prompts are never used for identity pinning');
   assert.equal(accountInput.value, '', 'successful Start clears the account ID from the UI');
   assert.equal(sideSelect.value, '', 'successful Start clears the side pin from the UI');
@@ -484,7 +575,10 @@ async function runScenario({
     await new Promise(resolve => setImmediate(resolve));
     observedStatus = installed.getStatus();
   }
-  assert.equal(fetchCalls.length, 1, 'one initial state read follows explicit start');
+  assert.equal(fetchCalls.length, asyncLifecycle ? 2 : 1,
+    asyncLifecycle
+      ? 'the stopped session and replacement session each issue one independent state read'
+      : 'one initial state read follows explicit start');
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   if (expectedStatus === 'missing_profile') {
@@ -628,6 +722,19 @@ async function main() {
   });
   assert.deepEqual(numericTurnRosterIdentity.enginePageUserIdTypes, ['number'],
     'the explicit decimal account pin reaches the canonical builder as a number');
+
+  // The host's generation token must suppress both an in-flight state GET and
+  // an async Engine-input continuation from the prior session after Stop/restart.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
+    asyncLifecycle: 'stop_restart_get'
+  });
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
+    asyncLifecycle: 'stop_restart_engine_input'
+  });
 
   // The same-response authenticated me identity must also be strictly
   // type/value-equal to the current turn owner before the R244 input builder.
@@ -1039,7 +1146,7 @@ async function main() {
   assert.ok(unsupportedHealPath.engineActorClasses.includes('Cleric'));
   assert.equal(unsupportedHealPath.engineModes.includes('team'), true);
 
-  console.log('Shadow userscript build smoke passed: in-panel identity/side pins, explicit Start/Stop, solo and Paladin 5v5 fixtures, all 12 canonical classes on the R182-backed 5v5 Power Slash/Rage path, current-viewer Heal family fail-closed with a valid sibling, wrong/noncanonical/unsafe identity gates, profileless diagnostics, GET-only transport, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: explicit Start/Stop, Stop/restart invalidation of deferred GET and Engine-input continuations, strict same-response identity, supported solo/5v5 fixtures, action-family fail-closed behavior, GET-only transport, production lock, duplicate guard and teardown');
 
 }
 
