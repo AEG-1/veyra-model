@@ -2034,6 +2034,7 @@ async function main() {
       cost: 0,
       ...descriptorFields
     }];
+    const descriptorMetadata = R420.normalizeDescriptorMetadata(payload.me.skills[0]);
     payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
     for (const [side, count] of [['ally', allyCount], ['enemy', enemyCount]]) {
       const players = payload.teams[side].players_by_num;
@@ -2127,7 +2128,7 @@ async function main() {
       skill: { ...skillBook().skills[skillName], name: skillName },
       context
     });
-    return { ...result, actor };
+    return { ...result, actor, descriptorMetadata };
   }
 
   const absentResourceFields = assessR385Resource();
@@ -2173,6 +2174,14 @@ async function main() {
     cooldown_remaining: 8,
     charges_remaining: 0
   });
+  assert.equal(contradictoryUiBlockHints.descriptorMetadata.available, false,
+    'R422 must retain the explicit page availability observation');
+  assert.deepEqual(contradictoryUiBlockHints.descriptorMetadata.allowedModes, ['team'],
+    'R422 must retain the page allowed_modes observation without promoting it to a rule');
+  assert.equal(contradictoryUiBlockHints.descriptorMetadata.cooldownRemaining, 8,
+    'R422 must retain the cooldown observation');
+  assert.equal(contradictoryUiBlockHints.descriptorMetadata.chargesRemaining, 0,
+    'R422 must retain the zero-charge observation');
   assert.equal(contradictoryUiBlockHints.gates.cooldown.status, 'not_applicable',
     'raw cooldown_remaining is an observation, not an active-skill cooldown rule');
   assert.equal(contradictoryUiBlockHints.gates.charges.status, 'not_applicable',
