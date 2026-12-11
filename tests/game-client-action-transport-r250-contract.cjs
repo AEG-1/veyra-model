@@ -427,13 +427,14 @@ async function main() {
     mutateId(malformedDescriptor);
     malformedPayload.me.skills = [malformedDescriptor];
 
-    identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
-    }), 'GAME_CLIENT_SKILL_ID_INVALID');
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_ID_INVALID',
+    `${label}: R244 must reject malformed source skill identity before Engine-input construction`);
 
-    identityError(() => runtimeSkillInventoryProvider({
+    assert.throws(() => runtimeSkillInventoryProvider({
       actorId: bridged.actorId,
       context: {
         gameClientState: malformedPayload,
@@ -443,9 +444,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), 'GAME_CLIENT_SKILL_ID_INVALID');
-
-    assert.equal(typeof label, 'string');
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_ID_INVALID',
+    `${label}: malformed source identity must not be admitted as complete runtime inventory`);
   }
 
   // The historical raw inventory contains a numeric roster-object .slot leaf
