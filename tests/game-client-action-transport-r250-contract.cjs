@@ -176,7 +176,7 @@ async function main() {
   }, 'no unretained POST schema or server authority may be represented as observed');
   assert.match(
     fs.readFileSync(path.join(repositoryRoot, 'runtime/adapters/game_client_action_transport_research245.js'), 'utf8'),
-    /implementation assumptions,\s+not a corroborated page\/server contract/,
+    /implementation assumptions,\s+not a corroborated\s+page\/server contract/,
     'R245 describes its action write path as an unverified implementation assumption'
   );
 
