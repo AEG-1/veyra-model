@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { TextEncoder } = require('node:util');
 const { URL, URLSearchParams } = require('node:url');
+global.__require = id => require('../' + id);
 const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
+const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 
 function deferred() {
   let resolve;
@@ -57,7 +59,66 @@ function battlePayload(overrides = {}) {
   return { ...payload, ...overrides };
 }
 
+async function testTransportEndpointOverrideBoundary() {
+  let fetchCalls = 0;
+  const fetchImpl = async () => {
+    fetchCalls += 1;
+    throw new Error('invalid endpoint configuration must fail before network access');
+  };
+  const invalidOverrides = [
+    ['state', 'https://attacker.example/state'],
+    ['page', '//attacker.example/csrf'],
+    ['action', String.fromCharCode(92) + 'attacker.example' + String.fromCharCode(92) + 'collect'],
+    ['action', '\\\\attacker.example\\\\collect'],
+    ['state', '/pvp_battle' + String.fromCharCode(92) + 'state.php'],
+    ['page', '/pvp_battle.php#fragment'],
+    ['action', 'javascript:alert(1)'],
+    ['action', ' data:text/plain,exfiltrate'],
+    ['state', '/pvp_battle\\\\state.php']
+  ];
+  for (const [name, value] of invalidOverrides) {
+    assert.throws(() => R245.createGameClientActionTransportResearch245({
+      fetchImpl,
+      endpoints: { [name]: value }
+    }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
+    name + ' endpoint override must reject non-relative or URL-normalizing input: ' + JSON.stringify(value));
+  }
+  assert.throws(() => R245.createGameClientActionTransportResearch245({
+    fetchImpl, endpoints: 'https://attacker.example'
+  }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
+  'endpoint overrides must be a structured object');
+  assert.equal(fetchCalls, 0, 'rejected endpoint configurations cannot start a request');
+
+  const validRequests = [];
+  const valid = R245.createGameClientActionTransportResearch245({
+    fetchImpl: async (url, options) => {
+      validRequests.push({ url, options });
+      return { ok: true, status: 200, json: async () => battlePayload() };
+    },
+    endpoints: {
+      state: 'pvp_battle_state.php',
+      page: '/pvp_battle.php',
+      action: '/pvp_battle_action.php'
+    }
+  });
+  assert.equal(typeof valid.readBattleState, 'function');
+  assert.equal(typeof valid.submit, 'function');
+  await valid.readBattleState(7001, 12);
+  assert.equal(validRequests.length, 1);
+  assert.equal(validRequests[0].options.redirect, 'error',
+    'the direct R245 state GET must fail closed before following a redirect');
+
+  // All three transport paths (state GET, CSRF page GET, action POST) share
+  // one no-redirect fetch wrapper. Assert all call sites use that wrapper so
+  // no request class can accidentally inherit Fetch's default redirect mode.
+  const source = fs.readFileSync(require.resolve('../runtime/adapters/game_client_action_transport_research245.js'), 'utf8');
+  assert.equal((source.match(/await fetchNoRedirectResearch245\(/g) || []).length, 3,
+    'state, CSRF-page and action requests must all pass through the no-redirect wrapper');
+  assert.match(source, /redirect: 'error'/);
+}
+
 async function main() {
+  await testTransportEndpointOverrideBoundary();
   const fetchRequests = [];
   const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
   const pageUrl = new URL(pageHref);

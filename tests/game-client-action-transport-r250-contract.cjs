@@ -1232,7 +1232,7 @@ async function main() {
   const directCursorResolverOffset = directSubmitSource.indexOf(
     'resolveSubmissionCursorPairResearch245({ payload, sinceLogId, lastLogId })'
   );
-  const directActionRequestOffset = directSubmitSource.indexOf('fetchImpl(api.action,');
+  const directActionRequestOffset = directSubmitSource.indexOf('fetchNoRedirectResearch245(api.action,');
   assert.ok(directCursorResolverOffset >= 0,
     'direct submit must pass its sinceLogId argument to the shared cursor-pair validator');
   assert.ok(directActionRequestOffset > directCursorResolverOffset,
@@ -1241,7 +1241,7 @@ async function main() {
     "runWithRequestDeadlineResearch245('action_post'"
   );
   const actionSentOffset = directSubmitSource.indexOf('sent = true;', actionDeadlineOffset);
-  const actionFetchOffset = directSubmitSource.indexOf('fetchImpl(api.action,', actionDeadlineOffset);
+  const actionFetchOffset = directSubmitSource.indexOf('fetchNoRedirectResearch245(api.action,', actionDeadlineOffset);
   assert.ok(actionDeadlineOffset > directCursorResolverOffset,
     'the action POST must be wrapped by the request-deadline boundary');
   assert.ok(actionSentOffset > actionDeadlineOffset && actionFetchOffset > actionSentOffset,
