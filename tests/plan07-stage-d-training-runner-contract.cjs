@@ -156,6 +156,32 @@ assert.throws(() => Runner.parseArgs(['--max-plies', '80']),
 
 const skillBook = require('../data/skill_book.json');
 const candidateBinding = Runner.createCandidateCoverageBinding(api);
+const expectedCandidateCoverageTestPaths = [
+  'tests/offline-candidate-bridge-r550.cjs',
+  'tests/offline-action-domain-matrix-r509.cjs',
+  'tests/game-client-action-transport-r250-contract.cjs',
+  'tests/independent-sibling-audit-r514.cjs',
+  'tests/independent-sibling-audit-5v5-r515.cjs',
+  'tests/independent-sibling-audit-r182-pairs-r519.cjs',
+  'tests/independent-sibling-audit-r182-classes-r520.cjs',
+  'tests/independent-sibling-audit-r182-classes-r521.cjs',
+  'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
+  'tests/independent-sibling-audit-revive-r517.cjs'
+].sort();
+assert.deepEqual(
+  Object.keys(candidateBinding.sourceFiles.independentTests).sort(),
+  expectedCandidateCoverageTestPaths,
+  'R489 must freeze the R550/R509/R250 and R514/R182 sibling-audit test corpus by exact path'
+);
+for (const testPath of expectedCandidateCoverageTestPaths) {
+  assert.match(candidateBinding.sourceFiles.independentTests[testPath], /^[a-f0-9]{64}$/,
+    testPath + ' must be included in the exact R489 test identity');
+  assert.equal(candidateBinding.sourceFiles.independentTests[testPath], proposedLock.sourceSha256[testPath],
+    testPath + ' must be part of the frozen Stage D source identity');
+}
+assert.equal(candidateBinding.coverageTestIdentitySha256,
+  Runner.digest(candidateBinding.sourceFiles.independentTests),
+  'the coverage test set digest must bind the full 10-file identity map');
 assert.equal(candidateBinding.classSkillDomains.length, 87,
   'R489 must bind all 87 canonical class::skill memberships');
 assert.deepEqual(Runner.candidateCoverageFieldValues('- Decision: ACCEPTED\n- Scope: r557_v3_training_only_candidate_coverage', 'Decision'), ['ACCEPTED'],

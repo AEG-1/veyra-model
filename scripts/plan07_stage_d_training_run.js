@@ -262,10 +262,19 @@ const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
   'build/module-registry.json',
   'dist/veyra-headless-runtime-r508.cjs'
 ]);
+// The R514/R182 class-resource fixtures are Tier-1 synthetic sibling audits.
+// Bind their exact bytes so a future 5v5 receipt can cite the relevant audit,
+// while keeping their loadouts non-authenticated and never reusing 5v5 evidence
+// as permission for a 1v1 cell.
 const CANDIDATE_COVERAGE_TEST_PATHS = Object.freeze([
   'tests/offline-candidate-bridge-r550.cjs',
   'tests/offline-action-domain-matrix-r509.cjs',
   'tests/game-client-action-transport-r250-contract.cjs',
+  'tests/independent-sibling-audit-r514.cjs',
+  'tests/independent-sibling-audit-5v5-r515.cjs',
+  'tests/independent-sibling-audit-r182-pairs-r519.cjs',
+  'tests/independent-sibling-audit-r182-classes-r520.cjs',
+  'tests/independent-sibling-audit-r182-classes-r521.cjs',
   'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
   'tests/independent-sibling-audit-revive-r517.cjs'
 ]);
@@ -277,6 +286,11 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'tests/offline-candidate-bridge-r550.cjs',
   'tests/offline-action-domain-matrix-r509.cjs',
   'tests/game-client-action-transport-r250-contract.cjs',
+  'tests/independent-sibling-audit-r514.cjs',
+  'tests/independent-sibling-audit-5v5-r515.cjs',
+  'tests/independent-sibling-audit-r182-pairs-r519.cjs',
+  'tests/independent-sibling-audit-r182-classes-r520.cjs',
+  'tests/independent-sibling-audit-r182-classes-r521.cjs',
   'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
   'tests/independent-sibling-audit-revive-r517.cjs',
   'tests/plan07-stage-d-one-cell-integration.cjs',
