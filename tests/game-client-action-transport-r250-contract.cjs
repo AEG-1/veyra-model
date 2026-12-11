@@ -3209,12 +3209,13 @@ async function main() {
   // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
   // R553 validates the full candidate; R245 only builds a request object below.
   // No transport is created and no POST is sent.
-  function currentGetReviveCase(deadTargetOverrides = {}) {
+  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2]) {
+    const deadTargetSlotSet = new Set(deadTargetSlots);
     const payload = battlePayload();
     const allies = {};
     for (let slot = 1; slot <= 5; slot += 1) {
       const actor = slot === 1;
-      const deadTarget = slot === 2;
+      const deadTarget = deadTargetSlotSet.has(slot);
       allies[String(slot)] = {
         key: 'ally:' + slot,
         ...(actor ? { user_id: 'u-1' } : {}),
@@ -3231,7 +3232,7 @@ async function main() {
           advanced_resource_max: 100,
           advanced_resource_name: 'Grace'
         } : {}),
-        ...(deadTarget ? deadTargetOverrides : {})
+        ...(deadTarget && slot === 2 ? deadTargetOverrides : {})
       };
     }
     const enemies = {};
@@ -3304,9 +3305,17 @@ async function main() {
       rootConstruction: root,
       currentViewerSkillDescriptorBinding: descriptorBinding
     });
-    const deadTargetNativeId = Object.keys(bridge.nativeIdToBattleKey)
-      .find(id => bridge.nativeIdToBattleKey[id] === 'ally:2');
-    return { payload, state, bridge, legalActions, deadTargetNativeId };
+    const deadTargetNativeIds = deadTargetSlots.map(slot =>
+      Object.keys(bridge.nativeIdToBattleKey)
+        .find(id => bridge.nativeIdToBattleKey[id] === 'ally:' + slot)
+    );
+    assert.equal(deadTargetNativeIds.every(Boolean), true,
+      'every defeated same-side fixture row must bind to one native roster identity');
+    return {
+      payload, state, bridge, legalActions,
+      deadTargetNativeId: deadTargetNativeIds[0],
+      deadTargetNativeIds
+    };
   }
 
   const currentGetRevive = currentGetReviveCase();
@@ -3355,6 +3364,29 @@ async function main() {
     .skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(currentGetReviveDisposition.status, 'legal_candidates');
   assert.equal(currentGetReviveDisposition.legalActionCount, 1);
+
+  // The R423 contract must enumerate every defeated same-side recipient, not
+  // merely prove that one selected recipient is valid. Two simultaneous dead
+  // allies produce exactly two single-target Revive candidates and the same
+  // exhaustive target-coverage set on the provider output.
+  const multipleDeadRevive = currentGetReviveCase({}, [2, 3]);
+  const multipleDeadReviveActions = multipleDeadRevive.legalActions
+    .filter(action => action.skill?.name === 'Revive');
+  const multipleDeadBattleKeys = multipleDeadReviveActions
+    .map(action => multipleDeadRevive.bridge.nativeIdToBattleKey[action.targetId])
+    .sort();
+  assert.deepEqual(multipleDeadBattleKeys, ['ally:2', 'ally:3'],
+    'the maintained R423/R553 composition must enumerate both defeated same-side recipients exactly once');
+  assert.equal(new Set(multipleDeadBattleKeys).size, multipleDeadBattleKeys.length,
+    'multiple-recipient Revive enumeration must not duplicate a target');
+  const multipleDeadCoverage = multipleDeadReviveActions[0]?.legalityEvidence?.targetCoverage?.eligibleUnitIds || [];
+  assert.deepEqual(multipleDeadCoverage
+    .map(id => multipleDeadRevive.bridge.nativeIdToBattleKey[id]).sort(), ['ally:2', 'ally:3'],
+    'R423 target coverage must equal the complete defeated same-side candidate set');
+  const multipleDeadDisposition = multipleDeadRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(multipleDeadDisposition.status, 'legal_candidates');
+  assert.equal(multipleDeadDisposition.legalActionCount, 2);
 
   const currentGetReviveRequest = R245.buildGameClientUseSkillRequestResearch245({
     payload: currentGetRevive.payload,
