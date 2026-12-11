@@ -1550,6 +1550,7 @@ try {
     scenarioId: 'stage1-candidate-root-' + index,
     initialStateCluster: 'stage1-candidate-root-root-' + index,
     initialState: [{ id: 'stage1-candidate-actor-' + index, side: 'ally', hp: 1 }],
+    rootProvenanceStatus: 'unverified_legacy_caller_scenario',
     randomSeed: 61000 + index,
     splitPartition: 'training',
     syntheticOnly: true
