@@ -601,7 +601,7 @@ assert.equal(foreignByPolicy.reject.actionScores[0].protectorId, FOREIGN_PROTECT
 assert.equal(foreignByPolicy.replace.initialTargetableA, false);
 assert.equal(foreignByPolicy.replace.postPolicyTargetableA, true);
 assert.equal(foreignByPolicy.replace.postPolicyTargetableC, false);
-assert.deepEqual(foreignByPolicy.replace.ranking, ['attack_enemy', 'protect_recipient']);
+assert.deepEqual(foreignByPolicy.replace.ranking, ['protect_recipient', 'attack_enemy']);
 assert.equal(foreignByPolicy.replace.actionScores[1].impact, 'redirected');
 assert.equal(foreignByPolicy.replace.actionScores[1].protectorId, PROTECTOR);
 assert.equal(foreignByPolicy.coexist.postPolicyTargetableA, false);
