@@ -193,6 +193,7 @@ const initialRootSnapshot = structuredClone({
   fullRosterStateSha256: rootReceipt.fullRosterStateSha256
 });
 const initialRootSerialized = JSON.stringify(initialRootSnapshot);
+const initialRootUnitsSerialized = JSON.stringify(initialRoot.units);
 
 // Keep the actual missing client/server lifecycle as an unknown, unscored
 // baseline. The linked R501 receipt is explicitly synthetic; its own empty
@@ -642,8 +643,13 @@ assert.equal(foreignByPolicy.coexist.scoreStatus, 'not_scored_ambiguous_redirect
 assert.equal(JSON.stringify({
   rawRoster: initialRoot.rawRoster,
   receiptSha256: rootReceipt.receiptSha256,
+  clusterReceiptSha256: rootCluster.clusterReceiptSha256,
+  rootCount: rootCluster.summary.rootCount,
   fullRosterStateSha256: rootReceipt.fullRosterStateSha256
-}), initialRootSerialized);
+}), initialRootSerialized,
+'R501 source roster, decision receipt and R512 root-cluster identity remain unchanged');
+assert.equal(JSON.stringify(initialRoot.units), initialRootUnitsSerialized,
+'parent Engine combatants remain unchanged; every world acts only on its own clone');
 assert.equal(unknownBaseline.sourceOwnedLifecycleObservation, null);
 assert.equal(unknownBaseline.recipientLedgerObservation, null);
 assert.equal(unknownBaseline.expiryOwnerObservation, null);
