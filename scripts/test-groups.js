@@ -44,6 +44,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs',
     'tests/independent-sibling-audit-fireball-r182-r541.cjs',
     'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs',
+    'tests/mirror-aegis-trigger-hypothesis-sensitivity.cjs',
     'tests/independent-sibling-audit-killer-instinct-r182-r543.cjs',
     'tests/independent-sibling-audit-venom-rend-r182-r544.cjs',
     'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
