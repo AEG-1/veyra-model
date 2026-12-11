@@ -43,6 +43,14 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
@@ -56,14 +64,6 @@
       "type": "json",
       "bytes": 5981,
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
-      "added": true
-    },
-    {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
