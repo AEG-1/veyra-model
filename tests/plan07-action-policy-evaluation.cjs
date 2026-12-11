@@ -15,7 +15,9 @@ function makeRow(cluster, {
   reverse = false,
   equalUtility = false,
   singleCandidate = false,
-  decisionStateId = 'default'
+  decisionStateId = 'default',
+  simulatorVersion = 'synthetic-simulator-v1',
+  continuationPolicy = CONTINUATION
 } = {}) {
   const scenarioIds = [`${cluster}:seed:1`, `${cluster}:seed:2`];
   const highUtility = equalUtility ? 5 : 10;
@@ -42,12 +44,12 @@ function makeRow(cluster, {
     sourceInitialStateSha256: Learning.digest(rootSnapshot),
     sourceInitialStateSnapshot: rootSnapshot,
     stateHash: Learning.digest({ syntheticDecisionState: cluster, decisionStateId }),
-    simulatorVersion: 'synthetic-simulator-v1',
+    simulatorVersion,
     informationMode: 'full_information_diagnostic',
     actorObservableActionFeatures: true,
-    continuationPolicyId: CONTINUATION.id,
-    continuationPolicyVersion: CONTINUATION.version,
-    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    continuationPolicyId: continuationPolicy.id,
+    continuationPolicyVersion: continuationPolicy.version,
+    continuationPolicyConfigSha256: continuationPolicy.configSha256,
     sourceScenarioProvenance: scenarioIds.map(scenarioId => ({
       scenarioId,
       sourceMatchId: `synthetic-source-${scenarioId}`,
@@ -62,10 +64,17 @@ function makeRow(cluster, {
   };
 }
 
-function trainModel(candidateSetMode = 'known_subset_diagnostic', lambda = 1) {
+function trainModel(
+  candidateSetMode = 'known_subset_diagnostic',
+  lambda = 1,
+  simulatorVersion = 'synthetic-simulator-v1',
+  continuationPolicy = CONTINUATION
+) {
   const rows = Array.from({ length: 5 }, (_, index) =>
     makeRow(`training-root-${index}`, {
-      complete: candidateSetMode === 'complete_catalog_only' || index !== 4
+      complete: candidateSetMode === 'complete_catalog_only' || index !== 4,
+      simulatorVersion,
+      continuationPolicy
     })
   );
   return Learning.trainActionValueModel({
@@ -708,7 +717,18 @@ const syntheticWprFeatureProviderIdentity = Object.freeze({
 });
 const syntheticWprFeatureProviderIdentitySha256 = Learning.digest(syntheticWprFeatureProviderIdentity);
 
-function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4, providerIdentity = syntheticWprFeatureProviderIdentity) {
+function makeWprRollouts(
+  prefix,
+  outcomes,
+  rowsPerRoot = 4,
+  providerIdentity = syntheticWprFeatureProviderIdentity,
+  {
+    policyId = 'synthetic-wpr-policy',
+    policyVersion = 'synthetic-wpr-policy-v1',
+    policyConfigSha256 = 'a'.repeat(64),
+    simulatorVersion = 'synthetic-wpr-simulator-v1'
+  } = {}
+) {
   const providerIdentitySha256 = Learning.digest(providerIdentity);
   return outcomes.map((outcome, index) => {
     const cluster = prefix + '-root-' + Math.floor(index / rowsPerRoot);
@@ -717,8 +737,7 @@ function makeWprRollouts(prefix, outcomes, rowsPerRoot = 4, providerIdentity = s
     return {
       provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
       complete: true, terminal: true, outcome,
-      policyId: 'synthetic-wpr-policy', policyVersion: 'synthetic-wpr-policy-v1',
-      policyConfigSha256: 'a'.repeat(64), simulatorVersion: 'synthetic-wpr-simulator-v1',
+      policyId, policyVersion, policyConfigSha256, simulatorVersion,
       deterministicNoLuck: true, initialStateCluster: cluster, initialStateSnapshot,
       initialStateSha256: Learning.digest(initialStateSnapshot), features,
       stateFeaturesSha256: Learning.digest(features),
