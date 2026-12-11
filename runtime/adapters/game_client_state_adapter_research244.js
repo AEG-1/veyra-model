@@ -217,7 +217,15 @@ function resolveGameClientMatchIdentityResearch244(payload, {
 
 function normalizeSkill(skill, index) {
   objectAt(skill, `me.skills[${index}]`);
-  const id = String(skill.id || '0');
+  const hasOwnSkillId = Object.prototype.hasOwnProperty.call(skill, 'id');
+  if (!hasOwnSkillId || typeof skill.id !== 'string' || skill.id.trim() === '') {
+    fail('GAME_CLIENT_SKILL_ID_INVALID', `me.skills[${index}].id must be an own, nonempty string property`, {
+      path: `me.skills[${index}].id`,
+      present: hasOwnSkillId,
+      valueType: skill.id === null ? 'null' : typeof skill.id
+    });
+  }
+  const id = skill.id;
   const name = nonEmpty(skill.name, `me.skills[${index}].name`);
   const targetType = String(skill.target || 'enemy'); // matches refreshSkillPanels/createSkillButton
   const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
