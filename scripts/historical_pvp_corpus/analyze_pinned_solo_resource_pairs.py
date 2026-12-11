@@ -398,6 +398,11 @@ def read_matches(path: Path, descriptor: dict[str, Any], scan: dict[str, Any]) -
     parquet = pq.ParquetFile(path)
     if parquet.metadata.num_rows != MATCH_ROWS or descriptor.get("rows") != MATCH_ROWS:
         raise SearchError("matches Parquet row denominator mismatch")
+    scan["total_match_summary_rows"] = parquet.metadata.num_rows
+    columns = set(parquet.schema_arrow.names)
+    required = {"original_json", "source_shard", "source_archive_sha256"}
+    if not required.issubset(columns):
+        raise SearchError("matches Parquet lineage/original_json columns are incomplete")
     shards = {"veyra_pvp_capture.part{:04d}.ndjson".format(p) for p in PARTS}
     # The matches Parquet is only 29,756 rows and its row-group statistics
     # span both selected and out-of-window shards. Read this small index family
