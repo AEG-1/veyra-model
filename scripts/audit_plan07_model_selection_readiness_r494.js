@@ -97,7 +97,9 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
   const candidateWprCompositionImplemented = cell.includes('Stack.CandidateWpr.runCandidateWprResearch274(')
     && candidateWprModule.includes('R273.createTrainedPolicyRuntime({')
     && candidateWprModule.includes('candidateRuntimeArtifacts')
-    && candidateWprModule.includes('wprTrainerOptions: wprTrainerOptions');
+    && candidateWprModule.includes('rollouts: candidateRollouts')
+    && candidateWprModule.includes('...wprTrainerOptions')
+    && candidateWprModule.includes('wprByPolicy: { [candidateKey]: { model: wprModel } }');
   const actionPromotion = candidateWprCompositionImplemented;
   const wprIdentityBound = ['policyId: first.policyId', 'policyVersion: first.policyVersion', 'policyConfigSha256: first.policyConfigSha256'].every(x => cell.includes(x));
   const candidateWprBudgetAccessBound = run.includes('candidateWprBudget: trainingLock.budgets.candidateWpr ?? null')
@@ -114,7 +116,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     ['ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY', actionDiagnostic],
     ['NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', !actionPromotion],
     ['CANDIDATE_WPR_ADDITIONAL_BUDGET_NOT_FROZEN',
-      !candidateWprCompositionImplemented || !candidateWprBudgetAccessBound || candidateWprBudgetFrozen],
+      !candidateWprCompositionImplemented || !candidateWprBudgetAccessBound || !candidateWprBudgetFrozen],
     ['ACTION_TRAINER_OPTIONS_NOT_PERSISTED', !review.actionValueLambdaPersisted],
     ['WPR_TRAINER_OPTIONS_NOT_PERSISTED', !review.wprTrainerOptionsPersisted]
   ].filter(([, blocked]) => blocked).map(([code]) => code);
