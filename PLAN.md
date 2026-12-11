@@ -6,7 +6,7 @@
 **Supersedes:** phase-oriented and transitional execution instructions that conflict with this plan  
 **Decision authority:** the repository owner sets product direction; the team independently executes within that direction.
 
-This is the single finish-oriented plan for VEYRA. Read this before starting work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
+This is the single finish-oriented product, evidence and acceptance contract for VEYRA. It is not the worker onboarding document: start in AGENTS.md and the live dispatch body in issue #492. Read only the sections relevant to the task; do not preload this entire file for routine work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
 
 ## 1. The finish line
 
@@ -40,31 +40,30 @@ These rules apply to every agent, branch, issue, PR, workflow and report.
 - **Privacy:** aggregate-only internal historical analysis is allowed. Do not publish raw player/account IDs, names, private inventory values, raw Parquet rows, session material, cookies, authorization/CSRF data or credentials. The existing privacy receipt blocks raw Parquet publication; it does not block internal aggregate research.
 - **No imaginary prerequisites:** there is no separate external game build to request. Current-client page/state evidence is preserved in the owner-approved, versioned alternative receipt; the live credentialed Actions capture has been retired.
 
+
+**Research and simulation do not use the live-action fail-closed rule.** A missing or unobserved mechanic field is not a reason to stop offline analysis, discard the whole match, or abandon an independently useful simulation. Preserve the original value as missing/unknown in the observed baseline, then create explicitly labelled hypothesis scenarios from observed event behavior, actor/target/turn context, related fields, existing Engine mechanics and contradictory examples. Record source/context, the mapping from observed facts to the hypothesized input, assumptions, alternatives, confidence class and expected outcomes. Run alternatives as separate worlds and report rankings/ranges/sensitivity; do not silently write inferred values back into evidence or describe a hypothesis as an observed game rule. A scenario proxy is permitted for simulation, not as proof of a live legal target or permission.
+
+Use separate dispositions: **observed**, **corroborated**, **inferred hypothesis**, **simulator assumption**, and **unresolved**. An unresolved field remains unknown in the evidence record but can still be explored through alternative simulator worlds. Do not infer probabilities from raw frequency or assign scenario weights unless a separate calibration method justifies them. If the hypothesis space is bounded/incomplete, label it incomplete and still publish comparative results. Keep hypothesis-only results out of legal-candidate coverage, production recommendations and qualification metrics unless independent validation promotes the mechanic.
+
+The strict fail-closed boundary remains mandatory for live actions and irreversible/security-sensitive operations: authenticated account identity, own fresh turn, same-response match/actor/target binding, server permission, confirmed candidate legality, request identity/idempotency, ambiguous-outcome reconciliation, kill switch, rollback and release/activation gates. Hypothesis-generated values or candidates must never enter the live submission path.
+
 ## 3. How the work gets done
 
 The stages below describe the capabilities VEYRA must deliver, not a serial approval chain. Work proceeds in parallel wherever evidence, code and people are ready. A real dependency blocks only the exact behavior that needs it.
 
-### Current primary work
+### Current work and coordination
 
-The initial work is organized around a few current focus threads. These are orientation points, not a count of contributors or exclusive assignments:
-
-| Initial focus | Starting thread | First useful result |
-|---|---|---|
-| Current-client source and capture | [#152](https://github.com/AEG-1/veyra-model/issues/152) | Actual permitted capture-source evidence and sanitized state/API shapes |
-| Historical match/log evidence | [PR #248](https://github.com/AEG-1/veyra-model/pull/248) | Reproducible match/log aggregates, joins and mechanics observations |
-| Turn/state/raw/misc and mechanics discovery | [#252](https://github.com/AEG-1/veyra-model/issues/252) | Reproducible family coverage, actor/turn observations and mechanics inventory |
-
-These are starting ownership points, not silos. Any worker may help another lane, review its evidence, write tests or take a distinct implementation slice. Keep one primary owner for each deliverable so collaboration does not become competing branches.
+Live ownership and the next actionable deliverables are maintained only in issue #492. Open the canonical issue or PR named for the task; do not use historical starting threads in this plan as a current assignment list. Every contributor may research, implement, test, review or take over work across areas. Keep one accountable owner and one canonical issue/PR per coherent deliverable.
 
 ### Integration and shared engineering
 
-The Tech Lead, AEG-1, helps keep interfaces and priorities aligned and may directly implement high-value Engine, browser, evaluation or automation work. Shared automation reliability is tracked in [#254](https://github.com/AEG-1/veyra-model/issues/254). These are not extra mandatory worker lanes: take them up when there is capacity or when they remove a concrete bottleneck. Any worker may contribute.
+The Tech Lead coordinates interfaces, priorities and integration, and may also implement directly. The lead is not a task-start or approval gate. Any contributor may take on independent work or remove a concrete bottleneck.
 
 Use current verified evidence to improve existing contracts, modules, tests and integration immediately. Do not wait for every data report or source family before fixing behavior that is already understood. Do not promote an unknown mechanic or pretend a modeled interface is live-client evidence.
 
 ### Parallelism and capacity
 
-Parallel work means **no artificial waiting**, not seven simultaneous assignments. Keep the three primary worker focuses clear; pull the next independent item from #492 when someone finishes or is blocked. The Tech Lead may take a task or hand it to an available worker, but nobody needs the lead's permission to make routine progress within this Plan.
+Parallel work means **no artificial waiting**, not a fixed number of simultaneous assignments. Pull the next independent, actionable item from #492 when a task finishes or is blocked. Nobody needs the Tech Lead's permission to make routine progress within this Plan.
 
 The A–F capability sections and final acceptance checklist remain required outcomes. They are not seven separately staffed projects, a waterfall, or a reason to spread contributors too thin. Start independent research, tests, implementation and integration as soon as there is enough evidence to do useful work safely.
 
@@ -74,7 +73,7 @@ The A–F capability sections and final acceptance checklist remain required out
 
 - The owner explicitly approved the sanitized, logged-in browser DevTools receipt preserved in [#329 comment 7527176800](https://github.com/AEG-1/veyra-model/issues/329#issuecomment-7527176800) and versioned at [`docs/evidence/current-client/manual-devtools-2026-12-08.json`](docs/evidence/current-client/manual-devtools-2026-12-08.json). It is the owner-approved alternative source for the current-client page/script and sanitized API/state-shape evidence in §10 item 1. Provenance is the immutable owner-supplied source comment, original `generatedAt`, versioned sanitized receipt and its SHA-256, together with the explicit approval recorded in [the acceptance PR comment](https://github.com/AEG-1/veyra-model/pull/503#issuecomment-7574598486).
 - The receipt observes a logged-in session, lobby and battle-page GET 200, a parseable same-origin battle-state GET 200, bounded JSON shape, DOM/form/script counts, inline-script feature signals and one external JavaScript asset fingerprint. The exact recorded facts are in the versioned JSON; the docs crosswalk describes their interpretation.
-- This is bounded GET-only evidence. It does not establish action POST payload/headers, CSRF handling, server acceptance/rejection, post-action transition, party-leader semantics, or unallowlisted/advanced skill metadata. The action-endpoint signal is not a request trace. Wildcard shape paths are not additional field names; truncated samples are not exhaustive. Preserve each of these facts as unknown and fail closed wherever required.
+- This is bounded GET-only evidence. It does not establish action POST payload/headers, CSRF handling, server acceptance/rejection, post-action transition, party-leader semantics, or unallowlisted/advanced skill metadata. The action-endpoint signal is not a request trace. Wildcard shape paths are not additional field names; truncated samples are not exhaustive. Preserve each fact as unknown in the evidence record. For offline modeling, use explicit context-based hypothesis scenarios where useful; reserve fail-closed behavior for the exact live action, permission or release decision that depends on the missing fact.
 - The credentialed live-capture job is retired at the owner's direction. `.github/workflows/phase1-readonly-client-capture.yml` now runs credential-free syntax and local contract tests only; it has no `workflow_dispatch` trigger, credentials or live capture job. Do not retry the historical 403, use WARP/proxies, guess routes/headers, or recreate the live job. Reopening live capture would require a new explicit owner-initiated Plan amendment and reviewed implementation.
 - Keep the capture minimization contract: no credentials, cookies, authorization/CSRF/session values, raw HTML/JS/response bodies, HAR, screenshots, request bodies or account/match identifiers in persisted artifacts. Keep local tests for the retired collector's security contract.
 - The historical 403 attempts remain diagnostic records only; they are no longer blockers for the accepted §10 source/state evidence. Unknown action/runtime behavior remains a separate implementation/evidence boundary. No Stage A source-evidence work is a gate for independent work in Stages B–F; hold only the exact behavior that depends on an unresolved fact.
@@ -128,11 +127,11 @@ This is an ongoing completeness objective, not a separate phase or a prerequisit
 3. Reconcile historical evidence with current-client source and the existing Engine. Historical frequency, a skill-book row, a spectator event or a simulated result alone does not establish current legality, full semantics or an optimal choice. Preserve viewer perspective and privacy boundaries.
 4. Keep the coverage mapping in the existing canonical contract and/or reproducible analysis output. Create a separate `data/mechanics/coverage_registry.json` only if the existing structures cannot express a demonstrated source-to-code-to-test gap; it must map to existing definitions, not duplicate them.
 5. Assign each item an honest status: **supported and corroborated**, **observed but semantics incomplete**, **inferred**, **unresolved/not observable**, or **explicitly unsupported**. Record contradictory evidence and version drift. A skill reference row does not prove current actor inventory, equip status, readiness, legality or server acceptance.
-6. Every mechanic marked supported must map to one maintained implementation path and positive, negative, boundary and relevant interaction/regression tests. Where semantics are not established, retain the item as unresolved and make the Engine abstain or exclude it safely.
+6. Every mechanic marked supported must map to one maintained implementation path and positive, negative, boundary and relevant interaction/regression tests. Where semantics are incomplete, retain the evidence status as unresolved, but do not stop offline research: add a hypothesis scenario or sensitivity variant from observed behavior/context and simulate each plausible interpretation. Only the live candidate/transport path remains ineligible until its own legality and authorization contract is established.
 7. Extend existing tests and build checks to catch concrete missing mappings or newly observed signatures. Add a dedicated checker only when an actual gap in the existing tests is demonstrated; it is not a prerequisite to the first useful analysis or a supported feature.
 8. Obtain independent cross-review of the source-to-contract and implementation-to-test mapping. A researcher must not self-certify the completeness of their own audit.
 
-**Completion definition:** 100% accounting of mechanic-bearing paths and distinct signatures in the enumerated available source/data corpus is the final completeness target, delivered incrementally rather than as an upfront gate. Every mechanic claimed as supported must already have evidence-to-contract-to-code-to-test traceability. Uncovered or unobserved behavior remains explicitly unknown and fail-closed; it does not prevent work on independent supported behavior.
+**Completion definition:** 100% accounting of mechanic-bearing paths and distinct signatures in the enumerated available source/data corpus is the final completeness target, delivered incrementally rather than as an upfront gate. Every mechanic claimed as supported must already have evidence-to-contract-to-code-to-test traceability. Uncovered or unobserved behavior remains explicitly unknown; it does not prevent hypothesis-driven offline simulation. Only a live candidate or action whose legality/authorization depends on that missing behavior is withheld.
 
 ### Stage C — Complete the decision Engine
 
@@ -145,22 +144,23 @@ The end-to-end decision pipeline is:
 3. Bind the authorized account and verify the current turn/side/alive/permission conditions.
 4. Build candidates only from the controlled actor's returned inventory and currently supported rules.
 5. Apply legality, cost, target, resource and safety filters before scoring.
-6. Forecast immediate and downstream consequences using supported mechanics.
-7. Score and rank candidates using tactical objective and calibrated outcome information; represent uncertainty explicitly.
-8. Select the best supported action or abstain safely when no candidate is sufficiently grounded.
+6. Forecast immediate and downstream consequences using supported mechanics. For missing local mechanic fields, generate alternate hypothesis completions from observed behavior/context and run each world rather than stopping the whole simulation.
+7. Score and rank candidates using tactical objective and calibrated outcome information; report ranges and hypothesis sensitivity separately from observed/corroborated results.
+8. Produce a research ranking for every successfully simulated hypothesis set. A missing mechanic may withhold that mechanic from the live legal candidate list, but must not suppress offline analysis. The live runtime still selects/submits only a verified legal candidate and abstains when authorization or legality is unknown.
 9. Submit only through the gated browser transport, with a unique request identity and expected match/turn context.
 10. Reconcile explicit acceptance/rejection/ambiguous outcome with fresh state and logs; never blind-retry.
 
 Keep adapters, state, rules/mechanics, candidate generation, simulation/forecasting, strategy/scoring, WPR, transport/safety and diagnostics separated by responsibility. Extend an existing module when it owns the behavior; do not build duplicate providers/resolvers.
 
-**Exit for Stage C:** the browser decision kernel can process representative real-source-shaped states, build only supported candidates, produce reproducible rankings, abstain safely, and pass actor/turn/target/cost/unknownness/regression tests. Synthetic behavior is clearly labeled and never described as live verification.
+**Exit for Stage C:** the browser decision kernel can process representative real-source-shaped states, build verified live candidates, and pass actor/turn/target/cost/unknownness/regression tests. Its offline research path must also produce reproducible rankings and sensitivity ranges across explicitly labelled hypothesis scenarios when mechanic fields are missing. Synthetic/inferred results are clearly labelled and never described as live verification.
 
 ### Stage D — Validate decision quality and WPR
 
 WPR is essential. Evaluate three separate outcomes: action-selection quality (the decision policy, historically called Strategic Move), WPR predictive quality, and improvement from the integrated decision path. Passing one does not imply the others.
 
 **Action selection**
-- Scope results to supported modes, classes and action families. Each scored root must contain the complete legal candidate set available from the controlled actor's verified inventory and supported rules. Unknown or incomplete domains fail closed and do not qualify.
+- Qualification results are limited to supported modes, classes and action families. Each qualifying root must contain the complete legal candidate set available from the controlled actor's verified inventory and supported rules. Unknown or incomplete domains do not qualify as legal-candidate coverage.
+- This qualification rule does not prohibit exploratory simulation. Build a separate hypothesis-only development set for unresolved mechanics, run plausible alternatives, and report candidate ranking/sensitivity under each world. Keep its rows and metrics tagged `hypothesis_only`; never mix them into verified legal-candidate denominators or qualification scores.
 - On untouched decision roots, measure top-choice agreement, pairwise ranking, NDCG@k and normalized regret (mean, p95, p99 and worst case) against independently converged references. Where utility-based reference scoring is used, require two independently implemented evaluators. Report legal-candidate coverage and illegal selections separately.
 - Compare the policy with named, reproducible baselines on equivalent roots. Historical human actions and winners are not optimal-action labels.
 
@@ -262,7 +262,7 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 
 ### Repository structure and failure containment — make faults visible, bounded and recoverable
 
-"Nothing can go wrong" is not an honest engineering guarantee. The required outcome is that mistakes, missing evidence, new data shapes, failed jobs and runtime/network faults are **detected, isolated, fail closed and recoverable**, rather than silently corrupting decisions or blocking the entire project.
+"Nothing can go wrong" is not an honest engineering guarantee. The required outcome is that mistakes, missing evidence, new data shapes, failed jobs and runtime/network faults are **detected, isolated, visible and recoverable**. Research uncertainty must be carried forward as explicit hypotheses and sensitivity results, not converted into project-wide stops. Fail closed only at the live authorization, legal-action, network-write, security and release boundaries.
 
 - Map the existing repository into canonical responsibilities: product/plan authority, current source and adapters, mechanic data/rules, decision Engine, browser/runtime safety, historical evidence tooling, tests, build/release outputs and historical archives. Keep one authoritative source for each behavior or dataset.
 - Audit the current tree for duplicate/competing providers, superseded versioned files, dead code, stale instructions, repeated datasets, orphan tests and generated outputs committed unnecessarily. For each candidate, prove references/consumers and behavior before merging, deprecating, archiving or deleting it. Preserve provenance and historical receipts; never mass-delete by filename pattern or age.
@@ -272,7 +272,7 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 - Choose the simplest reliable run shape from measured runtime, memory and recovery needs. Partition only when a clean boundary preserves joins and denominators and materially improves throughput or restartability; do not shard merely to meet an arbitrary timeout target or create more orchestration than the split saves. A single long-running job is acceptable when it is the most efficient correct path. Persist outputs so completed work is reused and only failed work is retried.
 - Keep network and action paths bounded and idempotent. Distinguish timeout-before-send, timeout-after-send and confirmed rejection; reconcile fresh state before any retry. Test stale state, duplicate requests, disconnect/reconnect, partial response, malformed payload and unavailable dependencies.
 - Make builds reproducible from pinned dependencies/lockfiles and source inputs. Generated outputs must be rebuildable and checked against their manifest; do not hand-edit generated bundles.
-- Require module contract tests and end-to-end regression tests across relevant boundaries. Tests must prove unknown/malformed inputs fail closed and that one broken module/partition cannot corrupt unrelated results.
+- Require module contract tests and end-to-end regression tests across relevant boundaries. Tests must prove that unknown/malformed research inputs remain visible, generate labelled hypothesis variants where possible, and cannot contaminate observed evidence; live authorization/write boundaries must still reject unknown or malformed state. One broken module/partition must not corrupt unrelated results.
 - Keep cleanup incremental and behavior-preserving. Archive superseded research as history only when useful, delete only proven-unused duplicates, and preserve a clear migration note when an interface or canonical file moves.
 - Release safety remains layered: exact-package verification, owner-account/own-turn/permission tests, kill switch, known-good rollback artifact and explicit owner activation decision.
 
@@ -362,10 +362,10 @@ The project is complete only when all of these are true:
 - [x] Current-client page/script signals and sanitized current API/state shapes are documented through the explicit owner-approved alternative source in [the versioned DevTools receipt](docs/evidence/current-client/manual-devtools-2026-12-08.json), with source comment, original timestamp and SHA-256 provenance. The accepted scope and unresolved action POST/CSRF/server semantics are recorded in A1 and the evidence crosswalk.
 - [ ] Historical logs/matches/turns/raw/misc analysis is complete enough to support mechanics implementation, reproducible and privacy-safe.
 - [ ] Canonical state/action/mechanics contract distinguishes observed facts from inference and unknowns, and the exhaustive mechanics census accounts for every mechanic-bearing path and distinct signature in all enumerated available source/data families with no silent omissions.
-- [ ] Every mechanic marked supported is traceable to corroborated contract semantics, a maintained Engine implementation path, and positive/negative/boundary/interaction tests; all unresolved or unsupported mechanics remain explicit and fail closed.
+- [ ] Every mechanic marked supported is traceable to corroborated contract semantics, a maintained Engine implementation path, and positive/negative/boundary/interaction tests; unresolved mechanics remain explicit and are exercised in hypothesis-only simulations where feasible, while live candidate promotion stays restricted to verified legality.
 - [ ] The modular Engine consumes current supported state and generates only supported legal candidates.
 - [ ] The browser userscript is installable on the actual game pages.
-- [ ] Solo/team and all currently supported classes/action families have explicit coverage status; unsupported cases fail closed.
+- [ ] Solo/team and all currently supported classes/action families have explicit coverage status; offline research continues through labelled alternative hypotheses for unsupported mechanics, while unsupported live actions remain unavailable until verified.
 - [ ] Autonomous decisions are limited to the pinned owner account on its fresh turn; team controls verify leader and server permission.
 - [ ] Submission, idempotency, response classification, reconciliation, retry behavior, kill switch and rollback are tested.
 - [ ] **Decision-policy quality:** on untouched roots, the complete supported legal-action set is ranked against converged references; top-choice agreement, pairwise ranking, NDCG@k, normalized regret and legality meet preregistered thresholds against named baselines.

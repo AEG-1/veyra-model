@@ -55,6 +55,12 @@ The R244 adapter and R245 transport bind a personal character action to the same
 
 For actor eligibility, `match.ended`, `me.in_match` and `me.alive` must be present JSON booleans; missing, null, string and numeric lookalikes are not coerced into authorization state. In team matches, team-wide controls require both `viewer.is_party_leader === true` and the specific server permission (for example, `viewer.can_toggle_auto === true`). Numeric or string encodings remain unknown and fail closed. Those controls never broaden character-action authority beyond the authenticated account's own fresh turn. Optional `viewer.can_act`, `viewer.is_spectator` and `viewer.can_toggle_auto` indicators preserve malformed/missing values as unknown rather than truthy diagnostics.
 
+## Offline simulation when source fields are missing
+
+Do not reuse the live transport's fail-closed policy as a blanket rule for the simulator. A missing current-client field remains missing in the observed adapter record, but offline research may create alternate state completions from observed behavior and context. Use the existing R173/R267 counterfactual path: preserve one actor-visible decision, vary only hypothesized hidden mechanic inputs, run every declared world, and compare candidate utilities/rankings across the set. Label each completion with its hypothesis, evidence references, assumptions and whether the set is complete. The analysis should still return ranked diagnostics for an incomplete set; mark its result exploratory and unqualified rather than discarding all output.
+
+Do not infer probabilities from scenario counts. Do not write a hypothesized field back into the captured response, present it as current-client truth, or use a scenario-only candidate as a verified legal action. Hypothesis scenarios support mechanics research, Engine development and sensitivity analysis. The browser action provider and transport still require same-response actor/turn/target/resource/permission evidence and verified action legality; no hypothesis patch can authorize a live request.
+
 ## Request outcome and reconciliation
 
 The current R245 transport model distinguishes:

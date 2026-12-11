@@ -172,19 +172,10 @@ def value_state(value: Any) -> str:
 def hp_transition_category(
     before_present: bool, before: Any, after_present: bool, after: Any
 ) -> str:
-    """Classify a same-row target HP pair without exposing either numeric value."""
-    def state(present: bool, value: Any) -> str:
-        if not present:
-            return "missing"
-        if not is_number(value):
-            return "non_numeric"
-        if value > 0:
-            return "positive"
-        if value == 0:
-            return "zero"
-        return "negative"
-
-    return f"{state(before_present, before)}_to_{state(after_present, after)}"
+    """Classify a target HP pair while preserving every source value state."""
+    before_state = value_state(before) if before_present else "missing"
+    after_state = value_state(after) if after_present else "missing"
+    return f"{before_state}_to_{after_state}"
 
 
 def delta_bucket(before: Any, after: Any) -> str | None:
@@ -306,11 +297,7 @@ def aggregate_match_log_records(
         summaries[match_id] = {
             "logs_seen": logs_seen,
             "last_turn": last_turn,
-            "ended_state": (
-                "ended_true" if data.get("ended") is True
-                else "ended_false" if data.get("ended") is False
-                else "ended_other"
-            ),
+            "ended_field_state": field_state(data, "ended"),
             "winner_field_state": field_state(data, "winner"),
             "result_field_state": field_state(data, "result"),
         }
@@ -407,7 +394,7 @@ def aggregate_match_log_records(
         hp_state = hp_transition_category(
             before_present, target_hp_before, after_present, target_hp_after
         )
-        target_hp_positive_to_zero = hp_state == "positive_to_zero"
+        target_hp_positive_to_zero = hp_state == "number_positive_to_number_zero"
         target_hp_transition_states[hp_state] += 1
 
         is_any_death = top_level_is_death or detail_is_death
@@ -479,11 +466,11 @@ def aggregate_match_log_records(
     summary_matches_with_target_hp_positive_to_zero = 0
     summary_matches_with_death_and_target_hp_positive_to_zero = 0
     summary_matches_with_detail_death_and_target_hp_positive_to_zero = 0
-    detail_death_by_ended_state: Counter = Counter()
+    detail_death_by_ended_field_state: Counter = Counter()
     detail_death_by_winner_field_state: Counter = Counter()
     detail_death_by_result_field_state: Counter = Counter()
-    death_target_zero_by_ended_state: Counter = Counter()
-    detail_death_target_zero_by_ended_state: Counter = Counter()
+    death_target_zero_by_ended_field_state: Counter = Counter()
+    detail_death_target_zero_by_ended_field_state: Counter = Counter()
 
     for match_id, summary in summaries.items():
         stats = per_match_logs.get(match_id)
@@ -516,13 +503,13 @@ def aggregate_match_log_records(
                 has_detail_death_target_zero
             )
             if has_detail_death:
-                detail_death_by_ended_state[summary["ended_state"]] += 1
+                detail_death_by_ended_field_state[summary["ended_field_state"]] += 1
                 detail_death_by_winner_field_state[summary["winner_field_state"]] += 1
                 detail_death_by_result_field_state[summary["result_field_state"]] += 1
             if has_death_target_zero:
-                death_target_zero_by_ended_state[summary["ended_state"]] += 1
+                death_target_zero_by_ended_field_state[summary["ended_field_state"]] += 1
             if has_detail_death_target_zero:
-                detail_death_target_zero_by_ended_state[summary["ended_state"]] += 1
+                detail_death_target_zero_by_ended_field_state[summary["ended_field_state"]] += 1
 
         logs_per_match[log_count_bucket(actual_logs)] += 1
         expected_logs = summary["logs_seen"]
@@ -727,21 +714,21 @@ def aggregate_match_log_records(
             "summary_matches_with_detail_death_and_target_hp_positive_to_zero": (
                 summary_matches_with_detail_death_and_target_hp_positive_to_zero
             ),
-            "detail_death_by_ended_state": serialize_counter(detail_death_by_ended_state),
+            "detail_death_by_ended_field_state": serialize_counter(detail_death_by_ended_field_state),
             "detail_death_by_winner_field_state": serialize_counter(detail_death_by_winner_field_state),
             "detail_death_by_result_field_state": serialize_counter(detail_death_by_result_field_state),
-            "death_and_target_hp_positive_to_zero_by_ended_state": (
-                serialize_counter(death_target_zero_by_ended_state)
+            "death_and_target_hp_positive_to_zero_by_ended_field_state": (
+                serialize_counter(death_target_zero_by_ended_field_state)
             ),
-            "detail_death_and_target_hp_positive_to_zero_by_ended_state": (
-                serialize_counter(detail_death_target_zero_by_ended_state)
+            "detail_death_and_target_hp_positive_to_zero_by_ended_field_state": (
+                serialize_counter(detail_death_target_zero_by_ended_field_state)
             ),
             "limitations": [
                 "Same-row event kind and target HP pair are co-observations only; they do not prove the death event caused the HP transition.",
                 "Actor/target object presence does not authenticate participant identity, side, owner, or current viewer.",
                 "logId and turnNo are exact source fields but their sequence, units, chronology, and ownership are not established by this aggregate.",
                 "Match winner/result are represented only as field-presence/type states; no values or participant identities are emitted.",
-                "Rows without both numeric target HP fields remain in the denominator as missing or non-numeric state pairs.",
+                "Rows without two numeric target HP values remain in the denominator with exact missing, null, boolean, string, array, object or other value states; only number_positive_to_number_zero qualifies as the positive-to-zero signal.",
             ],
         },
         "numeric_state_transitions": {
@@ -990,8 +977,8 @@ def render_markdown(result: dict[str, Any]) -> str:
     for state, count in sorted(death.get("target_hp_transition_state_counts", {}).items()):
         lines.append(f"- {state}: {count:,}")
     lines.extend(["", "**Detail-death matches by matched summary state**"])
-    for state, count in sorted(death.get("detail_death_by_ended_state", {}).items()):
-        lines.append(f"- ended={state}: {count:,}")
+    for state, count in sorted(death.get("detail_death_by_ended_field_state", {}).items()):
+        lines.append(f"- ended_field_state={state}: {count:,}")
     for state, count in sorted(death.get("detail_death_by_winner_field_state", {}).items()):
         lines.append(f"- winner_field={state}: {count:,}")
     for state, count in sorted(death.get("detail_death_by_result_field_state", {}).items()):

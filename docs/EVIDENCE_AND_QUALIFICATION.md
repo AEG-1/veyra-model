@@ -14,6 +14,18 @@
 | Synthetic assumptions | Stress tests, sensitivity and plumbing experiments | Never silently promoted to observed facts |
 | Attributable current source/rule | Exact behavior/rule defined by a versioned source | Limited to what that source establishes; does not prove server acceptance |
 
+## From missing fields to useful simulation hypotheses
+
+A source field that is not emitted is an evidence gap, not proof that the mechanic has no value or no behavior. Do not coerce it to zero/false, and do not stop the entire offline analysis. Use observed behavior and context to construct clearly labelled alternative completions:
+
+1. Preserve the observed record exactly, including the missing field.
+2. Identify contextual facts that constrain the missing value (actor/target/side, action/event kind, turn boundary, roster, resource/effect markers, before/after outcomes and any independent same-match record).
+3. Write the hypothesized mapping explicitly. Link observed rows/source fields, identify assumptions and list plausible alternatives/counterexamples. Prefer multiple scenarios; include a “leave unknown” variant where useful.
+4. Apply each hypothesis only to cloned simulator state and run it as a separate world. Report results that stay the same across worlds and results that change, including ranking/utility ranges. Do not mutate original evidence or silently collapse alternatives to one default.
+5. Mark the whole set as bounded/incomplete unless its coverage is independently supported. No probabilities are implied by scenario counts or historical frequencies.
+
+This lets research progress when the client does not expose a direct field. It does **not** promote the proxy to observed game truth. Keep hypothesis-only results separate from evidence-backed mechanics, confirmed legal candidate sets, live decisions and qualification scores. An unresolved mechanic can have a useful simulator model and several testable hypotheses while its current-viewer action remains unavailable.
+
 ## Required provenance
 
 Bind, where available: source/archive hash; shard/file/line or response identity; build/version and capture time; match/turn/actor/side/viewer perspective; cursor/sequence and interval completeness; parser/schema/transformation versions; raw vs structured vs derived provenance; and absent/null/empty/zero/false/malformed/stale/not-emitted disposition.

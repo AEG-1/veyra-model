@@ -2,6 +2,13 @@
 
 This is a bounded implementation map for the mechanics-to-training handoff in [#489](https://github.com/AEG-1/veyra-model/issues/489). It does not replace the canonical Engine/source contract or claim that the historical census proves semantic parity.
 
+## Do not block research on an unobserved field
+
+The current-viewer candidate provider and offline simulator have different jobs. When a current-client field is not emitted (for example, the Aegis protector/recipient ledger, Heal pre-Poison multiplier, Support recipient set or Judgment Seal expiry clock), keep that field marked missing/unknown in the captured evidence and keep the live candidate/transport path from claiming verified legality. **Do not stop offline mechanics research.** Build alternate simulator worlds using the observed action/event, known actor/target/turn context, related visible state and existing tested Engine behavior. State every assumption, include alternative interpretations, and run the alternatives separately. A hypothesis may be useful for development even when it is not source-confirmed.
+
+Report stable results and results sensitive to the hypothesis. Keep hypothesis-only candidate coverage and outcomes separate from confirmed R489 receipts, Stage D qualification data and production recommendations. An incomplete hypothesis set still produces exploratory results; it only prevents claims that the scenario set is exhaustive or that its best candidate is a verified live action.
+
+
 | Domain | Evidence / canonical contract | Maintained implementation | Tests / current disposition |
 |---|---|---|---|
 | Current actor inventory and identity | Same-response `me.skills`; R244 preserves source-field presence and current actor perspective. R422 binds descriptors to match, cursor, turn, actor, viewer and page identity. | `runtime/adapters/game_client_state_adapter_research244.js`; `src/actions/current_viewer_skill_descriptor_metadata_r422.js`; R553 provider composition. | R250/R420 contracts and inventory provenance tests. Current viewer only; teammate/opponent private inventories are not inferred. Server acceptance is not proven. |

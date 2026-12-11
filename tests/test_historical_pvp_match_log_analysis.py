@@ -194,7 +194,7 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertEqual(rows.get("detail_death_rows_with_actor_and_target_objects", 0), 1)
         self.assertEqual(rows.get("detail_death_rows_with_exact_log_id_and_turn", 0), 1)
         self.assertEqual(
-            evidence["target_hp_transition_state_counts"]["positive_to_zero"], 3
+            evidence["target_hp_transition_state_counts"]["number_positive_to_number_zero"], 3
         )
         self.assertEqual(
             evidence["summary_matches_with_detail_death"], 1
@@ -202,7 +202,7 @@ class MatchLogAnalysisTests(unittest.TestCase):
         self.assertEqual(
             evidence["summary_matches_with_death_and_target_hp_positive_to_zero"], 1
         )
-        self.assertEqual(evidence["detail_death_by_ended_state"], {"ended_true": 1})
+        self.assertEqual(evidence["detail_death_by_ended_field_state"], {"boolean_true": 1})
         self.assertEqual(
             evidence["detail_death_by_winner_field_state"], {"nonempty_string": 1}
         )
@@ -229,6 +229,76 @@ class MatchLogAnalysisTests(unittest.TestCase):
         markdown = render_markdown(result)
         self.assertIn("Death-event / target-HP same-row evidence", markdown)
         self.assertIn("not a kill attribution or causal rule", markdown)
+
+    def test_death_cross_tabs_preserve_exact_ended_field_states(self):
+        cases = [
+            ("ended-missing", None, "missing"),
+            ("ended-null", None, "null"),
+            ("ended-false", False, "boolean_false"),
+            ("ended-zero", 0, "number_zero"),
+            ("ended-empty-string", "", "empty_string"),
+            ("ended-empty-object", {}, "empty_object"),
+        ]
+        match_records = []
+        log_records = []
+        for match_id, ended_value, expected_state in cases:
+            match_data = {"matchId": match_id, "ver": "0.5.3.0", "mode": "solo"}
+            if expected_state != "missing":
+                match_data["ended"] = ended_value
+            match_records.append({"d": match_data})
+            log_records.append({
+                "d": {
+                    "matchId": match_id,
+                    "kind": "death",
+                    "details": {
+                        "kind": "death",
+                        "target": {"hp_before": 10, "hp_after": 0},
+                    },
+                },
+            })
+
+        evidence = aggregate_match_log_records(match_records, log_records)["death_event_hp_evidence"]
+        expected = {state: 1 for _, _, state in cases}
+        self.assertEqual(evidence["detail_death_by_ended_field_state"], expected)
+        self.assertEqual(
+            evidence["death_and_target_hp_positive_to_zero_by_ended_field_state"],
+            expected,
+        )
+        self.assertEqual(
+            evidence["detail_death_and_target_hp_positive_to_zero_by_ended_field_state"],
+            expected,
+        )
+
+    def test_hp_transition_pair_states_preserve_exact_source_value_states(self):
+        rows = [
+            {"details": {"target": {"hp_before": 5, "hp_after": 0}}},
+            {"details": {"target": {"hp_after": None}}},
+            {"details": {"target": {"hp_before": False, "hp_after": 0}}},
+            {"details": {"target": {"hp_before": None, "hp_after": True}}},
+            {"details": {"target": {"hp_before": "", "hp_after": {}}}},
+            {"details": {"target": {"hp_before": [], "hp_after": "malformed-value"}}},
+            {"details": {"target": {"hp_before": object(), "hp_after": 0}}},
+        ]
+        log_records = [
+            {"d": {"matchId": "hp-state-match", **row}}
+            for row in rows
+        ]
+        evidence = aggregate_match_log_records([], log_records)["death_event_hp_evidence"]
+        self.assertEqual(
+            evidence["target_hp_transition_state_counts"],
+            {
+                "number_positive_to_number_zero": 1,
+                "missing_to_null": 1,
+                "boolean_false_to_number_zero": 1,
+                "null_to_boolean_true": 1,
+                "empty_string_to_empty_object": 1,
+                "empty_array_to_nonempty_string": 1,
+                "other_to_number_zero": 1,
+            },
+        )
+        self.assertEqual(evidence["row_counts"]["target_hp_positive_to_zero_rows"], 1)
+        self.assertEqual(evidence["log_row_denominator"], len(rows))
+        self.assertTrue(evidence["target_hp_transition_states_reconcile_to_log_rows"])
 
     def test_arbitrary_precision_integers_do_not_overflow_value_or_delta_buckets(self):
         huge = 10 ** 400
