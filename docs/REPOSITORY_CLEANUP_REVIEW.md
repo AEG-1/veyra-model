@@ -158,4 +158,4 @@ npm run test:repository-build-integrity
 
 The maintained audit classifies every tracked path and records imports, detected external imports, path/package/workflow consumers, registry membership, build target reachability and unresolved static references. Static analysis cannot rule out computed imports, reflection, shell-generated paths or out-of-repository consumers. A zero-consumer row remains a review candidate, not a deletion decision.
 
-**Disposition:** the tree baseline is reconciled through `639f5d6…`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
+**Disposition:** the tree baseline is reconciled through `15b2fdb530fa057e815bb24e75b71ece0e04caf1`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
