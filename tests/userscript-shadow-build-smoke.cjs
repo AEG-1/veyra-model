@@ -364,7 +364,8 @@ async function runScenario({
       if (asyncLifecycle === 'stop_restart_get' || asyncLifecycle === 'navigate_during_get') {
         return new Promise(resolve => pendingFetchResolutions.push(() => resolve(response)));
       }
-      if (asyncLifecycle === 'timeout_abort_retry' && timeoutAbortSignals.length === 0) {
+      if ((asyncLifecycle === 'timeout_abort_retry' || asyncLifecycle === 'timeout_abort_after_stop')
+          && timeoutAbortSignals.length === 0) {
         const signal = options.signal;
         timeoutAbortSignals.push(signal);
         return new Promise((resolve, reject) => {
@@ -672,6 +673,45 @@ async function runScenario({
         'successful recovery clears the retry delay while ordinary polling continues');
       assert.equal(fetchCalls.length, 2,
         'one timed-out GET and one successful recovery GET are the only state reads');
+    } else if (asyncLifecycle === 'timeout_abort_after_stop') {
+      await waitFor(() => fetchCalls.length === 1 && timeoutAbortSignals.length === 1,
+        'the installed controller must have an in-flight R245 state GET before Stop');
+      const timeoutSignal = timeoutAbortSignals[0];
+      assert.equal(timeoutSignal.aborted, false);
+      assert.equal(installed.getStatus().shadowRunning, true);
+      stopButton.click();
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'the rendered Stop control ends the pinned session before the state-read deadline');
+      assert.equal(installed.getStatus().killSwitchEngaged, true,
+        'Stop engages the actual R245 kill switch before the pending request deadline fires');
+      assert.equal(installed.getStatus().lastError, null,
+        'an explicit Stop starts without a stale timeout diagnostic');
+
+      const deadlineTimer = [...timers.entries()].find(([, timer]) => timer?.delayMs === 15000);
+      assert.ok(deadlineTimer,
+        'the in-flight installed GET still owns its R245 request-deadline timer after Stop');
+      timers.delete(deadlineTimer[0]);
+      deadlineTimer[1].callback();
+      await waitFor(() => timeoutSignal.aborted && timeoutAbortEvents === 1,
+        'the real R245 deadline aborts the old GET even though its session has already stopped');
+      assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
+        'the late AbortSignal reason is still the bounded R245 deadline, not a Stop release');
+      await flushContinuations();
+
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'a late request timeout cannot revive the stopped generation');
+      assert.equal(installed.getStatus().lastError, null,
+        'a timeout rejection from the stopped generation is not surfaced as a runtime error');
+      assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
+        'a stopped-generation timeout cannot advance the reconnect counter');
+      assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
+        'a stopped-generation timeout cannot publish a retry delay');
+      assert.equal([...timers.values()].some(timer => timer?.delayMs === 650), false,
+        'a stopped-generation timeout cannot schedule the 650 ms reconnect');
+      assert.equal(fetchCalls.length, 1,
+        'the stopped generation performs no retry or additional state GET');
+      assert.equal(installed.getStatus().requestSent, false,
+        'the stopped state-read timeout never claims an action request was sent');
     } else if (asyncLifecycle === 'navigate_during_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the installed userscript must have an in-flight state GET before page navigation');
@@ -724,6 +764,11 @@ async function runScenario({
         'the navigated pinned session remains stopped');
       assert.equal(installed.getStatus().lastResult, null,
         'no candidate or result is published from a different page context');
+    } else if (asyncLifecycle === 'timeout_abort_after_stop') {
+      assert.equal(installed.getStatus().shadowRunning, false);
+      assert.equal(installed.getStatus().lastError, null,
+        'the stopped generation does not publish an error after the request deadline fires');
+      assert.equal(installed.getStatus().lastResult, null);
     } else {
       await waitFor(() => Boolean(installed.getStatus().lastResult || installed.getStatus().lastError),
         'the current generation must finish after its own deferred continuation resolves');
@@ -752,8 +797,10 @@ async function runScenario({
       : asyncLifecycle
         ? 'the stopped session and replacement session each issue one independent state read'
         : 'one initial state read follows explicit start');
-  assert.ok(observedStatus.lastResult || observedStatus.lastError,
-    'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
+  if (expectedStatus !== 'stopped_after_timeout') {
+    assert.ok(observedStatus.lastResult || observedStatus.lastError,
+      'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
+  }
   if (expectedStatus === 'missing_profile') {
     assert.equal(observedStatus.lastResult, null,
       'profileless state does not produce a shadow decision');
@@ -781,6 +828,15 @@ async function runScenario({
       'navigation diagnostics disclose no page URL, match or account values');
     assert.equal(installed.getStatus().shadowRunning, false);
     assert.equal(installed.getStatus().requestSent, false);
+  } else if (expectedStatus === 'stopped_after_timeout') {
+    assert.equal(observedStatus.shadowRunning, false);
+    assert.equal(observedStatus.lastResult, null);
+    assert.equal(observedStatus.lastError, null,
+      'a late deadline from the stopped generation remains invisible in the public installed status');
+    assert.equal(observedStatus.stateReadReconnectAttempts, 0);
+    assert.equal(observedStatus.stateReadNextRetryDelayMs, null);
+    assert.equal(observedStatus.killSwitchEngaged, true);
+    assert.equal(observedStatus.requestSent, false);
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(observedStatus.lastResult, null,
       'an incomplete supported-scope set never produces a decision');
@@ -854,6 +910,13 @@ async function runScenario({
       'unsupported-family diagnostics do not expose page values, IDs or provider details');
     assert.equal(installed.getStatus().requestSent, false,
       'an incomplete action set is stopped before any request can be sent');
+  } else if (expectedStatus === 'stopped_after_timeout') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'the stopped generation never publishes a candidate after its late timeout');
+    assert.equal(installed.getStatus().lastError, null,
+      'the stopped generation never exposes the obsolete timeout rejection');
+    assert.equal(installed.getStatus().shadowRunning, false);
+    assert.equal(installed.getStatus().killSwitchEngaged, true);
   } else {
     assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
       'an account or side mismatch is reported as not ready before Engine evaluation');
@@ -957,6 +1020,14 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
     asyncLifecycle: 'timeout_abort_retry'
+  });
+
+  // A deadline that expires after Stop still aborts the stale GET, but must
+  // not publish a runtime error or schedule reconnect for the stopped session.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'stopped_after_timeout',
+    asyncLifecycle: 'timeout_abort_after_stop'
   });
 
   // The same-response authenticated me identity must also be strictly
