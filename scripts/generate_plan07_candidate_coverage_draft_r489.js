@@ -258,6 +258,17 @@ function testReferences(domain, cellKey, binding) {
 
   if (cellKey.endsWith('::1v1') && domain.className === 'Paladin'
       && ['Judgment Bash', 'Slash'].includes(domain.skillName)) {
+    if (domain.skillName === 'Judgment Bash') {
+      references.push({
+        ...lockedReference(binding, 'test',
+          'tests/offline-candidate-bridge-r550.cjs', domain.domainId),
+        testId: 'R550_R511_R514_PALADIN_JUDGMENT_BASH_1V1_FIXTURE',
+        testRef: lineReference('tests/offline-candidate-bridge-r550.cjs',
+          'assert.equal(complete.coverage.candidateAudit.candidateActionCount, 1);'),
+        evidenceClass: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+        note: 'The synthetic 1v1 bridge emits one exact Judgment Bash/Oath candidate and the adjacent R514 audit re-evaluates it; the fixture is not an authenticated actor inventory or an accepted R557 training-root receipt.'
+      });
+    }
     references.push({
       ...lockedReference(binding, 'test', R514_BOUNDARY_TEST_PATH, domain.domainId),
       testId: 'R514_SYNTHETIC_PALADIN_1V1_BOUNDARY',
@@ -319,6 +330,13 @@ function dispositionFor(domain, mode) {
       disposition: 'excluded_incomplete',
       reasonCode: 'R509_CANDIDATE_ENUMERATION_NOT_PROVEN',
       reason: 'R509 leaves this 1v1 resource-readiness scope unresolved; a 5v5 resource pairing cannot be borrowed into 1v1.'
+    };
+  }
+  if (domain.className === 'Paladin' && domain.skillName === 'Judgment Bash' && mode === '1v1') {
+    return {
+      disposition: 'excluded_incomplete',
+      reasonCode: 'R489_R550_R511_R514_SOLO_FIXTURE_TIER1_ONLY',
+      reason: 'The R550/R511/R514 contracts contain an exact one-candidate Paladin Judgment Bash/Oath 1v1 synthetic fixture, but it is Tier-1 only and does not supply an authenticated current-viewer or R557 training-root candidate receipt.'
     };
   }
   return {
