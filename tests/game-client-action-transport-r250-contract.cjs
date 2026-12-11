@@ -2745,6 +2745,204 @@ async function main() {
   assert.equal(breachStringMax.status, 'unresolved');
   assert.ok(breachStringMax.unresolvedInputs.includes('actor.tokensMaxSourceType'));
 
+  const cloneBreachRoster = () => breachRoster.map(unit => ({ ...unit }));
+  function expectBreachLedgerUnresolved(roster, label) {
+    const result = breachProvider({ ...breachArgs, roster });
+    assert.equal(result.status, 'unresolved', label);
+    assert.ok(result.unresolvedInputs.includes('partyArmorPenRefreshOrStackingState'),
+      label + ': the incomplete or active stacking ledger must be the explicit blocker');
+    assert.equal(result.tokenTransition, undefined,
+      label + ': an unknown stacking ledger must not produce an action envelope');
+    return result;
+  }
+
+  // Each required value must be an own, typed data property on every living
+  // same-side recipient. Absent and explicit-undefined are both unknown.
+  const requiredEmptyLedgerFields = [
+    'partyArmorPenTurns',
+    'partyArmorPenBuff',
+    'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd'
+  ];
+  for (let index = 0; index < requiredEmptyLedgerFields.length; index += 1) {
+    const field = requiredEmptyLedgerFields[index];
+    const recipientIndex = index + 1;
+    const missing = cloneBreachRoster();
+    delete missing[recipientIndex][field];
+    expectBreachLedgerUnresolved(missing,
+      field + ' missing on living party recipient ' + recipientIndex);
+
+    const explicitUndefined = cloneBreachRoster();
+    explicitUndefined[recipientIndex][field] = undefined;
+    expectBreachLedgerUnresolved(explicitUndefined,
+      field + ' explicitly undefined on living party recipient ' + recipientIndex);
+  }
+
+  for (const [field, value, label] of [
+    ['partyArmorPenTurns', '0', 'numeric-string duration'],
+    ['partyArmorPenBuff', '0', 'numeric-string buff'],
+    ['partyArmorPenApplierId', '', 'empty-string applier'],
+    ['partyArmorPenSkipNextOwnerEnd', 0, 'numeric skip flag']
+  ]) {
+    const wrongType = cloneBreachRoster();
+    wrongType[1][field] = value;
+    expectBreachLedgerUnresolved(wrongType, label + ' is not an explicitly typed empty ledger');
+  }
+
+  // Explicit null is still unknown for numeric/boolean fields. Null is the
+  // required empty applier value and is already covered by the positive fixture.
+  for (const field of [
+    'partyArmorPenTurns',
+    'partyArmorPenBuff',
+    'partyArmorPenSkipNextOwnerEnd'
+  ]) {
+    const nullValue = cloneBreachRoster();
+    nullValue[1][field] = null;
+    expectBreachLedgerUnresolved(nullValue,
+      field + ' null is not its required typed empty value');
+  }
+
+  for (const [field, value, label] of [
+    ['partyArmorPenTurns', 1, 'positive duration'],
+    ['partyArmorPenBuff', 0.10, 'active buff value'],
+    ['partyArmorPenApplierId', 'ally:1', 'active applier identity'],
+    ['partyArmorPenSkipNextOwnerEnd', true, 'active owner-end skip']
+  ]) {
+    const active = cloneBreachRoster();
+    active[2][field] = value;
+    expectBreachLedgerUnresolved(active, label + ' blocks a second grant');
+  }
+
+  for (const [field, value, label] of [
+    ['partyArmorPenTurns', -1, 'negative duration'],
+    ['partyArmorPenBuff', -0.10, 'negative buff value']
+  ]) {
+    const negative = cloneBreachRoster();
+    negative[2][field] = value;
+    expectBreachLedgerUnresolved(negative, label + ' cannot be mistaken for an empty ledger');
+  }
+
+  const inherited = cloneBreachRoster();
+  delete inherited[3].partyArmorPenApplierId;
+  Object.setPrototypeOf(inherited[3], { partyArmorPenApplierId: null });
+  expectBreachLedgerUnresolved(inherited,
+    'an inherited null applier value cannot prove an empty own ledger');
+
+  const accessor = cloneBreachRoster();
+  delete accessor[4].partyArmorPenBuff;
+  Object.defineProperty(accessor[4], 'partyArmorPenBuff', {
+    configurable: true,
+    enumerable: true,
+    get() { return 0; }
+  });
+  expectBreachLedgerUnresolved(accessor,
+    'an accessor-backed zero cannot prove an own data-valued empty ledger');
+
+  // All five living same-side party members are checked. An explicit empty
+  // ledger only on the caster is not enough to authorize a party refresh.
+  const lastRecipientUnknown = cloneBreachRoster();
+  delete lastRecipientUnknown[4].partyArmorPenTurns;
+  expectBreachLedgerUnresolved(lastRecipientUnknown,
+    'the fifth living party recipient is included in the stacking-ledger guard');
+
+  // R244 deliberately does not project page effects into Engine-owned effect
+  // clocks or synthesize any of the four R443 stacking fields. Prove the exact
+  // current-viewer roster therefore remains unresolved at R443, even when the
+  // page supplies nonempty effect display arrays and all other Breach inputs
+  // are correctly typed for the captured 5v5 Grace envelope.
+  const currentGetBreachPayload = battlePayload({
+    me: {
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      tokens: 40,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [{
+        id: 'live-breach-0',
+        name: 'Sanctified Breach',
+        target: 'party',
+        cost: 3,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: { players_by_num: Object.fromEntries(Array.from({ length: 5 }, (_, index) => {
+        const slot = String(index + 1);
+        return [slot, {
+          key: 'ally:' + slot,
+          alive: true,
+          hp: 100,
+          hp_max: 100,
+          shield: 0,
+          role: 'Cleric',
+          advanced_class_name: 'Cleric',
+          tokens: 40,
+          tokens_max: 40,
+          advanced_resource: 0,
+          advanced_resource_max: 100,
+          advanced_resource_name: 'Grace',
+          effects: [{ key: 'page-display-only', kind: 'opaque', label: 'display marker', value: 'opaque' }]
+        }];
+      })) },
+      enemy: { players_by_num: Object.fromEntries(Array.from({ length: 5 }, (_, index) => {
+        const slot = String(index + 1);
+        return [slot, {
+          key: 'enemy:' + slot,
+          alive: true,
+          hp: 100,
+          hp_max: 100,
+          shield: 0,
+          role: 'Warrior',
+          advanced_class_name: 'Warrior',
+          tokens: 40,
+          tokens_max: 40
+        }];
+      })) }
+    }
+  });
+  const currentGetBreachBridge = R244.buildGameClientNativeEngineInputResearch244({
+    payload: currentGetBreachPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  assert.equal(currentGetBreachBridge.roster.length, 10);
+  const currentGetBreachActor = currentGetBreachBridge.roster.find(
+    unit => unit.id === currentGetBreachBridge.actorId
+  );
+  assert.ok(currentGetBreachActor);
+  assert.equal(currentGetBreachActor.class, 'Cleric');
+  assert.equal(currentGetBreachActor.tokens, 40);
+  assert.equal(currentGetBreachActor.tokensMax, 40);
+  assert.equal(currentGetBreachActor.advancedResourceName, 'Grace');
+  assert.equal(currentGetBreachActor.resource, 0);
+  assert.equal(currentGetBreachActor.resourceMax, 100);
+  const currentGetBreachRecipients = currentGetBreachBridge.roster.filter(unit =>
+    unit.side === 'ally' && unit.alive === true && unit.hp > 0);
+  assert.equal(currentGetBreachRecipients.length, 5);
+  for (const recipient of currentGetBreachRecipients) {
+    assert.equal(recipient.effectsFieldPresent, true,
+      'R244 preserves the page effects member as diagnostic evidence');
+    assert.equal(recipient.effectsFieldState, 'nonempty_array');
+    assert.deepEqual(recipient.effects, [],
+      'page effect display entries are not copied into Engine-owned modifier clocks');
+    for (const field of requiredEmptyLedgerFields) {
+      assert.equal(Object.hasOwn(recipient, field), false,
+        'R244 leaves ' + field + ' absent without ownership/expiry evidence');
+    }
+  }
+  const currentGetBreachEnvelope = breachProvider({
+    ...breachArgs,
+    actor: currentGetBreachActor,
+    roster: currentGetBreachBridge.roster,
+    context: { ...breachArgs.context, mode: 'team' }
+  });
+  assert.equal(currentGetBreachEnvelope.status, 'unresolved');
+  assert.ok(currentGetBreachEnvelope.unresolvedInputs.includes('partyArmorPenRefreshOrStackingState'),
+    'the exact R244 projection must fail closed on its unknown party stack/refresh ledger');
+
   const healProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
   const healArgs = {
     actor: tokenActor(),
