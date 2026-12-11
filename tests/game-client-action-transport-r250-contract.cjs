@@ -2020,7 +2020,12 @@ async function main() {
     providerId: 'r385-test-provider',
     providerConfigSha256: 'b'.repeat(64)
   };
-  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash') {
+  function assessR385Resource(
+    descriptorFields = {},
+    actorFields = {},
+    skillName = 'Slash',
+    { actorClass = skillName === 'Judgment Bash' ? 'Paladin' : 'Warrior', allyCount = 1, enemyCount = 1 } = {}
+  ) {
     const payload = battlePayload();
     payload.me.skills = [{
       id: 'r385-skill-0',
@@ -2029,7 +2034,19 @@ async function main() {
       cost: 0,
       ...descriptorFields
     }];
-    payload.teams.ally.players_by_num['1'].advanced_class_name = 'Warrior';
+    payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
+    for (const [side, count] of [['ally', allyCount], ['enemy', enemyCount]]) {
+      const players = payload.teams[side].players_by_num;
+      for (let slot = 2; slot <= count; slot += 1) {
+        players[String(slot)] = {
+          key: side + ':' + slot,
+          alive: true,
+          hp: 100,
+          hp_max: 100,
+          role: 'Warrior'
+        };
+      }
+    }
 
     // R244's native bridge derives Engine actor resource fields from the
     // matching same-response teams.*.players_by_num row. Keep the viewer
@@ -2094,7 +2111,7 @@ async function main() {
       gameClientActorId: bridged.actorId,
       gameClientActorUserId: 'u-1',
       gameClientPageUserId: 'u-1',
-      gameClientIsSoloBattle: true,
+      gameClientIsSoloBattle: allyCount === 1 && enemyCount === 1,
       mode: bridged.context.mode,
       runtimeDecisionBinding: { ...r385DecisionBinding },
       runtimeProviderCallbackBinding: {
@@ -2143,6 +2160,85 @@ async function main() {
     requires_full_resource: 0
   }, { resource: 5, resourceMax: 100 });
   assert.equal(sufficientCost.gates.resourceReadiness.status, 'satisfied');
+
+  // R422 retains these same-response descriptor fields as observations, but
+  // R385 must not promote page UI affordances into canonical legality gates.
+  // A contradictory "unavailable / team-only / cooling down / no charges"
+  // display must not block a canonically in-scope, zero-resource Slash.
+  const contradictoryUiBlockHints = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0,
+    available: false,
+    allowed_modes: ['team'],
+    cooldown_remaining: 8,
+    charges_remaining: 0
+  });
+  assert.equal(contradictoryUiBlockHints.gates.cooldown.status, 'not_applicable',
+    'raw cooldown_remaining is an observation, not an active-skill cooldown rule');
+  assert.equal(contradictoryUiBlockHints.gates.charges.status, 'not_applicable',
+    'raw charges_remaining is an observation, not a per-skill charge rule');
+  assert.equal(contradictoryUiBlockHints.gates.modeRestrictions.status, 'not_applicable',
+    'raw allowed_modes does not create a canonical per-skill mode predicate');
+  assert.equal(contradictoryUiBlockHints.gates.skillSpecificRestrictions.status, 'not_applicable',
+    'raw available does not create a canonical skill-specific activation predicate');
+  assert.equal(contradictoryUiBlockHints.status, 'available',
+    'contradictory UI-only unavailable hints must not block a canonically eligible skill');
+
+  // Conversely, a positive page availability hint cannot bypass a real,
+  // source-bound resource shortage. UI hints are deliberately contradictory
+  // in the other direction so only the canonical resource evidence decides.
+  const contradictoryUiAllowHints = assessR385Resource({
+    resource_cost: 5,
+    requires_full_resource: 0,
+    available: true,
+    allowed_modes: ['solo'],
+    cooldown_remaining: 0,
+    charges_remaining: 99
+  }, { resource: 0, resourceMax: 100 });
+  assert.equal(contradictoryUiAllowHints.gates.resourceReadiness.status, 'blocked');
+  assert.equal(contradictoryUiAllowHints.gates.cooldown.status, 'not_applicable');
+  assert.equal(contradictoryUiAllowHints.gates.charges.status, 'not_applicable');
+  assert.equal(contradictoryUiAllowHints.status, 'unavailable',
+    'available=true and other permissive UI hints must not bypass a real resource blocker');
+
+  // Judgment Bash is the explicit exception with a captured mode/roster
+  // scope. Its decision mode is derived by the R244 bridge from exact complete
+  // 1v1 or 5v5 roster shape; the descriptor allowed_modes field is not used.
+  const judgmentSoloAgainstDescriptor = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0,
+    available: false,
+    allowed_modes: ['team'],
+    cooldown_remaining: 12,
+    charges_remaining: 0
+  }, {}, 'Judgment Bash', { actorClass: 'Paladin', allyCount: 1, enemyCount: 1 });
+  assert.equal(judgmentSoloAgainstDescriptor.gates.modeRestrictions.status, 'satisfied',
+    'Judgment Bash accepts the captured solo scope even when descriptor allowed_modes says team-only');
+  assert.equal(judgmentSoloAgainstDescriptor.status, 'available',
+    'descriptor available/cooldown/charges/modes do not override the supported Judgment Bash 1v1 evidence');
+
+  const judgmentTeamAgainstDescriptor = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0,
+    available: false,
+    allowed_modes: ['solo'],
+    cooldown_remaining: 12,
+    charges_remaining: 0
+  }, {}, 'Judgment Bash', { actorClass: 'Paladin', allyCount: 5, enemyCount: 5 });
+  assert.equal(judgmentTeamAgainstDescriptor.gates.modeRestrictions.status, 'satisfied',
+    'Judgment Bash accepts the captured team scope only with an exact 5v5 roster, regardless of descriptor allowed_modes');
+  assert.equal(judgmentTeamAgainstDescriptor.status, 'available');
+
+  const judgmentIncompleteRoster = assessR385Resource({
+    resource_cost: 0,
+    requires_full_resource: 0,
+    available: true,
+    allowed_modes: ['team']
+  }, {}, 'Judgment Bash', { actorClass: 'Paladin', allyCount: 2, enemyCount: 1 });
+  assert.equal(judgmentIncompleteRoster.gates.modeRestrictions.status, 'unknown',
+    'an incomplete 2v1 roster cannot be promoted by a page allowed_modes hint');
+  assert.equal(judgmentIncompleteRoster.status, 'unknown');
+
 
   for (const [label, coercedResource, sourceState, normalizedValue] of [
     ['numeric string', '1', 'nonempty_string', 1],
