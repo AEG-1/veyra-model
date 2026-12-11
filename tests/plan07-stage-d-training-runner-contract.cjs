@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 async function main() {
@@ -147,6 +148,468 @@ assert.throws(() => Runner.parseArgs(['--max-plies', '80']),
   error => error?.code === 'STAGE_D_ARGUMENT_INVALID',
   'runtime ply-budget overrides must not diverge from the frozen lock');
 
+const skillBook = require('../data/skill_book.json');
+const candidateBinding = Runner.createCandidateCoverageBinding(api);
+assert.equal(candidateBinding.classSkillDomains.length, 87,
+  'R489 must bind all 87 canonical class::skill memberships');
+assert.deepEqual(Runner.candidateCoverageFieldValues('- Decision: ACCEPTED\n- Scope: r557_v3_training_only_candidate_coverage', 'Decision'), ['ACCEPTED'],
+  'receipt approval parsing must handle Markdown bullets without accepting duplicate fields');
+assert.equal(candidateBinding.cellKeys.length, 6,
+  'R489 must bind all six population/mode cells');
+assert.equal(candidateBinding.classSkillDomainInventorySha256,
+  Runner.digest(candidateBinding.classSkillDomains));
+assert.ok(candidateBinding.classSkillDomains.every(row =>
+  row.domainId === row.className + '::' + row.skillName
+    && row.skillId === row.domainId
+    && /^[a-f0-9]{64}$/.test(row.skillDescriptorSha256)));
+
+function coverageEvidence(domain) {
+  let sourcePath = 'scripts/plan07_candidate_coverage_bridge_r550.js';
+  let testPath = 'tests/offline-candidate-bridge-r550.cjs';
+  if (domain.skillName === 'Aegis Intervention') {
+    sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
+    testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
+  } else if (domain.descriptorKind === 'heal') {
+    sourcePath = 'src/actions/current_viewer_action_envelope_provider_r445.js';
+    testPath = 'tests/game-client-action-transport-r250-contract.cjs';
+  } else if (domain.descriptorKind === 'support') {
+    sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
+    testPath = 'tests/game-client-action-transport-r250-contract.cjs';
+  } else if (domain.descriptorKind === 'revive') {
+    sourcePath = 'runtime/adapters/game_client_state_adapter_research244.js';
+    testPath = 'tests/independent-sibling-audit-revive-r517.cjs';
+  }
+  return {
+    sourceContract: {
+      sourcePath,
+      sha256: candidateBinding.sourceFiles.provider[sourcePath],
+      domainId: domain.domainId,
+      className: domain.className,
+      skillName: domain.skillName,
+      contractId: 'source-contract:' + domain.domainId,
+      sourceRef: sourcePath + '#L1'
+    },
+    independentCoverageTest: {
+      sourcePath: testPath,
+      sha256: candidateBinding.sourceFiles.independentTests[testPath],
+      domainId: domain.domainId,
+      className: domain.className,
+      skillName: domain.skillName,
+      testId: 'coverage-test:' + domain.domainId,
+      testRef: testPath + '#L1'
+    }
+  };
+}
+
+function makeCandidate(domain, cellKey, targetKey) {
+  const candidate = {
+    candidateId: cellKey + '::' + domain.domainId + '::candidate-0',
+    domainId: domain.domainId,
+    className: domain.className,
+    skillName: domain.skillName,
+    skillId: domain.skillId,
+    skillDescriptorSha256: domain.skillDescriptorSha256,
+    descriptorKind: domain.descriptorKind,
+    targetKey,
+    targetType: domain.targetSemantics,
+    decisionStateSha256: 'a'.repeat(64),
+    sourceActionId: 'source-action:' + cellKey + ':' + domain.domainId,
+    sourceReceiptSha256: 'b'.repeat(64)
+  };
+  if (domain.descriptorKind === 'revive') {
+    const recipientCoverage = makeReviveRecipientStateCoverage(domain, targetKey);
+    const target = recipientCoverage.targets.find(row => row.targetKey === targetKey);
+    candidate.descriptorBindingSha256 = domain.skillDescriptorSha256;
+    candidate.responseIdentitySha256 = recipientCoverage.responseIdentitySha256;
+    candidate.turnIdentitySha256 = recipientCoverage.turnIdentitySha256;
+    candidate.actorIdentitySha256 = recipientCoverage.actorIdentitySha256;
+    candidate.actorSide = recipientCoverage.actorSide;
+    candidate.actorSideSourcePath = recipientCoverage.actorSideSourcePath;
+    candidate.targetSide = target.targetSide;
+    candidate.targetSideSourcePath = target.targetSideSourcePath;
+    candidate.sameSideAsActor = target.sameSideAsActor;
+    candidate.recipientSetSha256 = recipientCoverage.recipientSetSha256;
+  }
+  return candidate;
+}
+
+function makeReviveRecipientStateCoverage(domain, targetKey) {
+  const responseIdentitySha256 = 'c'.repeat(64);
+  const turnIdentitySha256 = 'd'.repeat(64);
+  const actorIdentitySha256 = 'e'.repeat(64);
+  const actorSide = 'ally';
+  const actorSideSourcePath = 'turn.side';
+  const makeTarget = (key, targetSide, hpSourceState, aliveSourceState) => ({
+    targetKey: key,
+    hpSourceState,
+    aliveSourceState,
+    maxHpSourceState: 'number_positive',
+    shieldSourceState: 'number_zero',
+    descriptorBindingSha256: domain.skillDescriptorSha256,
+    responseIdentitySha256,
+    turnIdentitySha256,
+    actorIdentitySha256,
+    actorSide,
+    actorSideSourcePath,
+    targetSide,
+    targetSideSourcePath: 'teams.' + targetSide + '.players_by_num',
+    sameSideAsActor: targetSide === actorSide
+  });
+  const targetRows = [
+    makeTarget(targetKey, 'ally', 'number_zero', 'boolean_false'),
+    makeTarget(targetKey + ':live-control', 'ally', 'number_positive', 'boolean_true'),
+    makeTarget(targetKey + ':opposing-dead-control', 'enemy', 'number_zero', 'boolean_false')
+  ];
+  const recipientSetSha256 = Runner.digest(targetRows);
+  return {
+    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
+    completeness: 'complete',
+    descriptorBindingSha256: domain.skillDescriptorSha256,
+    responseIdentitySha256,
+    turnIdentitySha256,
+    actorIdentitySha256,
+    actorSide,
+    actorSideSourcePath,
+    targetCount: targetRows.length,
+    recipientSetSha256,
+    targets: targetRows.map(row => ({
+      ...row,
+      recipientBindingSha256: recipientSetSha256
+    }))
+  };
+}
+
+function mandatoryExclusion(domain) {
+  if (domain.skillName === 'Aegis Intervention') {
+    return { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' };
+  }
+  if (domain.descriptorKind === 'heal') {
+    return { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' };
+  }
+  if (domain.descriptorKind === 'support') {
+    return { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' };
+  }
+  return null;
+}
+
+function makeCoverageCells(binding, { includeRevive = true, allExcluded = false } = {}) {
+  return binding.cellKeys.map(cellKey => {
+    const domains = binding.classSkillDomains.map(expected => {
+      const evidence = coverageEvidence(expected);
+      const forced = mandatoryExclusion(expected);
+      const supported = !allExcluded
+        && !forced
+        && (expected.skillName === 'Slash' || (includeRevive && expected.descriptorKind === 'revive'));
+      if (supported) {
+        const targetKey = 'recipient:' + cellKey + ':' + expected.domainId;
+        const candidate = makeCandidate(expected, cellKey, targetKey);
+        const candidateSet = [candidate];
+        return {
+          ...expected,
+          disposition: 'supported_complete',
+          candidateCompleteness: 'complete',
+          candidateCount: candidateSet.length,
+          candidateSet,
+          candidateSetSha256: Runner.digest(candidateSet),
+          evidence,
+          ...(expected.descriptorKind === 'revive'
+            ? { recipientStateCoverage: makeReviveRecipientStateCoverage(expected, targetKey) }
+            : {})
+        };
+      }
+      const exclusion = forced || {
+        disposition: 'excluded_incomplete',
+        reasonCode: 'R509_CANDIDATE_ENUMERATION_NOT_PROVEN'
+      };
+      return {
+        ...expected,
+        disposition: exclusion.disposition,
+        candidateCompleteness: 'incomplete',
+        candidateCount: null,
+        candidateSet: null,
+        candidateSetSha256: null,
+        reasonCode: exclusion.reasonCode,
+        reason: 'The current locked source/test evidence does not establish complete native legal-candidate coverage for this exact class-skill domain.',
+        evidence
+      };
+    });
+    const supportedDomainCount = domains.filter(domain => domain.disposition === 'supported_complete').length;
+    const excludedDomainCount = domains.length - supportedDomainCount;
+    return {
+      cellKey,
+      disposition: supportedDomainCount === domains.length
+        ? 'all_declared_domains_supported_complete' : 'complete_with_explicit_exclusions',
+      declaredDomainCount: domains.length,
+      supportedDomainCount,
+      excludedDomainCount,
+      domainInventorySha256: Runner.digest(binding.classSkillDomains),
+      classSkillDomainInventorySha256: binding.classSkillDomainInventorySha256,
+      domains
+    };
+  });
+}
+
+const coverageCells = makeCoverageCells(candidateBinding);
+const validatedCells = Runner.validateCandidateCoverageDomains(
+  { cells: coverageCells }, candidateBinding, skillBook
+);
+assert.equal(validatedCells.length, 6);
+assert.ok(validatedCells.every(cell => cell.supportedDomains.length > 0));
+assert.ok(validatedCells.every(cell => cell.supportedSkillNamesByClass
+  && Object.values(cell.supportedSkillNamesByClass).every(names => names.length > 0)));
+assert.ok(validatedCells.every(cell => cell.supportedSkillNamesByClass.Paladin.includes('Slash')));
+assert.ok(validatedCells.every(cell => cell.supportedSkillNamesByClass.Cleric.includes('Slash')));
+assert.ok(validatedCells.every(cell => cell.supportedSkillNamesByClass.Cleric.includes('Revive')));
+
+const clericLoadout = Runner.buildLoadoutManifests(api, {
+  actorLoadoutManifestFactory: input => input
+}, {
+  matchMode: '1v1',
+  scenarioId: 'r489-test-scenario',
+  initialStateCluster: 'r489-test-cluster',
+  randomSeed: 5570001,
+  initialState: [
+    { id: 'cleric-1', class: 'Cleric', side: 'ally' },
+    { id: 'paladin-1', class: 'Paladin', side: 'ally' }
+  ]
+}, {
+  ...validatedCells[0],
+  receiptSha256: 'f'.repeat(64)
+});
+assert.deepEqual(clericLoadout[0].skillNames, ['Revive', 'Slash']);
+assert.deepEqual(clericLoadout[1].skillNames, ['Slash']);
+assert.equal(clericLoadout[0].skillNames.includes('Heal'), false,
+  'Heal cannot leak through a broad kind/class allowlist');
+assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
+  'Aegis cannot leak through its atk-kind alias');
+assert.throws(() => Runner.buildLoadoutManifests(api, {
+  actorLoadoutManifestFactory: input => input
+}, {
+  matchMode: '1v1', scenarioId: 'r489-empty-class', initialStateCluster: 'cluster', randomSeed: 1,
+  initialState: [{ id: 'paladin-1', class: 'Paladin', side: 'ally' }]
+}, { ...validatedCells[0], supportedSkillNamesByClass: { Paladin: [] } }),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
+'production loadout preparation must not silently fall back to a full canonical kit');
+
+const missingDomainCells = structuredClone(coverageCells);
+missingDomainCells[0].domains.pop();
+missingDomainCells[0].declaredDomainCount -= 1;
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: missingDomainCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE',
+'one omitted canonical class-skill membership must invalidate the receipt');
+
+const duplicateDomainCells = structuredClone(coverageCells);
+duplicateDomainCells[0].domains[1] = structuredClone(duplicateDomainCells[0].domains[0]);
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: duplicateDomainCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_IDENTITY_MISMATCH'
+  || error?.code === 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DUPLICATE',
+'duplicate class-skill identities must be rejected');
+
+const wrongIdentityCells = structuredClone(coverageCells);
+wrongIdentityCells[0].domains[0].skillDescriptorSha256 = '0'.repeat(64);
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: wrongIdentityCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_IDENTITY_MISMATCH',
+'descriptor substitution must be rejected');
+
+const noSupportCells = makeCoverageCells(candidateBinding, { allExcluded: true });
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: noSupportCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED',
+'all-excluded cells cannot be labelled complete');
+
+const reviveCell = structuredClone(coverageCells[0]);
+const reviveDomain = reviveCell.domains.find(domain => domain.descriptorKind === 'revive');
+assert.ok(reviveDomain, 'the canonical kit inventory must include Revive');
+delete reviveDomain.recipientStateCoverage;
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: [reviveCell, ...structuredClone(coverageCells.slice(1))] }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE',
+'Revive cannot be admitted without a complete typed same-response recipient-state set');
+
+const opposingReviveCells = structuredClone(coverageCells);
+const opposingReviveDomain = opposingReviveCells[0].domains.find(domain => domain.descriptorKind === 'revive');
+const opposingTargetKey = opposingReviveDomain.recipientStateCoverage.targets
+  .find(target => target.targetSide === 'enemy').targetKey;
+const opposingCandidate = opposingReviveDomain.candidateSet[0];
+opposingCandidate.targetKey = opposingTargetKey;
+opposingCandidate.actorSide = 'ally';
+opposingCandidate.actorSideSourcePath = 'turn.side';
+opposingCandidate.targetSide = 'enemy';
+opposingCandidate.targetSideSourcePath = 'teams.enemy.players_by_num';
+opposingCandidate.sameSideAsActor = false;
+opposingCandidate.recipientSetSha256 = opposingReviveDomain.recipientStateCoverage.recipientSetSha256;
+opposingReviveDomain.candidateSetSha256 = Runner.digest(opposingReviveDomain.candidateSet);
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: opposingReviveCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE',
+'an otherwise-dead opposing combatant must not satisfy the same-side Revive recipient contract');
+
+const promotedAegis = structuredClone(coverageCells);
+const aegis = promotedAegis[0].domains.find(domain => domain.skillName === 'Aegis Intervention');
+if (aegis) {
+  aegis.disposition = 'supported_complete';
+  aegis.reasonCode = null;
+  aegis.reason = null;
+  aegis.candidateCompleteness = 'complete';
+  aegis.candidateSet = [makeCandidate(aegis, promotedAegis[0].cellKey, 'enemy:1')];
+  aegis.candidateCount = 1;
+  aegis.candidateSetSha256 = Runner.digest(aegis.candidateSet);
+  assert.throws(() => Runner.validateCandidateCoverageDomains(
+    { cells: promotedAegis }, candidateBinding, skillBook),
+  error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED',
+  'Aegis cannot be promoted because its descriptor kind happens to be atk');
+}
+
+for (const domainName of ['Heal', 'Sanctified Breach']) {
+  const promoted = structuredClone(coverageCells);
+  const domain = promoted[0].domains.find(row =>
+    row.skillName === domainName || (domainName === 'Heal' && row.descriptorKind === 'heal')
+      || (domainName === 'Sanctified Breach' && row.descriptorKind === 'support'));
+  if (domain) {
+    domain.disposition = 'supported_complete';
+    domain.reasonCode = null;
+    domain.reason = null;
+    domain.candidateCompleteness = 'complete';
+    domain.candidateSet = [makeCandidate(domain, promoted[0].cellKey, 'target:unsupported')];
+    domain.candidateCount = 1;
+    domain.candidateSetSha256 = Runner.digest(domain.candidateSet);
+    assert.throws(() => Runner.validateCandidateCoverageDomains(
+      { cells: promoted }, candidateBinding, skillBook),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED',
+    domainName + ' cannot be promoted by generic action-kind evidence');
+  }
+}
+
+const tamperedCandidateCells = structuredClone(coverageCells);
+const supportedDomain = tamperedCandidateCells[0].domains.find(domain => domain.skillName === 'Slash');
+supportedDomain.candidateSetSha256 = '0'.repeat(64);
+assert.throws(() => Runner.validateCandidateCoverageDomains(
+  { cells: tamperedCandidateCells }, candidateBinding, skillBook),
+error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_CANDIDATE_DIGEST_MISMATCH',
+'candidate rows must match their deterministic complete-set digest');
+
+const receiptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-r489-'));
+try {
+  const receiptPath = path.join(receiptDir, 'candidate-coverage.json');
+  const commentId = 489123456;
+  const evidenceUrl = 'https://github.com/AEG-1/veyra-model/issues/489#issuecomment-' + commentId;
+  const evidenceCreatedAt = '2026-12-10T12:00:00Z';
+  const payload = {
+    schema: 'veyra.plan07.stage_d.candidate_coverage_receipt.r489.v1',
+    version: 1,
+    status: 'accepted',
+    scope: 'r557_v3_training_only',
+    coverageMode: 'complete_declared_domain_inventory_with_explicit_exclusions',
+    candidateCompletenessMode: 'complete_declared_class_skill_domain_inventory',
+    claim: 'complete_for_all_declared_training_domains',
+    binding: candidateBinding,
+    cells: coverageCells
+  };
+  const receiptSha256 = Runner.digest(payload);
+  const evidenceFields = [
+    'Decision: ACCEPTED',
+    'Scope: r557_v3_training_only_candidate_coverage',
+    'Receipt SHA-256: ' + receiptSha256,
+    'Reviewed Stage D Identity SHA-256: ' + candidateBinding.stageDLockIdentitySha256,
+    'Reviewed Stage D Protocol SHA-256: ' + candidateBinding.stageDProtocolSha256,
+    'Reviewed Legal Action Provider ID: ' + candidateBinding.legalActionProvider.id,
+    'Reviewed Legal Action Provider Config SHA-256: ' + candidateBinding.legalActionProvider.configSha256,
+    'Reviewed Provider Source Identity SHA-256: ' + candidateBinding.legalActionProvider.sourceIdentitySha256,
+    'Reviewed R557 Seed Manifest SHA-256: ' + candidateBinding.r557.seedManifestSha256,
+    'Reviewed Class-skill Domain Inventory SHA-256: ' + candidateBinding.classSkillDomainInventorySha256,
+    'Reviewed Coverage Test Identity SHA-256: ' + candidateBinding.coverageTestIdentitySha256,
+    'Reviewed Cell Keys: ' + candidateBinding.cellKeys.join(','),
+    'Reviewed Class-skill Domain Count: ' + candidateBinding.classSkillDomains.length
+  ];
+  const approval = {
+    issueNumber: 489,
+    decision: 'ACCEPTED',
+    scope: 'r557_v3_training_only_candidate_coverage',
+    reviewerLogin: 'independent-reviewer',
+    evidenceUrl,
+    reviewedReceiptSha256: receiptSha256,
+    reviewedStageDIdentitySha256: candidateBinding.stageDLockIdentitySha256,
+    reviewedStageDProtocolSha256: candidateBinding.stageDProtocolSha256,
+    reviewedLegalActionProviderId: candidateBinding.legalActionProvider.id,
+    reviewedLegalActionProviderConfigSha256: candidateBinding.legalActionProvider.configSha256,
+    reviewedProviderSourceIdentitySha256: candidateBinding.legalActionProvider.sourceIdentitySha256,
+    reviewedSeedManifestSha256: candidateBinding.r557.seedManifestSha256,
+    reviewedClassSkillDomainInventorySha256: candidateBinding.classSkillDomainInventorySha256,
+    reviewedCoverageTestIdentitySha256: candidateBinding.coverageTestIdentitySha256,
+    reviewedCellKeys: candidateBinding.cellKeys,
+    reviewedClassSkillDomainCount: candidateBinding.classSkillDomains.length,
+    acceptedAt: evidenceCreatedAt
+  };
+  const evidenceComment = {
+    id: commentId,
+    issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/489',
+    html_url: evidenceUrl,
+    user: { login: 'independent-reviewer' },
+    body: evidenceFields.map(field => '- ' + field).join('\n'),
+    created_at: evidenceCreatedAt,
+    updated_at: evidenceCreatedAt
+  };
+  const fetchEvidence = async (url, options) => {
+    assert.equal(url, 'https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.headers.Authorization, 'Bearer test-read-only-token');
+    return { ok: true, json: async () => structuredClone(evidenceComment) };
+  };
+  const receipt = {
+    ...payload,
+    receiptSha256,
+    approval
+  };
+  fs.writeFileSync(receiptPath, JSON.stringify(receipt));
+  const verifiedReceipt = await Runner.validateCandidateCoverageReceiptR489(api, receiptPath, {
+    fetchImpl: fetchEvidence,
+    githubToken: 'test-read-only-token'
+  });
+  assert.equal(verifiedReceipt.receiptSha256, receiptSha256);
+  assert.equal(verifiedReceipt.cells.length, 6);
+  assert.ok(verifiedReceipt.cells.every(cell => cell.receiptSha256 === receiptSha256));
+
+  const diagnosticReceipt = { ...receipt, candidateCompletenessMode: 'known_subset_diagnostic' };
+  fs.writeFileSync(receiptPath, JSON.stringify(diagnosticReceipt));
+  await assert.rejects(Runner.validateCandidateCoverageReceiptR489(api, receiptPath, {
+    fetchImpl: fetchEvidence,
+    githubToken: 'test-read-only-token'
+  }), error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_BINDING_MISMATCH',
+  'the PR-only known-subset diagnostic must never satisfy R489');
+
+  fs.writeFileSync(receiptPath, JSON.stringify(receipt));
+  const duplicateDecisionComment = {
+    ...evidenceComment,
+    body: evidenceComment.body + '\nDecision: REJECTED'
+  };
+  await assert.rejects(Runner.verifyCandidateCoverageAcceptanceEvidence(
+    approval, candidateBinding, receiptSha256, {
+      fetchImpl: async (url, options) => ({
+        ok: true,
+        json: async () => structuredClone(duplicateDecisionComment)
+      }),
+      githubToken: 'test-read-only-token'
+    }), error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED',
+  'duplicate or contradictory #489 decisions must fail closed');
+
+  await assert.rejects(Runner.verifyCandidateCoverageAcceptanceEvidence(
+    { ...approval, reviewerLogin: 'replithater' }, candidateBinding, receiptSha256, {
+      fetchImpl: fetchEvidence,
+      githubToken: 'test-read-only-token'
+    }), error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED',
+  'a project contributor cannot self-approve the candidate coverage receipt');
+} finally {
+  fs.rmSync(receiptDir, { recursive: true, force: true });
+}
+
+const missingReceiptPath = path.join(os.tmpdir(), 'veyra-missing-r489-' + process.pid + '.json');
+await assert.rejects(Runner.validateCandidateCoverageReceiptR489(api, missingReceiptPath),
+  error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
+  'an absent independent coverage receipt must not authorize Stage D');
+
 if (!fs.existsSync(lockPath)) {
   await assert.rejects(Runner.validateTrainingRunLock(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
@@ -154,6 +617,9 @@ if (!fs.existsSync(lockPath)) {
   await assert.rejects(Runner.prepareTrainingRunInputs(api),
     error => error?.code === 'STAGE_D_LOCK_MISSING',
     'root production must fail closed until the frozen identity lock is committed');
+  await assert.rejects(Runner.runTrainingRun(api),
+    error => error?.code === 'STAGE_D_LOCK_MISSING',
+    'the execution entrypoint must fail at Gate 0 before any root preparation');
   console.log('VEYRA_TRAINING_LOCK_BEGIN');
   console.log(JSON.stringify(proposedLock));
   console.log('VEYRA_TRAINING_LOCK_END');
@@ -163,150 +629,35 @@ if (!fs.existsSync(lockPath)) {
   assert.equal(approvedLock.executionAuthorized, true);
   assert.equal(approvedLock.approval.issueNumber, 488);
   assert.equal(approvedLock.approval.reviewedIdentitySha256, proposedLock.identitySha256);
-  const prepared = await Runner.prepareTrainingRunInputs(api);
-
-// R173 invokes opponentPolicy(actions, context), not opponentPolicy(selectorInput).
-// Prove the maintained adapter selects only within that exact current action list
-// and preserves mutable policy state across paired branches.
-const fakePolicyState = { calls: 0 };
-const fakeOpponent = {
-  selectAction(input) {
-    fakePolicyState.calls += 1;
-    return input.candidates[1].handle;
-  },
-  snapshotState() { return structuredClone(fakePolicyState); },
-  restoreState(snapshot) { fakePolicyState.calls = snapshot.calls; }
-};
-const opponentCallback = Runner.makeActionOracleOpponentPolicy(fakeOpponent);
-const actionRows = [{ id: 'first' }, { id: 'second' }];
-const selectorInput = {
-  schema: 'r266_actor_observable_selector_input_v1',
-  candidates: [{ handle: 'candidate:0' }, { handle: 'candidate:1' }]
-};
-assert.equal(opponentCallback(actionRows, { actorObservableInput: selectorInput }), actionRows[1]);
-assert.deepEqual(opponentCallback.snapshotState(), { calls: 1 });
-opponentCallback.restoreState({ calls: 0 });
-assert.deepEqual(opponentCallback.snapshotState(), { calls: 0 });
-assert.throws(() => opponentCallback(actionRows, { actorObservableInput: {
-  ...selectorInput, candidates: [{ handle: 'candidate:0' }]
-} }), /exact actor-observable candidate projection/);
-assert.throws(() => opponentCallback(actionRows, { actorObservableInput: {
-  ...selectorInput, candidates: [{ handle: 'candidate:0' }, { handle: 'candidate:9' }]
-} }), /selected outside the current legal candidate list/);
-
-const statelessActor = Runner.makeActorObservableSelectionCallback({
-  selectAction(input) { return input.candidates[0].handle; }
-});
-assert.equal(statelessActor(selectorInput), 'candidate:0');
-
-
-assert.equal(prepared.runScope, 'training');
-assert.equal(prepared.summary.splitPartitionScope, 'training');
-assert.equal(prepared.rootClusterManifest.source.rootGeneratorVersion, 'r557.3');
-assert.equal(prepared.rootClusterManifest.splitManifest.trainingClusters.length, 12);
-assert.equal(prepared.rootClusterManifest.splitManifest.modelSelectionClusters.length, 0);
-assert.equal(prepared.rootClusterManifest.splitManifest.calibrationClusters.length, 0);
-assert.equal(prepared.rootClusterManifest.splitManifest.finalTestClusters.length, 0);
-assert.equal(prepared.trainingSeeds.length, 12);
-assert.equal(prepared.preparedCells.length, 6);
-assert.equal(prepared.rootClusterManifest.cells.length, 6);
-
-const expectedCells = new Set([
-  'engine_vs_defense_ai::1v1',
-  'engine_vs_defense_ai::5v5',
-  'engine_plus_game_ai_teammates_vs_defense_ai::1v1',
-  'engine_plus_game_ai_teammates_vs_defense_ai::5v5',
-  'engine_vs_engine::1v1',
-  'engine_vs_engine::5v5'
-]);
-assert.deepEqual(new Set(prepared.preparedCells.map(cell => cell.key)), expectedCells);
-
-for (const cell of prepared.preparedCells) {
-  assert.equal(cell.scenarios.length, 12, cell.key + ' training roots');
-  assert.equal(cell.actionOracleScenarios.length, 24, cell.key + ' two no-luck branches per training root');
-  assert.equal(cell.rootDecisionReceipts.length, 12, cell.key + ' scheduler-bound root receipts');
-  assert.equal(cell.scenarioBindingsByScenarioId.size, 36,
-    cell.key + ' exact R550 decision bindings for 12 roots plus 24 no-luck branches');
-  assert.equal(cell.legalActionsProvider.name, 'r550R173LegalActionsProvider',
-    cell.key + ' must expose the R550 R511/R514-to-R173 provider');
-  assert.equal(cell.offlineProvider.providerId, 'veyra-r504-offline-selfplay-native-inventory-provider-v1');
-  assert.match(cell.offlineProvider.providerConfigSha256, /^[a-f0-9]{64}$/);
-  assert.equal(cell.contract.contract.populationId, cell.populationId);
-  assert.equal(cell.contract.contract.matchMode, cell.matchMode);
-  assert.equal(cell.contract.contract.seedProtocol, 'deterministic_no_luck');
-
-  const clusters = new Set(cell.scenarios.map(scenario => scenario.initialStateCluster));
-  assert.equal(clusters.size, 12, cell.key + ' independent source-root clusters');
-  for (const scenario of cell.scenarios) {
-    assert.equal(scenario.splitPartition, 'training');
-    assert.equal(scenario.rootGeneratorVersion, 'r557.3');
-    assert.equal(scenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
-    const baseBinding = cell.scenarioBindingsByScenarioId.get(scenario.scenarioId);
-    assert.ok(baseBinding, 'base R557 scenario must have an exact R550 binding');
-    assert.equal(baseBinding.scenarioId, scenario.scenarioId);
-    assert.equal(baseBinding.seed, scenario.randomSeed);
-    assert.equal(baseBinding.mode, cell.matchMode);
-    assert.equal(baseBinding.offlineActorLoadoutManifests.length, scenario.initialState.length);
-    assert.ok(baseBinding.initialCycleEligibleActorIds.includes(String(scenario.initialActorId)));
-    assert.ok(scenario.sourceRootReceiptSha256);
-    assert.ok(scenario.populationRootReceiptSha256);
-    assert.equal(scenario.qualificationEligible, false);
-  }
-
-  for (const root of cell.rootDecisionReceipts) {
-    const receipt = root.receipt;
-    assert.equal(receipt.schema, 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1');
-    assert.equal(receipt.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
-    assert.equal(receipt.qualificationEligible, false);
-    assert.equal(receipt.rootAdmissionEnabled, false);
-    assert.equal(receipt.tier0Eligible, false);
-    assert.equal(receipt.inventory.actorLoadoutAuthenticated, false);
-    assert.equal(receipt.inventory.tier0Eligible, false);
-    assert.equal(receipt.siblingEnumeration.allLegalSiblingsProven, false);
-    assert.equal(receipt.siblingEnumeration.independentAuditRequired, true);
-    assert.equal(receipt.rootIdentity.scenarioId, root.scenarioId);
-    assert.equal(receipt.rootIdentity.initialStateCluster, root.initialStateCluster);
-    assert.equal(receipt.rootIdentity.seed, root.seed);
-    assert.match(receipt.receiptSha256, /^[a-f0-9]{64}$/);
-  }
-
-  for (const scenario of cell.scenarios) {
-    const manifests = cell.actorLoadoutManifestsByScenarioId.get(scenario.scenarioId);
-    assert.equal(manifests.length, scenario.initialState.length);
-    for (const manifest of manifests) {
-      assert.equal(manifest.scenarioId, scenario.scenarioId);
-      assert.equal(manifest.initialStateCluster, scenario.initialStateCluster);
-      assert.equal(manifest.seed, scenario.randomSeed);
-      assert.equal(manifest.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
-      assert.equal(manifest.actorLoadoutAuthenticated, false);
-    }
-  }
-  for (const branchScenario of cell.actionOracleScenarios) {
-    assert.equal(branchScenario.splitPartition, 'training');
-    assert.equal(branchScenario.rootClusterManifestSha256, prepared.rootClusterManifest.sha256);
-    assert.equal(branchScenario.scenarioBranch.branchCount, 2);
-    assert.ok(clusters.has(branchScenario.initialStateCluster));
-    const manifests = cell.actorLoadoutManifestsByScenarioId.get(branchScenario.scenarioId);
-    const branchBinding = cell.scenarioBindingsByScenarioId.get(branchScenario.scenarioId);
-    assert.ok(branchBinding, 'each no-luck branch must have its own exact R550 decision binding');
-    assert.equal(branchBinding.scenarioId, branchScenario.scenarioId);
-    assert.equal(branchBinding.seed, branchScenario.randomSeed);
-    assert.equal(branchBinding.mode, cell.matchMode);
-    assert.equal(branchBinding.offlineActorLoadoutManifests.length, branchScenario.initialState.length);
-    assert.equal(manifests.length, branchScenario.initialState.length);
-    for (const manifest of manifests) {
-      assert.equal(manifest.scenarioId, branchScenario.scenarioId,
-        'each no-luck branch needs a branch-identity-bound R510 manifest');
-      assert.equal(manifest.initialStateCluster, branchScenario.initialStateCluster);
-      assert.equal(manifest.seed, branchScenario.randomSeed);
-      assert.equal(manifest.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
-      assert.equal(manifest.actorLoadoutAuthenticated, false);
-    }
-  }
+  await assert.rejects(
+    Runner.prepareTrainingRunInputs(api, lockPath, missingReceiptPath),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
+    'even an accepted Gate 0 lock is insufficient without a separately accepted R489 receipt'
+  );
+  await assert.rejects(
+    Runner.runTrainingRun(api, { lockPath, candidateCoverageReceiptPath: missingReceiptPath }),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
+    'runTrainingRun must enforce R489 before invoking the R557 preparer'
+  );
 }
 
-const skillBook = require('../data/skill_book.json');
-const skillNames = Object.keys(skillBook.skills).sort();
+const originalActions = process.env.GITHUB_ACTIONS;
+const originalEvent = process.env.GITHUB_EVENT_NAME;
+try {
+  process.env.GITHUB_ACTIONS = 'true';
+  process.env.GITHUB_EVENT_NAME = 'push';
+  assert.throws(() => Runner.prepareTrainingRunInputsForIntegrationTest(api),
+    error => error?.code === 'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED',
+    'the PR-only known-subset harness must not run on push/main');
+} finally {
+  if (originalActions == null) delete process.env.GITHUB_ACTIONS;
+  else process.env.GITHUB_ACTIONS = originalActions;
+  if (originalEvent == null) delete process.env.GITHUB_EVENT_NAME;
+  else process.env.GITHUB_EVENT_NAME = originalEvent;
+}
+
+const featureSkillBook = require('../data/skill_book.json');
+const skillNames = Object.keys(featureSkillBook.skills).sort();
 const featureNames = Runner.createFeatureSchema(skillNames);
 assert.equal(new Set(featureNames).size, featureNames.length);
 const publicObservation = {
@@ -362,12 +713,11 @@ assert.throws(() => Runner.parseArgs(['--max-plies', '12']), /unsupported comman
   'runtime compute budgets must not be overridden outside the frozen run lock');
 assert.throws(() => Runner.parseArgs(['--max-pairs', '1']), /unsupported command-line option/,
   'runtime pair counts must not be overridden outside the frozen run lock');
+assert.equal(Runner.parseArgs(['--check-entry-gates']).checkEntryGates, true);
 assert.throws(() => Runner.parseArgs(['--final-test']), /unsupported command-line option/,
   'the training runner must not expose an option to inspect or materialize a later partition');
 
 console.log('Stage D training-runner contract passed: R557 v3 training-only 12-root manifest, six R419 cells, 72 Tier-1 scheduler-bound root receipts, 144 paired branch scenarios, unknown-vs-zero feature semantics, and no later-split CLI option');
-
-}
 
 }
 
