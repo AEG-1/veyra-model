@@ -1288,6 +1288,52 @@ function validateReviveRecipientStateProjection(projection, skill) {
   return structuredClone(projection);
 }
 
+function createReviveRecipientStateCoverageR489(projection) {
+  if (!projection || projection.completeness !== 'complete'
+      || !Array.isArray(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0) return null;
+  const rows = projection.recipients.map(recipient => ({
+    targetKey: recipient.targetKey,
+    hpSourceState: recipient.hpSourceState,
+    aliveSourceState: recipient.aliveSourceState,
+    maxHpSourceState: recipient.maxHpSourceState,
+    shieldSourceState: recipient.shieldSourceState,
+    descriptorBindingSha256: projection.descriptorBindingSha256,
+    responseIdentitySha256: projection.responseIdentitySha256,
+    turnIdentitySha256: projection.turnIdentitySha256,
+    actorIdentitySha256: projection.actorIdentitySha256,
+    actorSide: projection.actorSide,
+    actorSideSourcePath: 'turn.side',
+    targetSide: recipient.targetSide,
+    targetSideSourcePath: recipient.targetSideSourcePath,
+    sameSideAsActor: true
+  }));
+  rows.sort((left, right) => left.targetKey.localeCompare(right.targetKey));
+  const recipientSetSha256 = sha256Hex(rows);
+  return {
+    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
+    completeness: 'complete',
+    descriptorBindingSha256: projection.descriptorBindingSha256,
+    responseIdentitySha256: projection.responseIdentitySha256,
+    turnIdentitySha256: projection.turnIdentitySha256,
+    actorIdentitySha256: projection.actorIdentitySha256,
+    actorSide: projection.actorSide,
+    actorSideSourcePath: 'turn.side',
+    targetCount: rows.length,
+    recipientSetSha256,
+    targets: rows.map(row => ({ ...row, recipientBindingSha256: recipientSetSha256 }))
+  };
+}
+
+function reviveRecipientStateDiagnosticFields(projection) {
+  if (!projection) return {};
+  const coverage = createReviveRecipientStateCoverageR489(projection);
+  return {
+    reviveRecipientStateProjection: structuredClone(projection),
+    ...(coverage ? { reviveRecipientStateCoverage: coverage } : {})
+  };
+}
+
 function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
   if (!targetSet || typeof targetSet !== 'object' || Array.isArray(targetSet)
       || !Object.prototype.hasOwnProperty.call(targetSet, 'status')) return null;
@@ -1687,8 +1733,7 @@ function createNativeLegalActionProvider({
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
               requiredState: 'every non-vacant same-side combatant must have explicit boolean alive and finite nonnegative numeric hp with alive === (hp > 0)'
             },
-            ...(reviveRecipientStateProjection
-              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
+            ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
               availability: structuredClone(availabilityCallbackBinding),
               target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
@@ -1733,8 +1778,7 @@ function createNativeLegalActionProvider({
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
               requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; R244 current-viewer rows additionally require number_positive hp_max and number_zero/number_positive shield source states; offline/simulator rows without sourceFieldStates retain the numeric contract; a supplied reviveShieldAmount must also be finite and nonnegative'
             },
-            ...(reviveRecipientStateProjection
-              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
+            ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
               availability: structuredClone(availabilityCallbackBinding),
               target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
@@ -1766,8 +1810,7 @@ function createNativeLegalActionProvider({
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
               backendLegalityAuthenticated: false
             },
-            ...(unresolvedTargetSet.reviveRecipientStateProjection
-              ? { reviveRecipientStateProjection: structuredClone(unresolvedTargetSet.reviveRecipientStateProjection) } : {}),
+            ...reviveRecipientStateDiagnosticFields(unresolvedTargetSet.reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
               availability: structuredClone(availabilityCallbackBinding),
               target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
@@ -1867,8 +1910,7 @@ function createNativeLegalActionProvider({
             unresolvedTargetIds,
             shieldRejections,
             targetCoverage: structuredClone(targetCoverage),
-            ...(reviveRecipientStateProjection
-              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
+            ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             evidence: {
               targetSetEvidence: targetSet.evidence,
               policy: 'quarantine_revive_action_only_keep_other_independently_validated_actions',
@@ -2034,8 +2076,6 @@ function createNativeLegalActionProvider({
             availabilityGates: structuredClone(availability.gates),
             targets: spec.targetEvidence,
             targetCoverage: structuredClone(targetCoverage),
-            ...(reviveRecipientStateProjection
-              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             turnBonus: envelope.evidence.turnBonus,
             resourceTransition: envelope.evidence.resourceTransition,
             tokenTransition: envelope.evidence.tokenTransition,
@@ -2090,8 +2130,7 @@ function createNativeLegalActionProvider({
           targetCandidateCount: validatedSpecs.length,
           targetSetEvidence: targetSet.evidence,
           targetCoverage: structuredClone(targetCoverage),
-          ...(reviveRecipientStateProjection
-            ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
+          ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
           envelopeRejections,
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
             availability: structuredClone(availabilityCallbackBinding),
@@ -2117,8 +2156,7 @@ function createNativeLegalActionProvider({
         targetCandidateCount: validatedSpecs.length,
         targetSetEvidence: targetSet.evidence,
         targetCoverage: structuredClone(targetCoverage),
-        ...(reviveRecipientStateProjection
-          ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
+        ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
         envelopeRejections,
         ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
           availability: structuredClone(availabilityCallbackBinding),
