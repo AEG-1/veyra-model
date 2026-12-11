@@ -32,8 +32,12 @@ const DEFAULT_ENDPOINTS = Object.freeze({
 
 function requireRelativeEndpointResearch245(value, label) {
   const isString = typeof value === 'string';
+  const containsUnsafeCharacter = isString && Array.from(value).some(character => {
+    const code = character.charCodeAt(0);
+    return character === '\\\\' || code <= 0x20 || code === 0x7f;
+  });
   const unsafe = !isString || value.length === 0 || value.trim() !== value
-    || /[\\\\\\u0000-\\u0020\\u007f]/.test(value)
+    || containsUnsafeCharacter
     || value.startsWith('//')
     || /^[a-z][a-z0-9+.-]*:/i.test(value)
     || value.includes('?') || value.includes('#');
