@@ -1,6 +1,6 @@
-# Archived repository cleanup review — historical consumer-backed disposition
+# Repository cleanup review — archived snapshot and current-main follow-up
 
-> Historical snapshot only. This review is tied to the commit named below and is not the current inventory or a worker-start document. For current structure checks, run the repository's generated audit from the current checkout.
+> The original review below is a historical snapshot tied to its recorded commit. The dated current-main follow-up at the end reconciles the later Git tree without rewriting that baseline. Neither section is a worker-start document. For the current per-path consumer graph, run the generated audit from the exact checkout being reviewed.
 
 **Reviewed baseline:** protected `main` at `95f8657492e3989945c5849571dcc0f4ff609628` (typed same-match actor/target/skill-descriptor relation analysis), 318 tracked blobs in the Git tree (`bc72535bb135575ac8b93d6205600f82a89ac669`). This refreshes the 313-blob snapshot at `4169638fb57f7d41b3d1f1e7d3be5afd521598ec`, the 312-blob snapshot at `eea3fbcc5c4836837829bc7cbd7df6341d0f8e75`, the 310-blob snapshot at `b0af64e2ccee231c86e5ccaccfa1e08999c9efa1`, the 308-path snapshot at `fd526bba09dcf12cc4c6224e82d38c50a58a446c`, the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946`, and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
 
@@ -98,3 +98,64 @@ In particular, the R553 composition, the R244/R245 runtime adapters, R173 counte
 ## Static-audit limits
 
 The audit detects literal CommonJS/ESM imports, builder `__require` edges, repository path references, package scripts and workflow references. It does not prove the absence of dynamic imports, computed `require`/filesystem paths, reflection, shell-generated commands, third-party callers or undocumented operational consumers. Nor does a build-reachability edge authenticate gameplay/server authority. Any future move/removal requires a refreshed inventory, complete inbound-reference migration, exact module-registry/build update and behavior-preserving tests in one coherent change.
+
+ 
+## Current-main follow-up — 2026-12-11
+
+**Snapshot:** protected `main` commit `639f5d6c353278c1a31e227467c26855f18df53d`, Git tree `5360154b1d7ffdab17ace78d8c21b9ff17eaa3a4`; 327 tracked blob paths.
+
+### Reconciliation to the archived 318-path baseline
+
+Compared with `95f8657492e3989945c5849571dcc0f4ff609628` (318 blobs), current main has ten added paths and one removed path (net +9):
+
+- `.github/SECURITY.md` (moved from root `SECURITY.md`).
+- `.github/workflows/analyze-pinned-solo-resource-pairs.yml`.
+- `docs/PLAN07_STAGE_D_MODEL_SELECTION_R494_PREREGISTRATION_DRAFT.md`.
+- `docs/evidence/current-client/r489-evidence-to-contract-gap-map-2026-12-11.md`.
+- `scripts/audit_plan07_model_selection_readiness_r494.js`.
+- `scripts/historical_pvp_corpus/analyze_pinned_solo_resource_pairs.py`.
+- `tests/plan07-model-selection-readiness-r494.cjs`.
+- `tests/strategic-observable-hypothesis-scenario-r267.cjs`.
+- `tests/test_historical_pvp_solo_resource_pairs.py`.
+- `tests/userscript-page-context-boundary-smoke.cjs`.
+
+The removed root `SECURITY.md` and its current destination `.github/SECURITY.md` have the same Git blob ID (`f7960f00ae9103b0e911b012b32f9647ee94f73e`): a verbatim path relocation, not a policy-content change.
+
+### Current tree counts
+
+| Path area | Tracked paths |
+|---|---:|
+| `.github/` | 14 |
+| `build/` | 8 |
+| `data/` | 12 |
+| `docs/` | 53 |
+| `history/` | 3 |
+| `qualification/` | 2 |
+| `research/` | 4 |
+| `runtime/` | 7 |
+| `scripts/` | 42 |
+| `src/` | 44 |
+| `tests/` | 109 |
+| `training/` | 15 |
+| `ui/` | 4 |
+| `work/` | 2 |
+| Root files | 8 |
+| **Total** | **327** |
+
+The maintained audit's source-path scope contains 239 tracked paths; the module registry currently contains 79 entries. These are different denominators: source scope includes tests, tools, data and other non-bundle paths.
+
+### Duplicate and consolidation disposition
+
+Git-tree blob-ID comparison found zero exact duplicate blobs across the 239 source-path entries. The only basename collision is `README.md` in `qualification/`, `training/`, `training/models/r455/` and `ui/`; these are documentation in separate domains, not competing executable authorities. No source/data/test move, merge or deletion is justified by this current tree review.
+
+This structural comparison does not replace the per-path consumer graph. On the exact checkout, regenerate the inventory and its Markdown view, then run the registered contract:
+
+```sh
+npm run audit:structure:json > /tmp/veyra-repository-consumer-audit.json
+npm run audit:structure > /tmp/veyra-repository-consumer-audit.md
+npm run test:repository-build-integrity
+```
+
+The maintained audit classifies every tracked path and records imports, detected external imports, path/package/workflow consumers, registry membership, build target reachability and unresolved static references. Static analysis cannot rule out computed imports, reflection, shell-generated paths or out-of-repository consumers. A zero-consumer row remains a review candidate, not a deletion decision.
+
+**Disposition:** the tree baseline is reconciled through `639f5d6…`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
