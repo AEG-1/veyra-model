@@ -410,6 +410,44 @@ async function main() {
     /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
 
+  // Source capture records me.skills[].id as a string. Missing or malformed
+  // identities must fail before R244 can report a complete runtime inventory;
+  // do not synthesize the string "0" as a placeholder skill identity.
+  for (const [label, mutateId] of [
+    ['missing', descriptor => { delete descriptor.id; }],
+    ['null', descriptor => { descriptor.id = null; }],
+    ['empty', descriptor => { descriptor.id = ''; }],
+    ['whitespace-only', descriptor => { descriptor.id = '  '; }],
+    ['number', descriptor => { descriptor.id = 17; }],
+    ['boolean', descriptor => { descriptor.id = true; }],
+    ['object', descriptor => { descriptor.id = { value: 'live-skill-0' }; }]
+  ]) {
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    mutateId(malformedDescriptor);
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    }), 'GAME_CLIENT_SKILL_ID_INVALID');
+
+    identityError(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), 'GAME_CLIENT_SKILL_ID_INVALID');
+
+    assert.equal(typeof label, 'string');
+  }
+
   // The historical raw inventory contains a numeric roster-object .slot leaf
   // separately from the parent players_by_num map key. R244 deliberately uses
   // the map key for native position/actor binding; neither a conflicting value
