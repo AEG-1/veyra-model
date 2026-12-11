@@ -148,6 +148,8 @@ async function main() {
   assert.equal(host.getStatus().productionSubmissionEnabled,false);
   assert.equal(host.startShadow({pageUserId:'u-1',myBattleSide:'ally'}),true,
     'explicit Start shadow starts the observation loop');
+  assert.equal(host.getStatus().killSwitchEngaged, true,
+    'the canonical R245 transport switch starts engaged');
   assert.equal(contextCalls,1,'start context is read exactly at explicit user start');
   assert.deepEqual(receivedStartOptions,{pageUserId:'u-1',myBattleSide:'ally'});
   await new Promise(resolve=>setTimeout(resolve,0));
@@ -174,6 +176,8 @@ async function main() {
   assert.equal(host.getStatus().activationAuthorized,false);
   assert.equal(host.stop(),true);
   assert.equal(host.getStatus().shadowRunning,false);
+  assert.equal(host.getStatus().killSwitchEngaged,true,
+    'explicit Stop preserves the transport-level kill switch in its engaged state');
   assert.equal(runtimeRequests.length,1,'stop prevents further polling');
 
   // R423 providers and deterministic forecasting use fixed symbolic error
