@@ -1712,6 +1712,20 @@ function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) 
   return prepareTrainingRunInputsInternal(api, null, { allowKnownSubsetDiagnostic: true });
 }
 
+
+/**
+ * PR-only execution helper for the bounded one-cell integration diagnostic.
+ * Production self-play and fits must enter through runTrainingRun(), which
+ * validates both independent approvals before R557 root preparation.
+ */
+function runPreparedCellForIntegrationTest(api, cell, options) {
+  if (process.env.GITHUB_ACTIONS !== 'true'
+      || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+    fail('test-only cell execution is restricted to pull-request CI',
+      'STAGE_D_TEST_ONLY_CELL_EXECUTION_NOT_AUTHORIZED');
+  }
+  return runPreparedCell(api, cell, options);
+}
 function runPreparedCell(api, cell, options) {
   const Stack = trainingModules();
   const Learning = Stack.Learning;
@@ -2172,6 +2186,7 @@ module.exports = Object.freeze({
   digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
+  runPreparedCellForIntegrationTest,
   runTrainingRun,
   parseArgs
 });

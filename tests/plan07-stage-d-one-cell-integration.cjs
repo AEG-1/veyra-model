@@ -188,7 +188,7 @@ assert.ok(supportedScenarioIds.size > 0,
 
 const skillNames = Object.keys(skillBook.skills).sort();
 const actionFeatureNames = Runner.createFeatureSchema(skillNames);
-const result = Runner.runPreparedCell(api, testCell, {
+const result = Runner.runPreparedCellForIntegrationTest(api, testCell, {
   maxPlies: 160,
   actionFeatureNames,
   skillNames
