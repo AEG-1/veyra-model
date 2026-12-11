@@ -15,8 +15,10 @@ const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not be exported as an alternate production entrypoint around Gate 0 and #489 validation');
-assert.equal(typeof Runner.runPreparedCellForIntegrationTest, 'function',
-  'only the PR-bounded diagnostic wrapper may expose the internal cell runner');
+assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
+  'the test-only cell runner must not be a module export');
+assert.equal(Runner.runTrainingRun instanceof Function, true,
+  'the production execution entry remains the validated runTrainingRun path');
 const rootManifest = require('../data/plan07_simulator_root_seed_manifest_r557_v3.json');
 const lockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 const proposedLock = Runner.createTrainingRunLock(api);

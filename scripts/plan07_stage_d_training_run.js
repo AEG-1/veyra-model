@@ -1709,22 +1709,67 @@ function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) 
     fail('test-only R557 root preparation is restricted to pull-request CI',
       'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
   }
-  return prepareTrainingRunInputsInternal(api, null, { allowKnownSubsetDiagnostic: true });
-}
-
-
-/**
- * PR-only execution helper for the bounded one-cell integration diagnostic.
- * Production self-play and fits must enter through runTrainingRun(), which
- * validates both independent approvals before R557 root preparation.
- */
-function runPreparedCellForIntegrationTest(api, cell, options) {
-  if (process.env.GITHUB_ACTIONS !== 'true'
-      || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
-    fail('test-only cell execution is restricted to pull-request CI',
-      'STAGE_D_TEST_ONLY_CELL_EXECUTION_NOT_AUTHORIZED');
-  }
-  return runPreparedCell(api, cell, options);
+  const prepared = prepareTrainingRunInputsInternal(api, null, { allowKnownSubsetDiagnostic: true });
+  const preparedCells = new WeakSet(prepared.preparedCells);
+  const executedCells = new WeakSet();
+  Object.defineProperty(prepared, 'runCellForIntegrationTest', {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: cell => {
+      if (process.env.GITHUB_ACTIONS !== 'true'
+          || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+        fail('test-only cell execution is restricted to pull-request CI',
+          'STAGE_D_TEST_ONLY_CELL_EXECUTION_NOT_AUTHORIZED');
+      }
+      if (!cell || typeof cell !== 'object' || !preparedCells.has(cell)) {
+        fail('test-only execution accepts only a cell from this exact prepared integration object',
+          'STAGE_D_TEST_ONLY_CELL_NOT_FROM_PREPARATION');
+      }
+      if (executedCells.has(cell)) {
+        fail('the bounded one-cell integration diagnostic may execute a prepared cell only once',
+          'STAGE_D_TEST_ONLY_CELL_ALREADY_EXECUTED');
+      }
+      if (cell.key !== 'engine_vs_defense_ai::5v5'
+          || !Array.isArray(cell.scenarios) || cell.scenarios.length !== 12) {
+        fail('test-only execution is limited to the fixed engine_vs_defense_ai 5v5 training cell',
+          'STAGE_D_TEST_ONLY_CELL_SCOPE_INVALID');
+      }
+      const selectedRoots = cell.scenarios.slice(0, 11);
+      if (selectedRoots.length !== 11
+          || selectedRoots.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
+            || scenario.rootClusterManifestSha256 !== prepared.rootClusterManifest.sha256)) {
+        fail('test-only execution roots are not the fixed eleven training roots bound to the R557 manifest',
+          'STAGE_D_TEST_ONLY_ROOT_SCOPE_INVALID');
+      }
+      const selectedClusters = new Set(selectedRoots.map(scenario => scenario.initialStateCluster));
+      if (selectedClusters.size !== 11) {
+        fail('test-only execution requires eleven distinct training root clusters',
+          'STAGE_D_TEST_ONLY_ROOT_SCOPE_INVALID');
+      }
+      const testCell = {
+        ...cell,
+        scenarios: selectedRoots,
+        rootDecisionReceipts: cell.rootDecisionReceipts.filter(row =>
+          selectedClusters.has(row.initialStateCluster)),
+        actionOracleScenarios: cell.actionOracleScenarios.filter(scenario =>
+          selectedClusters.has(scenario.initialStateCluster))
+      };
+      if (testCell.rootDecisionReceipts.length !== 11
+          || testCell.actionOracleScenarios.length !== 22) {
+        fail('test-only execution receipts do not reconcile to the fixed eleven-root subset',
+          'STAGE_D_TEST_ONLY_ROOT_SCOPE_INVALID');
+      }
+      const skillNames = Object.keys(require(path.join(ROOT, 'data', 'skill_book.json')).skills).sort();
+      executedCells.add(cell);
+      return runPreparedCell(api, testCell, {
+        maxPlies: 160,
+        actionFeatureNames: createFeatureSchema(skillNames),
+        skillNames
+      });
+    }
+  });
+  return prepared;
 }
 function runPreparedCell(api, cell, options) {
   const Stack = trainingModules();
@@ -2186,7 +2231,6 @@ module.exports = Object.freeze({
   digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
-  runPreparedCellForIntegrationTest,
   runTrainingRun,
   parseArgs
 });
