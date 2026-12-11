@@ -1,23 +1,11 @@
 # Contributing to VEYRA
 
-Start with [AGENTS.md](AGENTS.md) for the team's working arrangement and [PLAN.md](PLAN.md) for product scope, priorities, evidence and safety. Use [docs/REPOSITORY_LAYOUT.md](docs/REPOSITORY_LAYOUT.md) for the current domain/folder responsibilities and naming conventions; use the generated consumer audit before moving or removing paths. [Issue #492](https://github.com/AEG-1/veyra-model/issues/492) is the only shared dispatch queue. Keep technical detail in the relevant issue or PR.
+This is the human-facing GitHub contributor entry point. The detailed shared engineering and evidence workflow is maintained once in [AGENTS.md](AGENTS.md); product scope and acceptance are governed by [PLAN.md](PLAN.md).
 
-## Engineering
+Before starting, read [the operating instructions](AGENTS.md), check the single live dispatch queue [#492](https://github.com/AEG-1/veyra-model/issues/492), and use [the repository layout and consumer audit](docs/REPOSITORY_LAYOUT.md) before moving or removing paths.
 
-- Inspect the current implementation, consumers and relevant open PRs before changing behavior. Extend the existing source of truth; do not add duplicate providers or registries without a demonstrated need.
-- Add focused tests for changed behavior, including negative and boundary cases. Validate the exact pushed head; a skipped job is not a pass. Data-analysis deliverables require an actual pinned-artifact result, not only synthetic tests.
-- For research/data work, provide a reproducible script or query, source/artifact identity, useful denominators and sanitized outputs. Preserve unknowns instead of guessing.
-- Generate build outputs through the project's generator. Do not hand-edit generated files or rerun expensive jobs for unchanged inputs.
-- Make related changes together and push one coherent deliverable to its canonical feature branch when permissions allow; never push directly to protected `main`.
-- The current main ruleset requires a PR and two status checks but zero approving reviews. Do not create an approval gate for every feature-branch commit; request meaningful review at the coherent deliverable boundary. Re-check the live ruleset if GitHub reports a real rejection or policy change.
-- A ticket is complete only against its scoped Plan requirements and concrete evidence. After it is accepted, continue to the next unfulfilled, unowned requirement; do not stop at the initial role ticket.
+**Evidence rule:** missing fields are not zero/false and do not stop offline research. Preserve source observations, create explicit alternative hypotheses from observed behavior/context, run each as a separate simulation, and report uncertainty. This research path never supplies live action permission: account/turn/target/legality/permission/write/reconciliation/release checks remain mandatory.
 
-## Evidence and safety
+For code changes, extend the existing authoritative module, add focused tests, use the maintained build generator, and validate the exact PR head. A skipped check is not a pass. For historical-data analysis, cite the pinned input, full denominators and sanitized outputs; synthetic fixtures alone do not complete a data claim.
 
-- Separate current controlled-actor state, server outcomes, spectator observations, historical data, Engine reconstructions and synthetic fixtures.
-- Do not treat historical frequency as legality or probability, or human choices as optimal-action labels.
-- Preserve absent, null, empty, zero, false, stale and malformed as different states. Unknown timestamps, cursors, permissions and mechanic semantics remain unknown until evidenced.
-- Never expose credentials, cookies, authorization/CSRF material, raw private-state values or unnecessary player/account identifiers.
-- Preserve own-account, own-turn, server-permission, idempotency, kill-switch and rollback boundaries. Do not submit live actions or activate production outside the explicit Plan/release authorization.
-
-A PR should state its outcome, canonical work thread, important changes, exact validation and remaining limitations.
+Keep changes coherent in one canonical issue/PR. Do not push directly to protected `main`. A PR should state its outcome, work thread, implementation, exact checks and remaining limitations.

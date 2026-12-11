@@ -26,6 +26,21 @@ The accepted receipt does **not** establish action POST payloads/headers, CSRF h
 
 Automated Actions work uses separate jobs, parallelism and selective retries where useful. Prefer short jobs when a correct natural split is efficient; a longer run is fine when partitioning adds overhead or risks breaking joins. A running job never pauses independent agent work. Reuse successful artifacts and rerun only work affected by changed code or data. No credentialed current-client capture workflow is active.
 
+## Repository root entry points
+
+The root files are intentionally separate because tools and contributors consume them differently:
+
+| File | Purpose |
+|---|---|
+| `AGENTS.md` | Shared operating, evidence-analysis and hypothesis-simulation instructions. |
+| `CONTRIBUTING.md` | GitHub's short human contributor entry point; links to the shared rules. |
+| `SECURITY.md` | GitHub's standard security-reporting policy location. |
+| `PLAN.md` | Governing product outcomes, evidence rules and acceptance criteria. |
+| `package.json` | npm scripts and dependency manifest. |
+| `package-lock.json` | Exact generated dependency graph for reproducible `npm ci` installs. It must remain a separate lockfile. |
+
+These are not duplicate files. The repeated engineering/evidence wording now has one canonical home in `AGENTS.md`; the other root entry points stay short and distinct.
+
 ## Product and runtime boundaries
 
 Character actions are limited to the authenticated account's own fresh turn. Team-wide controls require both team-leader identity and the server permission flag. Historical spectator observations do not reveal participant-private inventories or prove current rules. The browser shadow controller is read-only research scaffolding; its same-origin state transport permits GET only and does not make production action submissions. Live action submission and production activation remain locked until the full Plan 07 acceptance criteria and explicit owner authorization are satisfied.
