@@ -35,7 +35,7 @@ const clearIntervalImpl = handle => {
   assert.equal(handle, refreshHandle);
   clearIntervalCalls++;
 };
-let status = { status:'locked', productionSubmissionEnabled:false, activationAuthorized:false, shadowAvailable:true };
+let status = { status:'locked', productionSubmissionEnabled:false, activationAuthorized:false, killSwitchEngaged:true, shadowAvailable:true };
 const client = {
   getStatus:()=>{ statusReads++; return status; },
   getCompactPolicyInfo:()=>({id:'R455'}),
@@ -106,7 +106,7 @@ buttons.Stop.click();
 assert.equal(calls.stop,1,'Stop remains operable while production is locked');
 
 status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRunning:true,
-  productionSubmissionEnabled:false,activationAuthorized:false,requestSent:false,
+  productionSubmissionEnabled:false,activationAuthorized:false,killSwitchEngaged:true,requestSent:false,
   localStateReadAgeMs:175,
   stateReadAgeBasis:'local_elapsed_since_successfully_decoded_state_response',
   stateReadReconnectAttempts:3,
@@ -130,6 +130,8 @@ assert.equal(host.children[3].textContent.includes('"status": "shadow_running"')
   'the scheduled refresh updates the displayed shadow state');
 assert.equal(host.children[3].textContent.includes('"localStateReadAgeMs": 175'),true,
   'the panel exposes local state-read age');
+assert.equal(host.children[3].textContent.includes('"killSwitchEngaged": true'),true,
+  'the panel exposes the transport kill-switch state');
 assert.equal(host.children[3].textContent.includes('"stateReadReconnectAttempts": 3'),true,
   'the panel exposes the bounded consecutive state-read failure count');
 assert.equal(host.children[3].textContent.includes('"stateReadNextRetryDelayMs": 30000'),true,
@@ -183,6 +185,7 @@ const recoveryClient = {
       shadowRunning: true,
       productionSubmissionEnabled: false,
       activationAuthorized: false,
+      killSwitchEngaged: true,
       requestSent: false
     };
   },
