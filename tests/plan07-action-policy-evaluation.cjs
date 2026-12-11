@@ -1549,6 +1549,8 @@ try {
   const candidateWprScenarios = Array.from({ length: 10 }, (_, index) => ({
     scenarioId: 'stage1-candidate-root-' + index,
     initialStateCluster: 'stage1-candidate-root-root-' + index,
+    initialState: [{ id: 'stage1-candidate-actor-' + index, side: 'ally', hp: 1 }],
+    randomSeed: 61000 + index,
     splitPartition: 'training',
     syntheticOnly: true
   }));
@@ -1605,8 +1607,8 @@ try {
 
   const candidateWprCandidateRows = makeWprRollouts(
     'stage1-candidate-root',
-    [...Array(10).fill('ally'), ...Array(10).fill('enemy')],
-    2,
+    [...Array(14).fill('ally'), ...Array(13).fill('enemy')],
+    3,
     syntheticWprFeatureProviderIdentity,
     {
       policyId: candidateWprCandidatePolicy.id,
@@ -1617,8 +1619,8 @@ try {
   );
   const candidateWprBaselineRows = makeWprRollouts(
     'stage1-candidate-root',
-    [...Array(10).fill('enemy'), ...Array(10).fill('ally')],
-    2,
+    [...Array(14).fill('enemy'), ...Array(13).fill('ally')],
+    3,
     syntheticWprFeatureProviderIdentity,
     {
       policyId: candidateWprBaselinePolicy.id,
@@ -1643,10 +1645,52 @@ try {
     });
     assert.equal(selectedHandle, 'first',
       'the simulator tournament receives the R274 action-value-derived candidate selector');
+    const completedScenarios = options.scenarios.slice(0, 9);
+    const pairs = completedScenarios.map(scenario => {
+      const initialStateSha256 = Learning.digest(scenario.initialState);
+      return {
+        pair: {
+          complete: true,
+          terminal: true,
+          pairId: Learning.digest({ scenarioId: scenario.scenarioId, candidate: candidateWprCandidateKey }),
+          initialStateSha256,
+          seed: scenario.randomSeed
+        },
+        results: [
+          {
+            complete: true, terminal: true, winner: 'A',
+            initialStateSha256, terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'A' })
+          },
+          {
+            complete: true, terminal: true, winner: 'B',
+            initialStateSha256, terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'B' })
+          }
+        ],
+        games: [
+          {
+            complete: true, terminal: true, winnerSide: 'ally',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 1 }),
+            simulatorVersion: runtimeSimulatorVersion
+          },
+          {
+            complete: true, terminal: true, winnerSide: 'enemy',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 2 }),
+            simulatorVersion: runtimeSimulatorVersion
+          }
+        ]
+      };
+    });
+    const blockedScenario = options.scenarios[9];
     return {
       metadata: { schema: 'synthetic_r274_candidate_wpr_tournament.v1' },
-      pairs: options.scenarios.map(scenario => ({ scenarioId: scenario.scenarioId })),
-      blockedMatches: [],
+      pairs,
+      blockedMatches: [{
+        scenarioId: blockedScenario.scenarioId,
+        initialStateCluster: blockedScenario.initialStateCluster,
+        code: 'SYNTHETIC_CANDIDATE_PAIR_BLOCKED'
+      }],
       rolloutsByPolicy: {
         [candidateWprCandidateKey]: candidateWprCandidateRows,
         [candidateWprBaselineKey]: candidateWprBaselineRows
@@ -1686,10 +1730,24 @@ try {
     [candidateWprCandidateKey],
     'the final Research274 artifact stores only the candidate-keyed WPR model; baseline WPR is never substituted');
   assert.equal(candidateWprResult.tournament.scheduledPairCount, 10);
+  assert.equal(candidateWprResult.tournament.completedPairCount, 9);
+  assert.equal(candidateWprResult.tournament.blockedPairCount, 1);
+  assert.equal(candidateWprResult.tournament.completedMatchCount, 18);
+  assert.equal(candidateWprResult.tournament.blockedMatchAttemptCeiling, 2);
+  assert.equal(candidateWprResult.tournament.maximumObservedMatchAttempts, 20);
   assert.equal(candidateWprResult.tournament.matchCountCeiling, 20);
-  assert.equal(candidateWprResult.tournament.candidateRolloutCount, 20);
-  assert.equal(candidateWprResult.tournament.baselineRolloutCount, 20);
-  assert.equal(candidateWprResult.tournament.candidateTrainingRootCount, 10);
+  assert.equal(candidateWprResult.tournament.completedPairs.length, 9);
+  assert.equal(candidateWprResult.tournament.completedPairs[0].scenarioId,
+    'stage1-candidate-root-0');
+  assert.equal(candidateWprResult.tournament.completedPairs[0].games.length, 2);
+  assert.equal(candidateWprResult.tournament.blockedPairAttempts[0].scenarioId,
+    'stage1-candidate-root-9');
+  assert.equal(candidateWprResult.tournament.blockedPairAttempts[0].code,
+    'SYNTHETIC_CANDIDATE_PAIR_BLOCKED');
+  assert.equal(candidateWprResult.tournament.candidateRolloutCount, 27);
+  assert.equal(candidateWprResult.tournament.baselineRolloutCount, 27);
+  assert.equal(candidateWprResult.tournament.candidateTrainingRootCount, 9);
+  assert.equal(candidateWprResult.tournament.candidateDecisiveTrainingRootCount, 9);
   assert.deepEqual(candidateWprResult.budget, {
     schema: 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1',
     maxPairs: 10,
