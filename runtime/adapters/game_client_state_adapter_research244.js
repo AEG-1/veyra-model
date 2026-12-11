@@ -104,13 +104,38 @@ function asClientNumber(value, fallback, path, integer = false) {
   return { value: parsed, fallbackApplied: usedFallback };
 }
 
-function captureGameClientCostFieldEvidenceResearch244(source, field) {
+function readOwnSkillDataFieldResearch244(source, field, index) {
+  const fieldPath = `me.skills[${index}].${field}`;
+  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  if (!descriptor) {
+    if (field in source) {
+      fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+        `${fieldPath} must not be inherited from the skill descriptor prototype`, {
+          path: fieldPath, present: false, valueType: 'inherited'
+        });
+    }
+    return { present: false, value: undefined, rawType: 'absent' };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+      `${fieldPath} must be an own data property`, {
+        path: fieldPath, present: true, valueType: 'accessor'
+      });
+  }
+  const value = descriptor.value;
+  return {
+    present: true,
+    value,
+    rawType: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value
+  };
+}
+
+function captureGameClientCostFieldEvidenceResearch244(source, field, index = 0, fieldRead = null) {
   objectAt(source, 'skill descriptor');
-  const present = Object.prototype.hasOwnProperty.call(source, field);
-  const rawValue = present ? source[field] : undefined;
-  const rawType = !present ? 'absent'
-    : rawValue === null ? 'null'
-      : Array.isArray(rawValue) ? 'array' : typeof rawValue;
+  const observed = fieldRead || readOwnSkillDataFieldResearch244(source, field, index);
+  const present = observed.present;
+  const rawValue = observed.value;
+  const rawType = observed.rawType;
   const fallbackApplied = rawValue == null || rawValue === '' || rawValue === false;
   const fallbackReason = !fallbackApplied ? null
     : !present ? 'absent'
@@ -118,12 +143,7 @@ function captureGameClientCostFieldEvidenceResearch244(source, field) {
         : rawValue === undefined ? 'undefined'
           : rawValue === '' ? 'empty_string' : 'false_boolean';
   return {
-    field,
-    present,
-    rawType,
-    rawValue,
-    fallbackApplied,
-    fallbackReason,
+    field, present, rawType, rawValue, fallbackApplied, fallbackReason,
     fallbackValue: fallbackApplied ? 0 : null,
     fallbackPolicy: 'modeled_client_zero_default_not_live_verified'
   };
