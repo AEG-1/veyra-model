@@ -701,6 +701,18 @@ fs.writeFileSync(dualGateLockPath, JSON.stringify(syntheticApprovedLock));
 const originalGlobalFetch = globalThis.fetch;
 const originalGithubToken = process.env.GITHUB_TOKEN;
 let gate0ApprovalCommentReads = 0;
+let rootProviderInitializations = 0;
+const rootGuardApi = new Proxy(api, {
+  get(target, property, receiver) {
+    const value = Reflect.get(target, property, receiver);
+    if (property !== 'createVeyraOfflineSelfPlayNativeLegalActionProviderR501'
+        || typeof value !== 'function') return value;
+    return (...args) => {
+      rootProviderInitializations += 1;
+      return Reflect.apply(value, target, args);
+    };
+  }
+});
 const fetchGate0Approval = makeEvidenceFetch(validEvidenceComment);
 globalThis.fetch = async (url, options) => {
   gate0ApprovalCommentReads += 1;
@@ -708,22 +720,28 @@ globalThis.fetch = async (url, options) => {
 };
 process.env.GITHUB_TOKEN = 'test-read-only-token';
 try {
-  const verifiedSyntheticLock = await Runner.validateTrainingRunLock(api, dualGateLockPath);
+  const verifiedSyntheticLock = await Runner.validateTrainingRunLock(rootGuardApi, dualGateLockPath);
   assert.equal(verifiedSyntheticLock.status, 'frozen');
   assert.equal(verifiedSyntheticLock.executionAuthorized, true);
   assert.equal(gate0ApprovalCommentReads, 1,
     'the synthetic frozen lock must verify its exact independent #488 approval comment');
+  const lockValidationProviderCount = rootProviderInitializations;
+  assert.equal(lockValidationProviderCount, 1,
+    'the approved-lock identity check constructs exactly one provider for its frozen identity');
 
   await assert.rejects(
-    Runner.prepareTrainingRunInputs(api, dualGateLockPath, missingReceiptPath),
+    Runner.prepareTrainingRunInputs(rootGuardApi, dualGateLockPath, missingReceiptPath),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
     'an independently approved #488 lock alone must not reach production root preparation without #489'
   );
   assert.equal(gate0ApprovalCommentReads, 2,
     'prepareTrainingRunInputs must verify Gate 0 before failing at the separate #489 receipt gate');
+  assert.equal(rootProviderInitializations, lockValidationProviderCount + 1,
+    'prepareTrainingRunInputs may reconstruct the lock identity but must not initialize any cell providers or build R557 roots before #489 passes');
 
+  const providerCountBeforeDirectRun = rootProviderInitializations;
   await assert.rejects(
-    Runner.runTrainingRun(api, {
+    Runner.runTrainingRun(rootGuardApi, {
       lockPath: dualGateLockPath,
       candidateCoverageReceiptPath: missingReceiptPath
     }),
@@ -732,6 +750,8 @@ try {
   );
   assert.equal(gate0ApprovalCommentReads, 3,
     'runTrainingRun must also verify Gate 0 before failing at the separate #489 receipt gate');
+  assert.equal(rootProviderInitializations, providerCountBeforeDirectRun + 1,
+    'runTrainingRun must not invoke the internal R557 root preparer or initialize per-cell providers before #489 passes');
 } finally {
   globalThis.fetch = originalGlobalFetch;
   if (originalGithubToken == null) delete process.env.GITHUB_TOKEN;
