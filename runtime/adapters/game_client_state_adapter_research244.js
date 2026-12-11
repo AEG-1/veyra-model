@@ -307,14 +307,21 @@ function normalizeSkill(skill, index) {
     }
     targetType = rawTarget;
   }
-  const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
-  const resourceCost = asClientNumber(skill.resource_cost, 0, `me.skills[${index}].resource_cost`);
+  // Cost and optional resource/readiness metadata are source observations.
+  // Use only own data properties so inherited prototype values cannot affect
+  // the effective cost while the evidence ledger reports the field absent.
+  const tokenCostField = readOwnSkillDataFieldResearch244(skill, 'cost', index);
+  const resourceCostField = readOwnSkillDataFieldResearch244(skill, 'resource_cost', index);
+  const requiresFullResourceField = readOwnSkillDataFieldResearch244(skill, 'requires_full_resource', index);
+  const advancedSkillIdField = readOwnSkillDataFieldResearch244(skill, 'advanced_skill_id', index);
+  const tokenCost = asClientNumber(tokenCostField.value, 0, `me.skills[${index}].cost`, true);
+  const resourceCost = asClientNumber(resourceCostField.value, 0, `me.skills[${index}].resource_cost`);
   const costEvidence = {
-    tokenCost: captureGameClientCostFieldEvidenceResearch244(skill, 'cost'),
-    resourceCost: captureGameClientCostFieldEvidenceResearch244(skill, 'resource_cost')
+    tokenCost: captureGameClientCostFieldEvidenceResearch244(skill, 'cost', index, tokenCostField),
+    resourceCost: captureGameClientCostFieldEvidenceResearch244(skill, 'resource_cost', index, resourceCostField)
   };
-  const requiresFullResource = Number(skill.requires_full_resource || 0) > 0;
-  const advancedSkillId = Number(skill.advanced_skill_id || 0);
+  const requiresFullResource = Number(requiresFullResourceField.value || 0) > 0;
+  const advancedSkillId = Number(advancedSkillIdField.value || 0);
   const advanced = id.startsWith('adv:') || advancedSkillId > 0;
   const panel = targetType === 'enemy' || targetType === 'self' ? 'skillsGrid'
     : targetType === 'ally_alive' ? 'healGrid'
@@ -342,10 +349,10 @@ function normalizeSkill(skill, index) {
       id: Object.prototype.hasOwnProperty.call(skill, 'id'),
       name: Object.prototype.hasOwnProperty.call(skill, 'name'),
       target: Object.prototype.hasOwnProperty.call(skill, 'target'),
-      cost: Object.prototype.hasOwnProperty.call(skill, 'cost'),
-      resource_cost: Object.prototype.hasOwnProperty.call(skill, 'resource_cost'),
-      requires_full_resource: Object.prototype.hasOwnProperty.call(skill, 'requires_full_resource'),
-      advanced_skill_id: Object.prototype.hasOwnProperty.call(skill, 'advanced_skill_id')
+      cost: tokenCostField.present,
+      resource_cost: resourceCostField.present,
+      requires_full_resource: requiresFullResourceField.present,
+      advanced_skill_id: advancedSkillIdField.present
     }
   };
 }
