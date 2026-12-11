@@ -87,8 +87,8 @@ jobs:
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Rebuild registered source manifests and deterministic targets
-        run: npm run build:refresh
+      - name: Register candidate WPR source and rebuild deterministic targets
+        run: npm run build:refresh -- --add training/pipeline/engine_stage1_candidate_wpr_research274.js
       - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale
