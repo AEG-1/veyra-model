@@ -3956,7 +3956,19 @@ async function main() {
           advanced_resource: 0,
           advanced_resource_max: 100,
           advanced_resource_name: 'Grace',
-          effects: [{ key: 'page-display-only', kind: 'opaque', label: 'display marker', value: 'opaque' }]
+          effects: [{
+            key: 'page-display-only',
+            kind: 'party_armor_penetration',
+            label: 'Sanctified Breach',
+            turns: 1,
+            value: '0.10',
+            // Hostile display metadata deliberately resembles the native
+            // recipient ledger. These nested members are not source-owned clocks.
+            partyArmorPenTurns: 1,
+            partyArmorPenBuff: 0.10,
+            partyArmorPenApplierId: 'ally:1',
+            partyArmorPenSkipNextOwnerEnd: true
+          }]
         }];
       })) },
       enemy: { players_by_num: Object.fromEntries(Array.from({ length: 5 }, (_, index) => {
@@ -3975,6 +3987,27 @@ async function main() {
       })) }
     }
   });
+  const currentGetBreachNormalized = R244.normalizeGameClientBattleState(currentGetBreachPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  for (const row of currentGetBreachNormalized.teams.ally) {
+    assert.deepEqual(row.effects, [{
+      key: 'page-display-only',
+      kind: 'party_armor_penetration',
+      label: 'Sanctified Breach',
+      turns: 1,
+      value: '0.10'
+    }], 'R244 retains only its explicitly modeled display fields');
+    assert.equal(row.effectMemberFieldObservations[0].unmodeledMemberCount, 4,
+      'ledger-shaped nested values remain unmodeled source members, not authoritative state');
+    for (const field of requiredEmptyLedgerFields) {
+      assert.equal(Object.hasOwn(row.effectMemberFieldObservations[0].sourceFieldStates, field), false,
+        'nested display effect does not enter the modeled member field set: ' + field);
+    }
+    assert.equal(JSON.stringify(row).includes('partyArmorPen'), false,
+      'the normalized display projection must not persist nested ledger-looking values');
+  }
   const currentGetBreachBridge = R244.buildGameClientNativeEngineInputResearch244({
     payload: currentGetBreachPayload,
     pageUserId: 'u-1',
