@@ -64,17 +64,17 @@ const R182_READINESS = require('../' + R182_READINESS_PATH);
 const R188_READINESS = require('../' + R188_READINESS_PATH);
 const R182_AUDIT_TEST_PATHS_BY_SKILL = {
   "Arcane Sacrifice": [
-    "tests/independent-sibling-audit-r182-r533.cjs"
+    "tests/independent-sibling-audit-arcane-sacrifice-r182-r533.cjs"
   ],
   "Back Stab": [
     "tests/independent-sibling-audit-5v5-r515.cjs",
     "tests/independent-sibling-audit-r182-classes-r521.cjs"
   ],
   "Black Sky Volley": [
-    "tests/independent-sibling-audit-r182-r536.cjs"
+    "tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs"
   ],
   "Blessed Recovery": [
-    "tests/independent-sibling-audit-r182-r540.cjs"
+    "tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs"
   ],
   "Brand of Guilt": [
     "tests/independent-sibling-audit-r182-classes-r520.cjs"
@@ -83,19 +83,19 @@ const R182_AUDIT_TEST_PATHS_BY_SKILL = {
     "tests/independent-sibling-audit-r182-classes-r520.cjs"
   ],
   "Deadeye Release": [
-    "tests/independent-sibling-audit-r182-r538.cjs"
+    "tests/independent-sibling-audit-deadeye-release-r182-r538.cjs"
   ],
   "Death Mark": [
     "tests/independent-sibling-audit-r182-classes-r520.cjs"
   ],
   "Elemental Dominion": [
     "tests/independent-sibling-audit-r182-classes-r520.cjs",
-    "tests/independent-sibling-audit-r182-r529.cjs"
+    "tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs"
   ],
   "Fireball": [
     "tests/independent-sibling-audit-5v5-r515.cjs",
     "tests/independent-sibling-audit-r182-classes-r521.cjs",
-    "tests/independent-sibling-audit-r182-r541.cjs"
+    "tests/independent-sibling-audit-fireball-r182-r541.cjs"
   ],
   "Ironclad Strike": [
     "tests/independent-sibling-audit-r182-pairs-r519.cjs"
@@ -103,21 +103,21 @@ const R182_AUDIT_TEST_PATHS_BY_SKILL = {
   "Judgment Seal": [
     "tests/independent-sibling-audit-r182-classes-r520.cjs",
     "tests/independent-sibling-audit-r182-classes-r521.cjs",
-    "tests/independent-sibling-audit-r182-r545.cjs"
+    "tests/independent-sibling-audit-judgment-seal-r182-r545.cjs"
   ],
   "Killer Instinct": [
     "tests/independent-sibling-audit-r182-classes-r521.cjs",
-    "tests/independent-sibling-audit-r182-r543.cjs"
+    "tests/independent-sibling-audit-killer-instinct-r182-r543.cjs"
   ],
   "Mana Collapse": [
-    "tests/independent-sibling-audit-r182-r532.cjs"
+    "tests/independent-sibling-audit-mana-collapse-r182-r532.cjs"
   ],
   "Meteor Sigil": [
     "tests/independent-sibling-audit-r182-classes-r520.cjs",
-    "tests/independent-sibling-audit-r182-r535.cjs"
+    "tests/independent-sibling-audit-meteor-sigil-r182-r535.cjs"
   ],
   "Mirror Aegis": [
-    "tests/independent-sibling-audit-r182-r542.cjs"
+    "tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs"
   ],
   "Power Slash": [
     "tests/independent-sibling-audit-5v5-r515.cjs",
@@ -125,13 +125,13 @@ const R182_AUDIT_TEST_PATHS_BY_SKILL = {
     "tests/independent-sibling-audit-r182-classes-r521.cjs"
   ],
   "Poison Bloom": [
-    "tests/independent-sibling-audit-r182-r537.cjs"
+    "tests/independent-sibling-audit-poison-bloom-r182-r537.cjs"
   ],
   "Purifying Flame": [
-    "tests/independent-sibling-audit-r182-r534.cjs"
+    "tests/independent-sibling-audit-purifying-flame-r182-r534.cjs"
   ],
   "Rampage Howl": [
-    "tests/independent-sibling-audit-r182-r528.cjs"
+    "tests/independent-sibling-audit-rampage-howl-r182-r528.cjs"
   ],
   "Runebound Slash": [
     "tests/independent-sibling-audit-r182-classes-r521.cjs"
@@ -139,18 +139,18 @@ const R182_AUDIT_TEST_PATHS_BY_SKILL = {
   "Skullsplitter": [
     "tests/independent-sibling-audit-5v5-r515.cjs",
     "tests/independent-sibling-audit-r182-pairs-r519.cjs",
-    "tests/independent-sibling-audit-r182-r539.cjs"
+    "tests/independent-sibling-audit-skullsplitter-r182-r539.cjs"
   ],
   "Slash": [
     "tests/independent-sibling-audit-5v5-r515.cjs",
     "tests/independent-sibling-audit-r182-classes-r521.cjs"
   ],
   "Taunt": [
-    "tests/independent-sibling-audit-r182-r527.cjs"
+    "tests/independent-sibling-audit-taunt-r182-r527.cjs"
   ],
   "Venom Rend": [
     "tests/independent-sibling-audit-r182-classes-r520.cjs",
-    "tests/independent-sibling-audit-r182-r544.cjs"
+    "tests/independent-sibling-audit-venom-rend-r182-r544.cjs"
   ],
   "Warrior Aura": [
     "tests/independent-sibling-audit-r182-pairs-r519.cjs"
