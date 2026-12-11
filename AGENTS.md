@@ -6,7 +6,7 @@ Start from the repository's current state, not private chat history.
 
 1. Read this file.
 2. Read the **body only** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the sole live dispatch index. Do not read its old comments by default.
-3. At a glance, check other open issues and pull requests for review requests and new work.
+3. Check other issues, pull requests if they need your review or what they are working on cursory. They might have changed.
 
 Choose an actionable, unowned item in #492. If it is already owned, take a separate independent slice or choose another task; do not create a competing branch. Record a claim or real handoff in the canonical thread.
 
