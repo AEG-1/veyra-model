@@ -463,10 +463,12 @@ async function main() {
 
   // Consecutive same-origin state GET failures back off at the host timer
   // boundary. A successful decoded GET resets the delay even if the following
-  // Engine-input step fails; Stop cancels the scheduled reconnect.
+  // Engine-input step fails; manual Tick bypasses the pending delay and Stop
+  // cancels the next scheduled poll.
   const reconnectHostTimers = [];
   const reconnectHostErrors = [];
   let reconnectHostFetches = 0;
+  const expectedRetryDelays = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
   const reconnectHost = createVeyraBrowserShadowHost({
     engineApi,
     locationRef: { href: pageHref },
@@ -474,7 +476,9 @@ async function main() {
     URLSearchParamsCtor: URLSearchParams,
     fetchImpl: async url => {
       reconnectHostFetches += 1;
-      if (reconnectHostFetches <= 2) throw new Error('synthetic temporary network failure');
+      if (reconnectHostFetches <= expectedRetryDelays.length) {
+        throw new Error('synthetic temporary network failure');
+      }
       return { ok: true, status: 200, redirected: false, type: 'basic', url,
         json: async () => battlePayload() };
     },
@@ -499,37 +503,48 @@ async function main() {
   assert.equal(reconnectHost.startShadow(), true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reconnectHostFetches, 1);
-  assert.equal(reconnectHostTimers[0].delay, 1000,
-    'the first state-read failure uses the base poll interval');
+  assert.equal(reconnectHostTimers[0].delay, expectedRetryDelays[0],
+    'the first state-read failure uses the configured base interval');
   assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, 1);
-  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, 1000);
+  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, expectedRetryDelays[0]);
 
-  reconnectHostTimers[0].callback();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(reconnectHostFetches, 2);
-  assert.equal(reconnectHostTimers[1].delay, 2000,
-    'the second consecutive state-read failure doubles the next delay');
-  assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, 2);
-  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, 2000);
+  for (let attempts = 2; attempts <= expectedRetryDelays.length; attempts += 1) {
+    reconnectHostTimers[attempts - 2].callback();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reconnectHostFetches, attempts,
+      'each retry timer performs exactly one same-origin state read');
+    assert.equal(reconnectHostTimers[attempts - 1].delay, expectedRetryDelays[attempts - 1],
+      'the retry delay doubles and then remains capped at 30 seconds');
+    assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, attempts);
+    assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs,
+      expectedRetryDelays[attempts - 1]);
+  }
 
-  reconnectHostTimers[1].callback();
+  const pendingLongRetry = reconnectHostTimers.at(-1);
+  assert.equal(pendingLongRetry.delay, 30000);
+  assert.equal(reconnectHost.tickNow(), true,
+    'an explicit manual Tick bypasses the pending long retry delay');
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(reconnectHostFetches, 3);
+  assert.equal(pendingLongRetry.cleared, true,
+    'manual Tick cancels the pending retry timer before reading immediately');
+  assert.equal(reconnectHostFetches, expectedRetryDelays.length + 1,
+    'manual Tick performs the next state GET without waiting for the 30-second timer');
   assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, 0,
     'a successfully decoded state response resets the failure count before Engine evaluation');
-  assert.equal(reconnectHostTimers[2].delay, 1000,
-    'an Engine-input error after a successful GET does not inherit network backoff');
+  assert.equal(reconnectHostTimers.at(-1).delay, 1000,
+    'an Engine-input error after a successful GET returns normal polling to the base interval');
   assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, null,
     'a successful read leaves no retry delay, even though normal polling continues');
   assert.equal(reconnectHost.getStatus().productionSubmissionEnabled, false);
   assert.equal(reconnectHost.getStatus().activationAuthorized, false);
   assert.equal(reconnectHost.stop(), true);
-  assert.equal(reconnectHostTimers[2].cleared, true,
-    'Stop cancels the pending reconnect timer');
+  assert.equal(reconnectHostTimers.at(-1).cleared, true,
+    'Stop cancels the next scheduled poll');
   assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, null);
-  assert.equal(reconnectHostFetches, 3,
+  assert.equal(reconnectHostFetches, expectedRetryDelays.length + 1,
     'the retry test makes state GETs only and never submits an action');
-  assert.ok(reconnectHostErrors.length >= 3);
+  assert.equal(reconnectHostErrors.length, expectedRetryDelays.length + 1,
+    'seven transport failures plus one post-read Engine error are surfaced');
 
   // Stop must invalidate an async provider result from its exact start
   // generation. A quick restart must not make the old result current again.
