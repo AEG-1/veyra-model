@@ -142,6 +142,7 @@ class Element {
 function makeBattlePayload({
   meUserId = 'another-account',
   turnUserId = meUserId,
+  turnRosterUserId = turnUserId,
   turnSide = 'ally',
   teamMode = false,
   viewerClass = 'Paladin',
@@ -157,6 +158,7 @@ function makeBattlePayload({
       const viewerActor = side === 'ally' && slot === 1;
       players[String(slot)] = {
         key: side + ':' + slot,
+        ...(side === turnSide && slot === 1 ? { user_id: turnRosterUserId } : {}),
         alive: true,
         hp: 100,
         hp_max: 100,
@@ -207,7 +209,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId, turnSide, pinAccountId, pinSide,
+  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -228,7 +230,7 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
-    meUserId, turnUserId, turnSide, teamMode,
+    meUserId, turnUserId, turnRosterUserId, turnSide, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
@@ -395,6 +397,13 @@ async function runScenario({
       'an incomplete supported-scope set never produces a decision');
     assert.equal(observedStatus.lastError?.code, expectedErrorCode,
       'the incomplete-set failure is the explicitly expected fixed diagnostic');
+  } else if (expectedStatus === 'actor_identity_blocked') {
+    assert.equal(observedStatus.lastResult, null,
+      'an unbound current-turn roster actor never reaches decision evaluation');
+    assert.equal(observedStatus.lastError?.code, expectedErrorCode,
+      'a mismatched or missing roster actor identity yields the fixed mapping diagnostic');
+    assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
+      'the actor identity failure exposes no account ID, roster data or raw error detail');
   } else {
     assert.equal(observedStatus.lastError, null,
       'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
@@ -485,6 +494,47 @@ async function runScenario({
 }
 
 async function main() {
+  // The current-client receipt records numeric user IDs in me, turn and team
+  // rows. A numeric pin must still bind through the same-response turn actor.
+  const numericTurnRosterIdentity = await runScenario({
+    meUserId: 4401,
+    turnUserId: 4401,
+    turnSide: 'ally',
+    pinAccountId: '4401',
+    pinSide: 'ally',
+    expectedStatus: 'shadow_only'
+  });
+  assert.deepEqual(numericTurnRosterIdentity.enginePageUserIdTypes, ['number'],
+    'the explicit decimal account pin is passed to R244 as the observed numeric identity');
+
+  // A current turn key resolving to a roster member with a different user_id
+  // must stop before canonical Engine input construction and candidate generation.
+  const mismatchedTurnRosterIdentity = await runScenario({
+    meUserId: 4401,
+    turnUserId: 4401,
+    turnRosterUserId: 4402,
+    turnSide: 'ally',
+    pinAccountId: '4401',
+    pinSide: 'ally',
+    expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(mismatchedTurnRosterIdentity.engineModes.length, 0,
+    'a conflicting team-row identity is rejected before the R244 Engine input builder');
+
+  const missingTurnRosterIdentity = await runScenario({
+    meUserId: 4401,
+    turnUserId: 4401,
+    turnRosterUserId: null,
+    turnSide: 'ally',
+    pinAccountId: '4401',
+    pinSide: 'ally',
+    expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
+    'an absent team-row identity is rejected before the R244 Engine input builder');
+
   // R244 preserves an explicitly present native token maximum and derives
   // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
   const matchedPayload = makeBattlePayload({
