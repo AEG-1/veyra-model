@@ -94,6 +94,47 @@
     return error;
   }
 
+  // The accepted current-client receipt observes user_id on both the current
+  // turn and the nested team roster. Bind the turn key to exactly one roster
+  // row and require that row to identify the same actor before R244 can build
+  // an Engine input. This is a consistency check, not server authorization.
+  function assertCurrentTurnRosterIdentity(payload) {
+    const turn = payload?.turn;
+    const side = turn?.side;
+    const turnKey = turn?.key;
+    const turnUserId = turn?.user_id;
+    const invalid = () => {
+      throw contextError(
+        'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH',
+        'The current-turn roster identity does not match the state response.'
+      );
+    };
+
+    if (!turn || typeof turn !== 'object' || Array.isArray(turn)
+        || !['ally', 'enemy'].includes(side)
+        || typeof turnKey !== 'string' || turnKey.trim() === ''
+        || !['string', 'number'].includes(typeof turnUserId)
+        || (typeof turnUserId === 'string' && turnUserId.trim() === '')
+        || (typeof turnUserId === 'number' && !Number.isSafeInteger(turnUserId))) {
+      invalid();
+    }
+    const playersByNum = payload?.teams?.[side]?.players_by_num;
+    if (!playersByNum || typeof playersByNum !== 'object' || Array.isArray(playersByNum)) {
+      invalid();
+    }
+    const matchingRows = Object.values(playersByNum).filter(row =>
+      row && typeof row === 'object' && !Array.isArray(row) && row.key === turnKey
+    );
+    if (matchingRows.length !== 1) invalid();
+    const rosterUserId = matchingRows[0].user_id;
+    if (rosterUserId === null || rosterUserId === undefined
+        || typeof rosterUserId !== typeof turnUserId
+        || rosterUserId !== turnUserId) {
+      invalid();
+    }
+    return true;
+  }
+
   function pinnedPageMatchId() {
     let page;
     try {
@@ -139,7 +180,15 @@
       matchId,
       pageUserId,
       myBattleSide,
-      initialSinceLogId: 0
+      initialSinceLogId: 0,
+      engineInputProvider: ({ payload, pageUserId: pinnedPageUserId, myBattleSide: pinnedBattleSide }) => {
+        assertCurrentTurnRosterIdentity(payload);
+        return engineApi.buildGameClientNativeEngineInputResearch244({
+          payload,
+          pageUserId: pinnedPageUserId,
+          myBattleSide: pinnedBattleSide
+        });
+      }
     });
   }
 

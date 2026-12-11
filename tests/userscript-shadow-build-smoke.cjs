@@ -228,6 +228,7 @@ function testBootstrapFailureVisibility() {
 function makeBattlePayload({
   meUserId = 'another-account',
   turnUserId = meUserId,
+  turnRosterUserId = turnUserId,
   turnSide = 'ally',
   teamMode = false,
   viewerClass = 'Paladin',
@@ -243,6 +244,7 @@ function makeBattlePayload({
       const viewerActor = side === 'ally' && slot === 1;
       players[String(slot)] = {
         key: side + ':' + slot,
+        ...(side === turnSide && slot === 1 ? { user_id: turnRosterUserId } : {}),
         alive: true,
         hp: 100,
         hp_max: 100,
@@ -293,7 +295,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId, turnSide, pinAccountId, pinSide,
+  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -314,7 +316,7 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
-    meUserId, turnUserId, turnSide, teamMode,
+    meUserId, turnUserId, turnRosterUserId, turnSide, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
@@ -476,6 +478,13 @@ async function runScenario({
     assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
       .includes(observedStatus.lastError?.code),
       'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+  } else if (expectedStatus === 'actor_identity_blocked') {
+    assert.equal(observedStatus.lastResult, null,
+      'an unbound current-turn roster actor never reaches decision evaluation');
+    assert.equal(observedStatus.lastError?.code, expectedErrorCode,
+      'a mismatched or missing roster actor identity yields the fixed mapping diagnostic');
+    assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
+      'the actor identity failure exposes no account ID, roster data or raw error detail');
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(observedStatus.lastResult, null,
       'an incomplete supported-scope set never produces a decision');
@@ -524,6 +533,15 @@ async function runScenario({
       'the maintained R455 decision policy selected a generated candidate');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
       'production submission remains disabled after the successful shadow decision');
+  } else if (expectedStatus === 'actor_identity_blocked') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'an unbound current-turn roster actor never reaches decision evaluation');
+    assert.equal(installed.getStatus().lastError?.code, expectedErrorCode,
+      'the installed browser path exposes only the fixed actor-mapping diagnostic');
+    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+      'actor-mapping diagnostics expose no user IDs, roster data or raw error detail');
+    assert.equal(installed.getStatus().requestSent, false,
+      'an unbound current-turn actor stops before any action request');
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(installed.getStatus().lastResult, null,
       'an unresolved skill family suppresses the entire incomplete current-viewer decision');
@@ -572,6 +590,32 @@ async function runScenario({
 
 async function main() {
   testBootstrapFailureVisibility();
+
+  // The accepted receipt records numeric IDs in me, turn and team rows.
+  const numericTurnRosterIdentity = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only'
+  });
+  assert.deepEqual(numericTurnRosterIdentity.enginePageUserIdTypes, ['number'],
+    'the explicit decimal account pin reaches the canonical builder as a number');
+
+  const mismatchedTurnRosterIdentity = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4402, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally',
+    expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(mismatchedTurnRosterIdentity.engineModes.length, 0,
+    'a conflicting roster identity blocks canonical Engine input construction');
+
+  const missingTurnRosterIdentity = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: null, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally',
+    expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
+    'a missing roster identity blocks canonical Engine input construction');
 
   // R244 preserves an explicitly present native token maximum and derives
   // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
