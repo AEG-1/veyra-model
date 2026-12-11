@@ -34,6 +34,18 @@ const REQUEST_TIMEOUT_KINDS = new Set([
   'action_post'
 ]);
 const REQUEST_DEADLINE_ERRORS_BY_SIGNAL = new WeakMap();
+const REQUEST_ABORT_ERRORS_BY_SIGNAL = new WeakMap();
+
+function requestAbortErrorForSignalResearch245(signal) {
+  return signal && (typeof signal === 'object' || typeof signal === 'function')
+    ? REQUEST_ABORT_ERRORS_BY_SIGNAL.get(signal) || null
+    : null;
+}
+
+function throwIfRequestAbortedResearch245(signal) {
+  const abortError = requestAbortErrorForSignalResearch245(signal);
+  if (abortError) throw abortError;
+}
 
 function requestDeadlineTimeoutForSignalResearch245(signal) {
   return signal && (typeof signal === 'object' || typeof signal === 'function')
@@ -57,7 +69,8 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
   AbortControllerImpl = globalThis.AbortController,
-  requestSent = false
+  requestSent = false,
+  callerSignal = null
 } = {}) {
   if (!REQUEST_TIMEOUT_KINDS.has(requestKind)) {
     fail('GAME_CLIENT_ACTION_REQUEST_KIND_INVALID', 'requestKind must be one of the maintained R245 transport request kinds');
@@ -77,6 +90,19 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   if (typeof AbortControllerImpl !== 'function') {
     fail('GAME_CLIENT_ACTION_ABORT_CONTROLLER_REQUIRED', 'request deadline requires AbortController support');
   }
+  if (callerSignal != null) {
+    if (requestKind !== 'battle_state_get') {
+      fail('GAME_CLIENT_ACTION_CALLER_ABORT_NOT_ALLOWED',
+        'caller cancellation is supported only for the read-only battle-state GET');
+    }
+    if (typeof callerSignal !== 'object'
+        || typeof callerSignal.aborted !== 'boolean'
+        || typeof callerSignal.addEventListener !== 'function'
+        || typeof callerSignal.removeEventListener !== 'function') {
+      fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID',
+        'callerSignal must expose aborted, addEventListener() and removeEventListener()');
+    }
+  }
 
   const controller = new AbortControllerImpl();
   if (!controller || !controller.signal
@@ -88,14 +114,20 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   let timerId;
   let timerCreated = false;
   let rejectTimeout;
+  let rejectCallerAbort = null;
+  let callerAbortListener = null;
   const timeoutPromise = new Promise((resolve, reject) => {
     rejectTimeout = reject;
+  });
+  const callerAbortPromise = callerSignal == null ? null : new Promise((resolve, reject) => {
+    rejectCallerAbort = reject;
   });
   // Do not schedule the operation until the deadline itself is installed. A
   // throwing/incompatible timer implementation must never let a POST proceed
   // without the request bound that the caller configured.
   try {
     timerId = setTimeoutImpl(() => {
+      if (requestAbortErrorForSignalResearch245(controller.signal)) return;
       const error = new Error(requestKind + ' exceeded its ' + timeoutMs + ' ms transport request deadline');
       error.name = 'TimeoutError';
       error.code = REQUEST_TIMEOUT_ERROR_CODE;
