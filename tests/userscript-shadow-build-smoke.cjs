@@ -575,7 +575,10 @@ async function runScenario({
     await new Promise(resolve => setImmediate(resolve));
     observedStatus = installed.getStatus();
   }
-  assert.equal(fetchCalls.length, 1, 'one initial state read follows explicit start');
+  assert.equal(fetchCalls.length, asyncLifecycle ? 2 : 1,
+    asyncLifecycle
+      ? 'the stopped session and replacement session each issue one independent state read'
+      : 'one initial state read follows explicit start');
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   if (expectedStatus === 'missing_profile') {
