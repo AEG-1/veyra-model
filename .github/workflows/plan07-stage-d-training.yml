@@ -5,10 +5,22 @@ on:
     branches: [main]
     paths:
       - scripts/plan07_stage_d_training_run.js
+      - src/actions/**
+      - build/module-registry.json
+      - dist/veyra-headless-runtime-r508.cjs
       - scripts/plan07_candidate_coverage_bridge_r550.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
+      - tests/offline-action-domain-matrix-r509.cjs
+      - tests/game-client-action-transport-r250-contract.cjs
+      - tests/independent-sibling-audit-aegis-intervention-r524.cjs
+      - tests/independent-sibling-audit-r514.cjs
+      - tests/independent-sibling-audit-5v5-r515.cjs
+      - tests/independent-sibling-audit-r182-pairs-r519.cjs
+      - tests/independent-sibling-audit-r182-classes-r520.cjs
+      - tests/independent-sibling-audit-r182-classes-r521.cjs
+      - tests/independent-sibling-audit-revive-r517.cjs
       - scripts/test-groups.js
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
@@ -33,10 +45,22 @@ on:
     branches: [main]
     paths:
       - scripts/plan07_stage_d_training_run.js
+      - src/actions/**
+      - build/module-registry.json
+      - dist/veyra-headless-runtime-r508.cjs
       - scripts/plan07_candidate_coverage_bridge_r550.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
+      - tests/offline-action-domain-matrix-r509.cjs
+      - tests/game-client-action-transport-r250-contract.cjs
+      - tests/independent-sibling-audit-aegis-intervention-r524.cjs
+      - tests/independent-sibling-audit-r514.cjs
+      - tests/independent-sibling-audit-5v5-r515.cjs
+      - tests/independent-sibling-audit-r182-pairs-r519.cjs
+      - tests/independent-sibling-audit-r182-classes-r520.cjs
+      - tests/independent-sibling-audit-r182-classes-r521.cjs
+      - tests/independent-sibling-audit-revive-r517.cjs
       - scripts/test-groups.js
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - scripts/build-headless-runtime.js
