@@ -230,6 +230,7 @@ function makeBattlePayload({
   turnUserId = meUserId,
   turnRosterUserId = turnUserId,
   turnSide = 'ally',
+  duplicateTurnKey = false,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -259,6 +260,9 @@ function makeBattlePayload({
           advanced_resource_name: advancedResourceName
         } : {})
       };
+    }
+    if (duplicateTurnKey && side === turnSide) {
+      players.duplicate_turn_key = { ...players['1'] };
     }
     teams[side] = { players_by_num: players };
   }
@@ -295,7 +299,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, pinAccountId, pinSide,
+  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, duplicateTurnKey = false, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
@@ -316,7 +320,7 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
-    meUserId, turnUserId, turnRosterUserId, turnSide, teamMode,
+    meUserId, turnUserId, turnRosterUserId, turnSide, duplicateTurnKey, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
@@ -616,6 +620,17 @@ async function main() {
   });
   assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
     'a missing roster identity blocks canonical Engine input construction');
+
+  const duplicateTurnRosterKey = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally', duplicateTurnKey: true,
+    pinAccountId: '4401', pinSide: 'ally',
+    expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
+    'multiple same-side roster rows claiming turn.key are rejected before R244 input construction');
+  assert.equal(duplicateTurnRosterKey.enginePageUserIdTypes.length, 0,
+    'a duplicate turn-key identity never reaches the canonical Engine-input builder');
 
   // R244 preserves an explicitly present native token maximum and derives
   // only roster-complete 1v1/5v5 modes. Missing tokens_max stays unknown.
