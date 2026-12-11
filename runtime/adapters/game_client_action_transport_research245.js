@@ -2,14 +2,20 @@
 'use strict';
 
 /**
- * Live action transport for the supplied Veyra browser client contract.
+ * Research action-transport implementation; production submission remains
+ * release-locked.
  *
- * This module does not choose moves and does not recreate server legality.
- * The caller supplies one action already selected by the headless engine from
- * its own native legal-action set. This module verifies current-turn identity,
- * maps native actor/target IDs to battle keys, maps skill names to the live
- * `me.skills[].id`, and submits through the same endpoint/fields used by the
- * game page. The server remains the final authority and may reject a move.
+ * The accepted current-client DevTools receipt records only a boolean
+ * inline-script signal that an action endpoint is present. It does not retain
+ * the endpoint URL, HTTP method, content type, request fields, CSRF value,
+ * response shape, acceptance rule or permission semantics. The action route
+ * and request shape below are implementation assumptions, not a corroborated
+ * page/server contract.
+ *
+ * This module does not choose moves or recreate server legality. A caller may
+ * supply one action selected by the headless Engine from its native candidate
+ * set; the transport's action-write behavior remains unverified and must not
+ * be treated as authorized or production-ready.
  */
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
