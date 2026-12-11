@@ -347,7 +347,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
         },
         {
           id: 'ally-3-is-recipient',
-          assumption: 'Synthetic world: ally-paladin-1 protects ally-paladin-3 for one protector action.',
+          assumption: 'Synthetic world: ally-paladin-1 protects ally-paladin-3 for one protector action, and separately assume ally-paladin-2 has an empty ledger in this completion; this empty state is not observed in the baseline.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           patches: [
@@ -391,6 +391,11 @@ assert.equal(baseline.initialState[0].side, 'ally',
       unit.aegisProtections.length > 0);
     assert.ok(recipient, 'each simulator world must contain one explicit recipient ledger');
     assert.deepEqual(recipient.aegisProtections, linkFor('ally-paladin-1'));
+    assert.equal(
+      world.hypothesisTrace[0].assumption.includes('ally-paladin-2 has an empty ledger'),
+      world.hypothesisTrace[0].optionId === 'ally-3-is-recipient',
+      'the ally-3 completion discloses its additional empty-ally-2-ledger assumption'
+    );
     assert.equal(runner.validateScenario(world, 0), world,
       'each explicit recipient completion must satisfy the maintained Engine scenario contract');
   }
