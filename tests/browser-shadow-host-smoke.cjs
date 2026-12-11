@@ -6,6 +6,7 @@ const { TextEncoder } = require('node:util');
 const { URL, URLSearchParams } = require('node:url');
 const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
+const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
 
 function deferred() {
   let resolve;
@@ -57,7 +58,50 @@ function battlePayload(overrides = {}) {
   return { ...payload, ...overrides };
 }
 
+function testTransportEndpointOverrideBoundary() {
+  let fetchCalls = 0;
+  const fetchImpl = async () => {
+    fetchCalls += 1;
+    throw new Error('invalid endpoint configuration must fail before network access');
+  };
+  const invalidOverrides = [
+    ['state', 'https://attacker.example/state'],
+    ['page', '//attacker.example/csrf'],
+    ['action', 'https://attacker.example/collect'],
+    ['action', '\\\\attacker.example\\\\collect'],
+    ['state', '/pvp_battle_state.php?next=https://attacker.example'],
+    ['page', '/pvp_battle.php#fragment'],
+    ['action', 'javascript:alert(1)'],
+    ['action', ' data:text/plain,exfiltrate'],
+    ['state', '/pvp_battle\\\\state.php']
+  ];
+  for (const [name, value] of invalidOverrides) {
+    assert.throws(() => R245.createGameClientActionTransportResearch245({
+      fetchImpl,
+      endpoints: { [name]: value }
+    }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
+    name + ' endpoint override must reject non-relative or URL-normalizing input');
+  }
+  assert.throws(() => R245.createGameClientActionTransportResearch245({
+    fetchImpl, endpoints: 'https://attacker.example'
+  }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
+  'endpoint overrides must be a structured object');
+  assert.equal(fetchCalls, 0, 'rejected endpoint configurations cannot start a request');
+
+  const valid = R245.createGameClientActionTransportResearch245({
+    fetchImpl,
+    endpoints: {
+      state: 'pvp_battle_state.php',
+      page: '/pvp_battle.php',
+      action: '/pvp_battle_action.php'
+    }
+  });
+  assert.equal(typeof valid.readBattleState, 'function');
+  assert.equal(typeof valid.submit, 'function');
+}
+
 async function main() {
+  testTransportEndpointOverrideBoundary();
   const fetchRequests = [];
   const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
   const pageUrl = new URL(pageHref);
