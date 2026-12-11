@@ -165,9 +165,14 @@ def event_context(data: dict[str, Any], match: dict[str, Any]):
     member = match["roster"].get(actor_key) if actor_key is not None else None
     if member is None:
         return None, None, "actor_unbound"
-    side = actor.get("side")
-    if side not in ("ally", "enemy") or side != member["side"]:
-        return None, member["class_name"], "actor_side_mismatch"
+    # The exact actor key is already bound to a unique member of this match's
+    # one-per-side roster. actor.side may be absent/null on resource rows; use
+    # the roster mapping in that case, but reject any supplied contradictory or
+    # malformed side value.
+    if "side" in actor and actor.get("side") is not None:
+        side = actor.get("side")
+        if side not in ("ally", "enemy") or side != member["side"]:
+            return None, member["class_name"], "actor_side_mismatch"
     skill = details.get("skill")
     name = skill.get("name") if isinstance(skill, dict) else None
     if not isinstance(name, str) or not name.strip():
@@ -253,17 +258,34 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
                 r188_row_diagnostics["timestamp_present"] += int(isinstance(timestamp, str) and bool(timestamp.strip()))
         else:
             r188_row_diagnostics["details_missing_rows"] += 1
-        kind = data.get("kind")
-        if kind not in ("resource", "attack"):
-            if kind is None:
-                for cls in classes_per_match[mk]:
-                    missing_kind[cls] += 1
-                    unresolved[cls] += 1
-            continue
         details = data.get("details")
         if not isinstance(details, dict):
             for cls in classes_per_match[mk]:
                 unresolved[cls] += 1
+            continue
+        top_kind = safe_event_kind(data.get("kind"))
+        detail_kind = safe_event_kind(details.get("kind"))
+        formula = details.get("formula")
+        resource_signal = (
+            isinstance(formula, dict)
+            and isinstance(formula.get("resource"), str)
+            and bool(formula["resource"].strip())
+            and any(field in formula for field in TRANSITION)
+        )
+        attack_signal = top_kind == "attack" or detail_kind == "attack"
+        # Resource transitions are identified by their explicit typed formula
+        # fields. Their outer event-kind labels may be a generic/redacted
+        # category in the pinned source. Successful attack rows use the fixed
+        # attack category at either of the two maintained kind paths.
+        if resource_signal:
+            kind = "resource"
+        elif attack_signal:
+            kind = "attack"
+        else:
+            if data.get("kind") is None and details.get("kind") is None:
+                for cls in classes_per_match[mk]:
+                    missing_kind[cls] += 1
+                    unresolved[cls] += 1
             continue
         context, cls, error = event_context(data, match)
         if error:

@@ -16,12 +16,15 @@ def match_record(match_id, ally_class="Paladin", enemy_class="Warrior", logs_see
 
 
 def log_record(match_id, log_id, actor_key, side, skill, kind, formula=None, turn=1, timestamp="t1"):
+    actor = {"key": actor_key}
+    if side is not None:
+        actor["side"] = side
     return {"d": {
         "matchId": match_id, "logId": log_id, "turnNo": turn, "dt": timestamp,
         "kind": kind,
         "details": {
             "kind": "action_detail" if kind == "attack" else "resource_detail",
-            "actor": {"key": actor_key, "side": side},
+            "actor": actor,
             "skill": {"name": skill}, "formula": formula,
         },
     }}
@@ -38,12 +41,12 @@ def fixture(incomplete_warrior_log=False):
         extra = 2 if index in (0, 1) else 0
         matches.append(match_record(match_id, logs_seen=2 + extra))
         logs.extend([
-            log_record(match_id, 1, "ally-key", "ally", CONTROL[1], "resource", transition(CONTROL[2])),
+            log_record(match_id, 1, "ally-key", None, CONTROL[1], "resource", transition(CONTROL[2])),
             log_record(match_id, 2, "ally-key", "ally", CONTROL[1], "attack"),
         ])
         if index == 0:
             logs.extend([
-                log_record(match_id, 3, "ally-key", "ally", CONTROL[1], "resource", transition(CONTROL[2]), turn=2, timestamp="t2"),
+                log_record(match_id, 3, "ally-key", None, CONTROL[1], "resource", transition(CONTROL[2]), turn=2, timestamp="t2"),
                 log_record(match_id, 4, "ally-key", "ally", CONTROL[1], "attack", turn=2, timestamp="t2"),
             ])
     # Warrior contributes a wrong-transition adjacent control, not an exact pair.
@@ -58,7 +61,7 @@ def fixture(incomplete_warrior_log=False):
                 row["d"]["logsComplete"] = False
     matches.append(match_record("cleric-match", "Cleric", "Paladin", logs_seen=2))
     logs.extend([
-        log_record("cleric-match", 1, "ally-key", "ally", "Judgment Seal", "resource", transition("Grace")),
+        log_record("cleric-match", 1, "ally-key", None, "Judgment Seal", "resource", transition("Grace")),
         log_record("cleric-match", 2, "ally-key", "ally", "Judgment Seal", "attack"),
     ])
     return matches, logs
