@@ -142,6 +142,7 @@ export function mountVeyraStatusPanel({
       diagnosticCode: 'VEYRA_PANEL_STATUS_UNAVAILABLE',
       productionSubmissionEnabled: false,
       activationAuthorized: false,
+      killSwitchEngaged: null,
       requestSent: false,
       stopAvailable: typeof client.stop === 'function'
     }, null, 2);
@@ -179,6 +180,7 @@ export function mountVeyraStatusPanel({
       shadowRunning,
       productionSubmissionEnabled: current.productionSubmissionEnabled === true,
       activationAuthorized: current.activationAuthorized === true,
+      killSwitchEngaged: typeof current.killSwitchEngaged === 'boolean' ? current.killSwitchEngaged : null,
       requestSent: current.requestSent === true,
       localStateReadAgeMs: Number.isFinite(current.localStateReadAgeMs) ? current.localStateReadAgeMs : null,
       stateReadAgeBasis: current.stateReadAgeBasis || 'not_observed',
