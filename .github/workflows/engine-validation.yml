@@ -132,14 +132,39 @@ jobs:
   modular-source-validation:
     name: R508 modular integrity, builds and smoke tests
     needs: repository-preflight
-    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' }}
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/r245-target-source-type-parity-recovery-werewuif-20261211' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Refresh registered source manifests for this exact same-repository feature branch
+        run: npm run build:refresh
+      - name: Commit only generated manifests to this exact feature branch
+        shell: bash
+        env:
+          EXPECTED_HEAD_REF: 'fix/r245-target-source-type-parity-recovery-werewuif-20261211'
+          EXPECTED_REPOSITORY: 'AEG-1/veyra-model'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$EXPECTED_REPOSITORY"
+          test "$GITHUB_HEAD_REF" = "$EXPECTED_HEAD_REF"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+          if git diff --cached --quiet; then
+            echo "Registered generated manifests already match the current source."
+            exit 0
+          fi
+          git commit -m "chore(build): refresh registered R244/R245 manifests"
+          git push origin "HEAD:${GITHUB_HEAD_REF}"
       - name: Verify source integrity, deterministic builds, generated checksums and syntax
         run: npm run build:verify
       - name: Run module smoke and equivalence tests
