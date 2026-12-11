@@ -15,7 +15,7 @@ LOG_ROWS, MATCH_ROWS = 7_016_751, 29_756
 PARTS = tuple(range(1, 14))
 CLASSES = ("Cleric", "Hunter", "Mage", "Warrior")
 CONTROL = ("Paladin", "Judgment Bash", "Oath")
-CONTROL_SKILL = CONTROL[1]
+CONTROL_CLASS, CONTROL_SKILL, CONTROL_RESOURCE = CONTROL
 TRANSITION = {"before": 0, "consumed_before_gain": 0, "after": 25, "max": 100}
 
 
