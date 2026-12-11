@@ -367,6 +367,28 @@ assert.throws(
   'the actual native support resolver refuses a second grant while any party recipient remains active'
 );
 assert.deepEqual(preActiveBreachRoster, preActiveBreachSnapshot,
-  'a rejected party refresh is atomic and cannot partially mutate any recipient');
+  'the native transition isolates the caller roster when a refresh is rejected');
+
+// Exercise the party-AP primitive directly as well: the first recipient is
+// eligible, the second already has an active contribution. All recipients
+// must be preflighted before any grant is applied.
+const directAtomicBreachRoster = structuredClone(breachClockRoster);
+directAtomicBreachRoster[1].partyArmorPenBuff = 0.05;
+directAtomicBreachRoster[1].partyArmorPenTurns = 1;
+directAtomicBreachRoster[1].partyArmorPenApplierId = 'other-applier';
+directAtomicBreachRoster[1].armorPenBuff = 0.05;
+const directAtomicBreachSnapshot = structuredClone(directAtomicBreachRoster);
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    directAtomicBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED',
+  'the shared party-AP primitive rejects a refresh before mutating any recipient'
+);
+assert.deepEqual(directAtomicBreachRoster, directAtomicBreachSnapshot,
+  'partyArmorPenetration completes its validation pass before its mutation pass');
 
 console.log('R523 Sanctified Breach R187 audit and R443 recipient-owner-turn transition contract passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');
