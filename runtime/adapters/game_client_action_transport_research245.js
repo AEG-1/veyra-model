@@ -30,6 +30,25 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
+function requireRelativeEndpointResearch245(value, label) {
+  const isString = typeof value === 'string';
+  const containsUnsafeCharacter = isString && Array.from(value).some(character => {
+    const code = character.charCodeAt(0);
+    return code === 0x5c || code <= 0x20 || code === 0x7f;
+  });
+  const unsafe = !isString || value.length === 0 || value.trim() !== value
+    || containsUnsafeCharacter
+    || value.startsWith('//')
+    || /^[a-z][a-z0-9+.-]*:/i.test(value)
+    || value.includes('?') || value.includes('#');
+  if (unsafe) {
+    fail('GAME_CLIENT_ACTION_ENDPOINT_INVALID',
+      label + ' endpoint must be a nonempty relative path without a scheme, authority, query, fragment or URL-normalizing characters',
+      { endpoint: label });
+  }
+  return value;
+}
+
 const REQUEST_TIMEOUT_MIN_MS = 1;
 const REQUEST_TIMEOUT_MAX_MS = 120000;
 const REQUEST_TIMEOUT_DEFAULT_MS = 15000;
@@ -739,7 +758,25 @@ function createGameClientActionTransportResearch245({
     clearTimeoutImpl: requestTimeoutClearTimeoutImpl,
     AbortControllerImpl
   };
-  const api = { ...DEFAULT_ENDPOINTS, ...endpoints };
+  if (endpoints != null && (typeof endpoints !== 'object' || Array.isArray(endpoints))) {
+    fail('GAME_CLIENT_ACTION_ENDPOINT_INVALID', 'endpoint overrides must be an object');
+  }
+  const endpointOverrides = { ...DEFAULT_ENDPOINTS, ...endpoints };
+  // This transport is same-origin only. Do not let a caller redirect a state,
+  // CSRF-page or future action request to an arbitrary origin. The browser host
+  // also rejects page-context endpoint overrides; this is the lower transport
+  // boundary so direct consumers cannot bypass that guard.
+  const api = Object.freeze({
+    state: requireRelativeEndpointResearch245(endpointOverrides.state, 'state'),
+    page: requireRelativeEndpointResearch245(endpointOverrides.page, 'page'),
+    action: requireRelativeEndpointResearch245(endpointOverrides.action, 'action')
+  });
+  // A relative initial URL is not sufficient: a same-origin server response
+  // could redirect a GET or a 307/308 POST to another origin. Fail before
+  // Fetch follows any redirect so action bodies/CSRF tokens stay on-origin.
+  async function fetchNoRedirectResearch245(url, options = {}) {
+    return fetchImpl(url, { ...options, redirect: 'error' });
+  }
   const csrfByMatch = new Map();
   const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
   const killSwitch = ProductionControlsR459.createKillSwitchR459();
@@ -750,7 +787,7 @@ function createGameClientActionTransportResearch245({
     }
     const callerSignal = options?.signal ?? null;
     return runWithRequestDeadlineResearch245('battle_state_get', async signal => {
-      const response = await fetchImpl(api.state + '?match_id=' + encodeURIComponent(matchId)
+      const response = await fetchNoRedirectResearch245(api.state + '?match_id=' + encodeURIComponent(matchId)
         + '&since_log_id=' + encodeURIComponent(sinceLogId) + '&fresh=1', {
         method: 'GET', credentials: 'same-origin', cache: 'no-store',
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -806,7 +843,7 @@ function createGameClientActionTransportResearch245({
         csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
         return globalThis.PVP_ACTION_CSRF;
       }
-      const response = await fetchImpl(api.page + '?match_id=' + encodeURIComponent(matchId), {
+      const response = await fetchNoRedirectResearch245(api.page + '?match_id=' + encodeURIComponent(matchId), {
         credentials: 'same-origin', cache: 'no-store', signal
       });
       throwIfRequestDeadlineExpiredResearch245(signal);
@@ -868,7 +905,7 @@ function createGameClientActionTransportResearch245({
         // From this point the request may have reached the server. A timeout is
         // therefore an unknown outcome, never permission to replay the POST.
         sent = true;
-        const response = await fetchImpl(api.action, {
+        const response = await fetchNoRedirectResearch245(api.action, {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
