@@ -566,8 +566,8 @@ async function runScenario({
         'the installed reconnect fixture requires at least two deterministic GET failures');
       const retryState = () => installed.getStatus();
       await waitFor(() => retryState().stateReadReconnectAttempts === 1
-          && retryState().stateReadNextRetryDelayMs === 1000,
-      'the first installed-userscript state GET failure publishes the base retry delay');
+          && retryState().stateReadNextRetryDelayMs === 650,
+      'the first installed-userscript state GET failure publishes the configured 650ms base retry delay');
       assert.equal(fetchCalls.length, 1,
         'the first retry delay follows exactly one failed same-origin state GET');
       assert.equal(retryState().lastResult, null,
@@ -584,8 +584,8 @@ async function runScenario({
         `the ${currentDelayMs}ms timer performs one retry and updates the bounded retry state`);
       };
 
-      await fireRetry(1000, 2, 2, 2000);
-      await fireRetry(2000, 0, 3, null);
+      await fireRetry(650, 2, 2, 1300);
+      await fireRetry(1300, 0, 3, null);
       await waitFor(() => Boolean(retryState().lastResult),
         'the installed userscript resumes its ordinary shadow assessment after a successful GET');
       assert.equal(retryState().lastResult.status, 'shadow_only');
