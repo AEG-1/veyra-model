@@ -1563,6 +1563,7 @@ function createNativeLegalActionProvider({
 
       let targetSet;
       let targetCallbackBinding = null;
+      let reviveRecipientStateProjection = null;
       if (skillName === 'Sanctified Breach') {
         const recipients = roster.filter(unit => String(unit.side) === String(actor.side)
           && unit.alive === true && Number(unit.hp) > 0);
@@ -1793,7 +1794,6 @@ function createNativeLegalActionProvider({
 
       const validatedSpecs = targetSet.targets.map(rawSpec => validateTargetSpec(rawSpec, skill, actor, byId, targetSet.evidence));
       const targetCoverage = validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor);
-      let reviveRecipientStateProjection = null;
       if (skill.kind === 'revive') {
         const shieldRejections = validatedSpecs.map(spec => byId.get(spec.targetId))
           .filter(target => Number(target.shield) > 0 || Number(target.reviveShieldAmount) > 0)
