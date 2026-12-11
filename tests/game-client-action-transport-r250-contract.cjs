@@ -703,7 +703,7 @@ async function main() {
   // R422 metadata observations are also own-data-only. Known metadata readers
   // and the raw descriptor snapshot must reject accessors without evaluating
   // them, including nested metadata values.
-  for (const [field, attachGetter] of [
+  for (const [field, attachGetter, expectedPresent = true, expectedValueType = 'accessor'] of [
     ['cost_base', descriptor => Object.defineProperty(descriptor, 'cost_base', {
       configurable: true, enumerable: true,
       get() { metadataGetterCalls += 1; throw new Error('cost_base getter must not run'); }
@@ -719,7 +719,26 @@ async function main() {
         get() { metadataGetterCalls += 1; throw new Error('nested metadata getter must not run'); }
       });
       descriptor.advanced_effect_json = nested;
-    }]
+    }],
+    ['allowed_modes[0] own accessor', descriptor => {
+      const modes = ['solo'];
+      Object.defineProperty(modes, '0', {
+        configurable: true, enumerable: true,
+        get() { metadataGetterCalls += 1; throw new Error('allowed_modes own index getter must not run'); }
+      });
+      descriptor.allowed_modes = modes;
+    }],
+    ['allowed_modes[0] inherited sparse accessor', descriptor => {
+      const modes = [];
+      modes.length = 1;
+      const prototype = Object.create(Array.prototype);
+      Object.defineProperty(prototype, '0', {
+        configurable: true, enumerable: true,
+        get() { metadataGetterCalls += 1; throw new Error('allowed_modes inherited index getter must not run'); }
+      });
+      Object.setPrototypeOf(modes, prototype);
+      descriptor.allowed_modes = modes;
+    }, false, 'inherited']
   ]) {
     let metadataGetterCalls = 0;
     const malformedPayload = battlePayload();
@@ -733,8 +752,8 @@ async function main() {
       assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
       assert.equal(typeof error.path, 'string');
       assert.match(error.path, /^me\.skills\[0\]\./);
-      assert.equal(error.present, true);
-      assert.equal(error.valueType, 'accessor');
+      assert.equal(error.present, expectedPresent);
+      assert.equal(error.valueType, expectedValueType);
       assert.equal(error.message.includes('getter'), false);
       return true;
     }, `${field}: R422 metadata getter must fail closed with fixed diagnostics`);
@@ -2088,6 +2107,75 @@ async function main() {
   assert.equal(observedProviderContext.currentViewerSkillDescriptorBinding.identity.lastLogId, 12);
   assert.notEqual(observedProviderContext.currentViewerSkillDescriptorBinding.schema, 'stale-page-value',
     'page-supplied descriptor bindings are replaced by the exact current-response binding');
+  // R420 skill identity matching is own-data-only at both binding boundaries.
+  // Own and inherited getters must fail before any getter body is invoked.
+  for (const field of ['id', 'name']) {
+    for (const kind of ['own', 'inherited']) {
+      for (const entryPoint of ['create', 'resolve']) {
+        let getterCalls = 0;
+        const malformedSkill = { ...richViewerSkill };
+        const getter = () => {
+          getterCalls += 1;
+          throw new Error('private skill identity getter must not run');
+        };
+        if (kind === 'own') {
+          Object.defineProperty(malformedSkill, field, {
+            configurable: true, enumerable: true, get: getter
+          });
+        } else {
+          delete malformedSkill[field];
+          const prototype = Object.create(Object.prototype);
+          Object.defineProperty(prototype, field, {
+            configurable: true, enumerable: true, get: getter
+          });
+          Object.setPrototypeOf(malformedSkill, prototype);
+        }
+
+        const expectedPresent = kind === 'own';
+        const expectedType = kind === 'own' ? 'accessor' : 'inherited';
+        if (entryPoint === 'create') {
+          assert.throws(() => R420.createCurrentViewerSkillDescriptorBinding({
+            ...observedProviderContext.currentViewerSkillDescriptorBinding.identity,
+            skills: [malformedSkill]
+          }), error => {
+            assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
+            assert.equal(error.path, `me.skills[0].${field}`);
+            assert.equal(error.present, expectedPresent);
+            assert.equal(error.valueType, expectedType);
+            assert.equal(error.message.includes('private'), false);
+            return true;
+          }, `R420 create binding rejects ${kind} ${field} before reading it`);
+        } else {
+          const malformedState = {
+            ...observedProviderContext.gameClientState,
+            me: {
+              ...observedProviderContext.gameClientState.me,
+              skills: [malformedSkill]
+            }
+          };
+          const malformedContext = {
+            ...observedProviderContext,
+            gameClientState: malformedState
+          };
+          assert.throws(() => R420.resolveCurrentViewerSkillDescriptorBinding(
+            malformedContext,
+            observedProviderContext.gameClientActorId,
+            'Slash'
+          ), error => {
+            assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
+            assert.equal(error.path, `me.skills[0].${field}`);
+            assert.equal(error.present, expectedPresent);
+            assert.equal(error.valueType, expectedType);
+            assert.equal(error.message.includes('private'), false);
+            return true;
+          }, `R420 resolve binding rejects ${kind} ${field} before reading it`);
+        }
+        assert.equal(getterCalls, 0,
+          `R420 ${entryPoint} must never invoke the ${kind} ${field} getter`);
+      }
+    }
+  }
+
   assert.deepEqual(
     { ...observedProviderContext.gameClientNativeIdToBattleKey },
     Object.fromEntries(Object.entries(bridged.nativeIdToBattleKey)),
