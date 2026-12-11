@@ -241,6 +241,7 @@ function createCurrentViewerR244TargetProviderR423({
     }
 
     const reviveRecipientStateProjection = skill.kind === 'revive'
+        && resolvedDescriptor.identity && typeof resolvedDescriptor.identity === 'object'
       ? createReviveRecipientStateProjection({
         roster, nativeIdToBattleKey, identity: resolvedDescriptor.identity,
         side, skillName: skill.name
