@@ -461,6 +461,75 @@ async function main() {
   }
   diagnosticHost.stop();
 
+  // Consecutive same-origin state GET failures back off at the host timer
+  // boundary. A successful decoded GET resets the delay even if the following
+  // Engine-input step fails; Stop cancels the scheduled reconnect.
+  const reconnectHostTimers = [];
+  const reconnectHostErrors = [];
+  let reconnectHostFetches = 0;
+  const reconnectHost = createVeyraBrowserShadowHost({
+    engineApi,
+    locationRef: { href: pageHref },
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    fetchImpl: async url => {
+      reconnectHostFetches += 1;
+      if (reconnectHostFetches <= 2) throw new Error('synthetic temporary network failure');
+      return { ok: true, status: 200, redirected: false, type: 'basic', url,
+        json: async () => battlePayload() };
+    },
+    getStartContext: () => ({
+      matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally',
+      initialSinceLogId: 12,
+      engineInputProvider: () => {
+        throw Object.assign(new Error('synthetic post-read Engine boundary'), {
+          code: 'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'
+        });
+      }
+    }),
+    pollIntervalMs: 1000,
+    setTimeoutImpl(callback, delay) {
+      const handle = { callback, delay, cleared: false };
+      reconnectHostTimers.push(handle);
+      return handle;
+    },
+    clearTimeoutImpl(handle) { if (handle) handle.cleared = true; },
+    onError: error => reconnectHostErrors.push(error)
+  });
+  assert.equal(reconnectHost.startShadow(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reconnectHostFetches, 1);
+  assert.equal(reconnectHostTimers[0].delay, 1000,
+    'the first state-read failure uses the base poll interval');
+  assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, 1);
+  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, 1000);
+
+  reconnectHostTimers[0].callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reconnectHostFetches, 2);
+  assert.equal(reconnectHostTimers[1].delay, 2000,
+    'the second consecutive state-read failure doubles the next delay');
+  assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, 2);
+  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, 2000);
+
+  reconnectHostTimers[1].callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reconnectHostFetches, 3);
+  assert.equal(reconnectHost.getStatus().stateReadReconnectAttempts, 0,
+    'a successfully decoded state response resets the failure count before Engine evaluation');
+  assert.equal(reconnectHostTimers[2].delay, 1000,
+    'an Engine-input error after a successful GET does not inherit network backoff');
+  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, 1000);
+  assert.equal(reconnectHost.getStatus().productionSubmissionEnabled, false);
+  assert.equal(reconnectHost.getStatus().activationAuthorized, false);
+  assert.equal(reconnectHost.stop(), true);
+  assert.equal(reconnectHostTimers[2].cleared, true,
+    'Stop cancels the pending reconnect timer');
+  assert.equal(reconnectHost.getStatus().stateReadNextRetryDelayMs, null);
+  assert.equal(reconnectHostFetches, 3,
+    'the retry test makes state GETs only and never submits an action');
+  assert.ok(reconnectHostErrors.length >= 3);
+
   // Stop must invalidate an async provider result from its exact start
   // generation. A quick restart must not make the old result current again.
   let stopContextCalls = 0;
