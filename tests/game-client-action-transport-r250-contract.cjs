@@ -152,6 +152,100 @@ async function main() {
   assert.equal(bridgedActor.sourceFieldStates.alive, 'boolean_true',
     'R244 carries the raw alive flag representation into the native target contract');
 
+  // Party-wide permissions are separate from the owner's personal turn.
+  // The approved GET-only current-client receipt does not establish a JSON
+  // viewer object or values for these flags; only exact boolean fields in a
+  // synthetic response may be surfaced as evidence, never inferred.
+  const makePartyPayload = viewer => battlePayload({
+    match: { ...battlePayload().match, auto_play: false },
+    viewer,
+    teams: {
+      ally: { players_by_num: {
+        '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' },
+        '2': { key: 'ally:2', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
+      } },
+      enemy: { players_by_num: {
+        '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' },
+        '2': { key: 'enemy:2', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
+      } }
+    }
+  });
+  const normalizeParty = viewer => R244.normalizeGameClientBattleState(
+    makePartyPayload(viewer), { pageUserId: 'u-1', myBattleSide: 'ally' }
+  );
+
+  const partyWithoutViewer = normalizeParty(undefined);
+  assert.equal(partyWithoutViewer.decision.isPartyMatch, true);
+  assert.equal(partyWithoutViewer.viewer.isPartyLeader, null,
+    'an absent current-viewer leader flag remains unknown');
+  assert.equal(partyWithoutViewer.viewer.canToggleAuto, null,
+    'an absent team-control permission flag remains unknown');
+  assert.equal(partyWithoutViewer.decision.partyLeadershipStatus, 'match_leader_status_unavailable');
+  assert.equal(partyWithoutViewer.decision.partyLeaderEligible, false,
+    'unknown party leadership never becomes positive authorization');
+  assert.equal(partyWithoutViewer.decision.isViewerTurn, true,
+    'same-response page account/turn/side identity remains independently observable');
+  assert.equal(partyWithoutViewer.decision.canSubmitServerRequest, true,
+    'owner turn proof is separate from unavailable team-wide permission');
+  assert.equal(partyWithoutViewer.decision.canSubmitManualAction, false,
+    'missing page can_act remains a separate client-action gate');
+
+  const partyNonLeaderWithTogglePermission = normalizeParty({
+    can_act: true,
+    is_party_leader: false,
+    can_toggle_auto: true
+  });
+  assert.equal(partyNonLeaderWithTogglePermission.viewer.isPartyLeader, false);
+  assert.equal(partyNonLeaderWithTogglePermission.decision.partyLeadershipStatus, 'not_match_leader');
+  assert.equal(partyNonLeaderWithTogglePermission.decision.partyLeaderEligible, false);
+  assert.equal(partyNonLeaderWithTogglePermission.viewer.canToggleAuto, true,
+    'the explicit team-control permission remains a separate fact from leadership');
+  assert.equal(partyNonLeaderWithTogglePermission.decision.canSubmitServerRequest, true,
+    'a non-leader may still own the explicitly identified personal turn');
+  assert.equal(partyNonLeaderWithTogglePermission.decision.canSubmitManualAction, true,
+    'team-wide flags neither authorize nor block the owner's personal action domain');
+  assert.equal(partyNonLeaderWithTogglePermission.clientActionCandidates.length, 2);
+  assert.ok(partyNonLeaderWithTogglePermission.clientActionCandidates.every(candidate =>
+    candidate.clientButtonEnabledAfterTargetSelection === true
+  ), 'same-turn personal skill candidates remain independently evaluated');
+
+  const partyLeaderWithoutTogglePermission = normalizeParty({
+    can_act: true,
+    is_party_leader: true,
+    can_toggle_auto: false
+  });
+  assert.equal(partyLeaderWithoutTogglePermission.viewer.isPartyLeader, true);
+  assert.equal(partyLeaderWithoutTogglePermission.decision.partyLeadershipStatus, 'verified_match_leader');
+  assert.equal(partyLeaderWithoutTogglePermission.decision.partyLeaderEligible, true);
+  assert.equal(partyLeaderWithoutTogglePermission.viewer.canToggleAuto, false,
+    'leader evidence does not imply the distinct team-control permission');
+  assert.equal(partyLeaderWithoutTogglePermission.decision.canSubmitManualAction, true,
+    'the leader may act only through the separate current-owner turn');
+
+  const malformedPartyPermissions = normalizeParty({
+    can_act: true,
+    is_party_leader: 'true',
+    can_toggle_auto: 1
+  });
+  assert.equal(malformedPartyPermissions.viewer.isPartyLeader, null,
+    'truthy strings are not boolean leader permission evidence');
+  assert.equal(malformedPartyPermissions.viewer.canToggleAuto, null,
+    'numeric truthy values are not boolean team-control permission evidence');
+  assert.equal(malformedPartyPermissions.decision.partyLeadershipStatus, 'match_leader_status_unavailable');
+  assert.equal(malformedPartyPermissions.decision.partyLeaderEligible, false);
+  assert.equal(malformedPartyPermissions.decision.canSubmitManualAction, true,
+    'malformed team flags remain isolated from the owner personal-turn gate');
+
+  const soloWithoutPartyFlags = R244.normalizeGameClientBattleState(
+    battlePayload({ match: { ...battlePayload().match, auto_play: false }, viewer: {} }),
+    { pageUserId: 'u-1', myBattleSide: 'ally' }
+  );
+  assert.equal(soloWithoutPartyFlags.decision.isPartyMatch, false);
+  assert.equal(soloWithoutPartyFlags.decision.partyLeadershipStatus, 'not_required_1v1');
+  assert.equal(soloWithoutPartyFlags.decision.partyLeaderEligible, true,
+    '1v1 does not require team leadership evidence');
+
+
   const numericAliveZeroPayload = battlePayload();
   numericAliveZeroPayload.teams.enemy.players_by_num['1'].alive = 0;
   const numericAliveZeroBridge = R244.buildGameClientNativeEngineInputResearch244({
