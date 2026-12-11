@@ -1218,6 +1218,72 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
  * Heal thresholds, dynamic cost modifications or proc opportunities. Captured Revive is
  * a repeatable Cleric-line action, but readiness/cooldown remains a provider responsibility.
  */
+function validateReviveRecipientStateProjection(projection, skill) {
+  const invalid = () => fail(
+    'STRATEGY_REVIVE_RECIPIENT_PROJECTION_INVALID',
+    'R423 Revive recipient projection must retain the exact same-response typed same-side roster without raw identifiers'
+  );
+  const projectionFields = [
+    'schema', 'completeness', 'descriptorBindingSha256', 'responseIdentitySha256',
+    'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
+    'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
+  ].sort();
+  if (!projection || typeof projection !== 'object' || Array.isArray(projection)
+      || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
+      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1'
+      || !['complete', 'incomplete'].includes(projection.completeness)
+      || typeof projection.evidence !== 'string' || !projection.evidence.trim()
+      || !/^[a-f0-9]{64}$/.test(projection.descriptorBindingSha256 || '')
+      || projection.descriptorBindingSha256 !== sha256Hex(skillBook().skills[skill.name])
+      || !/^[a-f0-9]{64}$/.test(projection.responseIdentitySha256 || '')
+      || !/^[a-f0-9]{64}$/.test(projection.turnIdentitySha256 || '')
+      || !/^[a-f0-9]{64}$/.test(projection.actorIdentitySha256 || '')
+      || !['ally', 'enemy'].includes(projection.actorSide)
+      || projection.actorSideSourcePath !== 'turn.side'
+      || projection.targetSide !== projection.actorSide
+      || projection.targetSideSourcePath !== 'teams.' + projection.targetSide + '.players_by_num'
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || projection.targetCount !== projection.recipients.length
+      || !Array.isArray(projection.unresolvedFields)) {
+    invalid();
+  }
+  const recipientFields = [
+    'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
+    'shieldSourceState', 'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
+  ].sort();
+  const keys = new Set();
+  const unresolved = [];
+  const allowedStates = {
+    hpSourceState: new Set(['number_zero', 'number_positive']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    maxHpSourceState: new Set(['number_positive']),
+    shieldSourceState: new Set(['number_zero', 'number_positive'])
+  };
+  for (const row of projection.recipients) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== recipientFields.join('|')
+        || !/^[a-f0-9]{64}$/.test(row.targetKey || '')
+        || keys.has(row.targetKey)
+        || row.targetSide !== projection.actorSide
+        || row.targetSideSourcePath !== projection.targetSideSourcePath
+        || row.sameSideAsActor !== true) {
+      invalid();
+    }
+    keys.add(row.targetKey);
+    for (const [field, allowed] of Object.entries(allowedStates)) {
+      if (typeof row[field] !== 'string' || !row[field]) invalid();
+      if (!allowed.has(row[field])) unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+    }
+  }
+  unresolved.sort();
+  if (projection.unresolvedFields.some(value => typeof value !== 'string' || !value.trim())
+      || projection.unresolvedFields.slice().sort().join('|') !== unresolved.join('|')
+      || projection.completeness !== (unresolved.length === 0 ? 'complete' : 'incomplete')) {
+    invalid();
+  }
+  return structuredClone(projection);
+}
+
 function validateUnresolvedTargetSet(targetSet, skillName) {
   if (!targetSet || typeof targetSet !== 'object' || Array.isArray(targetSet)
       || !Object.prototype.hasOwnProperty.call(targetSet, 'status')) return null;
@@ -1659,11 +1725,15 @@ function createNativeLegalActionProvider({
             || !Array.isArray(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
-        const unknownTargetSetFields = Object.keys(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
+        const unknownTargetSetFields = Object.keys(targetSet)
+          .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
             { fields: unknownTargetSetFields.sort() });
         }
+        const reviveRecipientStateProjection = Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection')
+          ? validateReviveRecipientStateProjection(targetSet.reviveRecipientStateProjection, skill)
+          : null;
       } else {
         if (typeof targetProvider !== 'function') {
           fail('STRATEGY_TARGET_PROVIDER_MISSING', `targetProvider is required for ${skillName}`);
@@ -1744,6 +1814,8 @@ function createNativeLegalActionProvider({
             unresolvedTargetIds,
             shieldRejections,
             targetCoverage: structuredClone(targetCoverage),
+            ...(reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             evidence: {
               targetSetEvidence: targetSet.evidence,
               policy: 'quarantine_revive_action_only_keep_other_independently_validated_actions',
@@ -1909,6 +1981,8 @@ function createNativeLegalActionProvider({
             availabilityGates: structuredClone(availability.gates),
             targets: spec.targetEvidence,
             targetCoverage: structuredClone(targetCoverage),
+            ...(reviveRecipientStateProjection
+              ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
             turnBonus: envelope.evidence.turnBonus,
             resourceTransition: envelope.evidence.resourceTransition,
             tokenTransition: envelope.evidence.tokenTransition,
@@ -1963,6 +2037,8 @@ function createNativeLegalActionProvider({
           targetCandidateCount: validatedSpecs.length,
           targetSetEvidence: targetSet.evidence,
           targetCoverage: structuredClone(targetCoverage),
+          ...(reviveRecipientStateProjection
+            ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
           envelopeRejections,
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
             availability: structuredClone(availabilityCallbackBinding),
@@ -1988,6 +2064,8 @@ function createNativeLegalActionProvider({
         targetCandidateCount: validatedSpecs.length,
         targetSetEvidence: targetSet.evidence,
         targetCoverage: structuredClone(targetCoverage),
+        ...(reviveRecipientStateProjection
+          ? { reviveRecipientStateProjection: structuredClone(reviveRecipientStateProjection) } : {}),
         envelopeRejections,
         ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
           availability: structuredClone(availabilityCallbackBinding),
