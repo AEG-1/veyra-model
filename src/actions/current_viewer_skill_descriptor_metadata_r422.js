@@ -21,7 +21,7 @@
         const field = `me.skills[${index}].${key}`;
         throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
           `${field} must be an own data property`, {
-            field, present: true, valueType: 'accessor'
+            field, path: field, present: true, valueType: 'accessor'
           });
       }
       return { present: true, key, value: descriptor.value };
@@ -55,7 +55,7 @@
   
   const OMIT_JSON_VALUE = Symbol('omit-json-value');
 
-  function cloneOwnJsonValue(value, field, seen, arrayElement = false) {
+  function cloneOwnJsonValue(value, field, seen) {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
@@ -79,7 +79,7 @@
           if (String(index) in value) {
             throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
               `${itemField} must not be inherited`, {
-                field: itemField, present: false, valueType: 'inherited'
+                field: itemField, path: itemField, present: false, valueType: 'inherited'
               });
           }
           result.push(null);
@@ -88,10 +88,10 @@
         if (!own(descriptor, 'value')) {
           throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
             `${itemField} must be an own data property`, {
-              field: itemField, present: true, valueType: 'accessor'
+              field: itemField, path: itemField, present: true, valueType: 'accessor'
             });
         }
-        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen, true);
+        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
         result.push(cloned === OMIT_JSON_VALUE ? null : cloned);
       }
     } else {
@@ -106,7 +106,7 @@
               field: itemField, present: true, valueType: 'accessor'
             });
         }
-        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen, false);
+        const cloned = cloneOwnJsonValue(descriptor.value, itemField, seen);
         if (cloned !== OMIT_JSON_VALUE) {
           Object.defineProperty(result, key, {
             value: cloned, enumerable: true, writable: true, configurable: true
