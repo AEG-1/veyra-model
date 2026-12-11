@@ -1,0 +1,100 @@
+name: Plan 07 R489 blocked candidate-coverage draft
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/generate_plan07_candidate_coverage_draft_r489.js
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - src/actions/**
+      - src/core/**
+      - src/strategy/**
+      - runtime/**
+      - build/module-registry.json
+      - dist/veyra-headless-runtime-r508.cjs
+      - data/**
+      - tests/offline-candidate-bridge-r550.cjs
+      - tests/plan07-stage-d-training-runner-contract.cjs
+      - tests/plan07-stage-d-one-cell-integration.cjs
+      - tests/offline-action-domain-matrix-r509.cjs
+      - tests/game-client-action-transport-r250-contract.cjs
+      - tests/independent-sibling-audit-*.cjs
+      - tests/plan07-candidate-coverage-draft-r489.cjs
+      - tests/test-group-runner-contract.cjs
+      - scripts/test-groups.js
+      - PLAN.md
+      - package.json
+      - package-lock.json
+      - .github/workflows/plan07-r489-candidate-coverage-draft.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/generate_plan07_candidate_coverage_draft_r489.js
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - src/actions/**
+      - src/core/**
+      - src/strategy/**
+      - runtime/**
+      - build/module-registry.json
+      - dist/veyra-headless-runtime-r508.cjs
+      - data/**
+      - tests/offline-candidate-bridge-r550.cjs
+      - tests/plan07-stage-d-training-runner-contract.cjs
+      - tests/plan07-stage-d-one-cell-integration.cjs
+      - tests/offline-action-domain-matrix-r509.cjs
+      - tests/game-client-action-transport-r250-contract.cjs
+      - tests/independent-sibling-audit-*.cjs
+      - tests/plan07-candidate-coverage-draft-r489.cjs
+      - tests/test-group-runner-contract.cjs
+      - scripts/test-groups.js
+      - PLAN.md
+      - package.json
+      - package-lock.json
+      - .github/workflows/plan07-r489-candidate-coverage-draft.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan07-r489-blocked-draft-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-blocked-draft:
+    name: Build and verify blocked R489 diagnostic draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Refresh generated runtime outputs
+        run: npm run build:refresh
+
+      - name: Verify generated runtime outputs
+        run: npm run build:verify
+
+      - name: Verify blocked R489 draft contract
+        run: node tests/plan07-candidate-coverage-draft-r489.cjs
+
+      - name: Generate blocked diagnostic draft
+        run: |
+          node scripts/generate_plan07_candidate_coverage_draft_r489.js \
+            --output "$RUNNER_TEMP/plan07-r489-blocked-draft.json"
+
+      - name: Retain blocked diagnostic draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan07-r489-blocked-candidate-coverage-draft
+          path: ${{ runner.temp }}/plan07-r489-blocked-draft.json
+          if-no-files-found: error
+          retention-days: 30
