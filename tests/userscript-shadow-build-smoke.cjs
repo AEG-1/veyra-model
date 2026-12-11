@@ -679,9 +679,9 @@ async function runScenario({
       const timeoutSignal = timeoutAbortSignals[0];
       assert.equal(timeoutSignal.aborted, false);
       assert.equal(installed.getStatus().shadowRunning, true);
-      assert.equal(installed.stop(), true,
-        'the generated controller Stop ends the pinned session before the state-read deadline');
-      assert.equal(installed.getStatus().shadowRunning, false);
+      stopButton.click();
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'the rendered Stop control ends the pinned session before the state-read deadline');
       assert.equal(installed.getStatus().killSwitchEngaged, true,
         'Stop engages the actual R245 kill switch before the pending request deadline fires');
       assert.equal(installed.getStatus().lastError, null,
