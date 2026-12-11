@@ -35,6 +35,26 @@ Start or resume from repository state, not private chat history.
 - No person is a project dependency. When someone is absent, continue independent work. Take over from their last published branch, commit or artifact; announce the takeover in #492 and the canonical thread, update ownership where useful, and preserve the original branch. Returning contributors resume from current published state and coordinate rather than overwrite.
 - A pending review or running Actions job blocks only the integration or claim that depends on it. Do not wait idly; do independent work and reuse successful artifacts for unchanged inputs.
 
+## Evidence analysis and hypothesis simulation
+
+- **Do not stop research because one field is missing.** A missing `target`, applier, duration, multiplier, cursor or effect-ledger field means the source did not provide that field in that record. It does not mean zero, false, no effect, impossible, or “skip the match.” Preserve the exact missing/null/empty/zero/false/malformed distinction in the evidence table.
+- Read and analyze the whole pinned artifact or a deterministic, declared partition with its denominator. Do not use a tiny handful of rows as the basis for a mechanics conclusion. Profile relevant event families and slices first, then trace same-match/same-turn context and compare independent representations. Reuse the pinned Parquet artifact; do not reconvert unchanged input.
+- When direct fields are absent, derive **hypothesis inputs** only from identified observations and context: event kind, actor/target relations, turn/sequence context, roster state, resource/effect markers, before/after outcomes and the maintained Engine's known behavior. State the mapping and assumptions. Use multiple plausible alternatives (including “field remains unknown”) rather than silently choosing one default.
+- Run each alternative as a separate offline scenario/world. Report which results are invariant, which depend on the hypothesis, and the range of possible outcomes. Apply hypothetical patches only to cloned simulator state. Do not mutate original evidence or turn raw frequency into a probability.
+- Missing evidence is a **local research uncertainty**, not a project-wide blocker. Continue unrelated mechanics and produce partial, correctly scoped analyses. Mark a bounded hypothesis space incomplete but still publish its comparative results.
+- Keep four paths distinct: (1) observed/corroborated evidence, (2) inferred hypothesis scenarios, (3) simulator implementation, and (4) live legal-action/transport authorization. Hypothesis candidates may inform offline development and sensitivity analysis; they never enter a verified R489 candidate receipt, live action list, production recommendation or qualification score unless independently promoted by the governing Plan.
+- The phrase **fail closed** applies to live action authorization and irreversible/security-sensitive operations: owner account, fresh own turn, same-response identity, candidate legality, target/permission, idempotency, ambiguous-outcome reconciliation, kill switch, rollback and release/activation. Do not apply it as a blanket rule to historical analysis or offline simulation. If a live action depends on an unknown, withhold that action—not the whole analysis or unrelated supported actions.
+
+## Repository root file roles
+
+These root files are separate entry points with different consumers; do not combine them into a mega-file:
+- `AGENTS.md` is the operating and evidence-work protocol used to resume engineering work.
+- `CONTRIBUTING.md` is GitHub's human contributor entry point and links to the detailed operating rules here.
+- `SECURITY.md` is GitHub's conventional security-reporting policy path; keep it at the repository root.
+- `README.md` is the product overview and navigation page.
+- `PLAN.md` is the governing product contract.
+- `package.json` defines npm scripts/dependencies; `package-lock.json` is the separately generated, exact dependency-resolution graph used by `npm ci`. They cannot be merged into one JSON file.
+
 ## Engineering and verification
 
 - Extend the existing source of truth and modular architecture. Inspect consumers and contracts before changing behavior; do not add a duplicate provider, registry, checker, framework or board without a demonstrated gap.
