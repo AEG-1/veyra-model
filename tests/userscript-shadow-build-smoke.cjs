@@ -364,7 +364,8 @@ async function runScenario({
       if (asyncLifecycle === 'stop_restart_get' || asyncLifecycle === 'navigate_during_get') {
         return new Promise(resolve => pendingFetchResolutions.push(() => resolve(response)));
       }
-      if (asyncLifecycle === 'timeout_abort_retry' && timeoutAbortSignals.length === 0) {
+      if ((asyncLifecycle === 'timeout_abort_retry' || asyncLifecycle === 'timeout_abort_after_stop')
+          && timeoutAbortSignals.length === 0) {
         const signal = options.signal;
         timeoutAbortSignals.push(signal);
         return new Promise((resolve, reject) => {
@@ -672,6 +673,43 @@ async function runScenario({
         'successful recovery clears the retry delay while ordinary polling continues');
       assert.equal(fetchCalls.length, 2,
         'one timed-out GET and one successful recovery GET are the only state reads');
+    } else if (asyncLifecycle === 'timeout_abort_after_stop') {
+      await waitFor(() => fetchCalls.length === 1 && timeoutAbortSignals.length === 1,
+        'the installed controller must have an in-flight R245 state GET before Stop');
+      const timeoutSignal = timeoutAbortSignals[0];
+      assert.equal(timeoutSignal.aborted, false);
+      assert.equal(installed.getStatus().shadowRunning, true);
+      assert.equal(installed.stop(), true,
+        'the generated controller Stop ends the pinned session before the state-read deadline');
+      assert.equal(installed.getStatus().shadowRunning, false);
+      assert.equal(installed.getStatus().killSwitchEngaged, true,
+        'Stop engages the actual R245 kill switch before the pending request deadline fires');
+      assert.equal(installed.getStatus().lastError, null,
+        'an explicit Stop starts without a stale timeout diagnostic');
+
+      const deadlineTimer = [...timers.entries()].find(([, timer]) => timer?.delayMs === 15000);
+      assert.ok(deadlineTimer,
+        'the in-flight installed GET still owns its R245 request-deadline timer after Stop');
+      timers.delete(deadlineTimer[0]);
+      deadlineTimer[1].callback();
+      await waitFor(() => timeoutSignal.aborted && timeoutAbortEvents === 1,
+        'the real R245 deadline aborts the old GET even though its session has already stopped');
+      await flushContinuations();
+
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'a late request timeout cannot revive the stopped generation');
+      assert.equal(installed.getStatus().lastError, null,
+        'a timeout rejection from the stopped generation is not surfaced as a runtime error');
+      assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
+        'a stopped-generation timeout cannot advance the reconnect counter');
+      assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
+        'a stopped-generation timeout cannot publish a retry delay');
+      assert.equal([...timers.values()].some(timer => timer?.delayMs === 650), false,
+        'a stopped-generation timeout cannot schedule the 650 ms reconnect');
+      assert.equal(fetchCalls.length, 1,
+        'the stopped generation performs no retry or additional state GET');
+      assert.equal(installed.getStatus().requestSent, false,
+        'the stopped state-read timeout never claims an action request was sent');
     } else if (asyncLifecycle === 'navigate_during_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the installed userscript must have an in-flight state GET before page navigation');
@@ -957,6 +995,14 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
     asyncLifecycle: 'timeout_abort_retry'
+  });
+
+  // A deadline that expires after Stop still aborts the stale GET, but must
+  // not publish a runtime error or schedule reconnect for the stopped session.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'page_context_changed',
+    asyncLifecycle: 'timeout_abort_after_stop'
   });
 
   // The same-response authenticated me identity must also be strictly
