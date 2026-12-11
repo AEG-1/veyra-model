@@ -174,7 +174,7 @@ function testReferences(domain, cellKey, binding) {
     ...lockedReference(binding, 'test',
       'tests/offline-action-domain-matrix-r509.cjs', domain.domainId),
     testId: 'R509_CLASS_SKILL_MODE_DOMAIN_MATRIX',
-    testRef: lineReference('tests/offline-action-domain-matrix-r509.cjs', 'assert.equal(matrix.rows.length, 174)'),
+    testRef: lineReference('tests/offline-action-domain-matrix-r509.cjs', 'const matrix = api.inspectVeyraOfflineSelfPlayActionDomainMatrixR509();'),
     evidenceClass: 'TIER1_DIAGNOSTIC_ONLY_NOT_CANDIDATE_COMPLETENESS',
     note: 'Audits class-skill/mode readiness; it does not prove an authenticated loadout or exact R550 candidate set.'
   }];
