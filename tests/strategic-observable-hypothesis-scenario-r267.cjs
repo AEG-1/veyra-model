@@ -92,7 +92,10 @@ assert.equal(built.coverage.probabilitiesAssigned, false);
 assert.equal(built.scenarios.length, 3);
 assert.ok(built.scenarios.every(row => row.syntheticOnly === true && row.hypothesisOnly === true));
 assert.ok(built.scenarios.every(row => row.hypothesisTrace.length === 1));
-assert.equal(built.scenarios[0].initialState.find(row => row.id === 'ally-2').aegisProtections, undefined,
+const unobservedScenario = built.scenarios.find(row =>
+  row.hypothesisTrace[0].optionId === 'field-remains-unobserved');
+assert.ok(unobservedScenario, 'the explicit unobserved alternative is present');
+assert.equal(unobservedScenario.initialState.find(row => row.id === 'ally-2').aegisProtections, undefined,
   'the observed missing field remains missing in the explicit unobserved baseline');
 assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtections, undefined,
   'hypothesis generation must never mutate observed baseline state');
@@ -159,7 +162,12 @@ assert.equal(truncated.hiddenStateSet.complete, false,
 const empty = buildHypothesisCompletionSetR267({
   hypothesisSetId: 'no-hypotheses-yet',
   baselineScenario: baseline,
-  hypothesisGroups: [{ id: 'not-yet-modeled', options: [] }]
+  hypothesisGroups: [{
+    id: 'not-yet-modeled',
+    rationale: 'The field is still under discovery and no plausible value alternatives have been authored.',
+    evidenceRefs: ['fixture://no-hypothesis-yet'],
+    options: []
+  }]
 });
 assert.equal(empty.scenarios.length, 0);
 assert.equal(empty.coverage.unmodeledGroups[0].disposition, 'not_modeled_no_valid_options');
