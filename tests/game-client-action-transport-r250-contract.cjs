@@ -3004,6 +3004,52 @@ async function main() {
   assert.equal(callerAbortTimers.scheduled[0].cleared, true,
     'caller cancellation must clear the request deadline timer');
 
+  // Stop can arrive after GET headers but before the response body is read.
+  // This body deliberately ignores AbortSignal; the caller-abort race must
+  // still release readBattleState and clear its independent request deadline.
+  {
+    const bodyAbortTimers = createManualTimerHarness();
+    const bodyCaller = new FakeAbortController();
+    let bodyRequestSignal = null;
+    let bodyReadStarted = false;
+    const bodyTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl(url, options) {
+        assert.match(url, /pvp_battle_state\\.php/);
+        assert.equal(options.method, 'GET');
+        bodyRequestSignal = options.signal;
+        return {
+          ok: true,
+          status: 200,
+          json() {
+            bodyReadStarted = true;
+            return new Promise(() => {});
+          }
+        };
+      },
+      requestTimeoutMs: 15000,
+      requestTimeoutSetTimeoutImpl: bodyAbortTimers.setTimeout,
+      requestTimeoutClearTimeoutImpl: bodyAbortTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    });
+    const bodyRead = bodyTransport.readBattleState(7001, 0, { signal: bodyCaller.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(bodyReadStarted, true,
+      'the response body must be pending before the cancellation scenario begins');
+    assert.equal(bodyRequestSignal.aborted, false);
+    assert.equal(bodyAbortTimers.scheduled.length, 1);
+    bodyCaller.abort(new Error('operator Stop during response.json()'));
+    await assert.rejects(bodyRead, error =>
+      error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+        && error.requestKind === 'battle_state_get'
+        && error.requestSent === false,
+    'Stop during body consumption is caller cancellation, not unreadable JSON or timeout');
+    assert.equal(bodyRequestSignal.aborted, true,
+      'Stop during response.json() aborts the composed GET signal');
+    assert.equal(bodyRequestSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
+    assert.equal(bodyAbortTimers.scheduled[0].cleared, true,
+      'Stop during body consumption clears the request deadline timer');
+  }
+
   const preAbortedCaller = new FakeAbortController();
   preAbortedCaller.abort(new Error('already stopped'));
   const preAbortedTimers = createManualTimerHarness();
