@@ -68,9 +68,9 @@ function testTransportEndpointOverrideBoundary() {
   const invalidOverrides = [
     ['state', 'https://attacker.example/state'],
     ['page', '//attacker.example/csrf'],
-    ['action', 'https://attacker.example/collect'],
+    ['action', String.fromCharCode(92) + 'attacker.example' + String.fromCharCode(92) + 'collect'],
     ['action', '\\\\attacker.example\\\\collect'],
-    ['state', '/pvp_battle_state.php?next=https://attacker.example'],
+    ['state', '/pvp_battle' + String.fromCharCode(92) + 'state.php']
     ['page', '/pvp_battle.php#fragment'],
     ['action', 'javascript:alert(1)'],
     ['action', ' data:text/plain,exfiltrate'],
@@ -81,7 +81,7 @@ function testTransportEndpointOverrideBoundary() {
       fetchImpl,
       endpoints: { [name]: value }
     }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
-    name + ' endpoint override must reject non-relative or URL-normalizing input');
+    name + ' endpoint override must reject non-relative or URL-normalizing input: ' + JSON.stringify(value));
   }
   assert.throws(() => R245.createGameClientActionTransportResearch245({
     fetchImpl, endpoints: 'https://attacker.example'
