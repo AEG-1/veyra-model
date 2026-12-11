@@ -60,7 +60,7 @@ except ImportError:
         _signal_is_present,
     )
 
-SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v3"
+SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v4"
 MAX_CONTEXT_SIGNATURES_PER_SIGNAL = 1024
 VALUE_RELATION_BUCKETS = (
     "same_value", "different_value", "type_mismatch",
@@ -96,6 +96,24 @@ LOG_CONTEXT_FIELDS = (
     "standalone_formula_shape",
 )
 JOIN_OUTCOMES = ("no_log_row", "one_log_row", "ambiguous_multiple_log_rows")
+SIDE_RELATION_BUCKETS = (
+    "same_side", "opposing_side", "missing_or_unknown", "invalid_or_mixed",
+)
+RAW_ACTOR_SIDE_INDEX = RAW_CONTEXT_FIELDS.index("embedded_actor_side")
+RAW_TARGET_SIDE_INDEX = RAW_CONTEXT_FIELDS.index("embedded_target_side")
+LOG_ACTOR_SIDE_INDEX = LOG_CONTEXT_FIELDS.index("standalone_actor_side")
+LOG_TARGET_SIDE_INDEX = LOG_CONTEXT_FIELDS.index("standalone_target_side")
+
+
+def _actor_target_side_relation(actor_side: str, target_side: str) -> str:
+    """Classify same-row side labels without emitting or inferring identities."""
+    supported = {"ally", "enemy"}
+    if actor_side in supported and target_side in supported:
+        return "same_side" if actor_side == target_side else "opposing_side"
+    invalid = {"other_string", "malformed_type"}
+    if actor_side in invalid or target_side in invalid:
+        return "invalid_or_mixed"
+    return "missing_or_unknown"
 
 # Fixed aliases for the two skills whose action/recipient semantics remain
 # disputed. Exact descriptor names are transient filters only.
@@ -282,6 +300,9 @@ def summarize_raw_linked_mechanics(
     focused_standalone_target_sides: dict[str, Counter[str]] = {
         alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
     }
+    focused_standalone_actor_target_side_relations: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
     focused_standalone_effect_shapes: dict[str, Counter[str]] = {
         alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
     }
@@ -333,7 +354,12 @@ def summarize_raw_linked_mechanics(
             focused_standalone_actor_sides[focus_name][_side_bucket(actor, "side")] += 1
             focused_standalone_target_shapes[focus_name][_member_shape(details, "target")] += 1
             focused_standalone_target_key_states[focus_name][_path_state(details, "target.key")] += 1
-            focused_standalone_target_sides[focus_name][_side_bucket(target, "side")] += 1
+            actor_side = _side_bucket(actor, "side")
+            target_side = _side_bucket(target, "side")
+            focused_standalone_target_sides[focus_name][target_side] += 1
+            focused_standalone_actor_target_side_relations[focus_name][
+                _actor_target_side_relation(actor_side, target_side)
+            ] += 1
             focused_standalone_effect_shapes[focus_name][_member_shape(details, "effect")] += 1
             hp_before_state = _path_state(data, "details.target.hp_before")
             hp_after_state = _path_state(data, "details.target.hp_after")
@@ -580,6 +606,9 @@ def summarize_raw_linked_mechanics(
         linked_skill_name_relations: Counter[str] = Counter()
         linked_skill_id_relations: Counter[str] = Counter()
         linked_skill_cost_relations: Counter[str] = Counter()
+        linked_embedded_actor_target_side_relations: Counter[str] = Counter()
+        linked_standalone_actor_target_side_relations: Counter[str] = Counter()
+        linked_actor_target_side_relation_pairs: Counter[tuple[str, str]] = Counter()
 
         for pair, occurrence_count in pair_occurrences.items():
             hit_count = log_hits.get(pair, 0)
@@ -605,6 +634,19 @@ def summarize_raw_linked_mechanics(
                 if FOCUSED_SKILL_TOKENS.get(signature[-3]) != alias:
                     continue
                 raw_context = signature[:len(RAW_CONTEXT_FIELDS)]
+                embedded_side_relation = _actor_target_side_relation(
+                    raw_context[RAW_ACTOR_SIDE_INDEX],
+                    raw_context[RAW_TARGET_SIDE_INDEX],
+                )
+                standalone_side_relation = _actor_target_side_relation(
+                    log_context[LOG_ACTOR_SIDE_INDEX],
+                    log_context[LOG_TARGET_SIDE_INDEX],
+                )
+                linked_embedded_actor_target_side_relations[embedded_side_relation] += count
+                linked_standalone_actor_target_side_relations[standalone_side_relation] += count
+                linked_actor_target_side_relation_pairs[
+                    (embedded_side_relation, standalone_side_relation)
+                ] += count
                 (
                     embedded_actor_key, embedded_target_key,
                     embedded_skill_name, embedded_skill_id, embedded_skill_cost,
@@ -658,6 +700,10 @@ def summarize_raw_linked_mechanics(
             },
             "standalone_target_side_counts": {
                 key: int(value) for key, value in sorted(focused_standalone_target_sides[alias].items())
+            },
+            "standalone_actor_target_side_relation_counts": {
+                key: int(focused_standalone_actor_target_side_relations[alias][key])
+                for key in SIDE_RELATION_BUCKETS
             },
             "standalone_effect_object_shape_counts": {
                 key: int(value) for key, value in sorted(focused_standalone_effect_shapes[alias].items())
@@ -720,6 +766,22 @@ def summarize_raw_linked_mechanics(
             "linked_skill_cost_value_relation_counts": {
                 key: int(linked_skill_cost_relations[key]) for key in VALUE_RELATION_BUCKETS
             },
+            "linked_embedded_actor_target_side_relation_counts": {
+                key: int(linked_embedded_actor_target_side_relations[key])
+                for key in SIDE_RELATION_BUCKETS
+            },
+            "linked_standalone_actor_target_side_relation_counts": {
+                key: int(linked_standalone_actor_target_side_relations[key])
+                for key in SIDE_RELATION_BUCKETS
+            },
+            "linked_actor_target_side_relation_pairs": [
+                {
+                    "embedded_relation": pair[0],
+                    "standalone_relation": pair[1],
+                    "embedded_event_occurrences": int(count),
+                }
+                for pair, count in sorted(linked_actor_target_side_relation_pairs.items())
+            ],
         }
 
         # Exact-name filters have one full-data denominator: every standalone
@@ -730,6 +792,8 @@ def summarize_raw_linked_mechanics(
             raise RawLinkedMechanicsError("focused skill detail kinds do not reconcile for " + alias)
         if sum(focused_standalone_target_hp_pairs[alias].values()) != focused_standalone_rows[alias]:
             raise RawLinkedMechanicsError("focused skill target HP pairs do not reconcile for " + alias)
+        if sum(focused_standalone_actor_target_side_relations[alias].values()) != focused_standalone_rows[alias]:
+            raise RawLinkedMechanicsError("focused skill standalone actor/target side relations do not reconcile for " + alias)
         if sum(pair_outcomes.values()) != len(pair_occurrences):
             raise RawLinkedMechanicsError("focused skill candidate-pair outcomes do not reconcile for " + alias)
         if sum(occurrence_outcomes.values()) != sum(pair_occurrences.values()):
@@ -746,6 +810,12 @@ def summarize_raw_linked_mechanics(
             raise RawLinkedMechanicsError("focused skill ID relations do not reconcile for " + alias)
         if sum(linked_skill_cost_relations.values()) != linked_occurrences:
             raise RawLinkedMechanicsError("focused skill cost relations do not reconcile for " + alias)
+        if sum(linked_embedded_actor_target_side_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill linked embedded side relations do not reconcile for " + alias)
+        if sum(linked_standalone_actor_target_side_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill linked standalone side relations do not reconcile for " + alias)
+        if sum(linked_actor_target_side_relation_pairs.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill linked side relation pairs do not reconcile for " + alias)
 
     return {
         "schema": SCHEMA,
@@ -790,6 +860,8 @@ def summarize_raw_linked_mechanics(
             "actor_target_key_values_emitted": False,
             "actor_target_key_value_relation_categories_emitted": True,
             "actor_target_key_value_relation_establishes_identity": False,
+            "focused_actor_target_side_relation_categories_emitted": True,
+            "focused_actor_target_side_relation_establishes_actor_identity_or_target_authorization": False,
             "skill_descriptor_values_emitted": False,
             "skill_descriptor_value_relation_categories_emitted": True,
             "skill_descriptor_relation_establishes_skill_identity_or_cost_semantics": False,
@@ -816,6 +888,8 @@ def summarize_raw_linked_mechanics(
             "Signal path presence means the JSON leaf exists after parent traversal; null and malformed leaf values count as present and remain distinct in the source-state counts.",
             "Same-candidate linkage does not establish chronology, cursor ordering, trigger causality, owner/recipient clocks, before/after transitions, formula parity or server rule semantics.",
             "Focused skill evidence filters exact names from data/skill_book.json and emits only fixed aliases, event/source-state categories and aggregate counts.",
+            "Focused actor/target side relations compare same-row ally/enemy labels only; missing/unknown and invalid/mixed states remain explicit, and no side relation establishes authenticated actor identity or target authorization.",
+            "Raw embedded actor/target side relations and standalone log actor/target side relations are reported separately for structurally linked occurrences; candidate linkage does not prove they are the same event.",
             "Focused skill target HP positive-to-zero co-occurrence is same-row evidence only; it does not identify a kill cause, actor authority, applier, protected recipient or effect lifecycle.",
             "A missing target object/key in a focused skill row is not repaired from the match roster or page effects; no recipient is inferred.",
         ],
@@ -968,6 +1042,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             "standalone_actor_key_state_counts",
             "standalone_target_key_state_counts",
             "standalone_target_side_counts",
+            "standalone_actor_target_side_relation_counts",
             "standalone_effect_object_shape_counts",
             "standalone_log_id_source_state_counts",
             "standalone_turn_no_source_state_counts",
@@ -990,7 +1065,28 @@ def render_markdown(report: dict[str, Any]) -> str:
                     f"{key}={value:,}" for key, value in present.items()
                 ))
         lines.append(
-            f"- {alias} linked actor-key relations: " +
+            f"- {alias} linked embedded actor→target side relations: " +
+            ", ".join(
+                f"{key}={value:,}"
+                for key, value in item["linked_embedded_actor_target_side_relation_counts"].items()
+                if value
+            ) +
+            "; linked standalone actor→target side relations: " +
+            ", ".join(
+                f"{key}={value:,}"
+                for key, value in item["linked_standalone_actor_target_side_relation_counts"].items()
+                if value
+            )
+        )
+        lines.append(
+            f"- {alias} embedded/standalone side relation pairs: " +
+            ", ".join(
+                f"{row['embedded_relation']}→{row['standalone_relation']}={row['embedded_event_occurrences']:,}"
+                for row in item["linked_actor_target_side_relation_pairs"]
+            )
+        )
+        lines.append(
+            f"- {alias} linked actor-key relations: "
             ", ".join(
                 f"{key}={value:,}" for key, value in item["linked_actor_key_value_relation_counts"].items()
                 if value
