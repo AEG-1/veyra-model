@@ -158,7 +158,7 @@ npm run test:repository-build-integrity
 
 The maintained audit classifies every tracked path and records imports, detected external imports, path/package/workflow consumers, registry membership, build target reachability and unresolved static references. Static analysis cannot rule out computed imports, reflection, shell-generated paths or out-of-repository consumers. A zero-consumer row remains a review candidate, not a deletion decision.
 
-**Disposition:** the tree baseline is reconciled through `15b2fdb530fa057e815bb24e75b71ece0e04caf1`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
+**Disposition at this archived baseline:** the tree was reconciled through `15b2fdb530fa057e815bb24e75b71ece0e04caf1`; no speculative rename, merge or deletion was proposed. #485 was subsequently closed as `completed` on 2026-12-10. Any later candidate still requires one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
 
 ## Conservative candidate disposition — 2026-12-11
 
@@ -209,7 +209,7 @@ Applying this PR's three-path diagnostic retirement and formula-fixture path-lit
 
 ### Exact-head post-cleanup consumer audit
 
-The exact PR tree was independently inventoried by consumer-audit run [#48854063825](https://github.com/AEG-1/veyra-model/actions/runs/48854063825). Its retained full JSON/Markdown artifact is **16557679229**, SHA-256 digest `62c2dd1cc21e13de6df257360995ea47fe00afd11dea16ddc99cfee01ec01873` (30-day retention, expires 2027-01-10).
+An initial pre-sync audit of the cleanup branch was recorded by run [#48854063825](https://github.com/AEG-1/veyra-model/actions/runs/48854063825), artifact `16557679229`, digest `sha256:62c2dd1cc21e13de6df257360995ea47fe00afd11dea16ddc99cfee01ec01873`. The final synchronized PR head `44f3f20d6a08c486eeffe89b018e00a997cf6724` was independently inventoried by post-sync run [#48855272583](https://github.com/AEG-1/veyra-model/actions/runs/48855272583); its full JSON/Markdown artifact is **16560117393**, SHA-256 digest `0bf97f78bfa1a77f798f6954a5ab342762449eab04d02cd94f3ca2be77a4b5ff` (30-day retention, expires 2027-01-10).
 
 The report confirms:
 
@@ -222,6 +222,6 @@ The report confirms:
 - The historical formula-member fixture is a visible test consumer, not an orphan.
 - The three retired Cloudflare diagnostic paths are absent from the inventory.
 
-The same exact head passed Engine validation #48854063829 and sanitized historical match/log analysis #48854063770. Retained R508 syntax and unrelated pinned-Parquet analysis lanes were skipped by path scope, not claimed as passes. The artifact is the full per-path inventory, not merely an aggregate count; static analysis still cannot prove the absence of undocumented external/manual use.
+The synchronized exact head passed Engine validation #48855272534 and sanitized historical match/log analysis #48855272528; post-sync repository consumer audit #48855272583 also passed. Retained R508 syntax and unrelated pinned-Parquet analysis lanes were skipped by path scope, not claimed as passes. The artifact is the full per-path inventory, not merely an aggregate count; static analysis still cannot prove the absence of undocumented external/manual use.
 
 **Disposition:** all three retired one-shot diagnostic files are removed as a single completed retirement; the sanitized formula fixture is retained and its consumer is statically visible. #485 was already closed as completed on 2026-12-10; this PR is a post-closure evidence-backed cleanup follow-up and does not reopen or re-close it.
