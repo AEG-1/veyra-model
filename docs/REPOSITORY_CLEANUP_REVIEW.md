@@ -182,11 +182,11 @@ The candidate `tests/fixtures/raw_embedded_formula_member_types_v1.json` is **no
 
 **Disposition:** remove the fully retired one-shot diagnostic family; retain the formula fixture with an explicit discoverable path. This advances #485 without deleting active historical evidence or changing any Engine/product behavior. A fresh exact-head audit artifact is required to confirm the post-cleanup candidate list and path counts before closing #485.
 
-## Post-#619 current-main reconciliation — 2026-12-11
+## Post-#622/#623 integrated cleanup audit — 2026-12-11
 
-Protected main before this cleanup is `d61ceb26298019b2acc1962109cf0e64819551df` (tree `d61ceb26298019b2acc1962109cf0e64819551df`): 328 tracked files, 239 source-scope paths, 79 registered modules and 12 tracked workflows. This includes the merged #618 R244 descriptor boundary and #619 workflow inventory/consumer-audit integration.
+The exact protected-main snapshot for final integration is commit `4ee3952be85286276bc201e15d15dd450adb8d3b`, Git tree `d18bcee3a1c8afcbecec56b6f360b353d1d5b8dd`. It includes the merged #619 read-only consumer-audit workflow and 12-workflow inventory, #622 asynchronous Stop/restart invalidation regression tests, and #623 R244 own/inherited accessor-safe descriptor boundary.
 
-The cleanup branch syncs that exact main as a merge parent; its resulting tree is `a48e3cf0e5f56ee2d284956b198785903a97a865` at head `eceb90956c97fe7cd375ad2470d8349912bfb1af`. After removing the three retired diagnostic files and retaining the live fixture, the tree has **325 tracked files**, **236 source-scope paths**, **79 registered modules** and **12 workflows**.
+Applying this PR's three-path diagnostic retirement and formula-fixture path-literal correction to that current main produces **325 tracked files**, **236 source-scope paths**, **79 registered modules** and **12 workflows**. The #622/#623 merges modify existing paths but do not change these counts.
 
 | Path area | Post-cleanup tracked paths |
 |---|---:|
@@ -207,6 +207,21 @@ The cleanup branch syncs that exact main as a merge parent; its resulting tree i
 | Root files | 8 |
 | **Total** | **325** |
 
-The three removed paths account for the entire net path reduction: two `scripts/phase1/cloudflare-route-diagnostic/` files and one `tests/phase1/cloudflare-route-diagnostic.test.mjs`. The maintained Engine registry remains at 79 modules; the 12 workflow inventory remains synchronized with `docs/CI_AND_TESTS.md` and the registered repository-structure test introduced by #619.
+### Exact-head post-cleanup consumer audit
 
-**Post-cleanup audit status:** the exact PR head must complete the new `repository-consumer-audit.yml` job to publish the new 325-path JSON/Markdown artifact and verify the remaining conservative candidate list. #485 remains open until that refreshed map is checked and all candidates have explicit retain/remove disposition.
+The exact PR tree was independently inventoried by consumer-audit run [#48854063825](https://github.com/AEG-1/veyra-model/actions/runs/48854063825). Its retained full JSON/Markdown artifact is **16557679229**, SHA-256 digest `62c2dd1cc21e13de6df257360995ea47fe00afd11dea16ddc99cfee01ec01873` (30-day retention, expires 2027-01-10).
+
+The report confirms:
+
+- **325/325** tracked files classified.
+- 236 source-scope paths; 79 registered modules; 12 tracked workflows.
+- 204 builder dependency edges.
+- Zero missing, untracked or integrity-mismatched registry modules.
+- Zero unresolved builder dependencies.
+- **Zero conservative candidate orphans**.
+- The historical formula-member fixture is a visible test consumer, not an orphan.
+- The three retired Cloudflare diagnostic paths are absent from the inventory.
+
+The same exact head passed Engine validation #48854063829 and sanitized historical match/log analysis #48854063770. Retained R508 syntax and unrelated pinned-Parquet analysis lanes were skipped by path scope, not claimed as passes. The artifact is the full per-path inventory, not merely an aggregate count; static analysis still cannot prove the absence of undocumented external/manual use.
+
+**Disposition:** all three retired one-shot diagnostic files are removed as a single completed retirement; the sanitized formula fixture is retained and its consumer is statically visible. #485 was already closed as completed on 2026-12-10; this PR is a post-closure evidence-backed cleanup follow-up and does not reopen or re-close it.
