@@ -410,7 +410,7 @@ async function main() {
     /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
 
-    // Source capture records me.skills[].id as a string. Missing or malformed
+  // Source capture records me.skills[].id as a string. Missing or malformed
   // identities must fail before R244 can report a complete runtime inventory;
   // do not synthesize the string "0" as a placeholder skill identity.
   for (const [label, mutateId] of [
