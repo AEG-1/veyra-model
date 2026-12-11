@@ -24,6 +24,9 @@ assert.ok(agentInstructions.includes('A skipped check is not a pass'));
 assert.ok(agentInstructions.includes('Generate registries, checksums and bundles with the maintained generator'));
 assert.ok(agentInstructions.includes('Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale'));
 assert.ok(agentInstructions.includes('Run each alternative in a separate **offline cloned world**'));
+assert.ok(agentInstructions.includes('Report invariant results, hypothesis-sensitive rankings/outcome ranges and unmodeled alternatives'));
+assert.ok(agentInstructions.includes('Hypothesis-only scenarios do not count as verified legal candidates, production recommendations or qualification/training metrics unless independently validated under the Plan.'));
+assert.ok(!agentInstructions.includes('supporort'), 'agent guidance must not contain the known hypothesis-reporting typo');
 assert.ok(agentInstructions.includes('one next action'));
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
