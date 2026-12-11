@@ -28,7 +28,6 @@ const REQUEST_TIMEOUT_MIN_MS = 1;
 const REQUEST_TIMEOUT_MAX_MS = 120000;
 const REQUEST_TIMEOUT_DEFAULT_MS = 15000;
 const REQUEST_TIMEOUT_ERROR_CODE = 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT';
-const STATE_READ_RETRY_MAX_DELAY_MS = 30000;
 const REQUEST_TIMEOUT_KINDS = new Set([
   'battle_state_get',
   'csrf_page_get',
@@ -1367,8 +1366,6 @@ function createGameClientAutoPlayerResearch245({
   let blockedTurnNo = null;
   let lastResult = null;
   let lastError = null;
-  let consecutiveStateReadFailures = 0;
-  let nextPollDelayMs = null;
 
   async function tick(expectedGeneration = lifecycleGeneration) {
     if (!running || inFlight || expectedGeneration !== lifecycleGeneration) return;
@@ -1377,19 +1374,10 @@ function createGameClientAutoPlayerResearch245({
     let observedTurnNo = null;
     try {
       const requestedSinceLogId = lastLogId;
-      let payload;
-      try {
-        payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
-      } catch (error) {
-        if (isActive()) {
-          consecutiveStateReadFailures = Math.min(consecutiveStateReadFailures + 1, Number.MAX_SAFE_INTEGER);
-        }
-        throw error;
-      }
+      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
       // Stop may occur while the state GET/body is pending. Its eventual
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
-      consecutiveStateReadFailures = 0;
       const turnNo = exactTurnNumber(payload.match.turn_no, 'match.turn_no', 0);
       const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
         matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
@@ -1482,15 +1470,10 @@ function createGameClientAutoPlayerResearch245({
       inFlight = false;
       if (running) {
         const scheduledGeneration = lifecycleGeneration;
-        const retryExponent = Math.min(Math.max(0, consecutiveStateReadFailures - 1), 20);
-        nextPollDelayMs = consecutiveStateReadFailures > 0
-          ? Math.min(STATE_READ_RETRY_MAX_DELAY_MS, pollIntervalMs * (2 ** retryExponent))
-          : pollIntervalMs;
         timer = setTimeoutImpl(() => {
           timer = null;
-          nextPollDelayMs = null;
           void tick(scheduledGeneration);
-        }, nextPollDelayMs);
+        }, pollIntervalMs);
       }
     }
   }
@@ -1500,8 +1483,6 @@ function createGameClientAutoPlayerResearch245({
       if (running) return false;
       running = true;
       lifecycleGeneration += 1;
-      consecutiveStateReadFailures = 0;
-      nextPollDelayMs = null;
       if (!inFlight) void tick(lifecycleGeneration);
       // If a previous generation is still completing an already-started GET,
       // its finally block schedules this new generation after the read settles.
@@ -1513,14 +1494,12 @@ function createGameClientAutoPlayerResearch245({
       lifecycleGeneration += 1;
       if (timer != null) clearTimeoutImpl(timer);
       timer = null;
-      nextPollDelayMs = null;
       return true;
     },
     tickNow() {
       if (!running || inFlight) return false;
       if (timer != null) clearTimeoutImpl(timer);
       timer = null;
-      nextPollDelayMs = null;
       void tick(lifecycleGeneration);
       return true;
     },
@@ -1543,8 +1522,7 @@ function createGameClientAutoPlayerResearch245({
     getStatus() {
       return {
         running, inFlight, matchId: String(resolvedMatchId), lastLogId,
-        blockedTurnNo, lastResult, lastError: lastError ? String(lastError.message || lastError) : null,
-        consecutiveStateReadFailures, nextPollDelayMs
+        blockedTurnNo, lastResult, lastError: lastError ? String(lastError.message || lastError) : null
       };
     }
   };
