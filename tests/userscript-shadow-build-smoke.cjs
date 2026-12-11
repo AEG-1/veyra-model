@@ -481,6 +481,8 @@ async function runScenario({
   };
 
   vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+  const initialCanonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(initialCanonicalEngineApi, 'the initial complete artifact load exposes its canonical kernel');
   const initialEngineApi = installSyntheticProfileAdapter();
 
   // Execute only the generated host wrapper and userscript entry. Only the
@@ -979,11 +981,18 @@ async function runScenario({
     vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
     const reloadedCanonicalEngine = context.VEYRA_DECISION_KERNEL_R508;
     assert.ok(reloadedCanonicalEngine, 'full artifact reload restores the decision kernel');
-    assert.notEqual(reloadedCanonicalEngine, initialEngineApi,
+    assert.notEqual(reloadedCanonicalEngine, initialCanonicalEngineApi,
       'the decision kernel is freshly evaluated rather than retained from the first installation');
     const reinstalledEngineApi = installSyntheticProfileAdapter();
     assert.notEqual(reinstalledEngineApi, initialEngineApi,
       'the positive fixture adapter is recreated around the reloaded decision kernel');
+    if (seedSyntheticProfile) {
+      assert.equal(Object.getPrototypeOf(reinstalledEngineApi), reloadedCanonicalEngine,
+        'the recreated synthetic adapter delegates only to the newly reloaded canonical kernel');
+    } else {
+      assert.equal(reinstalledEngineApi, reloadedCanonicalEngine,
+        'profileless reinstall uses the newly reloaded canonical kernel directly');
+    }
     vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
     const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
     assert.ok(reinstalled, 'reinstall creates a fresh installed controller');
