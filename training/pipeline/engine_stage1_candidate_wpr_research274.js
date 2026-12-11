@@ -328,8 +328,8 @@ function runCandidateWprResearch274({
         || typeof pair.pairId !== 'string' || !/^[a-f0-9]{64}$/i.test(pair.pairId)
         || !/^[a-f0-9]{64}$/i.test(pair.initialStateSha256 || '')
         || !Array.isArray(entry.results) || entry.results.length !== 2
-        || !Array.isArray(entry.games) || entry.games.length !== 2) {
-      fail('every completed candidate WPR pair must retain its identity, two terminal results and two returned games',
+        || !Array.isArray(entry.games) || entry.games.length < 2) {
+      fail('every completed candidate WPR pair must retain its identity, two terminal results and returned match rows',
         'STAGE_D_CANDIDATE_WPR_PAIR_EVIDENCE_INVALID');
     }
     const scenario = selectedScenarioByInitialStateSha256.get(pair.initialStateSha256);
@@ -361,6 +361,14 @@ function runCandidateWprResearch274({
       }
     }
     completedMatchCount += entry.games.length;
+    if (completedMatchCount > budget.maxMatches) {
+      fail('actual returned candidate WPR games exceeded the frozen maxMatches ceiling',
+        'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED');
+    }
+    if (entry.games.length !== 2) {
+      fail('each completed candidate WPR pair must contain exactly two seat-swapped games',
+        'STAGE_D_CANDIDATE_WPR_PAIR_EVIDENCE_INVALID');
+    }
     completedPairEvidence.push(Object.freeze({
       scenarioId,
       initialStateCluster: String(scenario.initialStateCluster),
@@ -455,6 +463,9 @@ function runCandidateWprResearch274({
         fail(label + ' WPR rollout escaped the selected training-root set',
           'STAGE_D_CANDIDATE_WPR_ROLLOUT_ROOT_MISMATCH');
       }
+      // Preserve hard failures for malformed/incomplete/provenance-invalid
+      // rows; only legitimate sample-floor shortfalls become NOT_RUN below.
+      Learning.validateRollout(row);
       if (row.policyId !== expectedPolicy.id
           || row.policyVersion !== expectedPolicy.version
           || row.policyConfigSha256 !== expectedPolicy.configSha256) {
