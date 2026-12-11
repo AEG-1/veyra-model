@@ -13,6 +13,26 @@ function deferred() {
   return { promise, resolve };
 }
 
+function createTestKillSwitch() {
+  let engaged = true;
+  let reason = 'test_initial';
+  let sequence = 1;
+  const calls = [];
+  const snapshot = () => Object.freeze({ engaged, reason, sequence, canSubmit: false });
+  return {
+    calls,
+    snapshot,
+    allowsSubmission: () => false,
+    engage(nextReason) {
+      engaged = true;
+      reason = String(nextReason || 'test_stop');
+      sequence += 1;
+      calls.push(reason);
+      return snapshot();
+    }
+  };
+}
+
 function battlePayload(overrides = {}) {
   const payload = {
     ok: true,
@@ -242,12 +262,14 @@ async function main() {
   // bounded request timeout. Keep the useful recovery category while
   // suppressing the transport error text and all request/private details.
   const timeoutErrors = [];
+  const timeoutKillSwitch = createTestKillSwitch();
   const timeoutEngineApi = {
     productionSubmissionStatus: { enabled: false, code: 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED' },
     production: { submissionEnabled: false, activationAuthorized: false },
     createCurrentViewerNativeLegalActionProvider() { return () => []; },
     createGameClientActionTransport() {
       return {
+        killSwitch: timeoutKillSwitch,
         async readBattleState() {
           throw Object.assign(
             new Error('private timeout detail must not reach browser diagnostics'),
@@ -296,6 +318,10 @@ async function main() {
   assert.equal(timeoutHost.getStatus().productionSubmissionEnabled, false);
   assert.equal(timeoutHost.getStatus().activationAuthorized, false);
   timeoutHost.stop();
+  assert.deepEqual(timeoutKillSwitch.calls, ['browser_shadow_stop'],
+    'Stop engages the underlying R245 transport kill switch');
+  assert.equal(timeoutHost.getStatus().killSwitchEngaged, true,
+    'the host status exposes the engaged transport interlock');
 
   // With no custom page engineInputProvider, the shadow host uses the
   // canonical R244 bridge. The fixture omits token maximum/profile data; the
@@ -342,6 +368,7 @@ async function main() {
 
   let diagnosticClock=2000;
   let submitCalls=0;
+  const diagnosticKillSwitch = createTestKillSwitch();
   let ownedLegalProviderCalls=0;
   const diagnosticEngineApi = {
     productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
@@ -352,6 +379,7 @@ async function main() {
     },
     createGameClientActionTransport({fetchImpl}) {
       return {
+        killSwitch: diagnosticKillSwitch,
         async readBattleState(matchId,sinceLogId) {
           const url=new URL('pvp_battle_state.php',pageHref);
           url.searchParams.set('match_id',String(matchId));
@@ -460,6 +488,9 @@ async function main() {
     assert.equal(serializedCallback.includes(secret),false,'callbacks must omit private IDs');
   }
   diagnosticHost.stop();
+  assert.deepEqual(diagnosticKillSwitch.calls, ['browser_shadow_stop'],
+    'the diagnostic host Stop engages its R245 transport kill switch');
+  assert.equal(diagnosticHost.getStatus().killSwitchEngaged, true);
 
   // Consecutive same-origin state GET failures back off at the host timer
   // boundary. A successful decoded GET resets the delay even if the following
@@ -965,9 +996,11 @@ async function main() {
     const submitGuardErrors = [];
     let delegatedSubmitCalls = 0;
     let guardedTransport = null;
+    const submitGuardKillSwitch = createTestKillSwitch();
     const submitGuardEngineApi = Object.assign({}, engineApi, {
       createGameClientActionTransport() {
         return {
+          killSwitch: submitGuardKillSwitch,
           readBattleState() { throw new Error('the submit-boundary fixture does not poll'); },
           reconcileFreshState() { return { reconciliationBlocked: false }; },
           submit() {
@@ -1015,6 +1048,9 @@ async function main() {
     assert.equal(submitGuardErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.equal(submitGuardHost.getStatus().productionSubmissionEnabled, false);
     assert.equal(submitGuardHost.getStatus().activationAuthorized, false);
+    assert.deepEqual(submitGuardKillSwitch.calls, ['browser_shadow_stop'],
+      'route-change Stop engages the underlying transport kill switch');
+    assert.equal(submitGuardHost.getStatus().killSwitchEngaged, true);
   }
 
 
@@ -1026,9 +1062,11 @@ async function main() {
     const asyncBoundaryErrors = [];
     let asyncBoundaryFetchCalls = 0;
     let asyncBoundaryTransport = null;
+    const asyncBoundaryKillSwitch = createTestKillSwitch();
     const asyncBoundaryEngineApi = Object.assign({}, engineApi, {
       createGameClientActionTransport({ fetchImpl }) {
         return {
+          killSwitch: asyncBoundaryKillSwitch,
           readBattleState() { throw new Error('the async boundary fixture does not poll'); },
           reconcileFreshState() { return { reconciliationBlocked: false }; },
           submit() {
@@ -1087,6 +1125,9 @@ async function main() {
     assert.equal(asyncBoundaryHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.equal(asyncBoundaryErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.equal(asyncBoundaryHost.getStatus().requestSent, false);
+    assert.deepEqual(asyncBoundaryKillSwitch.calls, ['browser_shadow_stop'],
+      'navigation during the asynchronous transport boundary engages the kill switch');
+    assert.equal(asyncBoundaryHost.getStatus().killSwitchEngaged, true);
   }
 
   assert.equal(pageUrl.origin,'https://game.example');
