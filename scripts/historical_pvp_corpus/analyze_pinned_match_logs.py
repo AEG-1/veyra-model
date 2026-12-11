@@ -35,7 +35,7 @@ SOURCE_RUN_ID = 47816824681
 SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
 SOURCE_REPORT_SHA256 = "89bf6f90a07aa06960ae8ab90e6f4644fbf7a4ef6098b712967c7108431812f1"
 EXPECTED_ROWS = {"logs": 7_016_751, "matches": 29_756, "raw": 42_296}
-ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v3"
+ANALYSIS_SCHEMA = "veyra.historical_pvp_match_log_analysis.v4"
 SAFE_VERSIONS = {"0.5.2.0", "0.5.3.0"}
 SAFE_MODES = {"solo", "team"}
 
@@ -169,6 +169,15 @@ def value_state(value: Any) -> str:
     return "other"
 
 
+def hp_transition_category(
+    before_present: bool, before: Any, after_present: bool, after: Any
+) -> str:
+    """Classify a target HP pair while preserving every source value state."""
+    before_state = value_state(before) if before_present else "missing"
+    after_state = value_state(after) if after_present else "missing"
+    return f"{before_state}_to_{after_state}"
+
+
 def delta_bucket(before: Any, after: Any) -> str | None:
     if not is_number(before) or not is_number(after):
         return None
@@ -223,6 +232,16 @@ def new_match_log_stats() -> dict[str, Any]:
         "source_order_nonincreasing_steps": 0,
         "max_turn": None,
         "lifecycle_categories": set(),
+        "top_level_death_rows": 0,
+        "detail_death_rows": 0,
+        "any_death_kind_rows": 0,
+        "target_hp_positive_to_zero_rows": 0,
+        "any_death_target_hp_positive_to_zero_rows": 0,
+        "detail_death_target_hp_positive_to_zero_rows": 0,
+        "detail_death_actor_object_rows": 0,
+        "detail_death_target_object_rows": 0,
+        "detail_death_actor_and_target_object_rows": 0,
+        "detail_death_with_exact_log_id_and_turn_rows": 0,
     }
 
 
@@ -278,6 +297,9 @@ def aggregate_match_log_records(
         summaries[match_id] = {
             "logs_seen": logs_seen,
             "last_turn": last_turn,
+            "ended_field_state": field_state(data, "ended"),
+            "winner_field_state": field_state(data, "winner"),
+            "result_field_state": field_state(data, "result"),
         }
 
     per_match_logs: dict[str, dict[str, Any]] = {}
@@ -286,6 +308,8 @@ def aggregate_match_log_records(
     top_level_kind_counts: Counter = Counter()
     detail_kind_counts: Counter = Counter()
     formula_effect_types: Counter = Counter()
+    death_row_evidence: Counter = Counter()
+    target_hp_transition_states: Counter = Counter()
     top_level_kind_states: Counter = Counter()
     details_field_shapes: Counter = Counter()
     detail_kind_states: Counter = Counter()
@@ -322,9 +346,11 @@ def aggregate_match_log_records(
 
         top_kind_state = kind_field_state(data, "kind")
         top_level_kind_states[top_kind_state] += 1
+        top_level_is_death = False
         if top_kind_state == "nonempty_string":
             raw_kind = data["kind"]
             category = event_kind_category(raw_kind)
+            top_level_is_death = category == "death"
             top_level_kind_counts[category] += 1
             top_level_kind_tokens[category].add(
                 opaque_source_token_fingerprint(raw_kind, source_token_fingerprint_key)
@@ -341,12 +367,16 @@ def aggregate_match_log_records(
         details_field_shapes[details_shape] += 1
 
         details = data.get("details")
+        detail_is_death = False
+        actor_is_object = False
+        target_is_object = False
         if isinstance(details, dict):
             detail_kind_state = kind_field_state(details, "kind")
             detail_kind_states[detail_kind_state] += 1
             if detail_kind_state == "nonempty_string":
                 raw_detail_kind = details["kind"]
                 detail_category = event_kind_category(raw_detail_kind)
+                detail_is_death = detail_category == "death"
                 detail_kind_counts[detail_category] += 1
                 detail_kind_tokens[detail_category].add(
                     opaque_source_token_fingerprint(raw_detail_kind, source_token_fingerprint_key)
@@ -356,6 +386,60 @@ def aggregate_match_log_records(
             formula = details.get("formula")
             if isinstance(formula, dict) and "effect" in formula:
                 formula_effect_types[value_state(formula["effect"])] += 1
+
+        actor_is_object = isinstance(details, dict) and isinstance(details.get("actor"), dict)
+        target_is_object = isinstance(details, dict) and isinstance(details.get("target"), dict)
+        before_present, target_hp_before = path_value(details, "target.hp_before")
+        after_present, target_hp_after = path_value(details, "target.hp_after")
+        hp_state = hp_transition_category(
+            before_present, target_hp_before, after_present, target_hp_after
+        )
+        target_hp_positive_to_zero = hp_state == "number_positive_to_number_zero"
+        target_hp_transition_states[hp_state] += 1
+
+        is_any_death = top_level_is_death or detail_is_death
+        if top_level_is_death:
+            death_row_evidence["top_level_death_rows"] += 1
+        if detail_is_death:
+            death_row_evidence["detail_death_rows"] += 1
+            death_row_evidence["detail_death_rows_with_actor_object"] += int(actor_is_object)
+            death_row_evidence["detail_death_rows_with_target_object"] += int(target_is_object)
+            death_row_evidence["detail_death_rows_with_actor_and_target_objects"] += int(
+                actor_is_object and target_is_object
+            )
+            death_row_evidence["detail_death_rows_with_exact_log_id_and_turn"] += int(
+                log_id is not None and turn_no is not None
+            )
+            death_row_evidence["detail_death_rows_with_target_hp_positive_to_zero"] += int(
+                target_hp_positive_to_zero
+            )
+        if is_any_death:
+            death_row_evidence["any_death_kind_rows"] += 1
+            death_row_evidence["any_death_kind_rows_with_target_hp_positive_to_zero"] += int(
+                target_hp_positive_to_zero
+            )
+        if target_hp_positive_to_zero:
+            death_row_evidence["target_hp_positive_to_zero_rows"] += 1
+
+        if match_stats is not None:
+            match_stats["top_level_death_rows"] += int(top_level_is_death)
+            match_stats["detail_death_rows"] += int(detail_is_death)
+            match_stats["any_death_kind_rows"] += int(is_any_death)
+            match_stats["target_hp_positive_to_zero_rows"] += int(target_hp_positive_to_zero)
+            match_stats["any_death_target_hp_positive_to_zero_rows"] += int(
+                is_any_death and target_hp_positive_to_zero
+            )
+            match_stats["detail_death_target_hp_positive_to_zero_rows"] += int(
+                detail_is_death and target_hp_positive_to_zero
+            )
+            match_stats["detail_death_actor_object_rows"] += int(detail_is_death and actor_is_object)
+            match_stats["detail_death_target_object_rows"] += int(detail_is_death and target_is_object)
+            match_stats["detail_death_actor_and_target_object_rows"] += int(
+                detail_is_death and actor_is_object and target_is_object
+            )
+            match_stats["detail_death_with_exact_log_id_and_turn_rows"] += int(
+                detail_is_death and log_id is not None and turn_no is not None
+            )
 
         for metric_name, (before_path, after_path) in DELTA_FIELDS.items():
             before_present, before = path_value(data, before_path)
@@ -376,6 +460,17 @@ def aggregate_match_log_records(
     summaries_without_logs = 0
     matches_with_lifecycle: Counter = Counter()
     matches_with_apply_and_tick = 0
+    summary_matches_with_top_level_death = 0
+    summary_matches_with_detail_death = 0
+    summary_matches_with_any_death_event = 0
+    summary_matches_with_target_hp_positive_to_zero = 0
+    summary_matches_with_death_and_target_hp_positive_to_zero = 0
+    summary_matches_with_detail_death_and_target_hp_positive_to_zero = 0
+    detail_death_by_ended_field_state: Counter = Counter()
+    detail_death_by_winner_field_state: Counter = Counter()
+    detail_death_by_result_field_state: Counter = Counter()
+    death_target_zero_by_ended_field_state: Counter = Counter()
+    detail_death_target_zero_by_ended_field_state: Counter = Counter()
 
     for match_id, summary in summaries.items():
         stats = per_match_logs.get(match_id)
@@ -391,6 +486,30 @@ def aggregate_match_log_records(
                     matches_with_lifecycle[category] += 1
             if "effect_apply" in stats["lifecycle_categories"] and "effect_tick" in stats["lifecycle_categories"]:
                 matches_with_apply_and_tick += 1
+
+        if stats is not None:
+            has_top_death = stats["top_level_death_rows"] > 0
+            has_detail_death = stats["detail_death_rows"] > 0
+            has_any_death = stats["any_death_kind_rows"] > 0
+            has_target_zero = stats["target_hp_positive_to_zero_rows"] > 0
+            has_death_target_zero = stats["any_death_target_hp_positive_to_zero_rows"] > 0
+            has_detail_death_target_zero = stats["detail_death_target_hp_positive_to_zero_rows"] > 0
+            summary_matches_with_top_level_death += int(has_top_death)
+            summary_matches_with_detail_death += int(has_detail_death)
+            summary_matches_with_any_death_event += int(has_any_death)
+            summary_matches_with_target_hp_positive_to_zero += int(has_target_zero)
+            summary_matches_with_death_and_target_hp_positive_to_zero += int(has_death_target_zero)
+            summary_matches_with_detail_death_and_target_hp_positive_to_zero += int(
+                has_detail_death_target_zero
+            )
+            if has_detail_death:
+                detail_death_by_ended_field_state[summary["ended_field_state"]] += 1
+                detail_death_by_winner_field_state[summary["winner_field_state"]] += 1
+                detail_death_by_result_field_state[summary["result_field_state"]] += 1
+            if has_death_target_zero:
+                death_target_zero_by_ended_field_state[summary["ended_field_state"]] += 1
+            if has_detail_death_target_zero:
+                detail_death_target_zero_by_ended_field_state[summary["ended_field_state"]] += 1
 
         logs_per_match[log_count_bucket(actual_logs)] += 1
         expected_logs = summary["logs_seen"]
@@ -418,6 +537,23 @@ def aggregate_match_log_records(
     nonincreasing_steps = sum(stats["source_order_nonincreasing_steps"] for stats in per_match_logs.values())
     nonincreasing_matches = sum(
         1 for stats in per_match_logs.values() if stats["source_order_nonincreasing_steps"]
+    )
+    log_matches_with_top_level_death = sum(
+        1 for stats in per_match_logs.values() if stats["top_level_death_rows"]
+    )
+    log_matches_with_detail_death = sum(
+        1 for stats in per_match_logs.values() if stats["detail_death_rows"]
+    )
+    log_matches_with_any_death_event = sum(
+        1 for stats in per_match_logs.values() if stats["any_death_kind_rows"]
+    )
+    log_matches_with_death_and_target_hp_positive_to_zero = sum(
+        1 for stats in per_match_logs.values()
+        if stats["any_death_target_hp_positive_to_zero_rows"]
+    )
+    death_event_matches_without_summary = sum(
+        1 for match_id, stats in per_match_logs.items()
+        if match_id not in summaries and stats["any_death_kind_rows"]
     )
 
     def serialize_counter(counter: Counter) -> dict[str, int]:
@@ -451,6 +587,8 @@ def aggregate_match_log_records(
         raise AnalysisError("Detail-kind state counts do not reconcile to object-valued details")
     if sum(detail_kind_counts.values()) != detail_nonempty:
         raise AnalysisError("Detail-kind categories do not reconcile to nonempty strings")
+    if sum(target_hp_transition_states.values()) != total_log_records:
+        raise AnalysisError("Target HP transition states do not reconcile to combat-log rows")
     event_kind_signature_coverage = {
         "top_level_d_kind": {
             "denominator": total_log_records,
@@ -542,6 +680,56 @@ def aggregate_match_log_records(
             },
             "matches_with_both_apply_and_tick": matches_with_apply_and_tick,
             "note": "Category co-occurrence only; no effect identity or same-effect lifecycle is inferred.",
+        },
+        "death_event_hp_evidence": {
+            "log_row_denominator": total_log_records,
+            "row_counts": {
+                **serialize_counter(death_row_evidence),
+                "target_hp_positive_to_zero_rows": death_row_evidence.get(
+                    "target_hp_positive_to_zero_rows", 0
+                ),
+            },
+            "target_hp_transition_state_counts": serialize_counter(target_hp_transition_states),
+            "target_hp_transition_states_reconcile_to_log_rows": (
+                sum(target_hp_transition_states.values()) == total_log_records
+            ),
+            "summary_match_denominator": len(summaries),
+            "log_match_denominator": len(per_match_logs),
+            "log_matches_with_top_level_death": log_matches_with_top_level_death,
+            "log_matches_with_detail_death": log_matches_with_detail_death,
+            "log_matches_with_any_death_event": log_matches_with_any_death_event,
+            "log_matches_with_death_and_target_hp_positive_to_zero": (
+                log_matches_with_death_and_target_hp_positive_to_zero
+            ),
+            "death_event_matches_without_summary": death_event_matches_without_summary,
+            "summary_matches_with_top_level_death": summary_matches_with_top_level_death,
+            "summary_matches_with_detail_death": summary_matches_with_detail_death,
+            "summary_matches_with_any_death_event": summary_matches_with_any_death_event,
+            "summary_matches_with_target_hp_positive_to_zero": (
+                summary_matches_with_target_hp_positive_to_zero
+            ),
+            "summary_matches_with_death_and_target_hp_positive_to_zero": (
+                summary_matches_with_death_and_target_hp_positive_to_zero
+            ),
+            "summary_matches_with_detail_death_and_target_hp_positive_to_zero": (
+                summary_matches_with_detail_death_and_target_hp_positive_to_zero
+            ),
+            "detail_death_by_ended_field_state": serialize_counter(detail_death_by_ended_field_state),
+            "detail_death_by_winner_field_state": serialize_counter(detail_death_by_winner_field_state),
+            "detail_death_by_result_field_state": serialize_counter(detail_death_by_result_field_state),
+            "death_and_target_hp_positive_to_zero_by_ended_field_state": (
+                serialize_counter(death_target_zero_by_ended_field_state)
+            ),
+            "detail_death_and_target_hp_positive_to_zero_by_ended_field_state": (
+                serialize_counter(detail_death_target_zero_by_ended_field_state)
+            ),
+            "limitations": [
+                "Same-row event kind and target HP pair are co-observations only; they do not prove the death event caused the HP transition.",
+                "Actor/target object presence does not authenticate participant identity, side, owner, or current viewer.",
+                "logId and turnNo are exact source fields but their sequence, units, chronology, and ownership are not established by this aggregate.",
+                "Match winner/result are represented only as field-presence/type states; no values or participant identities are emitted.",
+                "Rows without two numeric target HP values remain in the denominator with exact missing, null, boolean, string, array, object or other value states; only number_positive_to_number_zero qualifies as the positive-to-zero signal.",
+            ],
         },
         "numeric_state_transitions": {
             name: serialize_counter(counts)
@@ -766,6 +954,40 @@ def render_markdown(result: dict[str, Any]) -> str:
             "Missing caravan autoplay remains distinct from explicit false; solo-control mode values are withheld.",
             "",
         ])
+    death = result.get("death_event_hp_evidence", {})
+    death_rows = death.get("row_counts", {})
+    lines.extend([
+        "## Death-event / target-HP same-row evidence",
+        "",
+        f"- Log-row denominator: {death.get('log_row_denominator', 0):,}",
+        f"- Top-level death rows: {death_rows.get('top_level_death_rows', 0):,}",
+        f"- Detail death rows: {death_rows.get('detail_death_rows', 0):,}",
+        f"- Rows with any top-level or detail death kind: {death_rows.get('any_death_kind_rows', 0):,}",
+        f"- Target HP positive-to-zero rows (any event kind): {death_rows.get('target_hp_positive_to_zero_rows', 0):,}",
+        f"- Detail-death rows also showing target HP positive-to-zero: {death_rows.get('detail_death_rows_with_target_hp_positive_to_zero', 0):,}",
+        f"- Death-kind rows also showing target HP positive-to-zero: {death_rows.get('any_death_kind_rows_with_target_hp_positive_to_zero', 0):,}",
+        f"- Detail-death rows with actor and target objects: {death_rows.get('detail_death_rows_with_actor_and_target_objects', 0):,}",
+        f"- Detail-death rows with exact numeric logId and turnNo: {death_rows.get('detail_death_rows_with_exact_log_id_and_turn', 0):,}",
+        f"- Summary matches with detail-death records: {death.get('summary_matches_with_detail_death', 0):,}",
+        f"- Summary matches with a death-kind row and target HP positive-to-zero: {death.get('summary_matches_with_death_and_target_hp_positive_to_zero', 0):,}",
+        f"- Death-event matches with no match summary: {death.get('death_event_matches_without_summary', 0):,}",
+        "",
+        "**Target HP pair states (fixed categories; raw values withheld)**",
+    ])
+    for state, count in sorted(death.get("target_hp_transition_state_counts", {}).items()):
+        lines.append(f"- {state}: {count:,}")
+    lines.extend(["", "**Detail-death matches by matched summary state**"])
+    for state, count in sorted(death.get("detail_death_by_ended_field_state", {}).items()):
+        lines.append(f"- ended_field_state={state}: {count:,}")
+    for state, count in sorted(death.get("detail_death_by_winner_field_state", {}).items()):
+        lines.append(f"- winner_field={state}: {count:,}")
+    for state, count in sorted(death.get("detail_death_by_result_field_state", {}).items()):
+        lines.append(f"- result_field={state}: {count:,}")
+    lines.extend([
+        "",
+        "These are full-corpus aggregate co-observations, not a kill attribution or causal rule. Event/HP same-row co-occurrence, exact logId/turnNo presence, and match-summary outcome states do not establish event identity, canonical ordering, actor ownership, current-viewer legality, or server mechanics.",
+        "",
+    ])
     lines.extend(["## Numeric transition buckets", ""])
     for metric, values in result["numeric_state_transitions"].items():
         lines.append(f"### {metric}")
@@ -778,6 +1000,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         "- Result, event-kind, participant, and effect identity strings are not emitted.",
         "- HP/shield changes are binned; absolute game-state values are not disclosed.",
         "- Effect lifecycle output is category co-occurrence, not same-effect identity tracking.",
+        "- Death-event / target-HP output is same-row aggregate co-observation, not kill causality or actor attribution.",
         "- This output does not establish privacy clearance, WP-A acceptance, or publication authorization.",
         "",
     ])
