@@ -467,6 +467,81 @@ async function main() {
     return true;
   };
 
+  // Reject inherited and own accessors without invoking them while creating
+  // sanitized R244 errors. JSON payloads are plain data, but the own-property
+  // boundary must stay safe even if an external prototype has been polluted.
+  for (const fieldCase of [
+    { field: 'id', code: 'GAME_CLIENT_SKILL_ID_INVALID' },
+    { field: 'name', code: 'GAME_CLIENT_SKILL_NAME_INVALID' },
+    { field: 'target', code: 'GAME_CLIENT_SKILL_TARGET_INVALID' }
+  ]) {
+    for (const ownership of ['inherited', 'own']) {
+      let getterCalls = 0;
+      const malformedPayload = battlePayload();
+      const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+      delete malformedDescriptor[fieldCase.field];
+      const getter = () => {
+        getterCalls += 1;
+        throw new Error('raw accessor must never run');
+      };
+      if (ownership === 'inherited') {
+        const prototype = {};
+        Object.defineProperty(prototype, fieldCase.field, {
+          configurable: true,
+          get: getter
+        });
+        Object.setPrototypeOf(malformedDescriptor, prototype);
+      } else {
+        Object.defineProperty(malformedDescriptor, fieldCase.field, {
+          configurable: true,
+          get: getter
+        });
+      }
+      malformedPayload.me.skills = [malformedDescriptor];
+      const expectedValueType = ownership === 'inherited' ? 'inherited' : 'accessor';
+
+      let directError;
+      try {
+        R244.buildGameClientNativeEngineInputResearch244({
+          payload: malformedPayload,
+          pageUserId: 'u-1',
+          myBattleSide: 'ally'
+        });
+      } catch (error) {
+        directError = error;
+      }
+      assert.ok(directError,
+        `${ownership} ${fieldCase.field} accessor must fail before Engine-input construction`);
+      assert.ok(hasSanitizedDescriptorError(directError, fieldCase.code, fieldCase.field));
+      assert.equal(directError.valueType, expectedValueType);
+      assert.equal(getterCalls, 0,
+        `R244 diagnostic construction must not invoke the ${ownership} ${fieldCase.field} getter`);
+
+      let inventoryError;
+      try {
+        runtimeSkillInventoryProvider({
+          actorId: bridged.actorId,
+          context: {
+            gameClientState: malformedPayload,
+            gameClientActorId: bridged.actorId,
+            gameClientActorUserId: 'u-1',
+            gameClientActorBattleKey: bridged.actorBattleKey,
+            gameClientBattleSide: 'ally',
+            gameClientPageUserId: 'u-1'
+          }
+        });
+      } catch (error) {
+        inventoryError = error;
+      }
+      assert.ok(inventoryError,
+        `${ownership} ${fieldCase.field} accessor must fail before runtime inventory admission`);
+      assert.ok(hasSanitizedDescriptorError(inventoryError, fieldCase.code, fieldCase.field));
+      assert.equal(inventoryError.valueType, expectedValueType);
+      assert.equal(getterCalls, 0,
+        `runtime inventory rejection must not invoke the ${ownership} ${fieldCase.field} getter`);
+    }
+  }
+
   // The accepted current-viewer source shape records skill names and
   // populated targets as strings. Do not let String(array/object) coercion
   // silently bind malformed descriptors to real names or canonical targets.
