@@ -60,7 +60,7 @@ except ImportError:
         _signal_is_present,
     )
 
-SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v2"
+SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v3"
 MAX_CONTEXT_SIGNATURES_PER_SIGNAL = 1024
 VALUE_RELATION_BUCKETS = (
     "same_value", "different_value", "type_mismatch",
@@ -96,6 +96,17 @@ LOG_CONTEXT_FIELDS = (
     "standalone_formula_shape",
 )
 JOIN_OUTCOMES = ("no_log_row", "one_log_row", "ambiguous_multiple_log_rows")
+
+# Fixed aliases for the two skills whose action/recipient semantics remain
+# disputed. Exact descriptor names are transient filters only.
+FOCUSED_SKILL_TOKENS = {
+    ("s", "Aegis Intervention"): "aegis_intervention",
+    ("s", "Judgment Seal"): "judgment_seal",
+}
+FOCUSED_FORMULA_FIELDS = (
+    "duration_full_turns", "duration_turns", "turns_left",
+    "ready_owner_turn", "shield_duration_full_turns",
+)
 
 
 class RawLinkedMechanicsError(ValueError):
@@ -235,6 +246,59 @@ def summarize_raw_linked_mechanics(
         raise RawLinkedMechanicsError("raw row denominator differs from the pinned count")
 
     candidate_pair_set = set(raw_candidate_pairs)
+    focused_raw_pair_occurrences: dict[
+        str, dict[tuple[tuple[str, str], tuple[str, str]], int]
+    ] = {alias: {} for alias in FOCUSED_SKILL_TOKENS.values()}
+    for pair, signatures in raw_candidate_pairs.items():
+        for signature, count in signatures.items():
+            alias = FOCUSED_SKILL_TOKENS.get(signature[-3])
+            if alias is not None:
+                focused_raw_pair_occurrences[alias][pair] = (
+                    focused_raw_pair_occurrences[alias].get(pair, 0) + count
+                )
+
+    focused_standalone_rows: Counter[str] = Counter()
+    focused_standalone_top_kinds: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_detail_kinds: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_actor_shapes: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_actor_key_states: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_actor_sides: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_target_shapes: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_target_key_states: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_target_sides: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_effect_shapes: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_target_hp_pairs: dict[str, Counter[tuple[str, str]]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_formula_states: dict[str, dict[str, Counter[str]]] = {
+        alias: {field: Counter() for field in FOCUSED_FORMULA_FIELDS}
+        for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_log_id_states: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+    focused_standalone_turn_no_states: dict[str, Counter[str]] = {
+        alias: Counter() for alias in FOCUSED_SKILL_TOKENS.values()
+    }
+
     log_rows = 0
     log_hits: Counter[tuple[tuple[str, str], tuple[str, str]]] = Counter()
     log_context_by_pair: dict[tuple[tuple[str, str], tuple[str, str]], tuple[str, ...]] = {}
@@ -252,6 +316,37 @@ def summarize_raw_linked_mechanics(
             raise RawLinkedMechanicsError("decoded logs row is not an object with object payload")
         log_rows += 1
         data = row["d"]
+        focus_name = None
+        details = data.get("details") if isinstance(data.get("details"), dict) else None
+        skill = details.get("skill") if isinstance(details, dict) else None
+        skill_name = skill.get("name") if isinstance(skill, dict) else None
+        if isinstance(skill_name, str):
+            focus_name = FOCUSED_SKILL_TOKENS.get(("s", skill_name))
+        if focus_name is not None:
+            actor = details.get("actor") if isinstance(details.get("actor"), dict) else None
+            target = details.get("target") if isinstance(details.get("target"), dict) else None
+            focused_standalone_rows[focus_name] += 1
+            focused_standalone_top_kinds[focus_name][_standalone_kind_bucket(data, "kind")] += 1
+            focused_standalone_detail_kinds[focus_name][_standalone_kind_bucket(details, "kind")] += 1
+            focused_standalone_actor_shapes[focus_name][_member_shape(details, "actor")] += 1
+            focused_standalone_actor_key_states[focus_name][_path_state(details, "actor.key")] += 1
+            focused_standalone_actor_sides[focus_name][_side_bucket(actor, "side")] += 1
+            focused_standalone_target_shapes[focus_name][_member_shape(details, "target")] += 1
+            focused_standalone_target_key_states[focus_name][_path_state(details, "target.key")] += 1
+            focused_standalone_target_sides[focus_name][_side_bucket(target, "side")] += 1
+            focused_standalone_effect_shapes[focus_name][_member_shape(details, "effect")] += 1
+            hp_before_state = _path_state(data, "details.target.hp_before")
+            hp_after_state = _path_state(data, "details.target.hp_after")
+            focused_standalone_target_hp_pairs[focus_name][
+                (hp_before_state, hp_after_state)
+            ] += 1
+            focused_standalone_log_id_states[focus_name][_path_state(data, "logId")] += 1
+            focused_standalone_turn_no_states[focus_name][_path_state(data, "turnNo")] += 1
+            for field in FOCUSED_FORMULA_FIELDS:
+                focused_standalone_formula_states[focus_name][field][
+                    _path_state(data, "details.formula." + field)
+                ] += 1
+
         match_id = _match(data.get("matchId")) if "matchId" in data else None
         log_id = _ident(data.get("logId")) if "logId" in data else None
         if match_id is None or log_id is None:
@@ -471,6 +566,187 @@ def summarize_raw_linked_mechanics(
             "maximum_context_signatures": max_context_signatures_per_signal,
         }
 
+    focused_skill_evidence: dict[str, Any] = {}
+    for alias, pair_occurrences in focused_raw_pair_occurrences.items():
+        pair_outcomes: Counter[str] = Counter()
+        occurrence_outcomes: Counter[str] = Counter()
+        linked_pairs = 0
+        linked_occurrences = 0
+        linked_embedded_kinds: Counter[str] = Counter()
+        linked_standalone_top_kinds: Counter[str] = Counter()
+        linked_standalone_detail_kinds: Counter[str] = Counter()
+        linked_actor_relations: Counter[str] = Counter()
+        linked_target_relations: Counter[str] = Counter()
+        linked_skill_name_relations: Counter[str] = Counter()
+        linked_skill_id_relations: Counter[str] = Counter()
+        linked_skill_cost_relations: Counter[str] = Counter()
+
+        for pair, occurrence_count in pair_occurrences.items():
+            hit_count = log_hits.get(pair, 0)
+            outcome = (
+                "no_log_row" if hit_count == 0 else
+                "one_log_row" if hit_count == 1 else
+                "ambiguous_multiple_log_rows"
+            )
+            pair_outcomes[outcome] += 1
+            occurrence_outcomes[outcome] += occurrence_count
+            if outcome != "one_log_row":
+                continue
+
+            linked_pairs += 1
+            linked_occurrences += occurrence_count
+            log_context = log_context_by_pair[pair]
+            (
+                standalone_actor_key, standalone_target_key,
+                standalone_skill_name, standalone_skill_id, standalone_skill_cost,
+            ) = log_context_value_tokens_by_pair[pair]
+
+            for signature, count in raw_candidate_pairs[pair].items():
+                if FOCUSED_SKILL_TOKENS.get(signature[-3]) != alias:
+                    continue
+                raw_context = signature[:len(RAW_CONTEXT_FIELDS)]
+                (
+                    embedded_actor_key, embedded_target_key,
+                    embedded_skill_name, embedded_skill_id, embedded_skill_cost,
+                ) = signature[-5:]
+                linked_embedded_kinds[raw_context[0]] += count
+                linked_standalone_top_kinds[log_context[0]] += count
+                linked_standalone_detail_kinds[log_context[1]] += count
+                linked_actor_relations[
+                    _typed_value_relation(embedded_actor_key, standalone_actor_key)
+                ] += count
+                linked_target_relations[
+                    _typed_value_relation(embedded_target_key, standalone_target_key)
+                ] += count
+                linked_skill_name_relations[
+                    _typed_value_relation(embedded_skill_name, standalone_skill_name)
+                ] += count
+                linked_skill_id_relations[
+                    _typed_value_relation(embedded_skill_id, standalone_skill_id)
+                ] += count
+                linked_skill_cost_relations[
+                    _typed_value_relation(embedded_skill_cost, standalone_skill_cost)
+                ] += count
+
+        standalone_hp_positive_to_zero = sum(
+            count for (before_state, after_state), count
+            in focused_standalone_target_hp_pairs[alias].items()
+            if before_state == "number_positive" and after_state == "number_zero"
+        )
+        focused_skill_evidence[alias] = {
+            "standalone_log_rows": int(focused_standalone_rows[alias]),
+            "standalone_top_level_kind_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_top_kinds[alias].items())
+            },
+            "standalone_details_kind_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_detail_kinds[alias].items())
+            },
+            "standalone_actor_object_shape_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_actor_shapes[alias].items())
+            },
+            "standalone_actor_key_state_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_actor_key_states[alias].items())
+            },
+            "standalone_actor_side_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_actor_sides[alias].items())
+            },
+            "standalone_target_object_shape_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_target_shapes[alias].items())
+            },
+            "standalone_target_key_state_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_target_key_states[alias].items())
+            },
+            "standalone_target_side_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_target_sides[alias].items())
+            },
+            "standalone_effect_object_shape_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_effect_shapes[alias].items())
+            },
+            "standalone_target_hp_before_after_state_pairs": [
+                {
+                    "before_state": before_state,
+                    "after_state": after_state,
+                    "rows": int(count),
+                }
+                for (before_state, after_state), count in sorted(
+                    focused_standalone_target_hp_pairs[alias].items()
+                )
+            ],
+            "standalone_target_hp_positive_to_zero_rows": int(standalone_hp_positive_to_zero),
+            "standalone_log_id_source_state_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_log_id_states[alias].items())
+            },
+            "standalone_turn_no_source_state_counts": {
+                key: int(value) for key, value in sorted(focused_standalone_turn_no_states[alias].items())
+            },
+            "standalone_formula_source_state_counts": {
+                field: {
+                    key: int(value)
+                    for key, value in sorted(focused_standalone_formula_states[alias][field].items())
+                }
+                for field in FOCUSED_FORMULA_FIELDS
+            },
+            "embedded_event_occurrences_with_valid_candidate": int(sum(pair_occurrences.values())),
+            "embedded_candidate_pairs": int(len(pair_occurrences)),
+            "embedded_candidate_pairs_by_join_outcome": {
+                key: int(pair_outcomes[key]) for key in JOIN_OUTCOMES
+            },
+            "embedded_event_occurrences_by_join_outcome": {
+                key: int(occurrence_outcomes[key]) for key in JOIN_OUTCOMES
+            },
+            "uniquely_linked_candidate_pairs": int(linked_pairs),
+            "uniquely_linked_embedded_event_occurrences": int(linked_occurrences),
+            "linked_embedded_event_kind_counts": {
+                key: int(value) for key, value in sorted(linked_embedded_kinds.items())
+            },
+            "linked_standalone_top_level_kind_counts": {
+                key: int(value) for key, value in sorted(linked_standalone_top_kinds.items())
+            },
+            "linked_standalone_details_kind_counts": {
+                key: int(value) for key, value in sorted(linked_standalone_detail_kinds.items())
+            },
+            "linked_actor_key_value_relation_counts": {
+                key: int(linked_actor_relations[key]) for key in VALUE_RELATION_BUCKETS
+            },
+            "linked_target_key_value_relation_counts": {
+                key: int(linked_target_relations[key]) for key in VALUE_RELATION_BUCKETS
+            },
+            "linked_skill_name_value_relation_counts": {
+                key: int(linked_skill_name_relations[key]) for key in VALUE_RELATION_BUCKETS
+            },
+            "linked_skill_id_value_relation_counts": {
+                key: int(linked_skill_id_relations[key]) for key in VALUE_RELATION_BUCKETS
+            },
+            "linked_skill_cost_value_relation_counts": {
+                key: int(linked_skill_cost_relations[key]) for key in VALUE_RELATION_BUCKETS
+            },
+        }
+
+        # Exact-name filters have one full-data denominator: every standalone
+        # log row for that skill, independent of the raw embedded candidate join.
+        if sum(focused_standalone_top_kinds[alias].values()) != focused_standalone_rows[alias]:
+            raise RawLinkedMechanicsError("focused skill top-level kinds do not reconcile for " + alias)
+        if sum(focused_standalone_detail_kinds[alias].values()) != focused_standalone_rows[alias]:
+            raise RawLinkedMechanicsError("focused skill detail kinds do not reconcile for " + alias)
+        if sum(focused_standalone_target_hp_pairs[alias].values()) != focused_standalone_rows[alias]:
+            raise RawLinkedMechanicsError("focused skill target HP pairs do not reconcile for " + alias)
+        if sum(pair_outcomes.values()) != len(pair_occurrences):
+            raise RawLinkedMechanicsError("focused skill candidate-pair outcomes do not reconcile for " + alias)
+        if sum(occurrence_outcomes.values()) != sum(pair_occurrences.values()):
+            raise RawLinkedMechanicsError("focused skill event-occurrence outcomes do not reconcile for " + alias)
+        if linked_occurrences != occurrence_outcomes["one_log_row"]:
+            raise RawLinkedMechanicsError("focused skill unique-link occurrences do not reconcile for " + alias)
+        if sum(linked_actor_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill actor relations do not reconcile for " + alias)
+        if sum(linked_target_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill target relations do not reconcile for " + alias)
+        if sum(linked_skill_name_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill name relations do not reconcile for " + alias)
+        if sum(linked_skill_id_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill ID relations do not reconcile for " + alias)
+        if sum(linked_skill_cost_relations.values()) != linked_occurrences:
+            raise RawLinkedMechanicsError("focused skill cost relations do not reconcile for " + alias)
+
     return {
         "schema": SCHEMA,
         "denominators": {
@@ -493,6 +769,12 @@ def summarize_raw_linked_mechanics(
         },
         "signal_fields": list(SIGNAL_FIELDS),
         "signals": signals,
+        "focused_skill_evidence": {
+            "filter_field": "details.skill.name",
+            "filter_names_from_skill_book": True,
+            "focused_formula_fields": list(FOCUSED_FORMULA_FIELDS),
+            "by_skill_alias": focused_skill_evidence,
+        },
         "safety_limits": {
             "maximum_context_signatures_per_signal": max_context_signatures_per_signal,
             "context_signature_limit_is_fail_closed": True,
@@ -513,6 +795,9 @@ def summarize_raw_linked_mechanics(
             "skill_descriptor_relation_establishes_skill_identity_or_cost_semantics": False,
             "actor_target_names_emitted": False,
             "skill_names_or_ids_emitted": False,
+            "focused_skill_names_emitted": False,
+            "focused_skill_ids_emitted": False,
+            "focused_skill_filter_is_exact_name_only": True,
             "timestamps_or_cursor_values_emitted": False,
             "formula_values_emitted": False,
             "semantic_or_rule_equivalence_inferred": False,
@@ -530,6 +815,9 @@ def summarize_raw_linked_mechanics(
             "Actor/target key, side, skill-name and skill-ID outputs are source-state categories only; their values are never emitted and no participant or skill identity is inferred.",
             "Signal path presence means the JSON leaf exists after parent traversal; null and malformed leaf values count as present and remain distinct in the source-state counts.",
             "Same-candidate linkage does not establish chronology, cursor ordering, trigger causality, owner/recipient clocks, before/after transitions, formula parity or server rule semantics.",
+            "Focused skill evidence filters exact names from data/skill_book.json and emits only fixed aliases, event/source-state categories and aggregate counts.",
+            "Focused skill target HP positive-to-zero co-occurrence is same-row evidence only; it does not identify a kill cause, actor authority, applier, protected recipient or effect lifecycle.",
+            "A missing target object/key in a focused skill row is not repaired from the match roster or page effects; no recipient is inferred.",
         ],
     }
 
@@ -658,6 +946,68 @@ def render_markdown(report: dict[str, Any]) -> str:
                 for bucket in VALUE_RELATION_BUCKETS if values[bucket]
             ) or "none")
         lines.append(f"| {field} | {cells[0]} | {cells[1]} | {cells[2]} |")
+    lines.extend(["", "## Focused named-skill source evidence", ""])
+    focused = report.get("focused_skill_evidence", {}).get("by_skill_alias", {})
+    lines.extend([
+        "These exact-name filters use canonical entries from data/skill_book.json; output contains only fixed skill aliases, state categories and counts. The standalone denominator includes every matching row in the full logs family, whether or not an embedded raw event link exists.",
+        "",
+        "| Skill alias | Standalone logs | Embedded candidate pairs | Embedded occurrences | Unique links | Target object absent | Target HP positive-to-zero |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for alias, item in sorted(focused.items()):
+        absent_targets = item["standalone_target_object_shape_counts"].get("absent", 0)
+        lines.append(
+            f"| {alias} | {item['standalone_log_rows']:,} | {item['embedded_candidate_pairs']:,} | "
+            f"{item['embedded_event_occurrences_with_valid_candidate']:,} | "
+            f"{item['uniquely_linked_embedded_event_occurrences']:,} | "
+            f"{absent_targets:,} | {item['standalone_target_hp_positive_to_zero_rows']:,} |"
+        )
+        for field in (
+            "standalone_top_level_kind_counts",
+            "standalone_details_kind_counts",
+            "standalone_actor_key_state_counts",
+            "standalone_target_key_state_counts",
+            "standalone_target_side_counts",
+            "standalone_effect_object_shape_counts",
+            "standalone_log_id_source_state_counts",
+            "standalone_turn_no_source_state_counts",
+        ):
+            values = item[field]
+            lines.append(f"- {alias} {field}: " + (
+                ", ".join(f"{key}={value:,}" for key, value in values.items()) or "none"
+            ))
+        hp_pairs = item["standalone_target_hp_before_after_state_pairs"]
+        lines.append(f"- {alias} target HP before/after states: " + (
+            ", ".join(
+                f"{row['before_state']}→{row['after_state']}={row['rows']:,}"
+                for row in hp_pairs
+            ) or "none"
+        ))
+        for formula_field, values in item["standalone_formula_source_state_counts"].items():
+            present = {key: value for key, value in values.items() if key not in ("missing", "parent_missing")}
+            if present:
+                lines.append(f"- {alias} formula.{formula_field}: " + ", ".join(
+                    f"{key}={value:,}" for key, value in present.items()
+                ))
+        lines.append(
+            f"- {alias} linked actor-key relations: " +
+            ", ".join(
+                f"{key}={value:,}" for key, value in item["linked_actor_key_value_relation_counts"].items()
+                if value
+            ) +
+            "; linked target-key relations: " +
+            ", ".join(
+                f"{key}={value:,}" for key, value in item["linked_target_key_value_relation_counts"].items()
+                if value
+            )
+        )
+        lines.append(
+            f"- {alias} embedded candidate outcomes: " +
+            ", ".join(
+                f"{key}={value:,}" for key, value in item["embedded_candidate_pairs_by_join_outcome"].items()
+                if value
+            )
+        )
     lines.extend(["", "## Interpretation limits", ""])
     lines.extend("- " + text for text in report["limitations"])
     return "\n".join(lines) + "\n"

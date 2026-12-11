@@ -253,8 +253,8 @@ assert.equal(baseline.initialState[0].side, 'ally',
         side,
         class: 'Paladin',
         position,
-        hp: side === 'enemy' ? 5000 : 600,
-        maxHP: side === 'enemy' ? 5000 : 600,
+        hp: 100,
+        maxHP: 100,
         shield: 0,
         tokens: 100,
         tokensMax: 100,
@@ -270,7 +270,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
         attackCore: 10000,
         attackEquipment: 0,
         petAttackContribution: 0,
-        defenseCore: side === 'enemy' ? 100 : 20,
+        defenseCore: 1,
         defenseEquipment: 0,
         petDefenseContribution: 0,
         petDefenseRaw: 0
@@ -442,13 +442,20 @@ assert.equal(baseline.initialState[0].side, 'ally',
     }),
     continuationPolicy: 'actor_observable_policy',
     informationMode: 'full_information_diagnostic',
-    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicy: input => {
+      // Candidate targets are side-local structural refs, not native IDs.
+      // Select ally slot 2 in both worlds so the only changing input is the
+      // hidden Aegis recipient ledger, never the actor-visible root choice.
+      const targetIndex = input.candidates.findIndex(candidate => candidate.target === 'opponent:2');
+      if (targetIndex < 0) throw new Error('synthetic actor view did not expose the declared opponent:2 target');
+      return 'candidate:' + targetIndex;
+    },
     actorObservablePolicyId: 'r267-synthetic-candidate-zero',
     actorObservablePolicyVersion: '1',
     actorObservablePolicyConfigHash: runner.hashJson({ selection: 'candidate:0' }),
     searchPlies: 2,
     nodeBudget: 100,
-    maxPlies: 32,
+    maxPlies: 160,
     maxCandidates: 64,
     maxTotalBranches: 128
   });
