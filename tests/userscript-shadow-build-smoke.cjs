@@ -551,11 +551,22 @@ async function runScenario({
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the first session must have an unresolved state GET before Stop');
       assert.equal(fetchCalls.length, 1);
+      const stoppedRequestSignal = fetchCalls[0].options.signal;
+      assert.ok(stoppedRequestSignal && typeof stoppedRequestSignal.aborted === 'boolean',
+        'the installed userscript forwards an AbortSignal to the actual state GET');
+      assert.equal(stoppedRequestSignal.aborted, false);
       stopAndRestart();
+      assert.equal(stoppedRequestSignal.aborted, true,
+        'Stop through the installed panel aborts the underlying same-origin state GET');
+      assert.equal(stoppedRequestSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
       await waitFor(() => pendingFetchResolutions.length === 2,
-        'the replacement session must issue its own state GET');
+        'the replacement session must issue its own state GET even though the old fetch ignores abort');
       assert.equal(fetchCalls.length, 2,
         'the restarted session has exactly one independent state read');
+      const restartedRequestSignal = fetchCalls[1].options.signal;
+      assert.notEqual(restartedRequestSignal, stoppedRequestSignal,
+        'the installed replacement session must use a fresh request signal');
+      assert.equal(restartedRequestSignal.aborted, false);
 
       pendingFetchResolutions[0]();
       await flushContinuations();
@@ -1561,7 +1572,7 @@ async function main() {
   assert.ok(unsupportedHealPath.engineActorClasses.includes('Cleric'));
   assert.equal(unsupportedHealPath.engineModes.includes('team'), true);
 
-  console.log('Shadow userscript build smoke passed: explicit Start/Stop, Stop/restart invalidation of deferred GET and Engine-input continuations, strict same-response identity, supported solo/5v5 fixtures, action-family fail-closed behavior, GET-only transport, production lock, duplicate guard and teardown');
+  console.log('Shadow userscript build smoke passed: explicit Start/Stop, Stop abort of the deferred GET, Stop/restart invalidation of GET and Engine-input continuations, strict same-response identity, supported solo/5v5 fixtures, action-family fail-closed behavior, GET-only transport, production lock, duplicate guard and teardown');
 
 }
 
