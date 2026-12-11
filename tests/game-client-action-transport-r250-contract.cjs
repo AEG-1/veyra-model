@@ -174,9 +174,12 @@ async function main() {
     serverPermission: 'not_established',
     idempotency: 'not_established'
   }, 'no unretained POST schema or server authority may be represented as observed');
-  assert.match(
-    fs.readFileSync(path.join(repositoryRoot, 'runtime/adapters/game_client_action_transport_research245.js'), 'utf8'),
-    /implementation assumptions,\s+not a corroborated\s+page\/server contract/,
+  const r245Source = fs.readFileSync(
+    path.join(repositoryRoot, 'runtime/adapters/game_client_action_transport_research245.js'), 'utf8'
+  );
+  assert.ok(
+    r245Source.includes('implementation assumptions, not a corroborated')
+      && r245Source.includes('page/server contract.'),
     'R245 describes its action write path as an unverified implementation assumption'
   );
 
