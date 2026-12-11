@@ -30,6 +30,21 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
+function requireRelativeEndpointResearch245(value, label) {
+  const isString = typeof value === 'string';
+  const unsafe = !isString || value.length === 0 || value.trim() !== value
+    || /[\\\\\\u0000-\\u0020\\u007f]/.test(value)
+    || value.startsWith('//')
+    || /^[a-z][a-z0-9+.-]*:/i.test(value)
+    || value.includes('?') || value.includes('#');
+  if (unsafe) {
+    fail('GAME_CLIENT_ACTION_ENDPOINT_INVALID',
+      label + ' endpoint must be a nonempty relative path without a scheme, authority, query, fragment or URL-normalizing characters',
+      { endpoint: label });
+  }
+  return value;
+}
+
 const REQUEST_TIMEOUT_MIN_MS = 1;
 const REQUEST_TIMEOUT_MAX_MS = 120000;
 const REQUEST_TIMEOUT_DEFAULT_MS = 15000;
@@ -739,7 +754,19 @@ function createGameClientActionTransportResearch245({
     clearTimeoutImpl: requestTimeoutClearTimeoutImpl,
     AbortControllerImpl
   };
-  const api = { ...DEFAULT_ENDPOINTS, ...endpoints };
+  if (endpoints != null && (typeof endpoints !== 'object' || Array.isArray(endpoints))) {
+    fail('GAME_CLIENT_ACTION_ENDPOINT_INVALID', 'endpoint overrides must be an object');
+  }
+  const endpointOverrides = { ...DEFAULT_ENDPOINTS, ...endpoints };
+  // This transport is same-origin only. Do not let a caller redirect a state,
+  // CSRF-page or future action request to an arbitrary origin. The browser host
+  // also rejects page-context endpoint overrides; this is the lower transport
+  // boundary so direct consumers cannot bypass that guard.
+  const api = Object.freeze({
+    state: requireRelativeEndpointResearch245(endpointOverrides.state, 'state'),
+    page: requireRelativeEndpointResearch245(endpointOverrides.page, 'page'),
+    action: requireRelativeEndpointResearch245(endpointOverrides.action, 'action')
+  });
   const csrfByMatch = new Map();
   const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
   const killSwitch = ProductionControlsR459.createKillSwitchR459();
