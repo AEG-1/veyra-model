@@ -295,7 +295,7 @@ function makeBattlePayload({
 }
 
 async function runScenario({
-  meUserId, turnUserId,   turnSide, pinAccountId, pinSide,
+  meUserId, turnUserId, turnRosterUserId = turnUserId, turnSide, pinAccountId, pinSide,
   teamMode = false,
   viewerClass = 'Paladin',
   advancedResourceName = 'Oath',
