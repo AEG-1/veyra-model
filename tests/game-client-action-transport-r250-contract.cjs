@@ -4244,10 +4244,15 @@ async function main() {
   // The R423 provenance projection is carried through the maintained R553 /
   // NativeActionCatalog path as separate diagnostic evidence. It does not
   // change the canonical one-target Revive candidate or submission boundary.
-  const reviveProjection = currentGetReviveAction.legalityEvidence.reviveRecipientStateProjection;
-  assert.ok(reviveProjection, 'R553 surfaces the current-viewer R423 recipient projection in legality evidence');
-  assert.deepEqual(currentGetReviveDisposition.reviveRecipientStateProjection, reviveProjection,
-    'per-skill diagnostics and action legality evidence retain the exact same projection');
+  const reviveProjection = currentGetReviveDisposition.reviveRecipientStateProjection;
+  assert.ok(reviveProjection, 'R553 surfaces the current-viewer R423 recipient projection in the per-skill diagnostic');
+  assert.equal(Object.hasOwn(currentGetReviveAction.legalityEvidence, 'reviveRecipientStateProjection'), false,
+    'source provenance is not copied into action legality evidence');
+  assert.equal(Object.hasOwn(currentGetReviveAction, 'reviveRecipientStateCoverage'), false,
+    'R489 coverage is not copied into native action specs or submission objects');
+  const engineReviveRecipientCoverage = currentGetReviveDisposition.reviveRecipientStateCoverage;
+  assert.ok(engineReviveRecipientCoverage,
+    'a complete R423 projection yields a separate v2 coverage envelope in the per-skill diagnostic');
   assert.equal(reviveProjection.schema,
     'veyra.current_viewer_r244_revive_recipient_projection.r423.v1');
   assert.equal(reviveProjection.completeness, 'complete');
@@ -4292,6 +4297,8 @@ async function main() {
   const reviveRecipientCoverage = StageDRunnerR489.createReviveRecipientStateCoverageR489(
     reviveProjection
   );
+  assert.deepEqual(engineReviveRecipientCoverage, reviveRecipientCoverage,
+    'the maintained Engine diagnostic v2 envelope exactly matches the Stage-D adapter and validator input');
   assert.deepEqual(
     StageDRunnerR489.createReviveRecipientStateCoverageR489(reviveProjection),
     reviveRecipientCoverage,
@@ -4348,6 +4355,8 @@ async function main() {
       label + ': the existing early Revive safety gate remains closed');
     assert.ok(disposition.reviveRecipientStateProjection,
       label + ': early unresolved disposition retains the R423 diagnostic projection');
+    assert.equal(Object.hasOwn(disposition, 'reviveRecipientStateCoverage'), false,
+      label + ': incomplete source provenance must not emit an R489 v2 coverage envelope');
     assert.equal(disposition.reviveRecipientStateProjection.completeness, 'incomplete',
       label + ': malformed source type cannot be promoted to complete coverage');
     assert.ok(disposition.reviveRecipientStateProjection.recipients.some(sourceStateMatch),
