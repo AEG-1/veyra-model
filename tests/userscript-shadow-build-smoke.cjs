@@ -316,6 +316,7 @@ async function runScenario({
   const engineActorClasses = [];
   const engineActorResources = [];
   const responsePayload = makeBattlePayload({
+    meUserId, turnUserId, turnRosterUserId, turnSide, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
   });
   let timerSequence = 0;
