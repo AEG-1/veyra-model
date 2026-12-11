@@ -1,7 +1,7 @@
 import unittest
 
 from scripts.historical_pvp_corpus.analyze_pinned_solo_resource_pairs import (
-    ARCHIVE_SHA, MANIFEST_SHA, CLASSES, CONTROL, analyze, match_index, token,
+    MANIFEST_SHA, CLASSES, CONTROL, analyze, match_index, token,
 )
 
 
@@ -77,6 +77,7 @@ class BoundedSoloPairTests(unittest.TestCase):
                 if row["d"].get("matchId") == "cleric-match" and details.get("kind") == "resource":
                     details["formula"]["before"] = False
         scan = {
+            "archive_sha256": "3" * 64,
             "logs_parquet_sha256": "1" * 64,
             "matches_parquet_sha256": "2" * 64,
             "selected_source_shard_rows": len(logs),
@@ -113,7 +114,7 @@ class BoundedSoloPairTests(unittest.TestCase):
 
     def test_boolean_zero_is_not_accepted_as_exact_resource_value(self):
         result = self.run_fixture(boolean_transition=True)
-        self.assertEqual(result["source"]["archive_sha256"], ARCHIVE_SHA)
+        self.assertEqual(result["source"]["archive_sha256"], "3" * 64)
         self.assertEqual(result["source"]["manifest_sha256"], MANIFEST_SHA)
         self.assertEqual(result["target_classes"]["Cleric"]["qualifying_resource_action_pair_count"], 0)
         self.assertEqual(result["target_classes"]["Cleric"]["nonqualifying_or_nonadjacent_control_count"], 1)

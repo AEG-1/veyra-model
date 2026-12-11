@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Iterable
 
 RUN_ID = 47816824681
-ARCHIVE_SHA = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053"
 MANIFEST_SHA = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
 LOG_ROWS, MATCH_ROWS = 7_016_751, 29_756
 PARTS = tuple(range(1, 14))
@@ -331,7 +330,7 @@ def analyze(matches: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], b
         "schema": "veyra.historical_pvp_solo_resource_action_pair_search.r489.v1",
         "source": {
             "workflow_run_id": RUN_ID,
-            "archive_sha256": ARCHIVE_SHA,
+            "archive_sha256": scan["archive_sha256"],
             "manifest_sha256": MANIFEST_SHA,
             "logs_parquet_sha256": scan["logs_parquet_sha256"],
             "matches_parquet_sha256": scan["matches_parquet_sha256"],
@@ -380,14 +379,15 @@ def file_sha(path: Path) -> str:
     return digest.hexdigest()
 
 
-def pinned_manifest(artifact_dir: Path) -> dict[str, Any]:
+def pinned_manifest(artifact_dir: Path) -> tuple[dict[str, Any], str]:
     path = artifact_dir / "manifest.json"
     if not path.is_file() or file_sha(path) != MANIFEST_SHA:
         raise SearchError("pinned manifest identity mismatch")
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    if manifest.get("archive", {}).get("sha256") != ARCHIVE_SHA:
-        raise SearchError("pinned source archive identity mismatch")
-    return manifest
+    archive_sha = manifest.get("archive", {}).get("sha256")
+    if not isinstance(archive_sha, str) or len(archive_sha) != 64:
+        raise SearchError("pinned archive SHA-256 is absent or malformed")
+    return manifest, archive_sha
 
 
 def read_matches(path: Path, descriptor: dict[str, Any]) -> list[dict[str, Any]]:
@@ -446,7 +446,7 @@ def iter_logs(path: Path, descriptor: dict[str, Any], scan: dict[str, Any]):
         for raw_json, source_shard, archive_sha in zip(raw, shard, archive):
             if source_shard not in shards:
                 continue
-            if archive_sha != ARCHIVE_SHA or not isinstance(raw_json, str):
+            if archive_sha != scan["archive_sha256"] or not isinstance(raw_json, str):
                 raise SearchError("selected row archive identity or original_json is invalid")
             record = json.loads(raw_json)
             if not isinstance(record, dict):
@@ -458,7 +458,7 @@ def iter_logs(path: Path, descriptor: dict[str, Any], scan: dict[str, Any]):
 
 def analyse_artifact(artifact_dir: Path, skill_book_path: Path) -> dict[str, Any]:
     import pyarrow.parquet as pq
-    manifest = pinned_manifest(artifact_dir)
+    manifest, archive_sha = pinned_manifest(artifact_dir)
     meta = manifest.get("parquet", {})
     for family in ("logs", "matches"):
         if not isinstance(meta.get(family), dict):
@@ -470,6 +470,7 @@ def analyse_artifact(artifact_dir: Path, skill_book_path: Path) -> dict[str, Any
             raise SearchError("pinned Parquet path/byte-count mismatch")
     matches = read_matches(matches_path, matches_descriptor)
     scan = {
+        "archive_sha256": archive_sha,
         "logs_parquet_sha256": logs_descriptor["sha256"],
         "matches_parquet_sha256": matches_descriptor["sha256"],
     }
