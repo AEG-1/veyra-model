@@ -21,15 +21,40 @@ function count(source, needle) { return source.split(needle).length - 1; }
 function hasTrainerOptions(modelCore, optionNames) {
   return optionNames.every(field => modelCore.includes(field + ':'));
 }
+function sourceMarkersAppearInOrder(source, markers) {
+  let lastIndex = -1;
+  for (const marker of markers) {
+    const index = source.indexOf(marker);
+    if (index < 0 || index <= lastIndex) return false;
+    lastIndex = index;
+  }
+  return true;
+}
 
 function auditSources({ trainingRunner, learningModule }) {
   const cell = section(trainingRunner, 'function runPreparedCell(api, cell, options) {', 'function parseArgs(argv) {', 'Stage 1 cell runner');
   const run = section(trainingRunner, 'async function runTrainingRun(', 'function LearningDigest(', 'Stage 1 runner');
+  const prepare = section(trainingRunner, 'async function prepareTrainingRunInputs(', 'function prepareTrainingRunInputsForIntegrationTest(', 'production Stage 1 input preparation');
+  const candidateCoverageGateBeforeRootPreparation =
+    sourceMarkersAppearInOrder(run, [
+      'validateTrainingRunLock(',
+      'validateCandidateCoverageReceiptR489(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+    ]) &&
+    sourceMarkersAppearInOrder(prepare, [
+      'validateTrainingRunLock(',
+      'validateCandidateCoverageReceiptR489(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+    ]);
+  if (!candidateCoverageGateBeforeRootPreparation) {
+    fail('both production Stage 1 entry paths must verify #488 and #489 before root preparation',
+      'R494_AUDIT_CANDIDATE_COVERAGE_ENTRY_GATE_MISSING');
+  }
   const action = section(learningModule, 'function trainActionValueModel(', 'function validateActionValueModel(', 'R369 action trainer');
   const wpr = section(learningModule, 'function trainWpr(', 'function predictWpr(', 'R369 WPR trainer');
   for (const [source, marker, label] of [
     [run, 'validateTrainingRunLock(', 'Gate 0 lock'],
-    [run, 'prepareTrainingRunInputsInternal(api)', 'training-only root preparation'],
+    [run, 'prepareTrainingRunInputsInternal(api, candidateCoverage)', 'training-only root preparation'],
     [cell, 'policies: { A: cell.policies.policyA, B: cell.policies.policyB }', 'baseline matchup'],
     [cell, 'Object.entries(tournament.rolloutsByPolicy || {})', 'WPR policy loop'],
     [cell, "candidateSetMode: 'known_subset_diagnostic'", 'diagnostic action model'],
@@ -65,6 +90,7 @@ function auditSources({ trainingRunner, learningModule }) {
     selectionRootsGenerated: false,
     trainingRunExecuted: false,
     candidateGenerationExecuted: false,
+    candidateCoverageGateBeforeRootPreparation: true,
     actionValueFitCallsPerCell: actionFits,
     wprFitCallSitesInsidePolicyLoop: wprFits,
     actionModelPromotedToPolicyInStage1CellRunner: actionPromotion,
