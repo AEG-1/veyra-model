@@ -352,7 +352,7 @@ assert.equal(breachApplier.partyArmorPenTurns, 0);
 assert.equal(breachApplier.partyArmorPenBuff, 0);
 assert.equal(breachApplier.partyArmorPenApplierId, null);
 assert.equal(breachApplier.armorPenBuff, 0.03,
-  'the applier's full duration expires only at its next owner-turn end');
+  "the applier's full duration expires only at its next owner-turn end");
 
 const preActiveBreachRoster = structuredClone(breachClockRoster);
 preActiveBreachRoster[1].partyArmorPenBuff = 0.05;
