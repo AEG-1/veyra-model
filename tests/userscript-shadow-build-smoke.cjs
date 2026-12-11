@@ -430,10 +430,11 @@ async function runScenario({
   const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
   assert.ok(hostApiStart > 0 && wrappersStart > 0,
     'the generated userscript keeps the decision kernel separate from its host wrapper');
-  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
-  const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
-  assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
-  if (seedSyntheticProfile) {
+  const installSyntheticProfileAdapter = () => {
+    const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+    assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
+    if (!seedSyntheticProfile) return canonicalEngineApi;
+
     const syntheticEngineApi = Object.create(canonicalEngineApi);
     Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
       value: options => {
@@ -476,7 +477,13 @@ async function runScenario({
     Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
       value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
     });
-  }
+    return syntheticEngineApi;
+  };
+
+  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+  const initialCanonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(initialCanonicalEngineApi, 'the initial complete artifact load exposes its canonical kernel');
+  const initialEngineApi = installSyntheticProfileAdapter();
 
   // Execute only the generated host wrapper and userscript entry. Only the
   // positive fixture receives a test-only profile override; profileless runs
@@ -712,6 +719,9 @@ async function runScenario({
         'the stopped generation performs no retry or additional state GET');
       assert.equal(installed.getStatus().requestSent, false,
         'the stopped state-read timeout never claims an action request was sent');
+    } else if (asyncLifecycle === 'reinstall_after_destroy') {
+      // The first install completes normally; the reinstall assertions run only
+      // after its panel, timers and duplicate-install guard have been destroyed.
     } else if (asyncLifecycle === 'navigate_during_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the installed userscript must have an in-flight state GET before page navigation');
@@ -960,6 +970,108 @@ async function runScenario({
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
+
+  if (asyncLifecycle === 'reinstall_after_destroy') {
+    const firstController = installed;
+    const fetchCountBeforeReinstall = fetchCalls.length;
+    const promptCountBeforeReinstall = prompts.length;
+
+    // Re-evaluate the complete generated artifact, not just its host wrapper,
+    // then restore the controlled synthetic adapter over the fresh kernel.
+    vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+    const reloadedCanonicalEngine = context.VEYRA_DECISION_KERNEL_R508;
+    assert.ok(reloadedCanonicalEngine, 'full artifact reload restores the decision kernel');
+    assert.notEqual(reloadedCanonicalEngine, initialCanonicalEngineApi,
+      'the decision kernel is freshly evaluated rather than retained from the first installation');
+    const reinstalledEngineApi = installSyntheticProfileAdapter();
+    assert.notEqual(reinstalledEngineApi, initialEngineApi,
+      'the positive fixture adapter is recreated around the reloaded decision kernel');
+    if (seedSyntheticProfile) {
+      assert.equal(Object.getPrototypeOf(reinstalledEngineApi), reloadedCanonicalEngine,
+        'the recreated synthetic adapter delegates only to the newly reloaded canonical kernel');
+    } else {
+      assert.equal(reinstalledEngineApi, reloadedCanonicalEngine,
+        'profileless reinstall uses the newly reloaded canonical kernel directly');
+    }
+    vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
+    const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+    assert.ok(reinstalled, 'reinstall creates a fresh installed controller');
+    assert.notEqual(reinstalled, firstController,
+      'reinstall does not reuse the destroyed controller object');
+    assert.equal(body.children.length, 1,
+      'reinstall remounts exactly one panel in the same page context');
+    assert.equal(reinstalled.getStatus().shadowRunning, false,
+      'a reinstalled controller starts stopped and waits for explicit user Start');
+    assert.equal(reinstalled.getStatus().requestSent, false,
+      'a reinstalled controller starts with no action request sent');
+    assert.equal(reinstalled.getStatus().lastResult, null);
+    assert.equal(reinstalled.getStatus().lastError, null);
+    assert.equal(fetchCalls.length, fetchCountBeforeReinstall,
+      'reinjecting the artifact does not issue a state GET before explicit Start');
+    assert.equal(prompts.length, promptCountBeforeReinstall,
+      'reinstall does not prompt for account identity or side');
+
+    const reinstalledPanelHost = body.children[0].children[0];
+    const reinstalledPins = reinstalledPanelHost.children[2];
+    const reinstalledAccountInput = reinstalledPins.children[0].children[0];
+    const reinstalledSideSelect = reinstalledPins.children[1].children[0];
+    const reinstalledControls = reinstalledPanelHost.children[4];
+    const reinstalledStart = reinstalledControls.children.find(button => button.textContent === 'Start shadow');
+    const reinstalledProductionStart = reinstalledControls.children.find(button => button.textContent === 'Start');
+    const reinstalledStop = reinstalledControls.children.find(button => button.textContent === 'Stop');
+    assert.ok(reinstalledStart && reinstalledProductionStart && reinstalledStop,
+      'the remounted panel exposes its normal Start/Stop controls');
+    assert.equal(reinstalledProductionStart.disabled, true,
+      'reinstall keeps production Start disabled');
+    assert.equal(reinstalledStart.disabled, true,
+      'reinstall requires the same explicit account and side pin as the initial install');
+    reinstalledAccountInput.value = String(pinAccountId ?? '');
+    reinstalledSideSelect.value = String(pinSide ?? '');
+    reinstalled.refresh();
+    assert.equal(reinstalledStart.disabled, false,
+      'valid explicit pins enable the reinstalled shadow Start control');
+
+    reinstalledStart.click();
+    assert.equal(reinstalled.getStatus().shadowRunning, true,
+      'the reinstalled controller starts a new independent shadow session');
+    for (let attempt = 0; attempt < 50
+        && !(fetchCalls.length === fetchCountBeforeReinstall + 1
+          && reinstalled.getStatus().lastResult?.status === 'shadow_only'); attempt += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(fetchCalls.length, fetchCountBeforeReinstall + 1,
+      'only explicit Start initiates one fresh same-origin state GET after reinstall');
+    assert.equal(reinstalled.getStatus().lastResult?.status, 'shadow_only',
+      'the reinstalled controller completes a fresh shadow assessment');
+    assert.equal(reinstalled.getStatus().requestSent, false,
+      'the reinstalled controller remains GET-only after its fresh assessment');
+    assert.equal(prompts.length, promptCountBeforeReinstall,
+      'explicit Start uses the panel pins without a browser prompt');
+    assert.equal(fetchCalls[fetchCalls.length - 1].options.method, 'GET');
+    assert.equal(new URL(fetchCalls[fetchCalls.length - 1].url).origin, 'https://demonicscans.org');
+    assert.equal(fetchCalls.some(call =>
+      String(call.options.method || 'GET').toUpperCase() !== 'GET'),
+    false, 'reinstall and explicit Start never issue a non-GET request');
+
+    reinstalledStop.click();
+    assert.equal(reinstalled.getStatus().shadowRunning, false,
+      'the reinstalled session stops through the visible Stop button');
+    assert.equal(reinstalled.getStatus().killSwitchEngaged, true,
+      'the reinstalled session Stop engages the R245 transport interlock');
+    assert.equal(reinstalled.getStatus().requestSent, false);
+    assert.equal(reinstalled.destroy(), true,
+      'the second installed controller can be destroyed after the fresh session stops');
+    assert.equal(body.children.length, 0,
+      'the second destroy removes the remounted panel');
+    assert.equal(timers.size, 0,
+      'the second destroy leaves no poll or request-deadline timer');
+    assert.equal(intervals.size, 0,
+      'the second destroy leaves no panel refresh interval');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+      'the second destroy releases the duplicate-install guard again');
+    assert.equal(reinstalled.destroy(), false,
+      'the second controller destroy remains idempotent');
+  }
   return {
     fetchCalls, prompts, engineModes, engineInputBuildCalls, enginePageUserIdTypes,
     engineActorClasses, engineActorResources
@@ -1028,6 +1140,15 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'stopped_after_timeout',
     asyncLifecycle: 'timeout_abort_after_stop'
+  });
+
+  // Destroy/reinject the same generated userscript in the same page realm.
+  // The replacement must stay inert until explicit Start, then stop and
+  // destroy cleanly without leaking timers, panel nodes or the install guard.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
+    asyncLifecycle: 'reinstall_after_destroy'
   });
 
   // The same-response authenticated me identity must also be strictly
