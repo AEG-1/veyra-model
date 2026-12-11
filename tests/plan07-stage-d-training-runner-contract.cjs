@@ -164,6 +164,68 @@ assert.equal(candidateBinding.cellKeys.length, 6,
   'R489 must bind all six population/mode cells');
 assert.equal(candidateBinding.classSkillDomainInventorySha256,
   Runner.digest(candidateBinding.classSkillDomains));
+
+const R182_5V5_EXACT_SIBLING_AUDIT_TEST_PATHS = [
+  'tests/independent-sibling-audit-5v5-r515.cjs',
+  'tests/independent-sibling-audit-r182-pairs-r519.cjs',
+  'tests/independent-sibling-audit-r182-classes-r520.cjs',
+  'tests/independent-sibling-audit-r182-classes-r521.cjs',
+  'tests/independent-sibling-audit-killer-instinct-r182-r543.cjs',
+  'tests/independent-sibling-audit-venom-rend-r182-r544.cjs',
+  'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
+  'tests/independent-sibling-audit-taunt-r182-r527.cjs',
+  'tests/independent-sibling-audit-rampage-howl-r182-r528.cjs',
+  'tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs',
+  'tests/independent-sibling-audit-mana-collapse-r182-r532.cjs',
+  'tests/independent-sibling-audit-arcane-sacrifice-r182-r533.cjs',
+  'tests/independent-sibling-audit-purifying-flame-r182-r534.cjs',
+  'tests/independent-sibling-audit-meteor-sigil-r182-r535.cjs',
+  'tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs',
+  'tests/independent-sibling-audit-poison-bloom-r182-r537.cjs',
+  'tests/independent-sibling-audit-deadeye-release-r182-r538.cjs',
+  'tests/independent-sibling-audit-skullsplitter-r182-r539.cjs',
+  'tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs',
+  'tests/independent-sibling-audit-fireball-r182-r541.cjs',
+  'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs'
+];
+const { TEST_GROUPS } = require('../scripts/test-groups.js');
+for (const testPath of R182_5V5_EXACT_SIBLING_AUDIT_TEST_PATHS) {
+  assert.match(candidateBinding.sourceFiles.independentTests[testPath] || '',
+    /^[a-f0-9]{64}$/,
+    testPath + ' must be bound by its exact current source digest');
+  assert.equal(TEST_GROUPS.mechanics.includes(testPath), true,
+    testPath + ' must execute in the maintained mechanics group');
+}
+assert.match(candidateBinding.sourceFiles.provider[
+  'data/nonultimate_advanced_resource_readiness_rules_research182.json'
+] || '', /^[a-f0-9]{64}$/,
+'R182 readiness pairs must have an exact source identity');
+assert.match(candidateBinding.sourceFiles.provider['data/skill_riders.json'] || '',
+  /^[a-f0-9]{64}$/,
+  'skill rider semantics must have an exact source identity');
+assert.equal(candidateBinding.coverageTestIdentitySha256,
+  Runner.digest(candidateBinding.sourceFiles.independentTests),
+  'the coverage test digest must bind every enumerated candidate-coverage test');
+
+const R514_1V1_BOUNDARY_TEST_PATH = 'tests/independent-sibling-audit-r514.cjs';
+assert.match(candidateBinding.sourceFiles.independentTests[R514_1V1_BOUNDARY_TEST_PATH] || '',
+  /^[a-f0-9]{64}$/,
+  'the R514 1v1 Paladin boundary audit must have an exact test identity');
+assert.equal(TEST_GROUPS.mechanics.includes(R514_1V1_BOUNDARY_TEST_PATH), true,
+  'the R514 1v1 boundary audit must run in the maintained mechanics group');
+const judgmentBashSoloReadiness = require('../data/nonultimate_advanced_resource_readiness_rules_research188.json');
+assert.match(candidateBinding.sourceFiles.provider[
+  'data/nonultimate_advanced_resource_readiness_rules_research188.json'
+] || '', /^[a-f0-9]{64}$/,
+'R188 Judgment Bash/Oath solo readiness must have an exact source identity');
+assert.equal(judgmentBashSoloReadiness.scope.requiredRuntimeMode, 'solo');
+assert.deepEqual(judgmentBashSoloReadiness.scope.requiredRosterShape,
+  { combatantsPerSide: 1, distinctSides: 2 });
+assert.equal(judgmentBashSoloReadiness.scope.soloActionPairs, 75);
+assert.equal(judgmentBashSoloReadiness.scope.soloMatches, 74);
+assert.equal(judgmentBashSoloReadiness.scope.fiveV5ActionPairs, 0,
+  'the Paladin Judgment Bash/Oath exception must not generalize to 5v5');
+
 assert.ok(candidateBinding.classSkillDomains.every(row =>
   row.domainId === row.className + '::' + row.skillName
     && row.skillId === row.domainId
