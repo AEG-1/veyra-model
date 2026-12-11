@@ -229,3 +229,239 @@ assert.equal(identityPatch.coverage.rejectedCombinations.length, 1);
 assert.equal(identityPatch.hiddenStateSet.complete, false);
 assert.equal(baseline.initialState[0].side, 'ally',
   'identity/permission boundaries cannot be modified and the observed baseline is immutable');
+
+
+// End-to-end synthetic mechanics comparison: the recipient ledger is absent
+// in the observed-context baseline. Preserve that unmodeled state, and only
+// send the two explicit simulator-assumption completions through R173. The
+// actor-visible projection deliberately excludes aegisProtections, while the
+// R501/R550 candidate provider and Engine validate each completed roster.
+{
+  const api = require('../dist/veyra-headless-runtime-r508.cjs');
+  const R267 = require('../src/strategy/strategic_observable_counterfactual_research267.js');
+  const { createR173LegalActionsProvider } = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
+  const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+  const runner = api.strategicCounterfactualRunnerResearch173;
+  assert.ok(api.effects && typeof api.effects.makeCombatant === 'function');
+  assert.ok(runner && typeof runner.validateScenario === 'function');
+
+  const roster = [];
+  for (const side of ['ally', 'enemy']) {
+    for (let position = 1; position <= 5; position += 1) {
+      const unit = api.effects.makeCombatant({
+        id: side + '-paladin-' + position,
+        side,
+        class: 'Paladin',
+        position,
+        hp: 40,
+        maxHP: 40,
+        shield: 0,
+        tokens: 100,
+        tokensMax: 100,
+        advancedResourceName: 'Oath',
+        resource: 0,
+        resourceMax: 100,
+        armorPenBuff: 0,
+        critChance: 0,
+        critMultiplier: 1,
+        retaliationCritChance: 0,
+        retaliationCritMultiplier: 1,
+        evadeChance: 0,
+        attackCore: 180,
+        attackEquipment: 0,
+        petAttackContribution: 0,
+        defenseCore: 5,
+        defenseEquipment: 0,
+        petDefenseContribution: 0,
+        petDefenseRaw: 0
+      });
+      unit.position = position;
+      unit.aegisProtections = [];
+      roster.push(unit);
+    }
+  }
+  delete roster.find(unit => unit.id === 'ally-paladin-2').aegisProtections;
+
+  const initiativeOrder = [];
+  for (let position = 1; position <= 5; position += 1) {
+    initiativeOrder.push('ally-paladin-' + position, 'enemy-paladin-' + position);
+  }
+  const baselineScenario = {
+    scenarioId: 'r267-aegis-recipient-hidden-ledger',
+    sourceMatchId: 'r267-synthetic-aegis-decision',
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 200,
+    scenarioStartedAtMs: 110,
+    randomSeed: 267001,
+    initialStateCluster: 'r267-synthetic-aegis-cluster',
+    initialActorId: 'enemy-paladin-1',
+    initiativeOrder,
+    syntheticOnly: true,
+    initialState: roster
+  };
+  const linkFor = protectorId => [{
+    protectorId,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }];
+  const hypotheses = R267.buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-aegis-recipient-ledger-sensitivity',
+    baselineScenario,
+    hypothesisGroups: [{
+      id: 'recipient-ledger',
+      rationale: 'The baseline recipient ledger is absent. The alternatives below are synthetic recipient hypotheses, not observations or authenticated live state.',
+      evidenceRefs: [
+        'docs/PLAN07_MECHANICS_TO_ENGINE_GAP_MAP.md',
+        'tests/independent-sibling-audit-aegis-intervention-r524.cjs'
+      ],
+      options: [
+        {
+          id: 'field-remains-unobserved',
+          assumption: 'Keep the recipient ledger absent; this world is intentionally not submitted to the Engine simulator.',
+          evidenceClass: 'observed_context',
+          confidenceBand: 'unrated',
+          patches: []
+        },
+        {
+          id: 'ally-2-is-recipient',
+          assumption: 'Synthetic world: ally-paladin-1 protects ally-paladin-2 for one protector action.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          patches: [{
+            unitId: 'ally-paladin-2',
+            path: ['aegisProtections'],
+            op: 'set',
+            value: linkFor('ally-paladin-1')
+          }]
+        },
+        {
+          id: 'ally-3-is-recipient',
+          assumption: 'Synthetic world: ally-paladin-1 protects ally-paladin-3 for one protector action.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          patches: [
+            {
+              unitId: 'ally-paladin-2',
+              path: ['aegisProtections'],
+              op: 'set',
+              value: []
+            },
+            {
+              unitId: 'ally-paladin-3',
+              path: ['aegisProtections'],
+              op: 'set',
+              value: linkFor('ally-paladin-1')
+            }
+          ]
+        }
+      ]
+    }]
+  });
+
+  assert.equal(hypotheses.hiddenStateSet.complete, false);
+  assert.equal(hypotheses.coverage.probabilitiesAssigned, false);
+  const unknownWorld = hypotheses.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'field-remains-unobserved');
+  assert.ok(unknownWorld);
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    unknownWorld.initialState.find(unit => unit.id === 'ally-paladin-2'),
+    'aegisProtections'
+  ), false, 'the unknown baseline must retain absence, not become an empty ledger');
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    baselineScenario.initialState.find(unit => unit.id === 'ally-paladin-2'),
+    'aegisProtections'
+  ), false, 'building hypotheses must not mutate the baseline');
+
+  const modeledWorlds = hypotheses.scenarios.filter(world =>
+    world.hypothesisTrace[0].optionId !== 'field-remains-unobserved');
+  assert.equal(modeledWorlds.length, 2);
+  for (const world of modeledWorlds) {
+    const recipient = world.initialState.find(unit =>
+      unit.aegisProtections.length > 0);
+    assert.ok(recipient, 'each simulator world must contain one explicit recipient ledger');
+    assert.deepEqual(recipient.aegisProtections, linkFor('ally-paladin-1'));
+    assert.equal(runner.validateScenario(world, 0), world,
+      'each explicit recipient completion must satisfy the maintained Engine scenario contract');
+  }
+
+  const scenarioBindings = {};
+  for (const world of modeledWorlds) {
+    const identity = {
+      scenarioId: world.scenarioId,
+      initialStateCluster: world.initialStateCluster,
+      seed: world.randomSeed
+    };
+    const manifests = world.initialState.map(unit => offlineProvider.actorLoadoutManifestFactory({
+      actorId: String(unit.id),
+      className: unit.class,
+      side: unit.side,
+      mode: '5v5',
+      ...identity,
+      skillNames: ['Judgment Bash'],
+      assumption: 'Tier 1 synthetic R267 mechanics fixture; not an authenticated actor loadout'
+    }));
+    scenarioBindings[world.scenarioId] = {
+      ...identity,
+      mode: '5v5',
+      sideOrder: ['ally', 'enemy'],
+      initialCycleEligibleActorIds: world.initialState.map(unit => String(unit.id)),
+      positionField: 'position',
+      offlineActorLoadoutManifests: manifests
+    };
+  }
+  const legalActionsProvider = createR173LegalActionsProvider({
+    runtimeApi: api,
+    offlineProvider,
+    scenarioBindings
+  });
+  const result = R267.runActorObservableCounterfactualRobustness({
+    informationSetId: 'r267-synthetic-aegis-hidden-ledger',
+    hiddenStateSet: hypotheses.hiddenStateSet,
+    scenarios: modeledWorlds,
+    legalActionsProvider,
+    perspectiveSide: 'enemy',
+    opponentPolicy: actions => actions[0],
+    opponentPolicyId: 'r267-synthetic-first-legal-opponent',
+    opponentPolicyVersion: '1',
+    opponentPolicyConfigHash: runner.hashJson({ selection: 'first-legal-action' }),
+    legalActionProviderId: 'r550-r267-synthetic-judgment-bash',
+    legalActionProviderConfigHash: runner.hashJson({
+      mode: '5v5',
+      manifests: 'one-explicit-Judgment-Bash-entry-per-combatant'
+    }),
+    continuationPolicy: 'actor_observable_policy',
+    informationMode: 'full_information_diagnostic',
+    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicyId: 'r267-synthetic-candidate-zero',
+    actorObservablePolicyVersion: '1',
+    actorObservablePolicyConfigHash: runner.hashJson({ selection: 'candidate:0' }),
+    searchPlies: 2,
+    nodeBudget: 100,
+    maxPlies: 32,
+    maxCandidates: 64,
+    maxTotalBranches: 128
+  });
+
+  assert.equal(result.metadata.scenarioCount, 2);
+  assert.equal(result.metadata.allScenariosSynthetic, true);
+  assert.equal(result.metadata.rootActionProviderContractValidatedForEveryCompletion, true);
+  assert.equal(result.metadata.sameActorVisibleObservationAndActionViewsAcrossCompletions, true,
+    'hidden recipient-ledger variants share the same projected actor view and root attack alternatives');
+  assert.equal(result.metadata.hiddenStateSetCompleteClaim, 'incomplete');
+  assert.equal(result.metadata.noHiddenStateOrBranchTraceReturned, true);
+  assert.ok(result.rankedActions.length > 0);
+  assert.ok(result.rankedActions.every(row => row.worldCount === 2
+    && row.terminalUtilityRange
+    && row.terminalUtilityRange.min >= 0
+    && row.terminalUtilityRange.max <= 1));
+  assert.equal(result.recommendation.status, 'withheld_synthetic_evidence');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.researchAssessment.probabilitiesAssigned, false);
+  assert.equal(result.researchAssessment.qualification, 'not_qualified');
+  assert.equal(result.researchAssessment.liveSubmissionAuthorized, false);
+  assert.equal(result.metadata.qualification.serverLegalActionParityAuthenticated, false);
+  assert.equal(result.metadata.qualification.humanFacingRecommendationQualified, false);
+
+  console.log('R267 Engine hypothesis comparison passed: explicit recipient worlds simulated independently under a shared actor-visible root; absent ledger preserved and excluded; result remains synthetic, incomplete and unqualified');
+}
