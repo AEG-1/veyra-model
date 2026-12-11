@@ -2034,7 +2034,6 @@ async function main() {
       cost: 0,
       ...descriptorFields
     }];
-    const descriptorMetadata = R420.normalizeDescriptorMetadata(payload.me.skills[0]);
     payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
     for (const [side, count] of [['ally', allyCount], ['enemy', enemyCount]]) {
       const players = payload.teams[side].players_by_num;
@@ -2076,6 +2075,10 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally'
     });
+    // Snapshot R422 metadata only after R244 has applied its established
+    // source-normalization order, preserving the existing malformed-field
+    // diagnostics while proving these values remain observable.
+    const descriptorMetadata = R420.normalizeDescriptorMetadata(payload.me.skills[0]);
     const actor = bridged.roster.find(unit => unit.id === bridged.actorId);
     const enemy = bridged.roster.find(unit => unit.side === 'enemy');
     assert.ok(actor, 'R244 must produce the current-viewer native actor');
