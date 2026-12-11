@@ -447,6 +447,15 @@ async function runScenario({
       'the maintained R455 decision policy selected a generated candidate');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
       'production submission remains disabled after the successful shadow decision');
+  } else if (expectedStatus === 'actor_identity_blocked') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'an unbound current-turn roster actor never reaches decision evaluation');
+    assert.equal(installed.getStatus().lastError?.code, expectedErrorCode,
+      'the installed browser path exposes only the fixed actor-mapping diagnostic');
+    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+      'actor-mapping diagnostics expose no user IDs, roster data or raw error detail');
+    assert.equal(installed.getStatus().requestSent, false,
+      'an unbound current-turn actor stops before any action request');
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(installed.getStatus().lastResult, null,
       'an unresolved skill family suppresses the entire incomplete current-viewer decision');
