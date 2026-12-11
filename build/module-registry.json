@@ -224,8 +224,8 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "oldId": "src/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 19432,
-      "sha256": "699e23e5990177e12d35f2d6d1ee2a91487c7fbd3e388c1241a392880044cab5"
+      "bytes": 22018,
+      "sha256": "53f017bffdac80b4d620c02a3220859572fd867ec207e8bf95e4dbf9c2c36509"
     },
     {
       "id": "src/actions/current_viewer_target_provider_r423.js",
