@@ -1951,6 +1951,31 @@ try {
   }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
   'receipt-backed candidate pair must reject a seed that differs from the pinned root');
 
+  const candidateWprOverMatchReceiptTournament = options => {
+    const tournament = candidateWprReceiptTournament(options);
+    return {
+      ...tournament,
+      pairs: tournament.pairs.map((entry, index) => index === 0 ? ({
+        ...entry,
+        games: [
+          ...entry.games,
+          {
+            ...entry.games[0],
+            finalStateHash: Learning.digest({
+              pairId: entry.pair.pairId,
+              overBudgetMatch: true
+            })
+          }
+        ]
+      }) : entry)
+    };
+  };
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    ...candidateWprReceiptArgs,
+    runTournament: candidateWprOverMatchReceiptTournament
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED',
+  'three returned games for one pair plus the other completed pair exceed the four-match R557 fixture budget');
+
   assert.equal(candidateWprResult.disposition, 'trained_development_only_uncalibrated');
   assert.equal(candidateWprResult.candidatePolicyKey, candidateWprCandidateKey);
   assert.equal(candidateWprResult.candidateWprModel.policyId, candidateWprCandidatePolicy.id);
