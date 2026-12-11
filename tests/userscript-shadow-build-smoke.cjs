@@ -226,6 +226,7 @@ async function runScenario({
   const engineModes = [];
   const enginePageUserIdTypes = [];
   const engineActorClasses = [];
+  const engineActorResources = [];
   const responsePayload = makeBattlePayload({
     meUserId, turnUserId, turnSide, teamMode,
     viewerClass, advancedResourceName, currentResource, skillRows
@@ -306,6 +307,7 @@ async function runScenario({
         enginePageUserIdTypes.push(typeof options.pageUserId);
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
         engineActorClasses.push(actor?.class ?? null);
+        engineActorResources.push(actor?.resource ?? null);
         return {
           ...input,
           roster: input.roster.map(unit => ({
@@ -313,7 +315,9 @@ async function runScenario({
             // Explicit synthetic combat-profile inputs for the positive
             // controlled fixture only; these are not R244 source claims.
             chaosMarks: 0,
-            resource: 0,
+            // Preserve the controlled actor's same-response R244 resource;
+            // only non-viewer synthetic combatants receive a test default.
+            resource: String(unit.id) === String(input.actorId) ? unit.resource : 0,
             tokensMax: 20,
             attackCore: 50,
             attackEquipment: 0,
@@ -477,7 +481,7 @@ async function runScenario({
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes, engineActorClasses };
+  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes, engineActorClasses, engineActorResources };
 }
 
 async function main() {
@@ -697,6 +701,8 @@ async function main() {
     });
     assert.ok(observedFiveVFiveJudgmentBash.engineActorClasses.includes('Paladin'));
     assert.equal(observedFiveVFiveJudgmentBash.engineModes.includes('team'), true);
+    assert.deepEqual(observedFiveVFiveJudgmentBash.engineActorResources, [currentResource],
+      'the current viewer resource is preserved from the same R244 state response');
     assert.equal(observedFiveVFiveJudgmentBash.fetchCalls.filter(call =>
       String(call.options.method || 'GET').toUpperCase() !== 'GET').length, 0,
     'observed R190 Judgment Bash remains on the same-origin GET-only path');
