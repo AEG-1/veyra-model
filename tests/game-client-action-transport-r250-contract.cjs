@@ -546,6 +546,39 @@ async function main() {
     `${label}: populated non-string target must not be admitted as complete runtime inventory`);
   }
 
+  // An inherited target is not a documented absence fallback. Prototype
+  // values must be rejected rather than silently replaced by the enemy default.
+  for (const [label, inheritedTarget] of [
+    ['inherited-string', 'ally_dead'],
+    ['inherited-array', ['enemy']]
+  ]) {
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    delete malformedDescriptor.target;
+    Object.setPrototypeOf(malformedDescriptor, { target: inheritedTarget });
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
+    `${label}: inherited targets must fail before Engine-input construction`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
+    `${label}: inherited target must not be admitted as complete runtime inventory`);
+  }
+
   for (const [label, mutateTarget] of [
     ['missing', descriptor => { delete descriptor.target; }],
     ['null', descriptor => { descriptor.target = null; }],

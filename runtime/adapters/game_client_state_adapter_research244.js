@@ -240,6 +240,14 @@ function normalizeSkill(skill, index) {
   // All populated target values must retain their source string type; do not
   // stringify arrays, objects, booleans or numbers into canonical semantics.
   const hasOwnSkillTarget = Object.prototype.hasOwnProperty.call(skill, 'target');
+  const hasInheritedSkillTarget = !hasOwnSkillTarget && 'target' in skill;
+  if (hasInheritedSkillTarget) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must not be inherited`, {
+      path: `me.skills[${index}].target`,
+      present: false,
+      valueType: skill.target === null ? 'null' : typeof skill.target
+    });
+  }
   let targetType = 'enemy';
   if (hasOwnSkillTarget && skill.target !== null && skill.target !== '') {
     if (typeof skill.target !== 'string') {
