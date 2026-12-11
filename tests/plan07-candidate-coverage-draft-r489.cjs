@@ -14,6 +14,7 @@ const api = require(apiPath);
 const Runner = require('../scripts/plan07_stage_d_training_run.js');
 const Draft = require('../scripts/generate_plan07_candidate_coverage_draft_r489.js');
 const skillBook = require('../data/skill_book.json');
+const { TEST_GROUPS } = require('../scripts/test-groups.js');
 const acceptedPath = path.join(ROOT, 'data', 'plan07_stage_d_candidate_coverage_receipt_r489.json');
 
 const first = Draft.generateCandidateCoverageDraftR489(api);
@@ -145,7 +146,7 @@ const R182_AUDIT_TEST_PATHS_BY_SKILL = {
     "tests/independent-sibling-audit-r182-pairs-r519.cjs"
   ]
 };
-assert.equal(groups.includes('tests/plan07-candidate-coverage-draft-r489.cjs'), true,
+assert.equal(TEST_GROUPS['training-evaluation'].includes('tests/plan07-candidate-coverage-draft-r489.cjs'), true,
   'the blocked draft contract must be registered in the maintained training-evaluation test group');
 
 const canonicalById = new Map(first.binding.classSkillDomains.map(domain => [domain.domainId, domain]));
