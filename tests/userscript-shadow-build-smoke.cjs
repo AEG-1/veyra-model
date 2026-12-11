@@ -762,6 +762,11 @@ async function runScenario({
         'the navigated pinned session remains stopped');
       assert.equal(installed.getStatus().lastResult, null,
         'no candidate or result is published from a different page context');
+    } else if (asyncLifecycle === 'timeout_abort_after_stop') {
+      assert.equal(installed.getStatus().shadowRunning, false);
+      assert.equal(installed.getStatus().lastError, null,
+        'the stopped generation does not publish an error after the request deadline fires');
+      assert.equal(installed.getStatus().lastResult, null);
     } else {
       await waitFor(() => Boolean(installed.getStatus().lastResult || installed.getStatus().lastError),
         'the current generation must finish after its own deferred continuation resolves');
@@ -790,8 +795,10 @@ async function runScenario({
       : asyncLifecycle
         ? 'the stopped session and replacement session each issue one independent state read'
         : 'one initial state read follows explicit start');
-  assert.ok(observedStatus.lastResult || observedStatus.lastError,
-    'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
+  if (expectedStatus !== 'stopped_after_timeout') {
+    assert.ok(observedStatus.lastResult || observedStatus.lastError,
+      'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
+  }
   if (expectedStatus === 'missing_profile') {
     assert.equal(observedStatus.lastResult, null,
       'profileless state does not produce a shadow decision');
@@ -819,6 +826,15 @@ async function runScenario({
       'navigation diagnostics disclose no page URL, match or account values');
     assert.equal(installed.getStatus().shadowRunning, false);
     assert.equal(installed.getStatus().requestSent, false);
+  } else if (expectedStatus === 'stopped_after_timeout') {
+    assert.equal(observedStatus.shadowRunning, false);
+    assert.equal(observedStatus.lastResult, null);
+    assert.equal(observedStatus.lastError, null,
+      'a late deadline from the stopped generation remains invisible in the public installed status');
+    assert.equal(observedStatus.stateReadReconnectAttempts, 0);
+    assert.equal(observedStatus.stateReadNextRetryDelayMs, null);
+    assert.equal(observedStatus.killSwitchEngaged, true);
+    assert.equal(observedStatus.requestSent, false);
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(observedStatus.lastResult, null,
       'an incomplete supported-scope set never produces a decision');
@@ -1001,7 +1017,7 @@ async function main() {
   // not publish a runtime error or schedule reconnect for the stopped session.
   await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'page_context_changed',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'stopped_after_timeout',
     asyncLifecycle: 'timeout_abort_after_stop'
   });
 
