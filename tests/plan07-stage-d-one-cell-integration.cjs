@@ -186,13 +186,24 @@ const supportedScenarioIds = new Set(candidateDomainDiagnostics
 assert.ok(supportedScenarioIds.size > 0,
   'at least one training root must expose a nonempty independently exact R550/R173 candidate set; see bounded audit above');
 
-const skillNames = Object.keys(skillBook.skills).sort();
-const actionFeatureNames = Runner.createFeatureSchema(skillNames);
-const result = Runner.runPreparedCell(api, testCell, {
-  maxPlies: 160,
-  actionFeatureNames,
-  skillNames
-});
+assert.equal(typeof prepared.runCellForIntegrationTest, 'function',
+  'the exact guarded preparation object must provide its bounded one-cell runner');
+assert.equal(Object.keys(prepared).includes('runCellForIntegrationTest'), false,
+  'the test-only runner closure must remain non-enumerable and outside production serialization');
+assert.throws(() => prepared.runCellForIntegrationTest(testCell),
+  error => error?.code === 'STAGE_D_TEST_ONLY_CELL_NOT_FROM_PREPARATION',
+  'a caller-created clone or substitute cell must not be accepted by the closure');
+const originalEventName = process.env.GITHUB_EVENT_NAME;
+try {
+  process.env.GITHUB_EVENT_NAME = 'workflow_dispatch';
+  assert.throws(() => prepared.runCellForIntegrationTest(sourceCell),
+    error => error?.code === 'STAGE_D_TEST_ONLY_CELL_EXECUTION_NOT_AUTHORIZED',
+    'the one-cell closure must recheck pull-request-only authorization on every invocation');
+} finally {
+  if (originalEventName === undefined) delete process.env.GITHUB_EVENT_NAME;
+  else process.env.GITHUB_EVENT_NAME = originalEventName;
+}
+const result = prepared.runCellForIntegrationTest(sourceCell);
 
 assert.equal(result.populationId, 'engine_vs_defense_ai');
 assert.equal(result.matchMode, '5v5');
