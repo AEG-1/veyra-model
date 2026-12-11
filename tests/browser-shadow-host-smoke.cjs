@@ -432,7 +432,8 @@ async function main() {
   assert.equal(diagnosticStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
   assert.equal(diagnosticStatus.lastResult.turnNo,4);
   assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
-  assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'verified_complete');
+  assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
+    'an observed candidate count is not itself a completeness receipt');
   assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
   assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
     {status:'selected',actionType:'skill',targetCount:2});
