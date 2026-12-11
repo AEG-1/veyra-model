@@ -203,7 +203,7 @@ async function main() {
   assert.equal(partyNonLeaderWithTogglePermission.decision.canSubmitServerRequest, true,
     'a non-leader may still own the explicitly identified personal turn');
   assert.equal(partyNonLeaderWithTogglePermission.decision.canSubmitManualAction, true,
-    'team-wide flags neither authorize nor block the owner's personal action domain');
+    "team-wide flags neither authorize nor block the owner personal action domain");
   assert.equal(partyNonLeaderWithTogglePermission.clientActionCandidates.length, 2);
   assert.ok(partyNonLeaderWithTogglePermission.clientActionCandidates.every(candidate =>
     candidate.clientButtonEnabledAfterTargetSelection === true
