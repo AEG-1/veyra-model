@@ -59,7 +59,7 @@ function battlePayload(overrides = {}) {
   return { ...payload, ...overrides };
 }
 
-function testTransportEndpointOverrideBoundary() {
+async function testTransportEndpointOverrideBoundary() {
   let fetchCalls = 0;
   const fetchImpl = async () => {
     fetchCalls += 1;
@@ -89,8 +89,12 @@ function testTransportEndpointOverrideBoundary() {
   'endpoint overrides must be a structured object');
   assert.equal(fetchCalls, 0, 'rejected endpoint configurations cannot start a request');
 
+  const validRequests = [];
   const valid = R245.createGameClientActionTransportResearch245({
-    fetchImpl,
+    fetchImpl: async (url, options) => {
+      validRequests.push({ url, options });
+      return { ok: true, status: 200, json: async () => battlePayload() };
+    },
     endpoints: {
       state: 'pvp_battle_state.php',
       page: '/pvp_battle.php',
@@ -99,10 +103,22 @@ function testTransportEndpointOverrideBoundary() {
   });
   assert.equal(typeof valid.readBattleState, 'function');
   assert.equal(typeof valid.submit, 'function');
+  await valid.readBattleState(7001, 12);
+  assert.equal(validRequests.length, 1);
+  assert.equal(validRequests[0].options.redirect, 'error',
+    'the direct R245 state GET must fail closed before following a redirect');
+
+  // All three transport paths (state GET, CSRF page GET, action POST) share
+  // one no-redirect fetch wrapper. Assert all call sites use that wrapper so
+  // no request class can accidentally inherit Fetch's default redirect mode.
+  const source = fs.readFileSync(require.resolve('../runtime/adapters/game_client_action_transport_research245.js'), 'utf8');
+  assert.equal((source.match(/await fetchNoRedirectResearch245\\(/g) || []).length, 3,
+    'state, CSRF-page and action requests must all pass through the no-redirect wrapper');
+  assert.match(source, /redirect: 'error'/);
 }
 
 async function main() {
-  testTransportEndpointOverrideBoundary();
+  await testTransportEndpointOverrideBoundary();
   const fetchRequests = [];
   const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
   const pageUrl = new URL(pageHref);
