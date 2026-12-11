@@ -241,15 +241,57 @@ function makePopulationContract(populationId, matchMode, policies) {
   return Stack.R419.validatePopulationDomain(contract);
 }
 const DEFAULT_TRAINING_LOCK_PATH = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
+const DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH = path.join(ROOT, 'data', 'plan07_stage_d_candidate_coverage_receipt_r489.json');
+const CANDIDATE_COVERAGE_SCHEMA = 'veyra.plan07.stage_d.candidate_coverage_receipt.r489.v1';
+const CANDIDATE_COVERAGE_SCOPE = 'r557_v3_training_only';
+const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
+  'src/entry/headless_automator_entry.js',
+  'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/core/turn_scheduler.js',
+  'src/core/skill_rules.js',
+  'src/core/effects.js',
+  'runtime/adapters/game_client_state_adapter_research244.js',
+  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/native_availability_evidence_adapter_r385.js',
+  'src/actions/current_viewer_action_envelope_provider_r445.js',
+  'src/actions/current_viewer_native_legal_action_provider_r553.js',
+  'src/actions/native_action_catalog.js',
+  'training/pipeline/engine_simulator_root_source_r557.js',
+  'data/skill_book.json',
+  'build/module-registry.json',
+  'dist/veyra-headless-runtime-r508.cjs'
+]);
+const CANDIDATE_COVERAGE_TEST_PATHS = Object.freeze([
+  'tests/offline-candidate-bridge-r550.cjs',
+  'tests/offline-action-domain-matrix-r509.cjs',
+  'tests/game-client-action-transport-r250-contract.cjs',
+  'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
+  'tests/independent-sibling-audit-revive-r517.cjs'
+]);
 const LOCKED_SOURCE_PATHS = Object.freeze([
   'PLAN.md',
   'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
   'scripts/plan07_stage_d_training_run.js',
   'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'tests/offline-candidate-bridge-r550.cjs',
+  'tests/offline-action-domain-matrix-r509.cjs',
+  'tests/game-client-action-transport-r250-contract.cjs',
+  'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
+  'tests/independent-sibling-audit-revive-r517.cjs',
   'tests/plan07-stage-d-one-cell-integration.cjs',
+  'tests/plan07-stage-d-training-runner-contract.cjs',
   'src/entry/headless_automator_entry.js',
   'src/strategy/strategic_counterfactual_runner_research173.js',
   'src/core/turn_scheduler.js',
+  'src/core/skill_rules.js',
+  'src/core/effects.js',
+  'runtime/adapters/game_client_state_adapter_research244.js',
+  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/native_availability_evidence_adapter_r385.js',
+  'src/actions/current_viewer_action_envelope_provider_r445.js',
+  'src/actions/current_viewer_native_legal_action_provider_r553.js',
+  'src/actions/native_action_catalog.js',
   'training/pipeline/engine_simulator_root_source_r557.js',
   'training/pipeline/engine_selfplay_runner_research273.js',
   'training/pipeline/engine_selfplay_learning.js',
@@ -553,6 +595,562 @@ function StackDigest(api, value) {
   return trainingModules().Learning.digest(value);
 }
 
+function candidateCoverageTargetSemantics(skillName, descriptor) {
+  if (skillName === 'Aegis Intervention') return 'unsupported_aegis_target_rule';
+  if (skillName === 'Sanctified Breach' || descriptor.kind === 'support') return 'support_party_recipient_set_unverified';
+  if (descriptor.kind === 'heal') return 'heal_target_semantics_unverified';
+  if (descriptor.kind === 'revive') return 'ally_dead';
+  if (descriptor.kind === 'atk') return 'enemy';
+  return 'unsupported_native_target_semantics';
+}
+
+function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
+  const expected = createTrainingRunLock(api);
+  const providerSources = Object.fromEntries(CANDIDATE_COVERAGE_SOURCE_PATHS.map(relativePath => [
+    relativePath,
+    expected.sourceSha256[relativePath]
+  ]));
+  const coverageTests = Object.fromEntries(CANDIDATE_COVERAGE_TEST_PATHS.map(relativePath => [
+    relativePath,
+    expected.sourceSha256[relativePath]
+  ]));
+  if (Object.values(providerSources).some(value => typeof value !== 'string')
+      || Object.values(coverageTests).some(value => typeof value !== 'string')) {
+    fail('candidate-coverage source and test identities are not fully bound by the Stage D lock',
+      'STAGE_D_CANDIDATE_COVERAGE_BINDING_INCOMPLETE');
+  }
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  if (!skillBook.kits || !skillBook.skills || typeof skillBook.kits !== 'object'
+      || typeof skillBook.skills !== 'object') {
+    fail('canonical class kits and skill descriptors are required to bind candidate coverage',
+      'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+  }
+  const classSkillDomains = [];
+  for (const [className, skillNames] of Object.entries(skillBook.kits).sort(([a], [b]) => a.localeCompare(b))) {
+    if (!Array.isArray(skillNames) || skillNames.length === 0
+        || new Set(skillNames).size !== skillNames.length) {
+      fail('canonical class kit is empty or contains duplicate skills: ' + className,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+    }
+    for (const skillName of skillNames) {
+      const descriptor = skillBook.skills[skillName];
+      if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
+        fail('canonical class kit references a missing skill descriptor: ' + className + '::' + skillName,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+      }
+      classSkillDomains.push({
+        domainId: className + '::' + skillName,
+        skillId: className + '::' + skillName,
+        className,
+        skillName,
+        skillDescriptorSha256: digest(descriptor),
+        descriptorKind: typeof descriptor.kind === 'string' ? descriptor.kind : null,
+        targetSemantics: candidateCoverageTargetSemantics(skillName, descriptor)
+      });
+    }
+  }
+  if (!classSkillDomains.length) {
+    fail('canonical class-skill domain manifest is empty',
+      'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_MANIFEST_INVALID');
+  }
+  classSkillDomains.sort((a, b) => a.domainId.localeCompare(b.domainId));
+  const cellKeys = expected.cells.map(cell => cell.cellKey).sort();
+  return Object.freeze({
+    schema: 'veyra.plan07.stage_d.candidate_coverage_binding.r489.v1',
+    stageDLockIdentitySha256: expected.identitySha256,
+    stageDProtocolSha256: expected.protocolIdentity.stageDProtocolSha256,
+    r557: {
+      rootGeneratorId: expected.r557.rootGeneratorId,
+      rootGeneratorVersion: expected.r557.rootGeneratorVersion,
+      rootGeneratorConfigSha256: expected.r557.rootGeneratorConfigSha256,
+      seedManifestSha256: expected.r557.seedManifestSha256,
+      trainingSeedIdsSha256: digest(expected.r557.trainingSeedIds)
+    },
+    legalActionProvider: {
+      id: expected.providers.legalAction.id,
+      configSha256: expected.providers.legalAction.configSha256,
+      sourceIdentitySha256: digest(providerSources)
+    },
+    coverageTestIdentitySha256: digest(coverageTests),
+    sourceFiles: {
+      provider: providerSources,
+      independentTests: coverageTests
+    },
+    classSkillDomains,
+    classSkillDomainInventorySha256: digest(classSkillDomains),
+    cellKeys
+  });
+}
+
+function candidateCoverageFieldValues(body, label) {
+  return String(body || '').split(/\r?\n/).flatMap(line => {
+    const normalized = line.trim().replace(/^[-*]\s*/, '');
+    const separator = normalized.indexOf(':');
+    if (separator < 0 || normalized.slice(0, separator).trim().toLowerCase() !== label.toLowerCase()) return [];
+    return [normalized.slice(separator + 1).trim()];
+  });
+}
+
+async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, receiptSha256, {
+  fetchImpl = globalThis.fetch,
+  githubToken = process.env.GITHUB_TOKEN
+} = {}) {
+  const urlMatch = typeof approval?.evidenceUrl === 'string'
+    ? approval.evidenceUrl.match(/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/489#issuecomment-(\d+)$/)
+    : null;
+  const commentId = urlMatch ? Number(urlMatch[1]) : NaN;
+  if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
+      || typeof githubToken !== 'string' || !githubToken
+      || typeof fetchImpl !== 'function') {
+    fail('independent #489 coverage acceptance cannot be verified without an exact issue-comment ID and read-only GitHub token',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  let response;
+  let comment;
+  try {
+    response = await fetchImpl('https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + githubToken,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+    if (!response || response.ok !== true || typeof response.json !== 'function') {
+      fail('GitHub did not return the referenced #489 coverage acceptance comment',
+        'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+    }
+    comment = await response.json();
+  } catch (error) {
+    if (error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED') throw error;
+    fail('the referenced #489 coverage acceptance comment could not be read from GitHub',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  const uniqueFieldEquals = (label, expectedValue) => {
+    const values = candidateCoverageFieldValues(comment?.body, label);
+    return values.length === 1 && values[0] === expectedValue;
+  };
+  const createdAt = typeof comment?.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
+  const acceptedAt = typeof approval?.acceptedAt === 'string' ? Date.parse(approval.acceptedAt) : NaN;
+  const expectedFields = [
+    ['Decision', 'ACCEPTED'],
+    ['Scope', 'r557_v3_training_only_candidate_coverage'],
+    ['Receipt SHA-256', receiptSha256],
+    ['Reviewed Stage D Identity SHA-256', binding.stageDLockIdentitySha256],
+    ['Reviewed Stage D Protocol SHA-256', binding.stageDProtocolSha256],
+    ['Reviewed Legal Action Provider ID', binding.legalActionProvider.id],
+    ['Reviewed Legal Action Provider Config SHA-256', binding.legalActionProvider.configSha256],
+    ['Reviewed Provider Source Identity SHA-256', binding.legalActionProvider.sourceIdentitySha256],
+    ['Reviewed R557 Seed Manifest SHA-256', binding.r557.seedManifestSha256],
+    ['Reviewed Class-skill Domain Inventory SHA-256', binding.classSkillDomainInventorySha256],
+    ['Reviewed Coverage Test Identity SHA-256', binding.coverageTestIdentitySha256],
+    ['Reviewed Cell Keys', binding.cellKeys.join(',')],
+    ['Reviewed Class-skill Domain Count', String(binding.classSkillDomains.length)]
+  ];
+  if (!comment || comment.id !== commentId
+      || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/489'
+      || comment.html_url !== approval.evidenceUrl
+      || comment.user?.login !== approval.reviewerLogin
+      || !isIndependentTrainingLockReviewer(comment.user?.login)
+      || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
+      || !expectedFields.every(([label, value]) => uniqueFieldEquals(label, value))
+      || !Number.isFinite(createdAt) || !Number.isFinite(acceptedAt) || createdAt !== acceptedAt) {
+    fail('the referenced #489 comment does not prove independent acceptance of this exact bounded candidate-coverage receipt',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  return Object.freeze({
+    commentId,
+    reviewerLogin: comment.user.login,
+    acceptedAt: comment.created_at,
+    evidenceUrl: comment.html_url
+  });
+}
+
+function validateCandidateCoverageDomains(receipt, binding, skillBook) {
+  const expectedCells = binding.cellKeys;
+  const expectedDomains = binding.classSkillDomains;
+  const expectedById = new Map(expectedDomains.map(row => [row.domainId, row]));
+  if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedCells.length) {
+    fail('candidate-coverage receipt must disposition all six Stage D cells',
+      'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+  }
+  const byCell = new Map();
+  for (const cell of receipt.cells) {
+    if (!cell || typeof cell !== 'object' || Array.isArray(cell)
+        || typeof cell.cellKey !== 'string' || byCell.has(cell.cellKey)) {
+      fail('candidate-coverage receipt contains an invalid or duplicate cell disposition',
+        'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+    }
+    byCell.set(cell.cellKey, cell);
+  }
+  if (byCell.size !== expectedCells.length || expectedCells.some(key => !byCell.has(key))) {
+    fail('candidate-coverage receipt is missing or adds a Stage D population/mode cell',
+      'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+  }
+
+  const summary = [];
+  for (const cellKey of expectedCells) {
+    const cell = byCell.get(cellKey);
+    if (!Array.isArray(cell.domains) || cell.domains.length !== expectedDomains.length
+        || cell.declaredDomainCount !== expectedDomains.length) {
+      fail('every cell must enumerate every canonical class::skill domain exactly once: ' + cellKey,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+    }
+    const seenDomainIds = new Set();
+    const seenClassSkillPairs = new Set();
+    const supportedSkillNamesByClass = Object.fromEntries(
+      Object.keys(skillBook.kits).map(className => [className, []])
+    );
+    const supportedDomains = [];
+    const inventoryRows = [];
+    let completeCount = 0;
+    let excludedCount = 0;
+
+    for (const domain of cell.domains) {
+      if (!domain || typeof domain !== 'object' || Array.isArray(domain)
+          || typeof domain.domainId !== 'string' || !domain.domainId.trim()) {
+        fail('candidate-coverage domain must have a nonempty canonical ID: ' + cellKey,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+      if (seenDomainIds.has(domain.domainId)) {
+        fail('candidate-coverage domain IDs must be unique within every cell: ' + cellKey,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DUPLICATE');
+      }
+      const expected = expectedById.get(domain.domainId);
+      if (!expected || domain.className !== expected.className
+          || domain.skillName !== expected.skillName
+          || domain.skillId !== expected.skillId
+          || domain.skillDescriptorSha256 !== expected.skillDescriptorSha256
+          || domain.descriptorKind !== expected.descriptorKind
+          || domain.targetSemantics !== expected.targetSemantics) {
+        fail('candidate-coverage row does not match the exact canonical class-skill descriptor: '
+          + String(domain.domainId), 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_IDENTITY_MISMATCH');
+      }
+      const pairKey = domain.className + '::' + domain.skillName;
+      if (seenClassSkillPairs.has(pairKey)) {
+        fail('a canonical class-skill membership is duplicated under another domain identity: ' + pairKey,
+          'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DUPLICATE');
+      }
+      seenDomainIds.add(domain.domainId);
+      seenClassSkillPairs.add(pairKey);
+      inventoryRows.push(expected);
+
+      const sourceEvidence = domain.evidence?.sourceContract;
+      const testEvidence = domain.evidence?.independentCoverageTest;
+      const validSourceEvidence = sourceEvidence && typeof sourceEvidence === 'object'
+        && Object.hasOwn(binding.sourceFiles.provider, sourceEvidence.sourcePath)
+        && sourceEvidence.sha256 === binding.sourceFiles.provider[sourceEvidence.sourcePath]
+        && sourceEvidence.domainId === expected.domainId
+        && sourceEvidence.className === expected.className
+        && sourceEvidence.skillName === expected.skillName
+        && typeof sourceEvidence.contractId === 'string' && sourceEvidence.contractId.trim()
+        && typeof sourceEvidence.sourceRef === 'string'
+        && sourceEvidence.sourceRef.startsWith(sourceEvidence.sourcePath + '#L');
+      const validTestEvidence = testEvidence && typeof testEvidence === 'object'
+        && Object.hasOwn(binding.sourceFiles.independentTests, testEvidence.sourcePath)
+        && testEvidence.sha256 === binding.sourceFiles.independentTests[testEvidence.sourcePath]
+        && testEvidence.domainId === expected.domainId
+        && testEvidence.className === expected.className
+        && testEvidence.skillName === expected.skillName
+        && typeof testEvidence.testId === 'string' && testEvidence.testId.trim()
+        && typeof testEvidence.testRef === 'string'
+        && testEvidence.testRef.startsWith(testEvidence.sourcePath + '#L')
+        && testEvidence.sourcePath !== sourceEvidence?.sourcePath;
+      if (!validSourceEvidence || !validTestEvidence) {
+        fail('every domain must bind exact locked source and independent test evidence to its class-skill identity: '
+          + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_EVIDENCE_MISSING');
+      }
+
+      const mandatoryExcluded =
+        expected.skillName === 'Aegis Intervention'
+          ? { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' }
+          : (expected.skillName === 'Heal' || expected.descriptorKind === 'heal')
+            ? { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' }
+            : expected.skillName === 'Sanctified Breach' || expected.descriptorKind === 'support'
+              ? { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' }
+              : null;
+      if (mandatoryExcluded
+          && (domain.disposition !== mandatoryExcluded.disposition
+            || domain.reasonCode !== mandatoryExcluded.reasonCode)) {
+        fail('this skill-specific source gap cannot be promoted by an action-kind alias: ' + expected.domainId,
+          'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED');
+      }
+
+      if (domain.disposition === 'supported_complete') {
+        if (expected.targetSemantics === 'unsupported_aegis_target_rule'
+            || expected.targetSemantics === 'support_party_recipient_set_unverified'
+            || expected.targetSemantics === 'heal_target_semantics_unverified'
+            || expected.targetSemantics === 'unsupported_native_target_semantics') {
+          fail('skill target semantics are not complete enough to admit this candidate domain: ' + expected.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_SKILL_SEMANTICS_UNRESOLVED');
+        }
+        if (domain.candidateCompleteness !== 'complete'
+            || !Array.isArray(domain.candidateSet) || domain.candidateSet.length === 0
+            || !Number.isSafeInteger(domain.candidateCount)
+            || domain.candidateCount !== domain.candidateSet.length
+            || typeof domain.candidateSetSha256 !== 'string'
+            || !/^[a-f0-9]{64}$/.test(domain.candidateSetSha256)
+            || domain.reasonCode != null || domain.reason != null) {
+          fail('supported candidate domain must include its actual nonempty candidate rows and digest: ' + expected.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+        }
+        const candidateIds = new Set();
+        const candidateRows = [];
+        const recipientCoverage = expected.skillName === 'Revive'
+          ? validateReviveRecipientStateCoverage(domain, expected)
+          : null;
+        const recipientTargetByKey = recipientCoverage
+          ? new Map(recipientCoverage.targets.map(target => [target.targetKey, target])) : null;
+        for (const candidate of domain.candidateSet) {
+          if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)
+              || candidate.domainId !== expected.domainId
+              || candidate.className !== expected.className
+              || candidate.skillName !== expected.skillName
+              || candidate.skillId !== expected.skillId
+              || candidate.skillDescriptorSha256 !== expected.skillDescriptorSha256
+              || candidate.descriptorKind !== expected.descriptorKind
+              || typeof candidate.candidateId !== 'string' || !candidate.candidateId.trim()
+              || candidateIds.has(candidate.candidateId)
+              || typeof candidate.targetKey !== 'string' || !candidate.targetKey.trim()
+              || candidate.targetType !== expected.targetSemantics
+              || typeof candidate.decisionStateSha256 !== 'string'
+              || !/^[a-f0-9]{64}$/.test(candidate.decisionStateSha256)
+              || typeof candidate.sourceActionId !== 'string' || !candidate.sourceActionId.trim()
+              || typeof candidate.sourceReceiptSha256 !== 'string'
+              || !/^[a-f0-9]{64}$/.test(candidate.sourceReceiptSha256)) {
+            fail('candidate rows must bind unique, typed source actions to the exact canonical domain: '
+              + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_CANDIDATE_IDENTITY_MISMATCH');
+          }
+          if (recipientTargetByKey) {
+            const target = recipientTargetByKey.get(candidate.targetKey);
+            if (!target || target.hpSourceState !== 'number_zero'
+                || target.aliveSourceState !== 'boolean_false'
+                || candidate.descriptorBindingSha256 !== recipientCoverage.descriptorBindingSha256
+                || candidate.responseIdentitySha256 !== recipientCoverage.responseIdentitySha256
+                || candidate.turnIdentitySha256 !== recipientCoverage.turnIdentitySha256
+                || candidate.actorIdentitySha256 !== recipientCoverage.actorIdentitySha256
+                || candidate.recipientSetSha256 !== recipientCoverage.recipientSetSha256) {
+              fail('Revive candidate must bind the dead target to the same actor/turn/response and complete recipient set: '
+                + candidate.targetKey, 'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
+            }
+          }
+          candidateIds.add(candidate.candidateId);
+          candidateRows.push(candidate);
+        }
+        candidateRows.sort((a, b) => a.candidateId.localeCompare(b.candidateId));
+        if (digest(candidateRows) !== domain.candidateSetSha256) {
+          fail('actual candidate row digest does not match the declared complete set: ' + expected.domainId,
+            'STAGE_D_CANDIDATE_COVERAGE_CANDIDATE_DIGEST_MISMATCH');
+        }
+        supportedSkillNamesByClass[expected.className].push(expected.skillName);
+        supportedDomains.push({
+          domainId: expected.domainId,
+          skillId: expected.skillId,
+          className: expected.className,
+          skillName: expected.skillName,
+          skillDescriptorSha256: expected.skillDescriptorSha256,
+          descriptorKind: expected.descriptorKind,
+          targetSemantics: expected.targetSemantics,
+          candidateCount: candidateRows.length,
+          candidateSetSha256: domain.candidateSetSha256,
+          ...(recipientCoverage ? { recipientStateCoverage: recipientCoverage } : {})
+        });
+        completeCount += 1;
+      } else if (domain.disposition === 'excluded_incomplete'
+          || domain.disposition === 'excluded_unsupported') {
+        if (!['incomplete', 'unknown'].includes(domain.candidateCompleteness)
+            || domain.candidateSet != null
+            || domain.candidateCount != null
+            || domain.candidateSetSha256 != null
+            || typeof domain.reasonCode !== 'string' || !domain.reasonCode.trim()
+            || typeof domain.reason !== 'string' || !domain.reason.trim()) {
+          fail('excluded domain must remain explicitly incomplete/unknown and cannot carry candidate rows: '
+            + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+        }
+        excludedCount += 1;
+      } else {
+        fail('candidate domain disposition must be supported_complete, excluded_incomplete or excluded_unsupported: '
+          + expected.domainId, 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+      }
+    }
+
+    if (seenDomainIds.size !== expectedDomains.length
+        || expectedDomains.some(row => !seenDomainIds.has(row.domainId))) {
+      fail('cell candidate-coverage inventory omits or adds one or more canonical class-skill memberships: ' + cellKey,
+        'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_INCOMPLETE');
+    }
+    if (completeCount === 0) {
+      fail('every Stage D cell must support at least one complete candidate domain; all-excluded cells are not complete: '
+        + cellKey, 'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED');
+    }
+    for (const [className, names] of Object.entries(supportedSkillNamesByClass)) {
+      names.sort();
+      if (names.length === 0) {
+        fail('every R557 class must retain at least one explicitly supported skill; no full-kit fallback is allowed: '
+          + className, 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
+      }
+    }
+    const expectedDisposition = completeCount === cell.domains.length
+      ? 'all_declared_domains_supported_complete' : 'complete_with_explicit_exclusions';
+    const inventoryDigest = digest(expectedDomains);
+    if (cell.domainInventorySha256 !== inventoryDigest
+        || cell.classSkillDomainInventorySha256 !== binding.classSkillDomainInventorySha256
+        || cell.disposition !== expectedDisposition
+        || cell.supportedDomainCount !== completeCount
+        || cell.excludedDomainCount !== excludedCount) {
+      fail('candidate-coverage cell summary/digest does not match the exact canonical class-skill inventory: '
+        + cellKey, 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_DIGEST_MISMATCH');
+    }
+    supportedDomains.sort((a, b) => a.domainId.localeCompare(b.domainId));
+    summary.push({
+      cellKey,
+      disposition: expectedDisposition,
+      declaredDomainCount: cell.domains.length,
+      supportedDomainCount: completeCount,
+      excludedDomainCount: excludedCount,
+      supportedDomains,
+      supportedSkillNamesByClass
+    });
+  }
+  return summary;
+}
+
+function validateReviveRecipientStateCoverage(domain, expected) {
+  const coverage = domain.recipientStateCoverage;
+  const invalid = () => fail('Revive requires the exact same-response, typed recipient-state set and descriptor bindings',
+    'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
+  if (!coverage || coverage.schema !== 'veyra.r489.revive_recipient_state_coverage.v1'
+      || coverage.completeness !== 'complete'
+      || coverage.descriptorBindingSha256 !== expected.skillDescriptorSha256
+      || typeof coverage.responseIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.responseIdentitySha256)
+      || typeof coverage.turnIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.turnIdentitySha256)
+      || typeof coverage.actorIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.actorIdentitySha256)
+      || !Array.isArray(coverage.targets) || coverage.targets.length === 0
+      || coverage.targetCount !== coverage.targets.length
+      || typeof coverage.recipientSetSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.recipientSetSha256)) {
+    invalid();
+  }
+  const targetKeys = new Set();
+  const targetRows = [];
+  for (const target of coverage.targets) {
+    if (!target || typeof target !== 'object' || Array.isArray(target)
+        || typeof target.targetKey !== 'string' || !target.targetKey.trim()
+        || targetKeys.has(target.targetKey)
+        || !['number_zero', 'number_positive'].includes(target.hpSourceState)
+        || !['boolean_true', 'boolean_false'].includes(target.aliveSourceState)
+        || target.maxHpSourceState !== 'number_positive'
+        || !['number_zero', 'number_positive'].includes(target.shieldSourceState)
+        || target.descriptorBindingSha256 !== expected.skillDescriptorSha256
+        || target.responseIdentitySha256 !== coverage.responseIdentitySha256
+        || target.turnIdentitySha256 !== coverage.turnIdentitySha256
+        || target.actorIdentitySha256 !== coverage.actorIdentitySha256
+        || typeof target.recipientBindingSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/.test(target.recipientBindingSha256)) {
+      invalid();
+    }
+    targetKeys.add(target.targetKey);
+    targetRows.push({
+      targetKey: target.targetKey,
+      hpSourceState: target.hpSourceState,
+      aliveSourceState: target.aliveSourceState,
+      maxHpSourceState: target.maxHpSourceState,
+      shieldSourceState: target.shieldSourceState,
+      descriptorBindingSha256: target.descriptorBindingSha256,
+      responseIdentitySha256: target.responseIdentitySha256,
+      turnIdentitySha256: target.turnIdentitySha256,
+      actorIdentitySha256: target.actorIdentitySha256,
+      recipientBindingSha256: target.recipientBindingSha256
+    });
+  }
+  targetRows.sort((a, b) => a.targetKey.localeCompare(b.targetKey));
+  const recipientSetRows = targetRows.map(({ recipientBindingSha256, ...target }) => target);
+  if (digest(recipientSetRows) !== coverage.recipientSetSha256
+      || coverage.targets.some(target => target.recipientBindingSha256 !== coverage.recipientSetSha256)
+      ) {
+    invalid();
+  }
+  return {
+    schema: coverage.schema,
+    targetCount: coverage.targetCount,
+    recipientSetSha256: coverage.recipientSetSha256,
+    responseIdentitySha256: coverage.responseIdentitySha256,
+    turnIdentitySha256: coverage.turnIdentitySha256,
+    actorIdentitySha256: coverage.actorIdentitySha256,
+    descriptorBindingSha256: coverage.descriptorBindingSha256,
+    targets: targetRows
+  };
+}
+
+async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
+  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, {
+    fetchImpl = globalThis.fetch,
+    githubToken = process.env.GITHUB_TOKEN
+  } = {}) {
+  if (!fs.existsSync(receiptPath)) {
+    fail('independently accepted #489 candidate-coverage receipt is missing: '
+      + path.relative(ROOT, receiptPath), 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING');
+  }
+  let receipt;
+  try {
+    receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  } catch {
+    fail('candidate-coverage receipt is not valid JSON',
+      'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_INVALID_JSON');
+  }
+  const binding = createCandidateCoverageBinding(api);
+  if (!receipt || receipt.schema !== CANDIDATE_COVERAGE_SCHEMA || receipt.version !== 1
+      || receipt.status !== 'accepted'
+      || receipt.scope !== CANDIDATE_COVERAGE_SCOPE
+      || receipt.coverageMode !== 'complete_declared_domain_inventory_with_explicit_exclusions'
+      || receipt.candidateCompletenessMode !== 'complete_declared_class_skill_domain_inventory'
+      || receipt.claim !== 'complete_for_all_declared_training_domains'
+      || stable(receipt.binding) !== stable(binding)) {
+    fail('candidate-coverage receipt is draft, diagnostic-only, or bound to a different Stage D/provider/source identity',
+      'STAGE_D_CANDIDATE_COVERAGE_BINDING_MISMATCH');
+  }
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const cellSummary = validateCandidateCoverageDomains(receipt, binding, skillBook);
+  const receiptPayload = { ...receipt };
+  delete receiptPayload.receiptSha256;
+  delete receiptPayload.approval;
+  const computedReceiptSha256 = digest(receiptPayload);
+  if (receipt.receiptSha256 !== computedReceiptSha256) {
+    fail('candidate-coverage receipt digest does not match its immutable contents',
+      'STAGE_D_CANDIDATE_COVERAGE_DIGEST_MISMATCH');
+  }
+  const approval = receipt.approval;
+  if (!approval || approval.issueNumber !== 489 || approval.decision !== 'ACCEPTED'
+      || approval.scope !== 'r557_v3_training_only_candidate_coverage'
+      || !isIndependentTrainingLockReviewer(approval.reviewerLogin)
+      || approval.reviewedReceiptSha256 !== receipt.receiptSha256
+      || approval.reviewedStageDIdentitySha256 !== binding.stageDLockIdentitySha256
+      || approval.reviewedStageDProtocolSha256 !== binding.stageDProtocolSha256
+      || approval.reviewedLegalActionProviderId !== binding.legalActionProvider.id
+      || approval.reviewedLegalActionProviderConfigSha256 !== binding.legalActionProvider.configSha256
+      || approval.reviewedProviderSourceIdentitySha256 !== binding.legalActionProvider.sourceIdentitySha256
+      || approval.reviewedSeedManifestSha256 !== binding.r557.seedManifestSha256
+      || approval.reviewedClassSkillDomainInventorySha256 !== binding.classSkillDomainInventorySha256
+      || approval.reviewedCoverageTestIdentitySha256 !== binding.coverageTestIdentitySha256
+      || stable(approval.reviewedCellKeys) !== stable(binding.cellKeys)
+      || approval.reviewedClassSkillDomainCount !== binding.classSkillDomains.length
+      || typeof approval.acceptedAt !== 'string' || !Number.isFinite(Date.parse(approval.acceptedAt))) {
+    fail('candidate-coverage receipt lacks independent #489 acceptance bound to its exact digest and runner scope',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_MISSING');
+  }
+  const verifiedApproval = await verifyCandidateCoverageAcceptanceEvidence(
+    approval, binding, receipt.receiptSha256, { fetchImpl, githubToken }
+  );
+  return Object.freeze({
+    schema: receipt.schema,
+    scope: receipt.scope,
+    coverageMode: receipt.coverageMode,
+    receiptSha256: receipt.receiptSha256,
+    binding,
+    approval: verifiedApproval,
+    cells: cellSummary.map(cell => ({ ...cell, receiptSha256: receipt.receiptSha256 }))
+  });
+}
+
 function buildTrainingOnlyRootBundle(populationContracts) {
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
@@ -816,13 +1414,28 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
 function errorReceipt(error) {
   return { code: safeCode(error), disposition: 'not_run' };
 }
-function buildLoadoutManifests(api, provider, scenario) {
+function buildLoadoutManifests(api, provider, scenario, coverageCell = null,
+  { allowKnownSubsetDiagnostic = false } = {}) {
   const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
   const factory = provider.actorLoadoutManifestFactory;
+  if (!allowKnownSubsetDiagnostic && (!coverageCell || typeof coverageCell.cellKey !== 'string'
+      || !coverageCell.supportedSkillNamesByClass)) {
+    fail('production loadout manifests require an accepted R489 cell scope',
+      'STAGE_D_CANDIDATE_COVERAGE_LOADOUT_SCOPE_MISSING');
+  }
   return scenario.initialState.map(unit => {
-    const skillNames = skillBook.kits?.[unit.class];
-    if (!Array.isArray(skillNames) || skillNames.length === 0) {
+    const canonicalKit = skillBook.kits?.[unit.class];
+    if (!Array.isArray(canonicalKit) || canonicalKit.length === 0) {
       fail('R557 roster class has no canonical reference kit', 'STAGE_D_LOADOUT_KIT_MISSING');
+    }
+    const skillNames = allowKnownSubsetDiagnostic
+      ? canonicalKit.slice()
+      : coverageCell.supportedSkillNamesByClass[String(unit.class)];
+    if (!Array.isArray(skillNames) || skillNames.length === 0
+        || new Set(skillNames).size !== skillNames.length
+        || skillNames.some(name => !canonicalKit.includes(name))) {
+      fail('accepted R489 scope must provide a nonempty canonical subset for every roster class; full-kit fallback is forbidden',
+        'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
     }
     return factory({
       actorId: String(unit.id),
@@ -832,8 +1445,12 @@ function buildLoadoutManifests(api, provider, scenario) {
       scenarioId: scenario.scenarioId,
       initialStateCluster: scenario.initialStateCluster,
       seed: scenario.randomSeed,
-      skillNames: skillNames.slice(),
-      assumption: 'Tier 1 synthetic simulator loadout assumption from the canonical class reference kit; not an authenticated current-player inventory or equipped skill set.'
+      skillNames: skillNames.slice().sort(),
+      assumption: allowKnownSubsetDiagnostic
+        ? 'PR-only known_subset_diagnostic from canonical reference kit; not candidate-completeness evidence and never a protected training allowlist.'
+        : 'Only the explicitly supported class-skill subset in accepted R489 receipt '
+          + coverageCell.receiptSha256 + ' for cell ' + coverageCell.cellKey
+          + '; no canonical full-kit fallback and no authenticated current-player inventory claim.'
     });
   });
 }
@@ -881,7 +1498,20 @@ function makeScenarioBinding(Stack, scenario, mode, manifests) {
   });
 }
 
-function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
+function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateCoverage = null,
+  { allowKnownSubsetDiagnostic = false } = {}) {
+  if (!allowKnownSubsetDiagnostic) {
+    if (!candidateCoverage || candidateCoverage.scope !== CANDIDATE_COVERAGE_SCOPE
+        || typeof candidateCoverage.receiptSha256 !== 'string'
+        || !Array.isArray(candidateCoverage.cells) || candidateCoverage.cells.length !== POPULATIONS.length * MODES.length) {
+      fail('protected R557 preparation requires a validated accepted #489 candidate-coverage receipt',
+        'STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED');
+    }
+  } else if (candidateCoverage != null) {
+    fail('PR-only known-subset diagnostics cannot be paired with a candidate-completeness receipt',
+      'STAGE_D_CANDIDATE_COVERAGE_DIAGNOSTIC_MIXED_WITH_ACCEPTANCE');
+  }
+  const coverageByCell = new Map((candidateCoverage?.cells || []).map(cell => [cell.cellKey, cell]));
   const Stack = trainingModules();
   const RootSource = Stack.RootSource;
   const seedManifest = RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
@@ -915,6 +1545,11 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
     for (const matchMode of MODES) {
       const key = populationId + '::' + matchMode;
       const scenarios = bundle.cellScenarios[key];
+      const coverageCell = allowKnownSubsetDiagnostic ? null : coverageByCell.get(key);
+      if (!allowKnownSubsetDiagnostic && (!coverageCell || coverageCell.cellKey !== key)) {
+        fail('accepted R489 receipt is missing the exact population/mode cell scope: ' + key,
+          'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+      }
       if (!Array.isArray(scenarios) || scenarios.length !== 12
           || scenarios.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
             || scenario.rootClusterManifestSha256 !== bundle.rootClusterManifest.sha256)) {
@@ -928,7 +1563,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
       const rootDecisionReceipts = [];
       const actionOracleScenarios = [];
       for (const scenario of scenarios) {
-        const manifests = buildLoadoutManifests(api, offlineProvider, scenario);
+        const manifests = buildLoadoutManifests(api, offlineProvider, scenario, coverageCell, { allowKnownSubsetDiagnostic });
         manifestsByScenarioId.set(scenario.scenarioId, manifests);
         const scenarioBinding = makeScenarioBinding(Stack, scenario, matchMode, manifests);
         scenarioBindingsByScenarioId.set(scenario.scenarioId, scenarioBinding);
@@ -958,7 +1593,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
         for (const branchScenario of branches) {
           // R510 manifests and R550 scheduler bindings are scoped to the exact
           // no-luck branch identity; no base-root aliasing is permitted.
-          const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario);
+          const branchManifests = buildLoadoutManifests(api, offlineProvider, branchScenario, coverageCell, { allowKnownSubsetDiagnostic });
           manifestsByScenarioId.set(branchScenario.scenarioId, branchManifests);
           scenarioBindingsByScenarioId.set(
             branchScenario.scenarioId,
@@ -967,11 +1602,38 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
           actionOracleScenarios.push(branchScenario);
         }
       }
-      const legalActionsProvider = Stack.R550.createR173LegalActionsProvider({
+      const rawLegalActionsProvider = Stack.R550.createR173LegalActionsProvider({
         runtimeApi: api,
         offlineProvider,
         scenarioBindings: scenarioBindingsByScenarioId
       });
+      const legalActionsProvider = allowKnownSubsetDiagnostic
+        ? rawLegalActionsProvider
+        : (roster, actorId, context = {}) => {
+          const actor = Array.isArray(roster)
+            ? roster.find(unit => String(unit?.id ?? '') === String(actorId)) : null;
+          const allowed = actor && coverageCell.supportedSkillNamesByClass[String(actor.class)];
+          if (!Array.isArray(allowed) || allowed.length === 0) {
+            fail('current R173 actor has no accepted class-skill allowlist: ' + String(actor?.class),
+              'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
+          }
+          const result = rawLegalActionsProvider(roster, actorId, context);
+          if (!result || result.complete !== true || !Array.isArray(result.actions)) {
+            fail('R550 candidate provider did not return a complete structured action set',
+              'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE');
+          }
+          const allowedSet = new Set(allowed);
+          for (const action of result.actions) {
+            const actionSkillName = typeof action?.skill === 'string' ? action.skill
+              : typeof action?.skill?.name === 'string' ? action.skill.name
+                : typeof action?.skillName === 'string' ? action.skillName : null;
+            if (!actionSkillName || !allowedSet.has(actionSkillName)) {
+              fail('R550 emitted an action outside the exact accepted class-skill allowlist: '
+                + String(actionSkillName), 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_SKILL_LEAK');
+            }
+          }
+          return result;
+        };
       preparedCells.push({
         key,
         populationId,
@@ -984,7 +1646,12 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
         actionOracleScenarios,
         rootDecisionReceipts,
         scenarioBindingsByScenarioId,
-        actorLoadoutManifestsByScenarioId: manifestsByScenarioId
+        actorLoadoutManifestsByScenarioId: manifestsByScenarioId,
+        candidateCoverage: coverageCell ? structuredClone(coverageCell) : {
+          scope: 'known_subset_diagnostic',
+          completeness: 'not_established',
+          source: 'pull_request_only_full_reference_kit_harness'
+        }
       });
     }
   }
@@ -998,13 +1665,17 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH)) {
     populationRootReceiptRegistrySha256: bundle.populationRootReceiptRegistrySha256,
     trainingSeeds: trainingSeeds.map(row => ({ seedId: row.seedId, seed: row.seed })),
     preparedCells,
+    candidateCoverageReceiptSha256: candidateCoverage?.receiptSha256 ?? null,
+    candidateCoverageScope: candidateCoverage?.scope ?? 'known_subset_diagnostic',
     summary: bundle.summary
   };
 }
 /** Production preparation is always behind the independently approved #488 lock. */
-async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH) {
+async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
+  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
   await validateTrainingRunLock(api, lockPath);
-  return prepareTrainingRunInputsInternal(api);
+  const candidateCoverage = await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
+  return prepareTrainingRunInputsInternal(api, candidateCoverage);
 }
 
 /**
@@ -1018,7 +1689,7 @@ function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) 
     fail('test-only R557 root preparation is restricted to pull-request CI',
       'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
   }
-  return prepareTrainingRunInputsInternal(api);
+  return prepareTrainingRunInputsInternal(api, null, { allowKnownSubsetDiagnostic: true });
 }
 
 function runPreparedCell(api, cell, options) {
@@ -1249,15 +1920,34 @@ function runPreparedCell(api, cell, options) {
       ...actionOracle,
       model: actionModel,
       rows: actionRows
+    },
+    actionFeatureProvider: {
+      schema: ACTION_FEATURE_SCHEMA,
+      featureNames: options.actionFeatureNames.slice(),
+      featureNamesSha256: LearningDigest(Stack, options.actionFeatureNames),
+      supportedSkillNames: options.skillNames.slice(),
+      candidateCoverageReceiptSha256: cell.candidateCoverage?.receiptSha256 ?? null,
+      candidateCoverageCellKey: cell.candidateCoverage?.cellKey ?? cell.key ?? null,
+      informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
+    },
+    candidateCoverage: {
+      scope: cell.candidateCoverage?.scope ?? 'known_subset_diagnostic',
+      receiptSha256: cell.candidateCoverage?.receiptSha256 ?? null,
+      cellKey: cell.candidateCoverage?.cellKey ?? cell.key,
+      completeness: cell.candidateCoverage ? 'accepted_declared_domain_scope' : 'not_established',
+      supportedDomains: cell.candidateCoverage?.supportedDomains ?? [],
+      supportedSkillNamesByClass: cell.candidateCoverage?.supportedSkillNamesByClass ?? {}
     }
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, checkLock: false };
+  const options = { output: null, writeLock: null, checkLock: false, checkEntryGates: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--check-lock') {
       options.checkLock = true;
+    } else if (arg === '--check-entry-gates') {
+      options.checkEntryGates = true;
     } else if (arg === '--write-lock') {
       options.writeLock = argv[++index];
       if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
@@ -1274,30 +1964,54 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   // The frozen identity is checked before any R557 root or R273 match is created.
   // Execution budgets come only from the approved lock; CLI overrides are not accepted.
   const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
-  const options = {
+  const candidateCoverage = await validateCandidateCoverageReceiptR489(
+    api, rawOptions.candidateCoverageReceiptPath || DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH,
+    rawOptions.candidateCoverageVerificationOptions || {}
+  );
+  const baseOptions = {
     maxPlies: trainingLock.budgets.selfPlay.maxPlies,
     maxPairs: trainingLock.budgets.selfPlay.maxPairs,
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
-    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
-    actionFeatureNames: null,
-    skillNames: null
+    actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates
   };
-  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
-  const skillNames = Object.keys(skillBook.skills || {}).sort();
-  const featureNames = createFeatureSchema(skillNames);
-  if (new Set(featureNames).size !== featureNames.length) {
-    fail('Actor-observable action feature names must be unique after canonical skill slugging', 'STAGE_D_FEATURE_NAME_COLLISION');
-  }
-  options.actionFeatureNames = featureNames;
-  options.skillNames = skillNames;
-  const prepared = prepareTrainingRunInputsInternal(api);
-  const cells = prepared.preparedCells.map(cell => runPreparedCell(api, cell, options));
+  const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage);
+  const coverageByCell = new Map(candidateCoverage.cells.map(cell => [cell.cellKey, cell]));
+  const cells = prepared.preparedCells.map(cell => {
+    const coverageCell = coverageByCell.get(cell.key);
+    if (!coverageCell || !cell.candidateCoverage
+        || cell.candidateCoverage.receiptSha256 !== candidateCoverage.receiptSha256) {
+      fail('prepared R557 cell is not bound to the accepted R489 receipt',
+        'STAGE_D_CANDIDATE_COVERAGE_CELL_MISMATCH');
+    }
+    const skillNames = [...new Set(Object.values(coverageCell.supportedSkillNamesByClass).flat())].sort();
+    if (skillNames.length === 0) {
+      fail('R489 cell yields no action-feature skills; refusing a vacuous feature schema',
+        'STAGE_D_CANDIDATE_COVERAGE_ALL_EXCLUDED');
+    }
+    const actionFeatureNames = createFeatureSchema(skillNames);
+    if (new Set(actionFeatureNames).size !== actionFeatureNames.length) {
+      fail('Actor-observable action feature names must be unique after canonical skill slugging',
+        'STAGE_D_FEATURE_NAME_COLLISION');
+    }
+    return runPreparedCell(api, cell, {
+      ...baseOptions,
+      skillNames,
+      actionFeatureNames
+    });
+  });
   const receiptCore = {
     schema: 'veyra.plan07.stage_d.training_run.r557_v3.v1',
     trainingLockSha256: trainingLock.lockSha256,
     trainingLockIdentitySha256: trainingLock.identitySha256,
     trainingLockApproval: structuredClone(trainingLock.approval),
+    candidateCoverage: {
+      receiptSha256: candidateCoverage.receiptSha256,
+      scope: candidateCoverage.scope,
+      coverageMode: candidateCoverage.coverageMode,
+      approval: structuredClone(candidateCoverage.approval),
+      cells: structuredClone(candidateCoverage.cells)
+    },
     createdAt: new Date().toISOString(),
     runnerSourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     sourceCommit: process.env.GITHUB_SHA || null,
@@ -1330,8 +2044,14 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
       rolloutFeatureProvider: WPR_FEATURE_PROVIDER_ID,
       actionFeatureProvider: {
         schema: ACTION_FEATURE_SCHEMA,
-        featureNames,
-        featureNamesSha256: LearningDigest(trainingModules(), featureNames),
+        perCell: cells.map(cell => ({
+          populationId: cell.populationId,
+          matchMode: cell.matchMode,
+          featureNames: cell.actionFeatureProvider.featureNames,
+          featureNamesSha256: cell.actionFeatureProvider.featureNamesSha256,
+          supportedSkillNames: cell.actionFeatureProvider.supportedSkillNames,
+          candidateCoverageReceiptSha256: cell.actionFeatureProvider.candidateCoverageReceiptSha256
+        })),
         sourceSha256: crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
         informationBoundary: 'actor-observable public roster + current legal candidate; no IDs or private opponent inventory'
       }
@@ -1351,6 +2071,19 @@ function LearningDigest(Stack, value) {
 }
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  if (options.checkEntryGates) {
+    const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
+    const coverage = await validateCandidateCoverageReceiptR489(require(BUNDLE_PATH));
+    process.stdout.write(JSON.stringify({
+      status: 'entry_gates_approved',
+      trainingLockSha256: lock.lockSha256,
+      trainingLockIdentitySha256: lock.identitySha256,
+      candidateCoverageReceiptSha256: coverage.receiptSha256,
+      candidateCoverageScope: coverage.scope,
+      candidateCoverageCells: coverage.cells
+    }, null, 2) + '\\n');
+    return 0;
+  }
   if (options.checkLock) {
     const lock = await validateTrainingRunLock(require(BUNDLE_PATH));
     process.stdout.write(JSON.stringify({
@@ -1408,6 +2141,15 @@ module.exports = Object.freeze({
   isIndependentTrainingLockReviewer,
   verifyTrainingRunApprovalEvidence,
   validateTrainingRunLock,
+  createCandidateCoverageBinding,
+  candidateCoverageTargetSemantics,
+  candidateCoverageFieldValues,
+  validateCandidateCoverageDomains,
+  validateReviveRecipientStateCoverage,
+  buildLoadoutManifests,
+  verifyCandidateCoverageAcceptanceEvidence,
+  validateCandidateCoverageReceiptR489,
+  digest,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
   runPreparedCell,
