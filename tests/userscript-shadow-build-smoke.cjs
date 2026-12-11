@@ -336,6 +336,8 @@ async function runScenario({
   let timerSequence = 0;
   const pendingFetchResolutions = [];
   const pendingEngineInputResolutions = [];
+  const timeoutAbortSignals = [];
+  let timeoutAbortEvents = 0;
   const timers = new Map();
   const intervals = new Map();
   let rejectedStateReads = 0;
@@ -361,6 +363,25 @@ async function runScenario({
       };
       if (asyncLifecycle === 'stop_restart_get' || asyncLifecycle === 'navigate_during_get') {
         return new Promise(resolve => pendingFetchResolutions.push(() => resolve(response)));
+      }
+      if (asyncLifecycle === 'timeout_abort_retry' && timeoutAbortSignals.length === 0) {
+        const signal = options.signal;
+        timeoutAbortSignals.push(signal);
+        return new Promise((resolve, reject) => {
+          const rejectAbortedFetch = () => {
+            timeoutAbortEvents += 1;
+            const error = new Error('synthetic fetch observed the R245 AbortSignal');
+            error.name = 'AbortError';
+            reject(error);
+          };
+          if (!signal || typeof signal.addEventListener !== 'function') {
+            reject(new Error('R245 state GET did not receive an AbortSignal'));
+          } else if (signal.aborted) {
+            rejectAbortedFetch();
+          } else {
+            signal.addEventListener('abort', rejectAbortedFetch, { once: true });
+          }
+        });
       }
       if (asyncLifecycle === 'retry_backoff' && rejectedStateReads < stateReadFailures) {
         rejectedStateReads += 1;
@@ -597,6 +618,60 @@ async function runScenario({
         'successful recovery removes the reconnect delay while normal polling continues');
       assert.equal(fetchCalls.length, 3,
         'two failed GETs and one successful recovery GET are the only state reads');
+    } else if (asyncLifecycle === 'timeout_abort_retry') {
+      await waitFor(() => fetchCalls.length === 1 && timeoutAbortSignals.length === 1,
+        'the installed userscript must have issued its first state GET with the R245 request signal');
+      const timeoutSignal = timeoutAbortSignals[0];
+      assert.ok(timeoutSignal && typeof timeoutSignal.addEventListener === 'function',
+        'the actual installed transport passes an AbortSignal to same-origin state fetch');
+      assert.equal(timeoutSignal.aborted, false,
+        'the first state request remains pending before its configured deadline fires');
+
+      const deadlineTimer = [...timers.entries()].find(([, timer]) => timer?.delayMs === 15000);
+      assert.ok(deadlineTimer,
+        'the installed userscript transport installs the R245 15,000 ms state-read deadline');
+      timers.delete(deadlineTimer[0]);
+      deadlineTimer[1].callback();
+
+      await waitFor(() => timeoutSignal.aborted
+          && timeoutAbortEvents === 1
+          && timeoutSignal.reason?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT'
+          && installed.getStatus().lastError?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT'
+          && installed.getStatus().stateReadReconnectAttempts === 1
+          && installed.getStatus().stateReadNextRetryDelayMs === 650,
+      'the fired request deadline aborts the in-flight GET and publishes a fixed timeout diagnostic with bounded reconnect');
+      assert.equal(installed.getStatus().shadowRunning, true,
+        'a timed-out state read leaves the explicit shadow session available for its scheduled reconnect');
+      assert.equal(installed.getStatus().lastResult, null,
+        'a timed-out GET cannot publish a decision from incomplete state');
+      assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+        'the installed timeout diagnostic exposes only its fixed symbolic code');
+      assert.equal(installed.getStatus().requestSent, false,
+        'a state-read timeout does not claim that any action request was sent');
+      assert.equal(timeoutAbortEvents, 1,
+        'the abort listener observes exactly one AbortSignal event');
+      assert.equal(fetchCalls.length, 1,
+        'no overlapping or immediate retry occurs before the scheduled backoff');
+
+      const retryTimer = [...timers.entries()].find(([, timer]) => timer?.delayMs === 650);
+      assert.ok(retryTimer,
+        'the installed userscript schedules its ordinary 650 ms retry after the deadline');
+      timers.delete(retryTimer[0]);
+      retryTimer[1].callback();
+
+      await waitFor(() => fetchCalls.length === 2
+          && Boolean(installed.getStatus().lastResult || installed.getStatus().lastError),
+      'the scheduled retry must perform exactly one new state GET and complete the poll');
+      await waitFor(() => installed.getStatus().lastResult?.status === 'shadow_only',
+        'the successful retry decodes fresh state and resumes the installed shadow assessment');
+      assert.equal(installed.getStatus().lastError, null,
+        'successful recovery clears the sanitized request-deadline diagnostic');
+      assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
+        'successful recovery resets the consecutive state-read failure count');
+      assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
+        'successful recovery clears the retry delay while ordinary polling continues');
+      assert.equal(fetchCalls.length, 2,
+        'one timed-out GET and one successful recovery GET are the only state reads');
     } else if (asyncLifecycle === 'navigate_during_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the installed userscript must have an in-flight state GET before page navigation');
@@ -669,7 +744,8 @@ async function runScenario({
   }
   const expectedStateReadCount = asyncLifecycle === 'retry_backoff'
     ? stateReadFailures + 1
-    : asyncLifecycle === 'stop_restart_get' || asyncLifecycle === 'stop_restart_engine_input' ? 2 : 1;
+    : asyncLifecycle === 'timeout_abort_retry' || asyncLifecycle === 'stop_restart_get'
+      || asyncLifecycle === 'stop_restart_engine_input' ? 2 : 1;
   assert.equal(fetchCalls.length, expectedStateReadCount,
     asyncLifecycle === 'retry_backoff'
       ? 'the installed reconnect scenario performs the declared failures plus one successful recovery read'
@@ -872,6 +948,15 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
     asyncLifecycle: 'retry_backoff', stateReadFailures: 2
+  });
+
+  // Exercise the R245 15-second deadline through the generated installation.
+  // A hung state GET must abort, surface one fixed diagnostic and recover on
+  // the ordinary bounded reconnect timer without publishing stale state.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
+    asyncLifecycle: 'timeout_abort_retry'
   });
 
   // The same-response authenticated me identity must also be strictly
