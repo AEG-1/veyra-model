@@ -22,16 +22,22 @@ Choose an actionable, unowned item in #492. If it is already owned, take a separ
 
 ## Evidence analysis and offline hypothesis simulation
 
+The Tech Lead coordinates priorities/interfaces, removes bottlenecks, reviews and integrates, and may implement directly. The lead is a force multiplier, not a gate; routine technical decisions and independent work do not wait for the lead.
+- Every contributor may research, implement, test, review, pair, integrate or take over work anywhere in the repository. Assignments establish accountability, not exclusive roles.
+- No person is a project dependency. When someone is absent, continue independent work. Take over from their last published branch, commit or artifact; announce the takeover in #492 and the canonical thread, update ownership where useful, and preserve the original branch. Returning contributors resume from current published state and coordinate rather than overwrite.
+- A pending review or running Actions job blocks only the integration or claim that depends on it. Do not wait idly; do independent work and reuse successful artifacts for unchanged inputs
+  
 - **Missing fields do not stop research.** Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale. Missing is not zero, false, no effect or proof that an event did not happen.
 - Analyze the full pinned corpus or a deterministic, declared partition with denominators. Profile event families, then compare same-match/same-turn context and independent representations. Reuse pinned conversions; do not reconvert unchanged inputs.
 - When a mechanic field is missing, create sourced hypotheses from observable behavior and context: event kind, actor/target relations, turn/sequence, roster state, resources/effects, before/after outcomes, related fields and known Engine behavior. Record source references, mapping, assumptions, alternatives, counterexamples and confidence. Include “unknown” as an alternative when appropriate.
 - Run each alternative in a separate **offline cloned world**. Never write inferred values into source evidence or mutate the baseline. Report invariant results, hypothesis-sensitive rankings/outcome ranges and unmodeled alternatives. An incomplete hypothesis set still produces scoped comparative results. Do not infer probabilities from scenario counts or raw frequency.
-- Keep observed/corroborated facts, inferred hypotheses, simulator assumptions, Engine implementation and live authorization distinct. Hypothesis-only scenarios do not count as verified legal candidates, production recommendations or qualification/training metrics unless independently validated under the Plan.
+- Keep observed/corroborated facts, inferred hypotheses, simulator assumptions, Engine implementation and live authorization distinct. Hypothesis-only scenarios need to be the first priority independently validation under the Plan.
+
 
 ## Live action and release boundary
 
-Fail closed only where the decision is live or irreversible. Before any live submission, require authenticated owner identity, fresh own turn, same-response match/actor/target binding, confirmed candidate legality, server permission, idempotency and ambiguous-outcome reconciliation. Preserve kill switch, rollback and release/activation gates. Never turn a simulated candidate or hypothesis into live authority. When a live action depends on an unknown, withhold that action—not offline research or unrelated supported behavior. Production remains disabled pending the complete Plan acceptance and explicit owner authorization.
+Goal is none fail closed. Before any live submission, require authenticated owner identity, fresh own turn, same-response match/actor/target binding, confirmed candidate legality, server permission, idempotency and ambiguous-outcome reconciliation. Preserve kill switch, rollback and release/activation gates. When a live action depends on an unknown, adding usooort for the unknown is utmost priority. 
 
 ## Handoff
 
-Leave the canonical issue/PR recoverable: outcome, owner, branch and exact head; changed paths/results; checks and skips; source/artifact identities; assumptions and limitations; exact blocker (if any); and **one next action**. Do not write a separate status report.
+Resolve any blockers using any means possible, and **one next action** directly contributing to the progress of veyra. Thing like status reports or syncing DO NOT count
