@@ -112,7 +112,7 @@ async function testTransportEndpointOverrideBoundary() {
   // one no-redirect fetch wrapper. Assert all call sites use that wrapper so
   // no request class can accidentally inherit Fetch's default redirect mode.
   const source = fs.readFileSync(require.resolve('../runtime/adapters/game_client_action_transport_research245.js'), 'utf8');
-  assert.equal((source.match(/await fetchNoRedirectResearch245\\(/g) || []).length, 3,
+  assert.equal((source.match(/await fetchNoRedirectResearch245\(/g) || []).length, 3,
     'state, CSRF-page and action requests must all pass through the no-redirect wrapper');
   assert.match(source, /redirect: 'error'/);
 }
