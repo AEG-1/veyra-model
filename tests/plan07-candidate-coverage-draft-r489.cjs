@@ -342,6 +342,55 @@ try {
   assert.equal(persisted.draftSha256, first.draftSha256);
   assert.equal(persisted.status, 'draft_blocked');
   assert.equal(persisted.summary.draftDomainRowCount, 522);
+
+  // A direct symlink to the accepted path and a symlinked parent must both be
+  // refused after canonicalization, before the accepted path can be created.
+  assert.equal(fs.existsSync(acceptedPath), false,
+    'accepted receipt remains absent before filesystem-alias probes');
+  const fileSymlinkAlias = path.join(tempDir, 'accepted-file-symlink.json');
+  fs.symlinkSync(acceptedPath, fileSymlinkAlias);
+  assert.throws(() => Draft.writeCandidateCoverageDraftR489(fileSymlinkAlias, first),
+    error => error?.code === 'R489_DRAFT_DESTINATION_SYMLINK_FORBIDDEN'
+      || error?.code === 'R489_DRAFT_ACCEPTED_PATH_FORBIDDEN');
+  assert.equal(fs.existsSync(acceptedPath), false,
+    'a final-component symlink must not create the accepted receipt');
+  assert.equal(fs.lstatSync(fileSymlinkAlias).isSymbolicLink(), true);
+
+  const parentSymlink = path.join(tempDir, 'accepted-parent-symlink');
+  fs.symlinkSync(path.dirname(acceptedPath), parentSymlink, 'dir');
+  const parentAlias = path.join(parentSymlink, path.basename(acceptedPath));
+  assert.notEqual(path.resolve(parentAlias), acceptedPath,
+    'the symlink-parent probe must differ lexically from the protected receipt path');
+  assert.throws(() => Draft.writeCandidateCoverageDraftR489(parentAlias, first),
+    error => error?.code === 'R489_DRAFT_ACCEPTED_PATH_FORBIDDEN');
+  assert.equal(fs.existsSync(acceptedPath), false,
+    'a symlinked-parent alias must not create the accepted receipt');
+
+  // Simulate an already-created accepted receipt, then prove a hard-link alias
+  // is rejected by device/inode identity while both links' bytes stay intact.
+  let acceptedCanaryCreated = false;
+  let canaryFd = null;
+  const hardlinkAlias = path.join(tempDir, 'accepted-hardlink-alias.json');
+  try {
+    canaryFd = fs.openSync(acceptedPath, 'wx', 0o600);
+    acceptedCanaryCreated = true;
+    fs.writeFileSync(canaryFd, 'accepted-receipt-hardlink-canary');
+    fs.closeSync(canaryFd);
+    canaryFd = null;
+    fs.linkSync(acceptedPath, hardlinkAlias);
+    assert.equal(Draft.sameFileIdentity(hardlinkAlias, acceptedPath), true);
+    assert.throws(() => Draft.writeCandidateCoverageDraftR489(hardlinkAlias, first),
+      error => error?.code === 'R489_DRAFT_ACCEPTED_PATH_FORBIDDEN');
+    assert.equal(fs.readFileSync(acceptedPath, 'utf8'), 'accepted-receipt-hardlink-canary',
+      'hard-link alias rejection must preserve the accepted receipt bytes');
+    assert.equal(fs.readFileSync(hardlinkAlias, 'utf8'), 'accepted-receipt-hardlink-canary');
+  } finally {
+    if (canaryFd !== null) fs.closeSync(canaryFd);
+    if (acceptedCanaryCreated) fs.unlinkSync(acceptedPath);
+    if (fs.existsSync(hardlinkAlias)) fs.unlinkSync(hardlinkAlias);
+  }
+  assert.equal(fs.existsSync(acceptedPath), false,
+    'filesystem-alias canaries must leave the accepted receipt path absent');
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }
