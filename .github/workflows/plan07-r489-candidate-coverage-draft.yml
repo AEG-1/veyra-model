@@ -1,0 +1,57 @@
+name: Plan 07 R489 blocked candidate-coverage draft
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/generate_plan07_candidate_coverage_draft_r489.js
+      - scripts/plan07_stage_d_training_run.js
+      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - data/skill_book.json
+      - scripts/verify_plan07_candidate_coverage_draft_r489.js
+      - .github/workflows/plan07-r489-candidate-coverage-draft.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan07-r489-blocked-draft-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-blocked-draft:
+    name: Build and verify blocked R489 diagnostic draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Refresh generated runtime outputs
+        run: npm run build:refresh
+
+      - name: Verify generated runtime outputs
+        run: npm run build:verify
+
+      - name: Verify blocked R489 draft contract
+        run: node scripts/verify_plan07_candidate_coverage_draft_r489.js
+
+      - name: Generate blocked diagnostic draft
+        run: |
+          node scripts/generate_plan07_candidate_coverage_draft_r489.js \
+            --output "$RUNNER_TEMP/plan07-r489-blocked-draft.json"
+
+      - name: Retain blocked diagnostic draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan07-r489-blocked-candidate-coverage-draft
+          path: ${{ runner.temp }}/plan07-r489-blocked-draft.json
+          if-no-files-found: error
+          retention-days: 30
