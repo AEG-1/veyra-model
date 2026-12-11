@@ -10,6 +10,8 @@ assert.equal(report.selectionPartitionRead, false);
 assert.equal(report.selectionRootsGenerated, false);
 assert.equal(report.trainingRunExecuted, false);
 assert.equal(report.candidateGenerationExecuted, false);
+assert.equal(report.candidateCoverageGateBeforeRootPreparation, true,
+  'both production entry paths must verify the #489 receipt before any R557 root preparation');
 assert.equal(report.actionValueFitCallsPerCell, 1);
 assert.equal(report.wprFitCallSitesInsidePolicyLoop, 1);
 assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, false);
