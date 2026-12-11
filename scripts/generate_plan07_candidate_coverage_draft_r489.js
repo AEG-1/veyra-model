@@ -519,6 +519,63 @@ function generateCandidateCoverageDraftR489(api = require(path.join(ROOT, 'dist'
   return Object.freeze({ ...draftPayload, draftSha256: Runner.digest(draftPayload) });
 }
 
+function fileIdentity(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    return { device: stat.dev, inode: stat.ino };
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function sameFileIdentity(leftPath, rightPath) {
+  const left = fileIdentity(leftPath);
+  const right = fileIdentity(rightPath);
+  return !!left && !!right && left.device === right.device && left.inode === right.inode;
+}
+
+function canonicalCandidateDraftDestination(resolved) {
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+
+  let realParent;
+  let realAcceptedParent;
+  try {
+    realParent = fs.realpathSync(path.dirname(resolved));
+    realAcceptedParent = fs.realpathSync(path.dirname(ACCEPTED_RECEIPT_PATH));
+  } catch (error) {
+    fail('candidate draft destination and accepted receipt parent must resolve to real directories',
+      'R489_DRAFT_DESTINATION_UNRESOLVED');
+  }
+
+  const canonicalDestination = path.join(realParent, path.basename(resolved));
+  const canonicalAcceptedPath = path.join(
+    realAcceptedParent,
+    path.basename(ACCEPTED_RECEIPT_PATH)
+  );
+  if (canonicalDestination === canonicalAcceptedPath) {
+    fail('a blocked draft cannot write through a symlinked parent to the accepted R489 receipt path',
+      'R489_DRAFT_ACCEPTED_PATH_FORBIDDEN');
+  }
+
+  try {
+    const destinationEntry = fs.lstatSync(canonicalDestination);
+    if (destinationEntry.isSymbolicLink()) {
+      fail('candidate draft output cannot be a symbolic link',
+        'R489_DRAFT_DESTINATION_SYMLINK_FORBIDDEN');
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+
+  if (sameFileIdentity(canonicalDestination, ACCEPTED_RECEIPT_PATH)) {
+    fail('a blocked draft cannot overwrite a hard-link alias of the accepted R489 receipt',
+      'R489_DRAFT_ACCEPTED_PATH_FORBIDDEN');
+  }
+
+  return canonicalDestination;
+}
+
 function writeCandidateCoverageDraftR489(outputPath, draft = generateCandidateCoverageDraftR489()) {
   if (typeof outputPath !== 'string' || !outputPath.trim()) {
     fail('an explicit output path is required; accepted receipt path is never a default',
@@ -529,9 +586,9 @@ function writeCandidateCoverageDraftR489(outputPath, draft = generateCandidateCo
     fail('a blocked draft cannot overwrite the accepted R489 receipt path',
       'R489_DRAFT_ACCEPTED_PATH_FORBIDDEN');
   }
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.writeFileSync(resolved, JSON.stringify(draft, null, 2) + '\n', { mode: 0o600 });
-  return resolved;
+  const destination = canonicalCandidateDraftDestination(resolved);
+  fs.writeFileSync(destination, JSON.stringify(draft, null, 2) + '\n', { mode: 0o600 });
+  return destination;
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -580,5 +637,6 @@ module.exports = Object.freeze({
   DRAFT_SCHEMA,
   generateCandidateCoverageDraftR489,
   writeCandidateCoverageDraftR489,
+  sameFileIdentity,
   main
 });
