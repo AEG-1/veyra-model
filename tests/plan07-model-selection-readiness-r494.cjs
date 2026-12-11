@@ -20,12 +20,20 @@ assert.deepEqual(report.trainerOptionsPersisted, {
   actionValueLambdaPersisted: false,
   wprTrainerOptionsPersisted: true
 });
-assert.equal(Audit.hasTrainerOptions('const modelCore = { epochs: 1200 };', ['epochs', 'learningRate', 'lambda']), false,
-  'persisting only one WPR option is not a complete trainer identity');
-assert.equal(Audit.hasTrainerOptions('const modelCore = { epochs: 1200, learningRate: 0.05 };', ['epochs', 'learningRate', 'lambda']), false,
-  'persisting two WPR options is not a complete trainer identity');
-assert.equal(Audit.hasTrainerOptions('const modelCore = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };', ['epochs', 'learningRate', 'lambda']), true,
-  'all configured WPR trainer options are required together');
+assert.equal(Audit.hasTrainerOptions('const modelCore = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };', ['epochs', 'learningRate', 'lambda']), false,
+  'matching names outside trainerOptions do not establish persisted settings');
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { trainerOptions: { epochs: 1200 } };',
+  ['epochs', 'learningRate', 'lambda']
+), false, 'persisting only one WPR option is not a complete trainer identity');
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { trainerOptions: { epochs: 1200, learningRate: 0.05 } };',
+  ['epochs', 'learningRate', 'lambda']
+), false, 'persisting two WPR options is not a complete trainer identity');
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { trainerOptions: { epochs: 1200, learningRate: 0.05, lambda: 0.01 } };',
+  ['epochs', 'learningRate', 'lambda']
+), true, 'all explicitly mapped WPR options are required together inside trainerOptions');
 assert.equal(Audit.hasTrainerOptions(
   'const modelCore = { trainerOptions: { epochs, learningRate, lambda } };',
   ['epochs', 'learningRate', 'lambda']
@@ -35,9 +43,17 @@ assert.equal(Audit.hasTrainerOptions(
   ['epochs', 'learningRate', 'lambda']
 ), false, 'an incomplete shorthand trainerOptions object remains blocked');
 assert.equal(Audit.hasTrainerOptions(
-  'const modelCore = { unrelated: epochs, learningRate, lambda };',
+  'const modelCore = { trainerOptions: { epochs, learningRate, lambda }, unrelated: { other: 1 } };',
   ['epochs', 'learningRate', 'lambda']
-), false, 'bare identifiers outside trainerOptions do not establish persisted settings');
+), true, 'unrelated nested model metadata does not change the scoped option binding');
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { unrelated: { lambda: 0.01 }, epochs, learningRate };',
+  ['epochs', 'learningRate', 'lambda']
+), false, 'unrelated nested keys and bare identifiers cannot satisfy trainerOptions audit');
+assert.equal(Audit.hasTrainerOptions(
+  'const modelCore = { trainerOptions: { epochs, epochs, learningRate, lambda } };',
+  ['epochs', 'learningRate', 'lambda']
+), false, 'duplicate trainerOptions keys are not accepted as a complete identity');
 for (const blocker of [
   'ONE_ACTION_MODEL_FIT_PER_CELL', 'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
   'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE',
