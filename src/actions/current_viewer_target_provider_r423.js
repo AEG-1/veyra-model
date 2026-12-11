@@ -1,7 +1,112 @@
 
 'use strict';
 
+const { sha256Hex } = __require('src/core/sha256.js');
+const { skillBook } = __require('src/core/skill_rules.js');
+
 const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
+const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1';
+
+function sourceFieldStateOf(unit, field) {
+  const value = unit?.sourceFieldStates?.[field];
+  return typeof value === 'string' && value.length ? value : 'missing';
+}
+
+function createReviveRecipientStateProjection({ roster, nativeIdToBattleKey, identity, side, skillName }) {
+  const canonicalDescriptor = skillBook().skills[skillName];
+  if (!canonicalDescriptor || typeof canonicalDescriptor !== 'object' || Array.isArray(canonicalDescriptor)) {
+    throw Object.assign(new Error('R423 Revive projection requires the canonical skill-book descriptor'), {
+      code: 'R423_REVIVE_PROJECTION_CANONICAL_DESCRIPTOR_MISSING'
+    });
+  }
+  if (!identity || typeof identity !== 'object') {
+    throw Object.assign(new Error('R423 Revive projection requires the resolved same-response descriptor identity'), {
+      code: 'R423_REVIVE_PROJECTION_IDENTITY_MISSING'
+    });
+  }
+
+  // Bind the projection to this exact response, turn and current account while
+  // retaining only digests. No raw user IDs, battle keys or combat values leave
+  // the R423 projection.
+  const responseIdentitySha256 = sha256Hex({
+    matchId: String(identity.matchId),
+    lastLogId: Number(identity.lastLogId)
+  });
+  const turnIdentitySha256 = sha256Hex({
+    responseIdentitySha256,
+    turnNo: Number(identity.turnNo),
+    actorBattleKey: String(identity.actorBattleKey),
+    actorSide: String(identity.viewerSide)
+  });
+  const actorIdentitySha256 = sha256Hex({
+    turnIdentitySha256,
+    viewerUserId: String(identity.viewerUserId),
+    pageUserId: String(identity.pageUserId),
+    pageUserIdType: String(identity.pageUserIdType)
+  });
+  const descriptorBindingSha256 = sha256Hex(canonicalDescriptor);
+  const targetSide = String(side);
+  const targetSideSourcePath = 'teams.' + targetSide + '.players_by_num';
+  const targetDomain = roster.filter(unit => String(unit.side) === targetSide && unit.slotVacant !== true);
+  const recipients = targetDomain.map(unit => {
+    const nativeId = String(unit.id);
+    const battleKey = Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)
+      ? String(nativeIdToBattleKey[nativeId] ?? '') : '';
+    if (!battleKey) {
+      throw Object.assign(new Error('R423 Revive projection cannot bind a same-side roster row to its source battle key'), {
+        code: 'R423_REVIVE_PROJECTION_TARGET_IDENTITY_MISSING'
+      });
+    }
+    return {
+      targetKey: sha256Hex({
+        responseIdentitySha256,
+        actorIdentitySha256,
+        descriptorBindingSha256,
+        targetSide,
+        battleKey
+      }),
+      hpSourceState: sourceFieldStateOf(unit, 'hp'),
+      aliveSourceState: sourceFieldStateOf(unit, 'alive'),
+      maxHpSourceState: sourceFieldStateOf(unit, 'hp_max'),
+      shieldSourceState: sourceFieldStateOf(unit, 'shield'),
+      targetSide,
+      targetSideSourcePath,
+      sameSideAsActor: true
+    };
+  }).sort((a, b) => a.targetKey.localeCompare(b.targetKey));
+
+  const allowedStates = {
+    hpSourceState: new Set(['number_zero', 'number_positive']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    maxHpSourceState: new Set(['number_positive']),
+    shieldSourceState: new Set(['number_zero', 'number_positive'])
+  };
+  const unresolvedFields = [];
+  for (const recipient of recipients) {
+    for (const [field, allowed] of Object.entries(allowedStates)) {
+      if (!allowed.has(recipient[field])) {
+        unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+      }
+    }
+  }
+
+  return {
+    schema: REVIVE_RECIPIENT_PROJECTION_SCHEMA,
+    completeness: unresolvedFields.length === 0 && recipients.length > 0 ? 'complete' : 'incomplete',
+    descriptorBindingSha256,
+    responseIdentitySha256,
+    turnIdentitySha256,
+    actorIdentitySha256,
+    actorSide: targetSide,
+    actorSideSourcePath: 'turn.side',
+    targetSide,
+    targetSideSourcePath,
+    targetCount: recipients.length,
+    unresolvedFields: unresolvedFields.sort(),
+    recipients,
+    evidence: 'same-response R244 source member types for the complete non-vacant actor-side roster; projection contains no raw IDs or combat values and does not establish server action permission'
+  };
+}
 
 function createCurrentViewerR244TargetProviderR423({
   normalizeGameClientBattleState,
@@ -210,6 +315,11 @@ function createCurrentViewerR244TargetProviderR423({
               : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
       return { unitId: id, reason, evidence };
     }).filter(Boolean);
+    const reviveRecipientStateProjection = skill.kind === 'revive'
+      ? createReviveRecipientStateProjection({
+        roster, nativeIdToBattleKey, identity: resolvedDescriptor.identity, side, skillName: skill.name
+      })
+      : null;
     return {
       complete: true,
       evidence,
@@ -219,7 +329,8 @@ function createCurrentViewerR244TargetProviderR423({
         evaluatedUnitIds: roster.map(unit => String(unit.id)),
         eligibleUnitIds: targetIds.slice(),
         excludedUnits: exclusions
-      }
+      },
+      ...(reviveRecipientStateProjection ? { reviveRecipientStateProjection } : {})
     };
   };
 }
