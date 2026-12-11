@@ -386,6 +386,11 @@ async function runScenario({
     assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
       .includes(observedStatus.lastError?.code),
       'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
+  } else if (expectedStatus === 'candidate_family_blocked') {
+    assert.equal(observedStatus.lastResult, null,
+      'an incomplete supported-scope set never produces a decision');
+    assert.equal(observedStatus.lastError?.code, expectedErrorCode,
+      'the incomplete-set failure is the explicitly expected fixed diagnostic');
   } else {
     assert.equal(observedStatus.lastError, null,
       'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
