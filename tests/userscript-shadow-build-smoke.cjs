@@ -712,6 +712,9 @@ async function runScenario({
         'the stopped generation performs no retry or additional state GET');
       assert.equal(installed.getStatus().requestSent, false,
         'the stopped state-read timeout never claims an action request was sent');
+    } else if (asyncLifecycle === 'reinstall_after_destroy') {
+      // The first install completes normally; the reinstall assertions run only
+      // after its panel, timers and duplicate-install guard have been destroyed.
     } else if (asyncLifecycle === 'navigate_during_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the installed userscript must have an in-flight state GET before page navigation');
