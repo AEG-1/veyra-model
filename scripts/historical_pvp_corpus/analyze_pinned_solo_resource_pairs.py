@@ -106,6 +106,7 @@ def roster_map(data: dict[str, Any]) -> tuple[dict[str, dict[str, str]], dict[st
 
 def match_index(records: Iterable[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], Counter]:
     result: dict[str, dict[str, Any]] = {}
+    seen_match_keys: set[str] = set()
     ambiguous_match_keys: set[str] = set()
     counts = Counter()
     for record in records:
@@ -114,23 +115,31 @@ def match_index(records: Iterable[dict[str, Any]]) -> tuple[dict[str, dict[str, 
         if data is None:
             counts["malformed_match_rows"] += 1
             continue
-        if data.get("mode") != "solo":
-            continue
+
+        # Match identity is global to the selected summary index, not to the
+        # subset that later passes solo/roster filters. Once a parseable ID is
+        # repeated, no occurrence of that ID can be treated as authoritative:
+        # the conflicting row may be team-mode or have an incomplete roster.
         key = token(data.get("matchId"))
         if key is None:
-            counts["solo_missing_match_id"] += 1
+            if data.get("mode") == "solo":
+                counts["solo_missing_match_id"] += 1
+            continue
+        if key in ambiguous_match_keys:
+            counts["duplicate_match_keys"] += 1
+            continue
+        if key in seen_match_keys:
+            counts["duplicate_match_keys"] += 1
+            ambiguous_match_keys.add(key)
+            result.pop(key, None)
+            continue
+        seen_match_keys.add(key)
+
+        if data.get("mode") != "solo":
             continue
         roster, shape = roster_map(data)
         if shape["ally"] != 1 or shape["enemy"] != 1 or shape["other"] or shape["duplicates"]:
             counts["solo_roster_not_exact_1v1"] += 1
-            continue
-        if key in ambiguous_match_keys:
-            counts["duplicate_solo_match_keys"] += 1
-            continue
-        if key in result:
-            counts["duplicate_solo_match_keys"] += 1
-            result.pop(key, None)
-            ambiguous_match_keys.add(key)
             continue
         result[key] = {
             "roster": roster,
