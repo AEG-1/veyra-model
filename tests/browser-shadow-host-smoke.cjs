@@ -13,18 +13,20 @@ function deferred() {
   return { promise, resolve };
 }
 
-function createTestKillSwitch() {
-  let engaged = true;
+function createTestKillSwitch({ initiallyEngaged = true, initiallyCanSubmit = false } = {}) {
+  let engaged = initiallyEngaged;
+  let canSubmit = initiallyCanSubmit;
   let reason = 'test_initial';
   let sequence = 1;
   const calls = [];
-  const snapshot = () => Object.freeze({ engaged, reason, sequence, canSubmit: false });
+  const snapshot = () => Object.freeze({ engaged, reason, sequence, canSubmit });
   return {
     calls,
     snapshot,
     allowsSubmission: () => false,
     engage(nextReason) {
       engaged = true;
+      canSubmit = false;
       reason = String(nextReason || 'test_stop');
       sequence += 1;
       calls.push(reason);
@@ -326,6 +328,53 @@ async function main() {
     'Stop engages the underlying R245 transport kill switch');
   assert.equal(timeoutHost.getStatus().killSwitchEngaged, true,
     'the host status exposes the engaged transport interlock');
+
+  // A transport that somehow arrives with its kill switch released is rejected
+  // before the poller is even constructed; the failed-start path re-engages it.
+  {
+    const unsafeKillSwitch = createTestKillSwitch({ initiallyEngaged: false, initiallyCanSubmit: true });
+    const failedStartErrors = [];
+    const rejectedStartFetches = [];
+    let pollerConstructions = 0;
+    const unsafeKillSwitchEngineApi = Object.assign({}, engineApi, {
+      createGameClientActionTransport(options) {
+        const transport = engineApi.createGameClientActionTransport(options);
+        return Object.assign({}, transport, { killSwitch: unsafeKillSwitch });
+      },
+      createGameClientAutoPlayer() {
+        pollerConstructions += 1;
+        return { start() { return true; }, stop() { return true; }, tickNow() { return false; } };
+      }
+    });
+    const unsafeKillSwitchHost = createVeyraBrowserShadowHost({
+      engineApi: unsafeKillSwitchEngineApi,
+      locationRef: { href: pageHref },
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      fetchImpl: async url => {
+        rejectedStartFetches.push(String(url));
+        throw new Error('released-switch fixture must never fetch');
+      },
+      getStartContext: () => ({ matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally' }),
+      setTimeoutImpl: timerFn,
+      clearTimeoutImpl: clearTimer,
+      onError: error => failedStartErrors.push(error)
+    });
+    assert.equal(unsafeKillSwitchHost.startShadow(), false,
+      'the host refuses to start when the R245 transport switch is not already engaged');
+    assert.equal(pollerConstructions, 0,
+      'the auto-player is never constructed from a transport with a released kill switch');
+    assert.deepEqual(rejectedStartFetches, [],
+      'no state read or other request starts when the transport kill switch is released');
+    assert.deepEqual(failedStartErrors, [{ code: 'VEYRA_BROWSER_PRODUCTION_LOCK_REQUIRED' }],
+      'the failed start reports only the fixed production-lock diagnostic');
+    assert.deepEqual(unsafeKillSwitch.calls, ['browser_shadow_start_failed'],
+      'the host re-engages the untrusted switch while handling the rejected start');
+    assert.equal(unsafeKillSwitch.snapshot().engaged, true);
+    assert.equal(unsafeKillSwitch.snapshot().canSubmit, false);
+    assert.equal(unsafeKillSwitchHost.getStatus().killSwitchEngaged, true);
+    assert.equal(unsafeKillSwitchHost.getStatus().requestSent, false);
+  }
 
   // With no custom page engineInputProvider, the shadow host uses the
   // canonical R244 bridge. The fixture omits token maximum/profile data; the
