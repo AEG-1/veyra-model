@@ -164,7 +164,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             expected_raw_rows=2,
             expected_log_rows=5,
         )
-        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v3")
+        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v4")
         denominator = report["denominators"]
         self.assertEqual(denominator["raw_nested_event_items"], 8)
         self.assertEqual(denominator["raw_nested_event_objects"], 8)
