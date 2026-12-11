@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - scripts/plan07_stage_d_training_run.js
+      - src/actions/**
+      - build/module-registry.json
+      - dist/veyra-headless-runtime-r508.cjs
       - scripts/plan07_candidate_coverage_bridge_r550.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
@@ -33,6 +36,9 @@ on:
     branches: [main]
     paths:
       - scripts/plan07_stage_d_training_run.js
+      - src/actions/**
+      - build/module-registry.json
+      - dist/veyra-headless-runtime-r508.cjs
       - scripts/plan07_candidate_coverage_bridge_r550.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
