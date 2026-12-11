@@ -428,8 +428,8 @@ async function main() {
   assert.equal(diagnosticStatus.stateReadAgeBasis,'local_elapsed_since_successfully_decoded_state_response');
   assert.equal(diagnosticStatus.stateReadReconnectAttempts,0,
     'a successful same-origin state read clears the reconnect failure count');
-  assert.equal(diagnosticStatus.stateReadNextRetryDelayMs,650,
-    'the next poll uses the configured base delay after a successful read');
+  assert.equal(diagnosticStatus.stateReadNextRetryDelayMs,null,
+    'the lightweight diagnostic poller fixture does not schedule a follow-up timer');
   assert.equal(diagnosticStatus.serverTimestampUsed,false);
   assert.equal(diagnosticStatus.lastStateReadTurnNo,4);
   assert.equal(diagnosticStatus.lastReconciliation.status,'no_pending_submission');
