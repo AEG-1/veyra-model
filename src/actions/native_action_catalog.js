@@ -1731,7 +1731,7 @@ function createNativeLegalActionProvider({
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
             { fields: unknownTargetSetFields.sort() });
         }
-        const reviveRecipientStateProjection = Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection')
+        reviveRecipientStateProjection = Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection')
           ? validateReviveRecipientStateProjection(targetSet.reviveRecipientStateProjection, skill)
           : null;
       } else {
@@ -1793,6 +1793,7 @@ function createNativeLegalActionProvider({
 
       const validatedSpecs = targetSet.targets.map(rawSpec => validateTargetSpec(rawSpec, skill, actor, byId, targetSet.evidence));
       const targetCoverage = validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor);
+      let reviveRecipientStateProjection = null;
       if (skill.kind === 'revive') {
         const shieldRejections = validatedSpecs.map(spec => byId.get(spec.targetId))
           .filter(target => Number(target.shield) > 0 || Number(target.reviveShieldAmount) > 0)
