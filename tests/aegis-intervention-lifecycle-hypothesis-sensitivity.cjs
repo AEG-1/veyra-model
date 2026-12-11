@@ -4,91 +4,253 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
-// R448 is a root-relative modular source helper rather than part of the public
-// bundle API. Load the maintained helper; do not duplicate its target logic.
+// The R501 receipt and Engine use the maintained modular source resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+const Engine = require('../src/core/engine.js');
+const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared_r448.js');
+
+const AEGIS = 'Aegis Intervention';
+const PROTECTOR = 'ally-1';
+const RECIPIENT = 'ally-2';
+const FOREIGN_PROTECTOR = 'ally-3';
+const ENEMY_ONE = 'enemy-1';
+const ENEMY_TWO = 'enemy-2';
+const INCOMING_ENEMY = 'enemy-3';
 
 const sourceContext = Object.freeze({
   currentClientReceipt: 'docs/evidence/current-client/manual-devtools-2026-12-08.json',
   sourceDisposition: 'generic effects[] shape only; no named Aegis protector/recipient/applier ledger or expiry relation',
-  implementationBaseline: [
-    'src/core/effects.js::applyAegisProtection',
+  currentEngine: [
+    'src/core/engine.js::resolveAttack',
     'src/core/effects.js::advanceAegisProtectionAction',
+    'src/core/effects.js::applyAegisProtection',
     'src/core/effects.js::applyAegisInterventionRedirect',
-    'src/core/engine.js::advanceApplierAction before applyAegisProtection',
     'src/actions/aegis_recipient_sets_shared_r448.js::listAegisRecipientSets'
   ],
-  existingCoverage: 'tests/independent-sibling-audit-aegis-intervention-r524.cjs covers candidate denominators and fail-closed ledgers, not lifecycle transitions or ranking sensitivity',
-  evidenceAuthority: 'source code is the current implementation, not proof that the unknown client/server lifecycle is corroborated'
+  syntheticRoot: 'R501 decisionRootReceiptFactory / R511 scheduler-bound decision-root receipt',
+  candidateReceipt: 'R501 legal sibling for Aegis Intervention targeting enemy-1 and ally-2',
+  comparison: 'two action choices, same R501 initial 5v5 root per alternative; Engine resolves both outgoing actions and the common incoming hit',
+  existingCoverage: 'tests/independent-sibling-audit-aegis-intervention-r524.cjs covers candidate denominators and fail-closed ledgers, not lifecycle transitions or outcome/ranking sensitivity',
+  evidenceAuthority: 'synthetic simulator roots exercise the maintained implementation; they do not prove the unknown live client/server lifecycle'
 });
 
-// Preserve the actual evidence gap as an unknown, unscored baseline. The
-// synthetic fixture below is an explicit simulator input, not a replacement
-// value written back into this record.
+const SCENARIO_ID = 'aegis-intervention-lifecycle-sensitivity-r639';
+const INITIAL_CLUSTER = 'aegis-intervention-shared-initial-5v5-root';
+const SEED = 63901;
+const r501 = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
+const manifestFactory = r501.actorLoadoutManifestFactory;
+
+function makeRawRoster() {
+  const rows = [];
+  for (let index = 1; index <= 5; index += 1) {
+    const id = 'ally-' + index;
+    rows.push({
+      id,
+      side: 'ally',
+      class: 'Paladin',
+      position: index,
+      alive: true,
+      hp: id === RECIPIENT ? 40 : 100,
+      maxHP: 100,
+      shield: 0,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: 'Oath',
+      resource: id === PROTECTOR ? 0 : 25,
+      resourceMax: 100,
+      stunTurns: 0,
+      attackCore: 80,
+      attackEquipment: 0,
+      defenseCore: 0,
+      defenseEquipment: 0,
+      petAttackContribution: 0,
+      petDefenseContribution: 0,
+      critChance: null,
+      retaliationCritChance: null,
+      evadeChance: 0,
+      aegisProtections: []
+    });
+  }
+  for (let index = 1; index <= 5; index += 1) {
+    const id = 'enemy-' + index;
+    rows.push({
+      id,
+      side: 'enemy',
+      class: 'Paladin',
+      position: index,
+      alive: true,
+      // Enemy one is deliberately low-HP so the two attack choices have the
+      // same capped initial damage; enemy two receives the same continuation
+      // action in each branch, isolating the protection lifecycle difference.
+      hp: id === ENEMY_ONE ? 20 : id === ENEMY_TWO ? 40 : 100,
+      maxHP: 100,
+      shield: 0,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: 'Oath',
+      resource: 25,
+      resourceMax: 100,
+      stunTurns: 0,
+      attackCore: 80,
+      attackEquipment: 0,
+      defenseCore: 0,
+      defenseEquipment: 0,
+      petAttackContribution: 0,
+      petDefenseContribution: 0,
+      critChance: null,
+      retaliationCritChance: null,
+      evadeChance: 0,
+      aegisProtections: []
+    });
+  }
+  return rows;
+}
+
+const rawRoster = makeRawRoster();
+const loadoutManifests = rawRoster.map(unit => manifestFactory({
+  actorId: unit.id,
+  className: unit.class,
+  side: unit.side,
+  mode: '5v5',
+  scenarioId: SCENARIO_ID,
+  initialStateCluster: INITIAL_CLUSTER,
+  seed: SEED,
+  skillNames: unit.id === PROTECTOR ? [AEGIS] : ['Judgment Bash'],
+  assumption: 'Tier 1 synthetic R639 Aegis lifecycle fixture; actor loadouts are synthetic manifests and are not authenticated game inventory'
+}));
+
+const rootReceipt = r501.decisionRootReceiptFactory({
+  roster: rawRoster,
+  mode: '5v5',
+  sideOrder: ['ally', 'enemy'],
+  actorId: PROTECTOR,
+  phase: 'action_decision',
+  scenarioId: SCENARIO_ID,
+  initialStateCluster: INITIAL_CLUSTER,
+  seed: SEED,
+  offlineActorLoadoutManifests: loadoutManifests,
+  initialCycleEligibleActorIds: rawRoster.filter(unit => unit.alive === true).map(unit => unit.id)
+});
+
+assert.equal(rootReceipt.schema, 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1');
+assert.equal(rootReceipt.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(rootReceipt.qualificationEligible, false);
+assert.equal(rootReceipt.rootAdmissionEnabled, false);
+assert.equal(rootReceipt.tier0Eligible, false);
+assert.equal(rootReceipt.rootIdentity.scenarioId, SCENARIO_ID);
+assert.equal(rootReceipt.rootIdentity.initialStateCluster, INITIAL_CLUSTER);
+assert.equal(rootReceipt.rootIdentity.mode, '5v5');
+assert.equal(rootReceipt.rootIdentity.actorId, PROTECTOR);
+assert.equal(rootReceipt.fullRosterStateSha256, rootReceipt.decisionBinding.decisionStateSha256
+  ? rootReceipt.fullRosterStateSha256 : null);
+
+const aegisActions = rootReceipt.legalActions.filter(row => row.skill?.name === AEGIS);
+assert.equal(aegisActions.length, 50,
+  'R501 receipt must enumerate the exact 5-enemy × 10 one/two-recipient synthetic Aegis sibling set');
+const aegisAction = aegisActions.find(row =>
+  String(row.targetId) === ENEMY_ONE
+  && JSON.stringify(row.riderOutcomes?.aegisProtection?.recipientIds) === JSON.stringify([RECIPIENT]));
+assert.ok(aegisAction, 'the R501 receipt must contain the selected enemy/recipient Aegis action');
+assert.equal(aegisAction.tokenTransition.cost, 6);
+assert.deepEqual(aegisAction.resourceTransition, {
+  gain: 25,
+  max: 100,
+  consumeAtMax: false,
+  gainOnlyIfAlive: true
+});
+
+const initialRoot = Object.freeze({
+  rawRoster: structuredClone(rawRoster),
+  receipt: rootReceipt,
+  units: rawRoster.map(unit => api.effects.makeCombatant(structuredClone(unit)))
+});
+const initialRootSnapshot = structuredClone({
+  rawRoster: initialRoot.rawRoster,
+  receiptSha256: rootReceipt.receiptSha256,
+  fullRosterStateSha256: rootReceipt.fullRosterStateSha256
+});
+const initialRootSerialized = JSON.stringify(initialRootSnapshot);
+
+// Keep the actual missing client/server lifecycle as an unknown, unscored
+// baseline. The linked R501 receipt is explicitly synthetic; its own empty
+// ledger arrays do not become observed live "no protection" evidence.
 const unknownBaseline = Object.freeze({
   worldId: 'aegis_intervention_unknown_observed_baseline',
   disposition: 'unresolved',
-  evidenceValue: null,
-  recipientLedger: null,
-  expiryOwner: null,
-  duration: null,
-  foreignProtectorPolicy: null,
+  sourceOwnedLifecycleObservation: null,
+  recipientLedgerObservation: null,
+  expiryOwnerObservation: null,
+  durationObservation: null,
+  foreignProtectorPolicyObservation: null,
   actionScores: null,
   ranking: null,
-  hypothesisOnly: false,
-  scoreStatus: 'not_scored_missing_source_owned_lifecycle'
+  scoreStatus: 'not_scored_missing_source_owned_lifecycle',
+  syntheticRoot: Object.freeze({
+    schema: rootReceipt.schema,
+    evidenceTier: rootReceipt.evidenceTier,
+    receiptSha256: rootReceipt.receiptSha256,
+    fullRosterStateSha256: rootReceipt.fullRosterStateSha256,
+    rootIdentity: structuredClone(rootReceipt.rootIdentity)
+  })
 });
-assert.equal(unknownBaseline.evidenceValue, null);
+assert.equal(unknownBaseline.sourceOwnedLifecycleObservation, null);
 assert.equal(unknownBaseline.actionScores, null);
 assert.equal(unknownBaseline.ranking, null);
 
-function makeInitialWorld() {
-  const protector = api.effects.makeCombatant({
-    id: 'protector-a', side: 'ally', class: 'Paladin',
-    maxHP: 100, hp: 100, shield: 0, resource: 0, resourceMax: 100
-  });
-  const recipient = api.effects.makeCombatant({
-    id: 'recipient-b', side: 'ally', class: 'Warrior',
-    maxHP: 100, hp: 40, shield: 0, resource: 0, resourceMax: 100
-  });
-  const foreignProtector = api.effects.makeCombatant({
-    id: 'protector-c', side: 'ally', class: 'Paladin',
-    maxHP: 100, hp: 100, shield: 0, resource: 0, resourceMax: 100
-  });
-  const enemy = api.effects.makeCombatant({
-    id: 'enemy-d', side: 'enemy', class: 'Warrior',
-    maxHP: 100, hp: 100, shield: 0, resource: 0, resourceMax: 100
-  });
-  return { units: [protector, recipient, foreignProtector, enemy] };
-}
-
-const initialRoot = makeInitialWorld();
-const initialRootSnapshot = structuredClone(initialRoot);
-const initialRootJson = JSON.stringify(initialRoot);
-
-function cloneWorld() {
+function cloneWorld(worldId) {
   const units = structuredClone(initialRoot.units);
-  const byId = new Map(units.map(unit => [unit.id, unit]));
+  const byId = new Map(units.map(unit => [String(unit.id), unit]));
   return {
+    worldId,
     units,
-    protector: byId.get('protector-a'),
-    recipient: byId.get('recipient-b'),
-    foreignProtector: byId.get('protector-c'),
-    enemy: byId.get('enemy-d')
+    byId,
+    protector: byId.get(PROTECTOR),
+    recipient: byId.get(RECIPIENT),
+    foreignProtector: byId.get(FOREIGN_PROTECTOR),
+    enemyOne: byId.get(ENEMY_ONE),
+    enemyTwo: byId.get(ENEMY_TWO),
+    incomingEnemy: byId.get(INCOMING_ENEMY),
+    sequence: 0
   };
 }
 
-// Local alternative transform only. The maintained Engine has no recipient-
-// owned clock; this function is never imported by production source.
-function advanceRecipientOwnedAction(units, recipientId) {
+function resolveEngineAction(world, attacker, defender, skillName, options = {}) {
+  return Engine.resolveAttack({
+    attacker,
+    defender,
+    skill: getSkill(skillName),
+    turnBonus: options.turnBonus ?? 1,
+    eventKey: 'r639:' + world.worldId + ':' + world.sequence++ + ':' + attacker.id + ':' + defender.id + ':' + skillName,
+    combatants: world.units,
+    resourceTransition: options.resourceTransition ?? null,
+    riderOutcomes: options.riderOutcomes ?? {}
+  });
+}
+
+function resolveAegisCast(world) {
+  return resolveEngineAction(world, world.protector, world.enemyOne, AEGIS, {
+    turnBonus: aegisAction.turnBonus,
+    resourceTransition: structuredClone(aegisAction.resourceTransition),
+    riderOutcomes: structuredClone(aegisAction.riderOutcomes)
+  });
+}
+
+function resolveSlash(world, attacker) {
+  return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
+}
+
+function advanceRecipientOwnedActionHypothesis(units, recipientId) {
   const recipient = units.find(unit => String(unit.id) === String(recipientId));
   const expired = [];
   for (const link of recipient.aegisProtections) {
     if (link.actionsRemaining > 0) {
       link.actionsRemaining -= 1;
       if (link.actionsRemaining === 0) {
-        expired.push({ recipientId: String(recipient.id), protectorId: String(link.protectorId) });
+        expired.push({
+          recipientId: String(recipient.id),
+          protectorId: String(link.protectorId)
+        });
       }
     }
   }
@@ -96,97 +258,115 @@ function advanceRecipientOwnedAction(units, recipientId) {
   return expired;
 }
 
-function incomingHit(world) {
-  const activeLinks = world.recipient.aegisProtections.filter(link => link.actionsRemaining > 0);
-  if (activeLinks.length > 1) {
-    return {
-      kind: 'unresolved_multiple_active_protectors',
-      activeProtectorIds: activeLinks.map(link => String(link.protectorId)).sort(),
-      result: null
-    };
-  }
-  if (activeLinks.length === 1) {
-    const protector = world.units.find(unit => String(unit.id) === String(activeLinks[0].protectorId));
-    if (!protector) {
-      return {
-        kind: 'unresolved_missing_protector_record',
-        activeProtectorIds: [String(activeLinks[0].protectorId)],
+function resolveIncomingEngineHit(world) {
+  try {
+    const result = resolveEngineAction(world, world.incomingEnemy, world.recipient, 'Slash');
+    const redirect = result.damage.aegisRedirect;
+    return Object.freeze({
+      kind: redirect ? 'redirected' : 'unprotected',
+      protectorId: redirect ? String(redirect.protectorId) : null,
+      recipientResult: redirect ? redirect.recipientResult : result.damage.target,
+      protectorResult: redirect ? redirect.protectorResult : null,
+      result
+    });
+  } catch (error) {
+    if (error?.code === 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED') {
+      return Object.freeze({
+        kind: 'unresolved_multiple_active_protectors',
+        protectorIds: Array.isArray(error.protectorIds) ? error.protectorIds.map(String).sort() : null,
+        errorCode: error.code,
         result: null
-      };
+      });
     }
-    const result = api.effects.applyAegisInterventionRedirect(
-      world.recipient, protector, 60,
-      { source: 'hypothesis_only_aegis_incoming_hit' }
-    );
-    return { kind: 'redirected', protectorId: String(protector.id), result };
+    throw error;
   }
-  return {
-    kind: 'unprotected',
-    result: api.effects.applyDamage(world.recipient, 60, {
-      source: 'hypothesis_only_aegis_incoming_hit',
-      tag: 'recipient_hit'
-    })
-  };
 }
 
-// This is an intentionally simple, non-calibrated local comparator to show
-// sensitivity: 100 points for recipient survival, + enemy HP damage, minus
-// 0.2 × protector HP loss. It is not a Veyra policy score or qualification metric.
-function scoreOutcome(world, enemyDamage, impact) {
+const RECIPIENT_SURVIVAL_VALUE = 100;
+const PROTECTOR_HP_LOSS_WEIGHT = 0.2;
+const TOKEN_COST_WEIGHT = 2;
+
+function engineDamage(result) {
+  return Number(result?.damage?.target?.dealt || 0);
+}
+
+function scoreOutcome(world, enemyDamage, impact, tokenCost) {
   if (impact.result == null) {
     return Object.freeze({
       recipientAlive: null,
       recipientHpAfter: world.recipient.hp,
+      protectorId: null,
       protectorHpAfter: null,
-      protectorHpLossTotal: null,
+      protectorHpLoss: null,
       enemyHpDamage: enemyDamage,
+      tokenCost,
       impact: impact.kind,
       score: null
     });
   }
-  const protectorHpLossTotal = ['protector-a', 'protector-c'].reduce((sum, id) => {
-    const initial = initialRoot.units.find(unit => unit.id === id);
-    const current = world.units.find(unit => unit.id === id);
-    return sum + (initial.hp - current.hp);
-  }, 0);
+
+  const protector = impact.protectorId
+    ? world.byId.get(String(impact.protectorId)) : null;
+  const protectorHpAfter = protector ? protector.hp : null;
+  const protectorHpLoss = protector ? 100 - protectorHpAfter : 0;
   return Object.freeze({
     recipientAlive: world.recipient.alive,
     recipientHpAfter: world.recipient.hp,
-    protectorHpAfter: world.protector.hp,
-    protectorHpLossTotal,
+    // Always report the owner who actually absorbed the protector share. This
+    // is intentionally not hard-coded to the candidate caster.
+    protectorId: impact.protectorId,
+    protectorHpAfter,
+    protectorHpLoss,
     enemyHpDamage: enemyDamage,
+    tokenCost,
     impact: impact.kind,
-    score: (world.recipient.alive ? 100 : 0) + enemyDamage - protectorHpLossTotal * 0.2
+    score: (world.recipient.alive ? RECIPIENT_SURVIVAL_VALUE : 0)
+      + enemyDamage
+      - protectorHpLoss * PROTECTOR_HP_LOSS_WEIGHT
+      - tokenCost * TOKEN_COST_WEIGHT
   });
 }
 
-function evaluateAttackCandidate() {
-  const world = cloneWorld();
-  const attack = api.effects.applyDamage(world.enemy, 35, {
-    source: 'hypothesis_only_attack_candidate',
-    tag: 'attack_enemy'
-  });
-  // The same future incoming hit is evaluated in every world.
-  const impact = incomingHit(world, null);
-  return scoreOutcome(world, attack.dealt, impact);
+function evaluateAttackCandidate({ nextActor, worldId }) {
+  const world = cloneWorld(worldId);
+  const first = resolveEngineAction(world, world.protector, world.enemyOne, 'Slash');
+  const secondActor = nextActor === 'recipient' ? world.recipient : world.protector;
+  const second = resolveSlash(world, secondActor);
+  const impact = resolveIncomingEngineHit(world);
+  return scoreOutcome(world, engineDamage(first) + engineDamage(second), impact, 0);
 }
 
-function evaluateProtectionCandidate({ expiryClock, duration, nextActor }) {
-  const world = cloneWorld();
-  api.effects.applyAegisProtection(world.recipient, world.protector, {
-    sacredOathExtended: duration === 2
-  });
-
-  // The Engine finalizes the casting action before it adds the new Aegis link.
-  // Therefore this event is the following owner action, not the cast itself.
-  if (nextActor === 'protector' && expiryClock === 'protector_action') {
-    api.effects.advanceAegisProtectionAction(world.units, world.protector.id);
-  } else if (nextActor === 'recipient' && expiryClock === 'recipient_action') {
-    advanceRecipientOwnedAction(world.units, world.recipient.id);
+function evaluateProtectionCandidate({ expiryClock, duration, nextActor, worldId }) {
+  const world = cloneWorld(worldId);
+  const cast = resolveAegisCast(world);
+  let durationTransform = 'current_engine_default_single_action';
+  if (duration === 2) {
+    // Explicit local alternative only: refresh the newly applied same pair to
+    // the Sacred-Oath-extended two-action hypothesis before the next action.
+    api.effects.applyAegisProtection(world.recipient, world.protector, {
+      sacredOathExtended: true
+    });
+    durationTransform = 'local_hypothesis_refresh_to_two_actions';
   }
-
-  const impact = incomingHit(world);
-  return scoreOutcome(world, 0, impact);
+  const secondActor = nextActor === 'recipient' ? world.recipient : world.protector;
+  const second = resolveSlash(world, secondActor);
+  let recipientClockExpired = [];
+  if (expiryClock === 'recipient_action' && nextActor === 'recipient') {
+    recipientClockExpired = advanceRecipientOwnedActionHypothesis(world.units, world.recipient.id);
+  }
+  const impact = resolveIncomingEngineHit(world);
+  return {
+    result: scoreOutcome(world, engineDamage(cast) + engineDamage(second), impact, aegisAction.tokenTransition.cost),
+    trace: {
+      aegisCastDamage: engineDamage(cast),
+      interveningActor: nextActor,
+      interveningActionDamage: engineDamage(second),
+      expiryClock,
+      duration,
+      durationTransform,
+      recipientClockExpired
+    }
+  };
 }
 
 function rank(actions) {
@@ -195,47 +375,63 @@ function rank(actions) {
 }
 
 function compareClockWorld(worldId, expiryClock) {
-  const protect = evaluateProtectionCandidate({
-    expiryClock, duration: 1, nextActor: 'recipient'
+  const attack = evaluateAttackCandidate({
+    nextActor: 'recipient',
+    worldId: worldId + '_attack'
   });
-  const attack = evaluateAttackCandidate();
+  const protection = evaluateProtectionCandidate({
+    expiryClock,
+    duration: 1,
+    nextActor: 'recipient',
+    worldId: worldId + '_protect'
+  });
   const scores = [
-    { actionId: 'protect_recipient', ...protect },
-    { actionId: 'attack_enemy', ...attack }
+    { actionId: 'attack_enemy', ...attack },
+    { actionId: 'protect_recipient', ...protection.result }
   ];
   return Object.freeze({
     worldId,
     hypothesisOnly: true,
-    disposition: worldId === 'implementation_protector_clock'
-      ? 'simulator_assumption_current_code_baseline'
-      : 'inferred_hypothesis',
+    disposition: expiryClock === 'protector_action'
+      ? 'simulator_assumption_current_code_baseline' : 'inferred_hypothesis',
     expiryClock,
-    duration: 1,
     interveningActor: 'recipient',
     actionScores: scores,
+    trace: { protectRecipient: protection.trace },
     ranking: rank(scores).map(row => row.actionId),
+    rootReceiptSha256: rootReceipt.receiptSha256,
+    rootIdentity: rootReceipt.rootIdentity,
     sourceContext
   });
 }
 
 function compareDurationWorld(worldId, duration) {
-  const protect = evaluateProtectionCandidate({
-    expiryClock: 'protector_action', duration, nextActor: 'protector'
+  const attack = evaluateAttackCandidate({
+    nextActor: 'protector',
+    worldId: worldId + '_attack'
   });
-  const attack = evaluateAttackCandidate();
+  const protection = evaluateProtectionCandidate({
+    expiryClock: 'protector_action',
+    duration,
+    nextActor: 'protector',
+    worldId: worldId + '_protect'
+  });
   const scores = [
-    { actionId: 'protect_recipient', ...protect },
-    { actionId: 'attack_enemy', ...attack }
+    { actionId: 'attack_enemy', ...attack },
+    { actionId: 'protect_recipient', ...protection.result }
   ];
   return Object.freeze({
     worldId,
     hypothesisOnly: true,
     disposition: 'inferred_hypothesis',
     expiryClock: 'protector_action',
+    interveningActor: 'protector',
     duration,
-    interveningActor: 'protector_next_action',
     actionScores: scores,
+    trace: { protectRecipient: protection.trace },
     ranking: rank(scores).map(row => row.actionId),
+    rootReceiptSha256: rootReceipt.receiptSha256,
+    rootIdentity: rootReceipt.rootIdentity,
     sourceContext
   });
 }
@@ -246,8 +442,8 @@ const clockWorlds = [
 ];
 assert.deepEqual(clockWorlds[0].ranking, ['protect_recipient', 'attack_enemy']);
 assert.deepEqual(clockWorlds[1].ranking, ['attack_enemy', 'protect_recipient']);
-assert.equal(clockWorlds[0].actionScores[0].recipientAlive, true);
-assert.equal(clockWorlds[1].actionScores[0].recipientAlive, false);
+assert.equal(clockWorlds[0].actionScores[1].recipientAlive, true);
+assert.equal(clockWorlds[1].actionScores[1].recipientAlive, false);
 
 const durationWorlds = [
   compareDurationWorld('single_action_duration', 1),
@@ -255,215 +451,199 @@ const durationWorlds = [
 ];
 assert.deepEqual(durationWorlds[0].ranking, ['attack_enemy', 'protect_recipient']);
 assert.deepEqual(durationWorlds[1].ranking, ['protect_recipient', 'attack_enemy']);
-assert.equal(durationWorlds[0].actionScores[0].recipientAlive, false);
-assert.equal(durationWorlds[1].actionScores[0].recipientAlive, true);
+assert.equal(durationWorlds[0].actionScores[1].recipientAlive, false);
+assert.equal(durationWorlds[1].actionScores[1].recipientAlive, true);
 
-// A current foreign active protector blocks a new different protector in the
-// maintained helper. Alternative replace/coexist transforms are local research
-// operations, never a call path from the live provider or combat Engine.
-function makeForeignLinkWorld() {
-  const world = cloneWorld();
+// Build a foreign-protector root from the same R501 initial world. R448 is
+// recomputed on each policy clone; the alternative transforms never feed back
+// into the observed/synthetic parent root or its R501 receipt.
+function makeForeignWorld(worldId) {
+  const world = cloneWorld(worldId);
   api.effects.applyAegisProtection(world.recipient, world.foreignProtector, {
     sacredOathExtended: false
   });
   return world;
 }
 
-function recipientEligibleFor(world, actor) {
+function recipientTargetable(world, actor) {
   return listAegisRecipientSets(world.units, actor)
     .some(recipientSet => recipientSet.includes(world.recipient.id));
 }
 
-function linkFor(protectorId) {
-  return {
-    protectorId: String(protectorId),
-    actionsRemaining: 1,
-    sacredOathExtended: false,
-    source: 'Aegis Intervention'
-  };
+function runForeignAttackCandidate(worldId) {
+  const world = makeForeignWorld(worldId);
+  const attack = resolveEngineAction(world, world.protector, world.enemyOne, 'Slash');
+  const impact = resolveIncomingEngineHit(world);
+  return scoreOutcome(world, engineDamage(attack), impact, 0);
 }
 
-function clonePolicyWorld(snapshot) {
-  const units = structuredClone(snapshot.units);
-  const byId = new Map(units.map(unit => [unit.id, unit]));
-  return {
-    units,
-    protector: byId.get('protector-a'),
-    recipient: byId.get('recipient-b'),
-    foreignProtector: byId.get('protector-c'),
-    enemy: byId.get('enemy-d')
-  };
-}
-
-function evaluateForeignAttack(snapshot) {
-  const world = clonePolicyWorld(snapshot);
-  const attack = api.effects.applyDamage(world.enemy, 35, {
-    source: 'hypothesis_only_attack_candidate',
-    tag: 'attack_enemy'
-  });
-  // This is protector A's action. Only links owned by A expire; a B-owned
-  // foreign link remains in place and can still redirect the subsequent hit.
-  api.effects.advanceAegisProtectionAction(world.units, world.protector.id);
-  const impact = incomingHit(world);
-  return scoreOutcome(world, attack.dealt, impact);
-}
-
-function evaluateForeignReplacementProtection(snapshot) {
-  const world = clonePolicyWorld(snapshot);
-  // A cast's end-of-action finalizer runs before the new/refresh link is
-  // applied, matching the maintained Engine ordering.
-  api.effects.advanceAegisProtectionAction(world.units, world.protector.id);
-  api.effects.applyAegisProtection(world.recipient, world.protector, {
-    sacredOathExtended: false
-  });
-  const impact = incomingHit(world);
-  return scoreOutcome(world, 0, impact);
-}
-
-function foreignPolicyWorld(policy) {
-  const world = makeForeignLinkWorld();
+function runForeignPolicy(policy) {
+  const policyWorld = makeForeignWorld('foreign_policy_' + policy);
+  const initialTargetableA = recipientTargetable(policyWorld, policyWorld.protector);
+  const initialTargetableC = recipientTargetable(policyWorld, policyWorld.foreignProtector);
+  const initialLinks = structuredClone(policyWorld.recipient.aegisProtections);
   let sourceDisposition = null;
   if (policy === 'reject') {
-    const prior = structuredClone(world.recipient.aegisProtections);
     assert.throws(
-      () => api.effects.applyAegisProtection(world.recipient, world.protector, {
-        sacredOathExtended: false
-      }),
+      () => resolveAegisCast(policyWorld),
       error => error?.code === 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED'
     );
-    assert.deepEqual(world.recipient.aegisProtections, prior,
-      'the current source baseline rejects replacement without mutating the foreign link');
-    sourceDisposition = 'current_helper_rejects_active_foreign_protector';
+    assert.deepEqual(policyWorld.recipient.aegisProtections, initialLinks,
+      'Engine reject path must leave the active foreign protector link unchanged');
+    sourceDisposition = 'current_engine_and_effect_helper_reject_active_foreign_protector';
   } else if (policy === 'replace') {
-    world.recipient.aegisProtections = [linkFor(world.protector.id)];
-    api.effects.validateAegisProtectionState(world.recipient);
-    sourceDisposition = 'local_hypothesis_replaces_foreign_link';
+    // Local policy alternative: replacing the old protector clears its link
+    // before the Engine resolves the new Aegis attack and installs A's link.
+    policyWorld.recipient.aegisProtections = [];
+    api.effects.validateAegisProtectionState(policyWorld.recipient);
+    sourceDisposition = 'local_hypothesis_replaces_foreign_link_before_engine_cast';
   } else if (policy === 'coexist') {
-    world.recipient.aegisProtections.push(linkFor(world.protector.id));
-    api.effects.validateAegisProtectionState(world.recipient);
-    sourceDisposition = 'local_hypothesis_appends_distinct_protector_link';
+    // Local alternative ledger is structurally valid, but both R448 target
+    // selection and the Engine's incoming-damage path must remain unresolved.
+    policyWorld.recipient.aegisProtections.push({
+      protectorId: String(policyWorld.protector.id),
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    });
+    api.effects.validateAegisProtectionState(policyWorld.recipient);
+    sourceDisposition = 'local_hypothesis_appends_distinct_active_protector_link';
   } else {
-    throw new TypeError('Unknown foreign-protector hypothesis');
+    throw new TypeError('Unknown foreign-protector policy');
   }
 
-  const protectorATargetable = recipientEligibleFor(world, world.protector);
-  const protectorBTargetable = recipientEligibleFor(world, world.foreignProtector);
-  const policyStart = structuredClone(world.units);
-  const availableActionIds = ['attack_enemy'];
-  const actionScores = policy === 'coexist' ? null
-    : [{ actionId: 'attack_enemy', ...evaluateForeignAttack(world) }];
-  if (protectorATargetable && policy === 'replace') {
-    availableActionIds.push('protect_recipient');
+  const protectorATargetable = recipientTargetable(policyWorld, policyWorld.protector);
+  const protectorCTargetable = recipientTargetable(policyWorld, policyWorld.foreignProtector);
+  const actionScores = policy === 'coexist' ? null : [{
+    actionId: 'attack_enemy',
+    ...runForeignAttackCandidate('foreign_policy_' + policy + '_attack')
+  }];
+  if (policy === 'replace' && protectorATargetable) {
+    const protectWorld = makeForeignWorld('foreign_policy_replace_protect');
+    // Apply the same local replacement transform to the protect-candidate
+    // branch, then use the R501-selected action receipt in Engine.resolveAttack.
+    protectWorld.recipient.aegisProtections = [];
+    api.effects.validateAegisProtectionState(protectWorld.recipient);
+    const cast = resolveAegisCast(protectWorld);
+    const impact = resolveIncomingEngineHit(protectWorld);
     actionScores.push({
       actionId: 'protect_recipient',
-      ...evaluateForeignReplacementProtection(world)
+      ...scoreOutcome(protectWorld, engineDamage(cast), impact, aegisAction.tokenTransition.cost)
     });
   }
-  // Both candidates branch from the exact same policy-specific starting
-  // ledger. Each function clones before applying its own action sequence.
-  assert.deepEqual(world.units, policyStart,
-    'candidate comparisons must not mutate the shared policy-world snapshot');
-  // Coexistence is structurally valid but leaves two active protectors. The
-  // R448 target set rejects the recipient for both actors, and this experiment
-  // has no corroborated rule to choose the redirect owner; leave outcome/ranking
-  // unscored instead of silently selecting one protector.
+
+  const coexistIncoming = policy === 'coexist'
+    ? resolveIncomingEngineHit(policyWorld) : null;
   const ranked = actionScores ? rank(actionScores) : null;
-  const unresolvedImpact = policy === 'coexist' ? incomingHit(world) : null;
   return Object.freeze({
     worldId: 'foreign_protector_' + policy,
     hypothesisOnly: true,
     disposition: policy === 'reject' ? 'simulator_assumption_current_code_baseline' : 'inferred_hypothesis',
     sourceDisposition,
-    recipientLinks: world.recipient.aegisProtections.map(link => ({
+    initialTargetableA,
+    initialTargetableC,
+    postPolicyTargetableA: protectorATargetable,
+    postPolicyTargetableC: protectorCTargetable,
+    recipientLinks: policyWorld.recipient.aegisProtections.map(link => ({
       protectorId: link.protectorId,
       actionsRemaining: link.actionsRemaining
     })),
-    protectorATargetable,
-    protectorBTargetable,
-    availableActionIds,
+    availableActionIds: policy === 'coexist' ? ['attack_enemy'] : actionScores.map(row => row.actionId),
     actionScores,
     ranking: ranked ? ranked.map(row => row.actionId) : null,
     scoreStatus: policy === 'coexist'
       ? 'not_scored_ambiguous_redirect_owner_and_no_r448_recipient'
       : 'scored_local_comparator',
-    unresolvedIncomingImpact: unresolvedImpact?.kind || null,
+    unresolvedIncomingImpact: coexistIncoming?.kind || null,
+    sourceDisposition,
+    rootReceiptSha256: rootReceipt.receiptSha256,
+    rootIdentity: rootReceipt.rootIdentity,
     sourceContext
   });
 }
 
 const foreignWorlds = [
-  foreignPolicyWorld('reject'),
-  foreignPolicyWorld('replace'),
-  foreignPolicyWorld('coexist')
+  runForeignPolicy('reject'),
+  runForeignPolicy('replace'),
+  runForeignPolicy('coexist')
 ];
 const foreignByPolicy = Object.fromEntries(foreignWorlds.map(world => [
   world.worldId.slice('foreign_protector_'.length), world
 ]));
-assert.equal(foreignByPolicy.reject.protectorATargetable, false);
-assert.equal(foreignByPolicy.reject.protectorBTargetable, true);
+assert.equal(foreignByPolicy.reject.initialTargetableA, false);
+assert.equal(foreignByPolicy.reject.initialTargetableC, true);
 assert.deepEqual(foreignByPolicy.reject.ranking, ['attack_enemy']);
 assert.equal(foreignByPolicy.reject.actionScores[0].impact, 'redirected');
-assert.equal(foreignByPolicy.reject.actionScores[0].protectorHpLossTotal, 30);
-assert.equal(foreignByPolicy.reject.actionScores[0].score, 129);
-assert.equal(foreignByPolicy.replace.protectorATargetable, true);
-assert.equal(foreignByPolicy.replace.protectorBTargetable, false);
-assert.deepEqual(foreignByPolicy.replace.availableActionIds, ['attack_enemy', 'protect_recipient']);
-assert.deepEqual(foreignByPolicy.replace.ranking, ['protect_recipient', 'attack_enemy']);
-assert.deepEqual(
-  foreignByPolicy.replace.actionScores.map(row => row.impact),
-  ['unprotected', 'redirected'],
-  'both candidate branches must start from the same replaced policy snapshot'
-);
-assert.equal(foreignByPolicy.replace.actionScores[0].recipientAlive, false,
-  'an actor-A attack expires the one-action A-owned link in the replacement snapshot');
-assert.equal(foreignByPolicy.replace.actionScores[1].recipientAlive, true,
-  'a refreshed Aegis cast adds its new link after the cast finalizer');
-assert.equal(foreignByPolicy.coexist.protectorATargetable, false);
-assert.equal(foreignByPolicy.coexist.protectorBTargetable, false);
-assert.equal(foreignByPolicy.coexist.recipientLinks.length, 2);
+assert.equal(foreignByPolicy.reject.actionScores[0].protectorId, FOREIGN_PROTECTOR);
+assert.equal(foreignByPolicy.replace.initialTargetableA, false);
+assert.equal(foreignByPolicy.replace.postPolicyTargetableA, true);
+assert.equal(foreignByPolicy.replace.postPolicyTargetableC, false);
+assert.deepEqual(foreignByPolicy.replace.ranking, ['attack_enemy', 'protect_recipient']);
+assert.equal(foreignByPolicy.replace.actionScores[1].impact, 'redirected');
+assert.equal(foreignByPolicy.replace.actionScores[1].protectorId, PROTECTOR);
+assert.equal(foreignByPolicy.coexist.postPolicyTargetableA, false);
+assert.equal(foreignByPolicy.coexist.postPolicyTargetableC, false);
 assert.equal(foreignByPolicy.coexist.actionScores, null);
 assert.equal(foreignByPolicy.coexist.ranking, null);
 assert.equal(foreignByPolicy.coexist.unresolvedIncomingImpact, 'unresolved_multiple_active_protectors');
 assert.equal(foreignByPolicy.coexist.scoreStatus, 'not_scored_ambiguous_redirect_owner_and_no_r448_recipient');
 
-// Every alternative starts from a fresh clone of the same synthetic root;
-// none writes a simulated ledger back into the root or the unknown baseline.
-assert.equal(JSON.stringify(initialRoot), initialRootJson);
-assert.deepEqual(initialRoot, initialRootSnapshot);
-assert.equal(unknownBaseline.recipientLedger, null);
-assert.equal(unknownBaseline.expiryOwner, null);
-assert.equal(unknownBaseline.duration, null);
-assert.equal(unknownBaseline.foreignProtectorPolicy, null);
+// Root and source unknownness remain immutable after every world/Engine path.
+assert.equal(JSON.stringify({
+  rawRoster: initialRoot.rawRoster,
+  receiptSha256: rootReceipt.receiptSha256,
+  fullRosterStateSha256: rootReceipt.fullRosterStateSha256
+}), initialRootSerialized);
+assert.equal(unknownBaseline.sourceOwnedLifecycleObservation, null);
+assert.equal(unknownBaseline.recipientLedgerObservation, null);
+assert.equal(unknownBaseline.expiryOwnerObservation, null);
+assert.equal(unknownBaseline.durationObservation, null);
+assert.equal(unknownBaseline.foreignProtectorPolicyObservation, null);
 assert.equal(unknownBaseline.actionScores, null);
 assert.equal(unknownBaseline.ranking, null);
+
 for (const world of [...clockWorlds, ...durationWorlds, ...foreignWorlds]) {
   assert.equal(world.hypothesisOnly, true);
   assert.equal(world.probability, undefined,
     'scenario counts are never converted into hypothesis probabilities');
   assert.equal(world.liveEligible, undefined);
   assert.equal(world.trainingEligible, undefined);
+  assert.equal(world.rootReceiptSha256, rootReceipt.receiptSha256);
 }
 
-// The source-backed R423 disposition remains fail-closed: this experiment does
-// not change a live current-viewer target or transport provider.
 const report = {
-  schema: 'veyra.aegis_intervention.lifecycle_hypothesis_sensitivity.v1',
-  scenarioId: 'aegis-protector-recipient-clocks-duration-foreign-protector',
+  schema: 'veyra.aegis_intervention.lifecycle_hypothesis_sensitivity.v2',
+  scenarioId: SCENARIO_ID,
   baseline: unknownBaseline,
+  r501RootReceipt: {
+    schema: rootReceipt.schema,
+    evidenceTier: rootReceipt.evidenceTier,
+    qualificationEligible: rootReceipt.qualificationEligible,
+    rootIdentity: rootReceipt.rootIdentity,
+    receiptSha256: rootReceipt.receiptSha256,
+    fullRosterStateSha256: rootReceipt.fullRosterStateSha256,
+    legalAegisCandidates: aegisActions.length,
+    selectedCandidate: {
+      targetId: aegisAction.targetId,
+      recipientIds: aegisAction.riderOutcomes.aegisProtection.recipientIds,
+      tokenCost: aegisAction.tokenTransition.cost,
+      resourceTransition: aegisAction.resourceTransition
+    }
+  },
   expiryClockWorlds: clockWorlds,
   durationWorlds,
   foreignProtectorWorlds: foreignWorlds,
-  comparator: 'synthetic survival-priority score: 100 per surviving protected recipient + enemy HP damage - 0.2 × protector HP loss; illustrative only, not calibrated',
-  invariant: 'each alternative begins from a fresh clone; unknown evidence baseline and initial synthetic root remain unchanged',
+  comparator: 'illustrative direct-action comparator: 100 for recipient survival + Engine-reported enemy HP damage - 0.2 × actual redirect protector HP loss - 2 × R501 token cost; not calibrated',
+  invariant: 'all worlds independently clone the same R501 5v5 initial root; unknown source lifecycle baseline and parent roster/receipt remain unchanged',
   qualification: 'hypothesis_only_not_eligible_for_live_candidates_R509_training_WPR_or_qualification',
   probabilities: null,
   sourceContext,
   unmodeledAlternatives: [
-    'actual server target-selection and recipient-identity binding',
-    'same-turn multiple Aegis casts and cast/action ordering beyond the maintained Engine path',
-    'the full client/server meaning of Sacred Oath extension',
-    'death/Revive cleanup and whether links survive across match or summon transitions',
-    'redirect interaction with simultaneous lethal, shields, piercing and other modifiers'
+    'source-owned game-client protector/recipient/applier identity and event sequence',
+    'whether the Sacred Oath duration extension is applied in this exact client/server context',
+    'foreign-protector replacement/coexistence priority and client target-selection behavior',
+    'dead-protector/Revive cleanup and reactivation semantics',
+    'multiple Aegis casts, multi-hit/area damage, shield/pierce and simultaneous lethal allocation'
   ]
 };
 
