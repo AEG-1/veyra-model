@@ -452,6 +452,103 @@ async function main() {
     `${label}: malformed source identity must not be admitted as complete runtime inventory`);
   }
 
+  // The accepted current-viewer source shape records skill names and
+  // populated targets as strings. Do not let String(array/object) coercion
+  // silently bind malformed descriptors to real names or canonical targets.
+  for (const [label, mutateName] of [
+    ['missing', descriptor => { delete descriptor.name; }],
+    ['inherited-only', descriptor => {
+      delete descriptor.name;
+      Object.setPrototypeOf(descriptor, { name: 'Slash' });
+    }],
+    ['null', descriptor => { descriptor.name = null; }],
+    ['empty', descriptor => { descriptor.name = ''; }],
+    ['whitespace-only', descriptor => { descriptor.name = '  '; }],
+    ['array', descriptor => { descriptor.name = ['Slash']; }],
+    ['object', descriptor => { descriptor.name = { value: 'Slash' }; }],
+    ['number', descriptor => { descriptor.name = 17; }],
+    ['boolean', descriptor => { descriptor.name = true; }]
+  ]) {
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    mutateName(malformedDescriptor);
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_NAME_INVALID',
+    `${label}: R244 must reject malformed skill name before Engine-input construction`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_NAME_INVALID',
+    `${label}: malformed skill name must not be admitted as complete runtime inventory`);
+  }
+
+  for (const [label, mutateTarget] of [
+    ['array', descriptor => { descriptor.target = ['enemy']; }],
+    ['empty-array', descriptor => { descriptor.target = []; }],
+    ['object', descriptor => { descriptor.target = { value: 'enemy' }; }],
+    ['number', descriptor => { descriptor.target = 17; }],
+    ['boolean-true', descriptor => { descriptor.target = true; }],
+    ['boolean-false', descriptor => { descriptor.target = false; }],
+    ['zero', descriptor => { descriptor.target = 0; }],
+    ['undefined', descriptor => { descriptor.target = undefined; }]
+  ]) {
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    mutateTarget(malformedDescriptor);
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    `${label}: populated non-string target must fail before Engine-input construction`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    `${label}: populated non-string target must not be admitted as complete runtime inventory`);
+  }
+
+  for (const [label, mutateTarget] of [
+    ['missing', descriptor => { delete descriptor.target; }],
+    ['null', descriptor => { descriptor.target = null; }],
+    ['empty-string', descriptor => { descriptor.target = ''; }]
+  ]) {
+    const fallbackPayload = battlePayload();
+    const fallbackDescriptor = { ...fallbackPayload.me.skills[0] };
+    mutateTarget(fallbackDescriptor);
+    fallbackPayload.me.skills = [fallbackDescriptor];
+
+    const normalized = R244.normalizeGameClientBattleState(fallbackPayload, {
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    assert.equal(normalized.me.skills[0].targetType, 'enemy',
+      `${label}: page-documented absent/null/empty target fallback remains enemy`);
+  }
+
   // The historical raw inventory contains a numeric roster-object .slot leaf
   // separately from the parent players_by_num map key. R244 deliberately uses
   // the map key for native position/actor binding; neither a conflicting value
