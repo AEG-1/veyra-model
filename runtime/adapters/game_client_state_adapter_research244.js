@@ -642,18 +642,27 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   return {
     sourceContract: {
       stateEndpoint: 'pvp_battle_state.php',
-      actionEndpoint: 'pvp_battle_action.php',
+      actionEndpoint: {
+        presenceSignal: 'observed_boolean_signal_only',
+        evidenceRef: 'docs/evidence/current-client/manual-devtools-2026-12-08.json#inlineScriptSignals.battle_page.actionEndpoint',
+        path: null,
+        pathStatus: 'not_observed'
+      },
       actionSubmission: {
-        method: 'POST',
-        contentType: 'application/x-www-form-urlencoded; charset=UTF-8',
-        actionName: 'use_skill',
-        fields: ['match_id', 'since_log_id', 'action', 'skill_id', 'target_key', 'request_id', 'expected_turn', 'csrf_token'],
-        responseAcceptedWhen: 'HTTP response ok and JSON data.ok === true and data.match is present'
+        status: 'unverified',
+        method: null,
+        contentType: null,
+        actionName: null,
+        fields: null,
+        csrf: 'not_retained',
+        responseAcceptance: null,
+        serverPermission: 'not_established',
+        idempotency: 'not_established'
       },
       statePolling: { method: 'GET', queryFields: ['match_id', 'since_log_id', 'fresh'], responseFieldsConsumed: ['ok', 'match', 'viewer', 'me', 'turn', 'teams', 'last_log_id', 'new_logs'] },
       sourceKind: 'server-returned pvp_battle_state.php state contract for the controlled actor',
-      serverLegality: 'current actor me.skills inventory is server-returned; canonical Engine rules derive action targets/envelopes; pvp_battle_action.php response is final request acceptance',
-      targetPools: 'complete current teams roster partitioned by canonical skill target rules; browser layout/button fields are diagnostics only'
+      serverLegality: 'current actor me.skills inventory is server-returned; canonical Engine rules derive only supported target/envelope semantics; server permission and action acceptance are not established by the accepted current-client evidence',
+      targetPools: 'same-response teams roster is the input to canonical supported-target rules; target completeness is bounded by the implemented R423 target kinds'
     },
     match: {
       matchId: matchIdentity.matchId,
