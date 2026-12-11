@@ -258,6 +258,23 @@ function runCandidateWprResearch274({
     fail('candidate WPR pair count must map one-to-one onto distinct training source roots',
       'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
   }
+  const selectedScenarioById = new Map();
+  const selectedScenarioByInitialStateSha256 = new Map();
+  for (const scenario of selectedScenarios) {
+    if (!Array.isArray(scenario.initialState) || !scenario.initialState.length) {
+      fail('candidate WPR scenario must carry its exact initial state for pair/root reconciliation',
+        'STAGE_D_CANDIDATE_WPR_SCENARIO_INITIAL_STATE_MISSING');
+    }
+    const scenarioId = String(scenario.scenarioId);
+    const initialStateSha256 = Learning.digest(scenario.initialState);
+    if (selectedScenarioById.has(scenarioId)
+        || selectedScenarioByInitialStateSha256.has(initialStateSha256)) {
+      fail('candidate WPR scenarios must have unique scenario and initial-state identities',
+        'STAGE_D_CANDIDATE_WPR_SCENARIO_IDENTITY_DUPLICATE');
+    }
+    selectedScenarioById.set(scenarioId, scenario);
+    selectedScenarioByInitialStateSha256.set(initialStateSha256, scenario);
+  }
 
   const actionOnlyArtifacts = {
     schema: 'veyra.engine_selfplay_models_research274.v1',
@@ -302,6 +319,102 @@ function runCandidateWprResearch274({
       'STAGE_D_CANDIDATE_WPR_TOURNAMENT_RESULT_INVALID');
   }
   const rolloutsByPolicy = tournament.rolloutsByPolicy;
+  const completedPairEvidence = [];
+  const completedScenarioIds = new Set();
+  let completedMatchCount = 0;
+  for (const entry of tournament.pairs) {
+    const pair = entry?.pair;
+    if (!pair || pair.complete !== true || pair.terminal !== true
+        || typeof pair.pairId !== 'string' || !/^[a-f0-9]{64}$/i.test(pair.pairId)
+        || !/^[a-f0-9]{64}$/i.test(pair.initialStateSha256 || '')
+        || !Array.isArray(entry.results) || entry.results.length !== 2
+        || !Array.isArray(entry.games) || entry.games.length !== 2) {
+      fail('every completed candidate WPR pair must retain its identity, two terminal results and two returned games',
+        'STAGE_D_CANDIDATE_WPR_PAIR_EVIDENCE_INVALID');
+    }
+    const scenario = selectedScenarioByInitialStateSha256.get(pair.initialStateSha256);
+    if (!scenario) {
+      fail('completed candidate WPR pair is outside the exact selected training-root set',
+        'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
+    }
+    const scenarioId = String(scenario.scenarioId);
+    if (completedScenarioIds.has(scenarioId)
+        || String(scenario.initialStateCluster) !== String(scenario.initialStateCluster)) {
+      fail('candidate WPR tournament completed a duplicate or mismatched source-root pair',
+        'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH');
+    }
+    completedScenarioIds.add(scenarioId);
+    for (const result of entry.results) {
+      if (!result || result.complete !== true || result.terminal !== true
+          || !['A', 'B', 'draw'].includes(result.winner)
+          || result.initialStateSha256 !== pair.initialStateSha256) {
+        fail('candidate WPR pair terminal result evidence is incomplete or mismatched',
+          'STAGE_D_CANDIDATE_WPR_PAIR_RESULT_INVALID');
+      }
+    }
+    for (const game of entry.games) {
+      if (!game || game.complete !== true || game.terminal !== true
+          || !['ally', 'enemy', 'draw'].includes(game.winnerSide)
+          || game.initialStateHash !== pair.initialStateSha256
+          || !/^[a-f0-9]{64}$/i.test(game.finalStateHash || '')) {
+        fail('candidate WPR pair game evidence is incomplete or mismatched',
+          'STAGE_D_CANDIDATE_WPR_PAIR_GAME_INVALID');
+      }
+    }
+    completedMatchCount += entry.games.length;
+    completedPairEvidence.push(Object.freeze({
+      scenarioId,
+      initialStateCluster: String(scenario.initialStateCluster),
+      pairId: pair.pairId,
+      seed: pair.seed,
+      initialStateSha256: pair.initialStateSha256,
+      results: Object.freeze(entry.results.map(result => Object.freeze({
+        winner: result.winner,
+        policyASeat: result.policyASeat,
+        policyBSeat: result.policyBSeat,
+        terminalStateSha256: result.terminalStateSha256
+      }))),
+      games: Object.freeze(entry.games.map(game => Object.freeze({
+        winnerSide: game.winnerSide,
+        simulatorVersion: game.simulatorVersion,
+        finalStateHash: game.finalStateHash
+      })))
+    }));
+  }
+  if (completedMatchCount !== tournament.pairs.length * 2
+      || completedMatchCount > budget.maxMatches) {
+    fail('actual returned candidate WPR game count exceeds or fails the two-matches-per-pair contract',
+      'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED');
+  }
+  const blockedPairEvidence = tournament.blockedMatches.map(blocked => {
+    const scenario = selectedScenarioById.get(String(blocked?.scenarioId ?? ''));
+    if (!scenario || String(blocked.initialStateCluster) !== String(scenario.initialStateCluster)
+        || typeof blocked.code !== 'string' || !blocked.code) {
+      fail('blocked candidate WPR pair evidence must resolve to one selected source root and fixed error code',
+        'STAGE_D_CANDIDATE_WPR_BLOCKED_PAIR_EVIDENCE_INVALID');
+    }
+    if (completedScenarioIds.has(String(scenario.scenarioId))) {
+      fail('a candidate WPR training source root cannot be both completed and blocked',
+        'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_DUPLICATE');
+    }
+    completedScenarioIds.add(String(scenario.scenarioId));
+    return Object.freeze({
+      scenarioId: String(scenario.scenarioId),
+      initialStateCluster: String(scenario.initialStateCluster),
+      code: blocked.code
+    });
+  });
+  if (completedScenarioIds.size !== selectedScenarios.length
+      || selectedScenarios.some(scenario => !completedScenarioIds.has(String(scenario.scenarioId)))) {
+    fail('candidate WPR pair receipt must account for every scheduled training root exactly once',
+      'STAGE_D_CANDIDATE_WPR_PAIR_RECEIPT_INCOMPLETE');
+  }
+  const blockedMatchAttemptCeiling = blockedPairEvidence.length * 2;
+  const maximumObservedMatchAttempts = completedMatchCount + blockedMatchAttemptCeiling;
+  if (maximumObservedMatchAttempts > budget.maxMatches) {
+    fail('candidate WPR completed plus worst-case blocked match attempts exceeded the exact Gate 0 match budget',
+      'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED');
+  }
   const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const rolloutPolicyKeys = Object.keys(rolloutsByPolicy).sort();
   const expectedPolicyKeys = [candidateKey, baselineKey].sort();
@@ -355,6 +468,62 @@ function runCandidateWprResearch274({
           'STAGE_D_CANDIDATE_WPR_ROLLOUT_PROVIDER_IDENTITY_MISMATCH');
       }
     }
+  }
+
+  const candidateOutcomeCounts = candidateRollouts.reduce((counts, row) => {
+    counts.totalRollouts += 1;
+    if (row.outcome === 'draw') counts.drawRollouts += 1;
+    else if (row.outcome === 'ally') counts.policySideWins += 1;
+    else if (row.outcome === 'enemy') counts.opponentSideWins += 1;
+    return counts;
+  }, { totalRollouts: 0, decisiveRollouts: 0, drawRollouts: 0, policySideWins: 0, opponentSideWins: 0 });
+  candidateOutcomeCounts.decisiveRollouts =
+    candidateOutcomeCounts.policySideWins + candidateOutcomeCounts.opponentSideWins;
+  const candidateTrainingClusters = [...new Set(candidateRollouts.map(row => String(row.initialStateCluster)))];
+  const decisiveTrainingClusters = [...new Set(candidateRollouts
+    .filter(row => row.outcome !== 'draw')
+    .map(row => String(row.initialStateCluster)))];
+  const unmetWprFloors = [];
+  if (candidateRollouts.length < 20) unmetWprFloors.push('minimum_20_complete_terminal_rollouts');
+  if (candidateOutcomeCounts.decisiveRollouts < 20) unmetWprFloors.push('minimum_20_decisive_non_draw_rollouts');
+  if (candidateOutcomeCounts.policySideWins < 1) unmetWprFloors.push('both_policy_side_outcomes_present_policy_wins');
+  if (candidateOutcomeCounts.opponentSideWins < 1) unmetWprFloors.push('both_policy_side_outcomes_present_opponent_wins');
+  if (candidateTrainingClusters.length < 5) unmetWprFloors.push('minimum_5_training_source_root_clusters');
+  if (decisiveTrainingClusters.length < 5) unmetWprFloors.push('minimum_5_decisive_source_root_clusters');
+  if (unmetWprFloors.length) {
+    return Object.freeze({
+      disposition: 'NOT_RUN',
+      blocker: {
+        code: 'STAGE_D_CANDIDATE_WPR_TRAINING_FLOORS_UNMET',
+        unmet: Object.freeze(unmetWprFloors),
+        detail: 'candidate WPR rollout data did not satisfy the maintained R369 trainWpr minimums; no fit was attempted'
+      },
+      candidatePolicy,
+      candidatePolicyKey: candidateKey,
+      continuationPolicy: continuationIdentity,
+      baselinePolicy: baselineIdentity,
+      tournament: Object.freeze({
+        scheduledPairCount: selectedScenarios.length,
+        completedPairCount: completedPairEvidence.length,
+        blockedPairCount: blockedPairEvidence.length,
+        completedMatchCount,
+        blockedMatchAttemptCeiling,
+        maximumObservedMatchAttempts,
+        matchCountCeiling: budget.maxMatches,
+        completedPairs: Object.freeze(completedPairEvidence),
+        blockedPairAttempts: Object.freeze(blockedPairEvidence),
+        candidateRolloutCount: candidateRollouts.length,
+        baselineRolloutCount: baselineRollouts.length,
+        candidateTrainingRootCount: candidateTrainingClusters.length,
+        candidateDecisiveTrainingRootCount: decisiveTrainingClusters.length,
+        outcomeCounts: Object.freeze(candidateOutcomeCounts)
+      }),
+      budget,
+      metrics: Object.freeze({
+        status: 'NOT_RUN_TRAINING_ONLY',
+        reason: 'maintained WPR training floors were not met; no candidate WPR fit or held-out evaluation was run'
+      })
+    });
   }
 
   const wprModel = Learning.trainWpr({
@@ -422,14 +591,20 @@ function runCandidateWprResearch274({
     wprFeatureProviderBinding: finalRuntime.wprFeatureProviderBinding,
     tournament: Object.freeze({
       scheduledPairCount: selectedScenarios.length,
-      completedPairCount: tournament.pairs.length,
-      blockedPairCount: tournament.blockedMatches.length,
+      completedPairCount: completedPairEvidence.length,
+      blockedPairCount: blockedPairEvidence.length,
+      completedMatchCount,
+      blockedMatchAttemptCeiling,
+      maximumObservedMatchAttempts,
       matchCountCeiling: budget.maxMatches,
+      completedPairs: Object.freeze(completedPairEvidence),
+      blockedPairAttempts: Object.freeze(blockedPairEvidence),
       candidateRolloutCount: candidateRollouts.length,
       baselineRolloutCount: baselineRollouts.length,
       rolloutRowsPerPolicyCeiling: budget.maxRolloutRowsPerPolicy,
       rolloutRowsTotalCeiling: budget.maxRolloutRowsTotal,
-      candidateTrainingRootCount: new Set(candidateRollouts.map(row => row.initialStateCluster)).size,
+      candidateTrainingRootCount: candidateTrainingClusters.length,
+      candidateDecisiveTrainingRootCount: decisiveTrainingClusters.length,
       outcomeCounts
     }),
     budget: budget,
