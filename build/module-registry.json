@@ -43,14 +43,6 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
-      "added": true
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
@@ -64,6 +56,14 @@
       "type": "json",
       "bytes": 5981,
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
+      "added": true
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
@@ -543,6 +543,14 @@
       "type": "js",
       "bytes": 40215,
       "sha256": "c9a44dc844589616e968342baf82a27d94afc03c585f3342384bfc3ceadf9183",
+      "added": true
+    },
+    {
+      "id": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 31364,
+      "sha256": "fef48b45bb758aa307f33c33f95352172bbd6c84242c2a6fbca2f1ec4907a0c7",
       "added": true
     },
     {
