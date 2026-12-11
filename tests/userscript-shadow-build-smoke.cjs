@@ -143,7 +143,11 @@ function makeBattlePayload({
   meUserId = 'another-account',
   turnUserId = meUserId,
   turnSide = 'ally',
-  teamMode = false
+  teamMode = false,
+  viewerClass = 'Paladin',
+  advancedResourceName = 'Oath',
+  currentResource = 0,
+  skillRows = null
 } = {}) {
   const playersPerSide = teamMode ? 5 : 1;
   const teams = {};
@@ -157,25 +161,29 @@ function makeBattlePayload({
         hp: 100,
         hp_max: 100,
         shield: 0,
-        role: viewerActor ? 'Paladin' : 'Warrior',
+        role: viewerActor ? viewerClass : 'Warrior',
         tokens: 10,
         ...(viewerActor ? {
-          advanced_class_name: 'Paladin',
+          advanced_class_name: viewerClass,
           tokens_max: 20,
-          advanced_resource: 0,
+          advanced_resource: currentResource,
           advanced_resource_max: 100,
-          advanced_resource_name: 'Oath'
+          advanced_resource_name: advancedResourceName
         } : {})
       };
     }
     teams[side] = { players_by_num: players };
   }
 
-  // Ironclad Strike is used only in the synthetic 5v5 fixture. Its Paladin
-  // Oath readiness has an explicit R182 5v5 pair; the solo fixture continues
-  // to use the previously validated Judgment Bash case.
+  // The default solo/team cases preserve their original Paladin fixtures.
+  // Optional rows let the installed-userscript matrix exercise a common
+  // evidence-backed skill or a supported sibling plus an unresolved family.
   const skillName = teamMode ? 'Ironclad Strike' : 'Judgment Bash';
   const skillCost = teamMode ? 6 : 5;
+  const currentSkillRows = Array.isArray(skillRows) ? skillRows : [{
+    id: 'live-skill-0', name: skillName, target: 'enemy', cost: skillCost,
+    resource_cost: 0, requires_full_resource: 0
+  }];
   return {
     ok: true,
     season_match: { id: 7001 },
@@ -186,13 +194,10 @@ function makeBattlePayload({
       in_match: true,
       alive: true,
       tokens: 10,
-      advanced_resource: 0,
+      advanced_resource: currentResource,
       advanced_resource_max: 100,
-      advanced_resource_name: 'Oath',
-      skills: [{
-        id: 'live-skill-0', name: skillName, target: 'enemy', cost: skillCost,
-        resource_cost: 0, requires_full_resource: 0
-      }]
+      advanced_resource_name: advancedResourceName,
+      skills: currentSkillRows
     },
     turn: { user_id: turnUserId, side: turnSide, key: turnSide + ':1' },
     teams,
@@ -201,8 +206,18 @@ function makeBattlePayload({
   };
 }
 
-async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSide, teamMode = false,
-  expectedStatus = 'not_ready', expectedEligibilityReason = null, seedSyntheticProfile = true }) {
+async function runScenario({
+  meUserId, turnUserId, turnSide, pinAccountId, pinSide,
+  teamMode = false,
+  viewerClass = 'Paladin',
+  advancedResourceName = 'Oath',
+  currentResource = 0,
+  skillRows = null,
+  expectedStatus = 'not_ready',
+  expectedEligibilityReason = null,
+  expectedErrorCode = 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+  seedSyntheticProfile = true
+}) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
   const location = { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' };
@@ -210,7 +225,11 @@ async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSi
   const prompts = [];
   const engineModes = [];
   const enginePageUserIdTypes = [];
-  const responsePayload = makeBattlePayload({ meUserId, turnUserId, turnSide, teamMode });
+  const engineActorClasses = [];
+  const responsePayload = makeBattlePayload({
+    meUserId, turnUserId, turnSide, teamMode,
+    viewerClass, advancedResourceName, currentResource, skillRows
+  });
   let timerSequence = 0;
   const timers = new Map();
   const intervals = new Map();
@@ -285,6 +304,8 @@ async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSi
         const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
         engineModes.push(input.context?.mode ?? null);
         enginePageUserIdTypes.push(typeof options.pageUserId);
+        const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
+        engineActorClasses.push(actor?.class ?? null);
         return {
           ...input,
           roster: input.roster.map(unit => ({
@@ -408,6 +429,15 @@ async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSi
       'the maintained R455 decision policy selected a generated candidate');
     assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false },
       'production submission remains disabled after the successful shadow decision');
+  } else if (expectedStatus === 'candidate_family_blocked') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'an unresolved skill family suppresses the entire incomplete current-viewer decision');
+    assert.equal(installed.getStatus().lastError?.code, expectedErrorCode,
+      'the installed browser path exposes only the fixed fail-closed completeness diagnostic');
+    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+      'unsupported-family diagnostics do not expose page values, IDs or provider details');
+    assert.equal(installed.getStatus().requestSent, false,
+      'an incomplete action set is stopped before any request can be sent');
   } else {
     assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
       'an account or side mismatch is reported as not ready before Engine evaluation');
@@ -442,7 +472,7 @@ async function runScenario({ meUserId, turnUserId, turnSide, pinAccountId, pinSi
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes };
+  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes, engineActorClasses };
 }
 
 async function main() {
@@ -600,7 +630,78 @@ async function main() {
   });
   assert.equal(positiveMatch.prompts.length, 0);
 
-  console.log('Shadow userscript build smoke passed: in-panel numeric/string identity pin, explicit ally/enemy pin, no native prompts, successful pin clearing, positive synthetic solo and 5v5 team, wrong/noncanonical/unsafe numeric identity gates, profileless matched-turn fail-closed diagnostics, same-origin GET-only, production lock, duplicate guard and teardown');
+  // Power Slash is in every canonical class kit. R182 directly covers its
+  // 5v5 readiness pairing for the explicitly supplied Rage resource; the
+  // current payload, not a class→resource assumption, supplies that identity.
+  const canonicalClassNames = [
+    'Archer', 'Assassin', 'Berserker', 'Cleric', 'Grand Mage', 'Hunter',
+    'Inquisitor', 'Mage', 'Magic Knight', 'Paladin', 'Saint', 'Warrior'
+  ];
+  for (const viewerClass of canonicalClassNames) {
+    const classPath = await runScenario({
+      meUserId: 'authenticated-user',
+      turnUserId: 'authenticated-user',
+      turnSide: 'ally',
+      pinAccountId: 'authenticated-user',
+      pinSide: 'ally',
+      teamMode: true,
+      viewerClass,
+      advancedResourceName: 'Rage',
+      currentResource: 0,
+      skillRows: [{
+        id: 'live-power-slash',
+        name: 'Power Slash',
+        target: 'enemy',
+        cost: 9,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }],
+      expectedStatus: 'team_shadow_only'
+    });
+    assert.ok(classPath.engineActorClasses.includes(viewerClass),
+      viewerClass + ' reaches R244/R553/R455 through the installed userscript');
+    assert.ok(classPath.engineModes.includes('team'));
+    assert.equal(classPath.fetchCalls.filter(call =>
+      String(call.options.method || 'GET').toUpperCase() !== 'GET').length, 0,
+    viewerClass + ' remains on the same-origin GET-only shadow path');
+  }
+
+  // A valid Power Slash sibling must not hide an unresolved Heal family.
+  // R189 does not supply Heal's required same-decision pre-Poison multiplier;
+  // the browser path must reject the whole incomplete set rather than select
+  // the known sibling. No request or production action is attempted.
+  const unsupportedHealPath = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    teamMode: true,
+    viewerClass: 'Cleric',
+    advancedResourceName: 'Grace',
+    currentResource: 0,
+    skillRows: [{
+      id: 'live-power-slash',
+      name: 'Power Slash',
+      target: 'enemy',
+      cost: 9,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }, {
+      id: 'live-heal',
+      name: 'Heal',
+      target: 'self',
+      cost: 5,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }],
+    expectedStatus: 'candidate_family_blocked',
+    expectedErrorCode: 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+  });
+  assert.ok(unsupportedHealPath.engineActorClasses.includes('Cleric'));
+  assert.equal(unsupportedHealPath.engineModes.includes('team'), true);
+
+  console.log('Shadow userscript build smoke passed: in-panel identity/side pins, explicit Start/Stop, solo and Paladin 5v5 fixtures, all 12 canonical classes on the R182-backed 5v5 Power Slash/Rage path, current-viewer Heal family fail-closed with a valid sibling, wrong/noncanonical/unsafe identity gates, profileless diagnostics, GET-only transport, production lock, duplicate guard and teardown');
 
 }
 
