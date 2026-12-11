@@ -270,7 +270,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
         attackCore: 10000,
         attackEquipment: 0,
         petAttackContribution: 0,
-        defenseCore: 1,
+        defenseCore: 5,
         defenseEquipment: 0,
         petDefenseContribution: 0,
         petDefenseRaw: 0
@@ -450,12 +450,12 @@ assert.equal(baseline.initialState[0].side, 'ally',
       if (targetIndex < 0) throw new Error('synthetic actor view did not expose the declared opponent:2 target');
       return 'candidate:' + targetIndex;
     },
-    actorObservablePolicyId: 'r267-synthetic-candidate-zero',
+    actorObservablePolicyId: 'r267-synthetic-opponent-slot-two',
     actorObservablePolicyVersion: '1',
-    actorObservablePolicyConfigHash: runner.hashJson({ selection: 'candidate:0' }),
+    actorObservablePolicyConfigHash: runner.hashJson({ selection: 'candidate-target:opponent:2' }),
     searchPlies: 2,
     nodeBudget: 100,
-    maxPlies: 160,
+    maxPlies: 32,
     maxCandidates: 64,
     maxTotalBranches: 128
   });
