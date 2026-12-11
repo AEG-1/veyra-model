@@ -457,10 +457,13 @@ async function main() {
     assert.equal(error.path, `me.skills[0].${field}`);
     assert.equal(typeof error.present, 'boolean');
     assert.equal(typeof error.valueType, 'string');
-    assert.doesNotMatch(error.message, /Slash|enemy|\\[object Object\\]/,
-      'descriptor diagnostics must not echo raw skill names or targets');
-    assert.doesNotMatch(JSON.stringify(error), /Slash|enemy|\\[object Object\\]/,
-      'enumerable error fields must contain only path/presence/type diagnostics');
+    const diagnostic = `${error.message} ${JSON.stringify(error)}`;
+    assert.equal(diagnostic.includes('Slash'), false,
+      'descriptor diagnostics must not echo raw skill names');
+    assert.equal(diagnostic.includes('enemy'), false,
+      'descriptor diagnostics must not echo raw target values');
+    assert.equal(diagnostic.includes('[object Object]'), false,
+      'descriptor diagnostics must not stringify raw object values');
     return true;
   };
 
