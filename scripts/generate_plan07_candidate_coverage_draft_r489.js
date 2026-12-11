@@ -238,7 +238,7 @@ function testReferences(domain, cellKey, binding) {
       ...lockedReference(binding, 'test',
         'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
       testId: 'R423_GENERIC_SLASH_TARGET_BOUNDARY',
-      testRef: 'tests/game-client-action-transport-r250-contract.cjs#L1629',
+      testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', 'const mappedTargetResult = targetProvider'),
       evidenceClass: 'generic_target_test_not_complete_class_mode_candidates'
     });
   }
