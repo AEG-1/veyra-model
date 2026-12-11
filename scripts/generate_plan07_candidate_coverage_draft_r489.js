@@ -11,6 +11,41 @@ const KNOWN_NO_ULTIMATE_SOLO_CLASSES = Object.freeze([
   'Cleric', 'Hunter', 'Mage', 'Warrior'
 ]);
 
+const R182_READINESS_PATH = 'data/nonultimate_advanced_resource_readiness_rules_research182.json';
+const R188_READINESS_PATH = 'data/nonultimate_advanced_resource_readiness_rules_research188.json';
+const R514_BOUNDARY_TEST_PATH = 'tests/independent-sibling-audit-r514.cjs';
+const R182_READINESS = require(path.join(ROOT, R182_READINESS_PATH));
+const R188_READINESS = require(path.join(ROOT, R188_READINESS_PATH));
+
+const R182_AUDIT_TEST_PATHS_BY_SKILL = Object.freeze({
+  'Arcane Sacrifice': ['tests/independent-sibling-audit-r182-r533.cjs'],
+  'Back Stab': ['tests/independent-sibling-audit-5v5-r515.cjs', 'tests/independent-sibling-audit-r182-classes-r521.cjs'],
+  'Black Sky Volley': ['tests/independent-sibling-audit-r182-r536.cjs'],
+  'Blessed Recovery': ['tests/independent-sibling-audit-r182-r540.cjs'],
+  'Brand of Guilt': ['tests/independent-sibling-audit-r182-classes-r520.cjs'],
+  'Confession Breaker': ['tests/independent-sibling-audit-r182-classes-r520.cjs'],
+  'Deadeye Release': ['tests/independent-sibling-audit-r182-r538.cjs'],
+  'Death Mark': ['tests/independent-sibling-audit-r182-classes-r520.cjs'],
+  'Elemental Dominion': ['tests/independent-sibling-audit-r182-classes-r520.cjs', 'tests/independent-sibling-audit-r182-r529.cjs'],
+  'Fireball': ['tests/independent-sibling-audit-5v5-r515.cjs', 'tests/independent-sibling-audit-r182-classes-r521.cjs', 'tests/independent-sibling-audit-r182-r541.cjs'],
+  'Ironclad Strike': ['tests/independent-sibling-audit-r182-pairs-r519.cjs'],
+  'Judgment Seal': ['tests/independent-sibling-audit-r182-classes-r520.cjs', 'tests/independent-sibling-audit-r182-classes-r521.cjs', 'tests/independent-sibling-audit-r182-r545.cjs'],
+  'Killer Instinct': ['tests/independent-sibling-audit-r182-classes-r521.cjs', 'tests/independent-sibling-audit-r182-r543.cjs'],
+  'Mana Collapse': ['tests/independent-sibling-audit-r182-r532.cjs'],
+  'Meteor Sigil': ['tests/independent-sibling-audit-r182-classes-r520.cjs', 'tests/independent-sibling-audit-r182-r535.cjs'],
+  'Mirror Aegis': ['tests/independent-sibling-audit-r182-r542.cjs'],
+  'Power Slash': ['tests/independent-sibling-audit-5v5-r515.cjs', 'tests/independent-sibling-audit-r182-pairs-r519.cjs', 'tests/independent-sibling-audit-r182-classes-r521.cjs'],
+  'Poison Bloom': ['tests/independent-sibling-audit-r182-r537.cjs'],
+  'Purifying Flame': ['tests/independent-sibling-audit-r182-r534.cjs'],
+  'Rampage Howl': ['tests/independent-sibling-audit-r182-r528.cjs'],
+  'Runebound Slash': ['tests/independent-sibling-audit-r182-classes-r521.cjs'],
+  'Skullsplitter': ['tests/independent-sibling-audit-5v5-r515.cjs', 'tests/independent-sibling-audit-r182-pairs-r519.cjs', 'tests/independent-sibling-audit-r182-r539.cjs'],
+  'Slash': ['tests/independent-sibling-audit-5v5-r515.cjs', 'tests/independent-sibling-audit-r182-classes-r521.cjs'],
+  'Taunt': ['tests/independent-sibling-audit-r182-r527.cjs'],
+  'Venom Rend': ['tests/independent-sibling-audit-r182-classes-r520.cjs', 'tests/independent-sibling-audit-r182-r544.cjs'],
+  'Warrior Aura': ['tests/independent-sibling-audit-r182-pairs-r519.cjs']
+});
+
 function fail(message, code = 'R489_DRAFT_INVALID') {
   const error = new Error(message);
   error.code = code;
@@ -29,7 +64,7 @@ function lockedReference(binding, category, sourcePath, label) {
   return { sourcePath, sha256 };
 }
 
-function providerReferences(domain, binding) {
+function providerReferences(domain, mode, binding) {
   const references = [
     {
       ...lockedReference(binding, 'provider',
@@ -82,6 +117,25 @@ function providerReferences(domain, binding) {
       evidenceClass: 'readiness_gates_require_exact_skill_mode_scope'
     });
   }
+  if (mode === '5v5' && R182_READINESS.skills?.[domain.skillName]) {
+    references.push({
+      ...lockedReference(binding, 'provider', R182_READINESS_PATH, domain.domainId),
+      contractId: 'R182_HISTORICAL_5V5_SKILL_RESOURCE_READINESS',
+      sourceRef: R182_READINESS_PATH + '#L1',
+      evidenceClass: 'historical_5v5_skill_resource_pair_not_actor_inventory_or_class_resource_authority',
+      note: 'R182 is same-match/action resource readiness evidence; it does not authenticate actor loadouts, class-to-resource mapping, current legality or R550 candidate completeness.'
+    });
+  }
+  if (mode === '1v1' && domain.className === 'Paladin' && domain.skillName === 'Judgment Bash') {
+    references.push({
+      ...lockedReference(binding, 'provider', R188_READINESS_PATH, domain.domainId),
+      contractId: 'R188_PALADIN_JUDGMENT_BASH_SOLO_READINESS_ONLY',
+      sourceRef: R188_READINESS_PATH + '#L1',
+      evidenceClass: 'historical_solo_readiness_not_current_viewer_candidate_completeness',
+      note: 'R188 is explicitly solo-only (one combatant per side; 75 action pairs / 74 matches; zero 5v5 pairs). Current-viewer R385 modeRestrictions and every other native legality gate remain independent.'
+    });
+  }
+
   return references.map(reference => ({
     ...reference,
     domainId: domain.domainId,
@@ -161,6 +215,32 @@ function testReferences(domain, cellKey, binding) {
       testId: 'R423_GENERIC_SLASH_TARGET_BOUNDARY',
       testRef: 'tests/game-client-action-transport-r250-contract.cjs#L1629',
       evidenceClass: 'generic_target_test_not_complete_class_mode_candidates'
+    });
+  }
+
+  if (cellKey.endsWith('::5v5') && R182_READINESS.skills?.[domain.skillName]) {
+    for (const sourcePath of R182_AUDIT_TEST_PATHS_BY_SKILL[domain.skillName] || []) {
+      if (!binding.sourceFiles.independentTests?.[sourcePath]) continue;
+      references.push({
+        ...lockedReference(binding, 'test', sourcePath, domain.domainId),
+        testId: 'R182_SKILL_SPECIFIC_5V5_SIBLING_AUDIT',
+        testRef: sourcePath + '#L1',
+        evidenceClass: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+        note: 'Synthetic actor-manifest sibling audit for this named 5v5 skill only; no authenticated actor loadout, live class/resource permission or candidate-completeness claim.'
+      });
+    }
+  }
+
+  if (cellKey.endsWith('::1v1') && domain.className === 'Paladin'
+      && ['Judgment Bash', 'Slash'].includes(domain.skillName)) {
+    references.push({
+      ...lockedReference(binding, 'test', R514_BOUNDARY_TEST_PATH, domain.domainId),
+      testId: 'R514_SYNTHETIC_PALADIN_1V1_BOUNDARY',
+      testRef: R514_BOUNDARY_TEST_PATH + '#L29',
+      evidenceClass: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
+      note: domain.skillName === 'Judgment Bash'
+        ? 'R514 explicitly tests a synthetic Paladin Judgment Bash/Oath 1v1 sibling; it does not authenticate a live actor loadout or prove the complete R550 candidate set.'
+        : 'R514 keeps Paladin Slash quarantined as an unestablished 1v1 sibling; this is a negative control, not a candidate.'
     });
   }
 
@@ -287,7 +367,7 @@ function generateCandidateCoverageDraftR489(api = require(path.join(ROOT, 'dist'
     const mode = cellKey.endsWith('::1v1') ? '1v1' : '5v5';
     const domains = binding.classSkillDomains.map(expected => {
       const decision = dispositionFor(expected, mode);
-      const providerRefs = providerReferences(expected, binding);
+      const providerRefs = providerReferences(expected, mode, binding);
       const tests = testReferences(expected, cellKey, binding);
       return {
         ...expected,

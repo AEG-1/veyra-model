@@ -46,6 +46,108 @@ assert.equal(first.candidateInputs.r511DecisionRootReceipts, 0);
 assert.equal(first.candidateInputs.r514IndependentSiblingReceipts, 0);
 assert.equal(first.candidateInputs.defaultAcceptedReceiptExists, fs.existsSync(acceptedPath));
 
+const R182_READINESS_PATH = 'data/nonultimate_advanced_resource_readiness_rules_research182.json';
+const R188_READINESS_PATH = 'data/nonultimate_advanced_resource_readiness_rules_research188.json';
+const R514_BOUNDARY_TEST_PATH = 'tests/independent-sibling-audit-r514.cjs';
+const R182_READINESS = require('../' + R182_READINESS_PATH);
+const R188_READINESS = require('../' + R188_READINESS_PATH);
+const R182_AUDIT_TEST_PATHS_BY_SKILL = {
+  "Arcane Sacrifice": [
+    "tests/independent-sibling-audit-r182-r533.cjs"
+  ],
+  "Back Stab": [
+    "tests/independent-sibling-audit-5v5-r515.cjs",
+    "tests/independent-sibling-audit-r182-classes-r521.cjs"
+  ],
+  "Black Sky Volley": [
+    "tests/independent-sibling-audit-r182-r536.cjs"
+  ],
+  "Blessed Recovery": [
+    "tests/independent-sibling-audit-r182-r540.cjs"
+  ],
+  "Brand of Guilt": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs"
+  ],
+  "Confession Breaker": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs"
+  ],
+  "Deadeye Release": [
+    "tests/independent-sibling-audit-r182-r538.cjs"
+  ],
+  "Death Mark": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs"
+  ],
+  "Elemental Dominion": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs",
+    "tests/independent-sibling-audit-r182-r529.cjs"
+  ],
+  "Fireball": [
+    "tests/independent-sibling-audit-5v5-r515.cjs",
+    "tests/independent-sibling-audit-r182-classes-r521.cjs",
+    "tests/independent-sibling-audit-r182-r541.cjs"
+  ],
+  "Ironclad Strike": [
+    "tests/independent-sibling-audit-r182-pairs-r519.cjs"
+  ],
+  "Judgment Seal": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs",
+    "tests/independent-sibling-audit-r182-classes-r521.cjs",
+    "tests/independent-sibling-audit-r182-r545.cjs"
+  ],
+  "Killer Instinct": [
+    "tests/independent-sibling-audit-r182-classes-r521.cjs",
+    "tests/independent-sibling-audit-r182-r543.cjs"
+  ],
+  "Mana Collapse": [
+    "tests/independent-sibling-audit-r182-r532.cjs"
+  ],
+  "Meteor Sigil": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs",
+    "tests/independent-sibling-audit-r182-r535.cjs"
+  ],
+  "Mirror Aegis": [
+    "tests/independent-sibling-audit-r182-r542.cjs"
+  ],
+  "Power Slash": [
+    "tests/independent-sibling-audit-5v5-r515.cjs",
+    "tests/independent-sibling-audit-r182-pairs-r519.cjs",
+    "tests/independent-sibling-audit-r182-classes-r521.cjs"
+  ],
+  "Poison Bloom": [
+    "tests/independent-sibling-audit-r182-r537.cjs"
+  ],
+  "Purifying Flame": [
+    "tests/independent-sibling-audit-r182-r534.cjs"
+  ],
+  "Rampage Howl": [
+    "tests/independent-sibling-audit-r182-r528.cjs"
+  ],
+  "Runebound Slash": [
+    "tests/independent-sibling-audit-r182-classes-r521.cjs"
+  ],
+  "Skullsplitter": [
+    "tests/independent-sibling-audit-5v5-r515.cjs",
+    "tests/independent-sibling-audit-r182-pairs-r519.cjs",
+    "tests/independent-sibling-audit-r182-r539.cjs"
+  ],
+  "Slash": [
+    "tests/independent-sibling-audit-5v5-r515.cjs",
+    "tests/independent-sibling-audit-r182-classes-r521.cjs"
+  ],
+  "Taunt": [
+    "tests/independent-sibling-audit-r182-r527.cjs"
+  ],
+  "Venom Rend": [
+    "tests/independent-sibling-audit-r182-classes-r520.cjs",
+    "tests/independent-sibling-audit-r182-r544.cjs"
+  ],
+  "Warrior Aura": [
+    "tests/independent-sibling-audit-r182-pairs-r519.cjs"
+  ]
+};
+assert.equal(groups.includes('tests/plan07-candidate-coverage-draft-r489.cjs'), true,
+  'the blocked draft contract must be registered in the maintained training-evaluation test group');
+
 const canonicalById = new Map(first.binding.classSkillDomains.map(domain => [domain.domainId, domain]));
 assert.equal(canonicalById.size, 87);
 assert.equal(first.binding.cellKeys.length, 6);
@@ -92,6 +194,53 @@ for (const cell of first.cells) {
     assert.equal(domain.evidence.candidateInputState, 'not_supplied');
     assert.equal(domain.evidence.completenessClaim, 'none');
     assert.equal(domain.evidence.acceptedLiveLegality, false);
+
+    const isSoloCell = cell.cellKey.endsWith('::1v1');
+    const isBoundPaladinBash = isSoloCell && domain.className === 'Paladin'
+      && domain.skillName === 'Judgment Bash';
+    const isPaladinSlashBoundary = isSoloCell && domain.className === 'Paladin'
+      && domain.skillName === 'Slash';
+    const r188SourceRef = domain.evidence.providerRefs.find(ref =>
+      ref.sourcePath === R188_READINESS_PATH);
+    assert.equal(Boolean(r188SourceRef), isBoundPaladinBash,
+      'R188 solo readiness is attached only to the Paladin Judgment Bash 1v1 row');
+    if (r188SourceRef) {
+      assert.equal(r188SourceRef.evidenceClass,
+        'historical_solo_readiness_not_current_viewer_candidate_completeness');
+      assert.equal(R188_READINESS.scope.requiredRuntimeMode, 'solo');
+      assert.deepEqual(R188_READINESS.scope.requiredRosterShape,
+        { combatantsPerSide: 1, distinctSides: 2 });
+      assert.equal(R188_READINESS.scope.soloActionPairs, 75);
+      assert.equal(R188_READINESS.scope.soloMatches, 74);
+      assert.equal(R188_READINESS.scope.fiveV5ActionPairs, 0);
+    }
+    const r182SourceRef = domain.evidence.providerRefs.find(ref =>
+      ref.sourcePath === R182_READINESS_PATH);
+    assert.equal(Boolean(r182SourceRef), !isSoloCell && Boolean(R182_READINESS.skills[domain.skillName]),
+      'R182 historical readiness is attached only to explicitly covered 5v5 skill rows');
+    if (r182SourceRef) {
+      assert.equal(r182SourceRef.evidenceClass,
+        'historical_5v5_skill_resource_pair_not_actor_inventory_or_class_resource_authority');
+    }
+    const expectedR182AuditPaths = !isSoloCell
+      ? (R182_AUDIT_TEST_PATHS_BY_SKILL[domain.skillName] || [])
+      : [];
+    const actualR182AuditPaths = domain.evidence.testRefs
+      .filter(ref => ref.evidenceClass === 'TIER1_SYNTHETIC_ASSUMPTION_ONLY'
+        && ref.testId === 'R182_SKILL_SPECIFIC_5V5_SIBLING_AUDIT')
+      .map(ref => ref.sourcePath);
+    assert.deepEqual(actualR182AuditPaths, expectedR182AuditPaths,
+      'skill-specific R182 audit tests are attached only to their actual 5v5 skill rows');
+    assert.equal(actualR182AuditPaths.every(path => Boolean(
+      first.binding.sourceFiles.independentTests[path]
+    )), true);
+    const r514BoundaryRef = domain.evidence.testRefs.find(ref =>
+      ref.sourcePath === R514_BOUNDARY_TEST_PATH);
+    assert.equal(Boolean(r514BoundaryRef), isBoundPaladinBash || isPaladinSlashBoundary,
+      'R514 is an isolated Paladin 1v1 sibling boundary and negative control');
+    if (r514BoundaryRef) {
+      assert.equal(r514BoundaryRef.evidenceClass, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+    }
 
     const source = domain.evidence.sourceContract;
     const test = domain.evidence.independentCoverageTest;
