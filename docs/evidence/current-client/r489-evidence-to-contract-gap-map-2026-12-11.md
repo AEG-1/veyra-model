@@ -1,6 +1,6 @@
 # R489 evidence-to-contract gap map
 
-**Snapshot:** 2026-12-11, protected `main` at `44eddcdb2beae3d3d525206a891c55dd76797335`  
+**Snapshot:** 2026-12-11, protected `main` at `2095bd97cee5352bc544eca8f136b9128ef06cd7`  
 **Purpose:** translate the existing source inventory into explicit Engine contracts, maintained consumers, validation tests and actionable evidence gaps. The Stage D #489 receipt validator/consumer is already implemented and independently reviewed in merged PR #563; no substantive accepted #489 receipt exists. This is a decision map, not a new source census, action catalog, receipt acceptance or authorization claim.
 
 ## Reading the dispositions
@@ -35,6 +35,22 @@ The latest bounded solo resource/action query is [workflow 48828026446](https://
 3. **Complete each selected skill family end-to-end.** For each family, tie source observation to semantic rule, one R445/native-envelope implementation, target multiset, each availability gate, transition and typed source provenance. Add positive, negative, boundary and interaction coverage, including counter/splash and recipient lifecycle where applicable.
 4. **Close the mode-specific evidence gaps.** The R489 solo query reproduced R188's control but did not measure the other four classes. Obtain a new in-window source evidence path with sufficient complete logs and identity/context/control denominators before any solo domain changes disposition. Keep R182/R187/R190 5v5 and R189 Heal/Revive boundaries scoped to their own contracts.
 5. **Populate the already-implemented R489 receipt validator with actual source-backed coverage and obtain separate independent acceptance.** The merged #563 runner already defines the 87-domain × six-cell schema, requires each cell to have a nonempty supported set, validates exact source/test/candidate bindings, and enforces the accepted allowlist before roots. What remains is evidence, not another validator: create a receipt only for skill-specific domains whose current-viewer inventory, target set, availability, resource/envelope and complete candidate siblings are actually proven; keep every other domain explicitly excluded. Bind its digest and exact Stage D/provider identity in the required independent immutable #489 acceptance. An all-excluded cell, Tier-1 diagnostic, reference class kit or synthetic fixture cannot satisfy this gate.
+
+## Current-client action-endpoint evidence boundary
+
+The accepted [manual DevTools receipt](current-client/manual-devtools-2026-12-08.json) reports only a boolean `battle_page.actionEndpoint=true` inline-script signal. It does not retain the inline-script body or source excerpts, an action request or response body, CSRF values, authorization headers, or a raw HAR. Its recorded state response is a successful JSON GET; that does not establish the action-write contract.
+
+The following are present in the maintained implementation, but are **not independently corroborated by that receipt**:
+
+- `runtime/adapters/game_client_state_adapter_research244.js` returns `sourceContract.actionSubmission` with a POST method, form content type, `use_skill` action name, exact request-field list and a JSON acceptance predicate. Its `actionEndpoint` path and `serverLegality` prose are also implementation metadata, not retained current-client source evidence.
+- `runtime/adapters/game_client_action_transport_research245.js` defines an action endpoint, parses a CSRF token from page HTML, constructs the request body and classifies JSON responses. Its module comment describes these as the same endpoint/fields used by the game page. The accepted receipt does not verify that assertion.
+- The R245 request builder, timeout and submission-ledger tests are synthetic contract tests. They prove behavior of this repository's implementation under fixtures, not that the current server accepts that schema or that the fields/response predicate match the current client.
+
+The distinction is important: **the endpoint-presence signal is observed; the exact endpoint URL, method, content type, action name, request fields, CSRF acquisition contract, server permission, response/acceptance schema, idempotency semantics and ambiguous-outcome reconciliation contract remain unverified or unresolved.** An implementation's own request template cannot be used as evidence for itself.
+
+The live write boundary remains closed in the maintained transport: `submit()` first requires the one-way kill switch to allow submission and then requires `PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled`; that lock is currently `false`, and operational status reports `actionSubmissionAllowed: false`. The installed development-shadow path and its tests remain same-origin state-GET-only. No action POST is enabled or authorized by the endpoint signal or by this map.
+
+**Next permitted correction:** when updating R244's descriptive `sourceContract` fields or R245's page-contract claims, preserve the unknowns explicitly and regenerate any registered source manifests/bundles through `npm run build:refresh`. Do not hand-edit generated identities or infer a positive POST contract from the implementation. Any stronger POST claim requires a new, owner-approved positive source receipt or other separately accepted evidence; the current GET-only receipt does not provide it.
 
 ## Explicit non-inferences
 
