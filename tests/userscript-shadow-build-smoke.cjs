@@ -699,6 +699,42 @@ async function main() {
   assert.ok(fiveVFiveZeroMeterJudgmentBash.engineActorClasses.includes('Paladin'));
   assert.equal(fiveVFiveZeroMeterJudgmentBash.engineModes.includes('team'), true);
 
+  // Power Slash/Oath is an independently evidenced R182 5v5 sibling even
+  // at zero meter. Adding the out-of-scope Judgment Bash must make the whole
+  // current-viewer set incomplete rather than allow the valid sibling alone.
+  const fiveVFiveZeroMeterJudgmentBashWithValidSibling = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    teamMode: true,
+    viewerClass: 'Paladin',
+    advancedResourceName: 'Oath',
+    currentResource: 0,
+    skillRows: [{
+      id: 'live-power-slash',
+      name: 'Power Slash',
+      target: 'enemy',
+      cost: 9,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }, {
+      id: 'live-judgment-bash',
+      name: 'Judgment Bash',
+      target: 'enemy',
+      cost: 5,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }],
+    expectedStatus: 'candidate_family_blocked',
+    expectedErrorCode: 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+  });
+  assert.ok(fiveVFiveZeroMeterJudgmentBashWithValidSibling.engineActorClasses.includes('Paladin'));
+  assert.equal(fiveVFiveZeroMeterJudgmentBashWithValidSibling.engineModes.includes('team'), true);
+  assert.equal(fiveVFiveZeroMeterJudgmentBashWithValidSibling.fetchCalls.length, 1,
+    'the valid sibling cannot cause a second state read or hide the unresolved Judgment Bash family');
+
   // A valid Power Slash sibling must not hide an unresolved Heal family.
   // R189 does not supply Heal's required same-decision pre-Poison multiplier;
   // the browser path must reject the whole incomplete set rather than select
