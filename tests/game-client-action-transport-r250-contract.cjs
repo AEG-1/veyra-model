@@ -467,6 +467,63 @@ async function main() {
     return true;
   };
 
+  // Reject inherited accessors without evaluating them. Keep the canary on
+  // the shared identity fields: each boundary must return its fixed error,
+  // and the prototype getter must remain completely uncalled.
+  for (const [field, expectedCode, expectedValueType] of [
+    ['id', 'GAME_CLIENT_SKILL_ID_INVALID', 'inherited_or_absent'],
+    ['name', 'GAME_CLIENT_SKILL_NAME_INVALID', 'inherited_or_absent'],
+    ['target', 'GAME_CLIENT_SKILL_TARGET_INVALID', 'inherited']
+  ]) {
+    let getterCalls = 0;
+    const inheritedPrototype = Object.create(Object.prototype);
+    Object.defineProperty(inheritedPrototype, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        throw new Error(`${field} inherited getter must not execute`);
+      }
+    });
+
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    delete malformedDescriptor[field];
+    Object.setPrototypeOf(malformedDescriptor, inheritedPrototype);
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    const assertFixedInheritedError = error => {
+      hasSanitizedDescriptorError(error, expectedCode, field);
+      assert.equal(error.present, false);
+      assert.equal(error.valueType, expectedValueType);
+      return true;
+    };
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    }), assertFixedInheritedError,
+    `${field}: inherited getter must not run during native Engine-input rejection`);
+    assert.equal(getterCalls, 0,
+      `${field}: native Engine-input rejection must not evaluate inherited getters`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), assertFixedInheritedError,
+    `${field}: inherited getter must not run during runtime inventory rejection`);
+    assert.equal(getterCalls, 0,
+      `${field}: runtime inventory rejection must not evaluate inherited getters`);
+  }
+
   // The accepted current-viewer source shape records skill names and
   // populated targets as strings. Do not let String(array/object) coercion
   // silently bind malformed descriptors to real names or canonical targets.
