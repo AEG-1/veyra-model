@@ -430,10 +430,11 @@ async function runScenario({
   const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
   assert.ok(hostApiStart > 0 && wrappersStart > 0,
     'the generated userscript keeps the decision kernel separate from its host wrapper');
-  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
-  const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
-  assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
-  if (seedSyntheticProfile) {
+  const installSyntheticProfileAdapter = () => {
+    const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+    assert.ok(canonicalEngineApi, 'the canonical browser decision kernel is loaded');
+    if (!seedSyntheticProfile) return canonicalEngineApi;
+
     const syntheticEngineApi = Object.create(canonicalEngineApi);
     Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
       value: options => {
@@ -476,7 +477,11 @@ async function runScenario({
     Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
       value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
     });
-  }
+    return syntheticEngineApi;
+  };
+
+  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+  const initialEngineApi = installSyntheticProfileAdapter();
 
   // Execute only the generated host wrapper and userscript entry. Only the
   // positive fixture receives a test-only profile override; profileless runs
@@ -969,8 +974,16 @@ async function runScenario({
     const fetchCountBeforeReinstall = fetchCalls.length;
     const promptCountBeforeReinstall = prompts.length;
 
-    // Reinject the exact same built artifact into the same page/VM after the
-    // first controller has stopped, destroyed its panel and released its key.
+    // Re-evaluate the complete generated artifact, not just its host wrapper,
+    // then restore the controlled synthetic adapter over the fresh kernel.
+    vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+    const reloadedCanonicalEngine = context.VEYRA_DECISION_KERNEL_R508;
+    assert.ok(reloadedCanonicalEngine, 'full artifact reload restores the decision kernel');
+    assert.notEqual(reloadedCanonicalEngine, initialEngineApi,
+      'the decision kernel is freshly evaluated rather than retained from the first installation');
+    const reinstalledEngineApi = installSyntheticProfileAdapter();
+    assert.notEqual(reinstalledEngineApi, initialEngineApi,
+      'the positive fixture adapter is recreated around the reloaded decision kernel');
     vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
     const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
     assert.ok(reinstalled, 'reinstall creates a fresh installed controller');
