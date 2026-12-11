@@ -19,7 +19,21 @@ function section(source, startMarker, endMarker, label) {
 }
 function count(source, needle) { return source.split(needle).length - 1; }
 function hasTrainerOptions(modelCore, optionNames) {
-  return optionNames.every(field => modelCore.includes(field + ':'));
+  return optionNames.every(field => {
+    if (modelCore.includes(field + ':')) return true;
+    // JavaScript object shorthand is an explicit field/value mapping too.
+    // Limit shorthand recognition to the trainerOptions object so a bare
+    // identifier elsewhere in the model core cannot satisfy this audit.
+    const marker = 'trainerOptions:';
+    const start = modelCore.indexOf(marker);
+    if (start < 0) return false;
+    const open = modelCore.indexOf('{', start + marker.length);
+    const close = open < 0 ? -1 : modelCore.indexOf('}', open + 1);
+    if (open < 0 || close < 0) return false;
+    return modelCore.slice(open + 1, close)
+      .split(',')
+      .some(entry => entry.trim() === field);
+  });
 }
 function sourceMarkersAppearInOrder(source, markers) {
   let lastIndex = -1;
