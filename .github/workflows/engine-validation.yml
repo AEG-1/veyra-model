@@ -140,44 +140,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Temporary R443 refresh using maintained generator
-        if: ${{ github.event.pull_request.number == 590 }}
-        run: npm run build:refresh
-      - name: Temporary commit of generator-produced tracked outputs
-        if: ${{ github.event.pull_request.number == 590 }}
-        shell: bash
-        env:
-          R443_BRANCH: ${{ github.head_ref }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
-          if git diff --cached --quiet; then
-            echo "Maintained refresh produced no tracked-file changes."
-          else
-            git commit -m "build: refresh R443 source registry and generated checksums"
-            git push origin "HEAD:$R443_BRANCH"
-          fi
       - name: Verify source integrity, deterministic builds, generated checksums and syntax
         run: npm run build:verify
-      - name: Temporary export of generated R443 registry/checksums
-        if: ${{ github.event.pull_request.number == 590 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tar -czf "$RUNNER_TEMP/r443-generated-build-files.tgz" \
-            build/module-registry.json \
-            SHA256SUMS_SOURCE.txt \
-            build/SHA256SUMS_DIST.txt
-          sha256sum "$RUNNER_TEMP/r443-generated-build-files.tgz"
-      - uses: actions/upload-artifact@v4
-        if: ${{ github.event.pull_request.number == 590 }}
-        with:
-          name: veyra-r443-generated-build-files
-          path: ${{ runner.temp }}/r443-generated-build-files.tgz
-          if-no-files-found: error
-          retention-days: 3
       - name: Run module smoke and equivalence tests
         run: npm run test:smoke
       - name: Confirm release build remains fail-closed
