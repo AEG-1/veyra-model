@@ -359,7 +359,7 @@ async function runScenario({
         url: String(url),
         json: async () => vm.runInContext('JSON.parse(__veyraStateFixtureJson)', context)
       };
-      if (asyncLifecycle === 'stop_restart_get') {
+      if (asyncLifecycle === 'stop_restart_get' || asyncLifecycle === 'navigate_during_get') {
         return new Promise(resolve => pendingFetchResolutions.push(() => resolve(response)));
       }
       if (asyncLifecycle === 'retry_backoff' && rejectedStateReads < stateReadFailures) {
@@ -445,7 +445,7 @@ async function runScenario({
             critMultiplier: 1.5
           }))
         };
-        if (asyncLifecycle === 'stop_restart_engine_input') {
+        if (asyncLifecycle === 'stop_restart_engine_input' || asyncLifecycle === 'navigate_during_engine_input') {
           return new Promise(resolve => pendingEngineInputResolutions.push(() => resolve(builtInput)));
         }
         return builtInput;
@@ -597,16 +597,62 @@ async function runScenario({
         'successful recovery removes the reconnect delay while normal polling continues');
       assert.equal(fetchCalls.length, 3,
         'two failed GETs and one successful recovery GET are the only state reads');
+    } else if (asyncLifecycle === 'navigate_during_get') {
+      await waitFor(() => pendingFetchResolutions.length === 1,
+        'the installed userscript must have an in-flight state GET before page navigation');
+      assert.equal(fetchCalls.length, 1);
+      location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
+      pendingFetchResolutions[0]();
+      await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the old state GET must be rejected when its pinned page changes');
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'navigation stops the installed shadow session while the old GET is in flight');
+      assert.equal(installed.getStatus().lastResult, null,
+        'a GET resolved after match navigation cannot publish a shadow decision');
+      assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the installed host reports only its fixed page-context diagnostic after navigation');
+      assert.equal(engineInputBuildCalls.length, 0,
+        'a state response from the prior page is discarded before the R244 input builder');
+      assert.equal(fetchCalls.length, 1,
+        'navigation prevents another poll or a state read against the new match');
+    } else if (asyncLifecycle === 'navigate_during_engine_input') {
+      await waitFor(() => pendingEngineInputResolutions.length === 1,
+        'the installed userscript must have an in-flight Engine-input continuation before page navigation');
+      assert.equal(fetchCalls.length, 1,
+        'the deferred Engine-input continuation follows one same-origin state GET');
+      assert.equal(engineInputBuildCalls.length, 1,
+        'the current generation entered the synthetic R244 bridge before navigation');
+      location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
+      pendingEngineInputResolutions[0]();
+      await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the old Engine-input continuation must be rejected when its pinned page changes');
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'navigation stops the installed shadow session while the old Engine-input promise is pending');
+      assert.equal(installed.getStatus().lastResult, null,
+        'an Engine-input result resolved after match navigation cannot produce a decision');
+      assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the installed host reports the fixed page-context diagnostic after async builder navigation');
+      assert.equal(fetchCalls.length, 1,
+        'navigation does not start another state read or schedule another poll');
     } else {
       assert.fail(`unknown async lifecycle scenario: ${asyncLifecycle}`);
     }
 
-    await waitFor(() => Boolean(installed.getStatus().lastResult || installed.getStatus().lastError),
-      'the current generation must finish after its own deferred continuation resolves');
-    assert.equal(installed.getStatus().lastError, null,
-      'the current generation completes without a stale-continuation error');
-    assert.equal(installed.getStatus().lastResult?.status, 'shadow_only',
-      'only the replacement generation produces the expected shadow decision');
+    if (asyncLifecycle === 'navigate_during_get' || asyncLifecycle === 'navigate_during_engine_input') {
+      await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the installed host must publish its fixed navigation diagnostic');
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'the navigated pinned session remains stopped');
+      assert.equal(installed.getStatus().lastResult, null,
+        'no candidate or result is published from a different page context');
+    } else {
+      await waitFor(() => Boolean(installed.getStatus().lastResult || installed.getStatus().lastError),
+        'the current generation must finish after its own deferred continuation resolves');
+      assert.equal(installed.getStatus().lastError, null,
+        'the current generation completes without a stale-continuation error');
+      assert.equal(installed.getStatus().lastResult?.status, 'shadow_only',
+        'only the replacement generation produces the expected shadow decision');
+    }
   }
   assert.equal(prompts.length, 0, 'native browser prompts are never used for identity pinning');
   assert.equal(accountInput.value, '', 'successful Start clears the account ID from the UI');
@@ -618,7 +664,8 @@ async function runScenario({
     observedStatus = installed.getStatus();
   }
   const expectedStateReadCount = asyncLifecycle === 'retry_backoff'
-    ? stateReadFailures + 1 : asyncLifecycle ? 2 : 1;
+    ? stateReadFailures + 1
+    : asyncLifecycle === 'stop_restart_get' || asyncLifecycle === 'stop_restart_engine_input' ? 2 : 1;
   assert.equal(fetchCalls.length, expectedStateReadCount,
     asyncLifecycle === 'retry_backoff'
       ? 'the installed reconnect scenario performs the declared failures plus one successful recovery read'
@@ -645,6 +692,15 @@ async function runScenario({
       assert.equal(JSON.stringify(observedStatus).includes(String(identity)), false,
         'the surfaced actor-mapping status never discloses raw identity values');
     }
+  } else if (expectedStatus === 'page_context_changed') {
+    assert.equal(observedStatus.lastResult, null,
+      'a changed pinned page cannot produce a decision');
+    assert.equal(observedStatus.lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+      'navigation produces the fixed page-context diagnostic');
+    assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
+      'navigation diagnostics disclose no page URL, match or account values');
+    assert.equal(installed.getStatus().shadowRunning, false);
+    assert.equal(installed.getStatus().requestSent, false);
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(observedStatus.lastResult, null,
       'an incomplete supported-scope set never produces a decision');
@@ -702,6 +758,13 @@ async function runScenario({
       'actor-mapping diagnostics expose no user IDs, roster data or raw error detail');
     assert.equal(installed.getStatus().requestSent, false,
       'an unbound current-turn actor stops before any action request');
+  } else if (expectedStatus === 'page_context_changed') {
+    assert.equal(installed.getStatus().lastResult, null,
+      'a page navigation during asynchronous work cannot publish a candidate');
+    assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code']);
+    assert.equal(installed.getStatus().shadowRunning, false);
+    assert.equal(installed.getStatus().requestSent, false);
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(installed.getStatus().lastResult, null,
       'an unresolved skill family suppresses the entire incomplete current-viewer decision');
@@ -780,6 +843,20 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
     asyncLifecycle: 'stop_restart_engine_input'
+  });
+
+  // Page context is pinned at explicit start. Navigation during either an
+  // unresolved state GET or async R244 builder must stop the installed session
+  // before a decision can be published for a different match.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'page_context_changed',
+    asyncLifecycle: 'navigate_during_get'
+  });
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'page_context_changed',
+    asyncLifecycle: 'navigate_during_engine_input'
   });
 
   // Exercise reconnect backoff through the installed artifact, not just the
