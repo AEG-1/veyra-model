@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { TextEncoder } = require('node:util');
 const { URL, URLSearchParams } = require('node:url');
+global.__require = id => require('../' + id);
 const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
 const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
