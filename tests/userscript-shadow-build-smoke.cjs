@@ -810,6 +810,8 @@ async function runScenario({
   const requestCountBeforeStop = fetchCalls.length;
   stopButton.click();
   assert.equal(installed.getStatus().shadowRunning, false, 'the panel Stop button ends the active shadow session');
+  assert.equal(installed.getStatus().killSwitchEngaged, true,
+    'the installed userscript panel Stop engages and exposes the R245 transport kill switch');
   assert.equal(stopButton.disabled, false, 'Stop remains available after the session stops');
   assert.equal(fetchCalls.length, requestCountBeforeStop, 'Stop does not initiate another state request');
 
