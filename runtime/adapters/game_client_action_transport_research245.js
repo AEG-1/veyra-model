@@ -706,7 +706,11 @@ function createGameClientActionTransportResearch245({
   const submissionLedger = ProductionControlsR459.createSubmissionLedgerR459();
   const killSwitch = ProductionControlsR459.createKillSwitchR459();
 
-  async function readBattleState(matchId, sinceLogId = 0) {
+  async function readBattleState(matchId, sinceLogId = 0, options = {}) {
+    if (options != null && (typeof options !== 'object' || Array.isArray(options))) {
+      fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID', 'readBattleState options must be an object');
+    }
+    const callerSignal = options?.signal ?? null;
     return runWithRequestDeadlineResearch245('battle_state_get', async signal => {
       const response = await fetchImpl(api.state + '?match_id=' + encodeURIComponent(matchId)
         + '&since_log_id=' + encodeURIComponent(sinceLogId) + '&fresh=1', {
@@ -715,6 +719,7 @@ function createGameClientActionTransportResearch245({
         signal
       });
       throwIfRequestDeadlineExpiredResearch245(signal);
+      throwIfRequestAbortedResearch245(signal);
       if (!response || !response.ok) {
         fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
           matchId: String(matchId), sinceLogId, status: response ? response.status : null
@@ -724,9 +729,12 @@ function createGameClientActionTransportResearch245({
       try {
         data = await response.json();
         throwIfRequestDeadlineExpiredResearch245(signal);
+        throwIfRequestAbortedResearch245(signal);
       } catch (cause) {
         const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
         if (timeoutError) throw timeoutError;
+        const abortError = requestAbortErrorForSignalResearch245(signal);
+        if (abortError) throw abortError;
         fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
           matchId: String(matchId), sinceLogId, cause: cause?.message || String(cause)
         });
@@ -738,7 +746,7 @@ function createGameClientActionTransportResearch245({
       }
       resolveGameClientResponseMatchIdentityResearch250(data, matchId);
       return data;
-    }, requestDeadlineOptions);
+    }, { ...requestDeadlineOptions, callerSignal });
   }
 
   async function readCsrf(matchId) {
@@ -1382,7 +1390,8 @@ function createGameClientAutoPlayerResearch245({
   onResult = () => {},
   onError = () => {},
   setTimeoutImpl = globalThis.setTimeout,
-  clearTimeoutImpl = globalThis.clearTimeout
+  clearTimeoutImpl = globalThis.clearTimeout,
+  AbortControllerImpl = globalThis.AbortController
 } = {}) {
   const resolvedMatchId = finiteInteger(matchId, 'MATCH_ID', 1);
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
@@ -1397,12 +1406,16 @@ function createGameClientAutoPlayerResearch245({
   if (typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function') {
     throw new TypeError('timeout functions must be supplied');
   }
+  if (typeof AbortControllerImpl !== 'function') {
+    throw new TypeError('AbortControllerImpl must be a function');
+  }
   let running = false;
   let inFlight = false;
   let timer = null;
   // A generation invalidates every continuation from a stopped run. It also
   // prevents a quick stop/start from reviving the old in-flight tick.
   let lifecycleGeneration = 0;
+  let lifecycleAbortController = null;
   let lastLogId = finiteInteger(initialSinceLogId, 'initialSinceLogId', 0);
   let blockedTurnNo = null;
   let lastResult = null;
@@ -1411,11 +1424,15 @@ function createGameClientAutoPlayerResearch245({
   async function tick(expectedGeneration = lifecycleGeneration) {
     if (!running || inFlight || expectedGeneration !== lifecycleGeneration) return;
     const isActive = () => running && expectedGeneration === lifecycleGeneration;
+    const requestController = lifecycleAbortController;
+    if (!requestController || !requestController.signal) return;
     inFlight = true;
     let observedTurnNo = null;
     try {
       const requestedSinceLogId = lastLogId;
-      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId);
+      const payload = await transport.readBattleState(resolvedMatchId, requestedSinceLogId, {
+        signal: requestController.signal
+      });
       // Stop may occur while the state GET/body is pending. Its eventual
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
@@ -1522,6 +1539,16 @@ function createGameClientAutoPlayerResearch245({
   return {
     start() {
       if (running) return false;
+      const controller = new AbortControllerImpl();
+      if (!controller || !controller.signal
+          || (typeof controller.signal !== 'object' && typeof controller.signal !== 'function')
+          || typeof controller.signal.aborted !== 'boolean'
+          || typeof controller.signal.addEventListener !== 'function'
+          || typeof controller.signal.removeEventListener !== 'function'
+          || typeof controller.abort !== 'function') {
+        throw new TypeError('AbortControllerImpl must expose an AbortSignal-compatible controller');
+      }
+      lifecycleAbortController = controller;
       running = true;
       lifecycleGeneration += 1;
       if (!inFlight) void tick(lifecycleGeneration);
@@ -1533,6 +1560,14 @@ function createGameClientAutoPlayerResearch245({
       if (!running && timer == null) return false;
       running = false;
       lifecycleGeneration += 1;
+      const controller = lifecycleAbortController;
+      lifecycleAbortController = null;
+      if (controller && controller.signal.aborted !== true) {
+        const stopReason = new Error('AutoPlayer stopped the current state-read generation');
+        stopReason.code = 'GAME_CLIENT_ACTION_POLL_STOPPED';
+        stopReason.requestSent = false;
+        try { controller.abort(stopReason); } catch (_) { /* generation invalidation remains authoritative */ }
+      }
       if (timer != null) clearTimeoutImpl(timer);
       timer = null;
       return true;
