@@ -28,7 +28,7 @@ const sourceContext = Object.freeze({
     'src/core/effects.js::applyAegisInterventionRedirect',
     'src/actions/aegis_recipient_sets_shared_r448.js::listAegisRecipientSets'
   ],
-  syntheticRoot: 'R501 decisionRootReceiptFactory / R511 scheduler-bound decision-root receipt',
+  syntheticRoot: 'R501 rootClusterReceiptFactory / R512 synthetic root cluster / R511 scheduler-bound decision-root receipts',
   candidateReceipt: 'R501 legal sibling for Aegis Intervention targeting enemy-1 and ally-2',
   comparison: 'two action choices, same R501 initial 5v5 root per alternative; Engine resolves both outgoing actions and the common incoming hit',
   existingCoverage: 'tests/independent-sibling-audit-aegis-intervention-r524.cjs covers candidate denominators and fail-closed ledgers, not lifecycle transitions or outcome/ranking sensitivity',
@@ -41,7 +41,7 @@ const SEED = 63901;
 const r501 = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const manifestFactory = r501.actorLoadoutManifestFactory;
 
-function makeRawRoster() {
+function makeRawRoster(variation = 0) {
   const rows = [];
   for (let index = 1; index <= 5; index += 1) {
     const id = 'ally-' + index;
@@ -49,9 +49,9 @@ function makeRawRoster() {
       id,
       side: 'ally',
       class: 'Paladin',
-      position: index,
+      position: index + variation,
       alive: true,
-      hp: id === RECIPIENT ? 40 : 100,
+      hp: id === RECIPIENT ? 40 : 100 - variation,
       maxHP: 100,
       shield: 0,
       tokens: 100,
@@ -78,12 +78,12 @@ function makeRawRoster() {
       id,
       side: 'enemy',
       class: 'Paladin',
-      position: index,
+      position: index + variation,
       alive: true,
       // Enemy one is deliberately low-HP so the two attack choices have the
       // same capped initial damage; enemy two receives the same continuation
       // action in each branch, isolating the protection lifecycle difference.
-      hp: id === ENEMY_ONE ? 20 : id === ENEMY_TWO ? 40 : 100,
+      hp: id === ENEMY_ONE ? 20 : id === ENEMY_TWO ? 40 : 100 - variation,
       maxHP: 100,
       shield: 0,
       tokens: 100,
@@ -107,32 +107,51 @@ function makeRawRoster() {
   return rows;
 }
 
-const rawRoster = makeRawRoster();
-const loadoutManifests = rawRoster.map(unit => manifestFactory({
-  actorId: unit.id,
-  className: unit.class,
-  side: unit.side,
-  mode: '5v5',
-  scenarioId: SCENARIO_ID,
-  initialStateCluster: INITIAL_CLUSTER,
-  seed: SEED,
-  skillNames: unit.id === PROTECTOR ? [AEGIS] : ['Judgment Bash'],
-  assumption: 'Tier 1 synthetic R639 Aegis lifecycle fixture; actor loadouts are synthetic manifests and are not authenticated game inventory'
-}));
+function makeRootSpec(seed, variation) {
+  const roster = makeRawRoster(variation);
+  const offlineActorLoadoutManifests = roster.map(unit => manifestFactory({
+    actorId: unit.id,
+    className: unit.class,
+    side: unit.side,
+    mode: '5v5',
+    scenarioId: SCENARIO_ID,
+    initialStateCluster: INITIAL_CLUSTER,
+    seed,
+    skillNames: unit.id === PROTECTOR ? [AEGIS] : ['Judgment Bash'],
+    assumption: 'Tier 1 synthetic R639 Aegis lifecycle fixture; actor loadouts are synthetic manifests and are not authenticated game inventory'
+  }));
+  return {
+    seed,
+    actorId: PROTECTOR,
+    phase: 'action_decision',
+    roster,
+    sideOrder: ['ally', 'enemy'],
+    initialCycleEligibleActorIds: roster.filter(unit => unit.alive === true).map(unit => unit.id),
+    offlineActorLoadoutManifests
+  };
+}
 
-const rootReceipt = r501.decisionRootReceiptFactory({
-  roster: rawRoster,
-  mode: '5v5',
-  sideOrder: ['ally', 'enemy'],
-  actorId: PROTECTOR,
-  phase: 'action_decision',
+const rootSpecs = [
+  makeRootSpec(SEED, 0),
+  makeRootSpec(SEED + 1, 1)
+];
+const rootCluster = r501.rootClusterReceiptFactory({
   scenarioId: SCENARIO_ID,
   initialStateCluster: INITIAL_CLUSTER,
-  seed: SEED,
-  offlineActorLoadoutManifests: loadoutManifests,
-  initialCycleEligibleActorIds: rawRoster.filter(unit => unit.alive === true).map(unit => unit.id)
+  mode: '5v5',
+  rootSpecs
 });
+const rawRoster = rootSpecs[0].roster;
+const rootReceipt = rootCluster.roots[0].receipt;
 
+assert.equal(rootCluster.schema, 'veyra.r512.offline_synthetic_root_cluster_receipt.v1');
+assert.equal(rootCluster.summary.rootCount, 2);
+assert.equal(rootCluster.summary.distinctSeedCount, 2);
+assert.equal(rootCluster.summary.distinctDecisionStateCount, 2);
+assert.equal(rootCluster.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+assert.equal(rootCluster.qualificationEligible, false);
+assert.equal(rootCluster.rootAdmissionEnabled, false);
+assert.equal(rootCluster.tier0Eligible, false);
 assert.equal(rootReceipt.schema, 'veyra.r511.offline_scheduler_bound_decision_root_receipt.v1');
 assert.equal(rootReceipt.evidenceTier, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
 assert.equal(rootReceipt.qualificationEligible, false);
@@ -163,11 +182,14 @@ assert.deepEqual(aegisAction.resourceTransition, {
 const initialRoot = Object.freeze({
   rawRoster: structuredClone(rawRoster),
   receipt: rootReceipt,
+  rootClusterReceipt: rootCluster,
   units: rawRoster.map(unit => api.effects.makeCombatant(structuredClone(unit)))
 });
 const initialRootSnapshot = structuredClone({
   rawRoster: initialRoot.rawRoster,
   receiptSha256: rootReceipt.receiptSha256,
+  clusterReceiptSha256: rootCluster.clusterReceiptSha256,
+  rootCount: rootCluster.summary.rootCount,
   fullRosterStateSha256: rootReceipt.fullRosterStateSha256
 });
 const initialRootSerialized = JSON.stringify(initialRootSnapshot);
@@ -190,6 +212,8 @@ const unknownBaseline = Object.freeze({
     schema: rootReceipt.schema,
     evidenceTier: rootReceipt.evidenceTier,
     receiptSha256: rootReceipt.receiptSha256,
+    clusterReceiptSha256: rootCluster.clusterReceiptSha256,
+    rootCount: rootCluster.summary.rootCount,
     fullRosterStateSha256: rootReceipt.fullRosterStateSha256,
     rootIdentity: structuredClone(rootReceipt.rootIdentity)
   })
@@ -632,18 +656,27 @@ for (const world of [...clockWorlds, ...durationWorlds, ...foreignWorlds]) {
   assert.equal(world.liveEligible, undefined);
   assert.equal(world.trainingEligible, undefined);
   assert.equal(world.rootReceiptSha256, rootReceipt.receiptSha256);
+  assert.equal(world.rootClusterReceiptSha256, rootCluster.clusterReceiptSha256);
 }
 
 const report = {
   schema: 'veyra.aegis_intervention.lifecycle_hypothesis_sensitivity.v2',
   scenarioId: SCENARIO_ID,
   baseline: unknownBaseline,
+  r501RootClusterReceipt: {
+    schema: rootCluster.schema,
+    evidenceTier: rootCluster.evidenceTier,
+    qualificationEligible: rootCluster.qualificationEligible,
+    summary: rootCluster.summary,
+    clusterReceiptSha256: rootCluster.clusterReceiptSha256
+  },
   r501RootReceipt: {
     schema: rootReceipt.schema,
     evidenceTier: rootReceipt.evidenceTier,
     qualificationEligible: rootReceipt.qualificationEligible,
     rootIdentity: rootReceipt.rootIdentity,
     receiptSha256: rootReceipt.receiptSha256,
+    clusterReceiptSha256: rootCluster.clusterReceiptSha256,
     fullRosterStateSha256: rootReceipt.fullRosterStateSha256,
     legalAegisCandidates: aegisActions.length,
     selectedCandidate: {
