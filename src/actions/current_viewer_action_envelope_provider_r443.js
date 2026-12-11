@@ -23,6 +23,26 @@ const BREACH_EVIDENCE = Object.freeze({
 const { unresolved, hasTokenGainRule, isExactFiveVFive, exactNumericTokenLedgerSourceIssues } =
   __require("src/actions/current_viewer_action_envelope_shared_r445.js");
 
+// Sanctified Breach is unsafe to refresh or stack while any living party
+// member has an active or unknown prior grant. Require the complete typed
+// empty ledger on every recipient; do not let Number(undefined), truthiness,
+// inherited values or getters turn an unobserved state into an empty one.
+function hasOwnTypedDataValue(unit, field, expectedType, expectedValue) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return false;
+  const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  return !!descriptor
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    && typeof descriptor.value === expectedType
+    && Object.is(descriptor.value, expectedValue);
+}
+
+function hasExplicitEmptyPartyArmorPenState(unit) {
+  return hasOwnTypedDataValue(unit, 'partyArmorPenTurns', 'number', 0)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenBuff', 'number', 0)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenApplierId', 'object', null)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenSkipNextOwnerEnd', 'boolean', false);
+}
+
 function createCurrentViewerActionEnvelopeProviderR443() {
   const prior = R442.createCurrentViewerActionEnvelopeProviderR442();
   return function currentViewerActionEnvelopeProviderR443(args = {}) {
@@ -67,9 +87,7 @@ function createCurrentViewerActionEnvelopeProviderR443() {
         || targetSpec.targetIds.length !== 0 || targetSpec.targetCount !== recipients.length) {
       inputs.push('partyRecipientTargetBinding');
     }
-    if (recipients.some(unit => Number(unit.partyArmorPenTurns) > 0
-        || Number(unit.partyArmorPenBuff) > 0 || unit.partyArmorPenApplierId != null
-        || unit.partyArmorPenSkipNextOwnerEnd === true)) {
+    if (recipients.some(unit => !hasExplicitEmptyPartyArmorPenState(unit))) {
       inputs.push('partyArmorPenRefreshOrStackingState');
     }
 
