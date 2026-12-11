@@ -25,7 +25,9 @@ assert.ok(agentInstructions.includes('Generate registries, checksums and bundles
 assert.ok(agentInstructions.includes('Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale'));
 assert.ok(agentInstructions.includes('Run each alternative in a separate **offline cloned world**'));
 assert.ok(agentInstructions.includes('one next action'));
-assert.ok(agentInstructions.includes('Production remains disabled pending the complete Plan acceptance and explicit owner authorization'));
+assert.ok(agentInstructions.includes('## Live action and release boundary'));
+assert.ok(operatingPlan.includes('Fail closed only at the live authorization, legal-action, network-write, security and release boundaries.'));
+assert.ok(operatingPlan.includes('Owner explicitly authorizes production activation'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
 assert.ok(operatingPlan.includes('[Issue #492]'));
