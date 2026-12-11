@@ -12,6 +12,8 @@ const R385 = require('../src/actions/native_availability_evidence_adapter_r385.j
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
 const CurrentViewerR553 = require('../src/actions/current_viewer_native_legal_action_provider_r553.js');
+const R489ReviveRecipientStateAdapter = require('../scripts/plan07_r489_revive_recipient_state_adapter.js');
+const { sha256Hex } = require('../src/core/sha256.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -4053,7 +4055,7 @@ async function main() {
   // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
   // R553 validates the full candidate; R245 only builds a request object below.
   // No transport is created and no POST is sent.
-  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2]) {
+  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null) {
     const deadTargetSlotSet = new Set(deadTargetSlots);
     const payload = battlePayload();
     const allies = {};
@@ -4114,6 +4116,7 @@ async function main() {
       ally: { players_by_num: allies },
       enemy: { players_by_num: enemies }
     };
+    if (typeof mutatePayload === 'function') mutatePayload(payload);
 
     const state = R244.normalizeGameClientBattleState(payload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
@@ -4209,6 +4212,89 @@ async function main() {
   assert.equal(currentGetReviveDisposition.status, 'legal_candidates');
   assert.equal(currentGetReviveDisposition.legalActionCount, 1);
 
+  // The new diagnostic projection carries every same-side recipient (living
+  // and defeated), including exact source types, without exporting raw roster,
+  // account or match identifiers. It remains distinct from target eligibility.
+  const reviveProjection = currentGetReviveAction.legalityEvidence.reviveRecipientStateProjection;
+  assert.equal(reviveProjection.schema, R489ReviveRecipientStateAdapter.PROJECTION_SCHEMA);
+  assert.equal(reviveProjection.completeness, 'complete');
+  assert.equal(reviveProjection.targetCount, 5,
+    'the projection covers the full non-vacant ally roster, not only dead Revive targets');
+  assert.equal(reviveProjection.recipients.length, 5);
+  assert.ok(reviveProjection.recipients.every(row => row.targetSide === 'ally'
+    && row.sameSideAsActor === true
+    && row.hpSourceState === 'number_zero' || row.hpSourceState === 'number_positive'),
+  'recipient rows retain typed HP state and same-side membership');
+  assert.equal(reviveProjection.recipients.filter(row =>
+    row.hpSourceState === 'number_zero' && row.aliveSourceState === 'boolean_false').length, 1,
+  'the defeated Revive target remains distinguishable from living same-side recipients');
+  assert.equal(reviveProjection.recipients.filter(row => row.shieldSourceState === 'number_zero').length, 5);
+  const serializedReviveProjection = JSON.stringify(reviveProjection);
+  for (const rawValue of ['u-1', '7001', 'ally:1', 'ally:2', 'game-client:']) {
+    assert.equal(serializedReviveProjection.includes(rawValue), false,
+      'the typed recipient projection must not expose raw ' + rawValue);
+  }
+
+  const expectedReviveSkillDescriptorSha256 = sha256Hex(skillBook().skills.Revive);
+  assert.equal(reviveProjection.descriptorBindingSha256, expectedReviveSkillDescriptorSha256,
+    'the projection uses the exact canonical class-skill descriptor identity that R489 validates');
+  const reviveRecipientCoverage = R489ReviveRecipientStateAdapter.buildR489ReviveRecipientStateCoverage(
+    reviveProjection, { expectedSkillDescriptorSha256: expectedReviveSkillDescriptorSha256 }
+  );
+  assert.equal(reviveRecipientCoverage.schema, 'veyra.r489.revive_recipient_state_coverage.v2');
+  assert.equal(reviveRecipientCoverage.completeness, 'complete');
+  assert.equal(reviveRecipientCoverage.targetCount, 5);
+  assert.equal(reviveRecipientCoverage.actorSideSourcePath, 'turn.side');
+  assert.deepEqual(
+    reviveRecipientCoverage.targets.map(row => row.targetSideSourcePath),
+    Array(5).fill('teams.ally.players_by_num')
+  );
+  assert.ok(reviveRecipientCoverage.targets.every(row =>
+    row.descriptorBindingSha256 === expectedReviveSkillDescriptorSha256
+      && row.responseIdentitySha256 === reviveProjection.responseIdentitySha256
+      && row.turnIdentitySha256 === reviveProjection.turnIdentitySha256
+      && row.actorIdentitySha256 === reviveProjection.actorIdentitySha256
+      && row.recipientBindingSha256 === reviveRecipientCoverage.recipientSetSha256
+  ), 'R489 v2 rows must bind to one same-response descriptor, actor, turn and complete recipient set');
+  const reviveRecipientSetRows = reviveRecipientCoverage.targets.map(({ recipientBindingSha256, ...row }) => row);
+  assert.equal(sha256Hex(reviveRecipientSetRows), reviveRecipientCoverage.recipientSetSha256,
+    'R489 recipient set digest binds the complete sorted typed rows');
+
+  // Absent, null, numeric zero, boolean false, empty string and malformed
+  // source fields remain distinct. The receipt adapter refuses every
+  // incomplete projection rather than filling neutral defaults.
+  const absentShieldRevive = currentGetReviveCase({}, [2], payload => {
+    delete payload.teams.ally.players_by_num['3'].shield;
+  });
+  const absentShieldProjection = absentShieldRevive.legalActions
+    .find(action => action.skill?.name === 'Revive').legalityEvidence.reviveRecipientStateProjection;
+  assert.equal(absentShieldProjection.completeness, 'incomplete');
+  assert.ok(absentShieldProjection.recipients.some(row => row.shieldSourceState === 'absent'));
+  assert.throws(() => R489ReviveRecipientStateAdapter.buildR489ReviveRecipientStateCoverage(
+    absentShieldProjection, { expectedSkillDescriptorSha256: expectedReviveSkillDescriptorSha256 }
+  ), error => error && error.code === 'R489_REVIVE_RECIPIENT_PROJECTION_INVALID');
+
+  const nullMaximumRevive = currentGetReviveCase({ hp_max: null });
+  const nullMaximumProjection = nullMaximumRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive').reviveRecipientStateProjection;
+  assert.equal(nullMaximumProjection.completeness, 'incomplete');
+  assert.ok(nullMaximumProjection.recipients.some(row => row.maxHpSourceState === 'null'));
+  assert.throws(() => R489ReviveRecipientStateAdapter.buildR489ReviveRecipientStateCoverage(
+    nullMaximumProjection, { expectedSkillDescriptorSha256: expectedReviveSkillDescriptorSha256 }
+  ), error => error && error.code === 'R489_REVIVE_RECIPIENT_PROJECTION_INVALID');
+
+  const emptyShieldRevive = currentGetReviveCase({ shield: '' });
+  const emptyShieldProjection = emptyShieldRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive').reviveRecipientStateProjection;
+  assert.ok(emptyShieldProjection.recipients.some(row => row.shieldSourceState === 'empty_string'));
+  assert.equal(emptyShieldProjection.completeness, 'incomplete');
+
+  const booleanShieldRevive = currentGetReviveCase({ shield: false });
+  const booleanShieldProjection = booleanShieldRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive').reviveRecipientStateProjection;
+  assert.ok(booleanShieldProjection.recipients.some(row => row.shieldSourceState === 'boolean_false'));
+  assert.equal(booleanShieldProjection.completeness, 'incomplete');
+
   // The R423 contract must enumerate every defeated same-side recipient, not
   // merely prove that one selected recipient is valid. Two simultaneous dead
   // allies produce exactly two single-target Revive candidates and the same
@@ -4259,6 +4345,10 @@ async function main() {
   assert.equal(stringMaxReviveDisposition.status, 'unresolved');
   assert.equal(stringMaxReviveDisposition.reasonCode, 'revive_target_state_unknown');
   assert.ok(stringMaxReviveDisposition.unresolvedInputs.includes('sameSideRoster.maxHP'));
+  assert.equal(stringMaxReviveDisposition.reviveRecipientStateProjection.completeness, 'incomplete');
+  assert.ok(stringMaxReviveDisposition.reviveRecipientStateProjection.recipients
+    .some(row => row.maxHpSourceState === 'nonempty_string'),
+  'numeric-string max HP stays distinct from a JSON-number maximum in the R423 projection');
 
   const shieldedRevive = currentGetReviveCase({ shield: 10 });
   const shieldedReviveDisposition = shieldedRevive.legalActions._nativeDecisionMetadata
