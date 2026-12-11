@@ -58,6 +58,258 @@ function validateHiddenStateSet(hiddenStateSet) {
   };
 }
 
+
+const HYPOTHESIS_SCENARIO_SCHEMA = 'veyra.research.mechanics_hypothesis_scenario_set.r267.v1';
+const HYPOTHESIS_EVIDENCE_CLASSES = new Set([
+  'observed_context',
+  'cross_source_inference',
+  'historical_inference',
+  'simulator_assumption'
+]);
+const FORBIDDEN_HYPOTHESIS_PATH_SEGMENTS = new Set([
+  '__proto__', 'prototype', 'constructor', 'id', 'side', 'class', 'slotVacant',
+  'userId', 'accountId', 'matchId', 'turnNo', 'logId'
+]);
+
+function hypothesisSlug(value) {
+  return String(value).trim().replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 80);
+}
+
+function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+      || typeof patch.unitId !== 'string' || !patch.unitId.trim()
+      || !Array.isArray(patch.path) || patch.path.length === 0
+      || patch.path.some(segment => typeof segment !== 'string' || !segment.trim()
+        || FORBIDDEN_HYPOTHESIS_PATH_SEGMENTS.has(segment))
+      || !['set', 'delete'].includes(patch.op)) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} contains a malformed state patch`);
+  }
+  const units = initialState.filter(unit => String(unit?.id ?? '') === patch.unitId);
+  if (units.length !== 1) {
+    throw new RangeError(`hypothesis ${groupId}/${optionId} references a missing or duplicate context unit`);
+  }
+  let parent = units[0];
+  for (const segment of patch.path.slice(0, -1)) {
+    const descriptor = Object.getOwnPropertyDescriptor(parent, segment);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.value || typeof descriptor.value !== 'object') {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot traverse missing/accessor state at ${segment}`);
+    }
+    parent = descriptor.value;
+  }
+  const leaf = patch.path[patch.path.length - 1];
+  const existing = Object.getOwnPropertyDescriptor(parent, leaf);
+  if (existing && !Object.prototype.hasOwnProperty.call(existing, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite accessor state at ${leaf}`);
+  }
+  if (patch.op === 'delete') {
+    if (existing) delete parent[leaf];
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(patch, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} set patch requires an explicit value`);
+  }
+  Object.defineProperty(parent, leaf, {
+    configurable: true, enumerable: true, writable: true, value: structuredClone(patch.value)
+  });
+}
+
+function buildHypothesisCompletionSetR267({
+  hypothesisSetId,
+  baselineScenario,
+  hypothesisGroups,
+  maxScenarioCount = 64,
+  completenessEvidence = null
+} = {}) {
+  const id = requireText(hypothesisSetId, 'hypothesisSetId');
+  if (!baselineScenario || typeof baselineScenario !== 'object' || Array.isArray(baselineScenario)
+      || !Array.isArray(baselineScenario.initialState) || baselineScenario.initialState.length === 0) {
+    throw new TypeError('baselineScenario must carry the observed initialState roster');
+  }
+  if (!Array.isArray(hypothesisGroups)) {
+    throw new TypeError('hypothesisGroups must be an array; an empty/incomplete set is valid');
+  }
+  if (!Number.isSafeInteger(maxScenarioCount) || maxScenarioCount < 2 || maxScenarioCount > 512) {
+    throw new RangeError('maxScenarioCount must be an integer from 2 through 512');
+  }
+
+  const groupRows = [];
+  const unmodeledGroups = [];
+  const sortedGroups = hypothesisGroups.slice().sort((a, b) =>
+    String(a?.id ?? '').localeCompare(String(b?.id ?? '')));
+  const seenGroupIds = new Set();
+  for (const [index, group] of sortedGroups.entries()) {
+    const groupId = typeof group?.id === 'string' ? group.id.trim() : '';
+    if (!groupId || seenGroupIds.has(groupId) || !Array.isArray(group.options)) {
+      unmodeledGroups.push({
+        groupId: groupId || `unidentified_${index}`,
+        disposition: 'not_modeled_invalid_group'
+      });
+      continue;
+    }
+    seenGroupIds.add(groupId);
+    const options = group.options.slice().sort((a, b) =>
+      String(a?.id ?? '').localeCompare(String(b?.id ?? '')));
+    const validOptions = [];
+    const rejectedOptions = [];
+    const optionIds = new Set();
+    for (const [optionIndex, option] of options.entries()) {
+      const optionId = typeof option?.id === 'string' ? option.id.trim() : '';
+      const assumption = typeof option?.assumption === 'string' ? option.assumption.trim() : '';
+      const evidenceClass = option?.evidenceClass || group.evidenceClass || 'simulator_assumption';
+      const patches = option?.patches;
+      const evidenceRefs = Array.isArray(option?.evidenceRefs) ? option.evidenceRefs
+        : (Array.isArray(group.evidenceRefs) ? group.evidenceRefs : []);
+      if (!optionId || optionIds.has(optionId) || !assumption
+          || !HYPOTHESIS_EVIDENCE_CLASSES.has(evidenceClass)
+          || !Array.isArray(patches)
+          || !evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())) {
+        rejectedOptions.push({
+          optionId: optionId || `unidentified_${optionIndex}`,
+          disposition: 'not_modeled_invalid_option'
+        });
+        continue;
+      }
+      optionIds.add(optionId);
+      validOptions.push({
+        id: optionId,
+        assumption,
+        evidenceClass,
+        evidenceRefs: evidenceRefs.map(ref => ref.trim()).sort(),
+        confidenceBand: ['low', 'medium', 'high'].includes(option?.confidenceBand)
+          ? option.confidenceBand : 'unrated',
+        patches
+      });
+    }
+    if (!validOptions.length) {
+      unmodeledGroups.push({
+        groupId,
+        disposition: 'not_modeled_no_valid_options',
+        rejectedOptions
+      });
+      continue;
+    }
+    groupRows.push({
+      id: groupId,
+      rationale: typeof group.rationale === 'string' ? group.rationale : '',
+      options: validOptions,
+      rejectedOptions
+    });
+  }
+
+  let theoreticalScenarioCount = 1;
+  for (const group of groupRows) theoreticalScenarioCount *= group.options.length;
+  const combinations = [[]];
+  for (const group of groupRows) {
+    const next = [];
+    for (const prefix of combinations) {
+      for (const option of group.options) {
+        if (next.length >= maxScenarioCount) break;
+        next.push([...prefix, { group, option }]);
+      }
+      if (next.length >= maxScenarioCount) break;
+    }
+    combinations.splice(0, combinations.length, ...next);
+  }
+
+  const scenarios = [];
+  const rejectedCombinations = [];
+  for (const combination of combinations) {
+    const scenario = structuredClone(baselineScenario);
+    const patchPaths = new Set();
+    const trace = [];
+    try {
+      for (const item of combination) {
+        const pathKeys = item.option.patches.map(patch =>
+          `${patch.unitId}:${(patch.path || []).join('.')}`);
+        for (const key of pathKeys) {
+          if (patchPaths.has(key)) throw new Error(`overlapping hypotheses patch the same state path: ${key}`);
+          patchPaths.add(key);
+        }
+        for (const patch of item.option.patches) {
+          applyHypothesisStatePatch(scenario.initialState, patch, item.group.id, item.option.id);
+        }
+        trace.push({
+          groupId: item.group.id,
+          optionId: item.option.id,
+          assumption: item.option.assumption,
+          evidenceClass: item.option.evidenceClass,
+          evidenceRefs: item.option.evidenceRefs,
+          confidenceBand: item.option.confidenceBand,
+          rationale: item.group.rationale
+        });
+      }
+      const suffix = trace.map(row => `${hypothesisSlug(row.groupId)}=${hypothesisSlug(row.optionId)}`).join('__')
+        || 'baseline_observation_only';
+      scenario.sourceScenarioId = scenario.scenarioId;
+      scenario.scenarioId = `${scenario.scenarioId}::hypothesis::${suffix}`;
+      scenario.syntheticOnly = true;
+      scenario.hypothesisOnly = true;
+      scenario.hypothesisTrace = trace;
+      scenarios.push(scenario);
+    } catch (error) {
+      rejectedCombinations.push({
+        hypothesisIds: trace.map(row => `${row.groupId}=${row.optionId}`),
+        disposition: 'not_modeled_patch_conflict_or_invalid_path',
+        reason: String(error.message || error).slice(0, 280)
+      });
+    }
+  }
+
+  const requestedComplete = completenessEvidence?.complete === true
+    && typeof completenessEvidence.evidenceRef === 'string' && completenessEvidence.evidenceRef.trim()
+    && typeof completenessEvidence.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(completenessEvidence.sha256);
+  const truncated = theoreticalScenarioCount > maxScenarioCount;
+  const complete = Boolean(requestedComplete && !truncated
+    && unmodeledGroups.length === 0 && rejectedCombinations.length === 0
+    && scenarios.length === theoreticalScenarioCount);
+  const hiddenStateSet = {
+    id,
+    version: HYPOTHESIS_SCENARIO_SCHEMA,
+    complete,
+    completenessEvidenceRef: complete ? completenessEvidence.evidenceRef.trim() : null,
+    completenessEvidenceSha256: complete ? completenessEvidence.sha256.toLowerCase() : null
+  };
+  return {
+    schema: HYPOTHESIS_SCENARIO_SCHEMA,
+    hypothesisSetId: id,
+    hiddenStateSet,
+    scenarios,
+    coverage: {
+      declaredGroupCount: hypothesisGroups.length,
+      modeledGroupCount: groupRows.length,
+      unmodeledGroups,
+      theoreticalScenarioCount,
+      generatedScenarioCount: scenarios.length,
+      maxScenarioCount,
+      truncated,
+      rejectedCombinations,
+      complete,
+      probabilitiesAssigned: false
+    },
+    limitations: [
+      'Every generated scenario is a hypothesis-only cloned state completion; no source row is changed.',
+      'An option is a scenario assumption or inference, not an observed field unless its evidence class explicitly says observed_context.',
+      'Scenario count/frequency is not a probability or confidence estimate.',
+      'Incomplete or truncated hypothesis sets still produce exploratory comparisons but cannot establish exhaustive robustness or live legality.'
+    ]
+  };
+}
+
+function summarizeHypothesisResearchR267({ rankedActions, hiddenStateSet, scenarioCount } = {}) {
+  if (!Array.isArray(rankedActions)) throw new TypeError('rankedActions must be an array');
+  const best = rankedActions[0] || null;
+  return {
+    status: 'exploratory_hypothesis_comparison',
+    bestExploratoryCandidateHandle: best?.handle ?? null,
+    terminalUtilityRange: best?.terminalUtilityRange ?? null,
+    scenarioCount: Number.isSafeInteger(scenarioCount) ? scenarioCount : 0,
+    hypothesisSetComplete: hiddenStateSet?.complete === true,
+    probabilitiesAssigned: false,
+    qualification: 'not_qualified',
+    liveSubmissionAuthorized: false
+  };
+}
 function projectSortedActorObservableActions({ roster, actorId, legalActions, perspectiveSide, ply = 0 } = {}) {
   if (!Array.isArray(roster) || !Array.isArray(legalActions) || legalActions.length === 0) {
     throw new TypeError('R267 sorted projection requires a roster and complete nonempty legal action array');
@@ -320,6 +572,12 @@ function runActorObservableCounterfactualRobustness({
     };
   }
 
+  const researchAssessment = summarizeHypothesisResearchR267({
+    rankedActions: ranked,
+    hiddenStateSet: set,
+    scenarioCount: scenarios.length
+  });
+
   return {
     metadata: {
       generatedBy: 'strategic_observable_counterfactual_research267',
@@ -360,9 +618,16 @@ function runActorObservableCounterfactualRobustness({
       maximinCandidateIsUnique: maximinCandidate != null,
       commonUniqueWinnerEveryCompletion: sameUniqueWinnerEveryWorld
     },
-    recommendation
+    recommendation,
+    researchAssessment
   };
 }
 
-module.exports = { runActorObservableCounterfactualRobustness, validateHiddenStateCompletionContext, projectSortedActorObservableActions };
+module.exports = {
+  buildHypothesisCompletionSetR267,
+  summarizeHypothesisResearchR267,
+  runActorObservableCounterfactualRobustness,
+  validateHiddenStateCompletionContext,
+  projectSortedActorObservableActions
+};
 
