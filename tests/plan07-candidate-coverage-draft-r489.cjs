@@ -245,6 +245,17 @@ for (const cell of first.cells) {
     assert.equal(actualR182AuditPaths.every(path => Boolean(
       first.binding.sourceFiles.independentTests[path]
     )), true);
+    const r550SoloFixtureRef = domain.evidence.testRefs.find(ref =>
+      ref.sourcePath === 'tests/offline-candidate-bridge-r550.cjs');
+    assert.equal(Boolean(r550SoloFixtureRef), isBoundPaladinBash,
+      'the R550 bridge positive control is attached only to Paladin Judgment Bash 1v1');
+    if (r550SoloFixtureRef) {
+      assert.equal(r550SoloFixtureRef.testId,
+        'R550_R511_R514_PALADIN_JUDGMENT_BASH_1V1_FIXTURE');
+      assert.equal(r550SoloFixtureRef.evidenceClass, 'TIER1_SYNTHETIC_ASSUMPTION_ONLY');
+      assert.match(r550SoloFixtureRef.note, /not an authenticated actor inventory or an accepted R557 training-root receipt/);
+    }
+
     const r514BoundaryRef = domain.evidence.testRefs.find(ref =>
       ref.sourcePath === R514_BOUNDARY_TEST_PATH);
     assert.equal(Boolean(r514BoundaryRef), isBoundPaladinBash || isPaladinSlashBoundary,
@@ -298,6 +309,16 @@ for (const cell of first.cells) {
     assert.equal(row.reasonCode, expectedReason, cell.cellKey + ' ' + skillName);
   }
   if (cell.cellKey.endsWith('::1v1')) {
+    const paladinBash = cell.domains.find(row =>
+      row.className === 'Paladin' && row.skillName === 'Judgment Bash');
+    assert.ok(paladinBash);
+    assert.equal(paladinBash.disposition, 'excluded_incomplete');
+    assert.equal(paladinBash.reasonCode, 'R489_R550_R511_R514_SOLO_FIXTURE_TIER1_ONLY');
+    assert.equal(paladinBash.candidateCompleteness, 'unknown');
+    assert.equal(paladinBash.candidateCount, null);
+    assert.equal(paladinBash.candidateSet, null,
+      'the Tier-1 fixture must not be copied into the blocked draft as accepted candidate rows');
+
     for (const skillName of ['Slash', 'Power Slash']) {
       const row = cell.domains.find(domain => domain.skillName === skillName);
       if (!row) continue;
