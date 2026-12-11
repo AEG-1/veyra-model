@@ -144,6 +144,8 @@ assert.equal(Runner.isIndependentTrainingLockReviewer('independent-reviewer'), t
   'an unrelated reviewer remains eligible for the independent Gate 0 approval');
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
+assert.equal(proposedLock.budgets.candidateWpr, undefined,
+  'the current Gate 0 draft does not authorize an additional candidate-vs-baseline tournament');
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
 assert.equal(proposedLock.budgets.actionValue.nodeBudget, 1500);
 assert.equal(proposedLock.budgets.actionValue.maxCandidates, 128);
