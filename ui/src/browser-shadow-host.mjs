@@ -519,6 +519,10 @@ export function createVeyraBrowserShadowHost({
             // poller. Recheck the page before propagating that failure so a
             // route change also stops the retry loop.
             enforceCurrentPageContext();
+            // Explicit Stop aborts the session-owned state GET. It is a
+            // lifecycle cancellation, not a reconnect failure and must not
+            // increment diagnostics or influence retry backoff.
+            if (error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED') throw error;
             stateReadReconnectAttempts = Math.min(stateReadReconnectAttempts + 1, Number.MAX_SAFE_INTEGER);
             throw error;
           }
