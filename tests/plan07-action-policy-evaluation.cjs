@@ -62,7 +62,7 @@ function makeRow(cluster, {
   };
 }
 
-function trainModel(candidateSetMode = 'known_subset_diagnostic') {
+function trainModel(candidateSetMode = 'known_subset_diagnostic', lambda = 1) {
   const rows = Array.from({ length: 5 }, (_, index) =>
     makeRow(`training-root-${index}`, {
       complete: candidateSetMode === 'complete_catalog_only' || index !== 4
@@ -71,7 +71,7 @@ function trainModel(candidateSetMode = 'known_subset_diagnostic') {
   return Learning.trainActionValueModel({
     rows,
     featureNames: ['score'],
-    lambda: 1,
+    lambda,
     policyVersion: CONTINUATION.version,
     continuationPolicyId: CONTINUATION.id,
     continuationPolicyConfigSha256: CONTINUATION.configSha256,
@@ -84,6 +84,66 @@ function trainModel(candidateSetMode = 'known_subset_diagnostic') {
 const model = trainModel();
 assert.equal(model.candidateSetMode, 'known_subset_diagnostic');
 assert.equal(model.candidateSetQualificationEligible, false);
+assert.deepEqual(model.trainerOptions, { lambda: 1 },
+  'the default action-value ridge lambda is persisted in the fitted model');
+assert.equal(Object.isFrozen(model.trainerOptions), true,
+  'the persisted action-value trainer options are immutable');
+
+const alternateLambdaModel = trainModel('known_subset_diagnostic', 0.25);
+assert.deepEqual(alternateLambdaModel.trainerOptions, { lambda: 0.25 });
+assert.notEqual(alternateLambdaModel.modelSha256, model.modelSha256,
+  'changing the action-value ridge lambda changes the model identity');
+
+for (const invalidLambda of [-0.01, Infinity, NaN, '1', null]) {
+  assert.throws(() => trainModel('known_subset_diagnostic', invalidLambda),
+    error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+    'negative, non-finite and non-numeric action-value lambda values are rejected');
+}
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: { lambda: 1, epochs: 10 }
+}), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+'the action-value trainer options reject undeclared settings');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: {}
+}), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
+'the action-value trainer options reject missing lambda');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, trainerOptions: { lambda: 0.5 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+'tampering with the persisted action-value lambda invalidates the model digest');
+
+const legacyActionModel = { ...model };
+delete legacyActionModel.trainerOptions;
+const legacyActionModelCore = {
+  policyVersion: legacyActionModel.policyVersion,
+  continuationPolicyId: legacyActionModel.continuationPolicyId,
+  continuationPolicyConfigSha256: legacyActionModel.continuationPolicyConfigSha256,
+  simulatorVersion: legacyActionModel.simulatorVersion,
+  featureNames: legacyActionModel.featureNames,
+  coefficients: legacyActionModel.coefficients,
+  rankingCoefficients: legacyActionModel.rankingCoefficients,
+  trainingRowsSha256: legacyActionModel.trainingRowsSha256,
+  trainingInitialStateClusters: legacyActionModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: legacyActionModel.trainingInitialStateHashes,
+  candidateSetMode: legacyActionModel.candidateSetMode,
+  candidateSetScopeCounts: legacyActionModel.candidateSetScopeCounts,
+  incompleteCandidateSetRowCount: legacyActionModel.incompleteCandidateSetRowCount,
+  globalOptimalActionLabels: legacyActionModel.globalOptimalActionLabels,
+  candidateSetQualificationEligible: legacyActionModel.candidateSetQualificationEligible
+};
+legacyActionModel.modelSha256 = Learning.digest(legacyActionModelCore);
+assert.equal(Learning.validateActionValueModel(legacyActionModel), true,
+  'legacy v6 action-value models without trainerOptions retain their historical digest contract');
+assert.equal(
+  Learning.predictActionValue(legacyActionModel, { score: 0.25 }),
+  Learning.predictActionValue(model, { score: 0.25 }),
+  'adding the optional trainer metadata does not change model inference'
+);
+const strippedNewActionModel = { ...model };
+delete strippedNewActionModel.trainerOptions;
+assert.throws(() => Learning.validateActionValueModel(strippedNewActionModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new action-value trainer metadata cannot be stripped and treated as a legacy receipt');
 
 const report = Learning.evaluateActionPolicy({
   model,
