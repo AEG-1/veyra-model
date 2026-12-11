@@ -66,7 +66,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/browser-decision-kernel-smoke.cjs',
     'tests/ui-panel-smoke.cjs',
     'tests/browser-shadow-host-smoke.cjs',
-    'tests/userscript-shadow-build-smoke.cjs'
+    'tests/userscript-shadow-build-smoke.cjs',
+    'tests/userscript-page-context-boundary-smoke.cjs'
   ]),
   'training-evaluation': Object.freeze([
     'tests/model-inference-equivalence.cjs',
