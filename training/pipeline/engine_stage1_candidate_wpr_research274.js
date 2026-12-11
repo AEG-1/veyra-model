@@ -87,6 +87,7 @@ function createStage1CandidatePolicyDescriptor({
   Learning,
   actionValueModel,
   continuationPolicy,
+  comparisonBaselinePolicy,
   actionFeatureNames,
   rolloutFeatureProviderIdentity,
   rolloutFeatureProviderIdentitySha256
@@ -98,6 +99,7 @@ function createStage1CandidatePolicyDescriptor({
   }
   Learning.validateActionValueModel(actionValueModel);
   const continuation = policyIdentity(continuationPolicy, 'action-value continuation policy');
+  const comparisonBaseline = policyIdentity(comparisonBaselinePolicy, 'candidate WPR comparison baseline');
   if (actionValueModel.candidateSetMode !== 'known_subset_diagnostic'
       || actionValueModel.candidateSetQualificationEligible !== false) {
     fail('Stage 1 candidate composition is restricted to the non-qualifying known-subset diagnostic action model',
@@ -124,6 +126,7 @@ function createStage1CandidatePolicyDescriptor({
   const config = {
     schema: CANDIDATE_POLICY_CONFIG_SCHEMA,
     continuationPolicy: continuation,
+    comparisonBaselinePolicy: comparisonBaseline,
     actionValueModelSha256: actionValueModel.modelSha256,
     actionFeatureNamesSha256: Learning.digest(actionFeatureNames),
     rolloutFeatureProviderIdentity: provider.identity,
@@ -236,6 +239,7 @@ function runCandidateWprResearch274({
     Learning,
     actionValueModel,
     continuationPolicy,
+    comparisonBaselinePolicy: baselinePolicy,
     actionFeatureNames,
     rolloutFeatureProviderIdentity: provider.identity,
     rolloutFeatureProviderIdentitySha256: provider.identitySha256
@@ -293,12 +297,19 @@ function runCandidateWprResearch274({
       || !Array.isArray(tournament.blockedMatches)
       || !tournament.rolloutsByPolicy || typeof tournament.rolloutsByPolicy !== 'object'
       || Array.isArray(tournament.rolloutsByPolicy)
-      || tournament.pairs.length + tournament.blockedMatches.length > budget.maxPairs) {
-    fail('candidate WPR tournament result does not satisfy its exact pair budget',
+      || tournament.pairs.length + tournament.blockedMatches.length !== budget.maxPairs) {
+    fail('candidate WPR tournament result does not reconcile every scheduled pair and blocked pair to the exact budget',
       'STAGE_D_CANDIDATE_WPR_TOURNAMENT_RESULT_INVALID');
   }
   const rolloutsByPolicy = tournament.rolloutsByPolicy;
   const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const rolloutPolicyKeys = Object.keys(rolloutsByPolicy).sort();
+  const expectedPolicyKeys = [candidateKey, baselineKey].sort();
+  if (rolloutPolicyKeys.length !== expectedPolicyKeys.length
+      || rolloutPolicyKeys.some((key, index) => key !== expectedPolicyKeys[index])) {
+    fail('candidate WPR tournament must contain exactly the candidate and declared baseline policy keys',
+      'STAGE_D_CANDIDATE_WPR_ROLLOUT_POLICY_SET_INVALID');
+  }
   if (!hasOwn(rolloutsByPolicy, candidateKey)) {
     fail('candidate-vs-baseline tournament did not produce a candidate-keyed rollout entry; baseline fallback is forbidden',
       'STAGE_D_CANDIDATE_WPR_ROLLOUTS_MISSING');
@@ -322,12 +333,26 @@ function runCandidateWprResearch274({
     fail('candidate WPR generated rollout rows exceeded the explicit Gate 0 ceilings',
       'STAGE_D_CANDIDATE_WPR_ROLLOUT_BUDGET_EXCEEDED');
   }
-  for (const [label, rows] of [['candidate', candidateRollouts], ['baseline', baselineRollouts]]) {
+  for (const [label, rows, expectedPolicy] of [
+    ['candidate', candidateRollouts, candidatePolicy],
+    ['baseline', baselineRollouts, baselineIdentity]
+  ]) {
     for (const row of rows) {
       if (!row || row.initialStateCluster == null
           || !selectedRootClusters.has(String(row.initialStateCluster))) {
         fail(label + ' WPR rollout escaped the selected training-root set',
           'STAGE_D_CANDIDATE_WPR_ROLLOUT_ROOT_MISMATCH');
+      }
+      if (row.policyId !== expectedPolicy.id
+          || row.policyVersion !== expectedPolicy.version
+          || row.policyConfigSha256 !== expectedPolicy.configSha256) {
+        fail(label + ' WPR rollout has a policy identity outside its exact policy key',
+          'STAGE_D_CANDIDATE_WPR_ROLLOUT_POLICY_IDENTITY_MISMATCH');
+      }
+      if (row.rolloutFeatureProviderIdentitySha256 !== provider.identitySha256
+          || Learning.digest(row.rolloutFeatureProviderIdentity) !== provider.identitySha256) {
+        fail(label + ' WPR rollout has a different registered feature-provider identity',
+          'STAGE_D_CANDIDATE_WPR_ROLLOUT_PROVIDER_IDENTITY_MISMATCH');
       }
     }
   }
