@@ -109,6 +109,19 @@ class BoundedSoloPairTests(unittest.TestCase):
         self.assertEqual(result["target_classes"]["Warrior"]["pair_disposition"], "not_measurable_from_pinned_window")
         self.assertEqual(result["target_classes"]["Warrior"]["incomplete_or_unverified_log_match_count"], 1)
 
+    def test_duplicate_match_ids_remain_excluded_after_three_or_more_rows(self):
+        duplicate = match_record("duplicate-key")
+        distinct = match_record("distinct-key")
+        for records in (
+            [duplicate, duplicate, duplicate],
+            [duplicate, distinct, duplicate, duplicate],
+        ):
+            indexed, counts = match_index(records)
+            self.assertNotIn(token("duplicate-key"), indexed,
+                             "a tombstoned ambiguous match ID must never be reinserted")
+            self.assertIn(token("distinct-key"), indexed)
+            self.assertGreaterEqual(counts["duplicate_solo_match_keys"], 2)
+
     def test_typed_keys_do_not_coerce_and_roster_must_be_solo(self):
         self.assertNotEqual(token(17), token("17"))
         self.assertIsNone(token(True))

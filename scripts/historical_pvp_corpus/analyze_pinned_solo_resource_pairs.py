@@ -106,6 +106,7 @@ def roster_map(data: dict[str, Any]) -> tuple[dict[str, dict[str, str]], dict[st
 
 def match_index(records: Iterable[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], Counter]:
     result: dict[str, dict[str, Any]] = {}
+    ambiguous_match_keys: set[str] = set()
     counts = Counter()
     for record in records:
         counts["match_rows"] += 1
@@ -123,9 +124,13 @@ def match_index(records: Iterable[dict[str, Any]]) -> tuple[dict[str, dict[str, 
         if shape["ally"] != 1 or shape["enemy"] != 1 or shape["other"] or shape["duplicates"]:
             counts["solo_roster_not_exact_1v1"] += 1
             continue
+        if key in ambiguous_match_keys:
+            counts["duplicate_solo_match_keys"] += 1
+            continue
         if key in result:
             counts["duplicate_solo_match_keys"] += 1
             result.pop(key, None)
+            ambiguous_match_keys.add(key)
             continue
         result[key] = {
             "roster": roster,
