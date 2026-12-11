@@ -12,6 +12,10 @@ on:
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
+      - tests/offline-action-domain-matrix-r509.cjs
+      - tests/game-client-action-transport-r250-contract.cjs
+      - tests/independent-sibling-audit-aegis-intervention-r524.cjs
+      - tests/independent-sibling-audit-revive-r517.cjs
       - scripts/test-groups.js
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
@@ -43,6 +47,10 @@ on:
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
+      - tests/offline-action-domain-matrix-r509.cjs
+      - tests/game-client-action-transport-r250-contract.cjs
+      - tests/independent-sibling-audit-aegis-intervention-r524.cjs
+      - tests/independent-sibling-audit-revive-r517.cjs
       - scripts/test-groups.js
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - scripts/build-headless-runtime.js
