@@ -14,7 +14,14 @@ assert.equal(report.candidateCoverageGateBeforeRootPreparation, true,
   'both production entry paths must verify the #489 receipt before any R557 root preparation');
 assert.equal(report.actionValueFitCallsPerCell, 1);
 assert.equal(report.wprFitCallSitesInsidePolicyLoop, 1);
-assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, false);
+assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, true);
+assert.equal(report.candidatePolicyWprPairImplemented, true);
+assert.equal(report.candidateWprBudgetAccessBound, true);
+assert.equal(report.candidateWprBudgetPresentInGate0Lock, false,
+  'the current Gate 0 lock deliberately has no additional candidate-vs-baseline tournament budget');
+assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');
+assert.equal(report.candidateWprBudgetFormulaBound, true);
+assert.equal(report.candidateWprTrainingOnlyMetricsBound, true);
 assert.equal(report.wprModelsBoundToBaselineRolloutIdentities, true);
 assert.deepEqual(report.trainerOptionsPersisted, {
   actionValueLambdaPersisted: true,
@@ -61,9 +68,12 @@ assert.equal(Audit.hasTrainerOptions(
   ['epochs', 'learningRate', 'lambda']
 ), false, 'duplicate trainerOptions keys are not accepted as a complete identity');
 for (const blocker of [
-  'ONE_ACTION_MODEL_FIT_PER_CELL', 'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
-  'NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR', 'WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE'
+  'ONE_ACTION_MODEL_FIT_PER_CELL',
+  'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
+  'CANDIDATE_WPR_ADDITIONAL_BUDGET_NOT_FROZEN'
 ]) assert.ok(report.blockers.includes(blocker), `expected blocker ${blocker}`);
+assert.equal(report.blockers.includes('NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR'), false);
+assert.equal(report.blockers.includes('WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE'), false);
 assert.equal(report.blockers.includes('ACTION_TRAINER_OPTIONS_NOT_PERSISTED'), false,
   'the action-value trainer lambda blocker clears only when it is persisted inside trainerOptions');
 assert.equal(report.blockers.includes('WPR_TRAINER_OPTIONS_NOT_PERSISTED'), false,

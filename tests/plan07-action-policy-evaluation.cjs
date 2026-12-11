@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr_research274.js');
 
 const CONTINUATION = {
   id: 'synthetic-continuation',
@@ -1521,6 +1522,666 @@ try {
     'WPR provider identity is required only when a WPR evaluator is attached');
   assert.equal(researchRuntimeWithoutWpr.qualification.status, 'research_candidate_only');
   assert.equal(researchRuntimeWithoutWpr.qualification.productionQualified, false);
+
+  // Stage 1 candidate -> candidate-keyed WPR composition is exercised only
+  // with synthetic in-memory rows and a stubbed tournament. The helper refuses
+  // to schedule any extra pair without a separate Gate 0 candidateWpr budget.
+  const candidateWprContinuationPolicy = {
+    id: 'stage1-synthetic-continuation',
+    version: 'continuation-v1',
+    configSha256: '8'.repeat(64),
+    selectAction: input => input.candidates[0].handle
+  };
+  const candidateWprBaselinePolicy = {
+    id: 'stage1-synthetic-comparison-baseline',
+    version: 'baseline-v1',
+    configSha256: '9'.repeat(64),
+    selectAction: input => input.candidates[input.candidates.length - 1].handle
+  };
+  const candidateWprActionModel = trainModel(
+    'known_subset_diagnostic',
+    1,
+    runtimeSimulatorVersion,
+    candidateWprContinuationPolicy
+  );
+  assert.equal(candidateWprActionModel.candidateSetMode, 'known_subset_diagnostic');
+  assert.equal(candidateWprActionModel.candidateSetQualificationEligible, false);
+  const candidateWprScenarios = Array.from({ length: 10 }, (_, index) => ({
+    scenarioId: 'stage1-candidate-root-' + index,
+    initialStateCluster: 'stage1-candidate-root-root-' + index,
+    initialState: [{ id: 'stage1-candidate-actor-' + index, side: 'ally', hp: 1 }],
+    rootProvenanceStatus: 'unverified_legacy_caller_scenario',
+    randomSeed: 61000 + index,
+    splitPartition: 'training',
+    syntheticOnly: true
+  }));
+  const candidateWprCandidatePolicy = CandidateWpr.createStage1CandidatePolicyDescriptor({
+    Learning,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    comparisonBaselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256
+  });
+  const candidateWprCandidateKey = R273.policyKey(candidateWprCandidatePolicy);
+  const candidateWprBaselineKey = R273.policyKey(candidateWprBaselinePolicy);
+  assert.notEqual(candidateWprCandidateKey, candidateWprBaselineKey);
+  const candidateWprCandidates = [{ handle: 'first', features: { score: 1 } }, {
+    handle: 'second', features: { score: 0 }
+  }];
+  const candidateWprActionFeatureProvider = (_observation, candidate) => ({
+    score: candidate.features.score
+  });
+  const candidateWprRolloutFeatureProvider = observation => ({ score: observation.score });
+  const candidateWprLegalActionsProvider = () => ({
+    complete: true,
+    actions: []
+  });
+  const candidateWprSyntheticBudget = Object.freeze({
+    maxPairs: 10,
+    maxPlies: 10,
+    maxMatches: 20,
+    maxRolloutRowsPerPolicy: 200,
+    maxRolloutRowsTotal: 400,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  });
+  const candidateWprTrainerOptions = Object.freeze({
+    epochs: 30,
+    learningRate: 0.05,
+    lambda: 0.01
+  });
+  let candidateWprTournamentCalls = 0;
+  const candidateWprNoBudget = CandidateWpr.runCandidateWprResearch274({
+    candidateWprBudget: null,
+    runTournament: () => {
+      candidateWprTournamentCalls += 1;
+      throw new Error('the absent candidateWpr Gate 0 budget must prevent tournament execution');
+    }
+  });
+  assert.equal(candidateWprNoBudget.disposition, 'NOT_RUN');
+  assert.equal(candidateWprNoBudget.blocker.code, 'STAGE_D_CANDIDATE_WPR_BUDGET_NOT_LOCKED');
+  assert.equal(candidateWprNoBudget.metrics.status, 'NOT_RUN_TRAINING_ONLY');
+  assert.equal(candidateWprTournamentCalls, 0,
+    'the current Gate 0 draft has no additional candidate WPR budget and must schedule zero candidate pairs');
+
+  const candidateWprCandidateRows = makeWprRollouts(
+    'stage1-candidate-root',
+    [...Array(14).fill('ally'), ...Array(13).fill('enemy')],
+    3,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: runtimeSimulatorVersion
+    }
+  );
+  const candidateWprBaselineRows = makeWprRollouts(
+    'stage1-candidate-root',
+    [...Array(14).fill('enemy'), ...Array(13).fill('ally')],
+    3,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprBaselinePolicy.id,
+      policyVersion: candidateWprBaselinePolicy.version,
+      policyConfigSha256: candidateWprBaselinePolicy.configSha256,
+      simulatorVersion: runtimeSimulatorVersion
+    }
+  );
+  const candidateWprTournament = (options) => {
+    candidateWprTournamentCalls += 1;
+    assert.equal(options.maxPairs, candidateWprSyntheticBudget.maxPairs);
+    assert.equal(options.maxPlies, candidateWprSyntheticBudget.maxPlies);
+    assert.equal(options.scenarios.length, candidateWprSyntheticBudget.maxPairs);
+    assert.equal(options.policies.A.id, candidateWprCandidatePolicy.id);
+    assert.equal(options.policies.A.configSha256, candidateWprCandidatePolicy.configSha256);
+    assert.equal(options.policies.B.id, candidateWprBaselinePolicy.id);
+    assert.equal(options.policies.B.configSha256, candidateWprBaselinePolicy.configSha256);
+    const selectedHandle = options.policies.A.selectAction({
+      schema: 'r266_actor_observable_selector_input_v1',
+      observation: { score: 0.5 },
+      candidates: candidateWprCandidates
+    });
+    assert.equal(selectedHandle, 'first',
+      'the simulator tournament receives the R274 action-value-derived candidate selector');
+    const completedScenarios = options.scenarios.slice(0, 9);
+    const pairs = completedScenarios.map(scenario => {
+      const initialStateSha256 = Learning.digest(scenario.initialState);
+      return {
+        pair: {
+          complete: true,
+          terminal: true,
+          pairId: Learning.digest({ scenarioId: scenario.scenarioId, candidate: candidateWprCandidateKey }),
+          initialStateSha256,
+          rootProvenanceStatus: 'unverified_legacy_caller_scenario',
+          seed: scenario.randomSeed
+        },
+        results: [
+          {
+            complete: true, terminal: true, winner: 'A',
+            initialStateSha256, terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'A' })
+          },
+          {
+            complete: true, terminal: true, winner: 'B',
+            initialStateSha256, terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'B' })
+          }
+        ],
+        games: [
+          {
+            complete: true, terminal: true, winnerSide: 'ally',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 1 }),
+            simulatorVersion: runtimeSimulatorVersion
+          },
+          {
+            complete: true, terminal: true, winnerSide: 'enemy',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 2 }),
+            simulatorVersion: runtimeSimulatorVersion
+          }
+        ]
+      };
+    });
+    const blockedScenario = options.scenarios[9];
+    return {
+      metadata: { schema: 'synthetic_r274_candidate_wpr_tournament.v1' },
+      pairs,
+      blockedMatches: [{
+        scenarioId: blockedScenario.scenarioId,
+        initialStateCluster: blockedScenario.initialStateCluster,
+        code: 'SYNTHETIC_CANDIDATE_PAIR_BLOCKED'
+      }],
+      rolloutsByPolicy: {
+        [candidateWprCandidateKey]: candidateWprCandidateRows,
+        [candidateWprBaselineKey]: candidateWprBaselineRows
+      }
+    };
+  };
+  const runCandidateWprWithTournament = runTournament => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament
+  });
+  const candidateWprResult = runCandidateWprWithTournament(candidateWprTournament);
+  assert.equal(candidateWprTournamentCalls, 1);
+
+  const candidateWprWrongSeedTournament = options => {
+    const tournament = candidateWprTournament(options);
+    return {
+      ...tournament,
+      pairs: tournament.pairs.map((entry, index) => index === 0
+        ? { ...entry, pair: { ...entry.pair, seed: entry.pair.seed + 1 } }
+        : entry)
+    };
+  };
+  assert.throws(
+    () => runCandidateWprWithTournament(candidateWprWrongSeedTournament),
+    error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
+    'same-state candidate WPR pair evidence with a different seed must be rejected'
+  );
+
+
+  // Exercise the receipt-backed path with R557-generated v3 population roots.
+  // This synthetic source fixture does not launch a protected training job.
+  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
+  const CandidateWprR419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
+  const CandidateWprCounterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+  const candidateWprRootPopulations = [
+    'engine_vs_defense_ai',
+    'engine_plus_game_ai_teammates_vs_defense_ai',
+    'engine_vs_engine'
+  ];
+  const candidateWprRootModes = ['1v1', '5v5'];
+  const candidateWprRootPopulationContracts = candidateWprRootPopulations.flatMap(populationId =>
+    candidateWprRootModes.map(matchMode => {
+      const slots = matchMode === '1v1' ? 1 : 5;
+      const policyId = 'candidate-wpr-r557-fixture-' + populationId + '-' + matchMode;
+      const opponentPolicyId = policyId + '-opponent';
+      const controllerCounts = populationId === 'engine_vs_defense_ai'
+        ? {
+          ally: { engine: slots, gameAi: 0, player: 0 },
+          enemy: { engine: 0, gameAi: slots, player: 0 }
+        }
+        : populationId === 'engine_plus_game_ai_teammates_vs_defense_ai'
+          ? {
+            ally: { engine: 1, gameAi: slots - 1, player: 0 },
+            enemy: { engine: 0, gameAi: slots, player: 0 }
+          }
+          : {
+            ally: { engine: slots, gameAi: 0, player: 0 },
+            enemy: { engine: slots, gameAi: 0, player: 0 }
+          };
+      return CandidateWprR419.validatePopulationDomain({
+        schema: CandidateWprR419.SCHEMA,
+        populationId,
+        matchMode,
+        sourceKind: 'engine_simulator',
+        labelSource: 'engine_terminal_outcome',
+        seedProtocol: 'deterministic_no_luck',
+        policyId,
+        policyVersion: 'candidate-wpr-r557-fixture-v1',
+        policyConfigSha256: Learning.digest({ policyId }),
+        simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION,
+        opponentPolicyId,
+        opponentPolicyVersion: 'candidate-wpr-r557-opponent-v1',
+        opponentPolicyConfigSha256: Learning.digest({ opponentPolicyId }),
+        ...(populationId === 'engine_plus_game_ai_teammates_vs_defense_ai' ? {
+          teammatePolicyId: policyId + '-teammates',
+          teammatePolicyVersion: 'candidate-wpr-r557-teammates-v1',
+          teammatePolicyConfigSha256: Learning.digest({ policyId, teammates: true })
+        } : {}),
+        controllerCounts,
+        startingAliveCounts: { ally: slots, enemy: slots }
+      });
+    })
+  );
+  const candidateWprRootBundle = CandidateWprRootSource.buildRootClusterManifest({
+    populationContracts: candidateWprRootPopulationContracts,
+    rootGeneratorVersion: CandidateWprRootSource.ROOT_GENERATOR_VERSION_V3
+  });
+  const candidateWprReceiptScenarios = candidateWprRootBundle
+    .cellScenarios['engine_vs_defense_ai::1v1']
+    .filter(scenario => scenario.splitPartition === 'training')
+    .slice(0, 2);
+  assert.equal(candidateWprReceiptScenarios.length, 2,
+    'the R557 v3 test manifest supplies two distinct training roots');
+  assert.equal(candidateWprReceiptScenarios.every(scenario =>
+    scenario.rootProvenanceStatus === 'source_generated_r557'), true);
+  const candidateWprReceiptBudget = {
+    maxPairs: 2,
+    maxPlies: 1,
+    maxMatches: 4,
+    maxRolloutRowsPerPolicy: 4,
+    maxRolloutRowsTotal: 8,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  };
+  const candidateWprReceiptRows = makeWprRollouts(
+    'candidate-wpr-r557-receipt',
+    ['ally', 'enemy'],
+    1,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+    }
+  ).map((row, index) => ({
+    ...row,
+    initialStateCluster: candidateWprReceiptScenarios[index].initialStateCluster,
+    initialStateSnapshot: structuredClone(candidateWprReceiptScenarios[index].initialState),
+    initialStateSha256: Learning.digest(candidateWprReceiptScenarios[index].initialState)
+  }));
+  const candidateWprReceiptTournament = options => ({
+    pairs: options.scenarios.map(scenario => {
+      const bindings = CandidateWprRootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+      const initialStateSha256 = Learning.digest(scenario.initialState);
+      return {
+        pair: {
+          complete: true,
+          terminal: true,
+          pairId: Learning.digest({
+            sourceRootIdentitySha256: bindings.sourceRootIdentitySha256,
+            policyKey: candidateWprCandidateKey
+          }),
+          initialStateSha256,
+          seed: scenario.randomSeed,
+          sourceRootIdentitySha256: bindings.sourceRootIdentitySha256,
+          sourceRootReceiptSha256: bindings.sourceRootReceiptSha256,
+          populationRootReceiptSha256: bindings.populationRootReceiptSha256,
+          rootClusterManifestSha256: bindings.rootClusterManifestSha256
+        },
+        results: [
+          {
+            complete: true, terminal: true, winner: 'A',
+            initialStateSha256,
+            terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'A' })
+          },
+          {
+            complete: true, terminal: true, winner: 'B',
+            initialStateSha256,
+            terminalStateSha256: Learning.digest({ scenarioId: scenario.scenarioId, seat: 'B' })
+          }
+        ],
+        games: [
+          {
+            complete: true, terminal: true, winnerSide: 'ally',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 1 }),
+            simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+          },
+          {
+            complete: true, terminal: true, winnerSide: 'enemy',
+            initialStateHash: initialStateSha256,
+            finalStateHash: Learning.digest({ scenarioId: scenario.scenarioId, game: 2 }),
+            simulatorVersion: CandidateWprCounterfactual.SIMULATION_VERSION
+          }
+        ]
+      };
+    }),
+    blockedMatches: [],
+    rolloutsByPolicy: {
+      [candidateWprCandidateKey]: candidateWprReceiptRows,
+      [candidateWprBaselineKey]: []
+    }
+  });
+  const candidateWprReceiptArgs = {
+    RootSource: CandidateWprRootSource,
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprReceiptScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprReceiptBudget,
+    runTournament: candidateWprReceiptTournament
+  };
+  const candidateWprReceiptBound = CandidateWpr.runCandidateWprResearch274(candidateWprReceiptArgs);
+  assert.equal(candidateWprReceiptBound.disposition, 'NOT_RUN',
+    'receipt-backed pair identities pass but two rows remain below the R369 fitting floor');
+  assert.equal(candidateWprReceiptBound.tournament.completedPairs.length, 2);
+  for (const [index, scenario] of candidateWprReceiptScenarios.entries()) {
+    const bindings = CandidateWprRootSource.getWprRootReceiptBindings(scenario, scenario.initialState);
+    const evidence = candidateWprReceiptBound.tournament.completedPairs[index];
+    assert.equal(evidence.sourceRootIdentitySha256, bindings.sourceRootIdentitySha256);
+    assert.equal(evidence.sourceRootReceiptSha256, bindings.sourceRootReceiptSha256);
+    assert.equal(evidence.populationRootReceiptSha256, bindings.populationRootReceiptSha256);
+    assert.equal(evidence.rootClusterManifestSha256, bindings.rootClusterManifestSha256);
+    assert.equal(evidence.seed, scenario.randomSeed);
+  }
+  for (const field of [
+    'sourceRootIdentitySha256',
+    'sourceRootReceiptSha256',
+    'populationRootReceiptSha256',
+    'rootClusterManifestSha256'
+  ]) {
+    assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+      ...candidateWprReceiptArgs,
+      runTournament: options => {
+        const tournament = candidateWprReceiptTournament(options);
+        return {
+          ...tournament,
+          pairs: tournament.pairs.map((entry, index) => index === 0
+            ? { ...entry, pair: { ...entry.pair, [field]: 'f'.repeat(64) } }
+            : entry)
+        };
+      }
+    }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_PROVENANCE_MISMATCH',
+    'receipt-backed candidate pair must reject a mismatched ' + field);
+  }
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    ...candidateWprReceiptArgs,
+    runTournament: options => {
+      const tournament = candidateWprReceiptTournament(options);
+      return {
+        ...tournament,
+        pairs: tournament.pairs.map((entry, index) => index === 0
+          ? { ...entry, pair: { ...entry.pair, seed: entry.pair.seed + 1 } }
+          : entry)
+      };
+    }
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_PAIR_ROOT_MISMATCH',
+  'receipt-backed candidate pair must reject a seed that differs from the pinned root');
+
+  const candidateWprOverMatchReceiptTournament = options => {
+    const tournament = candidateWprReceiptTournament(options);
+    return {
+      ...tournament,
+      pairs: tournament.pairs.map((entry, index) => index === 0 ? ({
+        ...entry,
+        games: [
+          ...entry.games,
+          {
+            ...entry.games[0],
+            finalStateHash: Learning.digest({
+              pairId: entry.pair.pairId,
+              overBudgetMatch: true
+            })
+          }
+        ]
+      }) : entry)
+    };
+  };
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    ...candidateWprReceiptArgs,
+    runTournament: candidateWprOverMatchReceiptTournament
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_MATCH_BUDGET_EXCEEDED',
+  'three returned games for one pair plus the other completed pair exceed the four-match R557 fixture budget');
+
+  assert.equal(candidateWprResult.disposition, 'trained_development_only_uncalibrated');
+  assert.equal(candidateWprResult.candidatePolicyKey, candidateWprCandidateKey);
+  assert.equal(candidateWprResult.candidateWprModel.policyId, candidateWprCandidatePolicy.id);
+  assert.equal(candidateWprResult.candidateWprModel.policyVersion, candidateWprCandidatePolicy.version);
+  assert.equal(candidateWprResult.candidateWprModel.policyConfigSha256,
+    candidateWprCandidatePolicy.configSha256);
+  assert.equal(candidateWprResult.candidateWprModel.rolloutFeatureProviderIdentitySha256,
+    syntheticWprFeatureProviderIdentitySha256);
+  assert.deepEqual(Object.keys(candidateWprResult.candidateRuntimeArtifacts.wprByPolicy),
+    [candidateWprCandidateKey],
+    'the final Research274 artifact stores only the candidate-keyed WPR model; baseline WPR is never substituted');
+  assert.equal(candidateWprResult.tournament.scheduledPairCount, 10);
+  assert.equal(candidateWprResult.tournament.completedPairCount, 9);
+  assert.equal(candidateWprResult.tournament.blockedPairCount, 1);
+  assert.equal(candidateWprResult.tournament.completedMatchCount, 18);
+  assert.equal(candidateWprResult.tournament.blockedMatchAttemptCeiling, 2);
+  assert.equal(candidateWprResult.tournament.maximumObservedMatchAttempts, 20);
+  assert.equal(candidateWprResult.tournament.matchCountCeiling, 20);
+  assert.equal(candidateWprResult.tournament.completedPairs.length, 9);
+  assert.equal(candidateWprResult.tournament.completedPairs[0].scenarioId,
+    'stage1-candidate-root-0');
+  assert.equal(candidateWprResult.tournament.completedPairs[0].games.length, 2);
+  assert.equal(candidateWprResult.tournament.blockedPairAttempts[0].scenarioId,
+    'stage1-candidate-root-9');
+  assert.equal(candidateWprResult.tournament.blockedPairAttempts[0].code,
+    'SYNTHETIC_CANDIDATE_PAIR_BLOCKED');
+  assert.equal(candidateWprResult.tournament.candidateRolloutCount, 27);
+  assert.equal(candidateWprResult.tournament.baselineRolloutCount, 27);
+  assert.equal(candidateWprResult.tournament.candidateTrainingRootCount, 9);
+  assert.equal(candidateWprResult.tournament.candidateDecisiveTrainingRootCount, 9);
+  assert.deepEqual(candidateWprResult.budget, {
+    schema: 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1',
+    maxPairs: 10,
+    maxPlies: 10,
+    maxMatches: 20,
+    maxRolloutRowsPerPolicy: 200,
+    maxRolloutRowsTotal: 400,
+    maxWprFits: 1,
+    wprTrainerOptionsRef: 'wprFit'
+  });
+  assert.deepEqual(candidateWprResult.metrics, {
+    status: 'NOT_RUN_TRAINING_ONLY',
+    reason: 'candidate WPR was fit on these training-partition rollouts; no held-out evaluator was run on the same roots'
+  });
+  assert.deepEqual(candidateWprResult.candidateRuntimeQualification, {
+    status: 'research_candidate_only',
+    productionQualified: false,
+    simulatorRelative: true,
+    liveTransferEstablished: false
+  });
+  assert.equal(candidateWprResult.candidateRuntimeArtifacts.promotion.qualified, false);
+  assert.equal(candidateWprResult.candidateRuntimeArtifacts.actionValue.model.candidateSetMode,
+    'known_subset_diagnostic');
+  assert.equal(candidateWprResult.candidateRuntimeArtifacts.actionValue.model.candidateSetQualificationEligible,
+    false);
+
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: { ...candidateWprSyntheticBudget, maxMatches: 19 },
+    runTournament: candidateWprTournament
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_BUDGET_INCONSISTENT',
+  'candidate WPR budget must account for both seat-swapped games and rollout upper bounds');
+
+  assert.throws(() => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        rolloutsByPolicy: { [candidateWprBaselineKey]: candidateWprBaselineRows }
+      };
+    }
+  }), error => error?.code === 'STAGE_D_CANDIDATE_WPR_ROLLOUT_POLICY_SET_INVALID',
+  'a baseline-only WPR result cannot fall back when candidate-keyed WPR rows are missing');
+
+  const candidateWprExecution = (candidateRows, overrides = {}) => CandidateWpr.runCandidateWprResearch274({
+    Learning,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        ...overrides.tournament,
+        rolloutsByPolicy: {
+          ...tournament.rolloutsByPolicy,
+          [candidateWprCandidateKey]: candidateRows
+        }
+      };
+    }
+  });
+
+  const candidateWprLowRows = candidateWprExecution(candidateWprCandidateRows.slice(0, 19));
+  assert.equal(candidateWprLowRows.disposition, 'NOT_RUN');
+  assert.equal(candidateWprLowRows.blocker.code, 'STAGE_D_CANDIDATE_WPR_TRAINING_FLOORS_UNMET');
+  assert.ok(candidateWprLowRows.blocker.unmet.includes('minimum_20_complete_terminal_rollouts'));
+  assert.equal(candidateWprLowRows.metrics.status, 'NOT_RUN_TRAINING_ONLY');
+  assert.equal(candidateWprLowRows.candidateWprModel, undefined,
+    'an under-floor sample is reported as NOT_RUN instead of throwing from trainWpr');
+
+  const candidateWprDrawHeavyRows = candidateWprCandidateRows.map((row, index) =>
+    index < 8 ? { ...row, outcome: 'draw' } : row);
+  const candidateWprDrawHeavy = candidateWprExecution(candidateWprDrawHeavyRows);
+  assert.equal(candidateWprDrawHeavy.disposition, 'NOT_RUN');
+  assert.ok(candidateWprDrawHeavy.blocker.unmet.includes('minimum_20_decisive_non_draw_rollouts'),
+    'draw-heavy candidate WPR rows must remain NOT_RUN when decisive outcomes fall below the R369 floor');
+
+  const candidateWprInsufficientDecisiveRoots = makeWprRollouts(
+    'stage1-candidate-root',
+    [...Array(10).fill('ally'), ...Array(10).fill('enemy'), ...Array(5).fill('draw')],
+    5,
+    syntheticWprFeatureProviderIdentity,
+    {
+      policyId: candidateWprCandidatePolicy.id,
+      policyVersion: candidateWprCandidatePolicy.version,
+      policyConfigSha256: candidateWprCandidatePolicy.configSha256,
+      simulatorVersion: runtimeSimulatorVersion
+    }
+  );
+  const candidateWprTooFewDecisiveRoots = candidateWprExecution(candidateWprInsufficientDecisiveRoots);
+  assert.equal(candidateWprTooFewDecisiveRoots.disposition, 'NOT_RUN');
+  assert.ok(candidateWprTooFewDecisiveRoots.blocker.unmet.includes('minimum_5_decisive_source_root_clusters'),
+    'four decisive clusters plus one draw-only cluster must not reach trainWpr');
+
+  const candidateWprLearningWithFitGuard = {
+    ...Learning,
+    trainWpr: () => {
+      throw new Error('trainWpr must not execute when a WPR sample floor is unmet');
+    }
+  };
+  const candidateWprFloorGuarded = CandidateWpr.runCandidateWprResearch274({
+    Learning: candidateWprLearningWithFitGuard,
+    R273,
+    actionValueModel: candidateWprActionModel,
+    continuationPolicy: candidateWprContinuationPolicy,
+    baselinePolicy: candidateWprBaselinePolicy,
+    actionFeatureProvider: candidateWprActionFeatureProvider,
+    actionFeatureNames: ['score'],
+    rolloutFeatureProvider: candidateWprRolloutFeatureProvider,
+    rolloutFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+    rolloutFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+    rolloutFeatureNames: ['score'],
+    wprTrainerOptions: candidateWprTrainerOptions,
+    scenarios: candidateWprScenarios,
+    legalActionsProvider: candidateWprLegalActionsProvider,
+    legalActionProviderId: 'synthetic-r274-legal-actions',
+    legalActionProviderConfigHash: 'a'.repeat(64),
+    candidateWprBudget: candidateWprSyntheticBudget,
+    runTournament: options => {
+      const tournament = candidateWprTournament(options);
+      return {
+        ...tournament,
+        rolloutsByPolicy: {
+          ...tournament.rolloutsByPolicy,
+          [candidateWprCandidateKey]: candidateWprCandidateRows.slice(0, 19)
+        }
+      };
+    }
+  });
+  assert.equal(candidateWprFloorGuarded.disposition, 'NOT_RUN',
+    'sample floor failures return a receipt without calling the WPR fitter');
 
   const syntheticPolicy = {
     id: 'public-state-feature-contract-policy',

@@ -546,6 +546,14 @@
       "added": true
     },
     {
+      "id": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 31694,
+      "sha256": "a999e1597dcf6cecf3962c990749d62c212f263b75a32e0b06595f4a5072d3b1",
+      "added": true
+    },
+    {
       "id": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "oldId": "src/engine_selfplay_wpr_population_r419.js",
       "type": "js",
