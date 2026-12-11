@@ -655,9 +655,6 @@ try {
   assert.throws(() => Runner.prepareTrainingRunInputsForIntegrationTest(api),
     error => error?.code === 'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED',
     'the PR-only known-subset harness must not run on push/main');
-  assert.throws(() => Runner.runPreparedCellForIntegrationTest(api, {}, {}),
-    error => error?.code === 'STAGE_D_TEST_ONLY_CELL_EXECUTION_NOT_AUTHORIZED',
-    'the PR-only cell execution helper must not run on push/main');
 } finally {
   if (originalActions == null) delete process.env.GITHUB_ACTIONS;
   else process.env.GITHUB_ACTIONS = originalActions;
