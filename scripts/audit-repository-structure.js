@@ -110,6 +110,36 @@ function extractPathReferences(content, fromPath, trackedSet) {
       references.push({ from: fromPath, to: withCommonExtension, kind: 'path_literal' });
     }
   }
+
+  // Python's pathlib commonly constructs repository paths as
+  // ROOT / "tests" / "fixtures" / "name.json". The individual string
+  // segments are static even though no single literal contains the full path.
+  // Recognize that narrow source form so active fixtures are not reported as
+  // consumer-free solely because the path is expressed as a pathlib join.
+  if (fromPath.endsWith('.py')) {
+    const pythonRootSegments = 'src|runtime|research|training|data|scripts|tests|build|qualification|history|docs|ui';
+    const pythonPathJoinPattern = new RegExp(
+      "(['\"])(" + pythonRootSegments + ")\\1((?:\\s*\\/\\s*(['\"])[A-Za-z0-9_.@+-]+\\4)+)",
+      'g'
+    );
+    for (const match of content.matchAll(pythonPathJoinPattern)) {
+      const joinedSegments = [
+        match[2],
+        ...Array.from(match[0].matchAll(/\/\s*(['"])([^'"]+)\1/g), part => part[2])
+      ];
+      const candidate = normalizeRepoPath(joinedSegments.join('/'));
+      if (trackedSet.has(candidate)) {
+        references.push({ from: fromPath, to: candidate, kind: 'python_path_join' });
+      } else {
+        const withCommonExtension = ['.js', '.cjs', '.mjs', '.json', '.md', '.yml', '.yaml']
+          .map(extension => candidate + extension)
+          .find(item => trackedSet.has(item));
+        if (withCommonExtension) {
+          references.push({ from: fromPath, to: withCommonExtension, kind: 'python_path_join' });
+        }
+      }
+    }
+  }
   return references;
 }
 
