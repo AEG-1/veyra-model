@@ -694,6 +694,8 @@ async function runScenario({
       deadlineTimer[1].callback();
       await waitFor(() => timeoutSignal.aborted && timeoutAbortEvents === 1,
         'the real R245 deadline aborts the old GET even though its session has already stopped');
+      assert.equal(timeoutSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT',
+        'the late AbortSignal reason is still the bounded R245 deadline, not a Stop release');
       await flushContinuations();
 
       assert.equal(installed.getStatus().shadowRunning, false,
