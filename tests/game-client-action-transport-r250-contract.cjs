@@ -627,6 +627,46 @@ async function main() {
     let getterCalls = 0;
     const malformedPayload = battlePayload();
     const malformedDescriptor = { ...malformedPayload.me.skills[0] };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        throw new Error(`${field} inherited getter must not run`);
+      }
+    });
+    delete malformedDescriptor[field];
+    Object.setPrototypeOf(malformedDescriptor, prototype);
+    malformedPayload.me.skills = [malformedDescriptor];
+
+    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+      payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
+    `${field}: inherited getter must be rejected before Engine-input construction`);
+    assert.equal(getterCalls, 0,
+      `${field}: Engine-input construction must not invoke inherited getters`);
+
+    assert.throws(() => runtimeSkillInventoryProvider({
+      actorId: bridged.actorId,
+      context: {
+        gameClientState: malformedPayload,
+        gameClientActorId: bridged.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientActorBattleKey: bridged.actorBattleKey,
+        gameClientBattleSide: 'ally',
+        gameClientPageUserId: 'u-1'
+      }
+    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
+    `${field}: inherited getter must be rejected before runtime inventory construction`);
+    assert.equal(getterCalls, 0,
+      `${field}: runtime inventory construction must not invoke inherited getters`);
+  }
+
+  for (const field of ['cost', 'resource_cost', 'requires_full_resource', 'advanced_skill_id']) {
+    let getterCalls = 0;
+    const malformedPayload = battlePayload();
+    const malformedDescriptor = { ...malformedPayload.me.skills[0] };
     Object.defineProperty(malformedDescriptor, field, {
       configurable: true,
       enumerable: true,
