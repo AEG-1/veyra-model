@@ -321,6 +321,7 @@ async function runScenario({
   const fetchCalls = [];
   const prompts = [];
   const engineModes = [];
+  const engineInputBuildCalls = [];
   const enginePageUserIdTypes = [];
   const engineActorClasses = [];
   const engineActorResources = [];
@@ -400,6 +401,7 @@ async function runScenario({
     const syntheticEngineApi = Object.create(canonicalEngineApi);
     Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
       value: options => {
+        engineInputBuildCalls.push(true);
         const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
         engineModes.push(input.context?.mode ?? null);
         enginePageUserIdTypes.push(typeof options.pageUserId);
@@ -600,7 +602,10 @@ async function runScenario({
   assert.equal(intervals.size, 0, 'teardown cancels panel refresh');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     'teardown releases the duplicate-install guard');
-  return { fetchCalls, prompts, engineModes, enginePageUserIdTypes, engineActorClasses, engineActorResources };
+  return {
+    fetchCalls, prompts, engineModes, engineInputBuildCalls, enginePageUserIdTypes,
+    engineActorClasses, engineActorResources
+  };
 }
 
 async function main() {
@@ -653,6 +658,8 @@ async function main() {
     expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
   });
   assert.equal(stringMeTurnIdentity.engineModes.length, 0);
+  assert.equal(stringMeTurnIdentity.engineInputBuildCalls.length, 0,
+    'a type-mismatched me.user_id is rejected before the R244 input-provider callback');
   assert.equal(stringMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a text-identical string me.user_id cannot reach R244 when turn.user_id is numeric');
 
@@ -663,6 +670,8 @@ async function main() {
     expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
   });
   assert.equal(missingMeTurnIdentity.engineModes.length, 0);
+  assert.equal(missingMeTurnIdentity.engineInputBuildCalls.length, 0,
+    'a missing me.user_id is rejected before the R244 input-provider callback');
   assert.equal(missingMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a missing me.user_id cannot reach R244');
 
@@ -673,6 +682,8 @@ async function main() {
     expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
   });
   assert.equal(mismatchedMeTurnIdentity.engineModes.length, 0);
+  assert.equal(mismatchedMeTurnIdentity.engineInputBuildCalls.length, 0,
+    'a mismatched me.user_id is rejected before the R244 input-provider callback');
   assert.equal(mismatchedMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a different me.user_id cannot reach R244');
 
