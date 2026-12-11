@@ -1,0 +1,76 @@
+name: VEYRA repository consumer audit evidence
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'feature/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-repository-consumer-audit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository-consumer-audit:
+    name: Generate exact-ref tracked-path consumer inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate machine-readable and Markdown consumer maps
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/audit-repository-structure.js --json > "$RUNNER_TEMP/veyra-repository-consumer-audit.json"
+          node scripts/audit-repository-structure.js > "$RUNNER_TEMP/veyra-repository-consumer-audit.md"
+
+      - name: Verify full tracked-path coverage and summarize review candidates
+        env:
+          AUDIT_JSON: ${{ runner.temp }}/veyra-repository-consumer-audit.json
+        run: |
+          node tests/repository-structure-audit.cjs
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync(process.env.AUDIT_JSON, 'utf8'));
+          const lines = [
+            '## Repository consumer audit',
+            '',
+            `- Snapshot: ${process.env.GITHUB_SHA}`,
+            `- Tracked files: ${report.summary.trackedFileCount}`,
+            `- Registered modules: ${report.summary.registeredModuleCount}`,
+            `- Builder dependency edges: ${report.summary.builderDependencyEdgeCount}`,
+            `- Unresolved builder dependencies: ${report.unresolvedBuilderDependencies.length}`,
+            `- Unresolved static imports: ${report.unresolvedStaticImports.length}`,
+            `- Exact duplicate source contents: ${report.exactDuplicateContent.length}`,
+            '',
+            '### Conservative review candidates (not deletion recommendations)',
+            ''
+          ];
+          if (report.candidateOrphans.length) {
+            for (const item of report.candidateOrphans) {
+              lines.push(`- \`${item.path}\` — ${item.classification}; ${item.staticConsumerCount} detected static consumers`);
+            }
+          } else {
+            lines.push('- None detected by the conservative static rules.');
+          }
+          lines.push('', 'The JSON/Markdown artifacts contain the complete per-path map. Static analysis does not exclude computed imports, reflection, shell-generated paths or external consumers.');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+          NODE
+
+      - name: Upload complete machine-readable and Markdown inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-repository-consumer-audit-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/veyra-repository-consumer-audit.json
+            ${{ runner.temp }}/veyra-repository-consumer-audit.md
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9

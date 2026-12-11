@@ -11,6 +11,23 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
+// Keep the CI workflow inventory synchronized with the tracked workflow tree.
+// New workflows must document their trigger, permission and artifact boundary.
+const workflowDirectory = path.join(repositoryRoot, '.github', 'workflows');
+const workflowFiles = fs.readdirSync(workflowDirectory)
+  .filter(fileName => fileName.endsWith('.yml'))
+  .sort();
+const ciDocumentation = fs.readFileSync(path.join(repositoryRoot, 'docs', 'CI_AND_TESTS.md'), 'utf8');
+const documentedWorkflowFiles = ciDocumentation.split(/\r?\n/)
+  .filter(line => line.startsWith('| `') && line.includes('.yml` |'))
+  .map(line => line.slice(3, line.indexOf('` |', 3)))
+  .sort();
+assert.deepEqual(documentedWorkflowFiles, workflowFiles,
+  'docs/CI_AND_TESTS.md must inventory every tracked workflow exactly once');
+assert.ok(ciDocumentation.includes(
+  `The current tracked \`.github/workflows/\` inventory contains ${workflowFiles.length} workflows.`
+), 'the documented workflow count must match the tracked workflow tree');
+
 assert.ok(agentInstructions.includes("Start from the repository's current state"));
 assert.ok(agentInstructions.includes('Read the **body only** of [issue #492]'));
 assert.ok(agentInstructions.includes('sole live dispatch index'));
@@ -53,6 +70,11 @@ for (const item of report.classifications) {
   assert.ok(Array.isArray(item.directImportPaths), item.path + ' needs direct static imports');
   assert.ok(Array.isArray(item.externalImportSpecifiers), item.path + ' needs external import evidence');
   assert.ok(Array.isArray(item.consumerEvidence), item.path + ' needs consumer evidence records');
+  assert.equal(item.staticConsumerCount, item.consumerEvidence.length,
+    item.path + ' staticConsumerCount counts reference records, not distinct source files');
+  assert.deepEqual(item.consumerPaths,
+    [...new Set(item.consumerEvidence.map(reference => reference.from))].sort(),
+    item.path + ' consumerPaths lists distinct consuming source files');
   assert.ok(['dynamic_or_external_use_not_excluded_by_static_scan', 'static_path_scan_only']
     .includes(item.dynamicConsumerAssessment));
 }
@@ -98,6 +120,27 @@ assert.ok(r553.consumerEvidence.some(row =>
 assert.ok(r553.consumerEvidence.some(row =>
   row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'path_literal'),
   'the browser decision entrypoint has an explicit literal R553 provider reference');
+
+// pathlib joins are static consumers too: the audited formula-type fixture is
+// assembled from quoted path segments in the Python regression test rather
+// than one full-path literal.
+const embeddedMemberFixturePath = [
+  'tests', 'fixtures', 'raw_embedded_formula_member_types_v1.json'
+].join('/');
+const embeddedMemberPythonTestPath = [
+  'tests', 'test_historical_pvp_raw_embedded_formula_paths.py'
+].join('/');
+const embeddedMemberFixture = report.classifications.find(item =>
+  item.path === embeddedMemberFixturePath);
+assert.equal(embeddedMemberFixture.classification, 'test_or_regression_consumer');
+assert.ok(embeddedMemberFixture.consumerEvidence.some(row =>
+  row.from === embeddedMemberPythonTestPath && row.kind === 'python_path_join'),
+  'Python pathlib path segments must resolve to the consumed fixture');
+assert.ok(embeddedMemberFixture.consumerPaths.includes(embeddedMemberPythonTestPath),
+  'consumerPaths must expose the Python test as a distinct consuming source file');
+assert.equal(report.candidateOrphans.some(item =>
+  item.path === embeddedMemberFixturePath), false,
+  'a statically consumed fixture must not be listed as a candidate orphan');
 assert.deepEqual(r553.bundleTargets, ['decision', 'headless'],
   'R553 is reachable from both maintained product build targets');
 assert.equal(r553.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
