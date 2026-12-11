@@ -154,6 +154,32 @@ async function main() {
   // R244 builds a stable Engine-local ID bridge from the complete same-response
   // roster. Unknown class/max-token/profile fields remain unknown; role follows
   // the exact class fallback already enforced by R245.
+  const normalizedSourceContract = R244.normalizeGameClientBattleState(
+    battlePayload(), { pageUserId: 'u-1', myBattleSide: 'ally' }
+  ).sourceContract;
+  assert.deepEqual(normalizedSourceContract.actionEndpoint, {
+    presenceSignal: 'observed_boolean_signal_only',
+    evidenceRef: 'docs/evidence/current-client/manual-devtools-2026-12-08.json#inlineScriptSignals.battle_page.actionEndpoint',
+    path: null,
+    pathStatus: 'not_observed'
+  }, 'the accepted receipt establishes endpoint presence only, not its URL');
+  assert.deepEqual(normalizedSourceContract.actionSubmission, {
+    status: 'unverified',
+    method: null,
+    contentType: null,
+    actionName: null,
+    fields: null,
+    csrf: 'not_retained',
+    responseAcceptance: null,
+    serverPermission: 'not_established',
+    idempotency: 'not_established'
+  }, 'no unretained POST schema or server authority may be represented as observed');
+  assert.match(
+    fs.readFileSync(path.join(repositoryRoot, 'runtime/adapters/game_client_action_transport_research245.js'), 'utf8'),
+    /implementation assumptions, not a corroborated page\/server contract/,
+    'R245 describes its action write path as an unverified implementation assumption'
+  );
+
   const bridged = R244.buildGameClientNativeEngineInputResearch244({
     payload: battlePayload(), pageUserId: 'u-1', myBattleSide: 'ally'
   });
