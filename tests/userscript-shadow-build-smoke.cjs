@@ -611,6 +611,8 @@ async function runScenario({
         'a GET resolved after match navigation cannot publish a shadow decision');
       assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
         'the installed host reports only its fixed page-context diagnostic after navigation');
+      assert.equal(installed.getStatus().killSwitchEngaged, true,
+        'installed page-navigation teardown engages and retains the underlying R245 transport kill switch');
       assert.equal(engineInputBuildCalls.length, 0,
         'a state response from the prior page is discarded before the R244 input builder');
       assert.equal(fetchCalls.length, 1,
@@ -632,6 +634,8 @@ async function runScenario({
         'an Engine-input result resolved after match navigation cannot produce a decision');
       assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
         'the installed host reports the fixed page-context diagnostic after async builder navigation');
+      assert.equal(installed.getStatus().killSwitchEngaged, true,
+        'navigation during the installed R244 continuation engages and retains the R245 transport kill switch');
       assert.equal(fetchCalls.length, 1,
         'navigation does not start another state read or schedule another poll');
     } else {
