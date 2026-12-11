@@ -13,6 +13,7 @@ const R385 = require('../src/actions/native_availability_evidence_adapter_r385.j
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
 const CurrentViewerR553 = require('../src/actions/current_viewer_native_legal_action_provider_r553.js');
+const StageDRunnerR489 = require('../scripts/plan07_stage_d_training_run.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
@@ -4083,7 +4084,7 @@ async function main() {
   // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
   // R553 validates the full candidate; R245 only builds a request object below.
   // No transport is created and no POST is sent.
-  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2]) {
+  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null) {
     const deadTargetSlotSet = new Set(deadTargetSlots);
     const payload = battlePayload();
     const allies = {};
@@ -4144,6 +4145,7 @@ async function main() {
       ally: { players_by_num: allies },
       enemy: { players_by_num: enemies }
     };
+    if (typeof mutatePayload === 'function') mutatePayload(payload);
 
     const state = R244.normalizeGameClientBattleState(payload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
@@ -4238,6 +4240,132 @@ async function main() {
     .skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(currentGetReviveDisposition.status, 'legal_candidates');
   assert.equal(currentGetReviveDisposition.legalActionCount, 1);
+
+  // The R423 provenance projection is carried through the maintained R553 /
+  // NativeActionCatalog path as separate diagnostic evidence. It does not
+  // change the canonical one-target Revive candidate or submission boundary.
+  const reviveProjection = currentGetReviveDisposition.reviveRecipientStateProjection;
+  assert.ok(reviveProjection, 'R553 surfaces the current-viewer R423 recipient projection in the per-skill diagnostic');
+  assert.equal(Object.hasOwn(currentGetReviveAction.legalityEvidence, 'reviveRecipientStateProjection'), false,
+    'source provenance is not copied into action legality evidence');
+  assert.equal(Object.hasOwn(currentGetReviveAction, 'reviveRecipientStateCoverage'), false,
+    'R489 coverage is not copied into native action specs or submission objects');
+  const engineReviveRecipientCoverage = currentGetReviveDisposition.reviveRecipientStateCoverage;
+  assert.ok(engineReviveRecipientCoverage,
+    'a complete R423 projection yields a separate v2 coverage envelope in the per-skill diagnostic');
+  assert.equal(reviveProjection.schema,
+    'veyra.current_viewer_r244_revive_recipient_projection.r423.v1');
+  assert.equal(reviveProjection.completeness, 'complete');
+  assert.equal(reviveProjection.actorSide, 'ally');
+  assert.equal(reviveProjection.actorSideSourcePath, 'turn.side');
+  assert.equal(reviveProjection.targetSide, 'ally');
+  assert.equal(reviveProjection.targetSideSourcePath, 'teams.ally.players_by_num');
+  assert.equal(reviveProjection.targetCount, 5,
+    'the projection includes every non-vacant same-side roster member, not only dead candidates');
+  assert.equal(reviveProjection.recipients.length, 5);
+  assert.ok(reviveProjection.recipients.every(row =>
+    /^[a-f0-9]{64}$/.test(row.targetKey)
+      && row.targetSide === 'ally'
+      && row.targetSideSourcePath === 'teams.ally.players_by_num'
+      && row.sameSideAsActor === true
+  ), 'recipient identifiers are opaque hashes and every row is bound to the actor side');
+  assert.equal(new Set(reviveProjection.recipients.map(row => row.targetKey)).size, 5,
+    'the same-side source roster maps to unique privacy-safe recipient identities');
+  assert.equal(reviveProjection.recipients.filter(row =>
+    row.hpSourceState === 'number_zero' && row.aliveSourceState === 'boolean_false').length, 1,
+  'the defeated recipient remains distinguishable from the four living same-side members');
+  assert.ok(reviveProjection.recipients.every(row =>
+    ['number_zero', 'number_positive'].includes(row.hpSourceState)
+      && ['boolean_true', 'boolean_false'].includes(row.aliveSourceState)
+      && row.maxHpSourceState === 'number_positive'
+      && row.shieldSourceState === 'number_zero'
+  ), 'accepted source states preserve JSON-number and Boolean wire types only');
+  const serializedReviveProjection = JSON.stringify(reviveProjection);
+  for (const rawValue of [
+    'u-1', '7001', 'ally:1', 'ally:2', 'ally:3', 'ally:4', 'ally:5',
+    'enemy:1', 'live-revive-0', 'game-client:'
+  ]) {
+    assert.equal(serializedReviveProjection.includes(rawValue), false,
+      'R423 projection must not expose raw account, match, descriptor, or battle identifiers: ' + rawValue);
+  }
+
+  const expectedReviveSkillDescriptorSha256 = StageDRunnerR489.digest(
+    require('../data/skill_book.json').skills.Revive
+  );
+  assert.equal(reviveProjection.descriptorBindingSha256, expectedReviveSkillDescriptorSha256,
+    'R423 binds the exact canonical class-skill descriptor digest expected by R489');
+  const reviveRecipientCoverage = StageDRunnerR489.createReviveRecipientStateCoverageR489(
+    reviveProjection
+  );
+  assert.deepEqual(engineReviveRecipientCoverage, reviveRecipientCoverage,
+    'the maintained Engine diagnostic v2 envelope exactly matches the Stage-D adapter and validator input');
+  assert.deepEqual(
+    StageDRunnerR489.createReviveRecipientStateCoverageR489(reviveProjection),
+    reviveRecipientCoverage,
+    'the same source projection produces a deterministic R489 v2 envelope'
+  );
+  assert.equal(reviveRecipientCoverage.schema, 'veyra.r489.revive_recipient_state_coverage.v2');
+  assert.equal(reviveRecipientCoverage.completeness, 'complete');
+  assert.equal(reviveRecipientCoverage.targetCount, 5);
+  assert.equal(reviveRecipientCoverage.actorSideSourcePath, 'turn.side');
+  assert.ok(reviveRecipientCoverage.targets.every(row =>
+    /^[a-f0-9]{64}$/.test(row.targetKey)
+      && row.descriptorBindingSha256 === expectedReviveSkillDescriptorSha256
+      && row.responseIdentitySha256 === reviveProjection.responseIdentitySha256
+      && row.turnIdentitySha256 === reviveProjection.turnIdentitySha256
+      && row.actorIdentitySha256 === reviveProjection.actorIdentitySha256
+      && row.recipientBindingSha256 === reviveRecipientCoverage.recipientSetSha256
+  ), 'R489 v2 recipient rows bind to one canonical descriptor, response, turn, actor and complete set');
+  const serializedReviveCoverage = JSON.stringify(reviveRecipientCoverage);
+  for (const rawValue of [
+    'u-1', '7001', 'ally:1', 'ally:2', 'ally:3', 'ally:4', 'ally:5',
+    'enemy:1', 'live-revive-0', 'game-client:'
+  ]) {
+    assert.equal(serializedReviveCoverage.includes(rawValue), false,
+      'persistable R489 coverage must not disclose raw identifiers: ' + rawValue);
+  }
+  const validatedReviveCoverage = StageDRunnerR489.validateReviveRecipientStateCoverage(
+    { recipientStateCoverage: reviveRecipientCoverage },
+    { skillDescriptorSha256: expectedReviveSkillDescriptorSha256 }
+  );
+  assert.equal(validatedReviveCoverage.schema, 'veyra.r489.revive_recipient_state_coverage.v2');
+  assert.equal(validatedReviveCoverage.targetCount, 5);
+  assert.equal(validatedReviveCoverage.targets.every(row => row.targetSide === 'ally'), true);
+
+  // Malformed source types still produce an incomplete same-response
+  // projection, including on NativeActionCatalog's early unresolved path.
+  // They never become legal Revive candidates and cannot produce R489 v2.
+  const malformedReviveCases = [
+    ['missing shield', currentGetReviveCase({}, [2], payload => {
+      delete payload.teams.ally.players_by_num['2'].shield;
+    }), row => row.shieldSourceState === 'absent'],
+    ['null max HP', currentGetReviveCase({ hp_max: null }), row => row.maxHpSourceState === 'null'],
+    ['zero max HP', currentGetReviveCase({ hp_max: 0 }), row => row.maxHpSourceState === 'number_zero'],
+    ['numeric-string max HP', currentGetReviveCase({ hp_max: '100' }), row => row.maxHpSourceState === 'nonempty_string'],
+    ['empty-string shield', currentGetReviveCase({ shield: '' }), row => row.shieldSourceState === 'empty_string'],
+    ['Boolean-false shield', currentGetReviveCase({ shield: false }), row => row.shieldSourceState === 'boolean_false'],
+    ['numeric-string shield', currentGetReviveCase({ shield: '0' }), row => row.shieldSourceState === 'nonempty_string']
+  ];
+  for (const [label, fixture, sourceStateMatch] of malformedReviveCases) {
+    const disposition = fixture.legalActions._nativeDecisionMetadata.skillDispositionReport
+      .find(row => row.skillName === 'Revive');
+    assert.equal(fixture.legalActions.some(action => action.skill?.name === 'Revive'), false,
+      label + ': malformed source types must not create legal Revive candidates');
+    assert.equal(disposition.status, 'unresolved',
+      label + ': the existing early Revive safety gate remains closed');
+    assert.ok(disposition.reviveRecipientStateProjection,
+      label + ': early unresolved disposition retains the R423 diagnostic projection');
+    assert.equal(Object.hasOwn(disposition, 'reviveRecipientStateCoverage'), false,
+      label + ': incomplete source provenance must not emit an R489 v2 coverage envelope');
+    assert.equal(disposition.reviveRecipientStateProjection.completeness, 'incomplete',
+      label + ': malformed source type cannot be promoted to complete coverage');
+    assert.ok(disposition.reviveRecipientStateProjection.recipients.some(sourceStateMatch),
+      label + ': R423 preserves the exact source type distinction');
+    assert.throws(() => StageDRunnerR489.createReviveRecipientStateCoverageR489(
+      disposition.reviveRecipientStateProjection
+    ), error => error && error.code === 'R489_REVIVE_RECIPIENT_PROJECTION_INCOMPLETE',
+    label + ': incomplete provenance must not generate an R489 v2 envelope');
+  }
 
   // The R423 contract must enumerate every defeated same-side recipient, not
   // merely prove that one selected recipient is valid. Two simultaneous dead

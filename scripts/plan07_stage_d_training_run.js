@@ -1078,6 +1078,101 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
   return summary;
 }
 
+function createReviveRecipientStateCoverageR489(projection) {
+  const invalid = (code, message) => fail(message, code);
+  const incomplete = message => invalid('R489_REVIVE_RECIPIENT_PROJECTION_INCOMPLETE',
+    message || 'R489 requires a complete same-response R423 Revive recipient-state projection');
+  const bindingError = message => invalid('R489_REVIVE_RECIPIENT_BINDING_INVALID',
+    message || 'R489 Revive recipient projection has invalid actor, descriptor, roster or source bindings');
+  const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const projectionFields = [
+    'schema', 'completeness', 'descriptorBindingSha256', 'responseIdentitySha256',
+    'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
+    'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
+  ].sort();
+  if (!projection || typeof projection !== 'object' || Array.isArray(projection)
+      || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
+      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1'
+      || projection.completeness !== 'complete'
+      || !Array.isArray(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || projection.targetCount !== projection.recipients.length) {
+    incomplete();
+  }
+  const actorSide = projection.actorSide;
+  if (!['ally', 'enemy'].includes(actorSide)
+      || projection.actorSideSourcePath !== 'turn.side'
+      || projection.targetSide !== actorSide
+      || projection.targetSideSourcePath !== 'teams.' + actorSide + '.players_by_num'
+      || !isDigest(projection.responseIdentitySha256)
+      || !isDigest(projection.turnIdentitySha256)
+      || !isDigest(projection.actorIdentitySha256)
+      || typeof projection.evidence !== 'string' || !projection.evidence.trim()) {
+    bindingError();
+  }
+  const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
+  const descriptorBindingSha256 = digest(skillBook.skills?.Revive);
+  if (!isDigest(descriptorBindingSha256)
+      || projection.descriptorBindingSha256 !== descriptorBindingSha256) {
+    bindingError('R489 Revive projection must bind the exact canonical data/skill_book.json descriptor digest');
+  }
+
+  const recipientFields = [
+    'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
+    'shieldSourceState', 'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
+  ].sort();
+  const seen = new Set();
+  const rows = [];
+  for (const recipient of projection.recipients) {
+    if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)
+        || Object.keys(recipient).sort().join('|') !== recipientFields.join('|')
+        || !isDigest(recipient.targetKey) || seen.has(recipient.targetKey)
+        || recipient.targetSide !== actorSide
+        || recipient.targetSideSourcePath !== projection.targetSideSourcePath
+        || recipient.sameSideAsActor !== true) {
+      bindingError('R489 Revive projection rejects missing, duplicate, raw, or cross-side recipient identities');
+    }
+    seen.add(recipient.targetKey);
+    if (!['number_zero', 'number_positive'].includes(recipient.hpSourceState)
+        || !['boolean_true', 'boolean_false'].includes(recipient.aliveSourceState)
+        || recipient.maxHpSourceState !== 'number_positive'
+        || !['number_zero', 'number_positive'].includes(recipient.shieldSourceState)) {
+      incomplete('R489 Revive coverage cannot promote absent, null, malformed or non-JSON-number recipient states');
+    }
+    rows.push({
+      targetKey: recipient.targetKey,
+      hpSourceState: recipient.hpSourceState,
+      aliveSourceState: recipient.aliveSourceState,
+      maxHpSourceState: recipient.maxHpSourceState,
+      shieldSourceState: recipient.shieldSourceState,
+      descriptorBindingSha256,
+      responseIdentitySha256: projection.responseIdentitySha256,
+      turnIdentitySha256: projection.turnIdentitySha256,
+      actorIdentitySha256: projection.actorIdentitySha256,
+      actorSide,
+      actorSideSourcePath: 'turn.side',
+      targetSide: recipient.targetSide,
+      targetSideSourcePath: recipient.targetSideSourcePath,
+      sameSideAsActor: true
+    });
+  }
+  rows.sort((left, right) => left.targetKey.localeCompare(right.targetKey));
+  const recipientSetSha256 = digest(rows);
+  return {
+    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
+    completeness: 'complete',
+    descriptorBindingSha256,
+    responseIdentitySha256: projection.responseIdentitySha256,
+    turnIdentitySha256: projection.turnIdentitySha256,
+    actorIdentitySha256: projection.actorIdentitySha256,
+    actorSide,
+    actorSideSourcePath: 'turn.side',
+    targetCount: rows.length,
+    recipientSetSha256,
+    targets: rows.map(row => ({ ...row, recipientBindingSha256: recipientSetSha256 }))
+  };
+}
+
 function validateReviveRecipientStateCoverage(domain, expected) {
   const coverage = domain.recipientStateCoverage;
   const invalid = () => fail('Revive requires the exact same-response, typed recipient-state set and descriptor bindings',
@@ -2324,6 +2419,7 @@ module.exports = Object.freeze({
   candidateCoverageFieldValues,
   validateCandidateCoverageDomains,
   validateReviveRecipientStateCoverage,
+  createReviveRecipientStateCoverageR489,
   buildLoadoutManifests,
   verifyCandidateCoverageAcceptanceEvidence,
   validateCandidateCoverageReceiptR489,
