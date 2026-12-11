@@ -159,3 +159,25 @@ npm run test:repository-build-integrity
 The maintained audit classifies every tracked path and records imports, detected external imports, path/package/workflow consumers, registry membership, build target reachability and unresolved static references. Static analysis cannot rule out computed imports, reflection, shell-generated paths or out-of-repository consumers. A zero-consumer row remains a review candidate, not a deletion decision.
 
 **Disposition:** the tree baseline is reconciled through `15b2fdb530fa057e815bb24e75b71ece0e04caf1`; no speculative rename, merge or deletion is proposed. #485 remains open for any later candidate with one demonstrated behavior owner, complete consumer migration and behavior-preserving tests.
+
+## Candidate disposition — 2026-12-11
+
+**Audit source:** exact combined #619/#620 PR tree `6921a7345d7b06a05a82a3ac32d3f4c46f99894e`; repository-consumer-audit workflow run `48851422548`, artifact `16558647334` (JSON + Markdown, 30-day retention). The report covered 328 tracked paths, 79 registered modules and 204 builder edges. Its three conservative candidates were reviewed against Git history and direct consumers; the classifications are review prompts, not deletion proof.
+
+### Retired Cloudflare egress diagnostic — removed
+
+- `scripts/phase1/cloudflare-route-diagnostic/wrangler.toml` — zero detected static consumers; temporary Worker deployment configuration.
+- `scripts/phase1/cloudflare-route-diagnostic/worker.mjs` — fixed-target, authenticated, GET-only one-probe Worker; no live product consumer.
+- `tests/phase1/cloudflare-route-diagnostic.test.mjs` — isolated local contract test, not present in the registered Node test groups and with no active workflow consumer.
+
+All three paths originated in PR #499 (`diag: test Cloudflare temporary Worker egress`, commit `a40cbbf0e89de1958d0731e4731fecaf751019fe`). They existed solely to make one fixed lobby GET through a temporary Cloudflare Worker after a GitHub-hosted runner 403. Owner-directed PR #503 (`5399e1b6e98a525e3a29fe6b28d8f65780cfc99f`) explicitly removed `.github/workflows/phase1-cloudflare-route-diagnostic.yml` with the commit subject `ci: retire one-shot Cloudflare route diagnostic`; it also retired credentialed capture and amended Plan A1 to prohibit recreating proxy/Cloudflare challenge probes or repeating the unchanged 403. The remaining three files therefore had no active deploy, test-runner or product consumer after the owner retirement.
+
+**Disposition:** remove these three orphaned diagnostic-only paths together. Preserve their source history and PR #499/#503 provenance. This does not alter the owner-approved manual GET-only evidence receipt, the retired capture boundary, any Engine/runtime behavior, or any action/production permission.
+
+### Formula member-type fixture — retained
+
+`tests/fixtures/raw_embedded_formula_member_types_v1.json` was also reported as a zero-static-consumer candidate. Direct inspection found a dynamic/path-composed consumer in `tests/test_historical_pvp_raw_embedded_formula_paths.py` (`FIXTURE_PATH = ROOT / "tests" / "fixtures" / "raw_embedded_formula_member_types_v1.json"`), which reads the fixture and verifies the 190 named scalar members, two array parents, array-item markers, redacted dynamic member and 192-path documentation crosswalk. Keep the fixture. Its apparent orphan classification demonstrates why static zero-inbound counts cannot authorize deletion.
+
+### Current PR
+
+The implementation deletion branch `cleanup/retire-cloudflare-egress-diagnostic-r485-20261211` removes only the three retired Cloudflare diagnostic files and appends this disposition. It makes no source mechanics, training, evidence, workflow, authorization or protected-root changes.
