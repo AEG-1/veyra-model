@@ -627,6 +627,17 @@ async function main() {
   assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
     'a missing roster identity blocks canonical Engine input construction');
 
+  // A numeric turn user ID must not match a string roster user ID even when
+  // their text representations are identical.
+  const strictTypeTurnRosterIdentity = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: '4401',
+    turnSide: 'ally', pinAccountId: '4401', pinSide: 'ally',
+    expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(strictTypeTurnRosterIdentity.engineModes.length, 0,
+    'same-text different-type user IDs are rejected before the R244 Engine input builder');
+
   const duplicateTurnRosterKey = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally', duplicateTurnKey: true,
     pinAccountId: '4401', pinSide: 'ally',
