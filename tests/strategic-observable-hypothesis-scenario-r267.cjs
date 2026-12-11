@@ -142,6 +142,8 @@ const truncated = buildHypothesisCompletionSetR267({
   maxScenarioCount: 2,
   hypothesisGroups: [{
     id: 'recipient',
+    rationale: 'Three modeled alternatives for the same unobserved recipient link.',
+    evidenceRefs: ['fixture://aegis-observation'],
     options: [
       { id: 'one', assumption: 'one', patches: [] },
       { id: 'two', assumption: 'two', patches: [] },
@@ -179,6 +181,8 @@ const incompleteOptions = buildHypothesisCompletionSetR267({
   },
   hypothesisGroups: [{
     id: 'recipient',
+    rationale: 'A deliberately malformed sibling alternative must not make the remaining set exhaustive.',
+    evidenceRefs: ['fixture://aegis-observation'],
     options: [
       { id: 'valid', assumption: 'retain the missing field', patches: [] },
       { id: 'invalid', assumption: '', patches: [] }
@@ -197,6 +201,8 @@ const identityPatch = buildHypothesisCompletionSetR267({
   baselineScenario: baseline,
   hypothesisGroups: [{
     id: 'forbidden-identity-override',
+    rationale: 'Identity and permission are not mechanic hypotheses.',
+    evidenceRefs: ['fixture://actor-identity'],
     options: [{
       id: 'swap-actor-side',
       assumption: 'an invalid hypothesis that changes actor identity/side',

@@ -141,10 +141,16 @@ function buildHypothesisCompletionSetR267({
   const seenGroupIds = new Set();
   for (const [index, group] of sortedGroups.entries()) {
     const groupId = typeof group?.id === 'string' ? group.id.trim() : '';
-    if (!groupId || seenGroupIds.has(groupId) || !Array.isArray(group.options)) {
+    const groupRationale = typeof group?.rationale === 'string' ? group.rationale.trim() : '';
+    const groupEvidenceRefs = Array.isArray(group?.evidenceRefs) ? group.evidenceRefs : [];
+    if (!groupId || seenGroupIds.has(groupId) || !Array.isArray(group.options)
+        || !groupRationale || groupEvidenceRefs.length === 0
+        || !groupEvidenceRefs.every(ref => typeof ref === 'string' && ref.trim())) {
       unmodeledGroups.push({
         groupId: groupId || `unidentified_${index}`,
-        disposition: 'not_modeled_invalid_group'
+        disposition: 'not_modeled_invalid_group_or_missing_context',
+        rationalePresent: Boolean(groupRationale),
+        evidenceRefCount: groupEvidenceRefs.length
       });
       continue;
     }
@@ -163,7 +169,7 @@ function buildHypothesisCompletionSetR267({
         : (Array.isArray(group.evidenceRefs) ? group.evidenceRefs : []);
       if (!optionId || optionIds.has(optionId) || !assumption
           || !HYPOTHESIS_EVIDENCE_CLASSES.has(evidenceClass)
-          || !Array.isArray(patches)
+          || !Array.isArray(patches) || evidenceRefs.length === 0
           || !evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())) {
         rejectedOptions.push({
           optionId: optionId || `unidentified_${optionIndex}`,
@@ -192,7 +198,7 @@ function buildHypothesisCompletionSetR267({
     }
     groupRows.push({
       id: groupId,
-      rationale: typeof group.rationale === 'string' ? group.rationale : '',
+      rationale: groupRationale,
       options: validOptions,
       rejectedOptions
     });
