@@ -628,11 +628,11 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4401,
     duplicateTurnRosterKey: true, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_key_roster_membership_missing_or_ambiguous'
   });
   assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
-    'two same-side rows sharing turn.key are rejected before the R244 Engine input builder');
+    'R245 rejects duplicate turn.key membership before the custom R244 input provider runs');
 
   // A numeric turn user ID must not match a string roster user ID even when
   // their text representations are identical.
