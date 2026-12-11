@@ -452,6 +452,18 @@ async function main() {
     `${label}: malformed source identity must not be admitted as complete runtime inventory`);
   }
 
+  const hasSanitizedDescriptorError = (error, expectedCode, field) => {
+    assert.equal(error.code, expectedCode);
+    assert.equal(error.path, `me.skills[0].${field}`);
+    assert.equal(typeof error.present, 'boolean');
+    assert.equal(typeof error.valueType, 'string');
+    assert.doesNotMatch(error.message, /Slash|enemy|\\[object Object\\]/,
+      'descriptor diagnostics must not echo raw skill names or targets');
+    assert.doesNotMatch(JSON.stringify(error), /Slash|enemy|\\[object Object\\]/,
+      'enumerable error fields must contain only path/presence/type diagnostics');
+    return true;
+  };
+
   // The accepted current-viewer source shape records skill names and
   // populated targets as strings. Do not let String(array/object) coercion
   // silently bind malformed descriptors to real names or canonical targets.
@@ -478,7 +490,7 @@ async function main() {
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_NAME_INVALID',
+    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_NAME_INVALID', 'name'),
     `${label}: R244 must reject malformed skill name before Engine-input construction`);
 
     assert.throws(() => runtimeSkillInventoryProvider({
@@ -491,7 +503,7 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_NAME_INVALID',
+    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_NAME_INVALID', 'name'),
     `${label}: malformed skill name must not be admitted as complete runtime inventory`);
   }
 
@@ -514,7 +526,7 @@ async function main() {
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
     `${label}: populated non-string target must fail before Engine-input construction`);
 
     assert.throws(() => runtimeSkillInventoryProvider({
@@ -527,7 +539,7 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
     `${label}: populated non-string target must not be admitted as complete runtime inventory`);
   }
 
@@ -548,6 +560,17 @@ async function main() {
     assert.equal(normalized.me.skills[0].targetType, 'enemy',
       `${label}: page-documented absent/null/empty target fallback remains enemy`);
   }
+
+  const validStringTargetPayload = battlePayload();
+  validStringTargetPayload.me.skills[0].target = 'ally_dead';
+  const validStringTarget = R244.normalizeGameClientBattleState(validStringTargetPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  assert.equal(validStringTarget.me.skills[0].targetType, 'ally_dead',
+    'a valid source target string is preserved exactly rather than coerced');
+  assert.equal(validStringTarget.me.skills[0].panel, 'reviveGrid',
+    'valid source target strings retain their documented client panel mapping');
 
   // The historical raw inventory contains a numeric roster-object .slot leaf
   // separately from the parent players_by_num map key. R244 deliberately uses
