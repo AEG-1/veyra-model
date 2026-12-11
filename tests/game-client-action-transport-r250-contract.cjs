@@ -110,11 +110,26 @@ function createManualTimerHarness() {
 
 class FakeAbortController {
   constructor() {
-    this.signal = { aborted: false, reason: undefined };
+    const listeners = new Set();
+    this.listeners = listeners;
+    this.signal = {
+      aborted: false,
+      reason: undefined,
+      addEventListener(type, listener) {
+        if (type === 'abort' && typeof listener === 'function') listeners.add(listener);
+      },
+      removeEventListener(type, listener) {
+        if (type === 'abort') listeners.delete(listener);
+      }
+    };
   }
   abort(reason) {
+    if (this.signal.aborted) return;
     this.signal.aborted = true;
     this.signal.reason = reason;
+    const event = { type: 'abort', target: this.signal };
+    for (const listener of [...this.listeners]) listener.call(this.signal, event);
+    this.listeners.clear();
   }
 }
 
@@ -2954,6 +2969,77 @@ async function main() {
     'a successful request must not be aborted');
   assert.equal(successfulTimeouts.scheduled[0].cleared, true,
     'a successful request must also clear its deadline timer');
+
+  // Caller cancellation composes with the request-local deadline controller.
+  const callerAbortTimers = createManualTimerHarness();
+  const callerController = new FakeAbortController();
+  let composedAbortSignal = null;
+  let callerAbortOperationCalls = 0;
+  const callerCancelledOperation = R245.runWithRequestDeadlineResearch245(
+    'battle_state_get',
+    signal => {
+      composedAbortSignal = signal;
+      callerAbortOperationCalls += 1;
+      return new Promise(() => {});
+    },
+    {
+      callerSignal: callerController.signal,
+      timeoutMs: 500,
+      setTimeoutImpl: callerAbortTimers.setTimeout,
+      clearTimeoutImpl: callerAbortTimers.clearTimeout,
+      AbortControllerImpl: FakeAbortController
+    }
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(callerAbortOperationCalls, 1);
+  assert.equal(composedAbortSignal.aborted, false);
+  callerController.abort(new Error('operator Stop'));
+  await assert.rejects(callerCancelledOperation, error =>
+    error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+      && error.requestKind === 'battle_state_get'
+      && error.requestSent === false,
+  'caller cancellation must be distinct from a network timeout');
+  assert.equal(composedAbortSignal.aborted, true);
+  assert.equal(composedAbortSignal.reason?.code, 'GAME_CLIENT_ACTION_REQUEST_ABORTED');
+  assert.equal(callerAbortTimers.scheduled[0].cleared, true,
+    'caller cancellation must clear the request deadline timer');
+
+  const preAbortedCaller = new FakeAbortController();
+  preAbortedCaller.abort(new Error('already stopped'));
+  const preAbortedTimers = createManualTimerHarness();
+  let preAbortedOperationStarted = false;
+  await assert.rejects(
+    R245.runWithRequestDeadlineResearch245(
+      'battle_state_get',
+      () => {
+        preAbortedOperationStarted = true;
+        return Promise.resolve('must-not-start');
+      },
+      {
+        callerSignal: preAbortedCaller.signal,
+        timeoutMs: 500,
+        setTimeoutImpl: preAbortedTimers.setTimeout,
+        clearTimeoutImpl: preAbortedTimers.clearTimeout,
+        AbortControllerImpl: FakeAbortController
+      }
+    ),
+    error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
+  );
+  assert.equal(preAbortedOperationStarted, false,
+    'a pre-aborted caller must not start a fetch');
+  assert.equal(preAbortedTimers.scheduled[0].cleared, true);
+
+  await assert.rejects(
+    R245.runWithRequestDeadlineResearch245('action_post', () => Promise.resolve('must-not-run'), {
+      callerSignal: new FakeAbortController().signal,
+      timeoutMs: 500,
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl() {},
+      AbortControllerImpl: FakeAbortController
+    }),
+    error => error?.code === 'GAME_CLIENT_ACTION_CALLER_ABORT_NOT_ALLOWED',
+    'caller cancellation must never be permitted for an action POST'
+  );
 
   let operationStartedWithoutTimer = false;
   await assert.rejects(
