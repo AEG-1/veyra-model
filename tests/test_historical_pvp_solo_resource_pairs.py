@@ -76,7 +76,7 @@ class BoundedSoloPairTests(unittest.TestCase):
         if boolean_transition:
             for row in logs:
                 details = row["d"].get("details", {})
-                if row["d"].get("matchId") == "cleric-match" and details.get("kind") == "resource":
+                if row["d"].get("matchId") == "cleric-match" and row["d"].get("kind") == "resource":
                     details["formula"]["before"] = False
         scan = {
             "archive_sha256": "3" * 64,
