@@ -2020,7 +2020,7 @@ async function main() {
     providerId: 'r385-test-provider',
     providerConfigSha256: 'b'.repeat(64)
   };
-  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash', contextOverrides = {}) {
+  function assessR385Resource(descriptorFields = {}, actorFields = {}, skillName = 'Slash', contextOverrides = {}, actorClass = 'Warrior') {
     const payload = battlePayload();
     payload.me.skills = [{
       id: 'r385-skill-0',
@@ -2029,7 +2029,7 @@ async function main() {
       cost: 0,
       ...descriptorFields
     }];
-    payload.teams.ally.players_by_num['1'].advanced_class_name = 'Warrior';
+    payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
 
     // R244's native bridge derives Engine actor resource fields from the
     // matching same-response teams.*.players_by_num row. Keep the viewer
@@ -2140,7 +2140,7 @@ async function main() {
     allowed_modes: ['5v5'],
     cooldown_remaining: 12,
     charges_remaining: 0
-  }, {}, 'Judgment Bash', { mode: 'solo' });
+  }, {}, 'Judgment Bash', { mode: 'solo' }, 'Paladin');
   assert.equal(contradictoryDescriptorHintsCannotBlock.status, 'available',
     'client descriptor availability, allowed-mode, cooldown, and charge hints do not override canonical R385 gates');
   assert.equal(contradictoryDescriptorHintsCannotBlock.gates.resourceReadiness.status, 'not_applicable');
