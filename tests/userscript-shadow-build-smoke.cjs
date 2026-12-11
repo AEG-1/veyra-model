@@ -315,7 +315,8 @@ async function runScenario({
   expectedEligibilityReason = null,
   expectedErrorCode = 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   seedSyntheticProfile = true,
-  asyncLifecycle = null
+  asyncLifecycle = null,
+  stateReadFailures = 0
 }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
@@ -337,6 +338,7 @@ async function runScenario({
   const pendingEngineInputResolutions = [];
   const timers = new Map();
   const intervals = new Map();
+  let rejectedStateReads = 0;
   const context = vm.createContext({
     document: doc,
     location,
@@ -360,15 +362,19 @@ async function runScenario({
       if (asyncLifecycle === 'stop_restart_get') {
         return new Promise(resolve => pendingFetchResolutions.push(() => resolve(response)));
       }
+      if (asyncLifecycle === 'retry_backoff' && rejectedStateReads < stateReadFailures) {
+        rejectedStateReads += 1;
+        throw new Error('synthetic temporary same-origin state-read failure');
+      }
       return Promise.resolve(response);
     },
     prompt: message => {
       prompts.push(String(message));
       throw new Error('native browser prompts are not part of the VEYRA Start flow');
     },
-    setTimeout: callback => {
+    setTimeout: (callback, delayMs) => {
       const id = ++timerSequence;
-      timers.set(id, callback);
+      timers.set(id, { callback, delayMs });
       return id;
     },
     clearTimeout: id => timers.delete(id),
@@ -555,6 +561,42 @@ async function runScenario({
         'caller-requested Stop does not surface as a runtime error after the stale builder settles');
 
       pendingEngineInputResolutions[1]();
+    } else if (asyncLifecycle === 'retry_backoff') {
+      assert.ok(Number.isSafeInteger(stateReadFailures) && stateReadFailures >= 2,
+        'the installed reconnect fixture requires at least two deterministic GET failures');
+      const retryState = () => installed.getStatus();
+      await waitFor(() => retryState().stateReadReconnectAttempts === 1
+          && retryState().stateReadNextRetryDelayMs === 650,
+      'the first installed-userscript state GET failure publishes the configured 650ms base retry delay');
+      assert.equal(fetchCalls.length, 1,
+        'the first retry delay follows exactly one failed same-origin state GET');
+      assert.equal(retryState().lastResult, null,
+        'a failed state read never reaches candidate evaluation');
+
+      const fireRetry = async (currentDelayMs, expectedAttemptCount, expectedFetchCount, nextDelayMs) => {
+        const entry = [...timers.entries()].find(([, timer]) => timer?.delayMs === currentDelayMs);
+        assert.ok(entry, `the installed userscript schedules a ${currentDelayMs}ms retry timer`);
+        timers.delete(entry[0]);
+        entry[1].callback();
+        await waitFor(() => fetchCalls.length === expectedFetchCount
+            && retryState().stateReadReconnectAttempts === expectedAttemptCount
+            && retryState().stateReadNextRetryDelayMs === nextDelayMs,
+        `the ${currentDelayMs}ms timer performs one retry and updates the bounded retry state`);
+      };
+
+      await fireRetry(650, 2, 2, 1300);
+      await fireRetry(1300, 0, 3, null);
+      await waitFor(() => Boolean(retryState().lastResult),
+        'the installed userscript resumes its ordinary shadow assessment after a successful GET');
+      assert.equal(retryState().lastResult.status, 'shadow_only');
+      assert.equal(retryState().lastError, null,
+        'successful state recovery clears the prior sanitized fetch error');
+      assert.equal(retryState().stateReadReconnectAttempts, 0,
+        'a successfully decoded state response resets the consecutive reconnect failure count');
+      assert.equal(retryState().stateReadNextRetryDelayMs, null,
+        'successful recovery removes the reconnect delay while normal polling continues');
+      assert.equal(fetchCalls.length, 3,
+        'two failed GETs and one successful recovery GET are the only state reads');
     } else {
       assert.fail(`unknown async lifecycle scenario: ${asyncLifecycle}`);
     }
@@ -575,10 +617,14 @@ async function runScenario({
     await new Promise(resolve => setImmediate(resolve));
     observedStatus = installed.getStatus();
   }
-  assert.equal(fetchCalls.length, asyncLifecycle ? 2 : 1,
-    asyncLifecycle
-      ? 'the stopped session and replacement session each issue one independent state read'
-      : 'one initial state read follows explicit start');
+  const expectedStateReadCount = asyncLifecycle === 'retry_backoff'
+    ? stateReadFailures + 1 : asyncLifecycle ? 2 : 1;
+  assert.equal(fetchCalls.length, expectedStateReadCount,
+    asyncLifecycle === 'retry_backoff'
+      ? 'the installed reconnect scenario performs the declared failures plus one successful recovery read'
+      : asyncLifecycle
+        ? 'the stopped session and replacement session each issue one independent state read'
+        : 'one initial state read follows explicit start');
   assert.ok(observedStatus.lastResult || observedStatus.lastError,
     'the poller must publish either an eligibility result or a sanitized failure; status=' + JSON.stringify(observedStatus));
   if (expectedStatus === 'missing_profile') {
@@ -734,6 +780,15 @@ async function main() {
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
     asyncLifecycle: 'stop_restart_engine_input'
+  });
+
+  // Exercise reconnect backoff through the installed artifact, not just the
+  // underlying host module: two failed same-origin state GETs must retry at
+  // bounded intervals, then reset the failure state after a decoded success.
+  await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
+    asyncLifecycle: 'retry_backoff', stateReadFailures: 2
   });
 
   // The same-response authenticated me identity must also be strictly
