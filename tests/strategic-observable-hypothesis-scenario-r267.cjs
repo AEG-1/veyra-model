@@ -280,6 +280,16 @@ assert.equal(baseline.initialState[0].side, 'ally',
       roster.push(unit);
     }
   }
+  const livingScenarioIds = new Set([
+    'ally-paladin-1', 'ally-paladin-2', 'ally-paladin-3', 'enemy-paladin-1'
+  ]);
+  for (const unit of roster) {
+    if (!livingScenarioIds.has(String(unit.id))) {
+      unit.hp = 0;
+      unit.alive = false;
+    }
+  }
+
   delete roster.find(unit => unit.id === 'ally-paladin-2').aegisProtections;
 
   const initiativeOrder = [];
