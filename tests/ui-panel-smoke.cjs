@@ -164,4 +164,80 @@ scheduledRefresh();
 assert.equal(statusReads, readsAtDestroy,
   'a queued timer callback after destroy cannot read client state or rerender');
 assert.equal(clearIntervalCalls, 1, 'the timer is cancelled exactly once');
+
+const recoveryRoot = new Element('root');
+let statusUnavailable = true;
+let recoveryStopCalls = 0;
+let recoveryStartCalls = 0;
+let recoveryTickCalls = 0;
+let recoveryShadowStartCalls = 0;
+let recoveryRefresh = null;
+const privateStatusFailure = 'PRIVATE_ACCOUNT_TOKEN_FROM_STATUS';
+const privatePolicyFailure = 'PRIVATE_POLICY_TOKEN_FROM_POLICY';
+const recoveryClient = {
+  getStatus() {
+    if (statusUnavailable) throw new Error(privateStatusFailure);
+    return {
+      status: 'shadow_running',
+      shadowAvailable: true,
+      shadowRunning: true,
+      productionSubmissionEnabled: false,
+      activationAuthorized: false,
+      requestSent: false
+    };
+  },
+  getCompactPolicyInfo() {
+    throw new Error(privatePolicyFailure);
+  },
+  start() { recoveryStartCalls++; },
+  startShadow() { recoveryShadowStartCalls++; return true; },
+  stop() { recoveryStopCalls++; return true; },
+  tickNow() { recoveryTickCalls++; }
+};
+const recoveryPanel = context.mountVeyraStatusPanel({
+  root: recoveryRoot,
+  client: recoveryClient,
+  documentRef: doc,
+  setIntervalImpl(callback) { recoveryRefresh = callback; return { id: 2 }; },
+  clearIntervalImpl() {}
+});
+const recoveryHost = recoveryRoot.children[0];
+const recoveryStatus = recoveryHost.children[3];
+const recoveryButtons = Object.fromEntries(
+  recoveryHost.children[4].children.map(button => [button.textContent, button])
+);
+assert.match(recoveryStatus.textContent, /VEYRA_PANEL_STATUS_UNAVAILABLE/,
+  'a status accessor failure becomes a fixed symbolic panel diagnostic');
+assert.equal(recoveryButtons.Start.disabled, true);
+assert.equal(recoveryButtons['Start shadow'].disabled, true);
+assert.equal(recoveryButtons['Run one decision'].disabled, true,
+  'status uncertainty fails closed for every Start/decision control');
+assert.equal(recoveryButtons.Stop.disabled, false,
+  'Stop remains available while the host status accessor is unavailable');
+assert.equal(recoveryStatus.textContent.includes(privateStatusFailure), false,
+  'raw status accessor exceptions are never rendered');
+assert.equal(recoveryStatus.textContent.includes(privatePolicyFailure), false);
+recoveryButtons.Start.click();
+recoveryButtons['Start shadow'].click();
+recoveryButtons['Run one decision'].click();
+assert.deepEqual({
+  start: recoveryStartCalls,
+  shadowStart: recoveryShadowStartCalls,
+  tick: recoveryTickCalls
+}, { start: 0, shadowStart: 0, tick: 0 },
+'no start or decision operation is allowed while status cannot be read');
+recoveryButtons.Stop.click();
+assert.equal(recoveryStopCalls, 1,
+  'Stop invokes the host directly without first requiring getStatus() to succeed');
+assert.match(recoveryStatus.textContent, /VEYRA_PANEL_STATUS_UNAVAILABLE/);
+statusUnavailable = false;
+recoveryRefresh();
+assert.match(recoveryStatus.textContent, /"status": "shadow_running"/,
+  'the panel recovers automatically when the status accessor becomes available again');
+assert.equal(recoveryStatus.textContent.includes(privatePolicyFailure), false,
+  'informational policy lookup failures are isolated from the rendered status');
+assert.equal(recoveryButtons.Stop.disabled, false);
+assert.equal(recoveryPanel.destroy(), true);
+assert.equal(recoveryPanel.destroy(), false);
+
 console.log('UI panel smoke passed; live status refresh cleans up on destroy; production remains locked');

@@ -63,6 +63,16 @@ export function mountVeyraStatusPanel({
   pinControls.append(accountLabel, sideLabel, readOnlyNote);
 
   const buttons = {};
+  function readStatusSnapshot() {
+    try {
+      const current = client.getStatus();
+      return current && typeof current === 'object' && !Array.isArray(current)
+        ? current : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   const actions = [
     ['start', 'Start', 'start'],
     ['shadowStart', 'Start shadow', 'startShadow'],
@@ -76,7 +86,22 @@ export function mountVeyraStatusPanel({
     button.textContent = label;
     button.addEventListener('click', () => {
       if (destroyed) return;
-      const current = client.getStatus() || {};
+      // Stop is the safety control: it must not depend on a successful
+      // diagnostic read from the same host it is trying to stop.
+      if (key === 'stop') {
+        try {
+          if (typeof client.stop === 'function') client.stop();
+        } catch (_) {
+          // The panel never forwards raw host exceptions into page-visible UI.
+        }
+        render();
+        return;
+      }
+      const current = readStatusSnapshot();
+      if (!current) {
+        render();
+        return;
+      }
       const productionAuthorized = current.productionSubmissionEnabled === true
         && current.activationAuthorized === true;
       const shadowAvailable = current.shadowAvailable === true
@@ -94,7 +119,7 @@ export function mountVeyraStatusPanel({
           sideSelect.value = '';
         }
       } else {
-        if (key !== 'stop' && !productionAuthorized) return;
+        if (!productionAuthorized) return;
         if (typeof client[method] === 'function') client[method]();
       }
       render();
@@ -105,10 +130,35 @@ export function mountVeyraStatusPanel({
   const style = doc.createElement('style');
   style.textContent = ':host{font:13px system-ui,sans-serif;color:#111}section{padding:10px;border:1px solid #888;border-radius:8px;background:#fff}pre{white-space:pre-wrap}label{display:block;margin:6px 4px}input,select{display:block;box-sizing:border-box;max-width:100%;padding:6px;margin-top:3px}p{margin:6px 4px;color:#444}button{margin:4px;padding:6px 10px}';
   shadow.append(style, title, pinControls, status, controls);
+  function renderStatusUnavailable() {
+    buttons.start.disabled = true;
+    buttons.tick.disabled = true;
+    buttons.shadowStart.disabled = true;
+    accountInput.disabled = true;
+    sideSelect.disabled = true;
+    buttons.stop.disabled = typeof client.stop !== 'function';
+    status.textContent = JSON.stringify({
+      status: 'panel_status_unavailable',
+      diagnosticCode: 'VEYRA_PANEL_STATUS_UNAVAILABLE',
+      productionSubmissionEnabled: false,
+      activationAuthorized: false,
+      requestSent: false,
+      stopAvailable: typeof client.stop === 'function'
+    }, null, 2);
+    return true;
+  }
+
   function render() {
     if (destroyed) return false;
-    const current = client.getStatus() || {};
-    const policy = typeof client.getCompactPolicyInfo === 'function' ? client.getCompactPolicyInfo() : null;
+    const current = readStatusSnapshot();
+    if (!current) return renderStatusUnavailable();
+    let policy = null;
+    try {
+      policy = typeof client.getCompactPolicyInfo === 'function'
+        ? client.getCompactPolicyInfo() : null;
+    } catch (_) {
+      // Policy metadata is informational and must not break the status panel.
+    }
     const productionAuthorized = current.productionSubmissionEnabled === true
       && current.activationAuthorized === true;
     const shadowAvailable = current.shadowAvailable === true
