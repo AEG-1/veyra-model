@@ -603,7 +603,8 @@ async function runScenario({
       assert.equal(fetchCalls.length, 1);
       location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
       pendingFetchResolutions[0]();
-      await flushContinuations();
+      await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the old state GET must be rejected when its pinned page changes');
       assert.equal(installed.getStatus().shadowRunning, false,
         'navigation stops the installed shadow session while the old GET is in flight');
       assert.equal(installed.getStatus().lastResult, null,
@@ -623,7 +624,8 @@ async function runScenario({
         'the current generation entered the synthetic R244 bridge before navigation');
       location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
       pendingEngineInputResolutions[0]();
-      await flushContinuations();
+      await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+        'the old Engine-input continuation must be rejected when its pinned page changes');
       assert.equal(installed.getStatus().shadowRunning, false,
         'navigation stops the installed shadow session while the old Engine-input promise is pending');
       assert.equal(installed.getStatus().lastResult, null,
