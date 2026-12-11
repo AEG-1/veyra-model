@@ -1,4 +1,6 @@
-# Repository cleanup review — current consumer-backed disposition
+# Archived repository cleanup review — historical consumer-backed disposition
+
+> Historical snapshot only. This review is tied to the commit named below and is not the current inventory or a worker-start document. For current structure checks, run the repository's generated audit from the current checkout.
 
 **Reviewed baseline:** protected `main` at `95f8657492e3989945c5849571dcc0f4ff609628` (typed same-match actor/target/skill-descriptor relation analysis), 318 tracked blobs in the Git tree (`bc72535bb135575ac8b93d6205600f82a89ac669`). This refreshes the 313-blob snapshot at `4169638fb57f7d41b3d1f1e7d3be5afd521598ec`, the 312-blob snapshot at `eea3fbcc5c4836837829bc7cbd7df6341d0f8e75`, the 310-blob snapshot at `b0af64e2ccee231c86e5ccaccfa1e08999c9efa1`, the 308-path snapshot at `fd526bba09dcf12cc4c6224e82d38c50a58a446c`, the prior 302-path snapshot at `34911e73511fbba94915451a7c152a45ff6f5946`, and the original manual review based on `b42b1289bd54a6a8596e8927e87ac4e6c97d6057` / 179 tracked text files. The machine-readable inventory remains generated from `git ls-files`; the updated counts below were cross-checked against the exact current `main` Git tree.
 

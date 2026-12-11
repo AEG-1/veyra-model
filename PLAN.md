@@ -6,7 +6,7 @@
 **Supersedes:** phase-oriented and transitional execution instructions that conflict with this plan  
 **Decision authority:** the repository owner sets product direction; the team independently executes within that direction.
 
-This is the single finish-oriented plan for VEYRA. Read this before starting work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
+This is the single finish-oriented product, evidence and acceptance contract for VEYRA. It is not the worker onboarding document: start in AGENTS.md and the live dispatch body in issue #492. Read only the sections relevant to the task; do not preload this entire file for routine work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
 
 ## 1. The finish line
 
@@ -51,27 +51,19 @@ The strict fail-closed boundary remains mandatory for live actions and irreversi
 
 The stages below describe the capabilities VEYRA must deliver, not a serial approval chain. Work proceeds in parallel wherever evidence, code and people are ready. A real dependency blocks only the exact behavior that needs it.
 
-### Current primary work
+### Current work and coordination
 
-The initial work is organized around a few current focus threads. These are orientation points, not a count of contributors or exclusive assignments:
-
-| Initial focus | Starting thread | First useful result |
-|---|---|---|
-| Current-client source and capture | [#152](https://github.com/AEG-1/veyra-model/issues/152) | Actual permitted capture-source evidence and sanitized state/API shapes |
-| Historical match/log evidence | [PR #248](https://github.com/AEG-1/veyra-model/pull/248) | Reproducible match/log aggregates, joins and mechanics observations |
-| Turn/state/raw/misc and mechanics discovery | [#252](https://github.com/AEG-1/veyra-model/issues/252) | Reproducible family coverage, actor/turn observations and mechanics inventory |
-
-These are starting ownership points, not silos. Any worker may help another lane, review its evidence, write tests or take a distinct implementation slice. Keep one primary owner for each deliverable so collaboration does not become competing branches.
+Live ownership and the next actionable deliverables are maintained only in issue #492. Open the canonical issue or PR named for the task; do not use historical starting threads in this plan as a current assignment list. Every contributor may research, implement, test, review or take over work across areas. Keep one accountable owner and one canonical issue/PR per coherent deliverable.
 
 ### Integration and shared engineering
 
-The Tech Lead, AEG-1, helps keep interfaces and priorities aligned and may directly implement high-value Engine, browser, evaluation or automation work. Shared automation reliability is tracked in [#254](https://github.com/AEG-1/veyra-model/issues/254). These are not extra mandatory worker lanes: take them up when there is capacity or when they remove a concrete bottleneck. Any worker may contribute.
+The Tech Lead coordinates interfaces, priorities and integration, and may also implement directly. The lead is not a task-start or approval gate. Any contributor may take on independent work or remove a concrete bottleneck.
 
 Use current verified evidence to improve existing contracts, modules, tests and integration immediately. Do not wait for every data report or source family before fixing behavior that is already understood. Do not promote an unknown mechanic or pretend a modeled interface is live-client evidence.
 
 ### Parallelism and capacity
 
-Parallel work means **no artificial waiting**, not seven simultaneous assignments. Keep the three primary worker focuses clear; pull the next independent item from #492 when someone finishes or is blocked. The Tech Lead may take a task or hand it to an available worker, but nobody needs the lead's permission to make routine progress within this Plan.
+Parallel work means **no artificial waiting**, not a fixed number of simultaneous assignments. Pull the next independent, actionable item from #492 when a task finishes or is blocked. Nobody needs the Tech Lead's permission to make routine progress within this Plan.
 
 The A–F capability sections and final acceptance checklist remain required outcomes. They are not seven separately staffed projects, a waterfall, or a reason to spread contributors too thin. Start independent research, tests, implementation and integration as soon as there is enough evidence to do useful work safely.
 
