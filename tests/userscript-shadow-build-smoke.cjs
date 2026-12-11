@@ -576,6 +576,10 @@ async function runScenario({
         'a state response from the stopped generation cannot produce a decision after restart');
       assert.equal(installed.getStatus().lastError, null,
         'caller-requested Stop does not surface as a runtime error after the stale GET settles');
+      assert.equal(installed.getStatus().stateReadReconnectAttempts, 0,
+        'Stop cancellation is not counted as a failed reconnect attempt');
+      assert.equal(installed.getStatus().stateReadNextRetryDelayMs, null,
+        'Stop cancellation does not schedule reconnect backoff');
       assert.equal(fetchCalls.length, 2,
         'a stale GET completion cannot schedule another poll in the replacement generation');
 
