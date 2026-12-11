@@ -102,11 +102,11 @@ The audit detects literal CommonJS/ESM imports, builder `__require` edges, repos
  
 ## Current-main follow-up — 2026-12-11
 
-**Snapshot:** protected `main` commit `639f5d6c353278c1a31e227467c26855f18df53d`, Git tree `5360154b1d7ffdab17ace78d8c21b9ff17eaa3a4`; 327 tracked blob paths.
+**Snapshot:** protected `main` commit `15b2fdb530fa057e815bb24e75b71ece0e04caf1`, Git tree `17fd89b2b50fe0a55fade35d2c1ee625e7e39c8a`; 327 tracked blob paths. This refresh includes the merged #612 trainer-provenance change.
 
 ### Reconciliation to the archived 318-path baseline
 
-Compared with `95f8657492e3989945c5849571dcc0f4ff609628` (318 blobs), current main has ten added paths and one removed path (net +9):
+Compared with `95f8657492e3989945c5849571dcc0f4ff609628` (318 blobs), current main has ten added paths and one removed path (net +9). Since the prior `639f5d6...` snapshot, merged PR #612 modified eight existing paths (the trainer implementation, tests, readiness audit, generated registry and checksums) without adding or removing tracked paths; the current path inventory remains 327. The ten additions relative to the archived baseline are:
 
 - `.github/SECURITY.md` (moved from root `SECURITY.md`).
 - `.github/workflows/analyze-pinned-solo-resource-pairs.yml`.
