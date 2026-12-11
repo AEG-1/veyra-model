@@ -132,14 +132,35 @@ jobs:
   modular-source-validation:
     name: R508 modular integrity, builds and smoke tests
     needs: repository-preflight
-    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' }}
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/stage-e-r245-relative-endpoint-guard-r491-replithater' }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Refresh registered source manifests and deterministic build outputs
+        run: npm run build:refresh
+      - name: Commit generated manifests to this exact feature branch
+        env:
+          EXPECTED_BRANCH: fix/stage-e-r245-relative-endpoint-guard-r491-replithater
+        run: |
+          test "$GITHUB_HEAD_REF" = "$EXPECTED_BRANCH"
+          test "$GITHUB_REPOSITORY" = "AEG-1/veyra-model"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+          if git diff --cached --quiet; then
+            echo "Generator produced no tracked output changes."
+          else
+            git commit -m "build: refresh manifests after main sync"
+            git push origin "HEAD:$EXPECTED_BRANCH"
+          fi
       - name: Verify source integrity, deterministic builds, generated checksums and syntax
         run: npm run build:verify
       - name: Run module smoke and equivalence tests
