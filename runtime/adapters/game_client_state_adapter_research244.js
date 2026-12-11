@@ -226,8 +226,31 @@ function normalizeSkill(skill, index) {
     });
   }
   const id = skill.id;
+  const hasOwnSkillName = Object.prototype.hasOwnProperty.call(skill, 'name');
+  if (!hasOwnSkillName || typeof skill.name !== 'string' || skill.name.trim() === '') {
+    fail('GAME_CLIENT_SKILL_NAME_INVALID', `me.skills[${index}].name must be an own, nonempty string property`, {
+      path: `me.skills[${index}].name`,
+      present: hasOwnSkillName,
+      valueType: skill.name === null ? 'null' : typeof skill.name
+    });
+  }
   const name = nonEmpty(skill.name, `me.skills[${index}].name`);
-  const targetType = String(skill.target || 'enemy'); // matches refreshSkillPanels/createSkillButton
+
+  // The page defaults an absent, null or empty-string target to enemy.
+  // All populated target values must retain their source string type; do not
+  // stringify arrays, objects, booleans or numbers into canonical semantics.
+  const hasOwnSkillTarget = Object.prototype.hasOwnProperty.call(skill, 'target');
+  let targetType = 'enemy';
+  if (hasOwnSkillTarget && skill.target !== null && skill.target !== '') {
+    if (typeof skill.target !== 'string') {
+      fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must be a string when populated`, {
+        path: `me.skills[${index}].target`,
+        present: true,
+        valueType: typeof skill.target
+      });
+    }
+    targetType = skill.target;
+  }
   const tokenCost = asClientNumber(skill.cost, 0, `me.skills[${index}].cost`, true);
   const resourceCost = asClientNumber(skill.resource_cost, 0, `me.skills[${index}].resource_cost`);
   const costEvidence = {
