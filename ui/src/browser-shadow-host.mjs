@@ -370,7 +370,10 @@ export function createVeyraBrowserShadowHost({
       candidateAvailability: legalActionCount == null ? 'not_observed'
         : legalActionCount > 0 ? 'available' : 'none',
       legalActionCount,
-      candidateSetStatus: legalActionCount == null ? 'not_observed' : 'verified_complete',
+      // The cycle result carries only a candidate count, not an explicit
+      // completeness receipt. Keep availability observable without upgrading
+      // a count into a proof that every legal candidate was enumerated.
+      candidateSetStatus: legalActionCount == null ? 'not_observed' : 'completeness_unverified',
       selectedAction: Object.freeze({
         status: chosenAction ? 'selected' : 'not_selected',
         actionType: chosenAction
