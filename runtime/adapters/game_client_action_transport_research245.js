@@ -119,16 +119,49 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
       });
   }
 
-  // Start the operation synchronously after the deadline is installed. This
-  // preserves the browser host's immediate Start semantics: Stop cannot run
-  // between Start and a deferred fetch invocation. Synchronous adapter throws
-  // are converted to a rejected promise so the same timeout race/cleanup path
-  // handles both sync and async failures.
+  if (callerSignal != null) {
+    callerAbortListener = () => {
+      // Preserve whichever terminal condition happened first. This keeps the
+      // existing request-deadline classification authoritative at its edge.
+      if (requestDeadlineTimeoutForSignalResearch245(controller.signal)
+          || requestAbortErrorForSignalResearch245(controller.signal)) return;
+      const error = new Error(requestKind + ' was cancelled by its caller');
+      error.name = 'AbortError';
+      error.code = 'GAME_CLIENT_ACTION_REQUEST_ABORTED';
+      error.requestKind = requestKind;
+      error.requestSent = false;
+      REQUEST_ABORT_ERRORS_BY_SIGNAL.set(controller.signal, error);
+      try { controller.abort(error); } catch (_) { /* the cancellation race still releases the caller */ }
+      rejectCallerAbort(error);
+    };
+    try {
+      // Register before checking 'aborted' so an abort racing this setup cannot
+      // be missed. The external signal is never forwarded directly to fetch;
+      // only the composed, request-local controller signal leaves this helper.
+      callerSignal.addEventListener('abort', callerAbortListener, { once: true });
+      if (callerSignal.aborted === true) callerAbortListener();
+    } catch (cause) {
+      if (timerCreated) {
+        timerCreated = false;
+        try { clearTimeoutImpl(timerId); } catch (_) { /* preserve validation failure */ }
+      }
+      try { callerSignal.removeEventListener('abort', callerAbortListener); } catch (_) { /* best effort */ }
+      fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID',
+        'callerSignal could not be observed for cancellation', {
+          cause: cause && cause.message ? cause.message : String(cause)
+        });
+    }
+  }
+
+  // Start the operation synchronously after the deadline is installed and the
+  // caller signal is observed. A pre-aborted caller never starts a fetch.
+  // Synchronous adapter throws use the same race/cleanup path as async errors.
   let operationPromise;
   try {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
-    operationPromise = timeoutError
-      ? Promise.reject(timeoutError)
+    const abortError = requestAbortErrorForSignalResearch245(controller.signal);
+    operationPromise = timeoutError || abortError
+      ? Promise.reject(timeoutError || abortError)
       : Promise.resolve(operation(controller.signal));
   } catch (error) {
     operationPromise = Promise.reject(error);
@@ -136,12 +169,20 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   operationPromise = operationPromise.catch(error => {
     const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
     if (timeoutError) throw timeoutError;
+    const abortError = requestAbortErrorForSignalResearch245(controller.signal);
+    if (abortError) throw abortError;
     throw error;
   });
 
   try {
-    return await Promise.race([operationPromise, timeoutPromise]);
+    const pending = [operationPromise, timeoutPromise];
+    if (callerAbortPromise) pending.push(callerAbortPromise);
+    return await Promise.race(pending);
   } finally {
+    if (callerSignal != null && callerAbortListener) {
+      try { callerSignal.removeEventListener('abort', callerAbortListener); } catch (_) { /* do not mask result */ }
+      callerAbortListener = null;
+    }
     if (timerCreated) {
       timerCreated = false;
       try { clearTimeoutImpl(timerId); } catch (_) { /* do not mask the request result */ }
