@@ -120,7 +120,37 @@ class BoundedSoloPairTests(unittest.TestCase):
             self.assertNotIn(token("duplicate-key"), indexed,
                              "a tombstoned ambiguous match ID must never be reinserted")
             self.assertIn(token("distinct-key"), indexed)
-            self.assertGreaterEqual(counts["duplicate_solo_match_keys"], 2)
+            self.assertGreaterEqual(counts["duplicate_match_keys"], 2)
+
+    def test_duplicate_identity_is_detected_before_mode_and_roster_filters(self):
+        valid = match_record("same-identity")
+        team = match_record("same-identity")
+        team["d"]["mode"] = "team"
+        invalid_roster = match_record("same-identity")
+        invalid_roster["d"]["roster"]["third"] = {
+            "cls": "Mage", "side": "ally", "raw": {"key": "third"}
+        }
+
+        # Both orderings matter: neither a non-solo row nor an invalid-roster
+        # row may be ignored when deciding whether a match ID is ambiguous.
+        scenarios = (
+            ([team, match_record("same-identity")], "team row before solo row"),
+            ([match_record("same-identity"), team], "team row after solo row"),
+            ([invalid_roster, match_record("same-identity")], "invalid roster before solo row"),
+            ([match_record("same-identity"), invalid_roster], "invalid roster after solo row"),
+            ([team, invalid_roster, match_record("same-identity")],
+             "multiple nonqualifying rows before a solo row"),
+            ([match_record("same-identity"), team, match_record("same-identity")],
+             "a later solo row after a team collision"),
+        )
+        for records, label in scenarios:
+            with self.subTest(order=label):
+                indexed, counts = match_index(records)
+                self.assertNotIn(
+                    token("same-identity"), indexed,
+                    "duplicate summary identity must be tombstoned before filters: " + label,
+                )
+                self.assertGreaterEqual(counts["duplicate_match_keys"], 1)
 
     def test_typed_keys_do_not_coerce_and_roster_must_be_solo(self):
         self.assertNotEqual(token(17), token("17"))
