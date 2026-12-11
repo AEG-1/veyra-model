@@ -180,7 +180,7 @@ The three files are removed together; the original commits remain in Git history
 
 The candidate `tests/fixtures/raw_embedded_formula_member_types_v1.json` is **not** orphaned. The maintained Python contract `tests/test_historical_pvp_raw_embedded_formula_paths.py` loads it as its pinned input, and that test is invoked by the historical match-log workflow. The old expression assembled the path from four separate `Path / "component"` operations, so the conservative static path-literal scanner did not recognize it. The test now uses one explicit relative path literal; this does not change the fixture or test behavior, but makes its consumer edge visible in the audit.
 
-**Disposition:** remove the fully retired one-shot diagnostic family; retain the formula fixture with an explicit discoverable path. This advances #485 without deleting active historical evidence or changing any Engine/product behavior. A fresh exact-head audit artifact is required to confirm the post-cleanup candidate list and path counts before closing #485.
+**Disposition:** remove the fully retired one-shot diagnostic family; retain the formula fixture with an explicit discoverable path. This is a post-closure follow-up to the #485 cleanup completed on 2026-12-10; the synchronized exact-head consumer-audit artifact and zero-candidate result are recorded in the next section. No active historical evidence or Engine/product behavior is changed.
 
 ## Post-#622/#623 integrated cleanup audit — 2026-12-11
 
