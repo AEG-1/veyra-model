@@ -1310,7 +1310,7 @@ try {
     runtimeCandidateWprModel.rolloutFeatureProviderIdentity);
   assert.equal(candidateRuntime.wprFeatureProviderBinding.identitySha256,
     runtimeCandidateWprModel.rolloutFeatureProviderIdentitySha256);
-  assert.equal(candidateRuntime.outcomeEvaluator.modelSha256, runtimeCandidateWprModel.modelSha256);
+  assert.equal(candidateRuntime.outcomeEvaluator.version, runtimeCandidatePolicy.version);
   assert.equal(candidateRuntime.outcomeEvaluator.evaluate({ score: 0.25 }).modelSha256,
     runtimeCandidateWprModel.modelSha256,
     'the candidate WPR evaluator retains the selected candidate model identity');
@@ -1407,6 +1407,44 @@ try {
     allowResearchCandidate: true
   }), error => error?.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_DIGEST_MISMATCH',
   'a caller cannot pair the correct provider descriptor with a forged runtime digest');
+
+  assert.throws(() => R273.createTrainedPolicyRuntime({
+    artifacts: runtimeArtifacts,
+    policy: runtimeCandidatePolicy,
+    actionValueContinuationPolicy: runtimeContinuationPolicy,
+    actionFeatureProvider: runtimeActionFeatureProvider,
+    wprFeatureProvider: runtimeWprFeatureProvider,
+    allowResearchCandidate: true
+  }), error => error?.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_INVALID',
+  'a WPR callback without an explicit runtime provider identity is rejected');
+
+  for (const [label, storedIdentity] of [
+    ['stored-provider-config-mismatch', {
+      ...syntheticWprFeatureProviderIdentity, configSha256: 'e'.repeat(64)
+    }],
+    ['stored-provider-source-mismatch', {
+      ...syntheticWprFeatureProviderIdentity, sourceSha256: 'f'.repeat(64)
+    }]
+  ]) {
+    const mismatchedStoredWprModel = trainRuntimeWprModel({
+      providerIdentity: storedIdentity,
+      prefix: 'r274-' + label
+    });
+    assert.throws(() => R273.createTrainedPolicyRuntime({
+      artifacts: {
+        ...runtimeArtifacts,
+        wprByPolicy: { [candidatePolicyKey]: { model: mismatchedStoredWprModel } }
+      },
+      policy: runtimeCandidatePolicy,
+      actionValueContinuationPolicy: runtimeContinuationPolicy,
+      actionFeatureProvider: runtimeActionFeatureProvider,
+      wprFeatureProvider: runtimeWprFeatureProvider,
+      wprFeatureProviderIdentity: syntheticWprFeatureProviderIdentity,
+      wprFeatureProviderIdentitySha256: syntheticWprFeatureProviderIdentitySha256,
+      allowResearchCandidate: true
+    }), error => error?.code === 'R274_WPR_FEATURE_PROVIDER_IDENTITY_MISMATCH',
+    label + ': stored WPR model semantics must match the runtime callback binding');
+  }
 
   const changedCandidatePolicy = {
     ...runtimeCandidatePolicy,
