@@ -451,6 +451,135 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertFalse(report["scope"]["actor_target_key_value_relation_establishes_identity"])
         self.assertFalse(report["scope"]["skill_names_or_ids_emitted"])
 
+
+    def test_focused_aegis_and_judgment_seal_evidence_uses_full_typed_rows_and_redacts_values(self):
+        raw = [{
+            "d": {
+                "matchId": "private-focus-match",
+                "state": {
+                    "new_logs": [
+                        {
+                            "id": 1,
+                            "details": {
+                                "kind": "support",
+                                "actor": {"key": "private-aegis-actor", "side": "ally"},
+                                "skill": {"name": "Aegis Intervention", "id": 61, "cost": 6},
+                                "formula": {"duration_full_turns": 2},
+                            },
+                        },
+                        {
+                            "id": 2,
+                            "details": {
+                                "kind": "status",
+                                "actor": {"key": "private-seal-actor", "side": "ally"},
+                                "target": {"key": "private-seal-target", "side": "enemy"},
+                                "skill": {"name": "Judgment Seal", "id": 62, "cost": 3},
+                                "formula": {"ready_owner_turn": 1, "turns_left": 1},
+                            },
+                        },
+                    ],
+                },
+            },
+        }]
+        logs = [
+            {
+                "d": {
+                    "matchId": "private-focus-match",
+                    "logId": 1,
+                    "turnNo": 3,
+                    "kind": "support",
+                    "details": {
+                        "kind": "support",
+                        "actor": {"key": "private-aegis-actor", "side": "ally"},
+                        "skill": {"name": "Aegis Intervention", "id": 61, "cost": 6},
+                        "formula": {"duration_full_turns": 2},
+                    },
+                },
+            },
+            {
+                "d": {
+                    "matchId": "private-focus-match",
+                    "logId": 2,
+                    "turnNo": 4,
+                    "kind": "damage",
+                    "details": {
+                        "kind": "status",
+                        "actor": {"key": "private-seal-actor", "side": "ally"},
+                        "target": {
+                            "key": "private-seal-target",
+                            "side": "enemy",
+                            "hp_before": 22,
+                            "hp_after": 0,
+                        },
+                        "skill": {"name": "Judgment Seal", "id": 62, "cost": 3},
+                        "formula": {"ready_owner_turn": 1, "turns_left": 1},
+                    },
+                },
+            },
+            {
+                "d": {
+                    "matchId": "private-focus-match",
+                    "logId": 3,
+                    "turnNo": 4,
+                    "kind": "support",
+                    "details": {
+                        "kind": "support",
+                        "skill": {"name": "Aegis Intervention", "id": 61, "cost": 6},
+                    },
+                },
+            },
+        ]
+
+        report = summarize_raw_linked_mechanics(raw, logs, expected_raw_rows=1, expected_log_rows=3)
+        focused = report["focused_skill_evidence"]["by_skill_alias"]
+        aegis = focused["aegis_intervention"]
+        seal = focused["judgment_seal"]
+
+        self.assertEqual(aegis["standalone_log_rows"], 2)
+        self.assertEqual(aegis["standalone_top_level_kind_counts"], {"other_kind": 2})
+        self.assertEqual(aegis["standalone_target_object_shape_counts"], {"absent": 2})
+        self.assertEqual(aegis["standalone_target_hp_positive_to_zero_rows"], 0)
+        self.assertEqual(aegis["embedded_candidate_pairs"], 1)
+        self.assertEqual(aegis["embedded_event_occurrences_with_valid_candidate"], 1)
+        self.assertEqual(aegis["uniquely_linked_candidate_pairs"], 1)
+        self.assertEqual(aegis["uniquely_linked_embedded_event_occurrences"], 1)
+        self.assertEqual(aegis["linked_target_key_value_relation_counts"]["both_unavailable"], 1)
+
+        self.assertEqual(seal["standalone_log_rows"], 1)
+        self.assertEqual(seal["standalone_target_object_shape_counts"], {"nonempty_object": 1})
+        self.assertEqual(seal["standalone_target_key_state_counts"], {"nonempty_string": 1})
+        self.assertEqual(seal["standalone_target_hp_positive_to_zero_rows"], 1)
+        self.assertEqual(
+            seal["standalone_target_hp_before_after_state_pairs"],
+            [{"before_state": "number_positive", "after_state": "number_zero", "rows": 1}],
+        )
+        self.assertEqual(seal["uniquely_linked_embedded_event_occurrences"], 1)
+        self.assertEqual(seal["linked_target_key_value_relation_counts"]["same_value"], 1)
+        self.assertEqual(seal["linked_skill_name_value_relation_counts"]["same_value"], 1)
+
+        self.assertTrue(report["scope"]["focused_skill_filter_is_exact_name_only"])
+        self.assertFalse(report["scope"]["focused_skill_names_emitted"])
+        self.assertFalse(report["scope"]["focused_skill_ids_emitted"])
+        encoded = json.dumps(report, sort_keys=True)
+        markdown = render_markdown({
+            **report,
+            "source": {
+                "workflow_run_id": 0,
+                "source_archive_sha256": "synthetic",
+                "manifest_sha256": "synthetic",
+            },
+        })
+        for forbidden in (
+            "private-focus-match", "private-aegis-actor", "private-seal-actor",
+            "private-seal-target", "Aegis Intervention", "Judgment Seal",
+            "61", "62", "22",
+        ):
+            self.assertNotIn(forbidden, encoded)
+            self.assertNotIn(forbidden, markdown)
+        self.assertIn("aegis_intervention", markdown)
+        self.assertIn("judgment_seal", markdown)
+        self.assertIn("Focused named-skill source evidence", markdown)
+
     def test_bad_expected_denominator_fails_closed(self) -> None:
         with self.assertRaisesRegex(RawLinkedMechanicsError, "raw row denominator"):
             summarize_raw_linked_mechanics(
