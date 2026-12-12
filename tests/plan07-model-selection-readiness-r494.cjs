@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const Audit = require('../scripts/audit_plan07_model_selection_readiness_r494.js');
+const Audit = require('../scripts/audit_model_selection_readiness.js');
 const report = Audit.auditRepository(path.resolve(__dirname, '..'));
 assert.equal(report.schema, 'veyra.plan07.model_selection_readiness_audit.r494.v1');
 assert.equal(report.disposition, 'NOT_READY');

@@ -17,10 +17,10 @@
  * they do not mutate the source payload or alter action submission behavior.
  */
 
-const { buildLiveDecisionObservationResearch248 } = __require("runtime/adapters/live_decision_observation_research248.js");
+const { buildLiveDecisionObservationResearch248 } = __require("runtime/adapters/live_decision_observation.js");
 const { resolveGameClientMatchIdentity } = __require("runtime/adapters/game_client_state_adapter.js");
-const { createLiveCombatStatObservationLedgerResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
-const { createLiveTurnCycleObservationLedgerResearch439 } = __require("research/capture/capture_turn_cycle_observer_r439.js");
+const { createLiveCombatStatObservationLedgerResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
+const { createLiveTurnCycleObservationLedgerResearch439 } = __require("research/capture/capture_turn_cycle_observer.js");
 
 function fail(code, message, details = {}) {
   const error = new Error(message);

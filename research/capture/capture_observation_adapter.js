@@ -18,7 +18,7 @@
 
 const {
   extractGameClientLogObservationsResearch246
-} = __require("runtime/adapters/game_client_log_observation_research246.js");
+} = __require("runtime/adapters/game_client_log_observation.js");
 
 const SCHEMA_VERSION = '1.0.0';
 const LOADOUT_FIELDS = Object.freeze({

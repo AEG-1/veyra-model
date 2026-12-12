@@ -7,12 +7,12 @@ const assert = require('node:assert/strict');
 // does not load archive, browser, transport or network code.
 const originalLoader = global.__require;
 global.__require = (path) => {
-  if (path === 'research/capture/capture_observation_adapter_research247.js') {
+  if (path === 'research/capture/capture_observation_adapter.js') {
     return { buildCaptureObservationBundleResearch247() {
       throw new Error('capture adapter must not be called by this contract test');
     } };
   }
-  if (path === 'research/capture/capture_tick_reconciler_r430.js') {
+  if (path === 'research/capture/capture_tick_reconciler.js') {
     return { buildCaptureTickLedgerResearch430() {
       throw new Error('tick reconciler must not be called by this contract test');
     } };
@@ -22,7 +22,7 @@ global.__require = (path) => {
 
 let r439;
 try {
-  r439 = require('../research/capture/capture_turn_cycle_observer_r439.js');
+  r439 = require('../research/capture/capture_turn_cycle_observer.js');
 } finally {
   if (originalLoader === undefined) delete global.__require;
   else global.__require = originalLoader;

@@ -15,7 +15,7 @@ const {
   hashJson,
   runCounterfactualActionComparison,
   validateActionSet
-} = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+} = __require("src/strategy/strategic_counterfactual_runner.js");
 
 function requireText(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} must be a nonempty string`);

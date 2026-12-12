@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
-const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr_research274.js');
+const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr.js');
 
 const CONTINUATION = {
   id: 'synthetic-continuation',
@@ -684,7 +684,7 @@ function assertR273PolicyPerspectiveLabels() {
   };
   global.__nativeRequire = require;
   global.__require = moduleId => {
-    if (moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js') return fakeCounterfactual;
+    if (moduleId === 'src/strategy/strategic_counterfactual_runner.js') return fakeCounterfactual;
     if (moduleId === 'training/evaluation/engine_selfplay_elo.js') return { EngineSelfPlayElo: class EngineSelfPlayElo {} };
     if (moduleId === 'training/pipeline/engine_selfplay_learning.js') return Learning;
     if (moduleId === 'src/strategy/strategic_value_observation.js') {
@@ -692,7 +692,7 @@ function assertR273PolicyPerspectiveLabels() {
     }
     return require(path.resolve(__dirname, '..', moduleId));
   };
-  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner.js');
   const previousRunner = require.cache[runnerPath];
   delete require.cache[runnerPath];
   try {
@@ -1398,8 +1398,8 @@ try {
   // Exercise the existing R273 feature-provider adapter with a synthetic
   // match/decision record. This calls the pure row builder only: no simulator
   // match is run, no rollout artifact is written, and no model is trained.
-  const R273 = require('../training/pipeline/engine_selfplay_runner_research273.js');
-  const runtimeSimulatorVersion = require('../src/strategy/strategic_counterfactual_runner_research173.js').SIMULATION_VERSION;
+  const R273 = require('../training/pipeline/engine_selfplay_runner.js');
+  const runtimeSimulatorVersion = require('../src/strategy/strategic_counterfactual_runner.js').SIMULATION_VERSION;
 
   // Research274 candidate-composition boundary: the action-value model remains
   // trained against the frozen continuation baseline, while the WPR model is
@@ -1937,9 +1937,9 @@ try {
 
   // Exercise the receipt-backed path with R557-generated v3 population roots.
   // This synthetic source fixture does not launch a protected training job.
-  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
-  const CandidateWprR419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
-  const CandidateWprCounterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source.js');
+  const CandidateWprR419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+  const CandidateWprCounterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
   const candidateWprRootPopulations = [
     'engine_vs_defense_ai',
     'engine_plus_game_ai_teammates_vs_defense_ai',

@@ -7,13 +7,13 @@
 // This does not create a parallel model stack and does not authenticate source
 // evidence, server legality, or production qualification.
 
-const SelfPlay = __require('training/pipeline/engine_selfplay_runner_research273.js');
+const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const MoveElo = __require('training/evaluation/strategic_move_elo.js');
-const DecisionBenchmark = __require('training/evaluation/strategic_decision_benchmark_research186.js');
-const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter_research247.js');
+const DecisionBenchmark = __require('training/evaluation/strategic_decision_benchmark.js');
+const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 const HybridPolicy = __require('training/opponents/engine_hybrid_policy_r377.js');
-const Counterfactual = __require('src/strategy/strategic_counterfactual_runner_research173.js');
+const Counterfactual = __require('src/strategy/strategic_counterfactual_runner.js');
 
 function fail(message, code = 'ENGINE_LEARNING_PIPELINE_INVALID', details = null) {
   const error = new Error(message);

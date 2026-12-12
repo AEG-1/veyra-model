@@ -15,7 +15,7 @@ const {
   validateActionSet,
   listCatalogAttackSkills,
   listCatalogNativeActionSkills
-} = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+} = __require("src/strategy/strategic_counterfactual_runner.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { validateAegisProtectionState, resolveCombatClass } = __require("src/core/effects.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
@@ -53,7 +53,7 @@ function evidenceText(prefix, value) {
   return `${prefix}: ${stableJson(value)}`;
 }
 
-const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared_r448.js');
+const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared.js');
 
 function normalizeAegisAction(action, skillName, actor, expectedRecipientSets) {
   const outcomes = action.riderOutcomes;

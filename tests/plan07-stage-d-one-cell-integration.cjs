@@ -11,7 +11,7 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
-const Runner = require('../scripts/plan07_stage_d_training_run.js');
+const Runner = require('../scripts/run_stage_d_training.js');
 const skillBook = require('../data/skill_book.json');
 const trainingLockPath = path.join(ROOT, 'data', 'plan07_stage_d_training_run_lock_r557_v3.json');
 

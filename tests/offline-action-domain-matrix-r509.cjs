@@ -147,8 +147,8 @@ function expectedTargetDomain(skill, skillName, mode) {
         ? 'Canonical living-enemy target plus enumerated one-or-two living ally recipient sets'
         : 'Canonical living enemy target from the complete native roster',
       sourcePath: skillName === 'Aegis Intervention'
-        ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider.js'
-        : 'src/actions/current_viewer_target_provider_r423.js'
+        ? 'src/actions/aegis_recipient_sets_shared.js + src/actions/current_viewer_action_envelope_provider.js'
+        : 'src/actions/current_viewer_target_provider.js'
     };
   }
   if (skill.kind === 'heal') {
@@ -163,7 +163,7 @@ function expectedTargetDomain(skill, skillName, mode) {
       status: 'conditional',
       targetType: 'ally_dead',
       rule: 'Defeated same-side recipient; complete HP/maxHP/shield state and canonical Revive expiry/recipient-turn handling are required',
-      sourcePath: 'src/actions/current_viewer_target_provider_r423.js + src/core/native_turn_preparation.js'
+      sourcePath: 'src/actions/current_viewer_target_provider.js + src/core/native_turn_preparation.js'
     };
   }
   if (skill.kind === 'support' && skillName === 'Sanctified Breach' && mode === '5v5') {

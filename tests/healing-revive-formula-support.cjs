@@ -12,7 +12,7 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
-const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const SkillRules = require('../src/core/skill_rules.js');

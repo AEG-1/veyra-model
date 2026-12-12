@@ -10,7 +10,7 @@ const {
   summarizeHypothesisResearchR267,
   scoreLiveCandidatesAcrossHypotheses,
   validateHiddenStateCompletionContext
-} = require('../src/strategy/strategic_observable_counterfactual_research267.js');
+} = require('../src/strategy/strategic_observable_counterfactual.js');
 
 const baseline = {
   scenarioId: 'observed-aegis-decision',
@@ -332,8 +332,8 @@ assert.equal(baseline.initialState[0].side, 'ally',
 // R501/R550 candidate provider and Engine validate each completed roster.
 {
   const api = require('../dist/veyra-headless-runtime-r508.cjs');
-  const R267 = require('../src/strategy/strategic_observable_counterfactual_research267.js');
-  const { createR173LegalActionsProvider } = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
+  const R267 = require('../src/strategy/strategic_observable_counterfactual.js');
+  const { createR173LegalActionsProvider } = require('../scripts/candidate_coverage_bridge.js');
   const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
   const runner = api.strategicCounterfactualRunnerResearch173;
   assert.ok(api.effects && typeof api.effects.makeCombatant === 'function');
@@ -588,8 +588,8 @@ assert.equal(baseline.initialState[0].side, 'ally',
 // alternative is validated separately because its public effect display differs.
 {
   const api = require('../dist/veyra-headless-runtime-r508.cjs');
-  const R267 = require('../src/strategy/strategic_observable_counterfactual_research267.js');
-  const { createR173LegalActionsProvider } = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
+  const R267 = require('../src/strategy/strategic_observable_counterfactual.js');
+  const { createR173LegalActionsProvider } = require('../scripts/candidate_coverage_bridge.js');
   const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
   const runner = api.strategicCounterfactualRunnerResearch173;
   assert.ok(api.effects && typeof api.effects.makeCombatant === 'function');

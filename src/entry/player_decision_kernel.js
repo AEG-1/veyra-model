@@ -1,8 +1,8 @@
 'use strict';
 const engine = __require('src/core/engine.js');
 const nativeActions = __require('src/actions/native_action_catalog.js');
-const availability = __require('src/actions/native_availability_evidence_adapter_r385.js');
-const targetProvider = __require('src/actions/current_viewer_target_provider_r423.js');
+const availability = __require('src/actions/native_availability_evidence_adapter.js');
+const targetProvider = __require('src/actions/current_viewer_target_provider.js');
 const actionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const policyRuntime = __require('src/strategy/policy_runtime.js');
 const gameClientTransport = __require('runtime/adapters/game_client_action_transport.js');

@@ -7,7 +7,7 @@ const {
   createR173LegalActionsProvider,
   createR173LegalActionSetFromR514,
   hashOfflineSelfPlayValueR500
-} = require('../scripts/plan07_candidate_coverage_bridge_r550.js');
+} = require('../scripts/candidate_coverage_bridge.js');
 
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const runner = api.strategicCounterfactualRunnerResearch173;

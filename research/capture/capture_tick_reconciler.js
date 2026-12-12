@@ -12,7 +12,7 @@
  * historical value is promoted into a current live combatant/root.
  */
 
-const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter_research247.js');
+const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 
 const PROFILE_FIELDS = Object.freeze({
   attackCoreBase: Object.freeze({ role: 'actor', formulaKey: 'attack_core_base', manifestPath: ['attack', 'base'] }),

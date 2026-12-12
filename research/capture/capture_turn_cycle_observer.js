@@ -12,8 +12,8 @@
  * chronology only.
  */
 
-const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter_research247.js');
-const CaptureTickReconciler = __require('research/capture/capture_tick_reconciler_r430.js');
+const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
+const CaptureTickReconciler = __require('research/capture/capture_tick_reconciler.js');
 
 const ACTION_KINDS = new Set(['attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage']);
 const MAX_ROTATION_PERIOD = 8;

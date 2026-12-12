@@ -6,7 +6,7 @@
 
 The input is the already-pinned raw snapshot Parquet family's `d.state.new_logs[]` collection. The implementation reuses the accepted manifest, original-JSON Parquet iterator and pinned artifact; it does not download, reconvert or modify source data.
 
-The event-kind allowlist is copied from the maintained R246 event-observation projection in [`game_client_log_observation_research246.js`](../runtime/adapters/game_client_log_observation_research246.js): `attack`, `passive`, `status`, `advanced_resource`, `support`, `npc_support`, `heal`, `revive`, `splash` and `npc_skill_damage`. All other nonempty strings collapse to `other_kind`; missing, null, empty and malformed values remain separate bounded states.
+The event-kind allowlist is copied from the maintained R246 event-observation projection in [`game_client_log_observation_research246.js`](../runtime/adapters/game_client_log_observation.js): `attack`, `passive`, `status`, `advanced_resource`, `support`, `npc_support`, `heal`, `revive`, `splash` and `npc_skill_damage`. All other nonempty strings collapse to `other_kind`; missing, null, empty and malformed values remain separate bounded states.
 
 Actor and target side categories use the exact R246 `SIDES` allowlist (`ally`, `enemy`). Other strings collapse to `other_string`; non-string values collapse to `malformed_type`. `ally_to_enemy`, `enemy_to_ally`, same-side and `undetermined` are raw side relations only, not viewer-relative, turn-owner or authorization conclusions.
 

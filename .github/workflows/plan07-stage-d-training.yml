@@ -4,11 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - scripts/plan07_stage_d_training_run.js
+      - scripts/run_stage_d_training.js
       - src/actions/**
       - build/module-registry.json
       - dist/veyra-headless-runtime-r508.cjs
-      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
@@ -38,11 +38,11 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - scripts/plan07_stage_d_training_run.js
+      - scripts/run_stage_d_training.js
       - src/actions/**
       - build/module-registry.json
       - dist/veyra-headless-runtime-r508.cjs
-      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
@@ -81,22 +81,54 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Refresh registered candidate WPR source and deterministic targets
+      - name: Refresh registered source paths and deterministic targets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          refresh_args=()
-          for module in src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js; do
-            if ! node -e 'const r=require("./build/module-registry.json"); process.exit(r.modules.some(row => row.id === process.argv[1]) ? 0 : 1)' "$module"; then
-              refresh_args+=(--add "$module")
-            fi
-          done
-          npm run build:refresh -- "${refresh_args[@]}"
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { refreshSourceManifests } = require('./scripts/refresh-source-manifests.js');
+          const registry = require('./build/module-registry.json');
+          const registered = new Set(registry.modules.map(row => row.id));
+          const isEngineModule = value => /^(?:data|research|runtime|src|training)\/.+\.(?:js|json)$/i.test(value);
+          const options = { add: [], remove: [], oldIds: {} };
+          const base = process.env.BASE_SHA;
+          if (base && !/^0+$/.test(base)) {
+            const diff = execFileSync('git', ['diff', '--find-renames', '--name-status', base, process.env.GITHUB_SHA], { encoding: 'utf8' });
+            for (const line of diff.split(/\r?\n/).filter(Boolean)) {
+              const [status, first, second] = line.split('\t');
+              if (status.startsWith('R')) {
+                const oldPath = first;
+                const newPath = second;
+                if (!isEngineModule(oldPath) || !isEngineModule(newPath)) continue;
+                if (!registered.has(newPath)) {
+                  options.add.push(newPath);
+                  options.oldIds[newPath] = oldPath;
+                }
+                if (registered.has(oldPath)) options.remove.push(oldPath);
+              } else if (status === 'A') {
+                if (isEngineModule(first) && !registered.has(first)) options.add.push(first);
+              } else if (status === 'D') {
+                if (isEngineModule(first) && registered.has(first)) options.remove.push(first);
+              }
+            }
+          }
+          for (const module of ['src/strategy/live_hypothesis_decision.js', 'src/strategy/live_mechanics_hypothesis_provider.js']) {
+            if (!registered.has(module) && !options.add.includes(module)) options.add.push(module);
+          }
+          const result = refreshSourceManifests(process.cwd(), options);
+          process.stdout.write(JSON.stringify(result) + '\n');
+          NODE
+          npm run build:refresh
       - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale
@@ -121,7 +153,7 @@ jobs:
         env:
           DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
         run: |
-          node scripts/plan07_stage_d_training_run.js --write-lock "$DRAFT_LOCK_PATH"
+          node scripts/run_stage_d_training.js --write-lock "$DRAFT_LOCK_PATH"
           node -e "
             const fs = require('node:fs');
             const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
@@ -200,13 +232,13 @@ jobs:
       - name: Validate independent #488 Gate 0 and #489 candidate-coverage approvals before roots
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/plan07_stage_d_training_run.js --check-entry-gates
+        run: node scripts/run_stage_d_training.js --check-entry-gates
       - name: Run the training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p training/generated-training-data
-          node scripts/plan07_stage_d_training_run.js \
+          node scripts/run_stage_d_training.js \
             --output training/generated-training-data/plan07-r557-v3-training-run.json
       - name: Upload immutable training development receipt and model artifacts
         if: always()

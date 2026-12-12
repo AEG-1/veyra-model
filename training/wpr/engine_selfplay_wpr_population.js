@@ -1923,6 +1923,6 @@
     module.exports = createWprPopulationGate(
       __require("training/pipeline/engine_selfplay_learning.js"),
       __require("training/pipeline/engine_learning_pipeline.js"),
-      __require("training/pipeline/engine_simulator_root_source_r557.js")
+      __require("training/pipeline/engine_simulator_root_source.js")
     );
   

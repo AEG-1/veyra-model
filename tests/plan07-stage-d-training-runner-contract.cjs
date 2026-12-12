@@ -12,7 +12,7 @@ const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
 assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
 
 const api = require(apiPath);
-const Runner = require('../scripts/plan07_stage_d_training_run.js');
+const Runner = require('../scripts/run_stage_d_training.js');
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not be exported as an alternate production entrypoint around Gate 0 and #489 validation');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
@@ -234,16 +234,16 @@ assert.ok(candidateBinding.classSkillDomains.every(row =>
     && /^[a-f0-9]{64}$/.test(row.skillDescriptorSha256)));
 
 function coverageEvidence(domain) {
-  let sourcePath = 'scripts/plan07_candidate_coverage_bridge_r550.js';
+  let sourcePath = 'scripts/candidate_coverage_bridge.js';
   let testPath = 'tests/offline-candidate-bridge-r550.cjs';
   if (domain.skillName === 'Aegis Intervention') {
-    sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
+    sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
   } else if (domain.descriptorKind === 'heal') {
     sourcePath = 'src/actions/current_viewer_action_envelope_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'support') {
-    sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
+    sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'revive') {
     sourcePath = 'runtime/adapters/game_client_state_adapter.js';

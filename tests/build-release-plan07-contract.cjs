@@ -243,7 +243,7 @@ assert.equal(actualCodes.includes('currentClientSourceUnverified'), false,
 for (const [relativePath, blockerCode] of [
   ['src/userscript/entry.js', 'userscriptBootstrapMissing'],
   ['scripts/build-userscript.js', 'userscriptAssemblerMissing'],
-  ['runtime/safety/production_runtime_controls_r459.js', 'killSwitchImplementationMissing']
+  ['runtime/safety/production_runtime_controls.js', 'killSwitchImplementationMissing']
 ]) {
   const pathIsMissing = !fs.existsSync(path.join(repositoryRoot, relativePath));
   assert.equal(actualCodes.includes(blockerCode), pathIsMissing,
@@ -311,7 +311,7 @@ try {
   fs.mkdirSync(path.join(tempRoot, 'runtime/safety'), { recursive: true });
   fs.writeFileSync(path.join(tempRoot, 'src/userscript/entry.js'), '/* fixture bootstrap */');
   fs.writeFileSync(path.join(tempRoot, 'scripts/build-userscript.js'), '/* fixture assembler */');
-  fs.writeFileSync(path.join(tempRoot, 'runtime/safety/production_runtime_controls_r459.js'), '/* fixture kill switch */');
+  fs.writeFileSync(path.join(tempRoot, 'runtime/safety/production_runtime_controls.js'), '/* fixture kill switch */');
   const readyShape = {
     schema: 'veyra.current_engine_manifest.v1',
     plan: { id: 'VEYRA-OPERATING-PLAN-07', state: 'locked_execution_baseline' },

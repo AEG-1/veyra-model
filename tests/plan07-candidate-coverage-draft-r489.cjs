@@ -11,8 +11,8 @@ assert.ok(fs.existsSync(apiPath),
   'the maintained build must produce the headless runtime before the R489 draft contract runs');
 
 const api = require(apiPath);
-const Runner = require('../scripts/plan07_stage_d_training_run.js');
-const Draft = require('../scripts/generate_plan07_candidate_coverage_draft_r489.js');
+const Runner = require('../scripts/run_stage_d_training.js');
+const Draft = require('../scripts/generate_candidate_coverage_draft.js');
 const skillBook = require('../data/skill_book.json');
 const { TEST_GROUPS } = require('../scripts/test-groups.js');
 const acceptedPath = path.join(ROOT, 'data', 'plan07_stage_d_candidate_coverage_receipt_r489.json');

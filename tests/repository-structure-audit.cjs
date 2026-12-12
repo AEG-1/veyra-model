@@ -12,20 +12,74 @@ const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md')
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
 assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
-assert.ok(agentInstructions.includes('`PLAN.md` is the product, evidence and release authority'));
-assert.ok(agentInstructions.includes('Read the **body only** of [#492]'));
-assert.ok(agentInstructions.includes('live priority/ownership index'));
-assert.ok(agentInstructions.includes('Search first; open only the few files/ranges'));
-assert.ok(agentInstructions.includes('work/STATUS.md') && agentInstructions.includes('not a status source'));
-assert.ok(agentInstructions.includes('Prefer maintained-path implementation'));
-assert.ok(agentInstructions.includes('Do not substitute status updates'));
-assert.ok(agentInstructions.includes('Tech Lead is hands-on and coordinates **and implements**'));
-assert.ok(agentInstructions.includes('Owner input is reserved for product-direction amendments'));
-assert.ok(agentInstructions.includes('A skipped job is not a pass'));
-assert.ok(agentInstructions.includes('Use the maintained generators for module registries'));
-assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero and false as distinct observations'));
-assert.ok(agentInstructions.includes('same independently verified candidate set'));
-assert.ok(agentInstructions.includes('Hypotheses are a first-class live and offline analysis capability'));
+assert.ok(agentInstructions.includes('`PLAN.md` defines the product finish line and release authority'));
+assert.ok(agentInstructions.includes('the live priority/ownership index'));
+assert.ok(agentInstructions.includes('Every contributor researches and implements'));
+assert.ok(agentInstructions.includes('There are no exclusive silos or fixed role boundaries'));
+assert.ok(agentInstructions.includes('Do not wait for the Tech Lead, owner, reviewer, another agent or a new assignment'));
+assert.ok(agentInstructions.includes('An absent or inactive contributor is not a dependency'));
+assert.ok(agentInstructions.includes('Group related code, mechanics, data/contracts and tests into a capability-level change'));
+assert.ok(agentInstructions.includes('not a quota or a reason to make work artificially small'));
+assert.ok(agentInstructions.includes('The game has rules whether or not the client exposes every rule as a named field'));
+assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inherently untrusted'));
+assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
+assert.ok(agentInstructions.includes('The hourly retention job trims repetitive history on active work threads'));
+assert.ok(agentInstructions.includes('<!-- veyra-dispatch-keep -->'),
+  'contributors can pin durable decision/evidence comments against hourly retention');
+assert.ok(!agentInstructions.includes('raw player/account IDs'));
+assert.ok(agentInstructions.includes('Do not bulk-load the full Plan'));
+
+const retiredActivePaths = [
+  'research/capture/capture_observation_adapter_research247.js',
+  'research/capture/capture_tick_reconciler_r430.js',
+  'research/capture/capture_turn_cycle_observer_r439.js',
+  'research/counterfactual/native_counterfactual_adapter_research236.js',
+  'runtime/adapters/game_client_log_observation_research246.js',
+  'runtime/adapters/game_client_observation_transport_research249.js',
+  'runtime/adapters/live_combat_stat_observation_research246.js',
+  'runtime/adapters/live_decision_observation_research248.js',
+  'runtime/safety/production_runtime_controls_r459.js',
+  'src/actions/aegis_recipient_sets_shared_r448.js',
+  'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
+  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/native_availability_evidence_adapter_r385.js',
+  'src/actions/native_availability_evidence_instrumentation_r386.js',
+  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/strategy/strategic_observable_counterfactual_research267.js',
+  'training/evaluation/strategic_decision_benchmark_research186.js',
+  'training/pipeline/engine_selfplay_runner_research273.js',
+  'training/pipeline/engine_stage1_candidate_wpr_research274.js',
+  'training/wpr/engine_selfplay_wpr_population_r419.js',
+  'src/actions/current_viewer_profile_input_r444.js',
+  'src/actions/native_catalog_scheduled_bridge_r403.js',
+  'src/actions/native_catalog_scheduled_bridge_r425.js',
+  'src/actions/native_catalog_scheduled_bridge_shared_r447.js',
+  'training/wpr/team5v5_value_feature_gate_research263.js'
+];
+for (const file of retiredActivePaths) {
+  assert.equal(fs.existsSync(path.join(repositoryRoot, file)), false,
+    file + ' is a superseded path and must not be restored');
+}
+const descriptiveModules = [
+  'research/capture/capture_observation_adapter.js',
+  'research/capture/capture_tick_reconciler.js',
+  'research/capture/capture_turn_cycle_observer.js',
+  'runtime/adapters/game_client_log_observation.js',
+  'runtime/adapters/game_client_observation_transport.js',
+  'runtime/adapters/live_combat_stat_observation.js',
+  'runtime/adapters/live_decision_observation.js',
+  'runtime/safety/production_runtime_controls.js',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/actions/current_viewer_target_provider.js',
+  'src/actions/native_availability_evidence_adapter.js',
+  'src/actions/native_availability_evidence_instrumentation.js',
+  'src/strategy/strategic_counterfactual_runner.js',
+  'src/strategy/strategic_observable_counterfactual.js',
+  'training/pipeline/engine_simulator_root_source.js'
+];
+for (const file of descriptiveModules) {
+  assert.ok(fs.existsSync(path.join(repositoryRoot, file)), file + ' must use its responsibility-based path');
+}
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
@@ -68,8 +122,8 @@ const expectedRoles = [
   ['src/core/engine.js', 'canonical_engine_core', 'maintained_engine_source'],
   ['src/actions/current_viewer_native_legal_action_provider.js', 'maintained_action_domain', 'maintained_action_source'],
   ['runtime/adapters/game_client_state_adapter.js', 'runtime_adapter', 'runtime_integration'],
-  ['research/capture/capture_observation_adapter_research247.js', 'capture_research_adapter', 'research_only'],
-  ['training/pipeline/engine_selfplay_runner_research273.js', 'training_pipeline', 'training_only'],
+  ['research/capture/capture_observation_adapter.js', 'capture_research_adapter', 'research_only'],
+  ['training/pipeline/engine_selfplay_runner.js', 'training_pipeline', 'training_only'],
   ['tests/offline-candidate-bridge-r550.cjs', 'test_or_regression_contract', 'test_only'],
   ['.github/workflows/engine-validation.yml', 'workflow_configuration', 'automation_configuration'],
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
@@ -91,10 +145,10 @@ const currentViewerActionProvider = report.classifications.find(item =>
 assert.deepEqual(currentViewerActionProvider.directImportPaths, [
   'runtime/adapters/game_client_state_adapter.js',
   'src/actions/current_viewer_action_envelope_provider.js',
-  'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
-  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/actions/current_viewer_target_provider.js',
   'src/actions/native_action_catalog.js',
-  'src/actions/native_availability_evidence_adapter_r385.js'
+  'src/actions/native_availability_evidence_adapter.js'
 ]);
 assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'path_literal'),

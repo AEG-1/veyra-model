@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {
   extractLiveCombatStatObservationsResearch246,
   RESOLUTION_FIELDS
-} = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+} = require('../runtime/adapters/live_combat_stat_observation.js');
 
 const HISTORICAL_RESOLUTION_FIELDS = [
   "skill_exchange_multiplier",

@@ -16,11 +16,11 @@ const SeedManifestV3 = require('../data/plan07_simulator_root_seed_manifest_r557
 // order before requiring the maintained counterfactual module directly.
 // RootSource must not validate/capture a partially initialized simulator export
 // during require(); its first producer API call resolves the completed module.
-const R419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
-const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
-const SelfPlay = require('../training/pipeline/engine_selfplay_runner_research273.js');
+const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+const RootSource = require('../training/pipeline/engine_simulator_root_source.js');
+const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const loadedSeedManifest = RootSource.getSeedManifest();
-const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 assert.equal(loadedSeedManifest.simulatorVersion, Counterfactual.SIMULATION_VERSION,
   'the lazily resolved maintained simulator version must exactly match the pinned seed manifest');
 assert.deepEqual(loadedSeedManifest, SeedManifest,
@@ -427,7 +427,7 @@ function main() {
         };
       }
     };
-    const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+    const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner.js');
     const cachedRunner = require.cache[runnerPath];
     const originalLoader = global.__require;
     let fixtureRunner;
@@ -451,7 +451,7 @@ function main() {
     });
     try {
       delete require.cache[runnerPath];
-      global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+      global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner.js'
         ? fixtureCounterfactual : originalLoader(moduleId);
       fixtureRunner = require(runnerPath);
       const accepted = invoke(pairedBranches);
@@ -610,14 +610,14 @@ function main() {
         };
       }
     };
-    const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+    const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner.js');
     const cachedRunner = require.cache[runnerPath];
     const originalLoader = global.__require;
     let fixtureRunner;
     let generated;
     try {
       delete require.cache[runnerPath];
-      global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+      global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner.js'
         ? fixtureCounterfactual : originalLoader(moduleId);
       fixtureRunner = require(runnerPath);
       generated = fixtureRunner.generateActionValueRows({
