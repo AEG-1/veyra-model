@@ -5,14 +5,21 @@ on:
     branches:
       - main
     paths:
+      - .github/workflows/verify-historical-pvp-lineage.yml
+      - scripts/historical_pvp_corpus/download_release.py
+      - scripts/historical_pvp_corpus/verify_lineage.py
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
+      - scripts/historical_pvp_corpus/verify_source_archive_release.py
   pull_request:
     branches:
       - main
     paths:
       - .github/workflows/verify-historical-pvp-lineage.yml
+      - scripts/historical_pvp_corpus/download_release.py
       - scripts/historical_pvp_corpus/verify_lineage.py
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
+      - scripts/historical_pvp_corpus/verify_source_archive_release.py
+      - tests/test_historical_pvp_source_archive_release.py
       - scripts/historical_pvp_corpus/review_pinned_source_content.py
       - scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py
       - tests/test_historical_pvp_lineage.py
@@ -27,7 +34,6 @@ on:
       - docs/PLAN07_FORMULA_AUXILIARY_OBSERVATION_SUPPORT.md
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -37,9 +43,12 @@ concurrency:
 jobs:
   audit-raw-parquet-privacy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    name: Heuristic raw-Parquet privacy screen (not lineage verification)
+    name: Pinned Parquet/source lineage plus heuristic privacy review (not acceptance)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Check out the read-only privacy auditor
         uses: actions/checkout@v4
@@ -69,6 +78,29 @@ jobs:
           run-id: 47816824681
           path: ${{ runner.temp }}/veyra-historical-pvp-v1
 
+      - name: Verify every Parquet row against the original source ZIP
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/veyra-historical-pvp-v1
+          LINEAGE_RECEIPT: ${{ runner.temp }}/parquet-lineage-review.json
+          VEYRA_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # GITHUB_TOKEN is used only for release/run metadata on api.github.com.
+          # The source ZIP request is made by download() without a token.
+          unset GH_TOKEN GITHUB_TOKEN
+          python scripts/historical_pvp_corpus/verify_source_archive_release.py \
+            --tag dataset \
+            --parquet-artifact-dir "$ARTIFACT_DIR" \
+            --receipt "$LINEAGE_RECEIPT"
+          {
+            echo "## Full pinned Parquet/source lineage verification"
+            echo
+            echo "All Parquet rows, source coordinates, byte offsets, line hashes and ZIP member CRCs were checked against the exact pinned source. Raw row values were not emitted."
+            echo
+            cat "$LINEAGE_RECEIPT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Scan the pinned Parquet raw columns for privacy-sensitive fields
         run: |
           python scripts/historical_pvp_corpus/audit_raw_privacy.py \
@@ -84,11 +116,22 @@ jobs:
           retention-days: 30
           compression-level: 9
 
+      - name: Upload compact full-row lineage receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-historical-pvp-parquet-lineage-review
+          path: ${{ runner.temp }}/parquet-lineage-review.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
+
   test-lineage-verifier:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     name: Test read-only lineage and privacy verifiers
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -97,9 +140,11 @@ jobs:
       - name: Install pinned Parquet reader
         run: python -m pip install pyarrow==18.1.0
       - name: Compile verifiers and tests
-        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py scripts/historical_pvp_corpus/review_pinned_source_content.py scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py tests/test_historical_pvp_source_review.py tests/test_historical_pvp_formula_path_crosswalk.py
+        run: python -m py_compile scripts/historical_pvp_corpus/verify_lineage.py scripts/historical_pvp_corpus/audit_raw_privacy.py scripts/historical_pvp_corpus/verify_source_archive_release.py scripts/historical_pvp_corpus/review_pinned_source_content.py scripts/historical_pvp_corpus/summarize_formula_path_crosswalk.py scripts/historical_pvp_corpus/summarize_target_result_crosswalk.py tests/test_historical_pvp_lineage.py tests/test_historical_pvp_privacy.py tests/test_historical_pvp_source_review.py tests/test_historical_pvp_formula_path_crosswalk.py tests/test_historical_pvp_source_archive_release.py
       - name: Run synthetic lineage tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_lineage.py" -v
+      - name: Run source archive and optional pinned-lineage integration tests
+        run: python -m unittest discover -s tests -p "test_historical_pvp_source_archive_release.py" -v
       - name: Run synthetic raw-field privacy tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_privacy.py" -v
       - name: Run synthetic source-review aggregation tests
