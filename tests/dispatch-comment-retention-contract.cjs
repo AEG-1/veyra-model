@@ -57,6 +57,12 @@ assert.ok(selected.keep.has(7), 'retain a comment linked from a different active
 assert.ok(selected.keep.has(9), 'retain comments whose timestamps cannot be safely interpreted');
 assert.ok(selected.deleteCandidates.some(row => row.id === 1));
 assert.ok(selected.deleteCandidates.some(row => row.id === 7));
+const foreignLinkedIdOnly = retention.selectRetentionSet(comments, {
+  keepLatest: 1, recentHours: 24, now, keepIds: [999]
+});
+assert.equal(foreignLinkedIdOnly.keep.has(999), false,
+  'links to comments in other threads do not inflate this issue retained count');
+
 assert.ok(selected.deleteCandidates.some(row => row.id === 3),
   'an older comment from an author is pruned when their newest comment is retained');
 
