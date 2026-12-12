@@ -146,39 +146,55 @@ function createLiveMechanicsHypothesisSession({
     throw new RangeError('session bounds are invalid');
   }
   let activeMatchId = null;
+  let activeActorId = null;
   let lastCursor = null;
   const relations = new Map();
 
   function reset() {
     activeMatchId = null;
+    activeActorId = null;
     lastCursor = null;
     relations.clear();
   }
 
   function provide(input = {}) {
     const matchId = String(input.matchId ?? '');
+    const actorId = typeof input.actorId === 'string' && input.actorId.trim()
+      ? input.actorId : null;
     const evidence = input.eventEvidence;
     const cursor = evidence?.cursor;
     if (evidence?.cursor?.status !== 'contiguous_response_batch_only'
         || !Number.isSafeInteger(cursor.sinceLogId) || !Number.isSafeInteger(cursor.lastLogId)
         || cursor.sinceLogId > cursor.lastLogId
         || String(evidence.matchId) !== matchId
+        || !actorId
         || Number(evidence.turnNo) !== Number(input.turnNo)
         || !Array.isArray(evidence.supportObservations)
         || !Array.isArray(evidence.attackObservations)) {
       reset();
       return null;
     }
-    if (activeMatchId !== matchId
+    if (activeMatchId !== matchId || activeActorId !== actorId
         || (lastCursor != null && cursor.sinceLogId !== lastCursor)
         || (lastCursor != null && cursor.lastLogId < lastCursor)) {
       relations.clear();
       activeMatchId = matchId;
+      activeActorId = actorId;
     }
 
     const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
-    const nativeByBattleKey = new Map(Object.entries(input.nativeIdToBattleKey || {})
-      .map(([nativeId, battleKey]) => [String(battleKey), String(nativeId)]));
+    const nativeByBattleKey = new Map();
+    const battleKeyByNativeId = new Map();
+    for (const [nativeId, battleKeyValue] of Object.entries(input.nativeIdToBattleKey || {})) {
+      const battleKey = String(battleKeyValue ?? '');
+      if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
+          || battleKeyByNativeId.has(String(nativeId))) {
+        reset();
+        return null;
+      }
+      nativeByBattleKey.set(battleKey, String(nativeId));
+      battleKeyByNativeId.set(String(nativeId), battleKey);
+    }
     const units = new Map(roster.map(unit => [String(unit?.id ?? ''), unit]));
     const actionRowsByLogId = new Map();
     const ambiguousActionLogIds = new Set();
@@ -219,7 +235,10 @@ function createLiveMechanicsHypothesisSession({
       }
       const protectorId = nativeByBattleKey.get(relation.protectorKey);
       const protector = protectorId ? units.get(protectorId) : null;
-      if (!protector || protector.side !== recipient.side) {
+      if (!protector || protectorId !== relation.protectorId
+          || protectorId === recipientId
+          || battleKeyByNativeId.get(recipientId) !== relation.recipientKey
+          || protector.side !== recipient.side) {
         relations.delete(recipientId);
         continue;
       }
@@ -249,6 +268,7 @@ function createLiveMechanicsHypothesisSession({
           || protectorId === recipientId
           || Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
       relations.set(recipientId, {
+        protectorId,
         protectorKey: String(row.actor.key),
         recipientKey: String(row.target.key),
         eventLogId: Number(row.logId),
