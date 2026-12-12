@@ -19,6 +19,7 @@ const StageDRunnerR489 = require('../scripts/plan07_stage_d_training_run.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const LiveMechanicsHypothesisProvider = require('../src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
@@ -4563,7 +4564,9 @@ async function main() {
         liveCandidateArray = provider(roster, actorId, context);
         return liveCandidateArray;
       },
-      hypothesisAnalysisProvider: LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet,
+      hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ...options, decisionModule: LiveHypothesisDecision
+      }),
       chooseMove({ state, legalActions }) {
         const recipient = state.combatants.find(unit => bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
         const remaining = recipient?.aegisProtections?.[0]?.actionsRemaining ?? 0;
