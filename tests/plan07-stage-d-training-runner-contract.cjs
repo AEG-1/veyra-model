@@ -240,7 +240,7 @@ function coverageEvidence(domain) {
     sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
     testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
   } else if (domain.descriptorKind === 'heal') {
-    sourcePath = 'src/actions/current_viewer_action_envelope_provider_r445.js';
+    sourcePath = 'src/actions/current_viewer_action_envelope_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'support') {
     sourcePath = 'src/actions/current_viewer_target_provider_r423.js';

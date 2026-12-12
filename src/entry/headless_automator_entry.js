@@ -53,10 +53,8 @@ const transport245 = __require("runtime/adapters/game_client_action_transport_re
 const stateAdapter244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
 const currentViewerDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const currentViewerTargetProviderR423 = __require("src/actions/current_viewer_target_provider_r423.js");
-const currentViewerActionEnvelopeProviderR442 = __require("src/actions/current_viewer_action_envelope_provider_r442.js");
-const currentViewerActionEnvelopeProviderR443 = __require("src/actions/current_viewer_action_envelope_provider_r443.js");
-const currentViewerActionEnvelopeProviderR445 = __require("src/actions/current_viewer_action_envelope_provider_r445.js");
-const currentViewerNativeLegalActionProviderR553 = __require("src/actions/current_viewer_native_legal_action_provider_r553.js");
+const currentViewerActionEnvelope = __require("src/actions/current_viewer_action_envelope_provider.js");
+const currentViewerNativeLegalActionProvider = __require("src/actions/current_viewer_native_legal_action_provider.js");
 
 // R501 offline self-play candidate provider. This remains an action-domain
 // provider only: it deliberately does not manufacture root clusters, native
@@ -236,7 +234,7 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
               ? 'Canonical living-enemy target plus enumerated one-or-two living ally recipient sets'
               : 'Canonical living enemy target from the complete native roster',
             sourcePath: skillName === 'Aegis Intervention'
-              ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider_r445.js'
+              ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider.js'
               : 'src/actions/current_viewer_target_provider_r423.js'
           };
         } else if (skill.kind === 'heal') {
@@ -258,7 +256,7 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
             targetType: 'support_recipient_set',
             targetCount: 5,
             rule: 'Native support envelope requires the exact five-recipient 5v5 scope',
-            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json + src/actions/current_viewer_action_envelope_provider_r445.js'
+            sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json + src/actions/current_viewer_action_envelope_provider.js'
           };
         } else {
           targetDomain = {
@@ -795,7 +793,7 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
       decisionBinding: structuredClone(binding)
     };
   };
-  const actionEnvelopeProvider = currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447();
+  const actionEnvelopeProvider = currentViewerActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const rulesetId = 'r504-offline-selfplay-native-action-catalog-v1';
   const native = core.nativeActionCatalog.createNativeLegalActionProvider({
     availabilityProvider,
@@ -843,7 +841,7 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
     legalSiblingAuditFactory: {
       value: args => auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
         ...args,
-        actionEnvelopeProvider: currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447()
+        actionEnvelopeProvider: currentViewerActionEnvelope.createCurrentViewerActionEnvelopeProvider()
       }),
       enumerable: true
     },
@@ -1999,7 +1997,7 @@ function createVeyraCurrentViewerNativeLegalActionProvider(options = {}) {
     fail('VEYRA_AUTOMATOR_LEGALITY_GATE_WEAKENED',
       'the headless live automator does not permit disabling decision-bound inventory or strict provider callback echoes');
   }
-  return currentViewerNativeLegalActionProviderR553.createCurrentViewerNativeLegalActionProviderR553(options);
+  return currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider(options);
 }
 
 function createVeyraRuntimeSkillInventoryProvider(options = {}) {
@@ -2640,14 +2638,10 @@ module.exports = Object.freeze({
   createVeyraOfflineSelfPlayNativeLegalActionProviderR503: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayNativeLegalActionProviderR504: createVeyraOfflineSelfPlayNativeLegalActionProviderR501,
   createVeyraOfflineSelfPlayTargetTypeManifestR501,
-  createVeyraCurrentViewerActionEnvelopeProviderR442: currentViewerActionEnvelopeProviderR442.createCurrentViewerActionEnvelopeProviderR442,
-  createVeyraCurrentViewerActionEnvelopeProviderR443: currentViewerActionEnvelopeProviderR443.createCurrentViewerActionEnvelopeProviderR443,
-  createVeyraCurrentViewerActionEnvelopeProviderR445: currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447,
-  createVeyraCurrentViewerActionEnvelopeProviderR447: currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447,
-  createVeyraCurrentViewerActionEnvelopeProviderR453: currentViewerActionEnvelopeProviderR445.createCurrentViewerActionEnvelopeProviderR447,
-  inspectCurrentViewerActionEnvelopeCoverageR445: currentViewerActionEnvelopeProviderR445.inspectRuleCoverage,
-  inspectCurrentViewerActionEnvelopeCoverageR447: currentViewerActionEnvelopeProviderR445.inspectRuleCoverage,
-  inspectCurrentViewerActionEnvelopeCoverageR453: currentViewerActionEnvelopeProviderR445.inspectRuleCoverageR453,
+  createVeyraReviveOnlyActionEnvelopeProvider: currentViewerActionEnvelope.createReviveOnlyActionEnvelopeProvider,
+  createVeyraSupportActionEnvelopeProvider: currentViewerActionEnvelope.createSupportActionEnvelopeProvider,
+  createVeyraCurrentViewerActionEnvelopeProvider: currentViewerActionEnvelope.createCurrentViewerActionEnvelopeProvider,
+  inspectCurrentViewerActionEnvelopeCoverage: currentViewerActionEnvelope.inspectActionEnvelopeCoverage,
   createVeyraCurrentViewerStatusNativeLegalActionProvider,
   createVeyraCurrentViewerStateClockNativeLegalActionProvider,
   createVeyraCurrentViewerRuntimeStateNativeLegalActionProvider,

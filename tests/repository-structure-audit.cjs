@@ -83,7 +83,7 @@ const expectedRoles = [
   ['AGENTS.md', 'repository_operating_instructions', 'operating_authority'],
   ['data/skill_book.json', 'data_or_rule_input', 'maintained_data_input'],
   ['src/core/engine.js', 'canonical_engine_core', 'maintained_engine_source'],
-  ['src/actions/current_viewer_native_legal_action_provider_r553.js', 'maintained_action_domain', 'maintained_action_source'],
+  ['src/actions/current_viewer_native_legal_action_provider.js', 'maintained_action_domain', 'maintained_action_source'],
   ['runtime/adapters/game_client_state_adapter_research244.js', 'runtime_adapter', 'runtime_integration'],
   ['research/capture/capture_observation_adapter_research247.js', 'capture_research_adapter', 'research_only'],
   ['training/pipeline/engine_selfplay_runner_research273.js', 'training_pipeline', 'training_only'],
@@ -104,20 +104,20 @@ for (const [filePath, role, authority] of expectedRoles) {
 }
 assert.ok(Array.isArray(report.externalImportReferences));
 
-const r553 = report.classifications.find(item =>
-  item.path === 'src/actions/current_viewer_native_legal_action_provider_r553.js');
-assert.deepEqual(r553.directImportPaths, [
+const currentViewerActionProvider = report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_native_legal_action_provider.js');
+assert.deepEqual(currentViewerActionProvider.directImportPaths, [
   'runtime/adapters/game_client_state_adapter_research244.js',
-  'src/actions/current_viewer_action_envelope_provider_r445.js',
+  'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
   'src/actions/current_viewer_target_provider_r423.js',
   'src/actions/native_action_catalog.js',
   'src/actions/native_availability_evidence_adapter_r385.js'
 ]);
-assert.ok(r553.consumerEvidence.some(row =>
+assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'path_literal'),
   'the headless entrypoint has an explicit literal R553 provider reference');
-assert.ok(r553.consumerEvidence.some(row =>
+assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'path_literal'),
   'the browser decision entrypoint has an explicit literal R553 provider reference');
 
@@ -142,16 +142,17 @@ assert.ok(embeddedMemberFixture.consumerPaths.includes(embeddedMemberPythonTestP
 assert.equal(report.candidateOrphans.some(item =>
   item.path === embeddedMemberFixturePath), false,
   'a statically consumed fixture must not be listed as a candidate orphan');
-assert.deepEqual(r553.bundleTargets, ['decision', 'headless'],
-  'R553 is reachable from both maintained product build targets');
-assert.equal(r553.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
+assert.deepEqual(currentViewerActionProvider.bundleTargets, ['decision', 'headless'],
+  'current-viewer provider is reachable from both maintained product build targets');
+assert.equal(currentViewerActionProvider.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
   'JavaScript provider source must not be classified as dynamically unused by a static scan');
-assert.ok(report.classifications.find(item =>
-  item.path === 'src/actions/current_viewer_action_envelope_provider_r442.js')
-  .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r443.js'));
-assert.ok(report.classifications.find(item =>
-  item.path === 'src/actions/current_viewer_action_envelope_provider_r443.js')
-  .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r445.js'));
+const actionEnvelopeProvider = report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_action_envelope_provider.js');
+assert.deepEqual(actionEnvelopeProvider.bundleTargets, ['decision', 'headless'],
+  'the canonical action-envelope provider is shared by browser and headless builds');
+assert.ok(actionEnvelopeProvider.consumerEvidence.some(row =>
+  row.from === 'src/actions/current_viewer_native_legal_action_provider.js'),
+  'the current-viewer legal-action composition consumes the canonical action-envelope provider');
 
 assert.equal(report.scope.repositoryRoot, '.');
 assert.equal(report.scope.trackedFilesOnly, true);

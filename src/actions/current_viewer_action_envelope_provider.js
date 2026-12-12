@@ -1,3 +1,283 @@
+'use strict';
+
+/**
+ * Canonical current-viewer action-envelope rules.
+ *
+ * Revive, Sanctified Breach, Heal and attack-family rules share one
+ * decision-bound provider contract. Evidence identifiers remain versioned;
+ * module and callable names describe the maintained responsibility.
+ */
+const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules.js');
+const Shared = (() => {
+'use strict';
+
+/** Shared, side-effect-free contracts for the current-viewer action adapters. */
+function unresolved(binding, inputs, evidence) {
+  return {
+    decisionBinding: structuredClone(binding),
+    status: 'unresolved',
+    reasonCode: 'action_envelope_input_unknown',
+    unresolvedInputs: [...new Set(inputs)].sort(),
+    evidence
+  };
+}
+
+function hasTokenGainRule(skillRow, riderRow) {
+  const keys = [
+    'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
+    'freeTokenChance', 'free_token_chance',
+    'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
+  ];
+  return keys.some(key => Object.prototype.hasOwnProperty.call(skillRow || {}, key)
+    || Object.prototype.hasOwnProperty.call(riderRow || {}, key));
+}
+
+function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
+  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return [];
+
+  // Offline self-play owns its numeric token ledger inside the simulator; it
+  // does not receive a parsed browser JSON row. Permit that distinct source
+  // only when the Engine callback is bound to the exact R501 offline provider.
+  // The current-viewer provider has a different provider identity and must
+  // continue to prove same-response JSON-number provenance.
+  const decisionBinding = context.runtimeDecisionBinding;
+  const callbackBinding = context.runtimeProviderCallbackBinding;
+  const boundOfflineSelfPlay = !!decisionBinding && !!callbackBinding
+    && decisionBinding.providerId === 'veyra-r504-offline-selfplay-native-inventory-provider-v1'
+    && callbackBinding.providerId === decisionBinding.providerId
+    && callbackBinding.providerConfigSha256 === decisionBinding.providerConfigSha256
+    && callbackBinding.decisionKey === decisionBinding.decisionKey
+    && callbackBinding.decisionStateSha256 === decisionBinding.decisionStateSha256
+    && callbackBinding.invocation === decisionBinding.invocation
+    && callbackBinding.callbackKind === 'actionEnvelopeProvider'
+    && Number.isSafeInteger(callbackBinding.callbackInvocation)
+    && typeof callbackBinding.requestSha256 === 'string'
+    && /^[a-f0-9]{64}$/i.test(callbackBinding.requestSha256);
+  if (boundOfflineSelfPlay) return [];
+
+  const sourceFieldStates = Object.prototype.hasOwnProperty.call(actor, 'sourceFieldStates')
+    && actor.sourceFieldStates && typeof actor.sourceFieldStates === 'object'
+    && !Array.isArray(actor.sourceFieldStates)
+    ? actor.sourceFieldStates : null;
+  const tokensState = sourceFieldStates
+    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens')
+    ? sourceFieldStates.tokens : null;
+  const tokensMaxState = sourceFieldStates
+    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens_max')
+    ? sourceFieldStates.tokens_max : null;
+  const issues = [];
+  if (!['number_zero', 'number_positive'].includes(tokensState)) {
+    issues.push('actor.tokensSourceType');
+  }
+  if (tokensMaxState !== 'number_positive') {
+    issues.push('actor.tokensMaxSourceType');
+  }
+  return issues;
+}
+
+function isExactFiveVFive(roster) {
+  if (!Array.isArray(roster) || roster.length !== 10) return false;
+  const ally = roster.filter(unit => String(unit.side) === 'ally');
+  const enemy = roster.filter(unit => String(unit.side) === 'enemy');
+  return ally.length === 5 && enemy.length === 5;
+}
+
+function isExactSolo(roster) {
+  if (!Array.isArray(roster) || roster.length !== 2) return false;
+  const ally = roster.filter(unit => String(unit.side) === 'ally');
+  const enemy = roster.filter(unit => String(unit.side) === 'enemy');
+  return ally.length === 1 && enemy.length === 1;
+}
+
+return Object.freeze({ unresolved, hasTokenGainRule, exactNumericTokenLedgerSourceIssues, isExactFiveVFive, isExactSolo });
+})();
+'use strict';
+
+/**
+ * R442 default action-envelope rules for the current-viewer native provider.
+ *
+ * This module derives only the fully specified Revive envelope from the
+ * canonical skill book, captured effective token-cost reference, and native
+ * support-transition invariants. It does not use spectator fields as rules.
+ * Every other skill family remains explicitly unresolved until its fixed
+ * transition and any genuinely state-dependent inputs are integrated.
+ */
+const REVIVE_SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r442.v1';
+const REVIVE_EVIDENCE = Object.freeze({
+  turnBonus: 'native support-action invariant: Revive executes with turnBonus=1',
+  resourceTransition: 'R189 captured Heal/Revive contract: Revive has no advanced-resource transition',
+  tokenTransition: 'canonical Revive cost reference is 10; no Revive token-gain rider is defined; token maximum is read from the current native actor state',
+  expiryClock: 'captured Revive shield contract: one full turn, expiring on the recipient owner turn'
+});
+
+function createReviveOnlyActionEnvelopeProvider() {
+  return function currentViewerReviveEnvelopeProvider({ actor, skill, context = {} } = {}) {
+    const binding = context.runtimeProviderCallbackBinding;
+    if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
+      throw Object.assign(new Error('R442 action-envelope provider requires the exact engine-created callback binding'), {
+        code: 'R442_ACTION_ENVELOPE_CALLBACK_BINDING_MISSING'
+      });
+    }
+
+    if (!skill || skill.name !== 'Revive') {
+      return Shared.unresolved(binding, ['nativeActionEnvelopeRuleNotIntegratedForSkill'],
+        `${REVIVE_SCHEMA}: fixed Revive rule only; other skill families remain on their explicit state/rider-specific integration path`);
+    }
+
+    if (!actor || typeof actor !== 'object' || Array.isArray(actor)) {
+      return Shared.unresolved(binding, ['nativeActorState'], `${REVIVE_SCHEMA}: current native actor state is required`);
+    }
+    const canonical = getSkill('Revive');
+    const canonicalCost = canonical.cost;
+    const skillRow = skillBook().skills?.Revive || null;
+    const riderRow = canonical.riders || {};
+    const inputs = [];
+    if (skill.kind !== 'revive' || canonical.kind !== 'revive') inputs.push('canonicalReviveKind');
+    if (!classesForSkill('Revive').includes(actor.class)) inputs.push('canonicalReviveClassMembership');
+    if (canonicalCost !== 10 || skill.cost !== canonicalCost) {
+      inputs.push('canonicalReviveTokenCostReference');
+    }
+    if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('ReviveTokenGainRule');
+    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+    if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+    if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
+        || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) {
+      inputs.push('actor.tokensMax');
+    }
+    if (inputs.length) return Shared.unresolved(binding, inputs,
+      `${REVIVE_SCHEMA}: Revive envelope is emitted only when the canonical kind, class membership, fixed cost evidence, no-token-gain rule and current token ledger validate`);
+
+    return {
+      decisionBinding: structuredClone(binding),
+      turnBonus: 1,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: canonicalCost,
+        gain: 0,
+        max: actor.tokensMax,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      expiryClock: 'recipient_owner_turn',
+      hpRate: 0.10,
+      shieldRate: 0.10,
+      durationFullTurns: 1,
+      evidence: { ...REVIVE_EVIDENCE }
+    };
+  };
+}
+
+'use strict';
+
+/**
+ * R443 extends R442 with the captured Sanctified Breach support envelope.
+ * The resource grant is deliberately bounded to R187's exact 5v5 Grace/Zeal,
+ * 0/100 observation contract; it is not generalized to other modes/resources.
+ */
+const BREACH_SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r443.v1';
+const BREACH_RESOURCE_NAMES = Object.freeze(['Grace', 'Zeal']);
+const BREACH_EVIDENCE = Object.freeze({
+  turnBonus: 'native support-action cadence contract: Sanctified Breach executes with turnBonus=1',
+  resourceTransition: 'R187: Sanctified Breach support action is followed by +25 advanced resource, before=0, after=25, max=100, only captured for exact 5v5 Grace/Zeal pairs',
+  tokenTransition: 'canonical skill cost reference: Sanctified Breach costs 3 tokens; no token-gain rider is defined',
+  partyBuff: 'native Sanctified Breach resolver: 10% party armor penetration for one full turn',
+  expiryClock: 'native Sanctified Breach resolver and capture contract: recipient_owner_turn'
+});
+
+
+// Sanctified Breach is unsafe to refresh or stack while any living party
+// member has an active or unknown prior grant. Require the complete typed
+// empty ledger on every recipient; do not let Number(undefined), truthiness,
+// inherited values or getters turn an unobserved state into an empty one.
+function hasOwnTypedDataValue(unit, field, expectedType, expectedValue) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return false;
+  const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  return !!descriptor
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    && typeof descriptor.value === expectedType
+    && Object.is(descriptor.value, expectedValue);
+}
+
+function hasExplicitEmptyPartyArmorPenState(unit) {
+  return hasOwnTypedDataValue(unit, 'partyArmorPenTurns', 'number', 0)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenBuff', 'number', 0)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenApplierId', 'object', null)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenSkipNextOwnerEnd', 'boolean', false);
+}
+
+function createSupportActionEnvelopeProvider() {
+  const prior = createReviveOnlyActionEnvelopeProvider();
+  return function currentViewerSupportEnvelopeProvider(args = {}) {
+    const { roster, actor, skill, targetSpec, context = {} } = args;
+    const binding = context.runtimeProviderCallbackBinding;
+    if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
+      throw Object.assign(new Error('R443 action-envelope provider requires the exact engine-created callback binding'), {
+        code: 'R443_ACTION_ENVELOPE_CALLBACK_BINDING_MISSING'
+      });
+    }
+    if (!skill || skill.name !== 'Sanctified Breach') return prior(args);
+
+    const canonical = getSkill('Sanctified Breach');
+    const canonicalCost = canonical.cost;
+    const skillRow = skillBook().skills?.['Sanctified Breach'] || null;
+    const riderRow = canonical.riders || {};
+    const inputs = [];
+    if (skill.kind !== 'support' || canonical.kind !== 'support') inputs.push('canonicalSanctifiedBreachKind');
+    if (!actor || typeof actor !== 'object' || Array.isArray(actor)) inputs.push('nativeActorState');
+    if (actor && !classesForSkill('Sanctified Breach').includes(actor.class)) inputs.push('canonicalSanctifiedBreachClassMembership');
+    if (canonicalCost !== 3 || skill.cost !== canonicalCost) {
+      inputs.push('canonicalSanctifiedBreachTokenCostReference');
+    }
+    if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('SanctifiedBreachTokenGainRule');
+    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+    if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+    if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
+        || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
+
+    // The R187 post-action resource grant is not generalized beyond its
+    // directly observed 5v5 / Grace-or-Zeal / 0-of-100 scope.
+    if (context.mode !== 'team' || !Shared.isExactFiveVFive(roster)) inputs.push('R187ExactFiveVFiveScope');
+    if (!actor || !BREACH_RESOURCE_NAMES.includes(actor.advancedResourceName)) inputs.push('R187AdvancedResourceName');
+    if (!actor || actor.resource !== 0 || actor.resourceMax !== 100) inputs.push('R187ZeroOfOneHundredResourceState');
+
+    const recipients = Array.isArray(roster) && actor
+      ? roster.filter(unit => String(unit.side) === String(actor.side) && unit.alive === true && Number(unit.hp) > 0)
+      : [];
+    if (!recipients.length || recipients.length !== 5) inputs.push('completeLivingPartyRecipientSet');
+    if (!recipients.some(unit => String(unit.id) === String(actor?.id))) inputs.push('livingPartyCasterMembership');
+    if (!targetSpec || targetSpec.targetId != null || !Array.isArray(targetSpec.targetIds)
+        || targetSpec.targetIds.length !== 0 || targetSpec.targetCount !== recipients.length) {
+      inputs.push('partyRecipientTargetBinding');
+    }
+    if (recipients.some(unit => !hasExplicitEmptyPartyArmorPenState(unit))) {
+      inputs.push('partyArmorPenRefreshOrStackingState');
+    }
+
+    if (inputs.length) return Shared.unresolved(binding, inputs,
+      `${BREACH_SCHEMA}: emits only the exact canonical support envelope plus the R187 five-recipient, 5v5 Grace/Zeal 0/100 resource grant`);
+
+    return {
+      decisionBinding: structuredClone(binding),
+      turnBonus: 1,
+      resourceTransition: {
+        gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+      },
+      tokenTransition: {
+        cost: canonicalCost,
+        gain: 0,
+        max: actor.tokensMax,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      buffRate: 0.10,
+      durationFullTurns: 1,
+      expiryClock: 'recipient_owner_turn',
+      evidence: { ...BREACH_EVIDENCE }
+    };
+  };
+}
 
 'use strict';
 
@@ -8,9 +288,6 @@
  * skill book and explicit game-rule readiness tables do. Runtime state supplies
  * the actor's actual resource identity/balance and any complete Heal modifier.
  */
-const R443 = __require('src/actions/current_viewer_action_envelope_provider_r443.js');
-const Shared = __require('src/actions/current_viewer_action_envelope_shared_r445.js');
-const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules.js');
 const R182 = __require('data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const R188 = __require('data/nonultimate_advanced_resource_readiness_rules_research188.json');
 const R190 = __require('data/nonultimate_advanced_resource_readiness_rules_research190.json');
@@ -269,9 +546,9 @@ function buildAttackEnvelope(args, binding, canonical) {
   return envelope;
 }
 
-function createCurrentViewerActionEnvelopeProviderR447() {
-  const prior = R443.createCurrentViewerActionEnvelopeProviderR443();
-  return function currentViewerActionEnvelopeProviderR447(args = {}) {
+function createCurrentViewerActionEnvelopeProvider() {
+  const prior = createSupportActionEnvelopeProvider();
+  return function currentViewerActionEnvelopeProvider(args = {}) {
     const { actor, skill, context = {} } = args;
     const binding = context.runtimeProviderCallbackBinding;
     if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
@@ -286,7 +563,7 @@ function createCurrentViewerActionEnvelopeProviderR447() {
   };
 }
 
-function inspectRuleCoverage() {
+function inspectActionEnvelopeCoverage() {
   const book = skillBook();
   let totalMemberships = 0;
   let generatedMemberships = 0;
@@ -319,10 +596,11 @@ function inspectRuleCoverage() {
     unresolvedMemberships: Object.freeze(unresolved) });
 }
 
-module.exports = Object.freeze({ SCHEMA,
-  createCurrentViewerActionEnvelopeProviderR447,
-  createCurrentViewerActionEnvelopeProviderR453: createCurrentViewerActionEnvelopeProviderR447,
-  inspectRuleCoverage,
-  inspectRuleCoverageR453: inspectRuleCoverage
+module.exports = Object.freeze({
+  SCHEMA,
+  createReviveOnlyActionEnvelopeProvider,
+  createSupportActionEnvelopeProvider,
+  createCurrentViewerActionEnvelopeProvider,
+  inspectActionEnvelopeCoverage,
+  hasTokenGainRule: Shared.hasTokenGainRule
 });
-
