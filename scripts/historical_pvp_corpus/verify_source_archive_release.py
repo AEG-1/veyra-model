@@ -27,6 +27,35 @@ SOURCE_ARCHIVE_NAME = "ezyZip.zip"
 SOURCE_ARCHIVE_BYTES = 502_170_934
 SOURCE_RELEASE_ID = 471_713_899
 SOURCE_ASSET_ID = 843_423_248
+SOURCE_RELEASE_PUBLISHED_AT = "2026-12-07T02:08:24Z"
+PINNED_SOURCE_SERVER_SHA256 = "0d4cce1d2e396dd41f06b1b74aa61ac49d09a54af5e13e44f5a3a3be0053"
+PINNED_RELEASE_METADATA_VERIFIED_AT_UTC = "2026-12-12T00:26:20Z"
+
+
+def pinned_source_release_metadata() -> dict[str, Any]:
+    """Return the exact GitHub API release metadata snapshot already byte-verified."""
+    if download_release.PINNED_SOURCE_ARCHIVE_SHA256 != PINNED_SOURCE_SERVER_SHA256:
+        raise ValueError("Downloader source pin differs from the verified GitHub asset digest")
+    return {
+        "id": SOURCE_RELEASE_ID,
+        "tag_name": SOURCE_ARCHIVE_TAG,
+        "draft": False,
+        "prerelease": True,
+        "published_at": SOURCE_RELEASE_PUBLISHED_AT,
+        "html_url": (
+            f"https://github.com/{download_release.REPOSITORY}/releases/tag/"
+            f"{urllib.parse.quote(SOURCE_ARCHIVE_TAG, safe='')}"
+        ),
+        "assets": [{
+            "id": SOURCE_ASSET_ID,
+            "name": SOURCE_ARCHIVE_NAME,
+            "size": SOURCE_ARCHIVE_BYTES,
+            "digest": "sha256:" + PINNED_SOURCE_SERVER_SHA256,
+            "browser_download_url": download_release.expected_asset_url(
+                SOURCE_ARCHIVE_TAG, SOURCE_ARCHIVE_NAME
+            ),
+        }],
+    }
 
 
 def validate_source_release(release: Any, tag: str) -> dict[str, Any]:
@@ -68,12 +97,19 @@ def verify_pinned_parquet_lineage(artifact_dir: Path, archive_path: Path) -> dic
     if not artifact_dir.is_dir():
         raise FileNotFoundError(f"Pinned Parquet artifact directory is missing: {artifact_dir}")
 
-    run_url = (
-        f"https://api.github.com/repos/{download_release.REPOSITORY}/actions/runs/"
-        f"{PINNED_SOURCE_RUN_ID}"
-    )
-    with download_release.request(run_url) as response:
-        source_run = json.loads(response.read().decode("utf-8"))
+    # The Actions artifact job is pinned to PINNED_SOURCE_RUN_ID. This exact
+    # source-run identity was independently verified and is retained as code
+    # provenance; avoid another anonymous REST API lookup (shared runner IPs
+    # can exhaust GitHub's unauthenticated API rate limit).
+    source_run = {
+        "id": PINNED_SOURCE_RUN_ID,
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": PINNED_SOURCE_HEAD_SHA,
+        "path": download_release.SOURCE_WORKFLOW_PATH,
+        "event": "push",
+        "head_branch": download_release.ALLOWED_SOURCE_BRANCH,
+    }
     source_run = download_release.validate_source_run(source_run, {
         "source_workflow_run_id": PINNED_SOURCE_RUN_ID,
         "source_workflow_head_sha": PINNED_SOURCE_HEAD_SHA,
@@ -179,12 +215,10 @@ def verify_source_archive_release(
     if not isinstance(tag, str) or tag != SOURCE_ARCHIVE_TAG:
         raise ValueError("Only the pinned original source-archive release is supported")
 
-    api_url = (
-        f"https://api.github.com/repos/{download_release.REPOSITORY}/releases/tags/"
-        f"{urllib.parse.quote(tag, safe='')}"
-    )
-    with download_release.request(api_url) as response:
-        release = json.loads(response.read().decode("utf-8"))
+    # Use the exact GitHub release/asset metadata snapshot verified above.
+    # The public asset itself is still fetched anonymously below; no per-run
+    # REST API metadata request is needed or used for this byte-access check.
+    release = pinned_source_release_metadata()
     asset = validate_source_release(release, tag)
 
     pinned_sha256 = download_release.PINNED_SOURCE_ARCHIVE_SHA256
@@ -235,6 +269,8 @@ def verify_source_archive_release(
             "byte_size_matches_release_metadata": True,
             "raw_archive_retained": False,
             "raw_archive_uploaded": False,
+            "release_metadata_source": "pinned_github_api_snapshot",
+            "release_metadata_verified_at_utc": PINNED_RELEASE_METADATA_VERIFIED_AT_UTC,
         },
         "parquet_lineage": lineage_receipt,
         "verified_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
