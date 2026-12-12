@@ -647,7 +647,9 @@ function buildGameClientUseSkillRequestResearch245({
     resourceCost: resourceCostEvidence,
     semantics: 'raw_presence_and_type_preserved; modeled_page_fallback_retained_pending_issue152_source_verification'
   });
-  const targetType = String(liveSkill.target || 'enemy');
+  const targetType = GameClientStateR244.resolveGameClientSkillTargetTypeResearch244(
+    liveSkill, `me.skills[${skillName}]`
+  );
   if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(targetType)) {
     fail('GAME_CLIENT_ACTION_TARGET_TYPE_UNSUPPORTED', `client skill target type ${targetType} is not supported by the known page target panels`, {
       skillName, targetType
