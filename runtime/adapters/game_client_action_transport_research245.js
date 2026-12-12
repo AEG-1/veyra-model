@@ -807,18 +807,24 @@ function createGameClientActionTransportResearch245({
         data = await response.json();
         throwIfRequestDeadlineExpiredResearch245(signal);
         throwIfRequestAbortedResearch245(signal);
-      } catch (cause) {
+      } catch {
         const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
         if (timeoutError) throw timeoutError;
         const abortError = requestAbortErrorForSignalResearch245(signal);
         if (abortError) throw abortError;
+        // Parser errors may embed a fragment of the untrusted response body.
+        // Keep only the fixed code/message and safe request identity; never
+        // copy parser text or raw response bytes into a public transport error.
         fail('GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE', 'battle-state response was not valid JSON', {
-          matchId: String(matchId), sinceLogId, cause: cause?.message || String(cause)
+          matchId: String(matchId), sinceLogId
         });
       }
       if (!data || data.ok !== true || !data.match) {
+        // The server-supplied error string is untrusted response content and
+        // may contain private values. The fixed code/message is sufficient for
+        // fail-closed handling; do not attach data.error to the Error object.
         fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle-state response did not contain ok:true and match', {
-          matchId: String(matchId), sinceLogId, error: data?.error ?? null
+          matchId: String(matchId), sinceLogId
         });
       }
       resolveGameClientResponseMatchIdentityResearch250(data, matchId);
@@ -923,13 +929,15 @@ function createGameClientActionTransportResearch245({
         try {
           data = await response.json();
           throwIfRequestDeadlineExpiredResearch245(signal);
-        } catch (cause) {
+        } catch {
           const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
           if (timeoutError) throw timeoutError;
           submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
+          // Parser errors may contain fragments of the raw response body.
+          // Preserve the ambiguous outcome ledger and safe request metadata,
+          // but never copy arbitrary response text into a public error.
           fail('GAME_CLIENT_ACTION_RESPONSE_UNREADABLE', 'action response was not readable JSON; a fresh state is required before retrying', {
-            matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null,
-            cause: cause && cause.message ? cause.message : String(cause)
+            matchId: matchKey, turnNo: turn.turnNo, requestId, status: response ? response.status : null
           });
         }
         return { response, data };
