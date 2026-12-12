@@ -27,7 +27,8 @@ assert.ok(agentInstructions.includes('Avoid activity without product progress'))
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
 assert.ok(agentInstructions.includes('Use maintained generators for registries, checksums and bundles'));
 assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states'));
-assert.ok(agentInstructions.includes('run each alternative in a separate offline cloned world'));
+assert.ok(agentInstructions.includes('run each alternative in a separate cloned world'));
+assert.ok(agentInstructions.includes('surface conditional scores/rankings/ranges'));
 assert.ok(agentInstructions.includes('same independently established candidate set in every world'));
 assert.ok(agentInstructions.includes('actual outcomes may train a separate outcome-value stream'));
 assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
