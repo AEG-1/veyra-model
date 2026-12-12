@@ -31,7 +31,7 @@ const sourceContext = Object.freeze({
   syntheticRoot: 'R501 rootClusterReceiptFactory / R512 synthetic root cluster / R511 scheduler-bound decision-root receipts',
   candidateReceipt: 'R501 legal sibling for Aegis Intervention targeting enemy-1 and ally-2',
   comparison: 'two action choices, same R501 initial 5v5 root per alternative; Engine resolves both outgoing actions and the common incoming hit',
-  existingCoverage: 'tests/independent-sibling-audit-aegis-intervention-r524.cjs covers candidate denominators and fail-closed ledgers, not lifecycle transitions or outcome/ranking sensitivity',
+  existingCoverage: 'R524 covers candidate denominators and fail-closed recipient ledgers; this R639 harness now covers lifecycle clocks, foreign protectors, direct redirect transactions and dead-protector/Revive alternative worlds',
   evidenceAuthority: 'synthetic simulator roots exercise the maintained implementation; they do not prove the unknown live client/server lifecycle'
 });
 
@@ -206,6 +206,7 @@ const unknownBaseline = Object.freeze({
   expiryOwnerObservation: null,
   durationObservation: null,
   foreignProtectorPolicyObservation: null,
+  protectorDeathReviveObservation: null,
   actionScores: null,
   ranking: null,
   scoreStatus: 'not_scored_missing_source_owned_lifecycle',
@@ -639,6 +640,234 @@ assert.equal(foreignByPolicy.coexist.ranking, null);
 assert.equal(foreignByPolicy.coexist.unresolvedIncomingImpact, 'unresolved_multiple_active_protectors');
 assert.equal(foreignByPolicy.coexist.scoreStatus, 'not_scored_ambiguous_redirect_owner_and_no_r448_recipient');
 
+// Directly exercise the maintained damage-share transaction. These are
+// implementation-contract fixtures, not additional observations of the live
+// client's hidden shield/pierce or overkill policy.
+function makeRedirectPair({ recipientHp = 40, protectorHp = 40, recipientShield = 2, protectorShield = 3 } = {}) {
+  return {
+    recipient: api.effects.makeCombatant({
+      id: 'redirect-recipient', side: 'ally', maxHP: 100,
+      hp: recipientHp, shield: recipientShield, resource: 0, resourceMax: 100
+    }),
+    protector: api.effects.makeCombatant({
+      id: 'redirect-protector', side: 'ally', maxHP: 100,
+      hp: protectorHp, shield: protectorShield, resource: 0, resourceMax: 100
+    })
+  };
+}
+
+const nonPiercingPair = makeRedirectPair();
+const nonPiercingRedirect = api.effects.applyAegisInterventionRedirect(
+  nonPiercingPair.recipient, nonPiercingPair.protector, 11
+);
+assert.equal(nonPiercingRedirect.splitPolicy, 'recipient_floor_protector_remainder');
+assert.equal(nonPiercingRedirect.recipientShare, 5,
+  'odd incoming damage assigns floor(input / 2) to the protected recipient');
+assert.equal(nonPiercingRedirect.protectorShare, 6,
+  'the protector receives the odd remainder');
+assert.equal(nonPiercingRedirect.recipientShieldBlocked, 2);
+assert.equal(nonPiercingRedirect.protectorShieldBlocked, 3);
+assert.equal(nonPiercingRedirect.blockedTotal, 5);
+assert.equal(nonPiercingRedirect.dealtTotal, 6);
+assert.equal(nonPiercingRedirect.blockedTotal + nonPiercingRedirect.dealtTotal, 11);
+assert.equal(nonPiercingPair.recipient.hp, 37);
+assert.equal(nonPiercingPair.protector.hp, 37);
+assert.equal(nonPiercingRedirect.reconciled, true);
+
+const piercingPair = makeRedirectPair();
+const piercingRedirect = api.effects.applyAegisInterventionRedirect(
+  piercingPair.recipient, piercingPair.protector, 11,
+  { ignoreRecipientShield: true }
+);
+assert.equal(piercingRedirect.recipientShare, 5);
+assert.equal(piercingRedirect.protectorShare, 6);
+assert.equal(piercingRedirect.recipientShieldBlocked, 0,
+  'pierce bypasses the recipient shield share only');
+assert.equal(piercingRedirect.protectorShieldBlocked, 3,
+  'pierce does not bypass the protector shield share');
+assert.equal(piercingPair.recipient.shield, 2,
+  'the bypassed recipient shield remains intact');
+assert.equal(piercingPair.protector.shield, 0);
+assert.equal(piercingRedirect.blockedTotal, 3);
+assert.equal(piercingRedirect.dealtTotal, 8);
+assert.equal(piercingRedirect.blockedTotal + piercingRedirect.dealtTotal, 11);
+
+function assertAegisOverkillFailsAtomically(pair, label) {
+  const before = structuredClone(pair);
+  assert.throws(
+    () => api.effects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11),
+    error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
+    label + ': the current helper refuses an overkill share'
+  );
+  assert.deepEqual(pair, before, label + ': both participants remain unchanged after rejected preflight');
+}
+assertAegisOverkillFailsAtomically(
+  makeRedirectPair({ recipientHp: 4, protectorHp: 100, recipientShield: 0, protectorShield: 0 }),
+  'recipient-side overkill'
+);
+assertAegisOverkillFailsAtomically(
+  makeRedirectPair({ recipientHp: 100, protectorHp: 5, recipientShield: 0, protectorShield: 0 }),
+  'protector-side overkill'
+);
+
+let pierceAccessorReads = 0;
+const malformedPierceOptions = {};
+Object.defineProperty(malformedPierceOptions, 'ignoreRecipientShield', {
+  enumerable: true,
+  get() {
+    pierceAccessorReads += 1;
+    return true;
+  }
+});
+const malformedPiercePair = makeRedirectPair();
+const malformedPierceBefore = structuredClone(malformedPiercePair);
+assert.throws(
+  () => api.effects.applyAegisInterventionRedirect(
+    malformedPiercePair.recipient, malformedPiercePair.protector, 11, malformedPierceOptions
+  ),
+  error => error?.code === 'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+  'an accessor cannot supply the recipient-pierce flag'
+);
+assert.equal(pierceAccessorReads, 0);
+assert.deepEqual(malformedPiercePair, malformedPierceBefore,
+  'malformed pierce metadata is rejected before either participant changes');
+
+const redirectTransactionContract = Object.freeze({
+  disposition: 'maintained_engine_implementation_contract_only',
+  oddInput: 11,
+  splitPolicy: nonPiercingRedirect.splitPolicy,
+  nonPiercing: {
+    recipientShare: nonPiercingRedirect.recipientShare,
+    protectorShare: nonPiercingRedirect.protectorShare,
+    recipientShieldBlocked: nonPiercingRedirect.recipientShieldBlocked,
+    protectorShieldBlocked: nonPiercingRedirect.protectorShieldBlocked,
+    blockedTotal: nonPiercingRedirect.blockedTotal,
+    dealtTotal: nonPiercingRedirect.dealtTotal,
+    conserved: nonPiercingRedirect.reconciled
+  },
+  piercing: {
+    recipientShare: piercingRedirect.recipientShare,
+    protectorShare: piercingRedirect.protectorShare,
+    recipientShieldBlocked: piercingRedirect.recipientShieldBlocked,
+    protectorShieldBlocked: piercingRedirect.protectorShieldBlocked,
+    blockedTotal: piercingRedirect.blockedTotal,
+    dealtTotal: piercingRedirect.dealtTotal,
+    conserved: piercingRedirect.reconciled
+  },
+  overkill: {
+    recipientShareRejectedAtomically: true,
+    protectorShareRejectedAtomically: true,
+    code: 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED'
+  },
+  malformedPierceAccessorRejectedWithoutGetterExecution: true,
+  sourceBoundary: 'helper contract tests the maintained split/shield transaction; it does not authenticate hidden client skill flags or server-side damage semantics'
+});
+
+// Death and Revive are deliberately compared as separate local worlds. The
+// accepted GET-only receipt has no protector/applier lifecycle field or event
+// chronology, so neither post-death policy is promoted to an observed rule.
+function evaluateDeadProtectorReviveWorld(policy) {
+  const world = cloneWorld('dead_protector_revive_' + policy);
+  world.incomingEnemy.attackCore = 24;
+  const applied = api.effects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  assert.equal(applied.actionsRemaining, 1);
+  api.effects.applyDamage(world.protector, world.protector.hp, {
+    source: 'R639 synthetic defeat', tag: 'protector_defeat'
+  });
+  assert.equal(world.protector.alive, false);
+  assert.equal(world.protector.hp, 0);
+  const linkAtDefeat = structuredClone(world.recipient.aegisProtections);
+  assert.equal(linkAtDefeat.length, 1);
+  if (policy === 'cleanup_on_defeat') {
+    // Local alternative only: a hypothetical source-owned death cleanup removes
+    // the link before the next incoming action.
+    world.recipient.aegisProtections = [];
+  } else if (policy !== 'retain_through_defeat') {
+    throw new TypeError('Unknown dead-protector policy');
+  }
+
+  const deadProtectorHit = resolveEngineAction(
+    world, world.incomingEnemy, world.recipient, 'Slash'
+  );
+  assert.equal(deadProtectorHit.damage.aegisRedirect, null,
+    'a defeated protector does not intercept the recipient share');
+  const deadProtectorUncertainty = deadProtectorHit.lifecycleUncertainty || [];
+  if (policy === 'retain_through_defeat') {
+    assert.ok(deadProtectorUncertainty.includes(
+      'aegis_dead_protector_link_lifecycle_unresolved:' + world.protector.id
+    ));
+  } else {
+    assert.deepEqual(deadProtectorUncertainty, [],
+      'the local cleanup alternative has no remaining link for the Engine to classify');
+  }
+
+  const reviveResult = api.effects.reviveUnit(world.protector, {
+    hpRate: 0.50,
+    shieldRate: 0
+  });
+  assert.equal(reviveResult.revived, true);
+  assert.equal(world.protector.alive, true);
+  assert.equal(world.protector.hp, 50);
+  const linkAfterRevive = structuredClone(world.recipient.aegisProtections);
+  const revivedProtectorHit = resolveEngineAction(
+    world, world.incomingEnemy, world.recipient, 'Slash'
+  );
+  const redirect = revivedProtectorHit.damage.aegisRedirect;
+  return Object.freeze({
+    worldId: 'dead_protector_revive_' + policy,
+    hypothesisOnly: true,
+    disposition: policy === 'retain_through_defeat'
+      ? 'simulator_current_path_retains_and_reactivates_link_after_revive'
+      : 'inferred_hypothesis_cleanup_removes_link_on_defeat',
+    policy,
+    protectorDefeat: {
+      hpAfter: 0,
+      aliveAfter: false,
+      linkWasPresent: linkAtDefeat.length === 1,
+      incomingHitRedirected: false,
+      recipientDamage: deadProtectorHit.damage.target.dealt,
+      lifecycleUncertainty: deadProtectorUncertainty
+    },
+    revive: {
+      revived: reviveResult.revived,
+      hpAfter: world.protector.hp,
+      linkCountAfterRevive: linkAfterRevive.length
+    },
+    nextIncomingHit: {
+      redirected: Boolean(redirect),
+      protectorId: redirect ? String(redirect.protectorId) : null,
+      recipientDealt: revivedProtectorHit.damage.target.dealt,
+      protectorDealt: redirect ? redirect.protectorResult.dealt : null
+    },
+    scoreStatus: 'not_scored_unknown_live_lifecycle',
+    actionScores: null,
+    ranking: null,
+    rootReceiptSha256: rootReceipt.receiptSha256,
+    rootClusterReceiptSha256: rootCluster.clusterReceiptSha256,
+    rootIdentity: rootReceipt.rootIdentity,
+    sourceContext
+  });
+}
+
+const deadProtectorReviveWorlds = [
+  evaluateDeadProtectorReviveWorld('retain_through_defeat'),
+  evaluateDeadProtectorReviveWorld('cleanup_on_defeat')
+];
+const deadProtectorByPolicy = Object.fromEntries(deadProtectorReviveWorlds.map(world => [
+  world.policy, world
+]));
+assert.equal(deadProtectorByPolicy.retain_through_defeat.protectorDefeat.incomingHitRedirected, false);
+assert.ok(deadProtectorByPolicy.retain_through_defeat.protectorDefeat.lifecycleUncertainty.length > 0);
+assert.equal(deadProtectorByPolicy.retain_through_defeat.revive.linkCountAfterRevive, 1);
+assert.equal(deadProtectorByPolicy.retain_through_defeat.nextIncomingHit.redirected, true);
+assert.equal(deadProtectorByPolicy.retain_through_defeat.nextIncomingHit.protectorId, PROTECTOR);
+assert.equal(deadProtectorByPolicy.cleanup_on_defeat.revive.linkCountAfterRevive, 0);
+assert.equal(deadProtectorByPolicy.cleanup_on_defeat.nextIncomingHit.redirected, false);
+assert.equal(deadProtectorByPolicy.cleanup_on_defeat.actionScores, null);
+assert.equal(deadProtectorByPolicy.retain_through_defeat.actionScores, null);
+
 // Root and source unknownness remain immutable after every world/Engine path.
 assert.equal(JSON.stringify({
   rawRoster: initialRoot.rawRoster,
@@ -658,7 +887,7 @@ assert.equal(unknownBaseline.foreignProtectorPolicyObservation, null);
 assert.equal(unknownBaseline.actionScores, null);
 assert.equal(unknownBaseline.ranking, null);
 
-for (const world of [...clockWorlds, ...durationWorlds, ...foreignWorlds]) {
+for (const world of [...clockWorlds, ...durationWorlds, ...foreignWorlds, ...deadProtectorReviveWorlds]) {
   assert.equal(world.hypothesisOnly, true);
   assert.equal(world.probability, undefined,
     'scenario counts are never converted into hypothesis probabilities');
@@ -669,7 +898,7 @@ for (const world of [...clockWorlds, ...durationWorlds, ...foreignWorlds]) {
 }
 
 const report = {
-  schema: 'veyra.aegis_intervention.lifecycle_hypothesis_sensitivity.v2',
+  schema: 'veyra.aegis_intervention.lifecycle_hypothesis_sensitivity.v3',
   scenarioId: SCENARIO_ID,
   baseline: unknownBaseline,
   r501RootClusterReceipt: {
@@ -698,6 +927,8 @@ const report = {
   expiryClockWorlds: clockWorlds,
   durationWorlds,
   foreignProtectorWorlds: foreignWorlds,
+  redirectTransactionContract,
+  deadProtectorReviveWorlds,
   comparator: 'illustrative direct-action comparator: 100 for recipient survival + Engine-reported enemy HP damage - 0.2 × actual redirect protector HP loss - 2 × R501 token cost; not calibrated',
   invariant: 'all worlds independently clone the same R501 5v5 initial root; unknown source lifecycle baseline and parent roster/receipt remain unchanged',
   qualification: 'hypothesis_only_not_eligible_for_live_candidates_R509_training_WPR_or_qualification',
@@ -707,8 +938,9 @@ const report = {
     'source-owned game-client protector/recipient/applier identity and event sequence',
     'whether the Sacred Oath duration extension is applied in this exact client/server context',
     'foreign-protector replacement/coexistence priority and client target-selection behavior',
-    'dead-protector/Revive cleanup and reactivation semantics',
-    'multiple Aegis casts, multi-hit/area damage, shield/pierce and simultaneous lethal allocation'
+    'source-owned current-client dead-protector/Revive cleanup and reactivation semantics (the local alternatives above do not resolve this)',
+    'multiple Aegis casts and multi-hit/area action ordering',
+    'simultaneous lethal allocation beyond the current helper’s explicit atomic overkill rejection'
   ]
 };
 
