@@ -8,6 +8,7 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const {
   buildHypothesisCompletionSetR267,
   summarizeHypothesisResearchR267,
+  scoreLiveCandidatesAcrossHypotheses,
   validateHiddenStateCompletionContext
 } = require('../src/strategy/strategic_observable_counterfactual_research267.js');
 
@@ -91,7 +92,8 @@ assert.equal(built.hiddenStateSet.complete, false,
 assert.equal(built.coverage.generatedScenarioCount, 3);
 assert.equal(built.coverage.probabilitiesAssigned, false);
 assert.equal(built.scenarios.length, 3);
-assert.ok(built.scenarios.every(row => row.syntheticOnly === true && row.hypothesisOnly === true));
+assert.ok(built.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true),
+  'hypothesis clones retain the observed baseline provenance instead of being mislabeled synthetic');
 assert.ok(built.scenarios.every(row => row.hypothesisTrace.length === 1));
 const unobservedScenario = built.scenarios.find(row =>
   row.hypothesisTrace[0].optionId === 'field-remains-unobserved');
@@ -130,7 +132,7 @@ const assessment = summarizeHypothesisResearchR267({
   scenarioCount: built.scenarios.length
 });
 assert.deepEqual(assessment, {
-  status: 'exploratory_hypothesis_comparison',
+  status: 'hypothesis_conditioned_decision_analysis',
   bestExploratoryCandidateHandle: 'candidate:0',
   terminalUtilityRange: { min: 0, max: 1 },
   scenarioCount: 3,
@@ -139,6 +141,98 @@ assert.deepEqual(assessment, {
   qualification: 'not_qualified',
   liveSubmissionAuthorized: false
 });
+
+// Live hypothesis ranking scores the exact same current-viewer legal candidate
+// set in every world. An incomplete scenario inventory may still change the
+// preferred action and produce a conditional recommendation, but never
+// supplies legal candidates or write authorization.
+{
+  const liveSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'live-candidate-world-comparison',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'unobserved-protector-rule',
+      rationale: 'The event sequence permits two plausible recipient interpretations.',
+      evidenceRefs: ['fixture://live-hypothesis/log-12'],
+      options: [
+        {
+          id: 'recipient-a',
+          assumption: 'The observed actor is the recipient owner.',
+          evidenceClass: 'cross_source_inference',
+          patches: [{ unitId: 'ally-2', path: ['recipientRule'], op: 'set', value: 'actor' }]
+        },
+        {
+          id: 'recipient-b',
+          assumption: 'The adjacent ally is the recipient owner.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'ally-2', path: ['recipientRule'], op: 'set', value: 'adjacent_ally' }]
+        }
+      ]
+    }]
+  });
+  const legalActions = [
+    { actionId: 'slash-1', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy-1' },
+    { actionId: 'power-slash-1', actorId: 'paladin-1', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'enemy-1' }
+  ];
+  let calls = 0;
+  const analysis = scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions,
+    scoreScenario({ scenario, legalActions: worldActions }) {
+      calls += 1;
+      assert.deepEqual(worldActions, legalActions,
+        'each world receives the exact same verified live candidates');
+      const scores = scenario.hypothesisTrace[0].optionId === 'recipient-a'
+        ? [1, 0.5] : [0.2, 0.8];
+      return {
+        rankedActions: worldActions.map((action, index) => ({
+          action,
+          decisionScore: scores[index]
+        }))
+      };
+    }
+  });
+  assert.equal(calls, 2);
+  assert.equal(analysis.status, 'conditional_live_analysis');
+  assert.equal(analysis.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(analysis.worldCount, 2);
+  assert.equal(analysis.hiddenStateSet.complete, false);
+  assert.equal(analysis.probabilitiesAssigned, false);
+  assert.equal(analysis.recommendation.status, 'conditional_live_candidate_in_incomplete_hypothesis_set');
+  assert.equal(analysis.recommendation.candidateHandle, 'candidate:1',
+    'the robust choice is allowed to change under the live hypotheses despite an incomplete set');
+  assert.equal(analysis.recommendation.liveSubmissionAuthorized, false);
+  assert.deepEqual(analysis.rankedCandidates.find(row => row.candidateHandle === 'candidate:0').scoreRange,
+    { min: 0.2, max: 1 });
+  assert.deepEqual(analysis.rankedCandidates.find(row => row.candidateHandle === 'candidate:1').scoreRange,
+    { min: 0.5, max: 0.8 });
+
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions,
+    scoreScenario({ scenario, legalActions: worldActions }) {
+      return { rankedActions: worldActions.slice(0, scenario.hypothesisTrace[0].optionId === 'recipient-a' ? 2 : 1)
+        .map((action, index) => ({ action, decisionScore: 1 - index })) };
+    }
+  }), /complete current candidate set/,
+  'a scenario may not silently remove candidates from the verified live set');
+
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: {
+      ...liveSet,
+      scenarios: liveSet.scenarios.map((scenario, index) => ({
+        ...scenario,
+        initialState: scenario.initialState.map(unit => unit.id === 'paladin-1'
+          ? { ...unit, side: index ? 'enemy' : 'ally' } : unit)
+      }))
+    },
+    legalActions,
+    scoreScenario({ legalActions: worldActions }) {
+      return { rankedActions: worldActions.map(action => ({ action, decisionScore: 1 })) };
+    }
+  }), /actor identity, side or roster position/,
+  'hypotheses cannot alter the decision actor identity or team');
+}
 
 const truncated = buildHypothesisCompletionSetR267({
   hypothesisSetId: 'bounded-variant-set',
@@ -477,7 +571,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
     && row.terminalUtilityRange
     && row.terminalUtilityRange.min >= 0
     && row.terminalUtilityRange.max <= 1));
-  assert.equal(result.recommendation.status, 'withheld_synthetic_evidence');
+  assert.equal(result.recommendation.status, 'withheld_synthetic_baseline');
   assert.equal(result.recommendation.candidateHandle, null);
   assert.equal(result.researchAssessment.probabilitiesAssigned, false);
   assert.equal(result.researchAssessment.qualification, 'not_qualified');
@@ -783,7 +877,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
     && row.terminalUtilityRange
     && row.terminalUtilityRange.min >= 0
     && row.terminalUtilityRange.max <= 1));
-  assert.equal(result.recommendation.status, 'withheld_synthetic_evidence');
+  assert.equal(result.recommendation.status, 'withheld_synthetic_baseline');
   assert.equal(result.recommendation.candidateHandle, null);
   assert.equal(result.researchAssessment.probabilitiesAssigned, false);
   assert.equal(result.researchAssessment.qualification, 'not_qualified');

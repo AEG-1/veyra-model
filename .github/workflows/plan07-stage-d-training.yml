@@ -88,7 +88,15 @@ jobs:
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Refresh registered candidate WPR source and deterministic targets
-        run: npm run build:refresh
+        run: |
+          set -euo pipefail
+          refresh_args=()
+          for module in src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js; do
+            if ! node -e 'const r=require("./build/module-registry.json"); process.exit(r.modules.some(row => row.id === process.argv[1]) ? 0 : 1)' "$module"; then
+              refresh_args+=(--add "$module")
+            fi
+          done
+          npm run build:refresh -- "${refresh_args[@]}"
       - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale

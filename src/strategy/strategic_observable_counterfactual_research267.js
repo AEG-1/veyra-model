@@ -250,7 +250,7 @@ function buildHypothesisCompletionSetR267({
         || 'baseline_observation_only';
       scenario.sourceScenarioId = scenario.scenarioId;
       scenario.scenarioId = `${scenario.scenarioId}::hypothesis::${suffix}`;
-      scenario.syntheticOnly = true;
+      scenario.syntheticOnly = baselineScenario.syntheticOnly === true;
       scenario.hypothesisOnly = true;
       scenario.hypothesisTrace = trace;
       scenarios.push(scenario);
@@ -306,11 +306,156 @@ function buildHypothesisCompletionSetR267({
   };
 }
 
+/**
+ * Score the exact current-viewer legal-action set in each live hypothesis world.
+ * The callback supplies the maintained policy scorer; this layer verifies that
+ * every world returned scores every same action and publishes only bounded
+ * score/rank ranges, never scenario state or hidden branch traces.
+ */
+function scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet,
+  legalActions,
+  scoreScenario
+} = {}) {
+  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios)
+      || hypothesisSet.scenarios.length < 2) {
+    throw new TypeError('hypothesisSet must contain at least two live decision worlds');
+  }
+  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+    throw new TypeError('legalActions must be the nonempty current-viewer candidate set');
+  }
+  if (typeof scoreScenario !== 'function') throw new TypeError('scoreScenario must be the maintained policy scorer');
+  const hiddenStateSet = validateHiddenStateSet(hypothesisSet.hiddenStateSet);
+  const scenarios = hypothesisSet.scenarios;
+  validateOneDecisionSet(scenarios);
+  const candidateKeys = legalActions.map(counterfactualActionExecutionKey);
+  if (candidateKeys.some(key => typeof key !== 'string' || !key)
+      || new Set(candidateKeys).size !== candidateKeys.length) {
+    throw new TypeError('live legalActions must have unique stable execution identities');
+  }
+  const candidateByKey = new Map(candidateKeys.map((key, index) => [key, {
+    handle: `candidate:${index}`,
+    action: legalActions[index]
+  }]));
+  const perCandidate = new Map([...candidateByKey].map(([key, row]) => [key, {
+    handle: row.handle,
+    scores: [],
+    ranks: []
+  }]));
+  const uniqueBestByWorld = [];
+  for (const [worldIndex, scenario] of scenarios.entries()) {
+    if (!scenario || !Array.isArray(scenario.initialState) || !scenario.initialState.length) {
+      throw new TypeError(`hypothesis scenario ${worldIndex} must carry an initialState roster`);
+    }
+    const identity = roster => roster.map(unit => ({
+      id: String(unit?.id ?? ''),
+      side: String(unit?.side ?? ''),
+      position: unit?.position ?? unit?.slot ?? null
+    })).sort((a, b) => a.id.localeCompare(b.id));
+    if (stableJson(identity(scenario.initialState)) !== stableJson(identity(scenarios[0].initialState))) {
+      const error = new Error('live hypothesis worlds cannot change actor identity, side or roster position');
+      error.code = 'LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH';
+      throw error;
+    }
+    const result = scoreScenario({
+      initialState: structuredClone(scenario.initialState),
+      legalActions: structuredClone(legalActions),
+      scenario: Object.freeze({
+        scenarioId: String(scenario.scenarioId),
+        hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
+        hypothesisOnly: true
+      }),
+      worldIndex
+    });
+    if (!result || !Array.isArray(result.rankedActions)
+        || result.rankedActions.length !== candidateKeys.length) {
+      throw new TypeError(`live hypothesis world ${worldIndex} did not score the complete current candidate set`);
+    }
+    const seen = new Set();
+    const rows = result.rankedActions.map(row => {
+      if (!row || !row.action || !Number.isFinite(row.decisionScore)) {
+        throw new TypeError(`live hypothesis world ${worldIndex} returned an invalid candidate score`);
+      }
+      const key = counterfactualActionExecutionKey(row.action);
+      if (!candidateByKey.has(key) || seen.has(key)) {
+        throw new TypeError(`live hypothesis world ${worldIndex} changed the current legal candidate set`);
+      }
+      seen.add(key);
+      return { key, score: row.decisionScore };
+    });
+    if (seen.size !== candidateKeys.length) {
+      throw new TypeError(`live hypothesis world ${worldIndex} omitted a current legal candidate`);
+    }
+    rows.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    const bestScore = rows[0].score;
+    const bestRows = rows.filter(row => row.score === bestScore);
+    uniqueBestByWorld.push(bestRows.length === 1 ? bestRows[0].key : null);
+    rows.forEach((row, rankIndex) => {
+      const aggregate = perCandidate.get(row.key);
+      aggregate.scores.push(row.score);
+      aggregate.ranks.push(rankIndex + 1);
+    });
+  }
+  const ranked = [...perCandidate.entries()].map(([key, row]) => {
+    const scoreMin = Math.min(...row.scores);
+    const scoreMax = Math.max(...row.scores);
+    const rankMin = Math.min(...row.ranks);
+    const rankMax = Math.max(...row.ranks);
+    return {
+      candidateHandle: row.handle,
+      scoreRange: { min: scoreMin, max: scoreMax },
+      worstCaseScore: scoreMin,
+      bestCaseScore: scoreMax,
+      rankRange: { best: rankMin, worst: rankMax },
+      worstRank: rankMax,
+      meanScore: row.scores.reduce((sum, value) => sum + value, 0) / row.scores.length,
+      worldCount: row.scores.length,
+      actionKey: key
+    };
+  }).sort((a, b) => b.worstCaseScore - a.worstCaseScore
+    || b.meanScore - a.meanScore || a.worstRank - b.worstRank
+    || a.candidateHandle.localeCompare(b.candidateHandle));
+  const best = ranked[0];
+  const second = ranked[1] || null;
+  const maximinUnique = Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const allSynthetic = scenarios.every(scenario => scenario.syntheticOnly === true);
+  const sameUniqueWinnerEveryWorld = uniqueBestByWorld.length === scenarios.length
+    && uniqueBestByWorld.every(key => key != null && key === uniqueBestByWorld[0]);
+  const recommendation = allSynthetic || !maximinUnique ? {
+    status: allSynthetic ? 'withheld_synthetic_baseline' : 'withheld_maximin_tie',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  } : {
+    status: hiddenStateSet.complete
+      ? 'conditional_live_candidate_not_qualified'
+      : 'conditional_live_candidate_in_incomplete_hypothesis_set',
+    candidateHandle: best.candidateHandle,
+    worstCaseScore: best.worstCaseScore,
+    uniquelyBestInEveryWorld: sameUniqueWinnerEveryWorld,
+    hypothesisSetComplete: hiddenStateSet.complete,
+    modeledWorldCount: scenarios.length,
+    qualification: 'not_qualified_source_and_legality_authentication_still_required',
+    liveSubmissionAuthorized: false
+  };
+  return {
+    schema: 'veyra.live_hypothesis_candidate_ranking.v1',
+    status: 'conditional_live_analysis',
+    candidateSetSource: 'caller_verified_current_viewer_legal_action_set',
+    candidateSetUnchangedAcrossWorlds: true,
+    hiddenStateSet,
+    worldCount: scenarios.length,
+    probabilitiesAssigned: false,
+    rankedCandidates: ranked,
+    recommendation,
+    liveSubmissionAuthorized: false
+  };
+}
+
 function summarizeHypothesisResearchR267({ rankedActions, hiddenStateSet, scenarioCount } = {}) {
   if (!Array.isArray(rankedActions)) throw new TypeError('rankedActions must be an array');
   const best = rankedActions[0] || null;
   return {
-    status: 'exploratory_hypothesis_comparison',
+    status: 'hypothesis_conditioned_decision_analysis',
     bestExploratoryCandidateHandle: best?.handle ?? null,
     terminalUtilityRange: best?.terminalUtilityRange ?? null,
     scenarioCount: Number.isSafeInteger(scenarioCount) ? scenarioCount : 0,
@@ -567,18 +712,21 @@ function runActorObservableCounterfactualRobustness({
   const allSynthetic = scenarios.every(scenario => scenario.syntheticOnly === true);
   let recommendation;
   if (allSynthetic) {
-    recommendation = { status: 'withheld_synthetic_evidence', candidateHandle: null };
-  } else if (!set.complete) {
-    recommendation = { status: 'withheld_incomplete_hidden_state_set', candidateHandle: null,
-      conditionalMaximinCandidateHandle: maximinCandidate };
+    recommendation = { status: 'withheld_synthetic_baseline', candidateHandle: null,
+      liveSubmissionAuthorized: false };
   } else if (!maximinCandidate) {
-    recommendation = { status: 'withheld_maximin_tie', candidateHandle: null };
+    recommendation = { status: 'withheld_maximin_tie', candidateHandle: null,
+      liveSubmissionAuthorized: false };
   } else {
     recommendation = {
-      status: 'conditional_maximin_candidate_not_qualified',
+      status: set.complete ? 'conditional_live_candidate_not_qualified'
+        : 'conditional_live_candidate_in_incomplete_hypothesis_set',
       candidateHandle: maximinCandidate,
       uniquelyBestInEveryWorld: sameUniqueWinnerEveryWorld,
-      qualification: 'not_qualified_source_and_legality_authentication_still_required'
+      hypothesisSetComplete: set.complete,
+      modeledWorldCount: scenarios.length,
+      qualification: 'not_qualified_source_and_legality_authentication_still_required',
+      liveSubmissionAuthorized: false
     };
   }
 
@@ -637,6 +785,7 @@ module.exports = {
   buildHypothesisCompletionSetR267,
   summarizeHypothesisResearchR267,
   runActorObservableCounterfactualRobustness,
+  scoreLiveCandidatesAcrossHypotheses,
   validateHiddenStateCompletionContext,
   projectSortedActorObservableActions
 };

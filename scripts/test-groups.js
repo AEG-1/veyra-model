@@ -60,6 +60,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/game-client-log-observation-r246-contract.cjs',
     'tests/plan07-turn-cycle-observer-r439-contract.cjs',
     'tests/live-combat-resolution-r246-contract.cjs',
+    'tests/live-hypothesis-decision-contract.cjs',
+    'tests/live-mechanics-hypothesis-provider-contract.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
     'tests/headless-runtime-smoke.cjs'
@@ -100,7 +102,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/build-release-plan07-contract.cjs',
     'tests/engine-validation-path-routing.cjs',
     'tests/test-group-runner-contract.cjs',
-    'tests/source-manifest-refresh-contract.cjs'
+    'tests/source-manifest-refresh-contract.cjs',
+    'tests/dispatch-comment-retention-contract.cjs'
   ])
 });
 

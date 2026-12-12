@@ -22,6 +22,7 @@ const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strat
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
+const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
 const DEFAULT_ENDPOINTS = Object.freeze({
@@ -1254,6 +1255,7 @@ async function runGameClientEngineTurn({
   actionResolvers = {},
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
+  hypothesisAnalysisProvider = null,
   transport,
   requireDecisionBindingEcho = true,
   shouldContinue = null
@@ -1466,7 +1468,7 @@ async function runGameClientEngineTurn({
   assertGameClientActionLifecycleActive(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
-  const decision = chooseMove({
+  let decision = chooseMove({
     ...strategyOptions,
     state: { combatants: engineInput.roster },
     actorId,
@@ -1474,7 +1476,140 @@ async function runGameClientEngineTurn({
     actionResolvers
   });
   objectAt(decision, 'strategicDecision');
-  const chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  let liveHypothesisAnalysisStatus = { status: 'not_configured' };
+  if (hypothesisAnalysisProvider != null) {
+    if (typeof hypothesisAnalysisProvider !== 'function') {
+      throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
+    }
+    let liveEventSummary = null;
+    try {
+      // The action-turn response has already passed exact match/turn/own-actor
+      // and contiguous-cursor checks above. Reuse its R246 projection; do not
+      // poll again or retain raw detail/content/account fields in the scorer.
+      const observed = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+      const actorTarget = row => ({
+        actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
+        target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,
+        skill: row.skill ? { name: row.skill.name ?? null } : null,
+        logId: row.logId,
+        temporalScope: row.temporalScope ?? null
+      });
+      const eventEvidence = {
+        schemaVersion: observed.schemaVersion,
+        matchId: observed.matchId,
+        turnNo: observed.turnNo,
+        cursor: observed.cursor,
+        logRows: observed.logRows.map(row => ({
+          logId: row.logId, kind: row.kind, hasDetails: row.hasDetails, hasFormula: row.hasFormula
+        })),
+        attackObservations: observed.attackObservations.map(row => ({
+          ...actorTarget(row),
+          formulaFieldsPresent: Object.keys(row.rawFormula || {}).sort(),
+          temporalScope: row.temporalScope
+        })),
+        effectObservations: observed.effectObservations.map(row => ({
+          ...actorTarget(row),
+          effect: typeof row.effect === 'string' ? row.effect : null,
+          durationFullTurns: Number.isFinite(row.durationFullTurns) ? row.durationFullTurns : null
+        })),
+        resourceObservations: observed.resourceObservations.map(row => ({
+          ...actorTarget(row),
+          resource: typeof row.resource === 'string' ? row.resource : null,
+          before: Number.isFinite(row.before) ? row.before : null,
+          after: Number.isFinite(row.after) ? row.after : null,
+          max: Number.isFinite(row.max) ? row.max : null,
+          consumedBeforeGain: row.consumedBeforeGain === true
+        })),
+        supportObservations: observed.supportObservations.map(row => ({
+          ...actorTarget(row),
+          formulaFieldsPresent: Object.keys(row.formula || {}).sort()
+        }))
+      };
+      liveEventSummary = {
+        matchId: observed.matchId,
+        turnNo: observed.turnNo,
+        cursor: observed.cursor,
+        logRowCount: observed.logRows.length,
+        attackObservationCount: observed.attackObservations.length,
+        effectObservationCount: observed.effectObservations.length,
+        resourceObservationCount: observed.resourceObservations.length,
+        supportObservationCount: observed.supportObservations.length,
+        unmatchedLogRows: observed.logRows.filter(row => !row.hasDetails).length
+      };
+      const hypothesisSet = await hypothesisAnalysisProvider({
+        matchId: matchIdentity.matchId,
+        turnNo: turn.turnNo,
+        actorId,
+        actorBattleKey,
+        viewerSide: myBattleSide,
+        currentRoster: structuredClone(engineInput.roster),
+        nativeIdToBattleKey: structuredClone(nativeIdToBattleKey),
+        currentLegalActions: structuredClone(legalActions),
+        sourceCursor: Object.freeze({ sinceLogId: observed.cursor.sinceLogId,
+          lastLogId: observed.cursor.lastLogId, status: observed.cursor.status }),
+        eventEvidence
+      });
+      assertGameClientActionLifecycleActive(shouldContinue);
+      if (hypothesisSet?.scenarios?.length >= 2) {
+        const rankedAnalysis = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+          hypothesisSet,
+          actorId,
+          legalActions,
+          scoreScenario: ({ initialState, legalActions: worldActions }) => chooseMove({
+            ...strategyOptions,
+            state: { combatants: initialState },
+            actorId,
+            legalActions: worldActions,
+            actionResolvers
+          })
+        });
+        liveHypothesisAnalysisStatus = {
+          status: 'evaluated',
+          worldCount: rankedAnalysis.worldCount,
+          hypothesisSetComplete: rankedAnalysis.hypothesisSet.complete,
+          sourceCursorStatus: liveEventSummary.cursor.status
+        };
+        const recommendation = rankedAnalysis.recommendation;
+        if (typeof recommendation.candidateHandle === 'string') {
+          const match = /^candidate:(0|[1-9][0-9]*)$/.exec(recommendation.candidateHandle);
+          const selectedIndex = match ? Number(match[1]) : -1;
+          if (!Number.isSafeInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= legalActions.length) {
+            throw new TypeError('live hypothesis analysis returned a candidate handle outside the current legal set');
+          }
+          // Selection maps directly back to the already verified live array;
+          // hypothesis worlds never create or mutate a transport candidate.
+          chosen = legalActions[selectedIndex];
+          decision = {
+            ...decision,
+            chosenAction: chosen,
+            chosenScore: recommendation.worstCaseScore,
+            chosenDecisionBasis: 'live_hypothesis_robust_min_score',
+            liveHypothesisAnalysis: rankedAnalysis,
+            liveHypothesisEvidence: liveEventSummary
+          };
+        } else {
+          decision = { ...decision, liveHypothesisAnalysis: rankedAnalysis,
+            liveHypothesisEvidence: liveEventSummary };
+        }
+      } else {
+        liveHypothesisAnalysisStatus = {
+          status: 'no_actionable_hypothesis_worlds',
+          sourceCursorStatus: liveEventSummary.cursor.status
+        };
+        decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+      }
+    } catch (error) {
+      // Hypothesis analysis is additive. It cannot block the verified baseline
+      // decision or relax current candidate/permission/release gates.
+      liveHypothesisAnalysisStatus = {
+        status: 'unavailable',
+        code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
+      };
+      if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+    }
+    decision = { ...decision, liveHypothesisAnalysisStatus };
+  }
   const fingerprint = actionFingerprint(chosen);
   const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
   if (!candidateAction) {
@@ -1556,6 +1691,7 @@ function createGameClientAutoPlayer({
   actionResolvers = {},
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
+  hypothesisAnalysisProvider = null,
   transport,
   fetchImpl = globalThis.fetch,
   pollIntervalMs = 650,
@@ -1664,8 +1800,8 @@ function createGameClientAutoPlayer({
       const result = await runGameClientEngineTurn({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
         matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
-        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport,
-        shouldContinue: isActive
+        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove,
+        hypothesisAnalysisProvider, transport, shouldContinue: isActive
       });
       if (!isActive()) return;
       lastResult = result;

@@ -380,6 +380,47 @@ export function createVeyraBrowserShadowHost({
       : result?.chosenAction?.targetId == null ? 0 : 1;
     const hasMappedActor = typeof result?.actorId === 'string' && result.actorId.length > 0
       && typeof result?.actorBattleKey === 'string' && result.actorBattleKey.length > 0;
+    const rawHypothesis = result?.decision?.liveHypothesisAnalysis;
+    const rawHypothesisStatus = result?.decision?.liveHypothesisAnalysisStatus;
+    const hypothesisAnalysis = rawHypothesis && typeof rawHypothesis === 'object'
+      ? Object.freeze({
+        status: safeDiagnosticCode(rawHypothesis.status, 'not_observed'),
+        worldCount: Number.isSafeInteger(rawHypothesis.worldCount) ? rawHypothesis.worldCount : null,
+        hypothesisSetComplete: rawHypothesis.hypothesisSet?.complete === true,
+        probabilitiesAssigned: rawHypothesis.probabilitiesAssigned === true,
+        recommendation: Object.freeze({
+          status: safeDiagnosticCode(rawHypothesis.recommendation?.status, 'not_observed'),
+          candidateHandle: typeof rawHypothesis.recommendation?.candidateHandle === 'string'
+            && /^candidate:[0-9]+$/.test(rawHypothesis.recommendation.candidateHandle)
+            ? rawHypothesis.recommendation.candidateHandle : null,
+          liveSubmissionAuthorized: rawHypothesis.recommendation?.liveSubmissionAuthorized === true
+        }),
+        rankedCandidates: Object.freeze((Array.isArray(rawHypothesis.rankedCandidates)
+          ? rawHypothesis.rankedCandidates.slice(0, 5) : []).map(row => Object.freeze({
+          candidateHandle: typeof row?.candidateHandle === 'string' && /^candidate:[0-9]+$/.test(row.candidateHandle)
+            ? row.candidateHandle : null,
+          scoreRange: row?.scoreRange && Number.isFinite(row.scoreRange.min)
+            && Number.isFinite(row.scoreRange.max)
+            ? Object.freeze({ min: row.scoreRange.min, max: row.scoreRange.max }) : null,
+          rankRange: row?.rankRange && Number.isSafeInteger(row.rankRange.best)
+            && Number.isSafeInteger(row.rankRange.worst)
+            ? Object.freeze({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
+        }))),
+        assumptions: Object.freeze((Array.isArray(rawHypothesis.hypothesisSet?.assumptions)
+          ? rawHypothesis.hypothesisSet.assumptions : []).slice(0, 8).map(row => Object.freeze({
+          assumption: typeof row?.assumption === 'string' ? row.assumption.slice(0, 240) : 'unavailable',
+          evidenceClass: safeDiagnosticCode(row?.evidenceClass, 'unavailable')
+        })))
+      })
+      : Object.freeze({
+        status: safeDiagnosticCode(rawHypothesisStatus?.status, 'not_configured'),
+        worldCount: null,
+        hypothesisSetComplete: false,
+        probabilitiesAssigned: false,
+        recommendation: Object.freeze({ status: 'not_observed', candidateHandle: null, liveSubmissionAuthorized: false }),
+        rankedCandidates: Object.freeze([]),
+        assumptions: Object.freeze([])
+      });
     const reasons = Array.isArray(result?.reasons)
       ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
     const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
@@ -412,6 +453,7 @@ export function createVeyraBrowserShadowHost({
       }),
       reconciliation: lastReconciliation
         ? Object.freeze({ ...lastReconciliation }) : Object.freeze({ status: 'not_observed' }),
+      hypothesisAnalysis,
       serverTimestampUsed: false
     });
   }

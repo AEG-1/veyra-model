@@ -18,6 +18,8 @@ const CurrentViewerActionProvider = require('../src/actions/current_viewer_nativ
 const StageDRunnerR489 = require('../scripts/plan07_stage_d_training_run.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+const LiveMechanicsHypothesisProvider = require('../src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
@@ -4527,6 +4529,78 @@ async function main() {
     assert.equal(result.submission.status, 'disabled');
     assert.equal(submitCalls, 0,
       'the complete 5v5 shadow decision must never call the transport submit seam');
+
+    // Use the same 5v5 current-viewer frame with one exact same-response
+    // Aegis support log. The live hypothesis provider must score the same
+    // five already-verified Slash targets in all three worlds and select only
+    // by mapping its conditional candidate handle back to this exact array.
+    payload.last_log_id = 13;
+    payload.new_logs = [{
+      id: 13,
+      datetime: 'current-response-event',
+      details: {
+        kind: 'support',
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Aegis Intervention' },
+        formula: { applied: true, effect: 'Aegis Protection' }
+      }
+    }];
+    let liveCandidateArray = null;
+    let liveSubmitCalls = 0;
+    const liveResult = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        }),
+      legalActionsProvider(roster, actorId, context) {
+        liveCandidateArray = provider(roster, actorId, context);
+        return liveCandidateArray;
+      },
+      hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ...options, decisionModule: LiveHypothesisDecision
+      }),
+      chooseMove({ state, legalActions }) {
+        const recipient = state.combatants.find(unit => bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+        const remaining = recipient?.aegisProtections?.[0]?.actionsRemaining ?? 0;
+        const scoreRows = remaining === 0
+          ? [0.9, 0.2, 0.7, 0.3, 0.4]
+          : remaining === 1
+            ? [0.2, 0.8, 0.4, 0.3, 0.1]
+            : [0.1, 0.9, 0.4, 0.2, 0.1];
+        return {
+          chosenAction: legalActions[0],
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: scoreRows[index]
+          }))
+        };
+      },
+      transport: {
+        async submit() {
+          liveSubmitCalls += 1;
+          throw new Error('the development-shadow release lock must prevent submit()');
+        }
+      }
+    });
+    assert.equal(liveResult.status, 'shadow_only');
+    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
+    assert.strictEqual(liveResult.chosenAction, liveCandidateArray[2],
+      'live hypothesis choice must map to the robust action in the original verified candidate array');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, 'candidate:2');
+    assert.equal(liveResult.submission.requestSent, false);
+    assert.equal(liveResult.submission.status, 'disabled');
+    assert.equal(liveSubmitCalls, 0);
   }
 
   // End-to-end current-viewer Revive composition. This is a synthetic same-response
