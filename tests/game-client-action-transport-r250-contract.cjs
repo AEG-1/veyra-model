@@ -1341,6 +1341,13 @@ async function main() {
     'a transport timeout after send must preserve the unknown-outcome ledger boundary');
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
+  assert.equal((directSubmitSource.match(/projectActionResponseOutcomeResearch245\(/g) || []).length, 4,
+    'rejected, generic ambiguous, identity-unverified and accepted submit outcomes must all use the bounded projector');
+  assert.equal(/response\s*:\s*data|state\s*:\s*data|responseIdentityError\s*:/.test(directSubmitSource), false,
+    'the direct submit closure must not return raw parsed response or identity-error fields');
+  assert.equal(/error\s*:\s*String\(data\.error\)|matchIdentity\s*:\s*request\.matchIdentity|request\s*:\s*request/.test(directSubmitSource), false,
+    'the direct submit closure must not return raw server error text, source identity or the internal request object');
+
 
   // The ledger is the final retry guard as well as an adapter consumer.
   // Malformed caller turn/cursor primitives must not be coerced into proof.
@@ -1946,6 +1953,157 @@ async function main() {
         'the server response string never enters the public error object');
       return true;
     });
+  }
+
+  // Future action responses are untrusted too. Verify every public disposition
+  // is a bounded projection and never returns the parsed body or server text.
+  {
+    const project = R245.projectActionResponseOutcomeResearch245;
+    assert.equal(typeof project, 'function');
+    const privateRequestMarker = 'PRIVATE_ACTION_REQUEST_DETAIL_SENTINEL_0c61';
+    const request = {
+      matchId: '7001',
+      sinceLogId: 12,
+      matchIdentity: {
+        matchId: 7001,
+        matchIdString: '7001',
+        sources: [{ field: 'match_id', value: privateRequestMarker }]
+      },
+      actorNativeId: privateRequestMarker,
+      targetNativeId: privateRequestMarker,
+      costEvidence: { tokenCost: { rawValue: privateRequestMarker } }
+    };
+    const privateResponseMarker = 'PRIVATE_ACTION_RESPONSE_BODY_SENTINEL_a827';
+    const privateErrorMarker = 'PRIVATE_ACTION_SERVER_ERROR_SENTINEL_b194';
+
+    function assertNoRawActionResponse(result) {
+      assert.equal(result.responseBodyExposed, false);
+      for (const field of ['request', 'matchIdentity', 'response', 'state', 'error', 'responseIdentityError']) {
+        assert.equal(Object.prototype.hasOwnProperty.call(result, field), false,
+          'public action result must not expose raw response field ' + field);
+      }
+      const serialized = JSON.stringify(result);
+      assert.equal(serialized.includes(privateResponseMarker), false);
+      assert.equal(serialized.includes(privateErrorMarker), false);
+    }
+
+    const rejected = project({
+      classification: 'rejected',
+      data: {
+        ok: false,
+        error: 'CSRF token rejected: ' + privateErrorMarker,
+        privateBody: privateResponseMarker,
+        nested: { csrf_token: 'PRIVATE_CSRF_VALUE' }
+      },
+      matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-rejected', request
+    });
+    assert.equal(rejected.invalidateCsrfToken, true,
+      'string-only CSRF/token signal must preserve the existing cache invalidation decision');
+    assert.equal(rejected.result.status, 'rejected');
+    assert.equal(rejected.result.errorCode, 'GAME_CLIENT_ACTION_CSRF_REJECTED');
+    assert.equal(rejected.result.reason, 'server_rejected_action');
+    assertNoRawActionResponse(rejected.result);
+
+    const genericRejection = project({
+      classification: 'rejected',
+      data: {
+        ok: false,
+        error: 'Rejected: ' + privateErrorMarker,
+        privateBody: privateResponseMarker
+      },
+      matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-generic', request
+    });
+    assert.equal(genericRejection.invalidateCsrfToken, false);
+    assert.equal(genericRejection.result.errorCode, 'GAME_CLIENT_ACTION_SERVER_REJECTED');
+    assertNoRawActionResponse(genericRejection.result);
+
+    for (const [label, errorValue] of [
+      ['null', null],
+      ['false', false],
+      ['zero', 0],
+      ['array', ['csrf token']],
+      ['object', { message: 'CSRF token rejected' }]
+    ]) {
+      const nonString = project({
+        classification: 'rejected',
+        data: { error: errorValue, privateBody: privateResponseMarker },
+        matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-' + label, request
+      });
+      assert.equal(nonString.invalidateCsrfToken, false,
+        'non-string server error values must not be coerced into CSRF/token signals');
+      assert.equal(nonString.result.errorCode, 'GAME_CLIENT_ACTION_SERVER_REJECTED');
+      assertNoRawActionResponse(nonString.result);
+    }
+    let errorGetterCalled = false;
+    const accessorErrorData = {};
+    Object.defineProperty(accessorErrorData, 'error', {
+      enumerable: true,
+      get() {
+        errorGetterCalled = true;
+        throw new Error(privateErrorMarker);
+      }
+    });
+    const accessorRejection = project({
+      classification: 'rejected',
+      data: accessorErrorData,
+      matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-accessor', request
+    });
+    assert.equal(errorGetterCalled, false,
+      'the public error projection must not execute an accessor on untrusted response data');
+    assert.equal(accessorRejection.invalidateCsrfToken, false);
+    assertNoRawActionResponse(accessorRejection.result);
+
+    const ambiguous = project({
+      classification: 'ambiguous',
+      data: {
+        error: privateErrorMarker,
+        privateBody: privateResponseMarker,
+        nested: { user_id: 'PRIVATE_ACCOUNT_VALUE', csrf_token: 'PRIVATE_CSRF_VALUE' }
+      },
+      matchId: '7001', turnNo: 4, httpOk: false, requestId: 'request-r250-ambiguous', request
+    });
+    assert.equal(ambiguous.invalidateCsrfToken, false);
+    assert.equal(ambiguous.result.status, 'ambiguous');
+    assert.equal(ambiguous.result.errorCode, 'GAME_CLIENT_ACTION_OUTCOME_UNKNOWN');
+    assert.equal(ambiguous.result.reason, 'fresh_state_reconciliation_required');
+    assertNoRawActionResponse(ambiguous.result);
+
+    const identityUnverified = project({
+      classification: 'ambiguous',
+      identityUnverified: true,
+      data: {
+        error: privateErrorMarker,
+        privateBody: privateResponseMarker,
+        match: { match_id: 'PRIVATE_RESPONSE_MATCH_ID' }
+      },
+      matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-identity', request
+    });
+    assert.equal(identityUnverified.result.errorCode,
+      'GAME_CLIENT_ACTION_RESPONSE_IDENTITY_UNVERIFIED');
+    assert.equal(identityUnverified.result.reason,
+      'accepted_response_match_identity_unverified_requires_fresh_state');
+    assertNoRawActionResponse(identityUnverified.result);
+
+    const accepted = project({
+      classification: 'accepted',
+      data: {
+        ok: true,
+        error: privateErrorMarker,
+        privateBody: privateResponseMarker,
+        match: { match_id: 7001, private_field: 'PRIVATE_VALUE' }
+      },
+      responseMatchIdentityVerified: true,
+      matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-accepted', request
+    });
+    assert.equal(accepted.invalidateCsrfToken, false);
+    assert.equal(accepted.result.status, 'accepted');
+    assert.equal(accepted.result.responseMatchIdentityStatus, 'verified_against_request');
+    assertNoRawActionResponse(accepted.result);
+
+    assert.throws(() => project({
+      classification: 'unrecognized',
+      matchId: '7001', turnNo: 4, httpOk: false, requestId: 'request-r250-invalid', request
+    }), error => error?.code === 'GAME_CLIENT_ACTION_RESPONSE_CLASSIFICATION_INVALID');
   }
 
   assert.throws(() => readTransport.reconcileFreshState(
