@@ -1098,6 +1098,63 @@ async function main() {
   // The actual request builder uses the validated response identity, not an
   // unrelated caller-provided value.
   const request = buildRequest();
+  assert.equal(request.targetType, 'enemy',
+    'the ordinary source descriptor retains the page-documented enemy target');
+
+  // The page's only target fallback is missing, own-null or own-empty -> enemy.
+  // R245 must use the same R244 typed parser rather than truthiness coercion.
+  for (const [label, mutate] of [
+    ['absent', descriptor => { delete descriptor.target; }],
+    ['null', descriptor => { descriptor.target = null; }],
+    ['empty string', descriptor => { descriptor.target = ''; }]
+  ]) {
+    const payload = battlePayload();
+    mutate(payload.me.skills[0]);
+    const fallback = buildRequest(payload);
+    assert.equal(fallback.targetType, 'enemy',
+      label + ': the narrowly documented client fallback remains available at the direct request boundary');
+    assert.equal(fallback.targetKey, 'enemy:1');
+  }
+
+  // Populated falsey/malformed values must not be silently promoted to enemy.
+  for (const [label, value] of [
+    ['Boolean false', false],
+    ['numeric zero', 0],
+    ['positive number', 1],
+    ['own undefined', undefined],
+    ['object', {}]
+  ]) {
+    const payload = battlePayload();
+    payload.me.skills[0].target = value;
+    assert.throws(() => buildRequest(payload),
+      error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+      label + ': populated non-string target metadata must fail closed');
+  }
+
+  let accessorReads = 0;
+  const accessorTargetPayload = battlePayload();
+  Object.defineProperty(accessorTargetPayload.me.skills[0], 'target', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      accessorReads += 1;
+      return 'enemy';
+    }
+  });
+  assert.throws(() => buildRequest(accessorTargetPayload),
+    error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    'an accessor target must not be invoked or treated as an enemy target');
+  assert.equal(accessorReads, 0, 'the request builder must inspect target descriptors without invoking getters');
+
+  const inheritedTargetPayload = battlePayload();
+  const inheritedTargetDescriptor = { ...inheritedTargetPayload.me.skills[0] };
+  delete inheritedTargetDescriptor.target;
+  Object.setPrototypeOf(inheritedTargetDescriptor, { target: 'enemy' });
+  inheritedTargetPayload.me.skills = [inheritedTargetDescriptor];
+  assert.throws(() => buildRequest(inheritedTargetPayload),
+    error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    'an inherited target must not be treated as an observed client descriptor');
+
   const opposingSideActorPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
   });
