@@ -85,6 +85,14 @@ function referencedCommentIds(issueBody) {
     .map(match => Number(match[1])));
 }
 
+function linkedCommentIdsForBodies(issueBodies) {
+  const ids = new Set();
+  for (const body of issueBodies) {
+    for (const id of referencedCommentIds(body)) ids.add(id);
+  }
+  return ids;
+}
+
 function selectRetentionSet(comments, {
   keepLatest, recentHours, now = Date.now(), keepIds = []
 }) {
@@ -121,16 +129,23 @@ function selectRetentionSet(comments, {
 
 async function main(environment = process.env) {
   const config = requireEnvironment(environment);
+  const [issueBodies, commentsByIssue] = await Promise.all([
+    Promise.all(RETENTION_ISSUE_NUMBERS.map(issueNumber =>
+      getIssueBody(config.apiUrl, config.token, issueNumber))),
+    Promise.all(RETENTION_ISSUE_NUMBERS.map(issueNumber =>
+      listIssueComments(config.apiUrl, config.token, issueNumber)))
+  ]);
+  // A canonical issue may link to an evidence/review comment in another
+  // active issue. Protect every body-linked comment across the whole allowlist.
+  const linkedCommentIds = linkedCommentIdsForBodies(issueBodies);
   const summaries = [];
-  for (const issueNumber of RETENTION_ISSUE_NUMBERS) {
-    const [issueBody, comments] = await Promise.all([
-      getIssueBody(config.apiUrl, config.token, issueNumber),
-      listIssueComments(config.apiUrl, config.token, issueNumber)
-    ]);
+  for (let index = 0; index < RETENTION_ISSUE_NUMBERS.length; index += 1) {
+    const issueNumber = RETENTION_ISSUE_NUMBERS[index];
+    const comments = commentsByIssue[index];
     const retention = selectRetentionSet(comments, {
       keepLatest: config.keepLatest,
       recentHours: config.recentHours,
-      keepIds: referencedCommentIds(issueBody)
+      keepIds: linkedCommentIds
     });
     const summary = {
       issue: issueNumber,
@@ -140,8 +155,8 @@ async function main(environment = process.env) {
     };
     summaries.push(summary);
     if (!config.apply) continue;
-    for (let index = 0; index < retention.deleteCandidates.length; index += 5) {
-      const batch = retention.deleteCandidates.slice(index, index + 5);
+    for (let batchIndex = 0; batchIndex < retention.deleteCandidates.length; batchIndex += 5) {
+      const batch = retention.deleteCandidates.slice(batchIndex, batchIndex + 5);
       await Promise.all(batch.map(comment => {
         const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;
         return githubRequest(url, config.token, { method: 'DELETE' });
@@ -157,7 +172,6 @@ async function main(environment = process.env) {
     recentHours: config.recentHours
   }) + '\n');
 }
-
 if (require.main === module) {
   main().catch(error => {
     process.stderr.write(String(error?.message || error) + '\n');
@@ -171,5 +185,6 @@ module.exports = {
   PIN_MARKERS,
   requireEnvironment,
   referencedCommentIds,
+  linkedCommentIdsForBodies,
   selectRetentionSet
 };
