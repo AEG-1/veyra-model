@@ -1341,6 +1341,13 @@ async function main() {
     'a transport timeout after send must preserve the unknown-outcome ledger boundary');
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
+  assert.equal((directSubmitSource.match(/projectActionResponseOutcomeResearch245\(/g) || []).length, 4,
+    'rejected, generic ambiguous, identity-unverified and accepted submit outcomes must all use the bounded projector');
+  assert.equal(/response\s*:\s*data|state\s*:\s*data|responseIdentityError\s*:/.test(directSubmitSource), false,
+    'the direct submit closure must not return raw parsed response or identity-error fields');
+  assert.equal(/error\s*:\s*String\(data\.error\)|matchIdentity\s*:\s*request\.matchIdentity|request\s*:\s*request/.test(directSubmitSource), false,
+    'the direct submit closure must not return raw server error text, source identity or the internal request object');
+
 
   // The ledger is the final retry guard as well as an adapter consumer.
   // Malformed caller turn/cursor primitives must not be coerced into proof.
