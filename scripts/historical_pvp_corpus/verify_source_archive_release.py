@@ -18,6 +18,10 @@ from typing import Any
 
 import download_release
 
+PINNED_SOURCE_RUN_ID = 47816824681
+PINNED_SOURCE_HEAD_SHA = "b517c73391f62faa79464558abb8dbaeb3dc956a"
+PINNED_SOURCE_MANIFEST_SHA256 = "4f9e147ec334d98366c25b2461c15ab15496c2bc482a28cd3f3addf008726f72"
+
 SOURCE_ARCHIVE_TAG = "dataset"
 SOURCE_ARCHIVE_NAME = "ezyZip.zip"
 SOURCE_ARCHIVE_BYTES = 502_170_934
@@ -58,8 +62,118 @@ def validate_source_release(release: Any, tag: str) -> dict[str, Any]:
     return asset
 
 
+def verify_pinned_parquet_lineage(artifact_dir: Path, archive_path: Path) -> dict[str, Any]:
+    """Verify every pinned Parquet row against the exact successful source run and ZIP."""
+    artifact_dir = Path(artifact_dir)
+    if not artifact_dir.is_dir():
+        raise FileNotFoundError(f"Pinned Parquet artifact directory is missing: {artifact_dir}")
+
+    run_url = (
+        f"https://api.github.com/repos/{download_release.REPOSITORY}/actions/runs/"
+        f"{PINNED_SOURCE_RUN_ID}"
+    )
+    with download_release.request(run_url) as response:
+        source_run = json.loads(response.read().decode("utf-8"))
+    source_run = download_release.validate_source_run(source_run, {
+        "source_workflow_run_id": PINNED_SOURCE_RUN_ID,
+        "source_workflow_head_sha": PINNED_SOURCE_HEAD_SHA,
+    })
+
+    # Import here so the source-archive-only PR check does not need PyArrow.
+    # The protected-main data review installs the pinned Parquet reader before
+    # supplying an artifact directory.
+    import verify_lineage
+
+    result = verify_lineage.verify_lineage(
+        artifact_dir,
+        archive_path,
+        expected_manifest_sha256=PINNED_SOURCE_MANIFEST_SHA256,
+        source_run_id=PINNED_SOURCE_RUN_ID,
+        source_head_sha=PINNED_SOURCE_HEAD_SHA,
+    )
+    required_checks = {
+        "archive_sha256",
+        "member_inventory_and_crc32",
+        "parquet_sha256_and_size",
+        "zstd_all_row_groups",
+        "source_archive_sha_per_row",
+        "unique_shard_line_coordinates",
+        "byte_offsets_match_source",
+        "row_sha256_matches_source_line",
+        "every_source_line_mapped_once",
+    }
+    checks = result.get("checks")
+    valid_rows = result.get("valid_rows")
+    family_counts = result.get("family_counts")
+    parquet = result.get("parquet")
+    archive = result.get("archive")
+    if (
+        result.get("schema") != "veyra.historical_pvp_parquet_lineage_review.v1"
+        or result.get("status") != "verified_all_source_rows"
+        or result.get("source_run_id") != PINNED_SOURCE_RUN_ID
+        or result.get("source_head_sha") != PINNED_SOURCE_HEAD_SHA
+        or result.get("manifest_sha256") != PINNED_SOURCE_MANIFEST_SHA256
+        or type(valid_rows) is not int or valid_rows <= 0
+        or result.get("matched_source_rows") != valid_rows
+        or result.get("unique_source_coordinates") != valid_rows
+        or result.get("blank_lines") != 0
+        or result.get("malformed_rows") != 0
+        or result.get("raw_row_values_emitted") is not False
+        or not isinstance(archive, dict)
+        or archive.get("sha256") != download_release.PINNED_SOURCE_ARCHIVE_SHA256
+        or archive.get("compressed_bytes") != SOURCE_ARCHIVE_BYTES
+        or archive.get("members") != 20
+        or archive.get("crc_verified_members") != 20
+        or archive.get("ndjson_shards") != 20
+        or not isinstance(family_counts, dict)
+        or set(family_counts) != set(verify_lineage.FAMILIES)
+        or sum(family_counts.values()) != valid_rows
+        or not isinstance(parquet, dict)
+        or set(parquet) != set(verify_lineage.FAMILIES)
+        or not isinstance(checks, dict)
+        or set(checks) != required_checks
+        or any(checks.get(name) is not True for name in required_checks)
+    ):
+        raise ValueError("Pinned Parquet lineage verifier did not return a complete all-rows receipt")
+
+    return {
+        "schema": result["schema"],
+        "status": result["status"],
+        "source_workflow": {
+            "run_id": source_run["id"],
+            "head_sha": source_run["head_sha"],
+            "event": source_run["event"],
+            "branch": source_run["head_branch"],
+            "conclusion": source_run["conclusion"],
+        },
+        "archive": archive,
+        "manifest_sha256": result["manifest_sha256"],
+        "valid_rows": valid_rows,
+        "matched_source_rows": result["matched_source_rows"],
+        "unique_source_coordinates": result["unique_source_coordinates"],
+        "blank_lines": result["blank_lines"],
+        "malformed_rows": result["malformed_rows"],
+        "family_counts": family_counts,
+        "parquet": {
+            family: {
+                "rows": item["rows"],
+                "bytes": item["bytes"],
+                "sha256": item["sha256"],
+                "compression": item["compression"],
+                "row_groups": item["row_groups"],
+            }
+            for family, item in parquet.items()
+        },
+        "checks": checks,
+        "raw_row_values_emitted": False,
+    }
+
+
 def verify_source_archive_release(
-    *, tag: str = SOURCE_ARCHIVE_TAG, receipt_path: Path
+    *,
+    tag: str = SOURCE_ARCHIVE_TAG,
+    receipt_path: Path,
+    parquet_artifact_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Download the public source archive anonymously, verify bytes, and discard it."""
     if not isinstance(tag, str) or tag != SOURCE_ARCHIVE_TAG:
@@ -74,6 +188,7 @@ def verify_source_archive_release(
     asset = validate_source_release(release, tag)
 
     pinned_sha256 = download_release.PINNED_SOURCE_ARCHIVE_SHA256
+    lineage_receipt = None
     with tempfile.TemporaryDirectory(prefix="veyra-wp-a-source-archive-") as directory:
         archive_path = Path(directory) / SOURCE_ARCHIVE_NAME
         downloaded_bytes, downloaded_sha256 = download_release.download(
@@ -86,6 +201,11 @@ def verify_source_archive_release(
         )
         if downloaded_sha256 != pinned_sha256:
             raise ValueError("Downloaded source archive SHA-256 does not match the parser pin")
+
+        if parquet_artifact_dir is not None:
+            lineage_receipt = verify_pinned_parquet_lineage(
+                Path(parquet_artifact_dir), archive_path
+            )
 
     receipt = {
         "schema": "veyra.wp_a.source_archive_anonymous_download_receipt.v1",
@@ -116,6 +236,7 @@ def verify_source_archive_release(
             "raw_archive_retained": False,
             "raw_archive_uploaded": False,
         },
+        "parquet_lineage": lineage_receipt,
         "verified_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
     }
 
@@ -129,8 +250,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", default=SOURCE_ARCHIVE_TAG)
     parser.add_argument("--receipt", required=True, type=Path)
+    parser.add_argument(
+        "--parquet-artifact-dir",
+        type=Path,
+        default=None,
+        help="Also verify every row in the pinned Parquet artifact against the downloaded source ZIP",
+    )
     args = parser.parse_args(argv)
-    receipt = verify_source_archive_release(tag=args.tag, receipt_path=args.receipt)
+    receipt = verify_source_archive_release(
+        tag=args.tag,
+        receipt_path=args.receipt,
+        parquet_artifact_dir=args.parquet_artifact_dir,
+    )
     print(json.dumps(receipt, sort_keys=True, indent=2))
     return 0
 
