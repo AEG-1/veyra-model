@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr_research274.js');
@@ -89,6 +90,38 @@ function trainModel(
   });
 }
 
+
+// A deliberately high-branching fit must be rejected from the conservative
+// sum-of-n-choose-2 bound before the pair-comparison array is created. Five
+// independent roots satisfy the source-cluster floor; each state has 142
+// alternatives (10,011 possible pairs) and exceeds the whole-fit cap alone.
+{
+  const rows = Array.from({ length: 5 }, (_, rootIndex) => {
+    const row = makeRow('ranking-budget-root-' + rootIndex);
+    const template = row.actions[0];
+    row.actions = Array.from({ length: 142 }, (_, actionIndex) => ({
+      ...template,
+      actionId: 'high-branching-' + rootIndex + '-' + actionIndex,
+      features: { score: actionIndex },
+      meanUtility: actionIndex,
+      scenarioUtilities: template.scenarioUtilities.map(scenario => ({
+        ...scenario,
+        utility: actionIndex
+      }))
+    }));
+    return row;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_PAIR_BUDGET_EXCEEDED',
+  'high-branching input is rejected by the aggregate preflight before pair allocation or ranking epochs');
+}
+
 // A diagnostic model is allowed to consume a known subset, but evaluation must
 // never turn that subset into a global-optimal decision label.
 const model = trainModel();
@@ -98,6 +131,67 @@ assert.deepEqual(model.trainerOptions, { lambda: 1 },
   'the default action-value ridge lambda is persisted in the fitted model');
 assert.equal(Object.isFrozen(model.trainerOptions), true,
   'the persisted action-value trainer options are immutable');
+assert.deepEqual(model.rankingTrainerOptions, {
+  epochs: 1200, learningRate: 0.08, lambda: 0.01,
+  maxPairComparisons: 10000,
+  maxPairEpochOperations: 12000000
+}, 'the within-state ranking optimizer settings and aggregate work ceilings are persisted in each new model');
+assert.equal(model.rankingObjective, 'within_state_pairwise_logistic',
+  'the declared pairwise ranking objective is emitted explicitly');
+assert.equal(model.trainingPairComparisonCount, 5,
+  'the model reports the actual non-tied within-state comparisons used to fit ranking');
+assert.equal(model.rankingPairBudget.potentialPairComparisonCount, 5,
+  'the fit records its conservative whole-input pair upper bound');
+assert.equal(model.rankingPairBudget.pairEpochOperations, 6000,
+  'the fit records the corresponding epoch-operation upper bound');
+assert.equal(Object.isFrozen(model.rankingTrainerOptions), true,
+  'the persisted ranking trainer configuration is immutable');
+
+
+{
+  // The committed R455 v6 model predates the additive ranking trainer/budget
+  // metadata. Its original digest deliberately excludes the historical
+  // objective/count pair, so preserve that exact legacy digest shape.
+  const legacy = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '../training/models/r455/model.json'), 'utf8'
+  ));
+  assert.equal(legacy.version, 6);
+  assert.equal(legacy.rankingObjective, 'within_state_pairwise_logistic');
+  assert.equal(legacy.trainingPairComparisonCount, 80);
+  assert.equal(Object.hasOwn(legacy, 'rankingTrainerOptions'), false);
+  assert.equal(Object.hasOwn(legacy, 'rankingPairBudget'), false);
+  assert.equal(Learning.validateActionValueModel(legacy), true,
+    'the committed R455 v6 objective/count pair remains valid with its original digest');
+
+  const earlierV6 = { ...legacy };
+  delete earlierV6.rankingObjective;
+  delete earlierV6.trainingPairComparisonCount;
+  assert.equal(Learning.validateActionValueModel(earlierV6), true,
+    'earlier v6 models with neither historical ranking field retain their digest path');
+
+  for (const partial of [
+    (() => { const value = { ...legacy }; delete value.rankingObjective; return value; })(),
+    (() => { const value = { ...legacy }; delete value.trainingPairComparisonCount; return value; })()
+  ]) {
+    assert.throws(() => Learning.validateActionValueModel(partial),
+      error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+      'legacy objective/count metadata must be present together');
+  }
+  const wrongObjective = { ...legacy, rankingObjective: 'another_objective' };
+  assert.throws(() => Learning.validateActionValueModel(wrongObjective),
+    error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+    'legacy objective metadata remains constrained to the known historical objective');
+  for (const invalidCount of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => Learning.validateActionValueModel({
+      ...legacy, trainingPairComparisonCount: invalidCount
+    }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+    'legacy comparison counts must be positive safe integers');
+  }
+  assert.throws(() => Learning.validateActionValueModel({
+    ...legacy, rankingPairBudget: { potentialPairComparisonCount: 80, pairEpochOperations: 96000 }
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'the new pair-budget audit is forbidden without new ranking trainer options');
+}
 
 const alternateLambdaModel = trainModel('known_subset_diagnostic', 0.25);
 assert.deepEqual(alternateLambdaModel.trainerOptions, { lambda: 0.25 });
@@ -110,6 +204,18 @@ for (const invalidLambda of [-0.01, Infinity, NaN, '1', null]) {
     'negative, non-finite and non-numeric action-value lambda values are rejected');
 }
 assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { epochs: 1200, learningRate: 0.08, lambda: 0.01, extra: true }
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID',
+  'the ranking trainer metadata rejects undeclared settings');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, epochs: 0 }
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID',
+  'nonpositive ranking epochs are rejected');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, maxPairComparisons: 10001 }
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_TRAINER_OPTIONS_INVALID',
+  'ranking options reject a comparison ceiling whose epochs exceed the declared operation ceiling');
+assert.throws(() => Learning.validateActionValueModel({
   ...model, trainerOptions: { lambda: 1, epochs: 10 }
 }), error => error?.code === 'SELFPLAY_ACTION_TRAINER_OPTIONS_INVALID',
 'the action-value trainer options reject undeclared settings');
@@ -121,9 +227,68 @@ assert.throws(() => Learning.validateActionValueModel({
   ...model, trainerOptions: { lambda: 0.5 }
 }), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
 'tampering with the persisted action-value lambda invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, lambda: 0.02 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing a structurally valid persisted ranking optimizer option invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingObjective: 'another_objective'
+}), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'the declared ranking objective is validated exactly');
+assert.throws(() => {
+  const missing = { ...model };
+  delete missing.rankingObjective;
+  return Learning.validateActionValueModel(missing);
+}, error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new ranking metadata cannot omit the objective');
+assert.throws(() => {
+  const missing = { ...model };
+  delete missing.trainingPairComparisonCount;
+  return Learning.validateActionValueModel(missing);
+}, error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new ranking metadata cannot omit the comparison count');
+for (const invalidCount of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+  assert.throws(() => Learning.validateActionValueModel({
+    ...model, trainingPairComparisonCount: invalidCount
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new ranking metadata requires a positive safe-integer comparison count');
+}
+assert.throws(() => {
+  const changedCount = model.trainingPairComparisonCount + 1;
+  const changedPairUpperBound = model.rankingPairBudget.potentialPairComparisonCount + 1;
+  return Learning.validateActionValueModel({
+    ...model,
+    trainingPairComparisonCount: changedCount,
+    rankingPairBudget: {
+      ...model.rankingPairBudget,
+      potentialPairComparisonCount: changedPairUpperBound,
+      pairEpochOperations: changedPairUpperBound * model.rankingTrainerOptions.epochs
+    }
+  });
+}, error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing the fitted comparison count while preserving internal budget consistency invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingPairBudget: {
+    ...model.rankingPairBudget,
+    potentialPairComparisonCount: model.rankingPairBudget.potentialPairComparisonCount + 1,
+    pairEpochOperations: (model.rankingPairBudget.potentialPairComparisonCount + 1) * model.rankingTrainerOptions.epochs
+  }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing a valid preflight budget audit invalidates the model digest');
+assert.throws(() => Learning.validateActionValueModel({
+  ...model, rankingTrainerOptions: { ...model.rankingTrainerOptions, maxPairComparisons: 9999 }
+}), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'changing the fixed comparison ceiling invalidates the model digest');
 
 const legacyActionModel = { ...model };
 delete legacyActionModel.trainerOptions;
+delete legacyActionModel.rankingTrainerOptions;
+delete legacyActionModel.rankingPairBudget;
+// Older v6 artifacts already emitted these two telemetry fields but did not
+// include them in the historical model digest. They remain readable until
+// the additive rankingTrainerOptions marker is present.
+assert.equal(legacyActionModel.rankingObjective, 'within_state_pairwise_logistic');
+assert.equal(legacyActionModel.trainingPairComparisonCount, 5);
 const legacyActionModelCore = {
   policyVersion: legacyActionModel.policyVersion,
   continuationPolicyId: legacyActionModel.continuationPolicyId,
@@ -143,17 +308,49 @@ const legacyActionModelCore = {
 };
 legacyActionModel.modelSha256 = Learning.digest(legacyActionModelCore);
 assert.equal(Learning.validateActionValueModel(legacyActionModel), true,
-  'legacy v6 action-value models without trainerOptions retain their historical digest contract');
+  'legacy v6 action-value models without either trainer-options field retain their historical digest contract');
 assert.equal(
   Learning.predictActionValue(legacyActionModel, { score: 0.25 }),
   Learning.predictActionValue(model, { score: 0.25 }),
   'adding the optional trainer metadata does not change model inference'
 );
+const priorMetadataActionModel = { ...model };
+delete priorMetadataActionModel.rankingTrainerOptions;
+delete priorMetadataActionModel.rankingPairBudget;
+// A legacy v6 model may have the earlier ridge trainer options and unbound
+// ranking telemetry but no digest-bound pairwise optimizer options.
+const priorMetadataActionModelCore = {
+  policyVersion: priorMetadataActionModel.policyVersion,
+  continuationPolicyId: priorMetadataActionModel.continuationPolicyId,
+  continuationPolicyConfigSha256: priorMetadataActionModel.continuationPolicyConfigSha256,
+  simulatorVersion: priorMetadataActionModel.simulatorVersion,
+  featureNames: priorMetadataActionModel.featureNames,
+  coefficients: priorMetadataActionModel.coefficients,
+  rankingCoefficients: priorMetadataActionModel.rankingCoefficients,
+  trainingRowsSha256: priorMetadataActionModel.trainingRowsSha256,
+  trainingInitialStateClusters: priorMetadataActionModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: priorMetadataActionModel.trainingInitialStateHashes,
+  candidateSetMode: priorMetadataActionModel.candidateSetMode,
+  candidateSetScopeCounts: priorMetadataActionModel.candidateSetScopeCounts,
+  incompleteCandidateSetRowCount: priorMetadataActionModel.incompleteCandidateSetRowCount,
+  globalOptimalActionLabels: priorMetadataActionModel.globalOptimalActionLabels,
+  candidateSetQualificationEligible: priorMetadataActionModel.candidateSetQualificationEligible,
+  trainerOptions: priorMetadataActionModel.trainerOptions
+};
+priorMetadataActionModel.modelSha256 = Learning.digest(priorMetadataActionModelCore);
+assert.equal(Learning.validateActionValueModel(priorMetadataActionModel), true,
+  'version-6 models with ridge metadata but no ranking metadata remain readable');
 const strippedNewActionModel = { ...model };
 delete strippedNewActionModel.trainerOptions;
 assert.throws(() => Learning.validateActionValueModel(strippedNewActionModel),
   error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
   'new action-value trainer metadata cannot be stripped and treated as a legacy receipt');
+const strippedRankingMetadataModel = { ...model };
+delete strippedRankingMetadataModel.rankingTrainerOptions;
+delete strippedRankingMetadataModel.rankingPairBudget;
+assert.throws(() => Learning.validateActionValueModel(strippedRankingMetadataModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'stripping both new-only ranking fields re-enters the legacy shape but still mismatches the new model digest');
 
 const report = Learning.evaluateActionPolicy({
   model,
