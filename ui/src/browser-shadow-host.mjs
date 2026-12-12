@@ -406,8 +406,11 @@ export function createVeyraBrowserShadowHost({
             && Number.isSafeInteger(row.rankRange.worst)
             ? Object.freeze({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
         }))),
-        assumptions: Object.freeze([...new Set((Array.isArray(rawHypothesis.rankedCandidates)
-          ? rawHypothesis.rankedCandidates : []).flatMap(() => []))])
+        assumptions: Object.freeze((Array.isArray(rawHypothesis.hypothesisSet?.assumptions)
+          ? rawHypothesis.hypothesisSet.assumptions : []).slice(0, 8).map(row => Object.freeze({
+          assumption: typeof row?.assumption === 'string' ? row.assumption.slice(0, 240) : 'unavailable',
+          evidenceClass: safeDiagnosticCode(row?.evidenceClass, 'unavailable')
+        })))
       })
       : Object.freeze({
         status: safeDiagnosticCode(rawHypothesisStatus?.status, 'not_configured'),
