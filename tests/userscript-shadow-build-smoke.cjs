@@ -325,8 +325,6 @@ async function runScenario({
   const prompts = [];
   const engineModes = [];
   const engineInputBuildCalls = [];
-  const engineInputBuildErrors = [];
-  const runtimeErrors = [];
   const enginePageUserIdTypes = [];
   const engineActorClasses = [];
   const engineActorResources = [];
@@ -438,36 +436,12 @@ async function runScenario({
     if (!seedSyntheticProfile) return canonicalEngineApi;
 
     const syntheticEngineApi = Object.create(canonicalEngineApi);
-    Object.defineProperty(syntheticEngineApi, 'createGameClientAutoPlayer', {
-      value: options => canonicalEngineApi.createGameClientAutoPlayer({
-        ...options,
-        onError: error => {
-          runtimeErrors.push({
-            code: error?.code || null,
-            name: error?.name || null,
-            message: error?.message || String(error),
-            stack: error?.stack || null
-          });
-          options.onError(error);
-        }
-      })
-    });
     Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInput', {
       value: options => {
         // Count before delegating so a callback that throws immediately
         // cannot make engineModes.length appear untouched.
         engineInputBuildCalls.push(true);
-        let input;
-        try {
-          input = canonicalEngineApi.buildGameClientNativeEngineInput(options);
-        } catch (error) {
-          engineInputBuildErrors.push({
-            name: error?.name || null,
-            message: error?.message || String(error),
-            stack: error?.stack || null
-          });
-          throw error;
-        }
+        const input = canonicalEngineApi.buildGameClientNativeEngineInput(options);
         engineModes.push(input.context?.mode ?? null);
         enginePageUserIdTypes.push(typeof options.pageUserId);
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
@@ -892,7 +866,7 @@ async function runScenario({
       'the incomplete-set failure is the explicitly expected fixed diagnostic');
   } else {
     assert.equal(observedStatus.lastError, null,
-      'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify({ observedStatus, engineInputBuildCalls: engineInputBuildCalls.length, engineInputBuildErrors, runtimeErrors }));
+      'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
     assert.ok(observedStatus.lastResult,
       'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   }
