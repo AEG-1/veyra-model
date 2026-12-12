@@ -2,8 +2,6 @@
 
 **Plan ID:** `VEYRA-OPERATING-PLAN-07`  
 **Lock state:** **LOCKED EXECUTION BASELINE**  
-**Effective:** on merge to protected `main`  
-**Supersedes:** phase-oriented and transitional execution instructions that conflict with this plan  
 **Decision authority:** the repository owner sets product direction; the team independently executes within that direction.
 
 This is the single finish-oriented product, evidence and acceptance contract for VEYRA. It is not the worker onboarding document: start in AGENTS.md and the live dispatch body in issue #492. Read only the sections relevant to the task; do not preload this entire file for routine work. The plan is not a menu of optional work packages. Its deliverables are the route to the approved product. Issues and PRs organize implementation; they do not create new priorities, permission gates or alternative roadmaps.
@@ -335,26 +333,26 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
 - Comments, issue edits, status files, worker branches and historical plans do not amend this Plan. Plan 06 and predecessor Plan 07 documents are archive material only; do not revive their sequencing, thresholds or approval rules unless a future owner-directed amendment explicitly does so.
 - The product remains in progress until every applicable §10 acceptance item is met. A milestone, issue closure, PR merge, passing workflow or completed work package does not reduce the finish line or establish product completion.
 
-## 10. Final acceptance checklist
+## 10. Final acceptance requirements
 
 The project is complete only when all of these are true:
 
-- [x] Current-client page/script signals and sanitized current API/state shapes are documented through the explicit owner-approved alternative source in [the versioned DevTools receipt](docs/evidence/current-client/manual-devtools-2026-12-08.json), with source comment, original timestamp and SHA-256 provenance. The accepted scope and unresolved action POST/CSRF/server semantics are recorded in A1 and the evidence crosswalk.
-- [ ] Historical logs/matches/turns/raw/misc analysis is complete enough to support mechanics implementation, reproducible and privacy-safe.
-- [ ] Canonical state/action/mechanics contract distinguishes observed facts from inference and unknowns, and the exhaustive mechanics census accounts for every mechanic-bearing path and distinct signature in all enumerated available source/data families with no silent omissions.
-- [ ] Every mechanic marked supported is traceable to corroborated contract semantics, a maintained Engine implementation path, and positive/negative/boundary/interaction tests; unresolved mechanics remain explicit and are exercised in hypothesis-only simulations where feasible, while live candidate promotion stays restricted to verified legality.
-- [ ] The modular Engine consumes current supported state and generates only supported legal candidates.
-- [ ] The browser userscript is installable on the actual game pages.
-- [ ] Solo/team and all currently supported classes/action families have explicit coverage status; offline research continues through labelled alternative hypotheses for unsupported mechanics, while unsupported live actions remain unavailable until verified.
-- [ ] Autonomous decisions are limited to the pinned owner account on its fresh turn; team controls verify leader and server permission.
-- [ ] Submission, idempotency, response classification, reconciliation, retry behavior, kill switch and rollback are tested.
-- [ ] **Decision-policy quality:** on untouched roots, the complete supported legal-action set is ranked against converged references; top-choice agreement, pairwise ranking, NDCG@k, normalized regret and legality meet preregistered thresholds against named baselines.
-- [ ] **WPR quality:** raw and calibrated predictions meet preregistered Brier/skill, log-loss/skill, fixed/adaptive ECE, calibration, reliability and discrimination thresholds on leak-safe untouched data, with adequate samples, natural prevalence, uncertainty and supported subgroup results.
-- [ ] **Integrated improvement:** the actual decision path improves match/tactical outcomes over reproducible baselines on matched supported scenarios, with statistical support and no material subgroup regression or safety/reliability trade-off.
-- [ ] **Qualification evidence:** scope, sample floors, baselines, metrics and thresholds were frozen before confirmation; results are reproducible and tied to exact artifacts. Training, decision-policy, WPR and integrated-quality claims are separate and do not imply production readiness.
-- [ ] Exact release package, version, provenance, install/update instructions and rollback artifact are ready.
-- [ ] Repository structure and cleanup audit is complete: every active source/data/test/workflow/build file has a documented purpose and consumer; duplicate authoritative implementations are resolved; proven-unused files are removed or archived with provenance; stale contradictory instructions are retired; generated outputs are reproducible; intentional history is clearly separated.
-- [ ] All relevant code checks pass at the exact release candidate; no irrelevant full workflows were run.
-- [ ] Owner explicitly authorizes production activation; no synthetic/CI success is misrepresented as live acceptance.
+- Current-client page/script signals and sanitized current API/state shapes are documented through the explicit owner-approved alternative source in [the versioned DevTools receipt](docs/evidence/current-client/manual-devtools-2026-12-08.json), with source comment, original timestamp and SHA-256 provenance. The accepted scope and unresolved action POST/CSRF/server semantics are recorded in A1 and the evidence crosswalk.
+- Historical logs/matches/turns/raw/misc analysis is complete enough to support mechanics implementation, reproducible and privacy-safe.
+- Canonical state/action/mechanics contract distinguishes observed facts from inference and unknowns, and the exhaustive mechanics census accounts for every mechanic-bearing path and distinct signature in all enumerated available source/data families with no silent omissions.
+- Every mechanic marked supported is traceable to corroborated contract semantics, a maintained Engine implementation path, and positive/negative/boundary/interaction tests; unresolved mechanics remain explicit and are exercised in hypothesis-only simulations where feasible, while live candidate promotion stays restricted to verified legality.
+- The modular Engine consumes current supported state and generates only supported legal candidates.
+- The browser userscript is installable on the actual game pages.
+- Solo/team and all currently supported classes/action families have explicit coverage status; offline research continues through labelled alternative hypotheses for unsupported mechanics, while unsupported live actions remain unavailable until verified.
+- Autonomous decisions are limited to the pinned owner account on its fresh turn; team controls verify leader and server permission.
+- Submission, idempotency, response classification, reconciliation, retry behavior, kill switch and rollback are tested.
+- **Decision-policy quality:** on untouched roots, the complete supported legal-action set is ranked against converged references; top-choice agreement, pairwise ranking, NDCG@k, normalized regret and legality meet preregistered thresholds against named baselines.
+- **WPR quality:** raw and calibrated predictions meet preregistered Brier/skill, log-loss/skill, fixed/adaptive ECE, calibration, reliability and discrimination thresholds on leak-safe untouched data, with adequate samples, natural prevalence, uncertainty and supported subgroup results.
+- **Integrated improvement:** the actual decision path improves match/tactical outcomes over reproducible baselines on matched supported scenarios, with statistical support and no material subgroup regression or safety/reliability trade-off.
+- **Qualification evidence:** scope, sample floors, baselines, metrics and thresholds were frozen before confirmation; results are reproducible and tied to exact artifacts. Training, decision-policy, WPR and integrated-quality claims are separate and do not imply production readiness.
+- Exact release package, version, provenance, install/update instructions and rollback artifact are ready.
+- Repository structure and cleanup audit is complete: every active source/data/test/workflow/build file has a documented purpose and consumer; duplicate authoritative implementations are resolved; proven-unused files are removed or archived with provenance; stale contradictory instructions are retired; generated outputs are reproducible; intentional history is clearly separated.
+- All relevant code checks pass at the exact release candidate; no irrelevant full workflows were run.
+- Owner explicitly authorizes production activation; no synthetic/CI success is misrepresented as live acceptance.
 
 Until these conditions are met, the project remains in progress. Do not relabel an incomplete product as complete because a work package, report, PR or phase has closed.
