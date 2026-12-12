@@ -155,6 +155,39 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   session.reset();
   assert.equal(session.getStatus().matchId, null);
   assert.equal(session.getStatus().activeRecipientCount, 0);
+
+  const observedLedgerSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  observedLedgerSession(input);
+  const observedRoster = structuredClone(roster);
+  observedRoster[1].aegisProtections = [];
+  const noLongerHypothesized = observedLedgerSession({
+    ...input,
+    turnNo: 5,
+    currentRoster: observedRoster,
+    eventEvidence: {
+      ...eventEvidence,
+      turnNo: 5,
+      cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+      attackObservations: [],
+      supportObservations: []
+    }
+  });
+  assert.equal(noLongerHypothesized, null,
+    'an explicit current-state ledger supersedes and removes the retained hypothesis');
+  assert.equal(observedLedgerSession.getStatus().activeRecipientCount, 0);
+
+  const gapSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  gapSession(input);
+  const gapBatch = structuredClone(otherActorBatch);
+  gapBatch.cursor = { sinceLogId: 99, lastLogId: 100, status: 'contiguous_response_batch_only' };
+  gapBatch.attackObservations = [];
+  assert.equal(gapSession({ ...input, turnNo: 5, eventEvidence: gapBatch }), null,
+    'a cursor discontinuity clears retained live evidence instead of carrying it across a missing batch');
+  assert.equal(gapSession.getStatus().activeRecipientCount, 0);
 }
 
 console.log('Live mechanics hypothesis provider contract passed: ordered Aegis log creates scoped recipient/clock worlds without overwriting explicit source state.');
