@@ -113,7 +113,26 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(unchanged.coverage.generatedScenarioCount, 3,
     'another ally acting does not consume the logged protector-owned action clock');
 
+  const ambiguousSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  ambiguousSession(input);
+  const conflictingBatch = structuredClone(otherActorBatch);
+  conflictingBatch.attackObservations = [{
+    logId: 42, actor: { key: 'ally:1', side: 'ally' }, skill: { name: 'Slash' }
+  }];
+  conflictingBatch.supportObservations = [{
+    logId: 42, actor: { key: 'ally:2', side: 'ally' }, target: { key: 'ally:1', side: 'ally' },
+    skill: { name: 'Blessed Recovery' }
+  }];
+  const ambiguousResult = ambiguousSession({
+    ...input, turnNo: 5, eventEvidence: conflictingBatch
+  });
+  assert.equal(ambiguousResult.coverage.generatedScenarioCount, 3,
+    'conflicting actor/skill rows for one log ID are not attributed to the protector');
+
   const protectorActionBatch = structuredClone(otherActorBatch);
+  protectorActionBatch.turnNo = 6;
   protectorActionBatch.cursor = {
     sinceLogId: 42, lastLogId: 43, status: 'contiguous_response_batch_only'
   };
@@ -134,6 +153,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       .some(link => link.actionsRemaining === 2)), false);
 
   const secondProtectorActionBatch = structuredClone(protectorActionBatch);
+  secondProtectorActionBatch.turnNo = 7;
   secondProtectorActionBatch.cursor = {
     sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only'
   };
@@ -188,6 +208,17 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(gapSession({ ...input, turnNo: 5, eventEvidence: gapBatch }), null,
     'a cursor discontinuity clears retained live evidence instead of carrying it across a missing batch');
   assert.equal(gapSession.getStatus().activeRecipientCount, 0);
+
+  const mismatchedTurnSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  mismatchedTurnSession(input);
+  const mismatchedTurnEvidence = structuredClone(otherActorBatch);
+  mismatchedTurnEvidence.turnNo = 6;
+  assert.equal(mismatchedTurnSession({
+    ...input, turnNo: 5, eventEvidence: mismatchedTurnEvidence
+  }), null, 'a turn/evidence mismatch clears retained hypotheses');
+  assert.equal(mismatchedTurnSession.getStatus().activeRecipientCount, 0);
 }
 
 console.log('Live mechanics hypothesis provider contract passed: ordered Aegis log creates scoped recipient/clock worlds without overwriting explicit source state.');
