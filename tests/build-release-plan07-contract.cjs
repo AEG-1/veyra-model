@@ -18,6 +18,9 @@ const {
 } = require('../scripts/build-release.js');
 
 const repositoryRoot = path.resolve(__dirname, '..');
+const liveManifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'work/CURRENT_ENGINE.json'), 'utf8'));
+assert.equal(Object.hasOwn(liveManifest.completion || {}, 'nextMilestone'), false,
+  'live work priority belongs only in issue #492, not the machine provenance manifest');
 
 const retainedDataFalse = Object.freeze({
   pageHtml: false,
@@ -267,7 +270,7 @@ try {
     schema: 'veyra.current_engine_manifest.v1',
     plan: { id: 'VEYRA-OPERATING-PLAN-07', state: 'locked_execution_baseline' },
     product: { deploymentSurface: 'browser_userscript', releaseActivationAuthorized: false },
-    completion: { state: 'in_progress', nextMilestone: 'finish source verification' },
+    completion: { state: 'in_progress' },
     currentClientCapture: { status: 'same-origin sign-in GET returned HTTP 403' },
     release: {
       productionSubmissionEnabled: false,
