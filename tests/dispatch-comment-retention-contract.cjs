@@ -71,7 +71,7 @@ assert.ok(selected.deleteCandidates.some(row => row.id === 3),
   'an older comment from an author is pruned when their newest comment is retained');
 
 assert.match(workflow, /schedule:/);
-assert.match(workflow, /cron:\\s*'17 \\* \\* \\* \\*'/,
+assert.match(workflow, /cron:\s*'17 \* \* \* \*'/,
   'comment retention runs hourly at minute 17');
 assert.match(workflow, /issues: write/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION: apply/);
