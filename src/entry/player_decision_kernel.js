@@ -8,11 +8,23 @@ const policyRuntime = __require('src/strategy/policy_runtime.js');
 const gameClientTransport = __require('runtime/adapters/game_client_action_transport.js');
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 const currentViewerNativeLegalActionProvider = __require('src/actions/current_viewer_native_legal_action_provider.js');
+const liveMechanicsHypotheses = __require('src/strategy/live_mechanics_hypothesis_provider.js');
 const modelInfo = policyRuntime.getCompactPolicyInfo();
+
+function withLiveHypothesisProvider(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('decision kernel options must be an object');
+  }
+  const configured = { ...options };
+  if (!Object.prototype.hasOwnProperty.call(configured, 'hypothesisAnalysisProvider')) {
+    configured.hypothesisAnalysisProvider = liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet;
+  }
+  return policyRuntime.withPolicySelector(configured);
+}
 const createGameClientAutoPlayer = options =>
-  gameClientTransport.createGameClientAutoPlayer(policyRuntime.withPolicySelector(options));
+  gameClientTransport.createGameClientAutoPlayer(withLiveHypothesisProvider(options));
 const runGameClientEngineTurn = options =>
-  gameClientTransport.runGameClientEngineTurn(policyRuntime.withPolicySelector(options));
+  gameClientTransport.runGameClientEngineTurn(withLiveHypothesisProvider(options));
 module.exports = Object.freeze({
   buildInfo: Object.freeze({ engineVersion: 'R508', target: 'browser-decision-kernel', includesTrainingPipeline: false,
     includesTrainingReceipt: false, includesWprReceipt: false, browserPortableSha256: true }),
@@ -23,6 +35,7 @@ module.exports = Object.freeze({
   modelInference: __require('src/strategy/model_inference.js'),
   createGameClientActionTransport: gameClientTransport.createGameClientActionTransport,
   buildGameClientNativeEngineInput: gameClientState.buildGameClientNativeEngineInput,
+  buildLiveMechanicsHypothesisSet: liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet,
   createGameClientAutoPlayer,
   createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider,
   runGameClientEngineTurn,
