@@ -30,7 +30,9 @@ SOURCE_RELEASE_ID = 471_713_899
 SOURCE_ASSET_ID = 843_423_248
 def github_api_bearer_token() -> str | None:
     """Return the read-only Actions token for GitHub API metadata only."""
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    token = (os.environ.get("VEYRA_GITHUB_API_TOKEN")
+             or os.environ.get("GITHUB_TOKEN")
+             or os.environ.get("GH_TOKEN"))
     return token.strip() if isinstance(token, str) and token.strip() else None
 
 
