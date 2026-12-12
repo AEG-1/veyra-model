@@ -22,6 +22,7 @@ const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strat
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
+const LiveHypothesisR267 = __require("src/strategy/strategic_observable_counterfactual_research267.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
 const DEFAULT_ENDPOINTS = Object.freeze({
@@ -1254,6 +1255,7 @@ async function runGameClientEngineTurn({
   actionResolvers = {},
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
+  hypothesisAnalysisProvider = null,
   transport,
   requireDecisionBindingEcho = true,
   shouldContinue = null
@@ -1466,7 +1468,7 @@ async function runGameClientEngineTurn({
   assertGameClientActionLifecycleActive(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
-  const decision = chooseMove({
+  let decision = chooseMove({
     ...strategyOptions,
     state: { combatants: engineInput.roster },
     actorId,
@@ -1474,7 +1476,100 @@ async function runGameClientEngineTurn({
     actionResolvers
   });
   objectAt(decision, 'strategicDecision');
-  const chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  let liveHypothesisAnalysisStatus = { status: 'not_configured' };
+  if (hypothesisAnalysisProvider != null) {
+    if (typeof hypothesisAnalysisProvider !== 'function') {
+      throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
+    }
+    // The action-turn response has already passed exact match/turn/own-actor
+    // and contiguous-cursor checks above. Reuse its R246 projection rather
+    // than polling a second endpoint or importing historical identities.
+    const liveEventEvidence = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+    const liveEventSummary = {
+      matchId: liveEventEvidence.matchId,
+      turnNo: liveEventEvidence.turnNo,
+      cursor: liveEventEvidence.cursor,
+      logRowCount: liveEventEvidence.logRows.length,
+      attackObservationCount: liveEventEvidence.attackObservations.length,
+      effectObservationCount: liveEventEvidence.effectObservations.length,
+      resourceObservationCount: liveEventEvidence.resourceObservations.length,
+      supportObservationCount: liveEventEvidence.supportObservations.length,
+      unmatchedLogRows: liveEventEvidence.logRows.filter(row => !row.hasDetails).length
+    };
+    try {
+      const hypothesisSet = await hypothesisAnalysisProvider({
+        matchId: matchIdentity.matchId,
+        turnNo: turn.turnNo,
+        actorId,
+        actorBattleKey,
+        viewerSide: myBattleSide,
+        currentRoster: structuredClone(engineInput.roster),
+        currentLegalActions: structuredClone(legalActions),
+        sourceCursor: Object.freeze({ sinceLogId: liveEventEvidence.cursor.sinceLogId,
+          lastLogId: liveEventEvidence.cursor.lastLogId,
+          status: liveEventEvidence.cursor.status }),
+        eventEvidence: liveEventEvidence
+      });
+      assertGameClientActionLifecycleActive(shouldContinue);
+      if (hypothesisSet?.scenarios?.length >= 2) {
+        const rankedAnalysis = LiveHypothesisR267.scoreLiveCandidatesAcrossHypotheses({
+          hypothesisSet,
+          legalActions,
+          scoreScenario: ({ initialState, legalActions: worldActions }) => chooseMove({
+            ...strategyOptions,
+            state: { combatants: initialState },
+            actorId,
+            legalActions: worldActions,
+            actionResolvers
+          })
+        });
+        liveHypothesisAnalysisStatus = {
+          status: 'evaluated',
+          worldCount: rankedAnalysis.worldCount,
+          hypothesisSetComplete: rankedAnalysis.hypothesisSet.complete,
+          sourceCursorStatus: liveEventSummary.cursor.status
+        };
+        const recommendation = rankedAnalysis.recommendation;
+        if (typeof recommendation.candidateHandle === 'string') {
+          const match = /^candidate:(0|[1-9][0-9]*)$/.exec(recommendation.candidateHandle);
+          const selectedIndex = match ? Number(match[1]) : -1;
+          if (!Number.isSafeInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= legalActions.length) {
+            throw new TypeError('live hypothesis analysis returned a candidate handle outside the current legal set');
+          }
+          // Selection maps directly back to the already verified live array;
+          // hypothesis worlds never create or mutate a transport candidate.
+          chosen = legalActions[selectedIndex];
+          decision = {
+            ...decision,
+            chosenAction: chosen,
+            chosenScore: recommendation.worstCaseScore,
+            chosenDecisionBasis: 'live_hypothesis_robust_min_score',
+            liveHypothesisAnalysis: rankedAnalysis,
+            liveHypothesisEvidence: liveEventSummary
+          };
+        } else {
+          decision = { ...decision, liveHypothesisAnalysis: rankedAnalysis,
+            liveHypothesisEvidence: liveEventSummary };
+        }
+      } else {
+        liveHypothesisAnalysisStatus = {
+          status: 'no_actionable_hypothesis_worlds',
+          sourceCursorStatus: liveEventSummary.cursor.status
+        };
+        decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+      }
+    } catch (error) {
+      // Hypothesis analysis is additive. It cannot block the verified baseline
+      // decision or relax current candidate/permission/release gates.
+      liveHypothesisAnalysisStatus = {
+        status: 'unavailable',
+        code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
+      };
+      decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+    }
+    decision = { ...decision, liveHypothesisAnalysisStatus };
+  }
   const fingerprint = actionFingerprint(chosen);
   const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
   if (!candidateAction) {
@@ -1556,6 +1651,7 @@ function createGameClientAutoPlayer({
   actionResolvers = {},
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
+  hypothesisAnalysisProvider = null,
   transport,
   fetchImpl = globalThis.fetch,
   pollIntervalMs = 650,
@@ -1664,8 +1760,8 @@ function createGameClientAutoPlayer({
       const result = await runGameClientEngineTurn({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
         matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
-        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport,
-        shouldContinue: isActive
+        engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove,
+        hypothesisAnalysisProvider, transport, shouldContinue: isActive
       });
       if (!isActive()) return;
       lastResult = result;
